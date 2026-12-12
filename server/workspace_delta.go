@@ -23,7 +23,7 @@ const (
 	workspaceCheckpointInterval = 30 * time.Minute
 )
 
-var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "items", "workers", "collaborations", "sessions", "connectors", "nodes", "profile"}
+var workspaceDomains = []string{"bots", "notifications", "schedules", "projects", "groups", "skills", "items", "workers", "collaborations", "sessions", "connectors", "nodes", "profile", "cloud_setup"}
 
 // A cursor records transaction visibility, not the maximum outbox ID. A
 // transaction may allocate its outbox ID before another transaction commits;
@@ -160,6 +160,9 @@ func (s *workspaceSelection) apply(kind, resource, id, session string) bool {
 		s.add("profile")
 	case "node", "node_agent":
 		s.add("nodes")
+		if id == "cloud" {
+			s.add("cloud_setup")
+		}
 	case "session":
 		if id == "" {
 			return false

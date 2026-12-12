@@ -1,4 +1,6 @@
 import http from "node:http";
+import { LoginManager } from "./user-cli.mjs";
+const userCLI = new LoginManager();
 import { spawn } from "node:child_process";
 import { mkdir, open, unlink, readdir, lstat, rm, rename, mkdtemp, cp, realpath, utimes } from "node:fs/promises";
 import { constants, unlinkSync, createReadStream, createWriteStream } from "node:fs";
@@ -776,6 +778,13 @@ setInterval(()=>{
 const server=http.createServer(async(req,res)=>{
   if(req.method==="GET"&&req.url==="/healthz"){output(res,200,{ok:true,sessions:sessions.size});return}
   if(!authorized(req)){output(res,401,{error:"unauthorized"});return}
+  if(req.url.startsWith("/internal/user-cli/")){
+    try{
+      const {body}=await readBody(req,16384,true);
+      output(res,200,await userCLI.handle(req.method,req.url.slice("/internal/user-cli".length),body));
+    }catch(e){output(res,e.status||400,{error:"Login unavailable"})}
+    return;
+  }
   const upkeep=req.url==="/memory-upkeep";
   const background=upkeep||req.url==="/scheduled-chat"||req.url==="/collaboration-chat";
   const conversation=req.url==="/chat"||background;

@@ -96,7 +96,9 @@ REST 与 WebSocket 协议及本机验证入口见 [server/README.md](../server/R
 
 `skiff-cloud-node` 与电脑、服务器运行同一执行器和节点协议。云节点使用独立的 `worker-workspaces` 持久卷，不挂载派派的 `bot-workspaces`；按账号独立保存设备记忆与任务目录。
 
-云电脑不声明远程探测能力、不使用个人设备的 PATH 自动回退。共享宿主显式配置 Pi 与只读管理员 CLI 挂载 `/data/cloud-agents/bin` 中的标准适配器，可由本机运营配置 `SKIFF_AGENT_CONFIG` 覆盖外部适配器；仍须通过 Core 的平台开放校验与原有任务沙箱。
+云电脑不声明远程探测能力、不使用个人设备的 PATH 自动回退。共享宿主显式配置 Pi 与只读管理员 CLI 挂载 `/data/cloud-agents/bin` 中的标准适配器，可由本机运营配置 `SKIFF_AGENT_CONFIG` 覆盖外部适配器；统一模式须通过平台开放校验。两种模式都使用原有任务沙箱。
+
+云节点声明 `user_cli_supported=true`。个人模式下 Core 按用户的执行选择派工，任务及续跑命令携带 `auth_kind=cli_login`，不从管理员登录状态推断个人可用性。按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装 codex、claude、gemini、agy、zcode。云节点以只读方式挂载 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`），核验用户、引擎与目录后复制该引擎白名单文件到本轮私有 HOME。子进程不可读源卷或相邻账户目录，发布续跑状态前清理认证文件。Gemini CLI 使用 stream-json、指定模型和受支持的思考强度。删除凭据或切换模式后，尚未启动的任务须重新通过 Core 准入。
 
 设置 CORE_SERVICE_URL、RESOURCE_SERVICE_URL、CLOUD_NODE_SECRET 和 WORKER_WORKSPACES_DIR 后启动 node-runner。宿主为每个账号建立一条标准节点 WebSocket 连接。每个任务使用独立的 jobs/<worker_id>/workspace，节点状态、技能缓存和任务目录均位于对应用户根目录。执行器只能读取本次授权的技能文件。Linux 文件系统沙箱限制任务的可见目录。两层设备记忆持久化于各账号根目录的 `router-bot/`，与任务临时状态分离，并纳入账号云空间计量。沙箱保持规则目录只读，单独授权主题目录读写；云 Pi 复用本机文件护栏，并经当轮回环写入能力按配额和原索引内容校验后原子替换 `MEMORY.md`，无需授权规则目录写入。外部 CLI 的索引写入依原生文件行为。与派派个人记忆完全独立，其规则、记忆和技能访问权限见[设备节点与Agent执行器](../docs/okf/services/设备节点与Agent执行器.md#两层设备记忆)。
 

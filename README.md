@@ -33,7 +33,9 @@ cp -n skiff.config.example.json skiff.local.json
 
 Core 用 PostgreSQL 主锁保证同一时间只有一个实例接单。前台队列按账号轮转，已生成的回复保存失败时只重试写库。存量库升级见[部署手册](deploy/dev/README.md#单基线数据库与升级索引)。
 
-本文描述当前仓库源码。已实现的平台统一对话配置、派派配置工具、运维入口与 SSO 及任务/动态模型见[架构选型与一期边界](./docs/okf/decisions/架构选型与一期边界.md)。
+开源部署默认由用户登录云端 CLI，分别选择派派对话和云电脑执行模型。管理员也可以在准备好两项可用模型后切换为平台统一配置。见[首登与双模型 API](./docs/okf/services/云端模型与受控登录.md)和[CLI 安装与持久卷](./runtime/bot-runtime/README.md#用户登录目录与安装)。
+
+本文描述当前仓库源码。已实现的云端模型配置、派派配置工具、运维入口与 SSO 及任务/动态模型见[架构选型与一期边界](./docs/okf/decisions/架构选型与一期边界.md)。
 
 ## 仓库结构
 

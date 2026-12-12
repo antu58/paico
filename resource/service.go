@@ -104,6 +104,10 @@ func (a *Service) Handler() http.Handler {
 		require(a.db.PingContext(r.Context()) == nil, 503, "database unavailable")
 		jsonOut(w, 200, map[string]bool{"ok": true})
 	})
+	m.HandleFunc("GET /internal/catalog/current", a.internal(func(w http.ResponseWriter, r *http.Request) {
+		p := a.loadProviders(r.Context(), a.db)
+		jsonOut(w, 200, protocol.FuelCatalog{LLMModelList: p.list, Available: len(p.models) > 0})
+	}))
 	m.HandleFunc("GET /internal/catalog", a.internal(func(w http.ResponseWriter, r *http.Request) { jsonOut(w, 200, a.catalog()) }))
 	m.HandleFunc("POST /internal/fuel-tokens", a.internal(a.issue))
 	for _, prefix := range []string{"/v1", "/api/v1/llm/v1"} {

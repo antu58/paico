@@ -22,6 +22,7 @@ import (
 const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
+	userCLISupported      bool
 	legacyPi              bool
 	ws                    *websocket.Conn
 	mu                    sync.Mutex
@@ -83,7 +84,7 @@ func (a *app) renewNodeConnection(w http.ResponseWriter, r *http.Request) {
 }
 func nodeKey(userID, node string) string { return userID + "/" + node }
 
-var allowedEngine = map[string]bool{"pi": true, "codex": true, "claude": true, "agy": true, "zcode": true}
+var allowedEngine = map[string]bool{"pi": true, "codex": true, "claude": true, "agy": true, "zcode": true, "gemini": true}
 
 func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
@@ -148,6 +149,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, legacyPi: legacyPi,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
+		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
 	}
@@ -604,6 +606,7 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
  FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, pq.Array(snapshot.activeEngines()), storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes, snapshot.builtinOpen()), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
 		cleanCloudNodeRow(row, snapshot)
+		a.projectSelection(ctx, a.db, p.UserID, row)
 	})
 	if bot != "" {
 		return rows
@@ -648,7 +651,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				require(len(origins) == 1 && exists(ctx, t, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND b.id=$3 AND b.deleting_at IS NULL AND s.deleting_at IS NULL AND s.active_turn_id=$4`, p.UserID, receipt.session, bot, origins[0].Turn), 403, "conversation access expired")
 			}
 			if saved := receipt.lookup(ctx, t); saved != "" {
-				must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking))
+				must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
 				require((projectScope == "" || job.ProjectID == projectScope) && ((job.ProjectID == "" && a.owner(ctx, t, p)) || (job.ProjectID != "" && a.projectAccess(ctx, t, p, job.ProjectID, bot))), 403, "project access denied")
 				must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
 				replayed = true
@@ -670,9 +673,12 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.Engine = route.Engine
 		job.Model, job.Thinking = route.Model, route.Thinking
 		if job.NodeID == "cloud" {
+			if a.userManaged() {
+				job.AuthKind = "cli_login"
+			}
 			a.checkQuota(ctx, t, p.UserID, int64(len(job.Task)))
 		}
-		require(allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
+		require(job.AuthKind == "cli_login" || allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
 		if job.ProjectID != "" {
 			safeID(job.ProjectID)
 			require(a.projectAccess(ctx, t, p, job.ProjectID, bot), 403, "Pai not in project")
@@ -716,7 +722,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant','',clock_timestamp())", message, origin.Session)
 			sessionID, messageID = origin.Session, message
 		}
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''))", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind)
 		touchTask(ctx, t, p.UserID, job.TaskID)
 		assignWorkerCollaboration(ctx, t, p.UserID, job.ID, origins)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)

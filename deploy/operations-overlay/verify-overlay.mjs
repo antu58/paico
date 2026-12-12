@@ -75,6 +75,7 @@ assert.match(skills, /bot: "仅派派", worker: "仅 Worker", both: "派派和 W
 assert.match(agents, /所有派派后续对话将自动生效/);
 assert.ok(api.includes('export const ADMIN_CLOUD_CHAT_DEFAULTS = "/api/v1/admin/cloud-chat-defaults";'));
 assert.ok(agents.includes('平台默认对话引擎'));
+assert.ok(agents.includes('用户自行配置模型') && agents.includes('平台默认执行引擎') && agents.includes('PLATFORM_MODEL_REQUIRED'));
 assert.ok(agents.includes('保存默认配置'));
 assert.ok(agents.includes('ADMIN_CLOUD_CHAT_DEFAULTS, { method: "PATCH"'));
 assert.ok(agents.includes('disabled={!chatReady(agent)}'));

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/lib/pq"
@@ -232,6 +233,28 @@ func (a *Service) adminLLMConfig(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"version": proxy.version, "default_model": proxy.list.DefaultModel, "providers": providers, "models": a.platformModels(ctx, a.db)})
 }
 
+// All writers hold the same advisory lock as Core's mode switch. Validate
+// the post-mutation catalog before commit (including provider cascades).
+func (a *Service) protectPlatformDefaults(ctx context.Context, t *sql.Tx) {
+	if !exists(ctx, t, "SELECT 1 FROM platform_settings WHERE key='user_managed_models' AND value='false'") {
+		return
+	}
+	proxy := a.loadProviders(ctx, t)
+	for _, key := range []string{"platform_chat_defaults", "platform_exec_defaults"} {
+		var raw string
+		must(t.QueryRowContext(ctx, "SELECT coalesce((SELECT value FROM platform_settings WHERE key=$1),'{}')", key).Scan(&raw))
+		var d struct{ Engine, Model, Thinking string }
+		must(json.Unmarshal([]byte(raw), &d))
+		if d.Engine != "" && d.Engine != "pi" {
+			continue
+		}
+		if d.Model == "" {
+			d.Model = proxy.list.DefaultModel
+		}
+		m, ok := proxy.models[d.Model]
+		require(ok && (d.Thinking == "" || slices.Contains(m.public.SupportedThinkingLevels, d.Thinking)), 409, "PLATFORM_MODEL_REQUIRED: 请先保留可用的对话和执行模型，或切回用户自行配置")
+	}
+}
 func (a *Service) adminLLMProvider(w http.ResponseWriter, r *http.Request) {
 	a.llmConfigMu.Lock()
 	defer a.llmConfigMu.Unlock()
@@ -241,6 +264,7 @@ func (a *Service) adminLLMProvider(w http.ResponseWriter, r *http.Request) {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
 			changed(ctx, t, "DELETE FROM platform_llm_providers WHERE id=$1", safeID(key))
+			a.protectPlatformDefaults(ctx, t)
 			exec(ctx, t, "INSERT INTO platform_settings(key,value) VALUES('llm_file_imported','true') ON CONFLICT DO NOTHING")
 		})
 		a.reloadLLMProxy(context.WithoutCancel(ctx))
@@ -292,6 +316,7 @@ func (a *Service) adminLLMProvider(w http.ResponseWriter, r *http.Request) {
 		} else {
 			exec(ctx, t, `UPDATE platform_llm_providers SET slug=$2,name=$3,api=$4,base_url=$5,api_key_env=$6,api_key_ciphertext=$7,api_key_hint=$8,supports_usage_in_streaming=$9,enabled=$10,updated_at=now() WHERE id=$1`, key, p.Slug, p.Name, p.API, p.BaseURL, p.KeyEnv, p.Cipher, p.Hint, p.StreamUsage, p.Enabled)
 		}
+		a.protectPlatformDefaults(ctx, t)
 	})
 	a.reloadLLMProxy(context.WithoutCancel(ctx))
 	status := 200
@@ -307,7 +332,11 @@ func (a *Service) adminLLMModel(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	key := r.PathValue("id")
 	if r.Method == "DELETE" {
-		changed(ctx, a.db, "DELETE FROM platform_llm_models WHERE id=$1", safeID(key))
+		tx(ctx, a.db, func(t *sql.Tx) {
+			exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
+			changed(ctx, t, "DELETE FROM platform_llm_models WHERE id=$1", safeID(key))
+			a.protectPlatformDefaults(ctx, t)
+		})
 		a.reloadLLMProxy(context.WithoutCancel(ctx))
 		w.WriteHeader(204)
 		return
@@ -368,6 +397,7 @@ func (a *Service) adminLLMModel(w http.ResponseWriter, r *http.Request) {
 		} else {
 			exec(ctx, t, `UPDATE platform_llm_models SET provider_id=$2,upstream_id=$3,name=$4,context_window=$5,max_tokens=$6,reasoning=$7,input=$8,supported_thinking_levels=$9,default_thinking=$10,is_default=$11,enabled=$12,sort_order=$13,updated_at=now() WHERE id=$1`, args...)
 		}
+		a.protectPlatformDefaults(ctx, t)
 	})
 	a.reloadLLMProxy(context.WithoutCancel(ctx))
 	status := 200

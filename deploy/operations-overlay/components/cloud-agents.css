@@ -75,10 +75,19 @@
   }
 }
 
+.cloud-config-header,
+.cloud-model-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+
+}
 .cloud-chat-defaults {
   display: grid;
-  gap: 16px;
-  padding: 20px 0;
+  gap: 12px;
+  padding: 16px 0;
   border-bottom: 1px solid var(--colorNeutralStroke2);
 }
 

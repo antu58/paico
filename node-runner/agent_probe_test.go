@@ -44,8 +44,8 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	check := func(status string) []protocol.AgentProbeStatus {
 		t.Helper()
 		rows := probeAgents(context.Background(), nil, true, false)
-		if len(rows) != 5 {
-			t.Fatalf("expected five probes: %+v", rows)
+		if len(rows) != 6 {
+			t.Fatalf("expected six probes: %+v", rows)
 		}
 		for _, p := range rows {
 			if p.Status != status || p.Found != (status != "not_installed") || p.Runnable != (status == "available") || p.Available != p.Runnable || p.Reason != "" {
@@ -63,21 +63,24 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	}
 	check("unavailable")
 	for file, content := range map[string]string{
-		".codex/auth.json":          `{"tokens":{"access_token":"fixture-private"}}`,
-		".codex/config.toml":        "model = \"codex-fixture\" # comment\nmodel_reasoning_effort = 'xhigh'\n[projects.fixture]\nmodel = 'ignore'\n",
-		".codex/models_cache.json":  `{"models":[{"slug":"codex-fixture"},{"slug":"codex-second"}]}`,
-		".claude/.credentials.json": `{"claudeAiOauth":{"accessToken":"fixture-private"}}`,
-		".claude/settings.json":     `{"model":"opus","effortLevel":"max"}`,
-		"agy-ready":                 "yes",
-		".pi/agent/auth.json":       `{"fixture":{"type":"api_key","key":"fixture-private"}}`,
-		".pi/agent/settings.json":   `{"defaultProvider":"fixture","defaultModel":"pi-fixture","defaultThinkingLevel":"minimal"}`,
-		".pi/agent/models.json":     `{"providers":{"fixture":{"models":[{"id":"pi-fixture"},{"id":"pi-second"}]}}}`,
-		".zcode/config.json":        `{"apiKey":"fixture-private","model":"zcode-fixture","thinking":"high","models":["zcode-fixture","zcode-second"]}`,
+		".codex/auth.json":                      `{"tokens":{"access_token":"fixture-private"}}`,
+		".codex/config.toml":                    "model = \"codex-fixture\" # comment\nmodel_reasoning_effort = 'xhigh'\n[projects.fixture]\nmodel = 'ignore'\n",
+		".codex/models_cache.json":              `{"models":[{"slug":"codex-fixture"},{"slug":"codex-second"}]}`,
+		".claude/.credentials.json":             `{"claudeAiOauth":{"accessToken":"fixture-private"}}`,
+		".claude/settings.json":                 `{"model":"opus","effortLevel":"max"}`,
+		".gemini/antigravity-cli/settings.json": `{"model":"gemini-fixture"}`,
+		"agy-ready":                             "yes",
+		".pi/agent/auth.json":                   `{"fixture":{"type":"api_key","key":"fixture-private"}}`,
+		".pi/agent/settings.json":               `{"defaultProvider":"fixture","defaultModel":"pi-fixture","defaultThinkingLevel":"minimal"}`,
+		".pi/agent/models.json":                 `{"providers":{"fixture":{"models":[{"id":"pi-fixture"},{"id":"pi-second"}]}}}`,
+		".gemini/oauth_creds.json":              `{"refresh_token":"synthetic"}`,
+		".gemini/settings.json":                 `{"model":{"name":"gemini-3-flash"},"models":["gemini-3-flash","gemini-4-pro"]}`,
+		".zcode/config.json":                    `{"apiKey":"fixture-private","model":"zcode-fixture","thinking":"high","models":["zcode-fixture","zcode-second"]}`,
 	} {
 		writeAgentFixture(t, home, file, content, 0600)
 	}
 	rows := check("available")
-	defaults := map[string][2]string{"codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "pi": {"fixture/pi-fixture", "minimal"}, "zcode": {"zcode-fixture", "high"}}
+	defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "pi": {"fixture/pi-fixture", "minimal"}, "zcode": {"zcode-fixture", "high"}}
 	for _, p := range rows {
 		if [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) < 2 {
 			t.Fatalf("capabilities missing: %+v", p)
@@ -99,7 +102,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		}
 	}
 	detected, statuses := reportAgentProbes(context.Background(), config{}, false)
-	if len(*detected) != 5 {
+	if len(*detected) != 6 {
 		t.Fatalf("detected: %+v", *detected)
 	}
 	local, _ := json.Marshal(rows)
@@ -338,21 +341,23 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 		".claude/.credentials.json":                       `{"claudeAiOauth":{"accessToken":"fixture"}}`,
 		".claude/settings.json":                           `{"model":"opus","effortLevel":"max"}`,
 		".gemini/antigravity-cli/antigravity-oauth-token": "fixture",
-		".gemini/settings.json":                           `{"model":"gemini-legacy","effort":"high"}`,
-		".gemini/antigravity-cli/settings.json":           `{"model":{"name":"gemini-local","effort":"xhigh"}}`,
-		".pi/agent/auth.json":                             `{"fixture":{"type":"api_key","key":"fixture"}}`,
-		".pi/agent/settings.json":                         `{"defaultProvider":"fixture","defaultModel":"pi-fixture","defaultThinkingLevel":"minimal"}`,
-		".pi/agent/models.json":                           `{"providers":{"fixture":{"models":[{"id":"pi-fixture"},{"id":"pi-second"}]}}}`,
-		".zcode/config.json":                              `{"apiKey":"fixture","model":"zcode-fixture","thinking":"high","models":["zcode-fixture","zcode-second"]}`,
+
+		".gemini/antigravity-cli/settings.json": `{"model":{"name":"gemini-local","effort":"xhigh"}}`,
+		".pi/agent/auth.json":                   `{"fixture":{"type":"api_key","key":"fixture"}}`,
+		".pi/agent/settings.json":               `{"defaultProvider":"fixture","defaultModel":"pi-fixture","defaultThinkingLevel":"minimal"}`,
+		".pi/agent/models.json":                 `{"providers":{"fixture":{"models":[{"id":"pi-fixture"},{"id":"pi-second"}]}}}`,
+		".gemini/oauth_creds.json":              `{"refresh_token":"synthetic"}`,
+		".gemini/settings.json":                 `{"model":{"name":"gemini-3-flash"},"models":["gemini-3-flash","gemini-4-pro"]}`,
+		".zcode/config.json":                    `{"apiKey":"fixture","model":"zcode-fixture","thinking":"high","models":["zcode-fixture","zcode-second"]}`,
 	} {
 		writeAgentFixture(t, home, file, content, 0600)
 	}
 	check := func(rows []protocol.AgentProbeStatus) {
 		t.Helper()
-		defaults := map[string][2]string{"codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "pi": {"fixture/pi-fixture", "minimal"}, "zcode": {"zcode-fixture", "high"}}
-		modelCounts := map[string]int{"codex": 2, "claude": 3, "agy": 1, "pi": 2, "zcode": 2}
+		defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "pi": {"fixture/pi-fixture", "minimal"}, "zcode": {"zcode-fixture", "high"}}
+		modelCounts := map[string]int{"gemini": 2, "codex": 2, "claude": 3, "agy": 1, "pi": 2, "zcode": 2}
 		if len(rows) != len(externalEngines) {
-			t.Fatalf("expected all five engines: %+v", rows)
+			t.Fatalf("expected all six engines: %+v", rows)
 		}
 		for _, p := range rows {
 			if !p.Found || !p.Available || !p.Runnable || p.Status != "available" || p.Version != "" || [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) != modelCounts[p.Engine] {

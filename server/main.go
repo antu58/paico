@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -32,6 +33,8 @@ import (
 var migrations embed.FS
 
 type app struct {
+	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
+	completedLogins                                    sync.Map
 	db                                                 *sql.DB
 	llm                                                *modelCatalog
 	resource                                           resourceClient
@@ -167,6 +170,10 @@ func recoverHTTP(next http.Handler) http.Handler {
 				case quotaExceeded:
 					quotaErrorResponse(w, e)
 				case sessionEngineUnavailable:
+					if e.engine == "cli_login" {
+						jsonOut(w, 409, map[string]string{"code": "CLOUD_AGENT_SETUP_REQUIRED", "error": setupRequired})
+						return
+					}
 					jsonOut(w, 409, map[string]string{"code": "SESSION_ENGINE_UNAVAILABLE", "error": e.Error()})
 				case executionRouteError:
 					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route})
@@ -512,6 +519,13 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/me/avatar", "deleteUserAvatar", a.deleteUserAvatar)
 	add("GET", base+"/users/{userId}/avatar/{sha256}", "readUserAvatar", a.userAvatarContent)
 	add("HEAD", base+"/users/{userId}/avatar/{sha256}", "headUserAvatar", a.userAvatarContent)
+	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
+	add("POST", base+"/cloud/agents/{engine}/login/start", "startCloudLogin", a.userCloudAPI)
+	add("GET", base+"/cloud/agents/login/{session_id}", "getCloudLogin", a.userCloudAPI)
+	add("POST", base+"/cloud/agents/login/{session_id}/callback", "submitCloudLogin", a.userCloudAPI)
+	add("POST", base+"/cloud/agents/login/{session_id}/cancel", "cancelCloudLogin", a.userCloudAPI)
+	add("DELETE", base+"/cloud/agents/{engine}", "deleteUserCloudAgent", a.userCloudAPI)
+	add("PATCH", base+"/cloud/preferences", "updateCloudPreferences", a.userCloudAPI)
 	add("GET", base+"/workspace", "workspaceSnapshot", a.workspaceSnapshot)
 	add("GET", base+"/workspace/delta", "workspaceDelta", a.workspaceDelta)
 	add("GET", base+"/workspace/streams", "workspaceStreams", a.workspaceStreams)
@@ -781,6 +795,10 @@ func main() {
 	a.loadPlatformChatDefaults(upkeepCtx)
 	a.initRecommendedSkills(upkeepCtx)
 	_ = a.refreshResourceCatalog(upkeepCtx)
+	if env("SKIFF_CLOUD_AUTH_MODE", "user_cli") == "platform_managed" {
+		a.refreshCloudAgents(upkeepCtx, false, true)
+	}
+	a.loadCloudPolicy(upkeepCtx)
 	a.refreshBuiltinSkills(upkeepCtx)
 
 	a.recoverPendingRelationCards(upkeepCtx)

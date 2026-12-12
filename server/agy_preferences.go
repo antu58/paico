@@ -24,6 +24,9 @@ func normalizePreferenceRow(row map[string]json.RawMessage, p protocol.AgentProb
 }
 
 func (a *app) chatPreferenceRow(raw json.RawMessage) json.RawMessage {
+	if a.userManaged() {
+		return raw
+	}
 	p := a.cloudAgentSnapshot().probes["agy"]
 	if len(p.Models) == 0 {
 		return raw
@@ -32,6 +35,9 @@ func (a *app) chatPreferenceRow(raw json.RawMessage) json.RawMessage {
 }
 
 func (a *app) chatPreferenceRows(raw json.RawMessage) json.RawMessage {
+	if a.userManaged() {
+		return raw
+	}
 	p := a.cloudAgentSnapshot().probes["agy"]
 	if len(p.Models) == 0 {
 		return raw

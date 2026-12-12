@@ -31,10 +31,12 @@ sources:
     title: "新包推送配置与切换窗口"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T14:31:30Z"
+  at: "2026-12-12T15:33:00Z"
 ---
 
 # 部署形态与路由
+
+开源默认使用[云端模型与受控登录](../services/云端模型与受控登录.md)。Runtime 与云节点分别以读写、只读方式挂载 `user-cli-homes` 到 `/data/user-cli-homes`（UID 1000、0700），两边保持一致的受控 CLI 版本。单独备份和保护该卷，禁止作为共享工作区或日志导出。存量数据库按 [Core 升级说明](../../../server/README.md#云端模型与受控登录)停写并执行 `deploy/dev/ops/user-cli-auth.psql`。[^dev]
 
 独立 Compose 项目 `skiff-dev` 面向 `linux/amd64`。示例入口为 [https://paico.example.com/skiff/](https://paico.example.com/skiff/)。`render.py` 和 `register_user.py` 优先读取 `SKIFF_PUBLIC_ORIGIN`，其次读取仓库根目录 `skiff.local.json` 的 `deploy_public_origin`。使用自己的 HTTPS 源站与匹配的 TLS 证书，已有部署不自动更换 issuer。[^dev]
 
@@ -48,7 +50,7 @@ generated:
 | `/login/`、`/account/`、`/skiff/operations/` | `identity-login`、`identity-account`（复用 `network-base` 统一登录、账号中心与派派协作定制运维控制台：在 `/skiff/operations/` 左侧注入「派派协作」分组含「模型配置」「推荐技能」「云端智能体」3 个 Fluent UI 页面，公共 `network-base` 源码零修改） |
 | `/oauth2`、`/.well-known`、`/admin`、`/identity-api`（去前缀）、`/api/me/personal-access-tokens` | `gateway` → `identity-provider`（`v0.3.22`） |
 | `/api/v1/admin/llm`、`/api/v1/llm/v1/*` | `gateway` → `skiff-resource`（托管模型运维配置、模型列表与兼容转发；管理员接口实时核验 Identity `is_admin=true`） |
-| `/api/v1/admin` | `gateway`（系统路由透传管理员 Bearer 令牌）→ `skiff-server`（推荐技能、云端智能体管控及平台默认对话配置，实时核验 Identity `is_admin=true` 及 `admin:read`/`admin:write`，普通用户严格 `403`） |
+| `/api/v1/admin` | `gateway`（系统路由透传管理员 Bearer 令牌）→ `skiff-server`（推荐技能、云端模型模式及对话、执行预设，实时核验 Identity `is_admin=true` 及 `admin:read`/`admin:write`，普通用户严格 `403`） |
 | `/push/v1/devices/*` | Gateway（派派协作资源 Bearer + `skiff.access`，剥离 `/push`）→ `push-service` |
 | `/push/v1/admin/*` | Gateway（Identity account Bearer）→ Core 管理员代理 → `push-service` |
 | `/api/v1/webhooks/inbound/` | `gateway`（免 OAuth 直通）→ `skiff-server`（由派派 Webhook 入站签名与限流独立鉴权） |

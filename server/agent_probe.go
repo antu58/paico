@@ -117,7 +117,7 @@ func foundProbeEngines(probes []protocol.AgentProbeStatus) []string {
 // Legacy nodes can advertise configured adapters without a full probe list.
 // Preserve that execution capability in the same sanitized probe snapshot.
 func legacyPersonalDetection(detected []string, reported map[string]bool) []string {
-	for _, engine := range []string{"codex", "claude", "agy", "zcode"} {
+	for _, engine := range []string{"codex", "claude", "agy", "zcode", "gemini"} {
 		if reported[engine] && !slices.Contains(detected, engine) {
 			detected = append(detected, engine)
 		}

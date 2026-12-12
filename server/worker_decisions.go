@@ -104,8 +104,8 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		var status, questionID string
 		var question, history []byte
 		job.ID, job.UserID = worker, p.UserID
-		err := t.QueryRowContext(ctx, `SELECT bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,status,COALESCE(pending_question_id,''),COALESCE(pending_question,'{}'),resume_history,session_ref
-			FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3 FOR UPDATE`, p.UserID, worker, session).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef)
+		err := t.QueryRowContext(ctx, `SELECT bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,status,COALESCE(pending_question_id,''),COALESCE(pending_question,'{}'),resume_history,session_ref,auth_kind
+			FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3 FOR UPDATE`, p.UserID, worker, session).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
 		require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 		must(err)
 		require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
@@ -148,6 +148,10 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		if cancel {
 			cancelWorkerTx(ctx, t, job, session, qid)
 			return
+		}
+		if job.NodeID == "cloud" && a.cloudPolicy.Load() != nil {
+			require((job.AuthKind == "cli_login") == a.userManaged(), 409, "cloud account changed")
+			a.checkCLI(ctx, t, p.UserID)
 		}
 		require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 		if job.Engine == "pi" {

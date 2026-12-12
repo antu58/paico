@@ -101,35 +101,43 @@ Core 通过 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 - 资源服务在签发和推理时解析用户策略。默认启用模型访问，UTC 日/月 Token 上限由平台设置，缺省无限额。单用户显式覆盖优先。禁用时返回 403 `LLM_ACCESS_DISABLED`，累计用量达到上限时返回 429 `LLM_TOKEN_QUOTA_EXCEEDED`。
 - 每次中转记录用户、模型、耗时、结果与真实 usage。桌面可用 `X-Skiff-Node-Id` 绑定自己的节点。缺少上游 usage 的请求保留未知计量，准入以已完成计量为准。`GET /api/me` 的 `llm_usage` 返回当日、当月用量与有效策略。
 
+## 云端模型与受控登录
+
+开源默认 `user_managed_models=true`（`user_cli`）。工作台全量和增量的 `cloud_setup` 决定是否引导。主人通过 `GET /api/v1/cloud/agents` 读取服务器已安装的 CLI，受控登录后按个人目录一次提交 `PATCH /api/v1/cloud/preferences` 的 `chat`、`exec` 和 `complete_onboarding:true`。未就绪时聊天与云电脑派工返回 409 `CLOUD_AGENT_SETUP_REQUIRED`。删除最后一个登录须显式确认；个人登录不依赖平台开放策略，保留云空间计量与配额。完整路径、字段、状态、错误和跨端同步见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+
+`SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型、上游供应商与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
+
+新库使用 `migrations/001_initial.sql`。旧基线先备份并停止写入，用库所有者运行 `psql -X -f deploy/dev/ops/user-cli-auth.psql` 后再同步启动 Core、资源、Runtime 与云节点。升级脚本检查旧/新基线摘要，可重复执行。`users.cloud_preferences` 只存偏好与确认标记，`workers.auth_kind` 固定任务来源。登录材料仅保存在[专用卷](../runtime/bot-runtime/README.md#用户登录目录与安装)。
+
 ## 云电脑外部智能体
 
-基线 `001_initial.sql` 定义平台级开关 `platform_cloud_agents`，Codex、Claude Code、Agy、ZCode 默认关闭。Core 启动时及每 60 秒向派派对话服务的 `/cloud-agents/probe` 读取对话引擎、模型和共享用量（`quota.scope="shared"`）。云 Worker 宿主通过节点连接独立上报本机 CLI 状态和模型。开放开关只约束云电脑设备执行；派派对话由独立的平台默认配置决定。
+基线 `001_initial.sql` 定义平台级开关 `platform_cloud_agents`，平台的 Codex、Claude Code、Gemini CLI、Agy、ZCode 默认关闭。Core 启动时及每 60 秒向派派对话服务的 `/cloud-agents/probe` 读取对话引擎、模型和共享用量（`quota.scope="shared"`）。云 Worker 宿主通过节点连接独立上报本机 CLI 状态和模型。平台外部开关只约束统一模式的云电脑执行，派派对话使用独立的对话配置。
 
 管理员接口（`/api/v1/admin/cloud-agents`，写操作需 `admin:write`）：
 
-- GET：返回 `{scanned_at,runtime_reachable,agents,chat_defaults}`，内置默认始终排首位，随后 codex、claude、agy、zcode；外部引擎含平台开关、探测状态、模型能力及共享用量。
+- GET：返回 `{scanned_at,runtime_reachable,agents,chat_defaults,exec_defaults,user_managed_models}`，内置默认始终排首位，外部引擎含平台开关、探测状态、模型能力及共享用量。
 - POST `/rescan`：立即重新探测派派对话服务并重新应用平台策略。派派对话服务不可达时返回 `runtime_reachable:false`。
 - PATCH `/{engine}`：显式 `{enabled:boolean}`；仅已安装且可用的外部引擎可以开放，否则 409 `CLOUD_AGENT_UNAVAILABLE`。
-- DELETE `/{engine}`：不支持删除；内置 `pi`的 PATCH/DELETE 一律 409 `BUILTIN_AGENT_PROTECTED`。
+- DELETE `/{engine}`：不支持删除；内置 `pi` 保留系统登记。
 
-用户云电脑仅展示内置默认与已开放、已就绪的外部智能体。云端 Agent 禁止用户增删、启停或改名，仅可修改当前用户的 `model`、`thinking`（按探测能力表校验）；云节点默认引擎可选当前开放且就绪的外部引擎，`null`、空字符串或 `pi` 恢复内置默认。平台关闭或宿主上报引擎失效后，Core 隐藏该引擎并清除失效的节点默认值，通过 SSE 同步。排队中的外部引擎任务启动前会再校验一次，未获准时返回失败。重新开放后保留原有个人模型及思考偏好。
+云节点的 `agents` 与 `default_worker_engine` 只投影执行选择，旧节点写接口不能覆盖云模型。排队任务启动前检查模式、任务归属与所选引擎，个人模式再次校验登录和能力。个人电脑配置不受切换影响。
 
 
 <a id="平台默认-bot-对话配置"></a>
 
 ## 平台默认派派对话配置
 
-平台管理员在 `/skiff/operations/#skiff-cloud-agents-panel` 的「平台默认对话引擎」配置全局对话。同一配置适用于所有账户与派派。`platform_settings` 的 `platform_chat_defaults` 保存 JSON `{"engine":"pi","model":"","thinking":""}`；缺少记录时采用此默认值，不需要数据库迁移。Core 启动加载快照，管理员保存后原子更新；外部引擎的对话就绪由派派运行时探测，独立于其云电脑开放状态。内置托管 Pi 通过 `platform_cloud_agents` 默认开放，可由管理员关闭；关闭前需保存当前可用的替代对话配置。关闭后普通用户的对话资源和云电脑执行均遵循开关，后台模型选择按原规则处理。
+运维台 `/skiff/operations/#skiff-cloud-agents-panel` 分别设置平台默认对话和执行目标。`platform_settings` 的 `platform_chat_defaults`、`platform_exec_defaults` 均保存 `{engine,model,thinking}`；缺省选择 `pi` 跟随托管模型。管理员保存后热更新，只有统一模式采用这些配置。
 
 Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core 在当前对应探测目录存在且支持后缀档位时，将存量和提交的 `gemini-4-neon-high` 规范为 `gemini-4-neon` + `high`（显式指定的其他合法档位保持不变）；配置展示、后台目标解析和设备路由均使用规范化值，已有数据无需迁移。精确匹配仍上报原始 ID 的节点按原目录处理；非法模型/档位及权限校验保持独立。
 
 | 接口 | 契约 |
 | --- | --- |
 | `GET /api/v1/admin/cloud-agents`、`POST /api/v1/admin/cloud-agents/rescan`、`PATCH /api/v1/admin/cloud-agents/{engine}` | 顶层新增 `chat_defaults:{engine,model,thinking,effective_engine,effective_model,effective_thinking,available}`，展示当前配置值（Agy 变体按目录规范化）和实际生效值。 |
-| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；提交 `{"engine":"pi","model":"","thinking":""}`，engine 为 pi/codex/claude/agy/zcode（builtin_pi 规范化为 pi），省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
-| `GET /api/v1/chat-resources`（`/api/v1/chat/resources` 亦可） | 保留 agents、scanned_at、runtime_reachable、llm_usage 与模型能力和共享用量；新增只读 chat_defaults。 |
+| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"pi","model":"","thinking":""}}` 或对话配置  `{"engine":"pi","model":"","thinking":""}`，engine 为 pi/codex/claude/gemini/agy/zcode（builtin_pi 规范化为 pi），省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
+| `GET /api/v1/chat-resources`（`/api/v1/chat/resources` 亦可） | 个人模式同 `/cloud/agents`；统一模式保留 agents、scanned_at、runtime_reachable、llm_usage 与模型能力和共享用量；新增只读 chat_defaults。 |
 | `PATCH /api/v1/bots/{id}/chat-defaults` | 已认证用户固定返回 409 `CHAT_DEFAULTS_PLATFORM_MANAGED`（对话引擎与模型已由平台管理控制台统一配置）。 |
-| `GET /api/v1/workspace`、`GET /api/v1/bots/{id}` | 保留 `Bot` 和会话的 chat_* 快照字段；普通对话实际执行以平台配置为准；记忆、定时与业务事件按其来源配置解析。节点仍使用 default_worker_engine 与 agents[].model、thinking 配置设备任务。 |
+| `GET /api/v1/workspace`、`GET /api/v1/bots/{id}` | 保留 `Bot` 和会话的 chat_* 快照字段；各轮按当前模式解析对话目标。物理节点仍使用 default_worker_engine 与 agents[].model、thinking 配置设备任务。 |
 
 选择 pi 时须存在可用托管模型，空 model 动态跟随「模型配置」的默认模型；空 thinking 采用模型自身默认强度。外部引擎须运行时可达、已安装且就绪，空 model 跟随探针默认模型；空 thinking 使用探针默认值或模型支持的默认档位。显式模型须命中已上报的模型清单（外部引擎没有清单时允许指定），显式思考强度须为所选模型支持的档位。当前配置失效时返回 `SESSION_ENGINE_UNAVAILABLE`，不改选其他引擎、不暴露运行时诊断。
 
@@ -378,7 +386,7 @@ BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unre
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项、明确执行及项目组确认均在对应会话处理。普通对话使用平台默认引擎、模型及工具。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。目标节点 `default_worker_engine` 或内置默认 Agent 决定智能体，模型与强度来自节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用当前模式的 `exec_selection`；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
 
 ## Skills、Items、连接器
 
@@ -411,7 +419,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline�
 | POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同账户同 ID 刷新上报名称且保留别名，桌面在线依 WS，移动 90s 未刷新显示离线 |
 | PATCH /nodes/{nodeId} | `{alias?: string,default_worker_engine?: string|null}`；200 Node，两字段独立可选。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串恢复内置默认，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。提交后发 `node.updated`，若有活动项目任务同时发 `project.updated`。 |
 | DELETE /nodes/{nodeId} | 204；云节点保护，禁止删除有活动任务/传输的节点；允许在线硬删 |
-| GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | NodeAgent：`{id,user_id,node_id,engine,name,command,enabled,is_builtin,auth_status,ready,model?,thinking?,quota?}`；POST engine 必填，name 可选；command 说明，enabled 默认 true；PATCH 设置对应字段；DELETE 204。每节点每 engine 唯一；手动 engine 为 pi/codex/claude/agy/zcode；创建或启用须节点在线且探测确认已安装、可用，否则 409 AGENT_NOT_INSTALLED 或 AGENT_UNAVAILABLE。在线个人电脑的外部标准引擎经最新探测确认可用时，启用即返回 ready=true，可直接派工，无需重启；内置 Pi 与云电脑遵循各自就绪规则。引擎类型固定。内置 Agent 仅允许修改 model/thinking；空值沿用默认。内置托管模型从 `/llm/v1/models` 选择；thinking 支持空、off/minimal/low/medium/high/xhigh/max。 |
+| GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | NodeAgent：`{id,user_id,node_id,engine,name,command,enabled,is_builtin,auth_status,ready,model?,thinking?,quota?}`；POST engine 必填，name 可选；command 说明，enabled 默认 true；PATCH 设置对应字段；DELETE 204。每节点每 engine 唯一；物理节点手动 engine 为 pi/codex/claude/gemini/agy/zcode；创建或启用须节点在线且探测确认已安装、可用，否则 409 AGENT_NOT_INSTALLED 或 AGENT_UNAVAILABLE。在线个人电脑的外部标准引擎经最新探测确认可用时，启用即返回 ready=true，可直接派工，无需重启；内置 Pi 与云电脑遵循各自就绪规则。引擎类型固定。内置 Agent 仅允许修改 model/thinking；空值沿用默认。内置托管模型从 `/llm/v1/models` 选择；thinking 支持空、off/minimal/low/medium/high/xhigh/max。 |
 | POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[]}`，清洗后的探测结果和非 Pi Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者或云电脑，409 离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
 | GET /nodes/{nodeId}/agents/{agentId}/reset-credits | 查询该节点 Codex 账号的重置卡：`{available_count,credits,quota?}`，其中 `credits:null` 表示仅知张数。 |
 | POST /nodes/{nodeId}/agents/{agentId}/reset-credits/consume | `{credit_id?:string\|null,idempotency_key?:string}`；缺少幂等键时服务端生成 UUID。返回 `{outcome,available_count?,credits?,quota?}`，outcome 为 reset/nothingToReset/noCredit/alreadyRedeemed。 |

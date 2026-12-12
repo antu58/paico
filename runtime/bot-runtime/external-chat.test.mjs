@@ -292,6 +292,60 @@ readline.createInterface({input:process.stdin}).on("line",async line=>{
 });
 `;
 
+test("personal Gemini login HTTP contract: one isolated credential for chat, never operator or sibling",async t=>{
+  const base=await realpath(await mkdtemp(join(tmpdir(),"paico-login-http-")));
+  const agents=join(base,"bin"),profiles=join(base,"profiles"),workspace=join(base,"workspace");
+  const core=http.createServer((req,res)=>{req.resume();res.end(JSON.stringify({lease:"fixture-lease"}))});
+  const callback=await listen(core),reservation=http.createServer(),url=await listen(reservation);
+  await close(reservation);
+  await put(join(agents,"gemini"),`#!/usr/bin/env node
+const fs=require("fs"),path=require("path"),assert=require("assert/strict");
+const home=process.env.HOME,file=path.join(home,".gemini/oauth_creds.json");
+assert(!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY && !process.env.BOT_RUNTIME_SECRET);
+if(process.argv[2]==="--version"){console.log("gemini 1.2.3");process.exit(0)}
+if(process.argv[2]==="models"){
+  if(fs.existsSync(file)){console.log(JSON.stringify([{modelId:"gemini-3-flash"}]));process.exit(0)}
+  console.error("https://accounts.google.com/o/oauth2/auth?state=private-fixture-state");
+  process.stdin.once("data",d=>{
+    assert.equal(d.toString().trim(),"4/fixture-once");
+    fs.writeFileSync(file,JSON.stringify({refresh_token:"account-only-secret"}));
+    process.exit(0);
+  });
+}else{
+  assert(fs.readFileSync(file,"utf8").includes("account-only-secret"));
+  assert.equal(path.basename(home),"ext-home");
+  assert.equal(process.argv[3],"stream-json");assert.equal(process.argv[5],"gemini-3-flash");
+  const settings=JSON.parse(fs.readFileSync(path.join(home,".gemini/settings.json")));
+  assert(settings.mcpServers.skiff.httpUrl);assert.equal(settings.modelConfigs.overrides[0].modelConfig.generateContentConfig.thinkingConfig.thinkingLevel,"MEDIUM");
+  console.log(JSON.stringify({type:"init",session_id:"gemini-test"}));
+  console.log(JSON.stringify({type:"message",role:"assistant",delta:true,content:"hello account-only-secret"}));
+  console.log(JSON.stringify({type:"result",status:"success"}));
+}`,0o700);
+  const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))],{env:{
+    PATH:process.env.PATH,WORKSPACE_ROOT:workspace,CLOUD_AGENTS_DIR:base,SKIFF_USER_CLI_HOMES_DIR:profiles,
+    BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callback,PI_PORT:new URL(url).port,GEMINI_API_KEY:"synthetic-operator"
+  },stdio:["ignore","pipe","pipe"]});
+  let log="";
+  for(const stream of [child.stdout,child.stderr])stream.on("data",d=>log+=d);
+  t.after(async()=>{if(child.exitCode==null){child.kill();await once(child,"exit")}await close(core);await rm(base,{recursive:true,force:true})});
+  await wait(()=>fetch(url+"/healthz").then(r=>r.ok).catch(()=>false));
+  const send=(path,data,auth=secret)=>fetch(url+path,{method:"POST",headers:{Authorization:"Bearer "+auth},body:JSON.stringify({user_id:user,...data})});
+  const api="/internal/user-cli";
+  assert.equal((await send(api+"/probe",{},"wrong")).status,401);
+  const start=await (await send(api+"/login/start",{engine:"gemini"})).json();
+  assert.equal(start.flow,"callback_url");
+  const done=await send(api+"/login/"+start.session_id+"/callback",{callback:"4/fixture-once"});
+  assert.equal(done.status,200);
+  await wait(async()=> (await (await send(api+"/probe",{})).json()).logged_in_count===1);
+  const body={auth_kind:"cli_login",engine:"gemini",model:"gemini-3-flash",thinking:"medium",bot_id:bot,session_key:sha("personal"),
+    name:"fixture",persona:"test",memory:"",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",
+    message:"hello",token,turn_id:"1".repeat(32),skills:[]};
+  const reply=await send("/chat",body);assert.equal(reply.status,200);
+  const result=await reply.json();assert.equal(result.text,"hello [redacted]");
+  assert.notEqual((await send("/chat",{...body,user_id:"e".repeat(32)})).status,200);
+  assert.ok(!/private-fixture-state|fixture-once|account-only-secret|synthetic-operator|accounts\.google/.test(log));
+});
+
 test("member chat isolates native engines, bridges authorized tools, continues, streams, cancels and stages", {timeout:60000},async()=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"skiff-external-chat-")));
   const root=join(base,"workspaces"),agents=join(base,"cloud-agents"),other=join(root,"d".repeat(32),"private.txt");

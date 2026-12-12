@@ -1,0 +1,33 @@
+-- Stop writers first; run as the schema owner with psql -X -f.
+\set ON_ERROR_STOP on
+BEGIN;
+SELECT pg_advisory_xact_lock(4075139);
+DO $upgrade$
+DECLARE baseline text;
+BEGIN
+    SELECT checksum INTO STRICT baseline FROM schema_migrations WHERE version='001_initial.sql' FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM schema_migrations WHERE version<>'001_initial.sql') OR baseline NOT IN (
+      'd54719aeb5f4748e83f122083c2365a69ff8bbfea8175759ee0dd5dc56d9555a',
+      '1ed636e90620fb561e5717e307b54bfa35a985352a246a3593b8540cf74b4470'
+    ) THEN RAISE EXCEPTION 'unexpected baseline'; END IF;
+END
+$upgrade$;
+
+-- User CLI profiles contain selections only. Never persist login secrets.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_preferences jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS auth_kind text NOT NULL DEFAULT '';
+ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
+    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('pi','codex','claude','custom','agy','zcode','gemini'));
+ALTER TABLE node_agents DROP CONSTRAINT IF EXISTS node_agents_engine_check,
+    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('pi','codex','claude','custom','agy','zcode','gemini'));
+ALTER TABLE platform_cloud_agents DROP CONSTRAINT IF EXISTS platform_cloud_agents_engine_check,
+    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('pi','codex','claude','agy','zcode','gemini'));
+ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check,
+    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('pi','codex','claude','agy','zcode','gemini'));
+ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_check,
+    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('pi','codex','claude','agy','zcode','gemini'));
+INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false) ON CONFLICT DO NOTHING;
+INSERT INTO platform_settings(key,value) VALUES ('user_managed_models','true') ON CONFLICT DO NOTHING;
+
+UPDATE schema_migrations SET checksum='1ed636e90620fb561e5717e307b54bfa35a985352a246a3593b8540cf74b4470' WHERE version='001_initial.sql';
+COMMIT;

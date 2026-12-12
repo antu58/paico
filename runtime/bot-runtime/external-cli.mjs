@@ -8,6 +8,7 @@ export const sessionID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const historyPaths = {
   codex:[".codex/sessions",".codex/session_index.jsonl",".codex/history.jsonl"],
   claude:[".claude/projects"],
+  gemini:[".gemini/tmp"],
   agy:[".gemini/antigravity-cli/sessions",".gemini/antigravity-cli/conversations",".gemini/antigravity-cli/chats",".gemini/tmp"],
   zcode:[".zcode/sessions"]
 };
@@ -76,7 +77,7 @@ function npmPackage(path){
 }
 export async function stageExecutable(executable,home,options){
   // The system image is already read-only and contains no tenant data.
-  const system=process.platform==="darwin"?["/usr/bin","/bin","/opt/homebrew/Cellar","/opt/homebrew/bin"]:["/usr/bin","/usr/local/bin","/bin"];
+  const system=process.platform==="darwin"?["/usr/bin","/bin","/opt/homebrew/Cellar","/opt/homebrew/bin"]:["/usr/bin","/usr/local/bin","/usr/local/lib/node_modules","/bin"];
   if(system.some(dir=>pathInside(dir,executable.resolved)))return executable.resolved;
   const install=join(home,".skiff-cli");
   const pkg=npmPackage(executable.resolved);
@@ -92,7 +93,7 @@ export async function stageExecutable(executable,home,options){
 // Native clients discover linked directories but can skip linked SKILL.md
 // files. Only grant directory access after verifying its complete contents.
 export async function mountNativeSkills(engine,home,skills,files){
-  const configDir={codex:".codex",claude:".claude",agy:".gemini"}[engine];
+  const configDir={codex:".codex",claude:".claude",gemini:".gemini",agy:".gemini"}[engine];
   const allowed=[];
   for(const [i,file] of files.entries()){
     const skill=skills[i];
@@ -133,6 +134,11 @@ export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
       if(model)args.push("--model",model);
       if(thinkingLevels.claude.includes(thinking))args.push("--effort",thinking);
       break;
+    case "gemini":
+      args=["--output-format","stream-json"];
+      if(ref)args.push("--resume",ref);
+      if(model)args.push("--model",model);
+      return [...args,"--prompt="+prompt];
     case "agy": {
       args=["--output-format","stream-json"];
       if(ref)args.push("--resume",ref);

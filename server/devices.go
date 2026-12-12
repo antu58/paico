@@ -188,7 +188,7 @@ func (a *app) validateAgentModel(node, engine, model string) {
 	}
 }
 
-var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "pi": "Pi", "zcode": "ZCode"}
+var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "pi": "Pi", "zcode": "ZCode", "gemini": "Gemini CLI"}
 
 func validatedNodeAlias(raw json.RawMessage) string {
 	var alias *string
@@ -216,6 +216,7 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, cleanTelemetryRow(one(ctx, a.db, "SELECT "+nodeColumns+" FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
 		cleanCloudNodeRow(row, a.cloudAgentSnapshot())
+		a.projectSelection(ctx, a.db, p.UserID, row)
 	}))
 }
 
@@ -229,6 +230,7 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	if _, ok := i["default_worker_engine"]; !ok {
 		return
 	}
+	require(node != "cloud" || a.cloudPolicy.Load() == nil, 409, "请在云电脑模型设置中修改")
 	engine := configString(i, "default_worker_engine")
 	if node == "cloud" && engine == "pi" {
 		require(a.cloudAgentSnapshot().builtinOpen(), 409, cloudWorkerBuiltinClosed)
@@ -283,6 +285,13 @@ func (a *app) requireDevice(ctx context.Context, p actor, node, capability strin
 func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	if node == "cloud" {
+		if a.cloudPolicy.Load() != nil {
+			require(r.Method == "GET", 409, "请在云电脑模型设置中修改")
+			row := map[string]json.RawMessage{"node_id": jsonString("cloud"), "online": mustJSON(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND online", p.UserID))}
+			a.projectSelection(ctx, a.db, p.UserID, row)
+			jsonOut(w, 200, row["agents"])
+			return
+		}
 		require(r.Method == "GET" || r.Method == "PATCH", 409, cloudAgentManaged)
 		a.cloudAgentSyncMu.RLock()
 		defer a.cloudAgentSyncMu.RUnlock()
@@ -464,7 +473,7 @@ func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, e
 	return model, thinking
 }
 func validAgentKind(kind string) bool {
-	return kind == "pi" || kind == "codex" || kind == "claude" || kind == "agy" || kind == "zcode"
+	return kind == "pi" || kind == "codex" || kind == "claude" || kind == "agy" || kind == "zcode" || kind == "gemini"
 }
 func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")

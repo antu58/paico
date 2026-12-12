@@ -139,7 +139,33 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY (a.engine='pi') DESC,a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine (or the hosted built-in) runnable.
+	var cloud *platformChatDefaults
 	for idx := range nodes {
+		if nodes[idx].ID == "cloud" && a.cloudPolicy.Load() != nil {
+			nodes[idx].Engines = []string{}
+			nodes[idx].DefaultWorkerEngine = nil
+			if a.userManaged() {
+				pref := readCLI(ctx, q, p.UserID)
+				if pref.Completed {
+					cloud = pref.Exec
+				}
+			} else {
+				cloud = a.platformView().Exec
+			}
+			if cloud != nil {
+				nodes[idx].DefaultWorkerEngine = &cloud.Engine
+				ready := false
+				if a.userManaged() {
+					ready = a.personalWorkerReady(ctx, q, p.UserID, cloud.Engine)
+				} else {
+					ready = a.agentReady(ctx, q, p.UserID, "cloud", cloud.Engine, true)
+				}
+				if ready && nodes[idx].Online {
+					nodes[idx].Engines = []string{cloud.Engine}
+				}
+			}
+			continue
+		}
 		available := []string{}
 		for _, kind := range nodes[idx].Engines {
 			if allowedEngine[kind] && nodes[idx].Online && a.agentReady(ctx, q, p.UserID, nodes[idx].ID, kind, true) {
@@ -165,6 +191,34 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	selected, status := selectExecutionNode(nodes, explicit, last.String)
 	if status != "ready" {
 		return executionRoute{Status: status, Message: "请选择本次设备；成功执行后将记住该选择。", Options: options}
+	}
+	if selected.ID == "cloud" && a.cloudPolicy.Load() != nil {
+		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}
+		if a.userManaged() {
+			if _, ok := a.cloudPreference(ctx, q, p.UserID); !ok || cloud == nil {
+				route.Status = "cloud_agent_setup_required"
+				route.Message = setupRequired
+				return route
+			}
+		}
+		if !selected.Online {
+			route.Status = "node_offline"
+			route.Message = "云电脑不在线"
+			return route
+		}
+		ready := cloud != nil && slices.Contains(selected.Engines, cloud.Engine)
+		if ready {
+			route.Engine, route.Model, route.Thinking = cloud.Engine, cloud.Model, cloud.Thinking
+		}
+		if !ready {
+			route.Status = "agent_unavailable"
+			route.Message = "云电脑执行智能体不可用"
+			return route
+		}
+		route.Options = nil
+		route.Status = "ready"
+		route.Message = "已锁定设备 " + selected.Name + " · " + route.Engine
+		return route
 	}
 	selectedEngine := readyExecutionEngine(selected)
 	builtinClosed := selected.ID == "cloud" && !a.cloudAgentSnapshot().builtinOpen()

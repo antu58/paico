@@ -1,6 +1,6 @@
 import { Badge, Button, Field, Select, ProgressBar, Switch, Text } from "@fluentui/react-components";
 import { ArrowSync20Regular } from "@fluentui/react-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { PaginatedList } from "../../shared/ListView";
 import { AccountError } from "../identity/auth";
 import { AutoRevalidate, Notice, PageHeader, ResponsiveTable } from "../identity/components";
@@ -71,6 +71,8 @@ export interface CloudAgentsResponse {
   runtime_reachable: boolean;
   agents: CloudAgentEntry[];
   chat_defaults: ChatDefaultsView;
+  exec_defaults?: ChatDefaultsView;
+  user_managed_models?: boolean;
 }
 
 const isBuiltin = (agent: CloudAgentEntry) => agent.is_builtin || agent.engine === "pi";
@@ -196,8 +198,8 @@ function chatUnavailableReason(agent: CloudAgentEntry) {
 function modelName(agent: CloudAgentEntry | undefined, id: string) {
   return agent?.models?.find(model => model.id === id)?.name || id || "—";
 }
-function ChatDefaultsForm({ data, busy, save }: { data: CloudAgentsResponse; busy: boolean; save: (value: ChatDefaults) => void }) {
-  const config = data.chat_defaults;
+function ChatDefaultsForm({ data, busy, save, execution, children }: { children: ReactNode; data: CloudAgentsResponse; busy: boolean; save: (value: ChatDefaults) => void; execution: boolean }) {
+  const config = execution && data.exec_defaults ? data.exec_defaults : data.chat_defaults;
   const [draft, setDraft] = useState<ChatDefaults>(config);
   const { engine, model, thinking } = config;
   useEffect(() => setDraft({ engine, model, thinking }), [engine, model, thinking]);
@@ -208,20 +210,23 @@ function ChatDefaultsForm({ data, busy, save }: { data: CloudAgentsResponse; bus
   const levels = selectedModel?.supported_thinking_levels || [];
   const missingModel = !!draft.model && !models.some(model => model.id === draft.model);
   const missingThinking = !!draft.thinking && !levels.includes(draft.thinking);
-  const ready = chatReady(selected);
+  const ready = chatReady(selected) && (!execution || !!selected?.enabled);
   const dirty = draft.engine !== engine || draft.model !== model || draft.thinking !== thinking;
   const blocked = busy || !ready || (missingModel && models.length > 0) || missingThinking || !dirty;
   const follow = selected?.engine === "pi" ? "跟随「模型配置」默认模型" : "跟随智能体默认";
   return <section className="cloud-chat-defaults" aria-labelledby="cloud-chat-defaults-title">
+    <div className="cloud-config-header">
     <div className="cloud-chat-defaults-heading">
-      <h2 id="cloud-chat-defaults-title">平台默认对话引擎</h2>
-      <Text size={300} className="cloud-agent-secondary">{config.available ? "当前生效" : "当前配置"}：{engineName(active)} / {modelName(active, config.effective_model)}{config.effective_thinking ? ` / ${thinkingNames[config.effective_thinking] || config.effective_thinking}` : ""}</Text>
+      <h2 id="cloud-chat-defaults-title">{execution ? "平台默认执行引擎" : "平台默认对话引擎"}</h2>
+      <Text size={300} className="cloud-agent-secondary">{config.available && !data.user_managed_models ? "当前生效" : "当前配置"}：{engineName(active)} / {modelName(active, config.effective_model)}{config.effective_thinking ? ` / ${thinkingNames[config.effective_thinking] || config.effective_thinking}` : ""}</Text>
     </div>
-    {!config.available ? <Notice intent="warning">当前平台默认对话配置暂不可用，请选择就绪的智能体和模型。</Notice> : null}
+    {children}
+    </div>
+    {!config.available ? <Notice intent="warning">当前平台默认配置暂不可用，请选择就绪的智能体和模型。</Notice> : null}
     <div className="cloud-chat-defaults-form">
-      <Field label="默认对话引擎">
+      <Field label={execution ? "默认执行引擎" : "默认对话引擎"}>
         <Select value={draft.engine} disabled={busy} onChange={event => setDraft({ engine: event.target.value, model: "", thinking: "" })}>
-          {data.agents.map(agent => <option key={agent.engine} value={agent.engine} disabled={!chatReady(agent)}>
+          {data.agents.filter(agent => !execution || agent.enabled || agent.engine === draft.engine).map(agent => <option key={agent.engine} value={agent.engine} disabled={!chatReady(agent)}>
             {engineName(agent)}{chatReady(agent) ? "" : ` · ${chatUnavailableReason(agent)}`}
           </option>)}
         </Select>
@@ -248,6 +253,7 @@ function ChatDefaultsForm({ data, busy, save }: { data: CloudAgentsResponse; bus
 export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
   const [data, setData] = useState<CloudAgentsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [execution, setExecution] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [now, setNow] = useState(Date.now);
   const pending = useRef(false);
@@ -293,20 +299,26 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
       notify(enabled ? "已开放云电脑智能体" : "已关闭云电脑智能体");
     } catch (error) {
       const defaultInUse = !enabled && isBuiltin(agent) && error instanceof AccountError && error.payload?.code === "DEFAULT_CHAT_ENGINE_IN_USE";
-      onError(safeError(error, defaultInUse ? "请先保存可用的平台默认对话引擎，再关闭内置托管" : enabled ? "开放智能体失败，请稍后重试" : "关闭智能体失败，请稍后重试"));
+      if (error instanceof AccountError && error.payload?.code === "PLATFORM_MODEL_REQUIRED") onError("请先选择替代模型，或切回用户自行配置");
+      else onError(safeError(error, defaultInUse ? "请先保存可用的平台默认对话引擎，再关闭内置托管" : enabled ? "开放智能体失败，请稍后重试" : "关闭智能体失败，请稍后重试"));
     }
     finally { pending.current = false; setMutating(false); }
   }
 
-  async function saveDefaults(value: ChatDefaults) {
+  async function saveDefaults(value: ChatDefaults | {exec: ChatDefaults} | {user_managed_models: boolean}) {
     if (busy || pending.current) return;
     pending.current = true;
     setMutating(true);
     let builtinClosed = false;
     try {
       setData(await client.request<CloudAgentsResponse>(ADMIN_CLOUD_CHAT_DEFAULTS, { method: "PATCH", body: JSON.stringify(value) }));
-      notify("已保存平台默认对话引擎，所有派派后续对话将自动生效");
+      notify("user_managed_models" in value ? (value.user_managed_models ? "已切换为用户自行配置" : "已切换为平台统一配置") :
+        "exec" in value ? "已保存平台默认执行引擎" : data?.user_managed_models ? "已保存平台默认对话引擎" : "已保存平台默认对话引擎，所有派派后续对话将自动生效");
     } catch (error) {
+      if (error instanceof AccountError && error.payload?.code === "PLATFORM_MODEL_REQUIRED") {
+        onError("请先配置可用的对话和执行模型，并开放执行引擎");
+        return;
+      }
       builtinClosed = error instanceof AccountError && error.payload?.code === "CLOUD_BUILTIN_CLOSED";
       onError(safeError(error, builtinClosed ? "请先开放内置托管，再设为平台默认对话引擎" : "保存失败，请确认智能体和模型仍然可用"));
     } finally {
@@ -324,7 +336,17 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
     {data?.runtime_reachable === false ? <div className="cloud-agent-runtime-notice"><Notice intent="warning">云端运行时暂不可达，当前显示持久化配置</Notice></div> : null}
   </>}>
     {rows => <>
-      {data?.chat_defaults ? <ChatDefaultsForm data={data} busy={busy} save={value => void saveDefaults(value)} /> : null}
+      {data?.chat_defaults ? <ChatDefaultsForm key={String(execution)} data={data} busy={busy} execution={execution}
+        save={value => void saveDefaults(execution ? { exec: value } : value)}>
+      {data.exec_defaults ? <div className="cloud-model-mode">
+        <Switch label="用户自行配置模型" checked={!!data.user_managed_models} disabled={busy}
+          onChange={(_, change) => void saveDefaults({user_managed_models: change.checked})} />
+        <div role="group" aria-label="平台默认模型">
+          <Button size="small" appearance={execution ? "subtle" : "secondary"} aria-pressed={!execution} disabled={busy} onClick={() => setExecution(false)}>对话</Button>
+          <Button size="small" appearance={execution ? "secondary" : "subtle"} aria-pressed={execution} disabled={busy} onClick={() => setExecution(true)}>执行</Button>
+        </div>
+      </div> : null}
+      </ChatDefaultsForm> : null}
       <h2 className="cloud-agent-table-title">云电脑智能体列表</h2>
       <ResponsiveTable headers={["智能体", "状态", "版本", "可用模型", "共享剩余用量", "对用户开放"]}>
       {rows.map(agent => {

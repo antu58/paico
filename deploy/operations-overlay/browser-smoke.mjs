@@ -56,6 +56,8 @@ const cloudAgents = [
   { engine: 'agy', name: 'Agy', enabled: true, found: true, runnable: true, available: true, status: 'available', version: '1.20.3', model_count: 8, default_model: 'gemini-3.1-pro', default_thinking:'high', models:[{id:'gemini-3.1-pro',supported_thinking_levels:['low','high'],default_thinking:'high'},{id:'gemini-flash',supported_thinking_levels:['low'],default_thinking:'low'}], quota: { scope: 'shared', windows: [{ group: 'Gemini Models', name: '5h', used_percent: 39, resets_at: later(3) }, { group: 'Claude and GPT models', name: '5h', used_percent: 100, resets_at: later(1) }, { group: 'Gemini Models', name: '7d', used_percent: 9, resets_at: later(48) }, { group: 'Claude and GPT models', name: '7d', used_percent: 57, resets_at: later(94) }] } },
   { engine: 'zcode', name: 'ZCode', enabled: false, found: false, runnable: false, available: false, status: 'not_installed', model_count: 0 },
 ].map(agent => ({ is_builtin: false, protected: false, ...agent, installation_path: '/private/test-fixture-agent', credential: 'fixture-secret-not-for-display' }));
+let userManagedModels = true;
+let execDefaults = {engine:'pi',model:'',thinking:''};
 let chatDefaults = {engine:'pi',model:'',thinking:''};
 const cloudAgentsResponse = () => {
   const selected = cloudAgents.find(agent => agent.engine === chatDefaults.engine);
@@ -64,6 +66,8 @@ const cloudAgentsResponse = () => {
   const available = selected.available && (selected.engine === 'pi' ? selected.enabled : runtimeReachable);
   return { scanned_at: scannedAt, runtime_reachable: runtimeReachable,
     agents: cloudAgents.map(agent => agent.engine === 'pi' ? { ...agent, shared_quota: managedQuota } : { ...agent, available: agent.available && runtimeReachable }),
+    user_managed_models: userManagedModels,
+    exec_defaults: {...execDefaults, effective_engine:execDefaults.engine, effective_model:execDefaults.model, effective_thinking:execDefaults.thinking, available:true},
     chat_defaults: {...chatDefaults,effective_engine:selected.engine,effective_model:effectiveModel,effective_thinking:effectiveThinking,available}
   };
 };
@@ -176,6 +180,11 @@ const server = createServer(async (req, res) => {
         return json(res, cloudAgentsResponse());
       }
       if (route === chatDefaultsRoute && req.method === 'PATCH') {
+        if (typeof payload.user_managed_models === 'boolean') {
+          userManagedModels = payload.user_managed_models;
+          return json(res,cloudAgentsResponse());
+        }
+        if(payload.exec) {execDefaults = payload.exec; return json(res,cloudAgentsResponse())}
         assert.deepEqual(Object.keys(payload), ['engine','model','thinking']);
         const agent = cloudAgents.find(agent => agent.engine === payload.engine);
         if (agent?.is_builtin && !agent.enabled) {
@@ -330,6 +339,22 @@ async function smokeCloudAgents() {
   const save = button('保存默认配置');
   const builtin = row('内置托管');
   const builtinSwitch = builtin.getByRole('switch', { name: '对用户开放 默认（内置托管）' });
+  const mode = page.getByRole('switch',{name:'用户自行配置模型'});
+  assert.equal(await mode.isChecked(),true);
+  await mode.click();
+  await page.waitForFunction(()=>!document.querySelector('.cloud-model-mode input').checked);
+  await button('执行').click();
+  await page.getByLabel('默认执行引擎',{exact:true}).selectOption('agy');
+  await save.click();
+  await page.waitForFunction(()=>document.querySelector('.cloud-chat-defaults-form button').disabled);
+  await screenshot('cloud-policy-exec');
+  await mode.click();
+  await button('对话').click();
+  await engineField.waitFor();
+  assert.equal(await mode.isChecked(),true);
+  assert.equal(execDefaults.engine,'agy');
+  await mode.click();
+  await page.waitForFunction(()=>!document.querySelector('.cloud-model-mode input').checked);
   const replacementRequired = '请先保存可用的平台默认对话引擎，再关闭内置托管';
   assert.equal(await engineField.inputValue(),'pi');
   assert.equal(await modelField.inputValue(),'');
@@ -496,7 +521,7 @@ async function smokeCloudAgents() {
   ];
   await button('重新扫描').click();
   await waitText('云端运行时暂不可达，当前显示持久化配置');
-  await waitText('当前平台默认对话配置暂不可用，请选择就绪的智能体和模型。');
+  await waitText('当前平台默认配置暂不可用，请选择就绪的智能体和模型。');
   await page.getByText('当前配置：Agy / gemini-flash / 低',{exact:true}).waitFor();
   await tokenPlan.getByText('额度查询未授权', { exact: true }).waitFor();
   await codingPlan.getByText('暂无共享额度数据', { exact: true }).waitFor();

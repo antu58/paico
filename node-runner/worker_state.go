@@ -69,7 +69,7 @@ func readPrivateStateBounded(root, path string, max int64, prefix bool) ([]byte,
 	}
 	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) || !singleCacheLink(f) {
 		return nil, errors.New("worker state file changed")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))

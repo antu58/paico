@@ -17,7 +17,7 @@ WORKDIR /opt/skiff
 COPY runtime/bot-runtime/package.json runtime/bot-runtime/package-lock.json ./
 RUN npm ci --omit=dev && ln -s /opt/skiff/node_modules/.bin/pi /usr/local/bin/pi \
     && mkdir -p /data/worker-workspaces /data/cloud-agents/bin /data/cloud-agents/home \
-    && chown -R 1000:1000 /data
+    && install -d -m 0700 /data/user-cli-homes && chown -R 1000:1000 /data
 COPY --from=runner /out/node-runner /usr/local/bin/node-runner
 COPY --from=sandbox /tmp/skiff-sandbox /usr/local/bin/skiff-sandbox
 ENV HOME=/data/cloud-agents/home PATH=/data/cloud-agents/bin:/usr/local/bin:/usr/bin:/bin

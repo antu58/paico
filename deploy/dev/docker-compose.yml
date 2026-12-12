@@ -224,6 +224,7 @@ services:
       MEMORY_UPKEEP_COOLDOWN: ${MEMORY_UPKEEP_COOLDOWN:-6h}
       MEMORY_UPKEEP_PRESSURE_RATIO: ${MEMORY_UPKEEP_PRESSURE_RATIO:-0.85}
       BOT_RUNTIME_URL: http://skiff-bot-runtime:8090
+      SKIFF_CLOUD_AUTH_MODE: ${SKIFF_CLOUD_AUTH_MODE:-user_cli}
       NO_PROXY: skiff-server,skiff-resource,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
       no_proxy: skiff-server,skiff-resource,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
       BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:-${PI_RUNTIME_SECRET:?run render.py}}
@@ -411,6 +412,7 @@ services:
       SKIFF_CALLBACK_URL: http://skiff-server:8080
       BOT_WORKSPACES_DIR: /data/bot-workspaces
       CLOUD_AGENTS_DIR: /data/cloud-agents
+      SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
       PI_IDLE_SECONDS: ${PI_IDLE_SECONDS:-120}
       SKIFF_BAILIAN_QUOTA_PLAN: ${SKIFF_BAILIAN_QUOTA_PLAN:-}
       SKIFF_BAILIAN_QUOTA_CLI: ${SKIFF_BAILIAN_QUOTA_CLI:-}
@@ -419,6 +421,7 @@ services:
     volumes:
       - bot-workspaces:/data/bot-workspaces
       - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents
+      - user-cli-homes:/data/user-cli-homes
       - ${SKIFF_SECRETS_DIR:?}/../bailian-quota/cli:/opt/skiff-bailian-quota/cli:ro
       - ${SKIFF_SECRETS_DIR:?}/../bailian-quota/home:/var/lib/skiff-bailian-quota
     networks: [runtime]
@@ -446,9 +449,11 @@ services:
       RESOURCE_SERVICE_URL: http://skiff-resource:8080
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       WORKER_WORKSPACES_DIR: /data/worker-workspaces
+      SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
     volumes:
       - worker-workspaces:/data/worker-workspaces
       - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents:ro
+      - user-cli-homes:/data/user-cli-homes:ro
     networks: [runtime]
     depends_on:
       skiff-server: {condition: service_healthy}
@@ -650,6 +655,7 @@ networks:
   runtime:
 
 volumes:
+  user-cli-homes:
   event-data:
   event-config:
   postgres-data:

@@ -17,5 +17,6 @@ func (a *app) lookupNodes(ctx context.Context, q querier, p actor, project strin
  FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') AND (NOT $3 OR n.online)
  ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID, project, onlineOnly, pq.Array(snapshot.activeEngines()), snapshot.builtinOpen()), func(row map[string]json.RawMessage) {
 		cleanCloudNodeRow(row, snapshot)
+		a.projectSelection(ctx, q, p.UserID, row)
 	})
 }

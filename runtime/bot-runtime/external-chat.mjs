@@ -1,3 +1,4 @@
+import { personalAgent } from "./user-cli.mjs";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
@@ -124,6 +125,10 @@ class ChatResult {
         if(text.length)this.answer(text.join("\n"));
       }
       if(e.type==="result"){this.answer(e.result);this.failed||=e.is_error===true;this.terminal=true}
+    }else if(this.engine==="gemini"){
+      if(e.type==="init")this.reference(e.session_id);
+      if(e.type==="message"&&e.role==="assistant"&&typeof e.content==="string")this.answer((e.delta?this.text:"")+e.content);
+      if(e.type==="result"){this.terminal=true;this.failed||=e.status!=="success"}
     }else if(this.engine==="agy"){
       if(e.event==="init")this.reference(e.conversation_id);
       // Agy emits step updates with an index/type. Render only explicitly
@@ -150,7 +155,7 @@ class ChatResult {
       // A native reference, when provided, must be consistent on resume.
       if(e.type==="worker_result"||e.type==="result"){
         this.reference(e.session_ref||e.session_id);
-        this.answer(e.summary??e.result??e.text);this.thought(e.thinking);
+        this.answer(e.summary??e.response??e.result??e.text);this.thought(e.thinking);
         this.failed||=e.failed===true||e.is_error===true;this.terminal=true;
       }else if(e.type==="session.started")this.reference(e.session_id);
     }
@@ -344,14 +349,22 @@ export async function externalChat(body,control,ctx){
     ctx.staged?.();
     await rm(home,{recursive:true,force:true});
     await ensureDescendant(dir,"ext-home");
-    const sourceEnv={...process.env};
-    const location=await agentLocation(sourceEnv),executable=await resolveAgent(engine,location);
+    if(body.auth_kind&&body.auth_kind!=="cli_login")throw failure();
+    const personal=body.auth_kind==="cli_login";
+    const account=personal?await personalAgent(body.user_id,engine):null;
+    if(personal){
+      const cap=account?.agent.models.find(m=>m.id===model);
+      if(!account?.agent.logged_in||!cap||(cap.supported_thinking_levels.length?!cap.supported_thinking_levels.includes(thinking):!!thinking))throw failure();
+    }
+    const sourceEnv=account?.sourceEnv??{...process.env};
+    const location=account?.location??await agentLocation(sourceEnv),executable=account?.executable??await resolveAgent(engine,location);
     if(!executable)throw failure();
-    const {files,secrets}=await agentConfiguration(engine,location,sourceEnv);
+    const {files,secrets}=account?.config??await agentConfiguration(engine,location,sourceEnv);
     const bin=await stageExecutable(executable,home,options);
     for(const [name,content] of files){
+      if(engine==="gemini"&&name===".gemini/settings.json")continue;
       // Unattended turns may use the account login, never its plugins, hooks or other MCP servers.
-      if(upkeep&&!/(?:^|\/)(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token)$/.test(name))continue;
+      if(upkeep&&!/(?:^|\/)(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token|credential-secret|credential-source|selection\.json)$/.test(name))continue;
       const path=join(home,name);
       await checkQuota(Buffer.byteLength(content));checkAbort();
       await mkdir(dirname(path),{recursive:true,mode:0o700});
@@ -381,13 +394,18 @@ export async function externalChat(body,control,ctx){
       attached.map(path=>"\nImage attachment: attachments/"+path.split("/").at(-1)).join(""));
     let ref=state?.ref||"";
     await checkQuota(Buffer.byteLength(prompt));checkAbort();
-    const args=argumentsFor({engine,model,thinking},ref,prompt,workspace,engine==="agy"?cachedAgyFamilies(executable.file,location,files,sourceEnv):undefined);
+    const args=argumentsFor({engine,model,thinking},ref,prompt,workspace,engine==="agy"?account?.rawAgyFamilies??cachedAgyFamilies(executable.file,location,files,sourceEnv):undefined);
     const beforePrompt=(...flags)=>args.splice(args.length-2,0,...flags);
     const writeConfig=async(path,value)=>{
       const content=JSON.stringify(value);await checkQuota(Buffer.byteLength(content));checkAbort();
       await mkdir(dirname(path),{recursive:true,mode:0o700});await writeFile(path,content,{flag:"wx",mode:0o600});
     };
-    if(engine==="agy"){
+    if(engine==="gemini"){
+      const settings={security:{auth:{selectedType:"oauth-personal"}},mcpServers:{skiff:{httpUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken},trust:true}}};
+      if(thinking)settings.modelConfigs={overrides:[{match:{model},modelConfig:{generateContentConfig:{thinkingConfig:{thinkingLevel:thinking.toUpperCase()}}}}]};
+      if(upkeep)settings.tools={core:[]};
+      await writeConfig(join(home,".gemini/settings.json"),settings);
+    }else if(engine==="agy"){
       await writeConfig(join(home,".gemini/config/mcp_config.json"),{mcpServers:{skiff:{disabled:false,serverUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}});
       if(upkeep){
         const permissions={allow:[...memoryToolNames,...(body.session_title_write===true?["update_session_title"]:[])].map(name=>"mcp(skiff/"+name+")"),deny:["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"]};
@@ -413,7 +431,10 @@ export async function externalChat(body,control,ctx){
         config.permission={mode:"guarded",allowedTools:[...memoryToolNames,...(body.session_title_write===true?["update_session_title"]:[])].map(name=>"mcp__skiff__"+name),disallowedTools:["Bash","Edit","Write","WebFetch","WebSearch","Agent"]};
       }
       await writeConfig(join(home,".zcode/cli/config.json"),config);
-      if(ref)args.splice(1,0,"--resume",ref);
+      if(personal&&files.has(".zcode/v2/credentials.json")){
+        env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=join(home,".zcode/v2/selection.json");
+        args.splice(0,args.length,"--output-format","stream-json","--prompt="+prompt);
+      }else if(ref)args.splice(1,0,"--resume",ref);
     }
     const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
     const result=new ChatResult(engine,ref);
@@ -425,7 +446,7 @@ export async function externalChat(body,control,ctx){
       await refreshRedactor();checkAbort();
       streamed=cleanReply(text);if(streamed)onDelta(streamed);
     },projection?async(text,final)=>{await refreshRedactor();checkAbort();projection.update(text,final)}:null);
-    if(engine==="codex")await recordCodexUsage(home,location).catch(()=>{});
+    if(!personal&&engine==="codex")await recordCodexUsage(home,location).catch(()=>{});
     await refreshRedactor();checkAbort();
     ref=result.ref;
     if(ref&&clean(ref)!==ref||engine!=="zcode"&&!ref)throw unrecoverable();

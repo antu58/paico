@@ -104,7 +104,7 @@ func parseConfig(path string) (config, error) {
 		delete(c.Engines, "builtin_pi")
 	}
 	for name, e := range c.Engines {
-		if name != "pi" && name != "codex" && name != "claude" && name != "agy" && name != "zcode" {
+		if name != "pi" && name != "codex" && name != "claude" && name != "agy" && name != "zcode" && name != "gemini" {
 			return c, fmt.Errorf("unsupported engine %s", name)
 		}
 		if e.Executable == "" {
@@ -573,6 +573,15 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		if j.Thinking != "" {
 			args = append(args, "--effort", j.Thinking)
 		}
+	case "gemini":
+		args = []string{"--output-format", "stream-json"}
+		if j.SessionRef != "" {
+			args = append(args, "--resume", j.SessionRef)
+		}
+		if j.Model != "" {
+			args = append(args, "--model", j.Model)
+		}
+		return append(args, "--prompt="+prompt)
 	case "agy":
 		args = []string{"--output-format", "stream-json"}
 		if j.SessionRef != "" {
@@ -818,7 +827,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	resume := len(j.ResumeHistory) > 0
-	sessionEngine := j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy" || j.Engine == "pi"
+	sessionEngine := j.Engine == "gemini" || j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy" || j.Engine == "pi"
 	var saved workerSession
 	var refErr error
 	if resume {
@@ -867,7 +876,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	agentEnv := safeEnv()
 	var home, piProfile string
 	if c.shared != nil {
-		home, err = prepareSharedHome(c, j.Engine)
+		if j.AuthKind == "cli_login" {
+			home, err = prepareUserHome(c, j)
+		} else {
+			home, err = prepareSharedHome(c, j.Engine)
+		}
 		if err != nil {
 			fail("task login preparation failed")
 			return
@@ -935,7 +948,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	if j.Engine == "agy" && resume && !firstLaunch {
+	if (j.Engine == "agy" || j.Engine == "gemini") && resume && !firstLaunch {
 		// Agy's conversation database is owned and validated by the CLI.
 		// Only pass the exact runner-recorded ID, never --continue (latest).
 		promptJob.SessionRef = saved.Ref
@@ -951,9 +964,19 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	promptJob.Task += taskDirectoryContext(c, routerDir, approved, project.dir)
 	var d modelDiscovery
 	if j.Engine == "agy" {
-		d = c.agyModels.executionDiscovery(e.Executable)
+		if c.shared != nil && j.AuthKind == "cli_login" {
+			d = parseAgyModels(readProbeFile(filepath.Join(home, ".paico-models.json")))
+		} else {
+			d = c.agyModels.executionDiscovery(e.Executable)
+		}
 	}
 	args := executionArguments(promptJob, e, files, paths, d)
+	if c.shared != nil && j.AuthKind == "cli_login" && j.Engine == "zcode" {
+		if _, err := os.Stat(filepath.Join(home, ".zcode/v2/credentials.json")); err == nil {
+			agentEnv = withEnv(agentEnv, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", filepath.Join(home, ".zcode/v2/selection.json"))
+			args = []string{"--output-format", "stream-json", "--prompt=" + args[len(args)-1]}
+		}
+	}
 	if j.Engine == "agy" {
 		args = project.agyArguments(args, promptJob.SessionRef)
 	}
@@ -1009,7 +1032,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	cmd := exec.CommandContext(ctx, e.Executable, args...)
 	if c.shared != nil {
-		if err := hostCall(ctx, "POST", c.Server+"/internal/cloud-node/workers/"+j.ID+"/admit", cache.bearer(), nil, &struct{}{}); err != nil {
+		if err := hostCall(ctx, "POST", c.Server+"/internal/cloud-node/workers/"+j.ID+"/admit", cache.bearer(), map[string]string{"auth_kind": j.AuthKind}, &struct{}{}); err != nil {
 			fail("云电脑执行引擎未开放或不可用")
 			return
 		}
@@ -1021,6 +1044,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	cmd.WaitDelay = 5 * time.Second
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
 	result.paths, result.task = paths, j.Task
+	if c.shared != nil && j.AuthKind == "cli_login" {
+		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
+	}
 	result.live = &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
 	if conn.progress {
 		result.firstOutput = func() { _ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
@@ -1030,6 +1056,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	stderrProgress := &progressTextWriter{observer: &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}}
 	cmd.Stdout = io.MultiWriter(result, stdoutDiagnostic)
 	cmd.Stderr = io.MultiWriter(diagnostic, stderrProgress)
+	if c.shared != nil && j.AuthKind == "cli_login" {
+		cmd.Stderr = io.Discard
+	}
 	if conn.progress {
 		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
 	}
@@ -1048,7 +1077,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	sessionRef := result.sessionRef
-	if j.Engine == "agy" && promptJob.SessionRef != "" && sessionRef != "" && sessionRef != promptJob.SessionRef {
+	if (j.Engine == "agy" || j.Engine == "gemini") && promptJob.SessionRef != "" && sessionRef != "" && sessionRef != promptJob.SessionRef {
 		fail(unrecoverableSession)
 		return
 	}
@@ -1073,7 +1102,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	if (j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy") && sessionRef != "" {
+	if (j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy" || j.Engine == "gemini") && sessionRef != "" {
 		if err := saveSessionRef(c, j.ID, j.Engine, sessionRef); err != nil {
 			fail("task session persistence failed")
 			return
@@ -1081,6 +1110,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	suspend := func(q *protocol.WorkerQuestionPayload) *protocol.WorkerQuestionPayload {
 		if c.shared != nil {
+			if j.AuthKind == "cli_login" {
+				if err := removeProfile(c.StateDir, j.Engine); err != nil {
+					fail("task login cleanup failed")
+					return nil
+				}
+			}
 			if err := c.publishWorker(ctx, cache.bearer(), []workerChange{{c.StateDir, sharedStateDir(c, j.ID)}}); err != nil {
 				fail(storageReason(err))
 				return nil
@@ -1235,6 +1270,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.Engines, registration.Capabilities = names, c.capabilities()
 	registration.WorkerLiveProgressSupported = true
 	registration.ProbeAgentsSupported = c.shared == nil
+	registration.UserCLISupported = c.shared != nil
 	if err = conn.send(registration); err != nil {
 		return err
 	}

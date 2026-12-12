@@ -21,7 +21,7 @@ import (
 	"github.com/antu58/skiff/packages/protocol"
 )
 
-var externalEngines = []string{"codex", "claude", "agy", "pi", "zcode"}
+var externalEngines = []string{"codex", "claude", "agy", "pi", "zcode", "gemini"}
 
 func extendAgentPath() {
 	home, _ := os.UserHomeDir()
@@ -196,6 +196,9 @@ func (d *modelDiscovery) addJSONModels(value any) {
 				}
 				if id == "" {
 					id = field(m, "model")
+				}
+				if id == "" {
+					id = field(m, "modelId")
 				}
 				d.addNamed(id, field(m, "name"))
 				if (m["is_default"] == true || m["default"] == true) && d.defaultModel == "" {
@@ -617,6 +620,25 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		if d.defaultModel == "" {
 			d.defaultModel = "sonnet"
 		}
+	case "gemini":
+		ready = hasAuthFields(probeJSONFile(root(".gemini", "oauth_creds.json"))) || field(probeJSONFile(root(".gemini", "google_accounts.json")), "active") != "" || hasEnv("GEMINI_API_KEY", "GOOGLE_API_KEY")
+		cfg := probeJSONFile(root(".gemini", "settings.json"))
+		model, _ := cfg["model"].(map[string]any)
+		d.defaultModel = field(model, "name")
+		if d.defaultModel == "" {
+			d.defaultModel = field(cfg, "model")
+		}
+		d.defaultThinking = strings.ToLower(field(model, "thinkingLevel"))
+		d.addJSONModels(cfg["models"])
+		d.addJSONModels(probeJSONFile(root(".gemini", "models.json"))["models"])
+		if ready && !localOnly && len(d.models) == 0 {
+			data := probeCommand(ctx, e.Executable, "models", "list", "--output-format", "json")
+			d.addJSONModels(probeJSON(data)["models"])
+			var rows []any
+			if json.Unmarshal(data, &rows) == nil {
+				d.addJSONModels(rows)
+			}
+		}
 	case "agy":
 		key, authenticated := agyCredentials(home, e.Executable)
 		ready = authenticated
@@ -690,7 +712,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		if cfg == nil {
 			cfg = probeJSONFile(root(".config", "zcode", "config.json"))
 		}
-		ready = hasAuthFields(probeJSONFile(root(".zcode", "auth.json"))) || hasAuthFields(cfg) || len(e.Args) > 0 || hasEnv("ZCODE_API_KEY")
+		ready = hasAuthFields(probeJSONFile(root(".zcode", "auth.json"))) || len(probeJSONFile(root(".zcode", "v2", "credentials.json"))) > 0 || hasAuthFields(cfg) || len(e.Args) > 0 || hasEnv("ZCODE_API_KEY")
 		d.defaultModel, d.defaultThinking = field(cfg, "model"), field(cfg, "thinking")
 		d.addJSONModels(cfg["models"])
 	}
@@ -731,7 +753,23 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	slices.Sort(d.models)
 	p.DefaultModel, p.DefaultThinking = d.defaultModel, d.defaultThinking
 	for _, id := range d.models {
-		p.Models = append(p.Models, protocol.AgentModelCapability{ID: id, Name: id, IsDefault: id == d.defaultModel, SupportedThinkingLevels: levels, DefaultThinking: d.defaultThinking})
+		supported, effort := levels, d.defaultThinking
+		if name == "gemini" {
+			switch {
+			case strings.HasPrefix(id, "gemini-3-pro"), strings.HasPrefix(id, "gemini-3.0-pro"):
+				supported = []string{"low", "high"}
+				if effort == "medium" {
+					effort = "low"
+				}
+			case !strings.HasPrefix(id, "gemini-3") && !strings.HasPrefix(id, "gemini-4"):
+				supported = nil
+				effort = ""
+			}
+			if id == d.defaultModel {
+				p.DefaultThinking = effort
+			}
+		}
+		p.Models = append(p.Models, protocol.AgentModelCapability{ID: id, Name: id, IsDefault: id == d.defaultModel, SupportedThinkingLevels: supported, DefaultThinking: effort})
 	}
 	return p
 }

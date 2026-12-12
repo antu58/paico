@@ -293,13 +293,40 @@ func (s *workerSummary) flush() {
 }
 
 func (s *workerSummary) event(line []byte) {
+	if s.engine == "gemini" {
+		var e struct {
+			Type, Role, Content, Status string
+			SessionID                   string `json:"session_id"`
+			Delta                       bool
+		}
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		switch e.Type {
+		case "init":
+			if sessionIDPattern.MatchString(e.SessionID) {
+				s.sessionRef = e.SessionID
+			}
+		case "message":
+			if e.Role == "assistant" {
+				if !e.Delta {
+					s.summary = ""
+				}
+				s.set(s.summary + e.Content)
+				s.live.delta(e.Content)
+			}
+		case "result":
+			s.failed = e.Status != "success"
+		}
+		return
+	}
 	if s.engine == "agy" {
 		s.agyEvent(line)
 		return
 	}
 	var event struct {
 		Type                  string
-		Summary               string
+		Summary, Response     string
 		Result                json.RawMessage
 		IsError               bool   `json:"is_error"`
 		ToolCallID            string `json:"toolCallId"`
@@ -342,6 +369,10 @@ func (s *workerSummary) event(line []byte) {
 	}
 	if (s.engine == "codex" || s.engine == "claude") && sessionIDPattern.MatchString(ref) {
 		s.sessionRef = ref
+	}
+	if s.engine == "zcode" && event.Type == "result" && event.Response != "" {
+		s.set(event.Response)
+		return
 	}
 	if event.Type == protocol.WorkerQuestion && s.engine == "zcode" {
 		s.set(string(line))

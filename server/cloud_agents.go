@@ -15,7 +15,7 @@ import (
 	"github.com/antu58/skiff/packages/protocol"
 )
 
-var cloudExternalEngines = []string{"codex", "claude", "agy", "zcode"}
+var cloudExternalEngines = []string{"codex", "claude", "agy", "zcode", "gemini"}
 
 const cloudAgentRefreshInterval = 60 * time.Second
 const cloudAgentManaged = "CLOUD_AGENT_ADMIN_MANAGED: 云电脑智能体由平台管理员统一管理"
@@ -65,6 +65,7 @@ func (a *app) cloudAgentSnapshot() cloudAgentSnapshot {
 }
 
 type cloudChatTarget struct {
+	AuthKind                string
 	Engine, Model, Thinking string
 	ExternalSessionID       string
 	Generation              int
@@ -74,6 +75,9 @@ type cloudChatTarget struct {
 type sessionEngineUnavailable struct{ engine string }
 
 func (e sessionEngineUnavailable) Error() string {
+	if e.engine == "cli_login" {
+		return setupRequired
+	}
 	if e.engine == "pi" {
 		return "当前平台默认托管对话模型暂不可用，请稍后重试或联系管理员"
 	}
@@ -107,6 +111,9 @@ func lockCloudChatSession(ctx context.Context, q querier, p actor, key string) c
 var externalChatSessionID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 func (target cloudChatTarget) apply(payload map[string]any, externalID string) {
+	if target.AuthKind != "" {
+		payload["auth_kind"] = target.AuthKind
+	}
 	payload["engine"], payload["model"], payload["thinking"] = target.Engine, target.Model, target.Thinking
 	if target.Engine != "pi" && externalChatSessionID.MatchString(externalID) {
 		payload["external_session_id"] = externalID
@@ -339,7 +346,11 @@ func cloudAgentPolicy(ctx context.Context, q querier) map[string]bool {
 func (a *app) commitCloudAgents(ctx context.Context, next cloudAgentSnapshot, engine string, enabled bool) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		if engine != "" {
-			if engine == "pi" && !enabled && lockBuiltinCloudPolicy(ctx, t) {
+			exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
+			if !enabled && a.cloudPolicy.Load() != nil && !a.userManaged() {
+				require(engine != a.execDefaults().Engine && engine != a.platformChatDefaults().Engine, 409, "PLATFORM_MODEL_REQUIRED: 请先选择可用的替代模型，或切回用户自行配置")
+			}
+			if engine == "pi" && !enabled && !a.userManaged() && lockBuiltinCloudPolicy(ctx, t) {
 				defaults := readPlatformChatDefaults(ctx, t)
 				_, problem := defaults.resolve(next, a.llmSnapshot())
 				require(defaults.Engine != "pi" && problem == nil, 409, cloudDefaultInUse)
@@ -405,6 +416,10 @@ type adminCloudAgent struct {
 
 func (a *app) cloudAgentList(w http.ResponseWriter) { jsonOut(w, 200, a.agentCatalog(false)) }
 func (a *app) chatResources(w http.ResponseWriter, r *http.Request) {
+	if a.userManaged() {
+		a.userCloudAPI(w, r)
+		return
+	}
 	catalog := a.agentCatalog(true)
 	catalog["llm_usage"] = a.userModelUsage(r.Context(), who(r).UserID)
 	jsonOut(w, 200, catalog)
@@ -432,6 +447,9 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 		agents = append(agents, builtin)
 	}
 	for _, engine := range cloudExternalEngines {
+		if engine == "gemini" && !s.probes[engine].Found && !s.enabled[engine] {
+			continue
+		}
 		if availableOnly && !s.active(engine) && !(defaults.Engine == engine && s.chatReady(engine)) {
 			continue
 		}
@@ -456,7 +474,10 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 	if !s.scannedAt.IsZero() {
 		scannedAt = &s.scannedAt
 	}
-	return map[string]any{"scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s, proxy)}
+	execution := a.execDefaults()
+	detail := execution.describe(s, proxy)
+	detail.Available = validPlatformTarget(execution, s, proxy, true)
+	return map[string]any{"user_managed_models": a.userManaged(), "exec_defaults": detail, "scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s, proxy)}
 }
 
 func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {

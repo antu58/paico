@@ -88,10 +88,27 @@ func (a *app) workerStorage(w http.ResponseWriter, r *http.Request) {
 
 // Recheck the operations switch when a queued cloud job gets its slot.
 func (a *app) admitCloudAgent(w http.ResponseWriter, r *http.Request) {
+	a.cloudAgentSyncMu.RLock()
+	defer a.cloudAgentSyncMu.RUnlock()
+	if a.cloudPolicy.Load() != nil {
+		user, ctx := who(r).UserID, r.Context()
+		var d platformChatDefaults
+		var kind string
+		err := a.db.QueryRowContext(ctx, "SELECT auth_kind,engine,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud' AND status IN ('queued','running')", user, safeID(r.PathValue("id"))).Scan(&kind, &d.Engine, &d.Model, &d.Thinking)
+		require(err == nil && (kind == "cli_login") == a.userManaged(), 409, "cloud account changed")
+		if a.userManaged() {
+			require(readInput(w, r).str("auth_kind") == "cli_login", 409, setupRequired)
+			v := a.cloudView(ctx, a.db, user, true)
+			require(!v.Required && v.valid(&d), 409, setupRequired)
+			jsonOut(w, 200, struct{}{})
+			return
+		}
+	}
 	require(exists(r.Context(), a.db, "SELECT 1 FROM workers w JOIN node_agents a ON (a.user_id,a.node_id,a.engine)=(w.user_id,w.node_id,w.engine) JOIN platform_cloud_agents p ON p.engine=w.engine WHERE w.user_id=$1 AND w.id=$2 AND w.node_id='cloud' AND w.status IN ('queued','running') AND a.enabled AND a.ready AND p.enabled", who(r).UserID, safeID(r.PathValue("id"))), 409, "云电脑执行引擎未开放或不可用")
 	jsonOut(w, 200, struct{}{})
 }
 func (a *app) workerFuel(w http.ResponseWriter, r *http.Request) {
+	require(!a.userManaged(), 409, setupRequired)
 	p := who(r)
 	require(exists(r.Context(), a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud' AND engine='pi' AND status IN ('queued','running')", p.UserID, safeID(r.PathValue("id"))), 403, "active worker required")
 	require(exists(r.Context(), a.db, "SELECT 1 FROM platform_cloud_agents WHERE engine='pi' AND enabled"), 409, cloudWorkerBuiltinClosed)

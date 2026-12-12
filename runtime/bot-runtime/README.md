@@ -46,12 +46,30 @@ Core 核实主人的直发消息。其个人会话内的设备回执须能追溯
 
 获准主人轮次用 `project_tasks(action="create",project_code,title,description?,summary?)` 开始任务，负责派派持续 `project_tasks(action="update",task_id,title?,description?,summary?,status?)`，完成或取消后结项。主人同会话补充、返工或追问原任务时重开原任务为 `doing`；无关新事项另建任务。多个任务可共用会话；`device_tasks.dispatch` 与 `collaborations.send` 的 `task_id` 指定所属任务，单次动态完成不结束父任务。相关来信用 `collaborations.send` 或 `collaborations.forward` 的 `target_task_id` 定向送达原活跃任务会话，即使无活跃设备。`collaborations.send` 的 `expect_reply` 默认 `true`；单向移交或补充任务动态且无需回报时传 `false`。追加沿用原设置，也可显式切换。Core 将 `task_write_allowed` 连同根源和权限注入 MCP 会话签名，只有有效主人直发或主人源受控协作/回执开放任务写工具；外部源只按授权读、转发、派工。Core 独立复核账号、项目、负责派派和当前轮次。[接口契约](../../server/README.md#项目任务task与动态activity)。
 
+## 用户登录目录与安装
+
+Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIFF_USER_CLI_HOMES_DIR=/data/user-cli-homes`，根、用户和引擎目录属 UID 1000、权限 0700；只有 Runtime 可写。不要把卷放入工作区、静态目录或版本库。登录管理器使用单个 Runtime 进程，重启后应重新发起未完成的会话。
+
+容器默认自带 Pi，不代装或登录外部服务。在可信构建环境预装与架构匹配并锁定版本的官方发行包。推荐将自包含可执行文件放到两个容器共享的 `/data/cloud-agents/bin/`；npm 发布物可在该目录内使用独立前缀安装并将入口链接到此目录，保留包与依赖，确保 UID 1000 可执行。只发布实际安装的引擎。逐个检查 `--version`、登录子命令和能力探针，勿用交互式 Shell 作为适配器。
+
+| 入口 | 官方来源 | 受控登录及模型来源 |
+|---|---|---|
+| codex | OpenAI Codex CLI / `@openai/codex` | `login --device-auth`，模型缓存或 app-server 的 `model/list` |
+| claude | Anthropic Claude Code / `@anthropic-ai/claude-code` | `auth login`，settings 或 SDK initialize 支持的模型和档位 |
+| gemini | Google `@google/gemini-cli` | 固定 OAuth personal，用 `models list --output-format json` 触发无浏览器授权并列出模型 |
+| agy | Google Antigravity CLI | `login --no-browser`，`models` 探测真实变体并归并家族 |
+| zcode | Z.ai ZCode CLI | `login --no-browser`，已有模型配置或 v2 登录返回的实际默认模型 |
+
+Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POST /login/start`、`GET /login/{session_id}`、`POST /login/{session_id}/callback`、`POST /login/{session_id}/cancel`、`DELETE /accounts/{user_id}/{engine}`。所有请求体含主人 `user_id`，包括 GET/DELETE；禁止公开反代。会话有效五分钟、同人同引擎互斥；先在兄弟暂存目录完成授权，成功才替换。仅向登录页返回官方授权信息，不记录链接、设备码、回调或原始诊断。详见[对接契约](../../docs/okf/services/云端模型与受控登录.md)。
+
+`auth_kind=cli_login` 的对话仅从 `<root>/<user_id>/<engine>/` 复制该用户对应的认证文件，在临时 HOME 运行；不使用平台密钥。云节点从同一卷单独复制。能力快照按目录和凭据摘要隔离，最长缓存 60 秒。引擎版本需支持上述非交互接口和文件登录态；没有可用目录时不允许提交偏好，授权过期后重新登录。
+
 ## 服务器对话引擎
 
 - 运行时镜像基于 Debian glibc（`node:24-bookworm-slim`），兼容依赖 glibc 的 Linux CLI，并内置 CA 证书和健康检查使用的 wget。
 - 可选代理变量：`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其四个全小写形式。探针和外部 CLI 只透传这些白名单内非空且不含 NUL、回车、换行的代理值；不传递运行时服务凭据。代理 URL 凭据及密码不会出现在公开探针结果或答复中。
 - `CLOUD_AGENTS_DIR=/data/cloud-agents` 持久化安装与登录配置：dev 对应 `~/services/skiff/cloud-agents`（随 `SKIFF_SECRETS_DIR` 所在父目录），local 使用独立 named volume。管理员将与容器系统/架构兼容的 CLI 安装到 `bin/`、`home/.local/bin/` 或 `home/.npm-global/bin/`，使用 `home/` 完成登录；确保 UID 1000 可访问这些目录。容器重建不清空安装或登录配置。
-- 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 只扫描有界 JSONL 尾部并在独立执行后保存纯额度事件；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
+- 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode、gemini 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 只扫描有界 JSONL 尾部并在独立执行后保存纯额度事件；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
 - Agy 模型目录将 `gemini-4-neon-low`、`gemini-4-neon-high` 等档位变体合并为 `gemini-4-neon` / `Gemini 4 Neon`，仅上报实际支持的档位；默认变体拆出家族 ID 和默认档位。无档位后缀的模型支持全档位，`gemini-pro-orchestrator*` 不支持思考档位。执行按最新同账户探测缓存还原原始模型 ID，再传匹配的 `--effort`；带后缀的配置仍可执行，也可切换到已探测的同族档位。无映射时安全透传模型和合法档位，带后缀的模型保持匹配档位，Orchestrator 不传 `--effort`。
 
 内置托管的 `managed_quota` 由同一探测接口携带，Core 按托管目录供应商筛选后仅在管理员列表返回。百炼有独立的探测缓存，正常刷新间隔 5 分钟，手工重扫最快 30 秒一次。命令总超时 8 秒。短暂失败可显示一小时前以内的上次结果，明确标记过期；权限、配置失效或服务返回无数据时清空旧值。Pi 1.8.0 的 `get_session_stats` 只提供会话统计。
@@ -73,7 +91,7 @@ Core 核实主人的直发消息。其个人会话内的设备回执须能追溯
 - 协作轮次走内部 `POST /collaboration-chat`。运行时在独立暂存目录推理，开始和提交时回调 `collaboration_turn_valid` 校验当前会话轮次，在短写入租约内发布结果。其他会话可以同时响应主人。取消可向 `/chat/abort` 传 `user_id`、`session_key` 和精确的 `turn_id`。
 - 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。Pi 使用 `--skill`。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
 
-- `POST /chat` 接受空 engine 或 `pi`、`codex`、`claude`、`agy`、`zcode`。Pi 在受管模型目录内选用请求模型，否则回退默认模型；模型或合法思考档位变化时带 `--continue` 重启。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
+- `POST /chat` 接受空 engine 或 `pi`、`codex`、`claude`、`gemini`、`agy`、`zcode`。Pi 在受管模型目录内选用请求模型，否则回退默认模型；模型或合法思考档位变化时带 `--continue` 重启。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
 - 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。平台原子刷新只读的派派工作规范 `AGENTS.md`（`CLAUDE.md` 引用 `@AGENTS.md`）、`SOUL.md`、`MEMORY.md`；SOUL 采用 Core 提供的最新名字、自我介绍头块及原始工作方式正文。Core 给已有会话注入一次性自我介绍变更提示；运行时按当前许可注入来源、Webhook 策略、技能和附件。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
 - 系统工具统一由运行时进程内的回环 MCP（`127.0.0.1` 随机端口、Streamable HTTP）提供。Pi 使用官方内置 MCP，Codex、Claude、Agy 使用各自原生配置连接；服务端凭据不进入聊天子进程。MCP 按用户、派派、会话、权限与 Webhook 策略过滤工具，服务端再次校验归属和真实业务权限。工程任务先查询在线节点再由 `device_tasks.dispatch` 派发，承接节点完成报告的 lookup-only 轮次不开放工具。外部 CLI 每轮凭据结束即吊销；缓存 Pi 会话只有当前轮次持有有效调用租约，空闲期间拒绝工具调用。
 - 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对内置 Pi 和外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的 Pi 或外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。Pi 使用官方 RPC `abort` 等待推理收口；短超时未响应则终止子进程并恢复原历史长度，后续轮次从已保存的 JSONL 重新启动；正常收口且配额校验通过的中断历史保留。外部 CLI 与连接断开时一样终止整个进程组并清理隔离 HOME。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

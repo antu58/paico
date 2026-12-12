@@ -81,6 +81,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	require((strings.TrimSpace(message) != "" || len(attachmentIDs) > 0 || len(localFiles) > 0) && len(message) <= 32<<10, 400, "invalid message")
 	require(len(attachmentIDs)+len(localFiles) == 0 || !i.yes("execute"), 400, "attachments are supported for conversation messages, not task submission")
 	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
+	a.checkCLI(ctx, a.db, p.UserID)
 	j := &foregroundJob{p: p, bot: bot, session: i.str("session_id"), turn: id(), messageID: id(), message: message, options: foregroundOptions(i)}
 	if j.session != "" {
 		safeID(j.session)

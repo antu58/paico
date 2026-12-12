@@ -5,19 +5,20 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { probeManagedQuota } from "./managed-quota.mjs";
 
-export const engines = ["codex","claude","agy","zcode"];
+export const engines = ["codex","claude","agy","zcode","gemini"];
 export const engineKeys = {
   codex:["OPENAI_API_KEY"],claude:["ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN"],
-  agy:["GEMINI_API_KEY","GOOGLE_API_KEY"],zcode:["ZCODE_API_KEY"]
+  gemini:["GEMINI_API_KEY","GOOGLE_API_KEY"],agy:["GEMINI_API_KEY","GOOGLE_API_KEY"],zcode:["ZCODE_API_KEY"]
 };
 const proxyKeys = ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy"];
 export const configFiles = {
   codex:[".codex/auth.json",".codex/config.toml",".codex/models_cache.json"],
   claude:[".claude/.credentials.json",".claude/settings.json",".claude.json"],
   agy:[".gemini/antigravity-cli/antigravity-oauth-token",".gemini/oauth_creds.json",".gemini/credentials.json",".gemini/settings.json",".gemini/antigravity-cli/settings.json"],
-  zcode:[".zcode/auth.json",".zcode/config.json",".zcode/settings.json",".config/zcode/config.json"]
+  gemini:[".gemini/oauth_creds.json",".gemini/google_accounts.json",".gemini/settings.json",".gemini/models.json"],
+  zcode:[".zcode/auth.json",".zcode/config.json",".zcode/settings.json",".config/zcode/config.json",".zcode/v2/credentials.json",".zcode/v2/credential-secret",".zcode/v2/credential-source",".zcode/v2/selection.json",".paico-models.json"]
 };
-export const thinkingLevels = {codex:["low","medium","high","xhigh"],claude:["off","low","medium","high","max"],agy:["low","medium","high","xhigh","max"],zcode:["off","low","medium","high","max"]};
+export const thinkingLevels = {gemini:["low","medium","high"],codex:["low","medium","high","xhigh"],claude:["off","low","medium","high","max"],agy:["low","medium","high","xhigh","max"],zcode:["off","low","medium","high","max"]};
 export const validModel = id=>typeof id==="string"&&/^[A-Za-z0-9_][A-Za-z0-9_.:/+@-]{0,199}$/.test(id)&&!id.includes("..")&&!id.includes("://")&&!/^.:\//.test(id);
 const object = value=>value&&typeof value==="object"&&!Array.isArray(value)?value:{};
 const json = value=>{try{return JSON.parse(value)}catch{return null}};
@@ -68,7 +69,7 @@ export async function readAgentFile(home,relative,max=2<<20) {
     const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     try{
       const info=await handle.stat();
-      if(!info.isFile()||info.size>max)return "";
+      if(!info.isFile()||info.nlink!==1||info.size>max)return "";
       const buf=Buffer.alloc(info.size);
       const {bytesRead}=await handle.read(buf,0,buf.length,0);
       return buf.subarray(0,bytesRead).toString("utf8");
@@ -109,6 +110,7 @@ export async function agentConfiguration(engine,location,env=process.env) {
         if(m&&authKeys.test(m[1]))secrets.add(m[2]||m[3]);
       }
     }
+    if(name.endsWith("/credential-secret"))secrets.add(body.trim());
     if(name.endsWith("oauth-token")){
       const token=agyToken(body);
       if(typeof token==="string"&&token)secrets.add(token);
@@ -158,28 +160,38 @@ function agyToken(raw) {
   return !/^[{["]/.test(raw)&&!/[\s\p{Cc}]/u.test(raw)?raw:false;
 }
 const loginError = text=>/not logged in|not authenticated|please log in|login required|unauthorized|sign in required/i.test(text);
-async function probeCommand(engine,executable,location,args,clean,env) {
+async function probeCommand(engine,executable,location,args,clean,env,input="") {
   return new Promise(resolve=>{
     let child;
     try{
-      child=spawn(executable,args,{cwd:location.home,env:agentEnv(engine,location.home,location.paths.join(delimiter),env),detached:true,stdio:["ignore","pipe","pipe"]});
+      child=spawn(executable,args,{cwd:location.home,env:agentEnv(engine,location.home,location.paths.join(delimiter),env),detached:true,stdio:[input?"pipe":"ignore","pipe","pipe"]});
+      if(input){
+        child.stdin.on("error",()=>{});
+        child.stdin.write(input);
+      }
     }catch{
       resolve({ok:false,output:"",login:false});return;
     }
     let failed=false,stdout="",stderr="";
     const kill=()=>{if(child.pid)try{process.kill(-child.pid,"SIGKILL")}catch{}};
-    const timer=setTimeout(()=>{failed=true;kill()},args[0]==="--version"?2000:8000);
+    const timer=setTimeout(()=>{failed=true;kill()},args[0]==="--version"&&!location.personal?2000:8000);
     const collect=(chunk,prior)=>{
-      if(prior.length+chunk.length>128<<10){failed=true;kill();return prior}
+      if(prior.length+chunk.length>2<<20){failed=true;kill();return prior}
       return prior+chunk;
     };
-    child.stdout.setEncoding("utf8").on("data",chunk=>stdout=collect(chunk,stdout));
+    child.stdout.setEncoding("utf8").on("data",chunk=>{
+      stdout=collect(chunk,stdout);
+      if(input&&stdout.split("\n").some(line=>{
+        const row=json(line);
+        return engine==="codex"?row?.id===2:row?.type==="control_response"&&row.response?.request_id==="catalog";
+      }))kill();
+    });
     child.stderr.setEncoding("utf8").on("data",chunk=>stderr=collect(chunk,stderr));
     child.on("error",()=>{failed=true});
     child.once("close",code=>{
       clearTimeout(timer);kill();
       const login=args[0]==="models"&&loginError(stdout+"\n"+stderr);
-      const ok=!failed&&code===0&&!login;
+      const ok=!failed&&(code===0||!!input)&&!login;
       // Never surface raw diagnostics; sanitize stdout before parsing or caching.
       resolve({ok,output:login?"not logged in":ok?clean(stdout):"",login});
     });
@@ -245,20 +257,23 @@ export function cachedAgyFamilies(executable,location,files,env) {
   return agyCache?.key===agyCacheKey(executable,location,files,env)?agyCache.families:undefined;
 }
 function discovery(clean,limit=40) {
-  const models=new Map();
+  const models=new Map(),efforts=new Map();
   let defaultModel="",defaultThinking="";
   const add=(id,name)=>{
     if(!validModel(id)||clean(id)!==id||models.size>=limit&&!models.has(id))return;
     const display=typeof name==="string"&&name.length<=128&&!/[\/\\\p{Cc}]/u.test(name)&&!/\[redacted(?:-path)?\]/.test(name)&&clean(name)===name?name:id;
     models.set(id,display||id);
   };
-  return {models,add,get defaultModel(){return defaultModel},set defaultModel(v){defaultModel=v},get defaultThinking(){return defaultThinking},set defaultThinking(v){defaultThinking=v},
+  return {models,add,efforts,get defaultModel(){return defaultModel},set defaultModel(v){defaultModel=v},get defaultThinking(){return defaultThinking},set defaultThinking(v){defaultThinking=v},
     rows(rows){
       if(!Array.isArray(rows))return;
       for(const row of rows){
         if(typeof row==="string")add(row);
         else if(row&&typeof row==="object"){
-          const id=field(row,"id")||field(row,"slug")||field(row,"model");
+          if(row.hidden===true||row.visibility==="hide"||row.available===false||row.enabled===false)continue;
+          const id=field(row,"id")||field(row,"slug")||field(row,"model")||field(row,"modelId");
+          const effort=row.supported_thinking_levels??row.supported_reasoning_levels??row.supportedReasoningEfforts;
+          if(Array.isArray(effort))efforts.set(id,effort.map(v=>typeof v==="string"?v:v?.effort??v?.reasoningEffort));
           add(id,field(row,"name"));
           if(!defaultModel&&(row.is_default===true||row.default===true))defaultModel=id;
         }
@@ -275,7 +290,7 @@ async function agyModels(executable,location,files,rescan,clean,env) {
   return value;
 }
 const hasEnv = (engine,env)=>engineKeys[engine].some(key=>!!env[key]?.trim());
-async function probe(engine,location,rescan,configuration,allSecrets,env) {
+export async function probe(engine,location,rescan,configuration,allSecrets,env) {
   const p={engine,found:false,runnable:false,available:false,status:"not_installed",version:"",default_model:"",default_thinking:"",models:[]};
   const executable=await resolveAgent(engine,location);
   if(!executable)return {p};
@@ -289,19 +304,53 @@ async function probe(engine,location,rescan,configuration,allSecrets,env) {
   const version=probeCommand(engine,executable.file,location,["--version"],clean,env);
   let ready=hasEnv(engine,env);
   if(engine==="codex"){
-    ready||=Object.keys(cfg(".codex/auth.json")).length>0;
+    ready||=location.personal?hasAuth(cfg(".codex/auth.json")):Object.keys(cfg(".codex/auth.json")).length>0;
     const c=toml(files.get(".codex/config.toml"));
     d.defaultModel=c.model||"";d.defaultThinking=c.model_reasoning_effort||"";
     d.rows(cfg(".codex/models_cache.json").models);
+    // A fresh device login need not have warmed the CLI's model cache yet.
+    if(location.personal&&ready&&!d.models.size){
+      const requests=[
+        {method:"initialize",id:1,params:{clientInfo:{name:"paico",version:"1"}}},
+        {method:"initialized"},{method:"model/list",id:2,params:{limit:40}}
+      ].map(v=>JSON.stringify(v)+"\n").join("");
+      const result=await probeCommand(engine,executable.file,location,["app-server"],clean,env,requests);
+      d.rows(result.output.split("\n").map(json).find(r=>r?.id===2)?.result?.data);
+    }
   }else if(engine==="claude"){
     const login=cfg(".claude.json");
     ready||=hasAuth(cfg(".claude/.credentials.json"))||hasAuth(login)||!!field(login.oauthAccount,"accountUuid");
     const c=cfg(".claude/settings.json");
     d.defaultModel=field(c,"model")||"sonnet";d.defaultThinking=field(c,"effortLevel");
-    d.rows(["sonnet","opus","haiku"]);
+    d.rows(c.models);
+    if(location.personal){
+      // Query the authenticated SDK control channel without a user prompt.
+      // "default" is an alias for the account default, not a model ID.
+      if(ready&&!d.models.size){
+        const init=JSON.stringify({type:"control_request",request_id:"catalog",request:{subtype:"initialize"}})+"\n";
+        const result=await probeCommand(engine,executable.file,location,["--print","--verbose","--input-format","stream-json","--output-format","stream-json"],clean,env,init);
+        const response=result.output.split("\n").map(json).find(r=>r?.type==="control_response"&&r.response?.request_id==="catalog")?.response?.response;
+        if(Array.isArray(response?.models))d.rows(response.models.filter(m=>m?.value&&m.value!=="default").map(m=>({
+          id:m.value,name:m.displayName,supported_thinking_levels:m.supportedEffortLevels??[]
+        })));
+      }
+    }else if(!d.models.size)d.rows(["sonnet","opus","haiku"]);
+  }else if(engine==="gemini"){
+    ready||=hasAuth(cfg(".gemini/oauth_creds.json"))||(!location.personal&&!!field(cfg(".gemini/google_accounts.json"),"active"));
+    const c=cfg(".gemini/settings.json");
+    d.defaultModel=field(c.model,"name")||field(c,"model");
+    d.defaultThinking=field(c.model,"thinkingLevel").toLowerCase();
+    d.rows(c.models);
+    const list=cfg(".gemini/models.json");
+    d.rows(list.models??list);
+    if(ready&&!d.models.size){
+      const result=await probeCommand(engine,executable.file,location,["models","list","--output-format","json"],clean,env);
+      const data=json(result.output);
+      d.rows(data?.models??data);
+    }
   }else if(engine==="agy"){
     ready||=!!agyToken(files.get(configFiles.agy[0])||"")||hasAuth(cfg(configFiles.agy[1]))||hasAuth(cfg(configFiles.agy[2]));
-    const result=await agyModels(executable.file,location,files,rescan,clean,env);
+    const result=location.personal?(ready?await probeCommand(engine,executable.file,location,["models"],clean,env):{output:""}):await agyModels(executable.file,location,files,rescan,clean,env);
     if(result.login)ready=false;
     const data=json(result.output);
     if(data!==null){
@@ -320,17 +369,21 @@ async function probe(engine,location,rescan,configuration,allSecrets,env) {
       d.defaultModel=field(c,"model")||field(c.model,"name")||field(c,"defaultModel")||d.defaultModel;
       d.defaultThinking=["effort","thinking","thinkingLevel","defaultThinkingLevel","reasoningEffort"].map(k=>field(c,k)).find(Boolean)||field(c.model,"effort")||d.defaultThinking;
     }
-    ready||=d.models.size>0;
+    if(!location.personal)ready||=d.models.size>0;
   }else{
-    const c=configFiles.zcode.slice(1).map(cfg).find(v=>Object.keys(v).length)||{};
-    ready||=hasAuth(cfg(".zcode/auth.json"))||hasAuth(c);
+    const c=configFiles.zcode.slice(1,4).map(cfg).find(v=>Object.keys(v).length)||{};
+    ready||=hasAuth(cfg(".zcode/auth.json"))||hasAuth(c)||Object.keys(cfg(".zcode/v2/credentials.json")).length>0;
     d.defaultModel=field(c,"model");d.defaultThinking=field(c,"thinking");d.rows(c.models);
+    // Standalone v2 selects the provider default at login; it has no
+    // models subcommand. Never send a bogus command as a paid prompt.
+    if(location.personal&&ready&&!d.models.size)d.rows(cfg(".paico-models.json").models);
   }
   const v=await version;
   const number=v.output.match(/\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b/)?.[0]||"";
   if(number.length<=64&&clean(number)===number)p.version=number;
   if(ready&&v.ok){p.available=p.runnable=true;p.status="available"}
   let model=validModel(d.defaultModel)&&clean(d.defaultModel)===d.defaultModel?d.defaultModel:"";
+  if(location.personal&&!d.models.has(model)&&!rawAgyFamilies?.has(agyVariant(model)[0]))model="";
   if(model&&!d.models.has(model)){
     const family=engine==="agy"?agyVariant(model)[0]:model;
     // Do not invent a raw variant when settings reference a known family.
@@ -348,12 +401,20 @@ async function probe(engine,location,rescan,configuration,allSecrets,env) {
       const family=rawAgyFamilies.get(cap.id);
       if(family)family.defaultThinking=cap.default_thinking;
     }
-    agyCache.families=rawAgyFamilies;
+    if(!location.personal)agyCache.families=rawAgyFamilies;
   }else {
     p.default_model=model;p.default_thinking=preferred;
-    p.models=[...d.models.keys()].sort().map(id=>({id,name:id,is_default:id===model,supported_thinking_levels:levels,default_thinking:preferred}));
+    p.models=[...d.models.keys()].sort().map(id=>{
+      const supported=d.efforts.has(id)?levels.filter(level=>d.efforts.get(id).includes(level)):engine==="gemini"?geminiLevels(id):levels;
+      return {id,name:id,is_default:id===model,supported_thinking_levels:supported,default_thinking:supported.includes(preferred)?preferred:supported[0]||""};
+    });
+    p.default_thinking=p.models.find(m=>m.is_default)?.default_thinking??preferred;
   }
-  return {p,executable,clean};
+  return {p,executable,clean,rawAgyFamilies};
+}
+function geminiLevels(id){
+  if(!/^gemini-[34]/i.test(id))return [];
+  return /3(?:\.0)?-pro/i.test(id)?["low","high"]:thinkingLevels.gemini;
 }
 const percent = v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100;
 const windowName = n=>n%1440===0?n/1440+"天窗口":n%60===0?n/60+"小时窗口":n+"分钟窗口";
@@ -476,7 +537,7 @@ async function scan(rescan) {
     const value=parseAgyQuota(usage.output,Date.now(),agy.clean);
     if(value)quotas.agy=value;
   }
-  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p),quotas,managed_quota:[await managedQuota]};
+  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p).filter(p=>p.found||p.engine!=="gemini"),quotas,managed_quota:[await managedQuota]};
 }
 export async function probeCloudAgents(rescan=false) {
   // Serialize refreshes, including explicit rescan, to avoid spawning a

@@ -2195,3 +2195,19 @@ CREATE INDEX IF NOT EXISTS bot_memory_save_pending ON bot_memory_save_requests(u
 
 ALTER TABLE bot_sessions ADD COLUMN IF NOT EXISTS external_session_audience text NOT NULL DEFAULT '';
 ALTER TABLE session_messages ADD COLUMN IF NOT EXISTS history_audience text NOT NULL DEFAULT '';
+
+-- User CLI profiles contain selections only. Never persist login secrets.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_preferences jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS auth_kind text NOT NULL DEFAULT '';
+ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
+    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('pi','codex','claude','custom','agy','zcode','gemini'));
+ALTER TABLE node_agents DROP CONSTRAINT IF EXISTS node_agents_engine_check,
+    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('pi','codex','claude','custom','agy','zcode','gemini'));
+ALTER TABLE platform_cloud_agents DROP CONSTRAINT IF EXISTS platform_cloud_agents_engine_check,
+    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('pi','codex','claude','agy','zcode','gemini'));
+ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check,
+    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('pi','codex','claude','agy','zcode','gemini'));
+ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_check,
+    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('pi','codex','claude','agy','zcode','gemini'));
+INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false) ON CONFLICT DO NOTHING;
+INSERT INTO platform_settings(key,value) VALUES ('user_managed_models','true') ON CONFLICT DO NOTHING;

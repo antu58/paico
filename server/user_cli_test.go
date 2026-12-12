@@ -1,0 +1,252 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func TestUserCLIOnboardingAndDispatch(t *testing.T) {
+	ctx := context.Background()
+	a := platformTestApp(t)
+	a.gatewayIP = "127.0.0.1"
+	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "user_cli")
+	a.loadCloudPolicy(ctx)
+	user := a.initUser(ctx, "platform-owner")
+	var bot, session string
+	must(a.db.QueryRow("SELECT bot_id,id FROM bot_sessions WHERE user_id=$1", user).Scan(&bot, &session))
+	var mu sync.Mutex
+	accounts := map[string]map[string]bool{}
+	sessions := map[string][2]string{}
+	chatCalled := false
+	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+a.runtimeSecret {
+			t.Error("internal bearer missing")
+			w.WriteHeader(401)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		var b map[string]any
+		must(json.NewDecoder(r.Body).Decode(&b))
+		uid := b["user_id"].(string)
+		if !validID.MatchString(uid) {
+			t.Error("bad owner")
+		}
+		if accounts[uid] == nil {
+			accounts[uid] = map[string]bool{}
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/internal/user-cli")
+		switch path {
+		case "/probe":
+			c := cliCatalog{Engines: []cliEngine{}}
+			for _, name := range []string{"codex", "gemini"} {
+				ok := accounts[uid][name]
+				e := cliEngine{AgentProbeStatus: protocol.AgentProbeStatus{Engine: name, Found: true, Available: ok, Runnable: ok}, LoggedIn: ok}
+				if ok {
+					e.Models = []protocol.AgentModelCapability{{ID: "balanced", SupportedThinkingLevels: []string{"medium"}}, {ID: "flagship", SupportedThinkingLevels: []string{"high"}}}
+					e.Chat = &platformChatDefaults{name, "balanced", "medium"}
+					e.Exec = &platformChatDefaults{name, "flagship", "high"}
+				}
+				c.Engines = append(c.Engines, e)
+			}
+			jsonOut(w, 200, c)
+		case "/login/start":
+			sid := id()
+			engine := b["engine"].(string)
+			sessions[sid] = [2]string{uid, engine}
+			jsonOut(w, 200, cliSession{ID: sid, Engine: engine, Status: "pending", Flow: "callback_url", URL: "https://accounts.google.com/", Expires: time.Now().Add(time.Minute)})
+		case "/chat":
+			if uid != user || b["engine"] != "codex" || b["auth_kind"] != "cli_login" || b["model"] != "balanced" || b["thinking"] != "medium" {
+				t.Error("wrong chat account or model")
+			}
+			chatCalled = true
+			jsonOut(w, 200, map[string]string{"text": "ok", "external_session_id": "synthetic-session"})
+		default:
+			if strings.HasPrefix(path, "/accounts/"+uid+"/") && r.Method == "DELETE" {
+				delete(accounts[uid], strings.TrimPrefix(path, "/accounts/"+uid+"/"))
+				jsonOut(w, 200, struct{}{})
+				return
+			}
+			parts := strings.Split(path, "/")
+			if len(parts) < 3 || sessions[parts[2]][0] != uid {
+				w.WriteHeader(404)
+				return
+			}
+			sid := parts[2]
+			engine := sessions[sid][1]
+			status := "pending"
+			if r.Method == "POST" && strings.HasSuffix(path, "/callback") {
+				if b["callback"] != "fixture-code" {
+					http.Error(w, "do-not-reflect", 400)
+					return
+				}
+				accounts[uid][engine] = true
+			}
+			if accounts[uid][engine] {
+				status = "completed"
+			}
+			jsonOut(w, 200, cliSession{ID: sid, Engine: engine, Status: status, Expires: time.Now().Add(time.Minute)})
+		}
+	}))
+	defer runtime.Close()
+	a.runtimeURL = runtime.URL
+	call := func(method, path, op, body string, status int) map[string]any {
+		t.Helper()
+		return platformObject(t, callPlatform(t, a, method, "/api/v1"+path, op, body, false, status))
+	}
+	list := func() map[string]any { return call("GET", "/cloud/agents", "listUserCloudAgents", "", 200) }
+	workspace := call("GET", "/workspace", "workspaceSnapshot", "", 200)
+	if s := workspace["cloud_setup"].(map[string]any); s["setup_required"] != true || s["user_managed_models"] != true || s["auth_mode"] != "user_cli" {
+		t.Fatal(s)
+	}
+	chat := func(status int) map[string]any {
+		return call("POST", "/bots/"+bot+"/chat", "plainChat", `{"message":"hello","session_id":"`+session+`"}`, status)
+	}
+	work := func(status int) map[string]any {
+		return call("POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"fixture","node_id":"cloud","engine":"pi"}`, status)
+	}
+	for _, out := range []map[string]any{chat(409), work(409)} {
+		if out["code"] != "CLOUD_AGENT_SETUP_REQUIRED" {
+			t.Fatal(out)
+		}
+	}
+	f := agentProbeFixture{t: t, a: a, h: a.handler(), p: actor{Expires: time.Now().Add(time.Hour)}}
+	login := func(engine string) {
+		s := call("POST", "/cloud/agents/"+engine+"/login/start", "startCloudLogin", `{"user_id":"ignored"}`, 200)
+		path := "/cloud/agents/login/" + s["session_id"].(string)
+		if w := f.call("another-owner", "GET", path, "getCloudLogin", ""); w.Code != 404 {
+			t.Fatal(w.Code)
+		}
+		if err := call("POST", path+"/callback", "submitCloudLogin", `{"callback":"invalid"}`, 400); strings.Contains(err["error"].(string), "do-not-reflect") {
+			t.Fatal("callback diagnostics leaked")
+		}
+		call("POST", path+"/callback", "submitCloudLogin", `{"callback":"fixture-code"}`, 200)
+		if out := call("GET", path, "getCloudLogin", "", 200); out["status"] != "completed" || out["agents"] == nil {
+			t.Fatal(out)
+		}
+	}
+	login("codex")
+	chat(409)
+	view := list()
+	if view["logged_in_count"] != float64(1) || view["recommended_chat"].(map[string]any)["model"] != "balanced" || view["recommended_exec"].(map[string]any)["model"] != "flagship" {
+		t.Fatal(view)
+	}
+	pref := string(mustJSON(map[string]any{"chat": view["recommended_chat"], "exec": view["recommended_exec"], "complete_onboarding": true}))
+	for _, bad := range []string{strings.ReplaceAll(pref, "codex", "gemini"), strings.ReplaceAll(pref, "balanced", "other"), strings.ReplaceAll(pref, "high", "medium")} {
+		call("PATCH", "/cloud/preferences", "updateCloudPreferences", bad, 400)
+	}
+	if out := call("PATCH", "/cloud/preferences", "updateCloudPreferences", pref, 200); out["setup_required"] != false || out["onboarding_completed"] != true {
+		t.Fatal(out)
+	}
+	delta := call("GET", "/workspace/delta?since="+url.QueryEscape(workspace["cursor"].(string)), "workspaceDelta", "", 200)
+	if s, ok := delta["cloud_setup"].(map[string]any); !ok || s["setup_required"] != false {
+		t.Fatal("missing setup delta")
+	}
+	chat(200)
+	mu.Lock()
+	called := chatCalled
+	mu.Unlock()
+	if !called {
+		t.Fatal("chat did not reach runtime")
+	}
+	secret := strings.Repeat("f", 32)
+	t.Setenv("CLOUD_NODE_SECRET", secret)
+	srv := httptest.NewServer(a.handler())
+	defer srv.Close()
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", http.Header{"Authorization": []string{"Bearer " + tenantNodeToken(secret, user)}})
+	must(err)
+	defer func() {
+		ws.Close()
+		reauditWait(t, a, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='cloud' AND NOT online", user)
+	}()
+	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true}}
+	must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: "cloud", UserID: user, Name: "cloud", UserCLISupported: true, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
+	if readAgentProbeFrame(t, ws).Type != "registered" {
+		t.Fatal("registration")
+	}
+	work(202)
+	job := readSharedDispatch(t, ws).Job
+	if job.AuthKind != "cli_login" || job.Engine != "codex" || job.UserID != user || job.Model != "flagship" || job.Thinking != "high" {
+		t.Fatal("wrong job profile")
+	}
+	admit := func(status int) {
+		req := httptest.NewRequest("POST", "/internal/cloud-node/workers/"+job.ID+"/admit", strings.NewReader(`{"auth_kind":"cli_login"}`))
+		req.Header.Set("Authorization", "Bearer "+tenantNodeToken(secret, user))
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatal("admit", w.Code)
+		}
+	}
+	admit(200)
+	login("gemini")
+	if next := call("DELETE", "/cloud/agents/codex", "deleteUserCloudAgent", "", 200); next["chat_selection"].(map[string]any)["engine"] != "gemini" || next["exec_selection"].(map[string]any)["engine"] != "gemini" || next["setup_required"] != false {
+		t.Fatal(next)
+	}
+	admit(409)
+	if err := call("DELETE", "/cloud/agents/gemini", "deleteUserCloudAgent", "", 409); err["code"] != "LAST_CLOUD_AGENT_CONFIRM_REQUIRED" {
+		t.Fatal(err)
+	}
+	if next := call("DELETE", "/cloud/agents/gemini?confirm=true", "deleteUserCloudAgent", "", 200); next["setup_required"] != true || next["chat_selection"] != nil || next["exec_selection"] != nil || next["onboarding_completed"] != false {
+		t.Fatal(next)
+	}
+	chat(409)
+	work(409)
+	if out := platformObject(t, f.call("another-owner", "GET", "/cloud/agents", "listUserCloudAgents", "")); out["logged_in_count"] != float64(0) {
+		t.Fatal("cross-account login")
+	}
+}
+
+func TestPlatformModelPolicy(t *testing.T) {
+	a := platformTestApp(t)
+	ctx := context.Background()
+	a.loadPlatformChatDefaults(ctx)
+	a.loadCloudPolicy(ctx)
+	change := func(body string, status int) map[string]any {
+		t.Helper()
+		return platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", body, true, status))
+	}
+	const managed = `{"user_managed_models":false}`
+	if !a.userManaged() || change(managed, 409)["code"] != "PLATFORM_MODEL_REQUIRED" {
+		t.Fatal("empty platform enabled")
+	}
+	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "synthetic-credential")
+	change(`{"exec":{"engine":"pi","model":"fixture/one","thinking":"off"}}`, 200)
+	if change(managed, 200)["user_managed_models"] != false {
+		t.Fatal("not switched")
+	}
+	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "user_cli")
+	a.loadCloudPolicy(ctx)
+	blocked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-agents/pi", "", `{"enabled":false}`, true, 409))
+	if blocked["code"] != "PLATFORM_MODEL_REQUIRED" {
+		t.Fatal("disabled last engine")
+	}
+	view := platformObject(t, callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 200))
+	if view["auth_mode"] != "platform_managed" || view["setup_required"] != false || view["exec_selection"].(map[string]any)["model"] != "fixture/one" {
+		t.Fatal(view)
+	}
+	callPlatform(t, a, "POST", "/api/v1/cloud/agents/codex/login/start", "startCloudLogin", "", false, 409)
+	var provider, model string
+	must(a.db.QueryRow("SELECT provider_id,id FROM platform_llm_models WHERE upstream_id='one'").Scan(&provider, &model))
+	for _, target := range []string{"models/" + model, "providers/" + provider} {
+		callPlatform(t, a, "DELETE", "/api/v1/admin/llm/"+target, "", "", true, 409)
+		callPlatform(t, a, "PATCH", "/api/v1/admin/llm/"+target, "", `{"enabled":false}`, true, 409)
+	}
+	change(`{"user_managed_models":true}`, 200)
+	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "platform_managed")
+	a.loadCloudPolicy(ctx)
+	if !a.userManaged() {
+		t.Fatal("environment overrode saved policy")
+	}
+	callPlatform(t, a, "DELETE", "/api/v1/admin/llm/providers/"+provider, "", "", true, 204)
+}

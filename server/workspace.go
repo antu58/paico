@@ -38,6 +38,9 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 // Full and partial snapshots share their projections. Missing delta fields
 // are untouched; an explicitly returned empty list is authoritative.
 func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, selection workspaceSelection, snapshot map[string]any) {
+	if selection.domains["cloud_setup"] {
+		snapshot["cloud_setup"] = a.cloudView(ctx, t, p.UserID, false).cloudSetup
+	}
 	if selection.domains["profile"] {
 		snapshot["profile"] = readUserProfile(ctx, t, p.UserID).profile
 	}

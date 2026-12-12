@@ -215,6 +215,7 @@ type WorkerDecisionPayload struct {
 	CustomInput     string `json:"custom_input,omitempty"`
 }
 type Job struct {
+	AuthKind      string                  `json:"auth_kind,omitempty"`
 	TaskID        string                  `json:"task_id,omitempty"`
 	SessionRef    string                  `json:"session_ref,omitempty"`
 	ID            string                  `json:"worker_id"`
@@ -388,6 +389,8 @@ func AgentThinkingLevels(engine string) []string {
 	switch engine {
 	case "codex":
 		return []string{"low", "medium", "high", "xhigh"}
+	case "gemini":
+		return []string{"low", "medium", "high"}
 	case "claude", "zcode":
 		return []string{"off", "low", "medium", "high", "max"}
 	case "agy":
@@ -415,6 +418,7 @@ type AgentProbeStatus struct {
 }
 
 type Message struct {
+	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`

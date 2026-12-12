@@ -43,7 +43,7 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	if len(background) > 0 && background[0] {
 		target, err = a.resolveBackgroundChatTarget(ctx, t, user, bot, session)
 	} else {
-		target, err = a.currentCloudChatTarget()
+		target, err = a.accountChat(ctx, t, user)
 	}
 	if err != nil {
 		// Queued callers still claim a failed turn without changing its

@@ -170,7 +170,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 	}
 	var name, persona string
 	must(a.db.QueryRowContext(ctx, "SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&name, &persona))
-	target, err := a.currentCloudChatTarget()
+	target, err := a.accountChat(ctx, a.db, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +195,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both')`, p.UserID, bot)
 	}
 	payload := map[string]any{"user_id": p.UserID, "bot_id": bot, "name": name, "persona": persona, "engine": target.Engine, "model": target.Model, "thinking": target.Thinking, "message": message, "token": token, "permission": permission, "session_key": digest(key), "skills": skills}
+	target.apply(payload, "")
 	payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
 	payload["external"], payload["project_id"] = call.External, call.Project
 	tx(ctx, a.db, func(t *sql.Tx) {

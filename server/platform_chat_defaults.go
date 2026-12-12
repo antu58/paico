@@ -180,6 +180,9 @@ func (a *app) backgroundChatDefaults(ctx context.Context, q querier, user, bot, 
 }
 
 func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, bot, session string) (cloudChatTarget, error) {
+	if a.cloudPolicy.Load() != nil {
+		return a.accountChat(ctx, q, user)
+	}
 	d := a.backgroundChatDefaults(ctx, q, user, bot, session)
 	target, problem := d.resolve(a.cloudAgentSnapshot(), a.llmSnapshot())
 	if problem != nil {
@@ -191,6 +194,10 @@ func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, 
 func (a *app) adminCloudChatDefaults(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	i := readInput(w, r)
+	if i["user_managed_models"] != nil || i["exec"] != nil {
+		a.adminModelPolicy(w, r, i)
+		return
+	}
 	d := platformChatDefaults{Engine: configString(i, "engine"), Model: configString(i, "model"), Thinking: configString(i, "thinking")}
 	require(validChatEngine(d.Engine), 400, "无效的默认对话智能体")
 	validateWorkerModel(d.Model)
@@ -202,12 +209,17 @@ func (a *app) adminCloudChatDefaults(w http.ResponseWriter, r *http.Request) {
 	a.cloudAgentSyncMu.Lock()
 	defer a.cloudAgentSyncMu.Unlock()
 	tx(ctx, a.db, func(t *sql.Tx) {
+		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
 		enabled := lockBuiltinCloudPolicy(ctx, t)
 		require(d.Engine != "pi" || enabled, 409, cloudBuiltinClosed)
 		s := a.cloudAgentSnapshot()
 		d = d.normalized(s)
 		if _, problem := d.resolve(s, a.llmSnapshot()); problem != nil {
 			fail(problem.status, problem.message)
+		}
+		if a.cloudPolicy.Load() != nil && !a.userManaged() {
+			require(a.usableDefaults(ctx, d, a.execDefaults()), 409, platformModelRequired)
+			notifyCLI(ctx, t, "")
 		}
 		exec(ctx, t, `INSERT INTO platform_settings(key,value) VALUES($1,$2)
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=clock_timestamp()`, platformChatDefaultsKey, string(mustJSON(d)))
