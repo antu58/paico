@@ -22,6 +22,7 @@ import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
 import { cleanClientError } from "../api/clientErrors";
 import { ResetCardsDialog } from "./ResetCardsDialog";
+import { CloudModelReadOnly, CloudModelSettings, type CloudProjectionChange } from "./CloudModels";
 export function NodeView({
   node,
   state,
@@ -31,6 +32,11 @@ export function NodeView({
   transferRevision = 0,
   notificationEntry,
   onNotice,
+  cloudRevision = 0,
+  cloudSuppressed = false,
+  onCloudProjection = () => {},
+  onCloudModeChange = () => {},
+  onCloudConfigure = () => {},
   mobile = false,
 }: {
   node: Node;
@@ -41,11 +47,18 @@ export function NodeView({
   transferRevision?: number;
   notificationEntry?: React.ReactNode;
   onNotice?: (message:string)=>void;
+  cloudRevision?: number;
+  cloudSuppressed?: boolean;
+  onCloudProjection?: CloudProjectionChange;
+  onCloudModeChange?: () => void;
+  onCloudConfigure?: () => void;
   mobile?: boolean;
 }) {
   const [probeOpen,setProbeOpen]=useState(false);
   const [catalog,setCatalog]=useState<ManagedModelList>();
-  const hasBuiltin=node.agents.some(agent=>isBuiltinAgent(node,agent));
+  const cloudSetup = node.type === "cloud" ? state.cloud_setup : undefined;
+  const modernCloud = node.type === "cloud" && (cloudSetup !== undefined || cloudSuppressed);
+  const hasBuiltin=!modernCloud && node.agents.some(agent=>isBuiltinAgent(node,agent));
   useEffect(()=>{const control=new AbortController();if(hasBuiltin)void api.managedModels(control.signal).then(value=>{if(!control.signal.aborted)setCatalog(value);}).catch(()=>{});return()=>control.abort();},[node.node_id,hasBuiltin]);
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
@@ -128,7 +141,14 @@ export function NodeView({
                 {node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 {node.type==="cloud" ? <><CloudStorage node={node} lang={lang}/>{node.os_version&&<p className="device-runtime">{node.os_version}</p>}</> : <DeviceRuntime node={node} lang={lang}/>}
               </Section>
-              {node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
+              {cloudSuppressed && modernCloud && <Section title={t("模型","Models")}>
+                <button type="button" className="secondary" disabled={state.offline} onClick={onCloudModeChange}>{t("刷新云电脑设置","Refresh Cloud Computer settings")}</button>
+              </Section>}
+              {modernCloud && !cloudSuppressed && cloudSetup && (cloudSetup.user_managed_models
+                ? <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}
+                  onProjection={onCloudProjection} onModeChange={onCloudModeChange} onConfigure={onCloudConfigure} onNotice={onNotice}/>
+                : <CloudModelReadOnly setup={cloudSetup} lang={lang}/>)}
+              {!modernCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
                 {visibleAgents.map(a=>{
                   const quota=resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&Date.parse(resetQuota.quota.updated_at||"")>=(Date.parse(a.quota?.updated_at||"")||0)?resetQuota.quota:a.quota;
                   const resetDisabled=api.mode==="remote"&&(state.offline||!node.online||node.owned===false||!a.enabled||a.ready===false||a.runnable===false||a.auth_status==="unauthenticated"||!a.record_id);
@@ -142,7 +162,7 @@ export function NodeView({
             </div>}
           </NodeActions>
           {manageable && probeOpen && <ProbeAgentsDialog key={"probe-"+node.node_id} node={node} lang={lang} readOnly={state.offline} localScan={localScan} close={()=>setProbeOpen(false)} scan={localScan?options=>desktop!.probeLocalAgents!(options):()=>api.probeNodeAgents(node.node_id)} save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>}
-          {agentDraft && (
+          {!modernCloud && agentDraft && (
             <AgentConfigDialog
               key={agentDraft.agent_id}
               agent={agentDraft}
@@ -155,7 +175,7 @@ export function NodeView({
               save={agent=>mutate({type:"node.agent.save",node_id:node.node_id,agent})}
             />
           )}
-          {resetAgent&&<ResetCardsDialog key={resetAgent.agent_id} nodeId={node.node_id} agentId={resetAgent.record_id||resetAgent.agent_id} lang={lang} close={()=>setResetAgent(null)} onQuota={quota=>setResetQuota({agentId:resetAgent.agent_id,quota,agents:node.agents})}/>}
+          {!modernCloud&&resetAgent&&<ResetCardsDialog key={resetAgent.agent_id} nodeId={node.node_id} agentId={resetAgent.record_id||resetAgent.agent_id} lang={lang} close={()=>setResetAgent(null)} onQuota={quota=>setResetQuota({agentId:resetAgent.agent_id,quota,agents:node.agents})}/>}
           {node.type!=="cloud" && agentDelete && (
             <Modal title={t("删除智能体", "Delete agent")} closeLabel={t("关闭", "Close")} close={() => setAgentDelete(null)}>
               <p>{t("移除","Remove")} {agentDelete.name || agentDelete.kind}{t(" 的登记？"," from this device?")}</p>

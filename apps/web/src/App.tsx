@@ -15,6 +15,9 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
+import { cloudSetupOf, isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
+import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
+import { WindowControls } from "./components/WindowControls";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
 import { GlobalSearch } from "./components/GlobalSearch";
@@ -122,6 +125,15 @@ function App() {
   const completedBotOperations = useRef(new Map<string, number>());
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
+  const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
+  const [cloudDeferredUser,setCloudDeferredUser] = useState<string>();
+  const [cloudSuppressedUser,setCloudSuppressedUser] = useState<string>();
+  const [cloudHint,setCloudHint] = useState("");
+  const cloudUser = state?.account?.user_id;
+  const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
+  const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser === cloudUser && page === "nodes");
+  useEffect(()=>{setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);setCloudHint("");},[cloudUser]);
+  useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
   const [expandedBots, setExpandedBots] = useState<Set<string>>(() => new Set());
   // null means no default selection has been made; empty string is the session guide.
@@ -234,7 +246,7 @@ function App() {
     setAccountPinned(false);setAccountCenterOpen(false);setSettingsTab(current=>current||tab);
   }
   useEffect(()=>{
-    if(!state?.account)return;
+    if(!state?.account||showCloudSetup)return;
     const shortcut=(event:KeyboardEvent)=>{
       if (updates.visible) return;
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
@@ -246,7 +258,7 @@ function App() {
     };
     window.addEventListener("keydown",shortcut);
     return()=>window.removeEventListener("keydown",shortcut);
-  },[state?.account?.user_id, updates.visible]);
+  },[state?.account?.user_id, updates.visible, showCloudSetup]);
   const mobile = useMediaQuery("(max-width: 767px)");
   const narrowPanel = useMediaQuery("(max-width: 1199px)");
   const overlayPanel = !desktop || narrowPanel;
@@ -271,6 +283,54 @@ function App() {
   const lastCreatedId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
   const authEpoch=useRef(0);
+  const cloudRefreshVersion=useRef(0);
+  async function refreshCloudSetup() {
+    const account = workspaceRef.current?.account?.user_id, epoch = authEpoch.current;
+    const version = ++cloudRefreshVersion.current;
+    const current = () => version === cloudRefreshVersion.current && epoch === authEpoch.current && account === workspaceRef.current?.account?.user_id;
+    try {
+      const next = await (api.sync?.({domains:["cloud_setup"]}) ?? api.load());
+      if (!current() || account !== next.account?.user_id || next.offline) return;
+      revision.current++;
+      setState(prev=>prev?reconcileWorkspace(prev,{...prev,cloud_setup:next.cloud_setup}):prev);
+      setCloudSuppressedUser(undefined);
+      setCloudCatalogRevision(value=>value+1);
+      return next.cloud_setup;
+    } catch { /* A later notification or foreground refresh can recover. */ }
+  }
+  function cloudModeChanged() {
+    setCloudSuppressedUser(workspaceRef.current?.account?.user_id);
+    setCloudHint("");
+    void refreshCloudSetup();
+  }
+  const applyCloudProjection: CloudProjectionChange = (catalog,reason) => {
+    const user = workspaceRef.current?.account?.user_id;
+    if (!user || cloudUser !== user) return;
+    const projection = cloudSetupOf(catalog);
+    if (reason === "removed" && projection.setup_required) setCloudDeferredUser(user);
+    revision.current++;
+    setState(prev=>prev?.account?.user_id===user?reconcileWorkspace(prev,{...prev,cloud_setup:projection}):prev);
+    if (reason === "onboarding") {
+      // Reuse the existing default Ella chat. No message or session write.
+      setPage("bots");setDrawer(false);setBotId("");setSessionId(null);
+      setCloudHint("");setCloudDeferredUser(undefined);setNotice("");
+    }
+    void refreshCloudSetup();
+  };
+  async function handleCloudConflict(error: unknown) {
+    if (isCloudConflict(error,"CLOUD_MODE_PLATFORM_MANAGED")) {
+      cloudModeChanged();
+      setNotice(lang === "zh" ? "云电脑设置已更新，请重试。" : "Cloud Computer settings changed. Try again.");
+      return true;
+    }
+    if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
+    setCloudDeferredUser(undefined);
+    const hint = lang === "zh" ? "请配置云电脑模型后重试。" : "Set up your Cloud Computer models, then try again.";
+    setCloudHint(hint);
+    const setup = await refreshCloudSetup();
+    if (!needsCloudSetup(setup ?? workspaceRef.current?.cloud_setup)) setNotice(hint);
+    return true;
+  }
   function refreshAttachmentStorage(scope?:DraftScope) {
     const epoch=revision.current,accountEpoch=authEpoch.current;
     void (api.sync?.(scope?{sessionIds:[scope.session_id]}:undefined)??api.load()).then(next=>{
@@ -474,6 +534,10 @@ function App() {
             return reconcileWorkspace(prev,next);
           });
           if(requestedDomains.includes("projects"))setProjectHistoryRevision(value=>value+1);
+          if(requestedDomains.includes("cloud_setup")) {
+            setCloudCatalogRevision(value=>value+1);
+            if(!next.offline)setCloudSuppressedUser(undefined);
+          }
           updateLiveChats(settleLiveChats(liveChatsRef.current,streamsBefore,next));
           deliverReminders(next,requestedReminders);
         } else pending = true;
@@ -510,6 +574,7 @@ function App() {
       memorySaveStore.clear();
       domains.add("nodes");
       domains.add("profile");
+      if(workspaceRef.current?.cloud_setup !== undefined)domains.add("cloud_setup");
       restoreStreams();schedule();
       setConnectorSyncVersion(value => value + 1);
       setProjectHistoryRevision(value=>value+1);
@@ -535,6 +600,7 @@ function App() {
       retryDelay=100;
       clearTimeout(timer);timer=undefined;
       pending=true;domains.add("nodes");domains.add("profile");
+      if(workspaceRef.current?.cloud_setup !== undefined)domains.add("cloud_setup");
       if(refreshing){immediatePending=true;snapshotController?.abort();}
       else void refresh();
       setConnectorSyncVersion(value=>value+1);
@@ -566,6 +632,7 @@ function App() {
           if(reminderEvents.size>512)reminderEvents.delete(reminderEvents.keys().next().value!);
         }
         if(event.resource_type==="node"||event.resource_type==="node_agent"||event.type.startsWith("node.")||event.type==="cloud_storage.updated")domains.add("nodes");
+        if(event.type==="node.updated"&&event.resource_id==="cloud"&&workspaceRef.current?.cloud_setup!==undefined)domains.add("cloud_setup");
         if(event.type==="profile.updated"||event.resource_type==="profile")domains.add("profile");
         if(event.resource_type==="bot"||event.type.startsWith("bot."))domains.add("bots");
         if (event.type === "worker.updated" || event.type === "project.updated" || event.type === "task.updated") domains.add("projects");
@@ -741,6 +808,7 @@ function App() {
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
+      if (await handleCloudConflict(e)) return false;
       if (action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "group.answer" || action.type === "session.retry") {
         // A rejected route can persist a fresh choice card with actual ready alternatives.
         try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(refreshed); } catch { /* retain original failure */ }
@@ -952,7 +1020,7 @@ function App() {
   const titleTabs=[...openTabs.filter(s=>!draftIds.includes(s.session_id)),...memberDrafts.map(d=>d.session)];
   const previousTabs = useRef<{bot?: string; ids: string[]}>({ids: []});
   useEffect(() => {
-    if (!state?.account) return;
+    if (!state?.account || showCloudSetup) return;
     const valid = openedTabs.filter(id => allSessions.some(s => s.session_id === id));
     if (sessionId === null && bot) {
       if (previewMemoryMode && !session && sidebar[0]) {
@@ -974,7 +1042,7 @@ function App() {
     if (session && !draftSession && !collapsedIds.has(session.session_id) && !valid.includes(session.session_id)) valid.push(session.session_id);
     if (valid.length !== openedTabs.length || valid.some((id, i) => id !== openedTabs[i])) setOpenedTabs(valid);
     previousTabs.current = {bot: bot?.bot_id, ids: openTabs.map(s => s.session_id)};
-  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, sidebarTick]);
+  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, sidebarTick, showCloudSetup]);
   useEffect(() => {
     const listener = () => setDocumentVisible(!document.hidden);
     document.addEventListener("visibilitychange", listener);
@@ -984,6 +1052,7 @@ function App() {
     if (
       !session ||
       !session.has_unread ||
+      showCloudSetup ||
       page !== "bots" ||
       drawer ||
       !documentVisible ||
@@ -1021,6 +1090,7 @@ function App() {
     page,
     drawer,
     documentVisible,
+    showCloudSetup,
     visibleStream?.session_id,
   ]);
   const currentGroup = state?.groups.find((g) => g.group_id === groupId);
@@ -1034,6 +1104,7 @@ function App() {
       collator.compare(nodeListName(a,lang),nodeListName(b,lang)) || a.node_id.localeCompare(b.node_id));
   }, [state?.nodes,lang]);
   const currentNode = nodesByName.find(n => n.node_id === selected.nodes) || nodesByName[0];
+  useEffect(()=>{if(page!=="nodes"||currentNode?.type!=="cloud")setCloudDeferredUser(undefined);},[page,currentNode?.type]);
   const closeProject = () => {setGroupId("");setSelected(s=>({...s,projects:undefined}));};
   const switchPage = (p: Page) => {
     setMessageJump(undefined);
@@ -1352,6 +1423,7 @@ function App() {
     } catch (e) {
       if (controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id||
         !workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) return true;
+      if (await handleCloudConflict(e)) return false;
       // A canceled synchronous request is not a failed user message. Always
       // consult the durable transcript before considering restoring a draft.
       try {
@@ -1401,6 +1473,7 @@ function App() {
       return true;
     } catch(error) {
       if(epoch!==authEpoch.current)return false;
+      if(await handleCloudConflict(error))return false;
       if(error instanceof RemoteRequestError&&error.status===409) {
         try {
           const next=await (api.sync?.({sessionIds:[action.session_id]})??api.load());
@@ -1578,6 +1651,13 @@ function App() {
         </button>
       </div>{updateDialog}
     </>);
+  if (showCloudSetup && state.cloud_setup) return <>
+    <CloudOnboarding key={cloudUser} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
+      onProjection={applyCloudProjection} onModeChange={cloudModeChanged} notice={cloudHint} onSignOut={()=>void mutate({type:"account.logout"})}
+      chrome={desktop?.windowChrome?.immersive && <header className="cloud-window-bar" style={{height:desktop.windowChrome.titleBarHeight,paddingLeft:desktop.windowChrome.insetLeft,paddingRight:desktop.windowChrome.insetRight}}>
+        <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>
+      </header>}/>{updateDialog}
+  </>;
   const notificationCenter = () => <NotificationCenter placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
   const showList = page !== "profile" && page!=="projects" && page !== "schedules";
@@ -1673,6 +1753,11 @@ function App() {
           transferRevision={transferRevision}
           onNotice={setNotice}
           mutate={mutate}
+          cloudRevision={cloudCatalogRevision}
+          cloudSuppressed={cloudSuppressed}
+          onCloudProjection={applyCloudProjection}
+          onCloudModeChange={cloudModeChanged}
+          onCloudConfigure={()=>setCloudDeferredUser(undefined)}
           openList={() => setDrawer(true)}
         />
       ) : (

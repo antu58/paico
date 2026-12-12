@@ -57,12 +57,14 @@ import { cleanClientError, type RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
 import { subscribeWorkspace } from "./notifications";
+import type { CloudSetup } from "./cloudAgents";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
 export class RemoteRequestError extends Error {
   constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
 }
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
 type WorkspaceSnapshot = {
+  cloud_setup?: CloudSetup | null;
   profile?: UserProfile;
   tasks?: TaskProjection["tasks"]; activities?: TaskProjection["activities"];
   bots?: Row[]; projects?: Row[]; groups?: Row[]; skills?: Row[]; nodes?: Row[]; items?: Row[];
@@ -141,9 +143,11 @@ export function createRemoteApi(base: string): SkiffApi {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
+    const personalCloud = /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
+      ...(personalCloud ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile")?{cache:"no-store" as const}:{}),
       headers: {
         Accept: "application/json",
@@ -156,6 +160,9 @@ export function createRemoteApi(base: string): SkiffApi {
     }
     if (!r.ok) {
       const response = await r.json().catch(() => ({}));
+      // Do not carry arbitrary CLI/provider diagnostics into client errors.
+      if (personalCloud)
+        throw new RemoteRequestError("Cloud agent request failed",r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
       if (r.status === 503 && path.endsWith("/chat"))
         throw new RemoteRequestError("云端模型未配置或暂不可用，请联系管理员检查模型配置。",r.status,response.message_id);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.error || "服务请求失败 (" + r.status + ")",r.status,response.message_id,response.code,response.status);
@@ -435,6 +442,7 @@ export function createRemoteApi(base: string): SkiffApi {
     signal?.throwIfAborted();
     const next:Workspace = {
       account,
+      cloud_setup: snapshot.cloud_setup === undefined ? previous.cloud_setup : snapshot.cloud_setup,
       profile,
       avatar_pool,
       settings,
@@ -804,6 +812,13 @@ export function createRemoteApi(base: string): SkiffApi {
       cache=publicWorkspace(unfilteredCache);
       return skill;
     },
+    listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
+    startCloudLogin: engine => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}/login/start`,"POST"),
+    getCloudLogin: (id,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}`,"GET",undefined,signal),
+    submitCloudLogin: (id,callback,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/callback`,"POST",{callback},signal),
+    cancelCloudLogin: id => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/cancel`,"POST"),
+    updateCloudPreferences: value => request("/api/v1/cloud/preferences","PATCH",value),
+    deleteCloudAgent: (engine,confirm) => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}${confirm ? "?confirm=true" : ""}`,"DELETE"),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
     async managedModels(signal) {
       const catalog=await request<ManagedModelList>("/api/v1/llm/v1/models","GET",undefined,signal);

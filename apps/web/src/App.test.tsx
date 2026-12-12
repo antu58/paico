@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { AllSessions } from "./components/SessionList";
 import { api } from "./api";
-import { previewStage2 } from "./api/preview";
+import { createPreviewApi, previewStage2 } from "./api/preview";
+import { cloudSetupOf } from "./api/cloudAgents";
 import { previewProjectTasks, previewSeed } from "./api/seed";
 import { memberDisplayName } from "./api/memberNames";
 import { emptySession } from "./api/sessions";
@@ -136,6 +137,238 @@ afterEach(() => {
   if(bridge.apiOverride)clearAuth();
   bridge.apiOverride=undefined;
   localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
+});
+
+describe("personal Cloud Computer", () => {
+  function useCloudFixture(scenario: "onboarding" | "personal" | "platform" | "empty") {
+    const fixture = createPreviewApi(storage,0,scenario);
+    bridge.apiOverride = fixture;
+    return fixture;
+  }
+  function button(text: string, scope: ParentNode = document) {
+    const result = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(el=>el.textContent?.trim() === text);
+    expect(result, text).toBeTruthy();
+    return result!;
+  }
+  function signIn(engine: string) { return click(document.querySelector<HTMLButtonElement>(`[aria-label="Sign in to ${engine}"]`)!); }
+  function change(select: HTMLSelectElement, value: string) {
+    return act(async()=>{ select.value=value;select.dispatchEvent(new Event("change",{bubbles:true})); });
+  }
+  async function cloudDevice() {
+    await click(host.querySelector<HTMLButtonElement>('.rail [aria-label="Devices"]')!);
+    await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(el=>el.textContent?.includes("Cloud Computer"))!);
+  }
+  function advance(ms: number) { return act(async()=>{ await vi.advanceTimersByTimeAsync(ms); }); }
+  beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
+
+  it("gates chat, runs both login flows, recommends the last agent, and opens the original Ella welcome without sending",async()=>{
+    const fixture = useCloudFixture("onboarding");
+    const save = vi.spyOn(fixture,"updateCloudPreferences"), send = vi.spyOn(fixture,"send"), startChat = vi.spyOn(fixture,"prepareSession");
+    const initialWelcome = (await fixture.load()).sessions.find(s=>s.session_id==="session-preview-welcome")!;
+    const clipboard = vi.fn(async()=>{});
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:clipboard}});
+    await render();
+    expect(host.querySelector(".app-shell")).toBeNull();
+    expect(button("Next").disabled).toBe(true);
+    await signIn("Codex");
+    expect(host.querySelector("code")?.textContent).toBe("DEMO-CODE");
+    expect(host.querySelector("a.cloud-auth-link")).toMatchObject({target:"_blank",rel:"noopener noreferrer"});
+    await click(button("Copy code"));
+    expect(clipboard).toHaveBeenCalledWith("DEMO-CODE");
+    await advance(3200);
+    expect(host.querySelector("code")).toBeNull();
+    expect(button("Next").disabled).toBe(false);
+    await signIn("Claude Code");
+    const input = host.querySelector<HTMLInputElement>(".cloud-callback-input")!;
+    await typeText(input,"wrong-demo-code");
+    await click(button("Submit"));
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("Check the callback link");
+    await typeText(input,"preview-code");
+    await click(button("Submit"));
+    expect(host.querySelector(".cloud-callback-input")).toBeNull();
+    await advance(650);
+    expect(host.querySelectorAll(".cloud-connected")).toHaveLength(2);
+    await click(button("Next"));
+    const selects = () => [...host.querySelectorAll("select")].map(select=>select.value);
+    expect(selects()).toEqual(["claude","claude-sonnet","medium"]);
+    await change(host.querySelector("select")!,"codex");
+    await change(host.querySelectorAll("select")[1],"codex-fast");
+    expect(selects()).toEqual(["codex","codex-fast"]);
+    await click(button("Next"));
+    expect(selects()).toEqual(["claude","claude-opus","high"]);
+    await click(button("Back"));
+    expect(selects()).toEqual(["codex","codex-fast"]);
+    await click(button("Next"));
+    await click(button("Get Started"));
+    expect(save).toHaveBeenCalledExactlyOnceWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"claude",model:"claude-opus",thinking:"high"},complete_onboarding:true});
+    expect(selected()).toBe(initialWelcome.session_id);
+    expect(send).not.toHaveBeenCalled();expect(startChat).not.toHaveBeenCalled();
+    expect((await fixture.load()).sessions.find(s=>s.session_id===initialWelcome.session_id)?.messages).toEqual(initialWelcome.messages);
+    expect(localStorage.getItem("skiff.preview.v2.onboarding")).toContain("session-preview-welcome");
+    expect(localStorage.getItem("skiff.preview.v2.onboarding")).not.toMatch(/DEMO-CODE|preview-code|example\.invalid|available_engines/);
+    expect(location.href).not.toMatch(/DEMO-CODE|preview-code|example\.invalid/);
+    Reflect.deleteProperty(navigator,"clipboard");
+  });
+
+  it("cancels active login, stops reads on leaving, and cancels a late start response",async()=>{
+    const fixture = useCloudFixture("onboarding");
+    const cancel = vi.spyOn(fixture,"cancelCloudLogin"), read = vi.spyOn(fixture,"getCloudLogin");
+    await render();await signIn("Claude Code");await advance(610);
+    expect(read).toHaveBeenCalledTimes(1);
+    await click(button("Cancel sign-in"));
+    expect(cancel).toHaveBeenCalledOnce();
+    await advance(4000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".cloud-callback-input")).toBeNull();
+    const start = fixture.startCloudLogin.bind(fixture);
+    let release!: () => void;
+    vi.spyOn(fixture,"startCloudLogin").mockImplementation(async engine=>{
+      const value=await start(engine);await new Promise<void>(resolve=>{release=resolve;});return value;
+    });
+    await signIn("Codex");
+    await act(async()=>window.dispatchEvent(new Event("pagehide")));
+    expect(host.querySelector(".cloud-login-card")).toBeNull();
+    await act(async()=>release());
+    expect(cancel).toHaveBeenCalledTimes(2);
+    await advance(4000);expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("expires a pending login even if a status read stalls, clears its code, and offers a new session",async()=>{
+    const fixture=useCloudFixture("onboarding");
+    const start=fixture.startCloudLogin.bind(fixture);
+    const startSpy=vi.spyOn(fixture,"startCloudLogin").mockImplementation(async engine=>({...await start(engine),expires_at:new Date(Date.now()+700).toISOString()}));
+    vi.spyOn(fixture,"getCloudLogin").mockImplementation(()=>new Promise(()=>{}));
+    const cancel=vi.spyOn(fixture,"cancelCloudLogin");
+    await render();await signIn("Codex");await advance(800);
+    expect(cancel).toHaveBeenCalledOnce();expect(host.querySelector("code,.cloud-auth-link")).toBeNull();
+    expect(host.textContent).toContain("Authorization expired");
+    await click(button("Retry"));
+    expect(startSpy).toHaveBeenCalledTimes(2);expect(host.querySelector("code")).not.toBeNull();
+  });
+
+  it("reports an empty installed directory, with refresh and no login or model choices",async()=>{
+    const fixture=useCloudFixture("empty"), list=vi.spyOn(fixture,"listCloudAgents");
+    await render();
+    expect(host.textContent).toContain("No agents are installed");
+    expect(host.querySelector('[aria-label^="Sign in to"]')).toBeNull();
+    expect(button("Next").disabled).toBe(true);
+    const before=list.mock.calls.length;
+    await click(button("Refresh"));
+    expect(list.mock.calls.length).toBe(before+1);
+  });
+
+  it("saves chat and execution independently, adds another agent, and defers the gate after a confirmed last removal",async()=>{
+    const fixture=useCloudFixture("personal"), save=vi.spyOn(fixture,"updateCloudPreferences"), remove=vi.spyOn(fixture,"deleteCloudAgent");
+    await render();await cloudDevice();
+    const cards=()=>[...host.querySelectorAll("fieldset.cloud-model-card")];
+    await change(cards()[0].querySelectorAll("select")[1],"codex-fast");
+    expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"codex",model:"codex-max",thinking:"high"}});
+    await click(button("Add agent"));await signIn("Claude Code");
+    await typeText(document.querySelector("dialog input")!,"preview-code");await click(button("Submit"));await advance(650);
+    expect(document.querySelector("dialog")).toBeNull();
+    await change(cards()[1].querySelector("select")!,"claude");
+    expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"claude",model:"claude-opus",thinking:"high"}});
+    await click(titleButton("Remove Codex"));await click(button("Remove agent"));
+    expect(remove).toHaveBeenLastCalledWith("codex",undefined);
+    expect(cards()[0].querySelector("select")?.value).toBe("claude");
+    await click(titleButton("Remove Claude Code"));
+    expect(document.querySelector("dialog")?.textContent).toContain("until you sign in to an agent again");
+    expect(button("Remove agent").disabled).toBe(true);expect(remove).toHaveBeenCalledOnce();
+    await typeText(document.querySelector("dialog input")!,"Remove Claude Code");
+    await click(button("Remove agent"));
+    expect(remove).toHaveBeenLastCalledWith("claude",true);
+    expect(host.textContent).toContain("Chat and Cloud Computer tasks are unavailable");
+    await click(button("Set up now"));
+    expect(host.querySelector(".cloud-wizard h1")?.textContent).toBe("Choose an agent and sign in");
+  });
+
+  it("holds an unconfirmed removal on a last-agent conflict and retries only after strong confirmation",async()=>{
+    const fixture=useCloudFixture("personal");
+    const relog=await fixture.startCloudLogin("agy");
+    for(let i=0;i<3;i++)await fixture.getCloudLogin(relog.session_id);
+    const remove=vi.spyOn(fixture,"deleteCloudAgent").mockRejectedValueOnce(new RemoteRequestError("conflict",409,undefined,"LAST_CLOUD_AGENT_CONFIRM_REQUIRED"));
+    await render();await cloudDevice();await click(titleButton("Remove Codex"));
+    expect(document.querySelector("dialog input")).toBeNull();
+    await click(button("Remove agent"));
+    expect(remove).toHaveBeenCalledExactlyOnceWith("codex",undefined);
+    expect(button("Remove agent").disabled).toBe(true);
+    await click(button("Cancel"));
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("does not request a personal catalog or expose edits in platform mode",async()=>{
+    const fixture=useCloudFixture("platform"), list=vi.spyOn(fixture,"listCloudAgents"), managed=vi.spyOn(fixture,"managedModels");
+    await render();await cloudDevice();
+    expect(host.textContent).toContain("Managed by the platform");
+    expect(host.querySelector(".cloud-model-fields,.cloud-add,.cloud-signed-in-list")).toBeNull();
+    expect(list).not.toHaveBeenCalled();expect(managed).not.toHaveBeenCalled();
+    await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(el=>el.textContent?.includes("Dev Mac"))!);
+    expect(host.querySelector(".node-add-agent")).not.toBeNull();
+  });
+
+  it("reopens the wizard after a rejected chat without replaying or losing the draft",async()=>{
+    const fixture=useCloudFixture("personal");
+    let needsSetup=true;
+    fixture.sync=vi.fn(async()=>{
+      const workspace=await fixture.load();
+      return needsSetup?{...workspace,cloud_setup:{...workspace.cloud_setup!,setup_required:true}}:workspace;
+    });
+    const send=vi.spyOn(fixture,"send").mockRejectedValueOnce(new RemoteRequestError("unready",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED"));
+    await render();
+    await typeText(host.querySelector(".composer textarea")!,"Keep this unsent draft");
+    await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+    expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
+    expect(host.textContent).toContain("Set up your Cloud Computer models, then try again.");
+    await click(button("Next"));await click(button("Next"));
+    needsSetup=false;
+    await click(button("Get Started"));
+    expect(send).toHaveBeenCalledOnce();
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("Keep this unsent draft");
+  });
+
+  it("opens the wizard for a rejected cloud dispatch and never retries the dispatch automatically",async()=>{
+    const fixture=useCloudFixture("personal");
+    const workspace=await fixture.load();
+    const ella=workspace.sessions.find(s=>s.session_id==="session-preview-welcome")!;
+    ella.needs_you=true;
+    ella.messages.push({message_id:"dispatch-proposal",role:"assistant",content:"Run on Cloud Computer?",created_at:new Date().toISOString(),
+      execution_route:{status:"ready",node_id:"node-cloud",message:"Confirm cloud dispatch"}});
+    fixture.load=vi.fn(async()=>workspace);
+    fixture.sync=vi.fn(async()=>({...workspace,cloud_setup:{...workspace.cloud_setup!,setup_required:true}}));
+    const mutate=vi.spyOn(fixture,"mutate").mockRejectedValueOnce(new RemoteRequestError("unready",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED"));
+    await render();await click(button("Confirm task"));
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({type:"execution.confirm",session_id:ella.session_id,node_id:"node-cloud",local_path:undefined});
+    expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
+    expect(host.textContent).toContain("Set up your Cloud Computer models, then try again.");
+  });
+
+  it("closes the personal modal and fetches the workspace when a request reports platform management",async()=>{
+    const fixture=useCloudFixture("personal"), platform=cloudSetupOf(await createPreviewApi(storage,0,"platform").listCloudAgents());
+    const sync=vi.fn(async()=>({...await fixture.load(),cloud_setup:platform}));
+    fixture.sync=sync;
+    const start=vi.spyOn(fixture,"startCloudLogin").mockRejectedValueOnce(new RemoteRequestError("platform",409,undefined,"CLOUD_MODE_PLATFORM_MANAGED"));
+    await render();await cloudDevice();await click(button("Add agent"));await signIn("Claude Code");
+    expect(start).toHaveBeenCalledExactlyOnceWith("claude");
+    expect(sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(host.textContent).toContain("Managed by the platform");
+  });
+
+  it("cancels an open login when SSE reports platform management",async()=>{
+    const fixture=useCloudFixture("personal"), platform=cloudSetupOf(await createPreviewApi(storage,0,"platform").listCloudAgents());
+    const cancel=vi.spyOn(fixture,"cancelCloudLogin");
+    let emit!: (event?:WorkspaceEvent)=>void;
+    fixture.subscribe=vi.fn<NonNullable<SkiffApi["subscribe"]>>(async(_user,_signal,onChange)=>{ emit=onChange; });
+    await render();await cloudDevice();await click(button("Add agent"));await signIn("Claude Code");
+    const workspace=await fixture.load();
+    fixture.sync=vi.fn(async()=>({...workspace,cloud_setup:platform}));
+    await act(async()=>emit({event_id:"mode-change",type:"node.updated",resource_type:"node",resource_id:"cloud",user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()}));
+    await advance(150);
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fixture.sync).toHaveBeenCalledWith(expect.objectContaining({domains:expect.arrayContaining(["cloud_setup"])}));
+    expect(host.textContent).toContain("Managed by the platform");
+  });
 });
 
 describe("remote browser silent SSO", () => {

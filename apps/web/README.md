@@ -65,7 +65,7 @@ VITE_MODE=preview npm run build
 - **会话来源与状态**：协作来信标明发起派派，撤回从原协作卡片操作。转发消息标明渠道，排队时可立即发送或取消。输入框上方的全圆角状态胶囊居中悬浮排列，点击可查看当前会话运行中的设备任务及等待回执的协作，或查看待确认事项。同账号 SSE 瞬态事件 `memory.save.status` 按会话在输入区上方展示轻量胶囊提示（「正在保存记忆…」/「已保存记忆」，3 秒自动淡出、90 秒超时兜底，不持久化且不进通知中心）；预览模式支持 `?preview_memory_save=saving|saved` 验证样式。
 - **会话决策**：无独立事项导航，待决策项目、组、节点与事项卡片均在对应派派会话内处理，未读与需要你承接提醒。工作台配置确认卡识别 workspace_action，显示受影响派派，通过专用 workspace-action 端点确认或取消；配置失效显示已失效，设备执行冲突保留待确认卡。
 - **扁平派派头像**：24 款普通扁平派派与艾拉专属头像由 Vite 直接从 `packages/flat-avatars/` 打包；列表和消息使用 256px PNG，详情及选择器使用 SVG，512px PNG 为备用。普通派派可选 24 款；艾拉可使用专属头像并切换其他 24 款，再切回专属。默认/选中行灰阶底色、24% 圆角、无边框、无内边距。失败时仅使用校验匹配的扁平服务端文件或包内默认头像；原 `packages/soft-avatars/` 与 WebGL 渲染器保留，不进入首屏预缓存。
-- **节点执行配置**：节点详情按登录连接状态展示内置默认 Agent 的云端托管模型就绪状态；支持即时保存默认 Worker Agent 及各 Agent 的模型、思考强度。内置 Agent 的模型来自服务端受鉴权目录，上游凭据仅由服务端托管；目标 Agent 暂不可用时，用户检查当前节点配置或选择其他设备。
+- **云电脑模型**：个人模式首次配置依次登录智能体、选择对话模型、选择执行模型，随后打开已有的艾拉欢迎会话。以后在「设备 → 云电脑」调整两种模型、添加或移除智能体；移除最后一个需确认。平台模式只显示生效模型。物理设备仍可配置本节点的默认执行智能体及其模型和思考强度。见[云端模型与受控登录](../../docs/okf/services/云端模型与受控登录.md)。
 - **三大设备能力**：支持向在线真实客户端节点发起 WebRTC 点对点文件发送、`xterm.js` 实时远程终端与 `noVNC` 应急远程桌面，并可配置已有节点智能体。
 
 图标资产与桌面端共用 M3 四形抱团收心全平台官方规范定稿交付包 `v3.0.0`。应用内 SVG 使用 SwiftUI 原生连续曲率圆角轮廓；PWA 清单分别声明 192/512px `any`（透明圆角 RGBA）和 `maskable`（不透明 RGB，主体位于 80% 安全圆内），Apple Touch 使用 180px 不透明 RGB。Service Worker 外壳缓存为 `skiff-shell-v15`，预缓存上述图标与透明扁平头像，激活时清理旧版本外壳缓存，不接管运维、公开下载页、回调或鉴权 API。从仓库根目录执行 `npm --prefix apps/desktop run icons:mac -- /path/to/skiff-app-icon-final`，按 `manifest.json` 校验并同步 SVG、PNG、PWA 与 Favicon；运维台 Favicon 按 [运维叠加层](../../deploy/operations-overlay/README.md) 同步。
@@ -82,11 +82,13 @@ macOS 本机目录权限面板的真实 Chrome 视觉与交互回归见 [folder-
 
 对话侧栏的 Chrome / Electron 双主题及触屏实拍回归可复用隔离 Preview 服务，在可解析 Playwright 的 Node 环境运行 `SKIFF_QA_URL=http://127.0.0.1:45381/ node apps/web/test/sidebar-pattern-b-browser.audit.cjs`；按需设置 `SKIFF_QA_DIR` 保存截图；[B2 场景验收](test/sidebar-b2-scenes-browser.audit.cjs)覆盖空旷/繁忙、桌面/手机、双主题及下载页。
 
+云电脑离线预览支持 `?previewCloud=onboarding`（首登）、`?previewCloud=personal`（已配置）、`?previewCloud=platform`（平台统一）、`?previewCloud=empty`（未安装）。回调流程可输入 `preview-code`；不连接授权供应商，模拟登录与模型选择只保存在当前页面内存中。以能解析 Playwright 的 Node 环境运行 [user-cloud-browser.audit.cjs](test/user-cloud-browser.audit.cjs)，指定本地 `SKIFF_QA_URL` 和临时截图目录 `SKIFF_QA_DIR`，验证 Chrome 宽窄屏、双主题和中英文。
+
 除 `npm run typecheck` 与 `npm test` 外，可在启动 remote-mode 前端服务后运行浏览器端到端验收脚本：`deploy/local/verify_projects_browser.py`、`deploy/local/verify_nodes_browser.py` 与 `deploy/local/verify_notifications_browser.py`。
 
 - **文件传输**：节点详情只显示活跃收发、进度，成功/失败用瞬时 Toast，无历史和独立文件页。纯 Web 通过 SSE 注册仅在线临时浏览器设备，无接收或执行能力；传输不占云空间，不做 TURN 或云端文件中转。可通过构建变量 `VITE_STUN_URLS`（逗号分隔）配置 STUN。
 - 云电脑、电脑和服务器共用一份节点列表。节点详情中的默认执行智能体、模型与思考强度只用于本节点的 Worker。云电脑详情以三色条展示派派、任务和闲置空间，同时列出各段大小及总配额。 所有持久设备支持在详情更多菜单修改别名，清空恢复上报原名；临时浏览器不支持。Codex 智能体菜单可查询和兑换重置卡，额度随 SSE 同步。节点更多菜单按设备能力提供文件传输、终端、远程桌面和删除入口。在线电脑和服务器展示硬件负载。智能体卡片按模型展示配额，Electron 本机节点支持启停和管理智能体。
-- 平台管理台统一配置对话引擎、模型与思考强度；派派信息和输入区专注派派资料及交流，历史引擎切换标记仅保留在数据层。平台默认对话引擎暂不可用时提示稍后重试或联系管理员，设备页独立保留执行智能体配置。派派名称与简介只读展示，同行更多菜单打开居中编辑弹窗或删除确认；默认派派艾拉（Ella）不提供删除入口。头像选择格使用同心圆角与贴合图片的选中描边。顶部会话标签仅展示当前派派会话的状态、标题、渠道和关闭入口，无重复派派头像。
+- 派派信息和输入区专注派派资料及交流，历史引擎切换标记保留在数据层。派派名称与简介只读展示，同行更多菜单打开居中编辑弹窗或删除确认；默认派派艾拉（Ella）不提供删除入口。头像选择格使用同心圆角与贴合图片的选中描边。顶部会话标签仅展示当前派派会话的状态、标题、渠道和关闭入口，无重复派派头像。
 - **登录续签**：派派协作专用公开客户端采用独立 30 天闲置续期（新登录的授权）；浏览器持久化服务器绑定的 refresh_token 与过期时间；提前两分钟单飞续期、REST/SSE 401 重试，凭据明确失效才回登录，主动登出清理并调用身份服务。真实远程 Web 在登录态恢复、切回可见前台与 refresh_token 兑换成功时，非阻塞调用同源 `POST /oauth2/browser-session` 延续统一 12 小时 Identity Cookie 会话（10 秒超时、并发合并、成功后节流 5 分钟，隐藏页、Electron 与 Preview 跳过；明确返回 401 时重新登录，其他失败保留应用登录态）。业务列表由 SSE 驱动，等价快照保留原状态引用。
 - **添加 Agent**：仅 Electron 查看自身节点时展示实时扫描入口；纯 Web 可修改已有智能体的模型、思考档位、默认执行选择，删除非云且非内置智能体；不提供添加或本机扫描清单。
 

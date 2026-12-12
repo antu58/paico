@@ -1,3 +1,4 @@
+import type { CloudAgentsApi, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
@@ -387,6 +388,7 @@ export type ScheduledTask = {
 export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
+  cloud_setup?: CloudSetup | null;
   account: Account | null;
   profile?: UserProfile;
   /** An in-memory local shell while credentials or the network recover. */
@@ -478,7 +480,7 @@ export type SendMessage = ({
 };
 export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[] };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
-export interface SkiffApi extends MemberConnectorApi {
+export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi {
   mode: "preview" | "remote";
   auth?: {
     beginLogin(): Promise<void>;

@@ -4,6 +4,8 @@ import { RemoteRequestError } from "./remote";
 import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
 import { publicWorkspace } from "./publicWorkspace";
+import { needsCloudSetup } from "./cloudAgents";
+import { createPreviewCloud, previewCloudScenario, type PreviewCloudScenario } from "./previewCloud";
 import { type Action, type Bot, type ProjectTask, type ProjectActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type QuestionCard, type RelationProposal, type ScheduledTask, type WorkerSummary, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -30,7 +32,6 @@ import { executionIntent, groupCard, previewCreateProject, previewGroup, preview
 import { currentLanguage } from "../preferences";
 import { migratePreviewConnectors, previewConnectors } from "./previewConnectors";
 import { parsePaiCreationMessage } from "./paiCreation";
-const key = "skiff.preview.v2";
 const previewModels = previewModelCatalog.data.map(m=>m.id);
 const thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const retainDefault = (node: Workspace["nodes"][number], agents: Agent[]) =>
@@ -518,7 +519,17 @@ type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage):
 export function createPreviewApi(
   storage: Pick<Storage, "getItem" | "setItem"> = localStorage,
   delay = 125,
+  scenario: PreviewCloudScenario | undefined = previewCloudScenario(),
 ): PreviewApi {
+  const listeners = new Set<(event?: WorkspaceEvent) => void>();
+  const cloud = createPreviewCloud(scenario, () => {
+    const user = load().account?.user_id;
+    if (!user) return;
+    const event: WorkspaceEvent = {event_id:uid("event"),type:"node.updated",user_id:user,
+      resource_type:"node",resource_id:"cloud",payload:{},occurred_at:now()};
+    listeners.forEach(listener => listener(event));
+  });
+  const key = "skiff.preview.v2" + (scenario ? `.${scenario}` : "");
   const blobs = previewBlobStore(storage, typeof localStorage !== "undefined" && storage === localStorage);
   // Empty server shells exist solely to scope an upload. They never enter
   // Preview history or storage until an attachment or message commits.
@@ -532,7 +543,7 @@ export function createPreviewApi(
   function conflict() {return new RemoteRequestError("SESSION_ID_CONFLICT: session ID is already in use",409,undefined,"SESSION_ID_CONFLICT");}
 
   function withDrafts(state:PreviewWorkspace):PreviewWorkspace {
-    return publicWorkspace({...state,sessions:state.sessions.map(s=>{
+    return publicWorkspace({...state,cloud_setup:cloud.setup(),sessions:state.sessions.map(s=>{
       const hasOldCard=s.messages.some(m=>m.question_card?.kind==="project-bootstrap");
       const messages=s.messages.map(m=>m.question_card?.kind==="project-bootstrap"?{...m,question_card:undefined,card_status:"expired" as const}:m);
       const pendingItems=state.items.some(i=>i.status==="needs-you"&&messages.some(m=>m.item_ids?.includes(i.item_id)));
@@ -603,7 +614,15 @@ export function createPreviewApi(
     } catch {
       /* fresh preview */
     }
-    return withDrafts(previewStage2(currentLanguage()));
+    const lang = currentLanguage();
+    const seed = previewStage2(lang);
+    if (scenario) {
+      const at = now();
+      seed.sessions.push({...emptySession("session-preview-welcome","bot-secretary",lang==="zh" ? "欢迎使用派派协作" : "Welcome to PaiCo"),
+        updated_at:at,last_message_at:at,has_unread:true,unread_count:1,
+        messages:[{message_id:"preview-welcome",role:"assistant",content:lang==="zh" ? "你好，我是艾拉。今天想一起做点什么？" : "Hi, I’m Ella. What would you like to work on today?",created_at:at}]});
+    }
+    return withDrafts(seed);
   }
   function save(s: PreviewWorkspace) {
     const projects = s.projects.map(project => ({...project, active_tasks:project.active_tasks?.flatMap(task => {
@@ -626,10 +645,11 @@ export function createPreviewApi(
     const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,tasks:p.tasks?.map(refreshTask),activities:p.activities?.map(refreshActivity).filter(activeActivity),
       node_relations:p.node_relations?.filter(r=>s.nodes.some(n=>n.node_id===r.node_id)).map(r=>({...r,node_name:nodeNameForId(s.nodes,r.node_id,r.node_name)}))})),
       tasks:s.tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask),activities:s.activities?.filter(a=>projects.some(p=>p.project_id===a.project_id)).map(refreshActivity).filter(activeActivity),
-      closed_project_tasks:s.closed_project_tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});storage.setItem(key, JSON.stringify(next));
+      closed_project_tasks:s.closed_project_tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
+    const {cloud_setup: _cloudSetup, ...persisted} = next;
+    storage.setItem(key, JSON.stringify(persisted));
     return next;
   }
-  const listeners = new Set<(event?: WorkspaceEvent) => void>();
   function resetCardState(nodeId:string,agentId:string) {
     const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);
     const agent=node?.agents.find(a=>(a.record_id||a.agent_id)===agentId&&a.kind==="codex"&&a.enabled);
@@ -839,7 +859,9 @@ export function createPreviewApi(
     } finally {canceling.delete(message.message_id);}
   }
   const api:PreviewApi = {
+    ...cloud.api,
     mode: "preview",
+    ...(scenario ? {sync: async ({signal}: {signal?:AbortSignal} = {}) => {signal?.throwIfAborted();return api.load(signal);}} : {}),
     async search(options, signal) {
       signal?.throwIfAborted();
       return previewSearch(load(), options);
@@ -1234,6 +1256,7 @@ export function createPreviewApi(
     },
     async send(req, onDelta) {
       let s = load();
+      if (needsCloudSetup(s.cloud_setup)) throw new RemoteRequestError("CLOUD_AGENT_SETUP_REQUIRED",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED");
       const id=req.new_session_id??req.session_id;
       const refs=req.local_files??[];
       if(refs.length>maxLocalFiles)throw new RemoteRequestError("每条消息最多添加 10 个本机文件或文件夹。",400);

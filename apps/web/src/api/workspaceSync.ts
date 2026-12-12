@@ -13,7 +13,12 @@ export function sameSnapshot(a:unknown,b:unknown):boolean{
 // Only transient bubbles belong to the local request; queue transitions and
 // final/interrupted assistant rows must not wait for its HTTP response.
 export function reconcileWorkspace(previous:Workspace|null,next:Workspace):Workspace {
- return previous&&sameSnapshot(previous,next)?previous:next;
+ if(!previous)return next;
+ if(sameSnapshot(previous,next))return previous;
+ // Background updates to other domains should not reload an open CLI catalog.
+ if(next.cloud_setup && next.cloud_setup!==previous.cloud_setup && sameSnapshot(previous.cloud_setup,next.cloud_setup))
+   return {...next,cloud_setup:previous.cloud_setup};
+ return next;
 }
 
 /** A targeted delta can explicitly invalidate a session without a replacement row. */
