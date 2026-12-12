@@ -1,5 +1,6 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
+import { previewUploadName } from "./deviceFiles";
 import {sameSnapshot} from "./workspaceSync";
 import type { WorkspaceEvent } from "./notifications";
 import { authorizedFetch } from "./auth";
@@ -55,6 +56,7 @@ export async function fileHash(file:Blob,signal?:AbortSignal):Promise<string> {
 export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
   const records=new Map<string,Transfer>();
   const recentSends=new Map<string,Transfer>();
+  const previewPaths=new Set<string>();
   const listeners=new Set<()=>void>();
   const wakeups=new Map<string,()=>void>();
   const sends=new Set<AbortController>();let epoch=0;
@@ -104,7 +106,9 @@ export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
         record={...record,status:"transferring"};report(record,0);
         for(const fraction of [.25,.5,.75,1]) {await wait(300);abort.throwIfAborted();report(record,Math.ceil(file.size*fraction));}
         await wait(300);abort.throwIfAborted();
-        record={...record,status:"completed",saved_path:"Downloads/"+file.name,bytes_transferred:file.size};
+        const saved_path="/Downloads/"+previewUploadName(file.name,name=>previewPaths.has(target+"/Downloads/"+name));
+        previewPaths.add(target+saved_path);
+        record={...record,status:"completed",saved_path,bytes_transferred:file.size};
         report(record,file.size);return record;
       }catch(error){if(records.delete(record.id))changed();throw error;}
     }
@@ -223,7 +227,7 @@ export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
     activeFor(nodeId:string){return [...records.values()].filter(r=>r.target_node_id===nodeId||r.source_node_id===nodeId);},
     onEvent(event:WorkspaceEvent){if(event.type==="transfer.updated"){const r=event.payload as unknown as Transfer;if(r.id&&r.file_name)remember(r);}wakeups.get(event.resource_id)?.();},
     async resyncActive(){if(!remote)return;const started=epoch;try{const list:Transfer[]=await(await request(prefix)).json();if(epoch!==started)return;const ids=new Set(list.filter(active).map(r=>r.id));let removed=false;for(const [id] of records)if(!ids.has(id)&&!wakeups.has(id)){records.delete(id);removed=true;}list.filter(active).forEach(remember);if(removed)changed();}catch{/* SSE reconnect will retry. */}for(const wake of wakeups.values())wake();},
-    clear(){epoch++;sends.forEach(c=>c.abort());const had=records.size>0||recentSends.size>0;records.clear();recentSends.clear();if(had)changed();},
+    clear(){epoch++;sends.forEach(c=>c.abort());const had=records.size>0||recentSends.size>0;records.clear();recentSends.clear();previewPaths.clear();if(had)changed();},
     async socket(nodeId:string,kind:SessionKind):Promise<WebSocket>{
       const {ticket}=await(await request("/api/v1/nodes/"+encodeURIComponent(nodeId)+"/session-ticket",json({kind}))).json();
       const url=new URL(base.replace(/\/$/,"")+"/ws/"+kind+"/"+encodeURIComponent(nodeId),location.origin);

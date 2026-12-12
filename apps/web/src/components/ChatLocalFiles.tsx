@@ -9,6 +9,10 @@ function sizeLabel(file: LocalFileRef, lang: Lang) {
   return file.is_directory ? (lang === "zh" ? "文件夹" : "Folder") : formatStorage(file.size_bytes);
 }
 
+function deviceName(file:LocalFileRef,lang:Lang){
+  return file.node_id==="cloud"?(lang==="zh"?"云电脑":"Cloud Computer"):file.device_name;
+}
+
 function shortPath(path: string) {
   const windows = /^[a-z]:[\\/]/i.test(path);
   const separator = windows ? "\\" : "/";
@@ -21,14 +25,16 @@ export function DraftLocalFiles({draft, lang, disabled}: {draft: LocalFileDraft;
   const zh=lang==="zh";
   return <>{draft.files.map(file=>{
     const Icon=file.is_directory?Folder:File;
-    const remove=zh?"移除本机文件":"Remove local file";
-    return <div className="draft-attachment draft-local-file" key={file.path}>
+    const local=window.skiffDesktop?.isDesktop&&file.node_id!=="cloud";
+    const remove=local?(zh?"移除本机文件":"Remove local file"):(zh?"移除文件":"Remove file");
+    return <div className="draft-attachment draft-local-file" key={file.node_id+":"+file.path} title={file.path}>
       <span className="draft-file-icon"><Icon size={17} aria-hidden="true"/></span>
       <span className="attachment-file-details">
         <strong title={file.name}><bdi>{file.name}</bdi></strong>
-        <small>{sizeLabel(file,lang)}<span className="local-file-badge">{zh?"本机":"Local"}</span></small>
+        <small>{sizeLabel(file,lang)}{local&&<span className="local-file-badge">{zh?"本机":"Local"}</span>}
+          <bdi className="local-file-device" title={deviceName(file,lang)}>{deviceName(file,lang)}</bdi></small>
       </span>
-      <button type="button" className="icon-button draft-attachment-remove" title={remove} aria-label={`${remove} ${file.name}`} disabled={disabled} onClick={()=>draft.remove(file.path)}><X size={15}/></button>
+      <button type="button" className="icon-button draft-attachment-remove" title={remove} aria-label={`${remove} ${file.name}`} disabled={disabled} onClick={()=>draft.remove(file.path,file.node_id)}><X size={15}/></button>
     </div>;
   })}</>;
 }
@@ -44,13 +50,13 @@ export function MessageLocalFiles({files, lang, localNodeId, onError}: {files?: 
       <Icon size={18} aria-hidden="true"/>
       <span className="attachment-file-details">
         <strong title={file.name}><bdi>{file.name}</bdi></strong>
-        <small className="local-file-path" dir="ltr" title={file.path}>{shortPath(file.path)}</small>
-        <small>{sizeLabel(file,lang)}{file.device_name&&<><span aria-hidden="true">·</span><bdi className="local-file-device" title={file.device_name}>{file.device_name}</bdi></>}</small>
+        {file.node_id!=="cloud"&&<small className="local-file-path" dir="ltr" title={file.path}>{shortPath(file.path)}</small>}
+        <small>{sizeLabel(file,lang)}{file.device_name&&<><span aria-hidden="true">·</span><bdi className="local-file-device" title={deviceName(file,lang)}>{deviceName(file,lang)}</bdi></>}</small>
       </span>
     </>;
-    const key=file.path;
+    const key=file.node_id+":"+file.path;
     const className="attachment-file local-file-card";
-    if (!reveal) return <div className={className} key={key}>{details}</div>;
+    if (!reveal) return <div className={className} key={key} title={file.path}>{details}</div>;
     const label=zh?"定位本机文件":"Reveal local file";
     return <button type="button" className={className} key={key} aria-label={`${label} ${file.name}`} title={label} onClick={async()=>{
       try {await reveal(file.path,file.node_id!);}

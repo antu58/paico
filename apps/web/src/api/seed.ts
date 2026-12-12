@@ -168,6 +168,7 @@ function directedMessages(lang: "zh" | "en", status: "queued" | "sent"): Message
   ];
 }
 export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
+  default_upload_node_id: "cloud",
   account: {
     user_id: "user-owner",
     name: developerName(lang),

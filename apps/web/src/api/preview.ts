@@ -4,6 +4,7 @@ import { nodeDisplayName, nodeNameForId, aliasValidationError } from "./nodeName
 import { RemoteRequestError } from "./remote";
 import { memberDisplayName } from "./memberNames";
 import { hasPendingCard, needsAttention } from "./attention";
+import { isUploadComputer, previewUploadName } from "./deviceFiles";
 import { publicWorkspace } from "./publicWorkspace";
 import { needsCloudSetup } from "./cloudAgents";
 import { createPreviewCloud, previewCloudScenario, type PreviewCloudScenario } from "./previewCloud";
@@ -417,10 +418,13 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {...s,nodes:s.nodes.map(n=>n===node?renamed:n),
         projects:s.projects.map(p=>({...p,active_tasks:p.active_tasks?.map(task=>task.node_id===renamed.node_id?{...task,node_name:nodeDisplayName(renamed)}:task)}))};
     }
+    case "account.upload-target":
+      if(a.node_id!=="cloud"&&!s.nodes.some(n=>n.node_id===a.node_id&&isUploadComputer(n)))throw Error("Invalid upload target");
+      return {...s,default_upload_node_id:a.node_id};
     case "node.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.ephemeral||node.device_type==="browser"||node.type==="cloud")throw Error("设备不可删除");
-      return {...s,bots:s.bots.map(b=>({...b,...(b.default_node_id===a.node_id?{default_node_id:null,default_agent_id:"",default_engine:null}:{}),...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id),projects:s.projects.map(p=>({...p,node_ids:p.node_ids.filter(id=>id!==a.node_id)}))};
+      return {...s,default_upload_node_id:s.default_upload_node_id===a.node_id?"cloud":s.default_upload_node_id,bots:s.bots.map(b=>({...b,...(b.default_node_id===a.node_id?{default_node_id:null,default_agent_id:"",default_engine:null}:{}),...(b.last_node_id===a.node_id?{last_node_id:null,last_engine:null}:{})})),nodes:s.nodes.filter(n=>n.node_id!==a.node_id),projects:s.projects.map(p=>({...p,node_ids:p.node_ids.filter(id=>id!==a.node_id)}))};
     }
     case "node.default-worker": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
@@ -563,6 +567,7 @@ export function createPreviewApi(
         const missingScheduleSessions = state.schedules === undefined ? seed.sessions.filter(s => schedules.some(t => t.session_id === s.session_id) && !state.sessions.some(old => old.session_id === s.session_id)) : [];
         return {
           ...withDrafts({...state, sessions: [...state.sessions, ...missingScheduleSessions]}),
+          default_upload_node_id:state.default_upload_node_id??"cloud",
           profile: state.account
             ? (normalizeUserProfile(state.profile, state.account.user_id) ?? {
                 user_id: state.account.user_id,
@@ -694,7 +699,7 @@ export function createPreviewApi(
     if (!file.size || file.size > maxAttachmentBytes) throw Error("单个附件大小须在 20 MB 以内。");
     const cloud = state.nodes.find(n => n.type === "cloud");
     if (cloud?.storage_quota_bytes !== undefined && (cloud.storage_used_bytes || 0) + file.size > cloud.storage_quota_bytes)
-      throw Error(quotaErrorMessage(quotaExceededCode));
+      throw new RemoteRequestError(quotaErrorMessage(quotaExceededCode)!,413,undefined,quotaExceededCode);
     if (context.bot_id && !state.bots.some(b => b.bot_id === context.bot_id)) throw Error("派派不存在");
     const session=context.session_id&&(state.sessions.find(s=>s.session_id===context.session_id)||reserved(state,context.session_id));
     if(!session || (context.bot_id&&session.bot_id!==context.bot_id))throw Error("会话不存在");
@@ -1027,6 +1032,11 @@ export function createPreviewApi(
       }
       const {has_active_workers,...durable}=reduced;
       const updated=save(durable);
+      if(updated.account&&previous.default_upload_node_id!==updated.default_upload_node_id){
+        const user=updated.account.user_id;
+        const event:WorkspaceEvent={event_id:uid("event"),type:"profile.updated",user_id:user,resource_type:"profile",resource_id:user,occurred_at:now(),payload:{operation:"update"}};
+        listeners.forEach(listener=>listener(event));
+      }
       if(updated.account&&(action.type.startsWith("task.")||action.type==="project.node.relation"||action.type==="workspace.action.answer")){
         const event:WorkspaceEvent={event_id:uid("event"),type:action.type.startsWith("task.")?"task.updated":action.type==="project.node.relation"?"project.updated":"question.updated",
           resource_type:"task_id" in action?"task":"project_id" in action?"project":"session",resource_id:"task_id" in action?action.task_id:"project_id" in action?action.project_id:"session_id" in action?action.session_id:"",
@@ -1118,6 +1128,21 @@ export function createPreviewApi(
       if(existing){if(existing.bot_id!==botId)throw conflict();return existing;}
       const session=createShell(id,botId);
       prepared.set(id,{account:state.account.user_id,session});return session;
+    },
+    async uploadCloudFile(file,context) {
+      const s=load();
+      checkUpload(s,file,context);
+      if(!s.nodes.find(n=>n.type==="cloud")?.online)throw Error("Cloud unavailable");
+      const paths=new Set(s.cloud_upload_paths);
+      const prefix="/uploads/"+context.session_id+"/";
+      const name=previewUploadName(file.name,candidate=>paths.has(prefix+candidate));
+      const path=prefix+name;
+      paths.add(path);
+      save(adjustPreviewStorage({...s,cloud_upload_paths:[...paths]},file.size,"worker"));
+      const user=s.account!.user_id;
+      const event:WorkspaceEvent={event_id:uid("event"),type:"cloud_storage.updated",user_id:user,resource_type:"workspace",resource_id:user,occurred_at:now(),payload:{}};
+      listeners.forEach(listener=>listener(event));
+      return {node_id:"cloud",device_name:"云电脑",path,name,size_bytes:file.size,is_directory:false};
     },
     async uploadAttachment(file, context = {}) {
       const existing=context.client_upload_id&&load().attachment_drafts?.find(d=>d.session_id===context.session_id&&d.client_upload_id===context.client_upload_id);if(existing)return existing.attachment;
@@ -1257,8 +1282,8 @@ export function createPreviewApi(
       if (needsCloudSetup(s.cloud_setup)) throw new RemoteRequestError("CLOUD_AGENT_SETUP_REQUIRED",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED");
       const id=req.new_session_id??req.session_id;
       const refs=req.local_files??[];
-      if(refs.length>maxLocalFiles)throw new RemoteRequestError("每条消息最多添加 10 个本机文件或文件夹。",400);
-      const localFiles=refs.filter((file,i)=>refs.findIndex(ref=>ref.path===file.path)===i);
+      if(refs.length>maxLocalFiles)throw new RemoteRequestError("每条消息最多添加 10 个文件或文件夹。",400);
+      const localFiles=refs.filter((file,i)=>refs.findIndex(ref=>ref.node_id===file.node_id&&ref.path===file.path)===i);
       const localFilesMatch=(message:Message)=>JSON.stringify(message.local_files??[])===JSON.stringify(localFiles);
       if(req.new_session_id) {
         if(!validChatID(id!)||!req.client_message_id||new TextEncoder().encode(req.client_message_id).length>128)

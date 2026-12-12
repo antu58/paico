@@ -388,6 +388,7 @@ export type ScheduledTask = {
 export type ScheduleLimits = { max_active: number; min_interval_hours: number };
 export const defaultScheduleLimits: ScheduleLimits = { max_active: 20, min_interval_hours: 12 };
 export type Workspace = {
+  default_upload_node_id?: string;
   cloud_setup?: CloudSetup | null;
   account: Account | null;
   profile?: UserProfile;
@@ -419,6 +420,7 @@ export type SessionPatch = Partial<
   Pick<Session, "status" | "needs_you" | "has_unread" | "title">
 >;
 export type Action =
+  | { type: "account.upload-target"; node_id: string }
   | {type:"bot.create";description:string}
   | {type:"project.create";data:ProjectInput}
   | {type:"group.create";data:GroupInput}
@@ -513,6 +515,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   dismissNotification?(id: string): Promise<UserNotification>;
   /** Reserve an upload scope without adding an unused shell to history. */
   prepareSession(botId: string, sessionId: string): Promise<Session>;
+  uploadCloudFile(file: File, context: AttachmentContext & {session_id:string}): Promise<LocalFileRef>;
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;

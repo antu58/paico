@@ -440,6 +440,7 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 		require(!a.nodeHasTransfers(p.UserID, node), 409, "NODE_BUSY: 设备有未完成传输")
 		exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND node_id=$2", p.UserID, node)
 		exec(ctx, t, `UPDATE bots b SET default_node_id=NULL,default_engine='' WHERE b.user_id=$1 AND b.default_node_id=$2`, p.UserID, node)
+		setUploadTarget(ctx, t, p.UserID, "cloud", node)
 		// Rebuild the preference projection before removing the registration.
 		// This also removes legacy appended entries for the deleted node.
 		a.removeNodePreferences(ctx, t, p.UserID, node)

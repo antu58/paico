@@ -2119,6 +2119,7 @@ ALTER TABLE session_messages ADD COLUMN IF NOT EXISTS history_audience text NOT 
 -- User CLI profiles contain selections only. Never persist login secrets.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_preferences jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE users ADD COLUMN cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL;
+ALTER TABLE users ADD COLUMN default_upload_node_id text DEFAULT 'cloud'::text NOT NULL;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS auth_kind text NOT NULL DEFAULT '';
 ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
     ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini'));

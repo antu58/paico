@@ -3,6 +3,36 @@ import {previewProjectTasks, previewSeed} from "./seed";
 import {emptySession} from "./sessions";
 afterEach(()=>{vi.unstubAllGlobals();vi.resetModules()});
 
+it("patches the upload preference, preserves it across unrelated deltas and sends a single multipart cloud file",async()=>{
+  const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
+  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
+  const file=new File(["hello"],"hello.txt");
+  const ref={node_id:"cloud",device_name:"云电脑",name:file.name,path:"/uploads/session/hello.txt",size_bytes:5,is_directory:false};
+  let patched=false;
+  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
+    if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    if(path==="/api/v1/workspace")return Response.json({cursor:"initial",default_upload_node_id:"node-mac"});
+    if(path==="/api/v1/account/upload-target"){
+      expect(init.method).toBe("PATCH");expect(JSON.parse(String(init.body))).toEqual({node_id:"cloud"});
+      patched=true;
+      return Response.json({default_upload_node_id:"cloud"});
+    }
+    if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:"next",...(patched?{default_upload_node_id:"cloud"}:{})});
+    expect(path).toBe("/api/v1/cloud/uploads");expect(init.method).toBe("POST");
+    const form=init.body as FormData;
+    expect((form.get("file") as File).name).toBe(file.name);
+    expect(form.get("session_id")).toBe("session");expect(form.get("bot_id")).toBe("bot");
+    return Response.json(ref,{status:201});
+  });
+  const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
+  expect((await api.load()).default_upload_node_id).toBe("node-mac");
+  expect((await api.sync!({domains:["nodes"]})).default_upload_node_id).toBe("node-mac");
+  expect((await api.mutate({type:"account.upload-target",node_id:"cloud"})).default_upload_node_id).toBe("cloud");
+  expect(patched).toBe(true);
+  expect(await api.uploadCloudFile(file,{session_id:"session",bot_id:"bot"})).toEqual(ref);
+});
+
 it("reads and redeems Codex reset cards through the authenticated node-agent endpoints",async()=>{
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});

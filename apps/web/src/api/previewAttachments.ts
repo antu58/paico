@@ -1,7 +1,7 @@
 import type { Attachment, AttachmentContext, Workspace } from "./models";
 
 export type PreviewDraft = AttachmentContext & { attachment: Attachment };
-export type PreviewWorkspace = Workspace & { first_chat_receipts?:Record<string,{account:string;bot:string;client:string;messageId:string}>; closed_project_tasks?:import("./models").ProjectTask[]; attachment_drafts?: PreviewDraft[]; recommended_skill_installs?: Record<string, string>; reset_credits?:Record<string,import("./models").ResetCredit[]>; reset_attempts?:Record<string,import("./models").ResetCreditResult> };
+export type PreviewWorkspace = Workspace & { cloud_upload_paths?:string[]; first_chat_receipts?:Record<string,{account:string;bot:string;client:string;messageId:string}>; closed_project_tasks?:import("./models").ProjectTask[]; attachment_drafts?: PreviewDraft[]; recommended_skill_installs?: Record<string, string>; reset_credits?:Record<string,import("./models").ResetCredit[]>; reset_attempts?:Record<string,import("./models").ResetCreditResult> };
 
 export function previewAttachmentIds(state: PreviewWorkspace): Set<string> {
   return new Set([
@@ -10,15 +10,16 @@ export function previewAttachmentIds(state: PreviewWorkspace): Set<string> {
   ]);
 }
 
-export function adjustPreviewStorage<T extends Workspace>(state: T, bytes: number): T {
+export function adjustPreviewStorage<T extends Workspace>(state: T, bytes: number, source: "bot"|"worker" = "bot"): T {
   const nodes = state.nodes.map(node => {
     if (node.type !== "cloud" || node.storage_used_bytes === undefined) return node;
     const storage = node.cloud_storage;
     if (!storage) return {...node, storage_used_bytes: Math.max(0, node.storage_used_bytes + bytes)};
-    const bot = Math.max(0, storage.bot_used_bytes + bytes);
-    const used = bot + storage.worker_used_bytes;
+    const bot = Math.max(0, storage.bot_used_bytes + (source==="bot"?bytes:0));
+    const worker = Math.max(0, storage.worker_used_bytes + (source==="worker"?bytes:0));
+    const used = bot + worker;
     return {...node, storage_used_bytes: used, cloud_storage: {
-      ...storage, bot_used_bytes: bot, used_bytes: used, free_bytes: Math.max(0, storage.quota_bytes - used),
+      ...storage, bot_used_bytes: bot, worker_used_bytes: worker, used_bytes: used, free_bytes: Math.max(0, storage.quota_bytes - used),
     }};
   });
   return {...state, nodes};

@@ -370,15 +370,17 @@ BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unre
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
+| PATCH /account/upload-target | 主人提交 `{node_id}`；可选 `cloud` 或支持传输的本人桌面/服务器。200 返回 `{default_upload_node_id}`，工作台顶层及 profile 增量同名字段；删除所选设备事务内恢复 `cloud`，变更发 `profile.updated`。 |
+| POST /cloud/uploads | 主人提交 multipart `file`（非空，≤20 MiB）、`session_id`、可选 `bot_id` 和 `client_upload_id`（非幂等键）。持租约检查配额，云节点落盘、上报 Worker 用量后 201 返回 LocalFileRef。超限 413、繁忙 429、服务不可用 503、磁盘满 507。 |
 | POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填真实 `session_id`、可选匹配该会话的 `bot_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件或云空间超限 413。 |
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
 
-`attachment_ids` 最多 5 个、图片总量 ≤40 MiB；`message` 可空，但至少有文字、附件或本机文件信息。草稿必须匹配该真实会话/派派；所有附件与该用户消息一次事务绑定（排队时即绑定，认领后读取原件），拒绝跨账户、跨会话或重复绑定。模型回复 `messages` 包含已存的本轮用户、助手消息；`attachments` 为本轮提交附件元数据。若模型失败但附件已绑定，响应携带 `session_id,message_id`；客户端同步失败消息与错误，使用 retry 入口重新调用模型，不重复上传附件或创建消息；成功结果已保存时重复 retry 返回原答复。服务端草稿 `draft_attachments` 可跨端恢复/撤销，删除时以权威草稿与已发附件为准。运行时在会话工作区暂存 PNG/JPEG/WebP/GIF；UTF-8 文本/代码最多 64 KiB 并附文件名和截断标记，其余二进制提供安全元信息；原件按会话生命周期保留供多轮追问。
+`attachment_ids` 最多 5 个、图片总量 ≤40 MiB；`message` 可空，但至少有文字、附件或设备文件引用。草稿必须匹配该真实会话/派派；所有附件与该用户消息一次事务绑定（排队时即绑定，认领后读取原件），拒绝跨账户、跨会话或重复绑定。模型回复 `messages` 包含已存的本轮用户、助手消息；`attachments` 为本轮提交附件元数据。若模型失败但附件已绑定，响应携带 `session_id,message_id`；客户端同步失败消息与错误，使用 retry 入口重新调用模型，不重复上传附件或创建消息；成功结果已保存时重复 retry 返回原答复。服务端草稿 `draft_attachments` 可跨端恢复/撤销，删除时以权威草稿与已发附件为准。运行时在会话工作区暂存 PNG/JPEG/WebP/GIF；UTF-8 文本/代码最多 64 KiB 并附文件名和截断标记，其余二进制提供安全元信息；原件按会话生命周期保留供多轮追问。
 
-**本机文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按绝对路径去重，使用设备注册 ID，不上传原件、不计入云附件配额。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
+**设备文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按设备 ID 和路径联合去重。桌面本机或 P2P 接收文件使用设备绝对路径，不占云空间；云电脑使用 `node_id="cloud"` 和 `/uploads/<session_id>/<filename>`，不允许目录，计入 Worker 空间。移除引用不删除设备原件。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
 
-基线 `001_initial.sql` 定义与 `bot_sessions` 关联的附件表。原件经私有 `skiff-chat-attachments` workload 完成校验并永久 retain；取消未认领排队消息或删除会话、派派、草稿时按具体对象身份 release + delete，404 幂等，不写 TTL、不定时自动删除，不向客户端或模型交付底层文件服务凭据。先持久化删除状态，成功单个对象独立收敛，远端清理失败返回 503、保留剩余待清理记录供幂等重试（File Platform 与 PostgreSQL 无分布式事务）。运行中会话删除立即释放原件并阻断旧回复，RPC 结算后清理可能尚在写入的运行历史。系统头像的独立 workload 保持受保护。不支持用附件执行 Worker 派工。
+基线 `001_initial.sql` 定义与 `bot_sessions` 关联的附件表。原件经私有 `skiff-chat-attachments` workload 完成校验并永久 retain；取消未认领排队消息或删除会话、派派、草稿时按具体对象身份 release + delete，404 幂等，不写 TTL、不定时自动删除，不向客户端或模型交付底层文件服务凭据。先持久化删除状态，成功单个对象独立收敛，远端清理失败返回 503、保留剩余待清理记录供幂等重试（File Platform 与 PostgreSQL 无分布式事务）。运行中会话删除立即释放原件并阻断旧回复，RPC 结算后清理可能尚在写入的运行历史。系统头像的独立 workload 保持受保护。私有附件不直接触发 Worker 派工；设备引用仅按主人授权委派。
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项、明确执行及项目组确认均在对应会话处理。普通对话使用平台默认引擎、模型及工具。
 

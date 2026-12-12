@@ -16,7 +16,7 @@ async (page) => {
     await page.goto(url);
     await page.evaluate(theme=>{localStorage.clear();sessionStorage.clear();localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language","zh");},theme);
     await page.reload();await page.locator(".bot-workspace").waitFor();
-    const shot=async name=>{await page.locator(".toast").waitFor({state:"detached"});await page.screenshot({path:`/tmp/skiff-item149-chrome/${theme}-${width}-${name}.png`});};
+    const shot=async name=>{await page.locator(".toast").waitFor({state:"detached"});await page.screenshot({animations:"disabled",path:`/tmp/skiff-item149-chrome/${theme}-${width}-${name}.png`});};
     const boundary=async(locator)=>{const x=await locator.boundingBox();assert(x&&x.x>=-1&&x.y>=-1&&x.x+x.width<=width+1&&x.y+x.height<=height+1,`overlay out of bounds: ${JSON.stringify(x)}`);};
     const png=await page.evaluate(()=>{
       const canvas=document.createElement("canvas");canvas.width=640;canvas.height=360;const ctx=canvas.getContext("2d");
@@ -43,9 +43,9 @@ async (page) => {
     const plus=await button("添加附件").boundingBox(),send=await button("发送消息").boundingBox();
     assert(plus.x<send.x,"attachment input action is not left of send");
     await shot("drafts");
-    await button("移除附件 notes.txt").click();
+    await button("移除文件 notes.txt").click();
     await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===1);
-    assert(used(await snapshot())===initial+image.buffer.length,"draft cancellation quota mismatch");
+    assert(used(await snapshot())===initial+image.buffer.length+text.buffer.length,"removing a reference must not delete a device file");
     await page.locator(".composer").evaluate((el,bytes)=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"notes.txt",{type:"text/plain"}));el.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));},[...text.buffer]);
     await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===2&&!document.querySelector('[aria-label="发送消息"]').disabled);
     await button("发送消息").click();
@@ -54,7 +54,8 @@ async (page) => {
     assert(await page.locator(".user-message .attachment-file").count()===1,"missing file capsule");
     const state=await snapshot(),selected=await page.locator(".bot-workspace").getAttribute("data-session-id"),session=state.sessions.find(s=>s.session_id===selected);
     const attachments=session.messages.find(m=>m.role==="user").attachments;
-    assert(attachments.length===2&&session.messages.find(m=>m.role==="user").content==="","attachment-only message missing");
+    const user=session.messages.find(m=>m.role==="user");
+    assert(attachments.length===1&&user.content===""&&user.local_files?.[0]?.node_id==="cloud"&&user.local_files[0].path==="/uploads/"+selected+"/notes (1).txt","mixed image and cloud reference missing");
     assert(await page.locator(".user-message img").getAttribute("src").then(src=>src.startsWith("blob:")),"preview image is not a Blob URL");
     await shot("message");
     const preview=page.locator(".user-message").getByRole("button",{name:"预览图片 screen.png"});
@@ -64,15 +65,14 @@ async (page) => {
     await preview.click();await dialog.waitFor();await dialog.getByRole("button",{name:"关闭"}).click();await dialog.waitFor({state:"detached"});
     await preview.click();await dialog.waitFor();const rect=await dialog.boundingBox();
     if(rect.y>3){await page.mouse.click(width/2,1);await dialog.waitFor({state:"detached"});}else await page.keyboard.press("Escape");
-    const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"下载文件 notes.txt"}).click()]);
-    assert(download.suggestedFilename()==="notes.txt","file download filename mismatch");
+    assert(await page.locator(".user-message .local-file-card").getAttribute("title")===user.local_files[0].path,"wrong device path");
     // IndexedDB retains image bytes across reload, not just the React memory.
     await page.reload();await page.waitForFunction(()=>document.querySelector(".user-message .attachment-image img")?.naturalWidth===640);
     if(!(await page.locator(".bot-panel").isVisible()))await button(width>=768?"展开派派详情":"展开 派派详情").click();
     await button("删除会话 "+session.title,page.locator(".bot-panel")).click();
     const confirm=page.locator("dialog[open]").last();assert((await confirm.innerText()).includes("释放云空间"),"missing attachment deletion confirmation");
     await boundary(confirm);await shot("delete-confirm");await button("确认删除",confirm).click();
-    await page.waitForFunction(({initial,id})=>{const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));return !state.sessions.some(s=>s.session_id===id)&&state.nodes.find(n=>n.type==="cloud").storage_used_bytes===initial;},{initial,id:selected});
+    await page.waitForFunction(({initial,id})=>{const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));return !state.sessions.some(s=>s.session_id===id)&&state.nodes.find(n=>n.type==="cloud").storage_used_bytes===initial;},{initial:initial+2*text.buffer.length,id:selected});
     const deleted=await page.evaluate(async ids=>{const db=await new Promise((resolve,reject)=>{const req=indexedDB.open("skiff.preview.attachments",1);req.onsuccess=()=>resolve(req.result);req.onerror=reject;});try{return await Promise.all(ids.map(id=>new Promise((resolve,reject)=>{const req=db.transaction("blobs").objectStore("blobs").get(id);req.onsuccess=()=>resolve(req.result===undefined);req.onerror=reject;})));}finally{db.close();}},attachments.map(a=>a.id));
     assert(deleted.every(Boolean),"deleted session still retains IndexedDB objects");
     if(await page.locator("dialog.drawer[open]").count()){
@@ -91,7 +91,7 @@ async (page) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow");
     assert(await page.locator("html").getAttribute("data-theme")===theme,"theme mismatch");
     assert(errors.length===0,`console errors: ${errors.join(" | ")}`);
-    results.push(`PASS ${theme} ${width}×${height}: + multiple real PNG/text, draft cancellation, drop, attachment-only message, download, image preview (Escape/backdrop/close), reload, session deletion and released cloud usage`);
+    results.push(`PASS ${theme} ${width}×${height}: + multiple real PNG/text, draft cancellation, drop, cloud device path, image preview (Escape/backdrop/close), reload, session deletion and released cloud usage`);
   }
   return results.join("\n");
 }

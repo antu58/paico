@@ -5,7 +5,7 @@ import {emptySession} from "./sessions";
 export type LocalFileDraft = {
   files: LocalFileRef[];
   add: (files: LocalFileRef[]) => boolean | undefined;
-  remove: (path: string) => void;
+  remove: (path: string, nodeId?:string) => void;
   take: () => (ok: boolean) => void;
 };
 type FileSlot = {id: string; files: LocalFileRef[]};
@@ -104,13 +104,13 @@ export function useChatDrafts(accountScope: string | undefined) {
       const add=(files:LocalFileRef[], restore=false)=>{
         if(!valid())return undefined;
         if(!files.length)return false;
-        const unique = new Map((restore?[...files,...slot.files]:[...slot.files,...files]).map(file=>[file.path,file]));
+        const unique = new Map((restore?[...files,...slot.files]:[...slot.files,...files]).map(file=>[JSON.stringify([file.node_id,file.path]),file]));
         slot.files=[...unique.values()].slice(0,maxLocalFiles);changed();
         return unique.size>maxLocalFiles;
       };
       return {
         files:slot.files, add,
-        remove(path) {if(valid()){slot.files=slot.files.filter(f=>f.path!==path);changed();}},
+        remove(path,nodeId) {if(valid()){slot.files=slot.files.filter(f=>f.path!==path||f.node_id!==nodeId);changed();}},
         take() {
           if(!valid()||!slot.files.length)return ()=>{};
           const original=slot.files;

@@ -74,7 +74,8 @@ import { AllSessions } from "./SessionList";
 import { MemberSkillsDialog, sameSkillSet } from "./MemberSkillsDialog";
 import { Drawer, WebMemberDrawer, useMediaQuery } from "./overlays";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
-import { attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
+import { isChatImage } from "../api/deviceFiles";
+import { attachmentErrorMessage, imageMimeTypes, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import type { LocalFileDraft } from "../api/chatDrafts";
@@ -460,6 +461,7 @@ export function BotView({
       return next;
     });
   }
+  const [fileError,setFileError]=useState<{id:string;message:string}>();
   const [uploadingSelections,setUploadingSelections]=useState<Record<string,number>>({});
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
@@ -585,7 +587,16 @@ export function BotView({
     finally { setUploadingSelections(counts=>({...counts,[id]:Math.max(0,(counts[id]||0)-1)})); }
   }
   function addFiles(files:File[]) {
-    if(files.length)return runSelection(()=>uploadFiles(files));
+    if(!files.length||!session)return;
+    if(selecting&&files.some(file=>!isChatImage(file))){
+      setFileError({id:session.session_id,message:lang==="zh"?"请在当前上传完成后再添加文件。":"Wait for the current upload to finish before adding more files."});return;
+    }
+    const id=session.session_id;
+    setFileError(undefined);
+    return runSelection(async()=>{
+      try {await uploadFiles(files);}
+      catch(error){setFileError({id,message:error instanceof Error?error.message:(lang==="zh"?"上传失败。":"Upload failed.")});}
+    });
   }
   async function addNativeFiles<T>(select:()=>Promise<ChatFileSelection<T>>, images:(result:T[])=>File[]) {
     await runSelection(async()=>{
@@ -621,6 +632,7 @@ export function BotView({
     }
     // The draft registry owns unsent text until the first durable receipt.
     const settle=composerDraft?.takeText?.();
+    setFileError(undefined);
     const settleFiles=localFileDraft?.take();
     let ok=false;
     try {ok=localFiles.length
@@ -921,6 +933,11 @@ export function BotView({
               void submit();
             }}
           >
+            {!desktop&&selecting&&<div role="status" className="composer-file-status">{lang==="zh"?"正在上传…":"Uploading…"}</div>}
+            {fileError&&fileError.id===session.session_id&&<div role="alert" className="composer-file-status">
+              <span>{fileError.message}</span>
+              <button type="button" className="icon-button" aria-label={lang==="zh"?"关闭":"Dismiss"} onClick={()=>setFileError(undefined)}>×</button>
+            </div>}
             <DraftAttachments lang={lang} drafts={attachmentDrafts} api={attachmentApi} disabled={composerDisabled} remove={removeAttachment}>
               {localFileDraft&&localFiles.length>0&&<DraftLocalFiles draft={localFileDraft} lang={lang} disabled={composerDisabled}/>}
             </DraftAttachments>
@@ -933,8 +950,8 @@ export function BotView({
               onChange={(e) => composerDraft?.setText(e.target.value)}
               rows={2}
               onPaste={e=>{
-                const files=Array.from(e.clipboardData.items||[]).filter(item=>item.kind==="file"&&item.type.startsWith("image/")).flatMap(item=>{const file=item.getAsFile();return file?[file]:[]});
-                if(!files.length)files.push(...Array.from(e.clipboardData.files||[]).filter(file=>file.type.startsWith("image/")));
+                const files=Array.from(e.clipboardData.items||[]).filter(item=>item.kind==="file"&&imageMimeTypes.has(item.type)).flatMap(item=>{const file=item.getAsFile();return file?[file]:[]});
+                if(!files.length)files.push(...Array.from(e.clipboardData.files||[]).filter(isChatImage));
                 if(files.length){e.preventDefault();void addFiles(files);}
               }}
               onKeyDown={(e) => {
@@ -951,7 +968,7 @@ export function BotView({
             />
             <div className="composer-bar">
               {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
-              <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||(desktop?(!bridge?.pickChatFiles||selecting||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments):attachmentDrafts.length>=maxMessageAttachments)} onClick={pickFiles}><Plus size={20}/></button>
+              <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
                 {generating&&hasDraft&&<>
                   <button type="button" className="icon-button composer-stop" aria-label={lang==="zh"?"停止生成":"Stop"} title={lang==="zh"?"停止生成":"Stop"} disabled={composerDisabled||chatPending.has(session.active_turn_id!)} onClick={stop}>

@@ -2,7 +2,9 @@ import { useState } from "react";
 import { ChevronRight, Info, Laptop, Settings2 } from "lucide-react";
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
-import type { Account, UserProfile } from "../api/models";
+import { isUploadComputer } from "../api/deviceFiles";
+import { nodeDisplayName } from "../api/nodeNames";
+import type { Account, Node, UserProfile } from "../api/models";
 import { Modal } from "./ui";
 import { languageLabel } from "./LanguageOptions";
 import { PreventSleepSetting } from "./PreventSleepSetting";
@@ -27,13 +29,27 @@ type Props = {
   accountEmail?: string;
   profile?: UserProfile | null;
   avatarUrl?: string | null;
+  nodes?:Node[];
+  uploadTarget?:string;
+  setUploadTarget?:(target:string)=>Promise<boolean>;
   offline?: boolean;
   onUploadAvatar?: (file: File) => Promise<void>;
   onDeleteAvatar?: () => Promise<void>;
 };
 
-export function SettingsDialog({lang, preview, initialTab = "general", close, checkUpdates, language, setLanguage, theme, setTheme, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
+export function SettingsDialog({lang, preview, initialTab = "general", close, checkUpdates, language, setLanguage, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
+  const [savingTarget,setSavingTarget]=useState(false);
+  const [targetError,setTargetError]=useState(false);
+  const computers=nodes.filter(isUploadComputer);
+  const targetLabel=t("文件上传默认接收设备","Default device for file uploads");
+  async function changeTarget(target:string) {
+    if(!setUploadTarget||savingTarget)return;
+    setSavingTarget(true);setTargetError(false);
+    try {setTargetError(!await setUploadTarget(target));}
+    catch {setTargetError(true);}
+    finally {setSavingTarget(false);}
+  }
   const showDevice = Boolean(desktop?.isDesktop || preview);
   const [tab, setTab] = useState<SettingsTab>(initialTab === "device" && !showDevice ? "general" : initialTab);
   const [privacy, setPrivacy] = useState(false);
@@ -67,6 +83,18 @@ export function SettingsDialog({lang, preview, initialTab = "general", close, ch
           )}
           <label className="account-detail-row settings-row"><strong>{t("语言", "Language")}</strong><select aria-label={t("语言", "Language")} value={language} onChange={e=>setLanguage(e.target.value as LanguagePreference)}>{(["system", "zh", "en"] as const).map(value=><option value={value} key={value}>{languageLabel(value,lang)}</option>)}</select></label>
           <label className="account-detail-row settings-row"><strong>{t("主题", "Theme")}</strong><select aria-label={t("主题", "Theme")} value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">{t("跟随系统", "System")}</option><option value="light">{t("浅色", "Light")}</option><option value="dark">{t("深色", "Dark")}</option></select></label>
+          {setUploadTarget&&<>
+            <label className="account-detail-row settings-row upload-target">
+              <strong>{targetLabel}</strong>
+              <select aria-label={targetLabel} value={uploadTarget} disabled={offline||savingTarget} onChange={e=>void changeTarget(e.target.value)}>
+                <option value="cloud">{t("云电脑（默认）","Cloud Computer (default)")}</option>
+                {computers.map(n=><option key={n.node_id} value={n.node_id}>{nodeDisplayName(n,lang)} · {n.online?t("在线","Online"):t("离线","Offline")}</option>)}
+                {uploadTarget!=="cloud"&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
+              </select>
+            </label>
+            {desktop?.isDesktop&&<p className="upload-target-note">{t("桌面端直接发送本机文件路径，无需上传。此设置用于网页端与移动端上传非图片文件。","Desktop shares local paths without uploading. This setting applies to non-image files on web and mobile.")}</p>}
+            {targetError&&<p role="alert" className="upload-target-note">{t("无法保存接收设备，请重试。","Could not save the receiving device. Try again.")}</p>}
+          </>}
         </>}
         {tab === "device" && <>
           <PreventSleepSetting lang={lang} preview={preview} minimal />

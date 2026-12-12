@@ -252,7 +252,7 @@ func TestUserAvatarPostgres(t *testing.T) {
 	f.mu.Unlock()
 	assertEvent()
 	delta := platformObject(t, call("GET", "/api/v1/workspace/delta?since="+url.QueryEscape(cursor), "workspaceDelta", "", "", nil, 200))
-	if delta["resync_required"] != false || delta["profile"].(map[string]any)["avatar_sha256"] != *first.AvatarSHA256 || len(delta) != 3 {
+	if delta["resync_required"] != false || delta["profile"].(map[string]any)["avatar_sha256"] != *first.AvatarSHA256 || delta["default_upload_node_id"] != "cloud" || len(delta) != 4 {
 		t.Fatal(delta)
 	}
 	cursor = delta["cursor"].(string)

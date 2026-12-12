@@ -62,6 +62,7 @@ export class RemoteRequestError extends Error {
 }
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
 type WorkspaceSnapshot = {
+  default_upload_node_id?: string;
   cloud_setup?: CloudSetup | null;
   profile?: UserProfile;
   tasks?: TaskProjection["tasks"]; activities?: TaskProjection["activities"];
@@ -432,6 +433,7 @@ export function createRemoteApi(base: string): SkiffApi {
       account,
       cloud_setup: snapshot.cloud_setup === undefined ? previous.cloud_setup : snapshot.cloud_setup,
       profile,
+      default_upload_node_id:snapshot.default_upload_node_id??previous.default_upload_node_id??"cloud",
       avatar_pool,
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
@@ -525,6 +527,9 @@ export function createRemoteApi(base: string): SkiffApi {
   async function mutate(a: Action): Promise<Workspace> {
     let created_id: string | undefined, created_session_id: string | undefined, has_active_workers: boolean | undefined;
     switch (a.type) {
+      case "account.upload-target":
+        await write("/account/upload-target","PATCH",{node_id:a.node_id});
+        return sync({domains:["profile"]});
       case "account.login":
         return load();
       case "account.logout":
@@ -831,6 +836,17 @@ export function createRemoteApi(base: string): SkiffApi {
     deleteBotAsync: id => request(path("/bots/" + encodeURIComponent(id) + "?async=1"), "DELETE"),
     retryNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/retry"), "POST"),
     dismissNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/dismiss"), "POST"),
+    async uploadCloudFile(file, context) {
+      const form = new FormData();
+      form.append("file",file,file.name);
+      form.append("session_id",context.session_id);
+      if(context.bot_id)form.append("bot_id",context.bot_id);
+      if(context.client_upload_id)form.append("client_upload_id",context.client_upload_id);
+      const response=await authorizedFetch(base.replace(/\/$/,"")+path("/cloud/uploads"),{method:"POST",body:form,redirect:"error"});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw new RemoteRequestError("Cloud upload failed",response.status,undefined,data.code);
+      return data;
+    },
     async uploadAttachment(file: File, context: AttachmentContext = {}) {
       const form = new FormData();
       if(!context.session_id)throw Error("请先创建会话");

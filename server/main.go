@@ -37,6 +37,7 @@ type app struct {
 	completedLogins                                    sync.Map
 	db                                                 *sql.DB
 	leases                                             storageLeases
+	cloudUploadURL                                     string
 	platformSkillMu                                    sync.Mutex
 	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
 	nodesMu, callsMu                                   sync.Mutex
@@ -498,6 +499,8 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/bots/{id}/chat", "plainChat", a.plainChat)
 	add("GET", "/api/me", "me", a.me)
 	base := "/api/v1"
+	add("PATCH", base+"/account/upload-target", "updateUploadTarget", a.updateUploadTarget)
+	add("POST", base+"/cloud/uploads", "uploadCloudFile", a.uploadCloudFile)
 	add("GET", base+"/me/profile", "getUserProfile", a.getUserProfile)
 	add("PUT", base+"/me/avatar", "putUserAvatar", a.putUserAvatar)
 	add("DELETE", base+"/me/avatar", "deleteUserAvatar", a.deleteUserAvatar)

@@ -3982,6 +3982,7 @@ describe("unused chat drafts",()=>{
    expect(storedSessions().find(s=>s.session_id===id)?.messages.filter(m=>m.role==="user").map(m=>m.content)).toEqual(["Edited after rejection"]);
  });
  it("does not allocate on picker cancellation/invalid files, single-flies valid uploads, promotes and sends conventionally, then hides a removed-only shell",async()=>{
+   mockImageUrls();
    const original=api.prepareSession.bind(api);
    let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
    const prepare=vi.spyOn(api,"prepareSession").mockImplementation(async(...args)=>{await gate;return original(...args);});
@@ -3993,8 +3994,8 @@ describe("unused chat drafts",()=>{
    await selectFiles([]);await selectFiles([new File([],"empty.txt")]);
    const large=new File(["a"],"huge.txt");Object.defineProperty(large,"size",{value:21*1024**2});
    await selectFiles([large]);expect(prepare).not.toHaveBeenCalled();
-   await selectFiles([new File(["a"],"one.txt")]);
-   await selectFiles([new File(["b"],"two.txt")]);expect(prepare).toHaveBeenCalledOnce();
+   await selectFiles([new File(["a"],"one.png",{type:"image/png"})]);
+   await selectFiles([new File(["b"],"two.png",{type:"image/png"})]);expect(prepare).toHaveBeenCalledOnce();
    expect(prepare).toHaveBeenCalledWith("bot-secretary",id);expect(upload).not.toHaveBeenCalled();
    expect(storedSessions().some(s=>s.session_id===id)).toBe(false);
    await click(newChat());expect(selected()).toBe(id);
@@ -4005,9 +4006,9 @@ describe("unused chat drafts",()=>{
    await click(sendButton());expect(send.mock.calls[0][0]).toMatchObject({session_id:id,attachment_ids:expect.arrayContaining([expect.any(String),expect.any(String)])});
    expect(send.mock.calls[0][0].new_session_id).toBeUndefined();
    await click(newChat());const empty=selected();
-   await selectFiles([new File(["x"],"only.txt")]);await act(async()=>vi.advanceTimersByTimeAsync(150));
+   await selectFiles([new File(["x"],"only.png",{type:"image/png"})]);await act(async()=>vi.advanceTimersByTimeAsync(150));
    expect(storedSessions().some(s=>s.session_id===empty)).toBe(true);
-   await click(titleButton("移除附件 only.txt"));await act(async()=>vi.advanceTimersByTimeAsync(150));
+   await click(titleButton("移除附件 only.png"));await act(async()=>vi.advanceTimersByTimeAsync(150));
    expect(storedSessions().some(s=>s.session_id===empty)).toBe(false);
    expect(selected()).toBe(empty);await click(newChat());expect(selected()).toBe(empty);
  });
@@ -4076,6 +4077,13 @@ it("preserves edits when an uncertain first send is replayed with the original s
  expect(input().value).toBe("Edited draft");expect(host.querySelector(".user-message")?.textContent).toContain("Initial message");
 });
 
+function mockImageUrls(){
+  vi.stubGlobal("URL",class extends URL {
+    static createObjectURL=vi.fn(()=>"blob:picture");
+    static revokeObjectURL=vi.fn();
+  });
+}
+
 describe("desktop local file references", () => {
   const archive = {node_id:"node-mac",device_name:"MacBook Pro",name:"build.tar",path:"/Users/test/work/build.tar",size_bytes:80*1024**2,is_directory:false};
   const folder = {device_name:"MacBook Pro",name:"assets",path:"/Users/test/work/assets",size_bytes:0,is_directory:true};
@@ -4125,10 +4133,7 @@ describe("desktop local file references", () => {
     const pickedFolder=new File([],"assets");
     const droppedPhoto=new File([png],"dropped.png",{type:"image/png"});
     const pastedPhoto=new File([png],"pasted.png",{type:"image/png"});
-    vi.stubGlobal("URL",class extends URL {
-      static createObjectURL=vi.fn(()=>"blob:picture");
-      static revokeObjectURL=vi.fn();
-    });
+    mockImageUrls();
     const inspectLocalPaths=vi.fn(async()=>({local_files:[folder],images:[1],skipped:false,image_limit:false}));
     vi.stubGlobal("skiffDesktop",{isDesktop:true,pickChatFiles,inspectLocalPaths});
     const upload=vi.spyOn(api,"uploadAttachment");
@@ -4143,7 +4148,7 @@ describe("desktop local file references", () => {
     await click(titleButton("发送消息"));
     expect(send.mock.calls[0][0]).toMatchObject({local_files:[archive,{...folder,node_id:"node-mac"}],attachment_ids:[expect.any(String),expect.any(String),expect.any(String)]});
   });
-  it("shows historical references as read-only in Web and still uploads ordinary Web drops", async () => {
+  it("shows historical references as read-only in Web and routes ordinary Web drops to cloud device references", async () => {
     const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
     state.sessions[0].messages=[{message_id:"local-history",role:"user",content:"",created_at:new Date().toISOString(),local_files:[archive]}];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -4156,7 +4161,32 @@ describe("desktop local file references", () => {
     expect(host.querySelector(".composer input[type=file]")).not.toBeNull();
     const text=new File(["notes"],"notes.txt",{type:"text/plain"});
     await transfer(host.querySelector(".composer")!,"drop",[text]);
-    expect(upload.mock.calls[0][0]).toBe(text);
+    expect(upload).not.toHaveBeenCalled();
+    expect(host.querySelector(".draft-local-file")?.textContent).toContain("云电脑");
+    expect(host.querySelector(".draft-local-file")?.getAttribute("title")).toContain("/uploads/");
+  });
+  it("reserves a new cloud draft once, submitting images and device receipts separately",async()=>{
+    mockImageUrls();
+    const prepare=vi.spyOn(api,"prepareSession"),send=vi.spyOn(api,"send"),cloud=vi.spyOn(api,"uploadCloudFile");
+    await render();await click(titleButton("新建会话"));
+    const id=selected();
+    const form=host.querySelector<HTMLElement>(".composer")!;
+    const file=new File(["test"],"report.pdf");
+    await transfer(form,"drop",[file,file,new File([png],"photo.png",{type:"image/png"})]);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(cloud).toHaveBeenCalledTimes(2);
+    expect(host.querySelectorAll(".draft-local-file")).toHaveLength(2);
+    await click(titleButton("发送消息"));
+    expect(send.mock.calls[0][0]).toMatchObject({session_id:id,attachment_ids:[expect.any(String)],local_files:[
+      {node_id:"cloud",path:"/uploads/"+id+"/report.pdf"},{node_id:"cloud",path:"/uploads/"+id+"/report (1).pdf"}]});
+  });
+  it("shows a local error and never switches to cloud when the selected computer is offline",async()=>{
+    await api.mutate({type:"account.upload-target",node_id:"node-linux"});
+    const cloud=vi.spyOn(api,"uploadCloudFile"),image=vi.spyOn(api,"uploadAttachment");
+    await render();
+    await transfer(host.querySelector(".composer")!,"drop",[new File(["notes"],"notes.txt")]);
+    expect(host.querySelector(".composer [role=alert]")?.textContent).toContain("已离线");
+    expect(cloud).not.toHaveBeenCalled();expect(image).not.toHaveBeenCalled();
   });
 });
 

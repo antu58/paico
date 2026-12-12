@@ -14,9 +14,12 @@ sources:
   - id: beta-smoke
     resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
     title: "正式网关核心链路定向验收"
+  - id: uploads
+    resource: "本仓库 server/cloud_uploads.go、node-runner/shared_host.go、deploy/local/docker-compose.yml"
+    title: "内部上传服务与挂载边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:01:25Z"
+  at: "2026-12-12T19:24:16Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -28,6 +31,8 @@ generated:
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
 派派工作区与云节点任务工作区分别挂载 `bot-workspaces` 与 `worker-workspaces`，由 Core 统一计量。云节点回环 `/healthz` 在 Core 鉴权与用户列表刷新成功后返回 200，刷新失败或超时转为未就绪。[^deploy]
+
+Core 通过内部网络调用 `http://skiff-cloud-node:8091/internal/cloud-uploads`，仅共享服务凭据，不挂载 Worker 卷。8091 不发布到宿主机。使用默认 Docker 账号容器模式；无账号工作区的本地执行模式不接收云上传。[^uploads]
 
 ## 云电脑卷映射
 
@@ -77,3 +82,4 @@ API 验收可执行 `python3 deploy/local/verify_all.py` 共享本机管理员�
 [^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`deploy/local/verify.py`。
 
 [^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。
+[^uploads]: `server/cloud_uploads.go`、`node-runner/shared_host.go`、`deploy/local/docker-compose.yml`。

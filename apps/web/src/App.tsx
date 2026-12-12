@@ -22,6 +22,7 @@ import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageAct
 import type { WorkspaceEvent } from "./api/notifications";
 import { GlobalSearch } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
+import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
 import { useLocalChatTurns } from "./api/localChatTurns";
 import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
@@ -35,6 +36,7 @@ import {
   type Session,
   type Attachment,
   type LocalFileRef,
+  maxLocalFiles,
   type Skill,
   type Workspace,
   type PlatformChatDefaults,
@@ -794,7 +796,7 @@ function App() {
       else if (action.type === "schedule.toggle") setNotice(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
       else if (action.type === "skill.delete") setNotice(lang==="zh"?"已删除技能":"Skill deleted");
       else if (action.type === "skill.save") setNotice(lang==="zh"?"已保存技能":"Skill saved");
-      else if (action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save") setNotice(lang === "zh" ? "已更新" : "Updated");
+      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save") setNotice(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
@@ -1311,7 +1313,11 @@ function App() {
       setNotice(lang==="zh"?"请先重试发送上一条消息。":"Retry the previous send first.");
       return;
     }
-    await attachmentDrafts.add(files,scope,draft?()=>prepareAttachmentSession(draft):undefined,draft?attachment=>{
+    const images=desktop?files:files.filter(isChatImage);
+    const documents=desktop?[]:files.filter(file=>!isChatImage(file));
+    const prepare=draft?()=>prepareAttachmentSession(draft):undefined;
+    const slot=drafts.localFiles(id);
+    if(images.length)await attachmentDrafts.add(images,scope,prepare,draft?attachment=>{
       if(epoch!==authEpoch.current||!workspaceRef.current?.bots.some(b=>b.bot_id===scope.bot_id&&!b.deleting_at))return;
       const shell=draft.prepared;
       if(!shell)return;
@@ -1324,6 +1330,16 @@ function App() {
         return mergeChatReceipt(previous,{...row,draft_attachments:[...(row.draft_attachments||[]),attachment]});
       });
     }:undefined);
+    if(!documents.length)return;
+    if(slot.files.length+documents.length>maxLocalFiles)
+      throw Error(lang==="zh"?"每条消息最多添加 10 个文件或文件夹。":"Add up to 10 files or folders per message.");
+    // Sequential admission avoids contending for this account’s storage lease.
+    // A failed transfer must not discard previously completed references.
+    for(const file of documents){
+      if(epoch!==authEpoch.current||draft&&!drafts.isCurrent(draft))return;
+      const ref=await uploadDeviceFile(file,{state,lang,bot_id:scope.bot_id,session_id:id,api,transfers:nodeApi,prepare});
+      if(epoch!==authEpoch.current||slot.add([ref])===undefined)return;
+    }
   }
   async function send(
     content: string,
@@ -1969,7 +1985,7 @@ function App() {
         />
       )}
       {accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>}
-      {settingsTab && <SettingsDialog checkUpdates={checkUpdates} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
+      {settingsTab && <SettingsDialog uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} checkUpdates={checkUpdates} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
       <NotificationToastQueue lang={lang} queue={toastQueue} dismiss={id => setToastQueue(prev => prev.filter(toast => toast.eventId !== id))} />
       {notice && !toastQueue.length && (

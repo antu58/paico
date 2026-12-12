@@ -132,11 +132,15 @@ func runSharedHost(ctx context.Context) error {
 		defer containers.close()
 	}
 	health := &sharedHostHealth{}
-	listener, err := net.Listen("tcp4", "127.0.0.1:8091")
+	uploads := &cloudUploads{secret: secret}
+	mux := http.NewServeMux()
+	mux.Handle("/healthz", health)
+	mux.Handle("POST /internal/cloud-uploads", uploads)
+	listener, err := net.Listen("tcp4", ":8091")
 	if err != nil {
 		return fmt.Errorf("shared node health listener: %w", err)
 	}
-	check := &http.Server{Handler: health, ReadHeaderTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second}
+	check := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 80 * time.Second, IdleTimeout: 30 * time.Second}
 	defer check.Close()
 	go func() {
 		if err := check.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -160,6 +164,7 @@ func runSharedHost(ctx context.Context) error {
 			for u, stop := range running {
 				if _, ok := users[u]; !ok {
 					stop()
+					uploads.tenants.Delete(u)
 					delete(running, u)
 				}
 			}
@@ -174,6 +179,7 @@ func runSharedHost(ctx context.Context) error {
 				child, cancel := context.WithCancel(ctx)
 				running[user] = cancel
 				cfg := config{Server: server, NodeID: "cloud", Name: "云电脑", UserID: user, DeviceType: "server", StateDir: dir, DisableTerminal: true, Engines: sharedHostEngines(), shared: &sharedTenant{root: dir, box: containers.forUser(user)}}
+				uploads.tenants.Store(user, uploadTenant{cfg, token})
 				wg.Go(func() {
 					samples := &nodeTelemetry{}
 					for child.Err() == nil {

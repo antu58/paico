@@ -13,12 +13,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
 )
 
 const (
 	attachmentNamespace = "skiff-chat-attachments"
 	attachmentWorkload  = "workload:wld_skiff_chat_attachments"
-	maxAttachmentBytes  = 20 << 20
+	maxAttachmentBytes  = protocol.MaxCloudUploadBytes
 )
 
 // Each producer keeps its own workload token cache. System avatar seeding

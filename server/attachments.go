@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"path"
 	"strings"
@@ -82,9 +83,7 @@ func attachmentType(content []byte) (string, string) {
 	}
 }
 
-func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx := who(r), r.Context()
+func singleUpload(w http.ResponseWriter, r *http.Request) *multipart.FileHeader {
 	// Allow a small multipart envelope above the actual 20 MiB file limit.
 	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentBytes+(128<<10))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -94,11 +93,18 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(400, "invalid multipart attachment")
 	}
-	defer r.MultipartForm.RemoveAll()
 	require(len(r.MultipartForm.File) == 1 && len(r.MultipartForm.File["file"]) == 1, 400, "one file required")
 	f := r.MultipartForm.File["file"][0]
 	require(f.Size > 0, 400, "attachment is empty")
 	require(f.Size <= maxAttachmentBytes, 413, "ATTACHMENT_TOO_LARGE: File exceeds 20 MiB")
+	return f
+}
+
+func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	p, ctx := who(r), r.Context()
+	f := singleUpload(w, r)
+	defer r.MultipartForm.RemoveAll()
 	name := safeAttachmentFilename(f.Filename)
 	file, err := f.Open()
 	must(err)

@@ -29,9 +29,12 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
+  - id: uploads
+    resource: "本仓库 node-runner/cloud_uploads.go、node-runner/shared_host.go、node-runner/cloud_uploads_test.go"
+    title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:01:25Z"
+  at: "2026-12-12T19:24:16Z"
 ---
 
 # 节点体系与生命周期
@@ -50,6 +53,10 @@ generated:
 用户进程以 `1000:1000` 运行，移除全部 capabilities、启用 no-new-privileges 和只读根文件系统；默认上限为 2 CPU、2 GiB 内存、256 个进程。编排器只读登录源卷，容器仅接收本轮 HOME、临时目录、记忆副本、只读技能、本账号工具目录和公共只读 CLI。Docker Socket 只交给编排器。挂载换算见[本机部署](../deployment/本机后端MVP部署与验收.md#云电脑卷映射)。[^container]
 
 账号的持久工作区为 `WORKER_WORKSPACES_DIR/<user>/workspace`。每轮把副本挂入容器的 `/workspace`，包括其中的 `uploads/`；摘要、确认卡与实时进度仅显示虚拟根 `/` 下的位置。发布时在 Core 短写租约内按净增量复核配额，替换成功后报告账户实际字节数，失败保留上一版。回收任务只清除任务私有数据，不删除账号公共文件；旧任务已有的 `jobs/<worker>/workspace` 仍按原任务续用和回收。[^container][^runner]
+
+### 上传目录
+
+Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECRET` Bearer、查询参数 `user_id/session_id/filename` 和有长度的二进制请求体。编排器只接受已登记账号，在账号容器锁内检查路径、排除符号链接，临时文件写完后以硬链接无覆盖发布到 `workspace/uploads/<session_id>/`。热容器另写独立副本，避免改动未获准时污染持久文件；冷启动按工作区快照载入。同一账号有活跃写入轮次时返回 429，避免覆盖。更新 Worker 用量失败回滚文件。成功 201 返回 `virtual_path,filename,size_bytes`，如 `/uploads/<session_id>/report.pdf` 对应容器内 `/workspace/uploads/<session_id>/report.pdf`。[^uploads]
 
 ## 第三方工具登录
 
@@ -172,3 +179,4 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
 [^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
+[^uploads]: `node-runner/cloud_uploads.go`、`node-runner/shared_host.go`、`node-runner/cloud_uploads_test.go`。

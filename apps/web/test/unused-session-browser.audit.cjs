@@ -113,13 +113,14 @@ async function verify(page,width,theme,lang){
  await loc('input[type=file]').setInputFiles({name:"empty.txt",mimeType:"text/plain",buffer:Buffer.alloc(0)});
  assert.equal((await snapshot()).sessions.length,count);
  await input().fill("Keep until upload");
- await loc('input[type=file]').setInputFiles([{name:"one.txt",mimeType:"text/plain",buffer:Buffer.from("first")},{name:"two.txt",mimeType:"text/plain",buffer:Buffer.from("second")}]);
+ const png=Buffer.from(await page.evaluate(()=>document.createElement("canvas").toDataURL().split(",")[1]),"base64");
+ await loc('input[type=file]').setInputFiles(["one.png","two.png"].map(name=>({name,mimeType:"image/png",buffer:png})));
  await page.waitForFunction(id=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.find(s=>s.session_id===id)?.draft_attachments?.length===2,upload);
  await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===2&&!document.querySelector(".send-button").disabled);
  await create().click();assert.equal(await selected(),upload);assert.equal(await input().inputValue(),"Keep until upload");
  await loc(".toast").waitFor({state:"detached"});
  await shot("attachments");
- await btn(t("移除附件 one.txt","Remove attachment one.txt")).click();await btn(t("移除附件 two.txt","Remove attachment two.txt")).click();
+ await btn(t("移除附件 one.png","Remove attachment one.png")).click();await btn(t("移除附件 two.png","Remove attachment two.png")).click();
  await page.waitForFunction(id=>!JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.some(s=>s.session_id===id),upload);
  assert.equal(await selected(),upload);assert.equal(await input().inputValue(),"Keep until upload");
  await create().click();const reloadId=await selected();await input().fill("Lost only on reload");

@@ -1,0 +1,2 @@
+\set ON_ERROR_STOP on
+ALTER TABLE users ADD COLUMN IF NOT EXISTS default_upload_node_id text DEFAULT 'cloud'::text NOT NULL;

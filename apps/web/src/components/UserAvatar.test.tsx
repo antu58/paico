@@ -283,6 +283,7 @@ describe("App end-to-end user avatar synchronization", () => {
       cancelWorker: vi.fn(async () => {}),
       cancelCollaboration: vi.fn(async () => {}),
       prepareSession: vi.fn(async () => { throw Error("unused"); }),
+      uploadCloudFile: vi.fn(async () => { throw Error("unused"); }),
       uploadAttachment: vi.fn(async () => { throw Error("unused"); }),
       deleteAttachment: vi.fn(async () => {}),
       attachmentContent: vi.fn(async () => new Blob()),
