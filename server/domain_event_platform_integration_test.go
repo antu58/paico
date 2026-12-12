@@ -40,7 +40,7 @@ func TestEventPlatformProcesses(t *testing.T) {
 	defer db.Close()
 	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", avatars: newAvatarStore(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
 	a.avatars.catalog = testAvatarCatalog(t)
-	configureModelFixture(t, a, "http://127.0.0.1:1", "fixture-secret")
+	configureTestCLI(a)
 	p, ella := reauditOwner(t, a)
 	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]string{"text": "测试答复"})
@@ -64,7 +64,7 @@ func TestEventPlatformProcesses(t *testing.T) {
 		return func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
 	}
 	startCore := func() func() {
-		return start(nil, []string{"LISTEN_ADDR=" + coreAddr, "EVENT_NATS_USER=skiff-server", "EVENT_ROUTER_NATS_USER=skiff-event-router", "EVENT_ROUTER_NATS_PASSWORD=" + env("EVENT_ROUTER_PASSWORD"), "EVENT_NATS_PASSWORD=" + env("EVENT_SERVER_PASSWORD"), "DATABASE_URL=" + env("SKIFF_TEST_DATABASE_URL"), "BOT_WORKSPACES_DIR=" + a.root, "RESOURCE_SERVICE_SECRET=" + a.resource.secret, "RESOURCE_SERVICE_URL=" + a.resource.url, "IDENTITY_ISSUER=" + a.issuer, "GATEWAY_IP=127.0.0.1", "BOT_RUNTIME_URL=" + rt.URL, "BOT_RUNTIME_SECRET=" + id() + id(), "REDIS_ADDR=" + env("SKIFF_TEST_REDIS_ADDR"), "REDIS_PASSWORD=" + env("SKIFF_TEST_REDIS_PASSWORD"), "MEMORY_UPKEEP_ENABLED=false"})
+		return start(nil, []string{"LISTEN_ADDR=" + coreAddr, "EVENT_NATS_USER=skiff-server", "EVENT_ROUTER_NATS_USER=skiff-event-router", "EVENT_ROUTER_NATS_PASSWORD=" + env("EVENT_ROUTER_PASSWORD"), "EVENT_NATS_PASSWORD=" + env("EVENT_SERVER_PASSWORD"), "DATABASE_URL=" + env("SKIFF_TEST_DATABASE_URL"), "BOT_WORKSPACES_DIR=" + a.root, "IDENTITY_ISSUER=" + a.issuer, "GATEWAY_IP=127.0.0.1", "BOT_RUNTIME_URL=" + rt.URL, "BOT_RUNTIME_SECRET=" + id() + id(), "REDIS_ADDR=" + env("SKIFF_TEST_REDIS_ADDR"), "REDIS_PASSWORD=" + env("SKIFF_TEST_REDIS_PASSWORD"), "MEMORY_UPKEEP_ENABLED=false"})
 	}
 	eventually := func(what string, fn func() bool) {
 		t.Helper()

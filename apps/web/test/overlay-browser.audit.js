@@ -32,7 +32,7 @@ async (page, options = {}) => {
           proxyUrl: "http://127.0.0.1:7890",
         }),
         runnerStatus: async () => ({ running: true, configured: true, node_id:"node-mac" }),
-        probeLocalAgents: async () => [{engine:"codex",label:"Codex",found:true,runnable:true,path:"/fixture/codex"},{engine:"claude",label:"Claude Code",found:false,runnable:false},{engine:"agy",label:"Agy",found:false,runnable:false},{engine:"pi",label:"Pi",found:false,runnable:false},{engine:"zcode",label:"ZCode",found:false,runnable:false}],
+        probeLocalAgents: async () => [{engine:"codex",label:"Codex",found:true,runnable:true,path:"/fixture/codex"},{engine:"claude",label:"Claude Code",found:false,runnable:false},{engine:"agy",label:"Agy",found:false,runnable:false},{engine:"gemini",label:"Gemini CLI",found:false,runnable:false},{engine:"zcode",label:"ZCode",found:false,runnable:false}],
         readAvatarCache: async () => null,
         writeAvatarCache: async () => true,
       };
@@ -238,7 +238,7 @@ async (page, options = {}) => {
         // A trial click checks the actual hit target/absence of a lingering
         // overlay without firing potentially destructive underlying actions.
         let target = opener;
-        if (!mobile && ["全局模型 / API 设置", "服务器与代理"].includes(title))
+        if (!mobile && title === "服务器与代理")
           target = btn("用户菜单");
         if (title === "派派详情") target = btn("展开 派派详情");
         if (
@@ -387,13 +387,6 @@ async (page, options = {}) => {
       },
     ],
     [
-      "全局模型 / API 设置",
-      async () => {
-        await account();
-        await click(btn("全局模型 / API 设置"));
-      },
-    ],
-    [
       "服务器与代理",
       async () => {
         await account();
@@ -522,40 +515,21 @@ async (page, options = {}) => {
       }
       try {
         await section("设备", /MacBook Pro/);
+        const agyRow=detail().locator(".agent-compact-row").filter({hasText:/agy/i});
+        await click(agyRow.locator(".agent-more"));
+        await click(btn("设为默认",page.locator(".agent-menu")));
+        await agyRow.getByText("默认执行",{exact:true}).waitFor();
         const codexRow=detail().locator(".agent-compact-row").filter({hasText:/codex/i});
         await click(codexRow.locator(".agent-more"));
-        await click(btn("设为默认",page.locator(".agent-menu")));
-        await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).nodes.find(n=>n.node_id==="node-mac").default_worker_engine==="codex");
-        assert((await codexRow.getByText("默认执行",{exact:true}).count())===1,"default worker did not update");
-        await click(detail().locator(".agent-more").first());
-        await click(btn("设为默认",page.locator(".agent-menu")));
-        await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).nodes.find(n=>n.node_id==="node-mac").default_worker_engine===null);
-        await click(detail().locator(".agent-more").first());
         await click(btn("模型设置",page.locator(".agent-menu")));
-        const model=top().getByLabel("模型",{exact:false});
-        const think=top().getByLabel("思考");
-        await model.selectOption("preview/reasoning");
-        await think.selectOption("high");
+        await top().getByLabel("模型",{exact:true}).selectOption("codex/standard");
+        await top().getByLabel("思考",{exact:true}).selectOption("high");
         await click(btn("保存",top()));
-        await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).nodes.find(n=>n.node_id==="node-mac").agents.find(a=>a.kind==="pi").model==="preview/reasoning");
-        assert((await opened().count())===0,"model dialog did not close on save");
-        assert((await detail().getByText("preview/reasoning · high",{exact:true}).count())===1,"saved managed model not displayed");
+        await codexRow.getByText("codex/standard · 高",{exact:true}).waitFor();
         await checkPage();
-        const external=detail().locator(".member-row").filter({hasText:/codex/i});
-        await click(external.locator(".agent-more"));
-        await click(btn("模型设置",page.locator(".agent-menu")));
-        await top().getByLabel("名称").fill("codex");
-        await top().getByLabel("模型",{exact:true}).fill("fixture/external");
-        await top().getByLabel("思考",{exact:true}).selectOption("medium");
-        await click(btn("保存",top()));
-        await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).nodes.find(n=>n.node_id==="node-mac").agents.find(a=>a.kind==="codex").model==="fixture/external");
-        assert((await opened().count())===0,"external Agent dialog did not close on save");
-        assert((await external.getByText("fixture/external · medium",{exact:true}).count())===1,"external Agent settings not reflected");
-        await checkPage();
-        results.push([label,"默认智能体 / 托管与外部模型","select+save","PASS"]);
-
+        results.push([label,"默认执行 / 外部模型","select+save","PASS"]);
       } catch(error) {
-        failures.push([label,"默认智能体 / 托管模型","select+save",error.message]);
+        failures.push([label,"默认执行 / 外部模型","select+save",error.message]);
         await cleanup().catch(()=>{});
       }
       try {

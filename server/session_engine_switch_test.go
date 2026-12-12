@@ -22,7 +22,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	ctx := context.Background()
 	a := platformTestApp(t)
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-key")
+	configureTestCLI(a)
 	user := a.initUser(ctx, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	var bot string
@@ -34,6 +34,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 			{ID: "beta", SupportedThinkingLevels: []string{"low"}, DefaultThinking: "low"},
 		}}
 	}
+	a.cloudAgents.probes["claude"] = testCLIProbe()
 	newSession := func() string { return a.createChatSession(ctx, a.db, p, bot, "history fixture") }
 	f := foregroundTestAPI{t: t, a: a, p: p, bot: bot, session: newSession()}
 	patch := func(engine, model, thinking string) {
@@ -132,7 +133,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 				t.Fatalf("missing context %q in %q", s, req.Prompt)
 			}
 		}
-		for _, s := range []string{"sk-privatehistory123", "已从 Pi 切换为 Agy", "failed historical message", "queued future message"} {
+		for _, s := range []string{"sk-privatehistory123", "已从 Claude 切换为 Agy", "failed historical message", "queued future message"} {
 			if strings.Contains(req.Prompt, s) {
 				t.Fatalf("invalid handoff context: %q", req.Prompt)
 			}
@@ -142,13 +143,10 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	other := newSession()
 	empty := newSession()
 	f.send("real user history sk-privatehistory123", "queue", nil, 200)
-	pi := next("pi")
-	if pi.Key != chatRuntimeKey(p, f.session, 0) {
-		t.Fatal(pi)
+	claude := next("claude")
+	if claude.Key != chatRuntimeKey(p, f.session, 0) {
+		t.Fatal(claude)
 	}
-	oldPi := a.chatRuntimePath(p, bot, f.session, 0)
-	must(os.MkdirAll(oldPi, 0700))
-	must(os.WriteFile(filepath.Join(oldPi, "history"), []byte("fixture"), 0600))
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,queue_input) VALUES($1,$3,'user','failed historical message','failed','{}'),($2,$3,'user','queued future message','queued','{"canceling":true}')`, id(), id(), f.session)
 	before := one(ctx, a.db, "SELECT unread_count,has_unread,last_message_preview,last_message_at FROM bot_sessions WHERE id=$1", f.session)
 	patch("agy", "alpha", "high")
@@ -156,8 +154,8 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("admin write changed session view")
 	}
-	assertSession(f.session, "pi", "fixture/two", "off", "", 0, false)
-	assertSession(other, "pi", "", "", "", 0, false)
+	assertSession(f.session, "claude", "fixture/two", "off", "claude-native-"+claude.Turn[:8], 0, false)
+	assertSession(other, "claude", "", "", "", 0, false)
 	assertLazy()
 	// A genuinely empty conversation is switched without history or a divider.
 	emptyAPI := foregroundTestAPI{t, a, p, bot, empty}
@@ -175,7 +173,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	fail.Store(true)
 	retry := f.send("first new turn", "queue", nil, 503)
 	req = next("agy")
-	assertContext(req, "first new turn", "real user history", "reply pi", "[已脱敏]")
+	assertContext(req, "first new turn", "real user history", "reply claude", "[已脱敏]")
 	if req.Ref != "" || req.Key != chatRuntimeKey(p, f.session, 1) {
 		t.Fatal(req)
 	}
@@ -183,14 +181,11 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	if countDivider(f.session) != 0 || !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND engine_handoff->>'divider_message_id'=''", f.session) {
 		t.Fatal("handoff must be silent")
 	}
-	if _, err := os.Stat(oldPi); !os.IsNotExist(err) {
-		t.Fatalf("old Pi generation not removed: %v", err)
-	}
 	patch("codex", "alpha", "high")
 	fail.Store(false)
 	f.call(a.retryChatSession, "POST", f.session, string(mustJSON(map[string]any{"message_id": retry["message_id"]})), "", 200)
 	req = next("codex")
-	assertContext(req, "first new turn", "reply pi")
+	assertContext(req, "first new turn", "reply claude")
 	ref := "codex-native-" + req.Turn[:8]
 	assertSession(f.session, "codex", "alpha", "high", ref, 2, false)
 	patch("codex", "beta", "low")
@@ -252,17 +247,17 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	f.waitReply(second, "reply agy")
 	ref = "agy-native-" + req.Turn[:8]
 	assertSession(f.session, "agy", "alpha", "high", ref, 3, false)
-	patch("pi", "fixture/one", "off")
-	f.send("back to Pi", "queue", nil, 200)
-	req = next("pi")
-	assertContext(req, "back to Pi", "reply agy", "old in-flight reply")
-	if req.Key == pi.Key || req.Key != chatRuntimeKey(p, f.session, 4) {
-		t.Fatal("stale Pi transcript", req)
+	patch("claude", "fixture/one", "off")
+	f.send("back to Claude", "queue", nil, 200)
+	req = next("claude")
+	assertContext(req, "back to Claude", "reply agy", "old in-flight reply")
+	if req.Key == claude.Key || req.Key != chatRuntimeKey(p, f.session, 4) {
+		t.Fatal("stale Claude transcript", req)
 	}
-	assertSession(f.session, "pi", "fixture/one", "off", "", 4, false)
-	f.send("Pi resumed", "queue", nil, 200)
-	req = next("pi")
-	if req.Prompt != "Pi resumed" || req.Key != chatRuntimeKey(p, f.session, 4) {
+	assertSession(f.session, "claude", "fixture/one", "off", "claude-native-"+req.Turn[:8], 4, false)
+	f.send("Claude resumed", "queue", nil, 200)
+	req = next("claude")
+	if req.Prompt != "Claude resumed" || req.Key != chatRuntimeKey(p, f.session, 4) {
 		t.Fatal(req)
 	}
 
@@ -286,7 +281,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	assertSession(f.session, "agy", "alpha", "high", "", 5, true)
 	f.send("after stop", "queue", nil, 200)
 	req = next("agy")
-	assertContext(req, "after stop", "Pi resumed")
+	assertContext(req, "after stop", "Claude resumed")
 	assertSession(f.session, "agy", "alpha", "high", "agy-native-"+req.Turn[:8], 5, false)
 	if countDivider(f.session) != 0 {
 		t.Fatal("visible engine switch inserted")
@@ -308,7 +303,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 			t.Fatalf("generation %d not removed: %v", g, err)
 		}
 	}
-	assertSession(other, "pi", "", "", "", 0, false)
+	assertSession(other, "claude", "", "", "", 0, false)
 
 	// Every model ingress shares the durable one-shot handoff, including
 	// background paths that persist outcomes in their own transactions.
@@ -321,6 +316,8 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 			t.Fatal("background handoff not consumed")
 		}
 	}
+	// No Pai-specific override: background sessions inherit the platform selection.
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE id=$1", bot)
 	var scheduleInput input
 	must(json.Unmarshal([]byte(`{"schedule_kind":"interval","interval_seconds":43200,"content":"scheduled switch fixture"}`), &scheduleInput))
 	schedule := a.createSchedule(ctx, p, bot, scheduleInput)
@@ -416,9 +413,9 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 		VALUES($1,$2,'ask',$3,$4,$5,$6,$7,$2,1,'running','fixture collaboration','ongoing work')`, user, collaboration, bot, receiptSession, originMessage, foreignBot, targetSession)
 	worker := id()
 	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,root_origin)
-		VALUES($1,$2,$3,$4,'cloud','pi','fixture task',$5,'running','owner_workbench')`, user, worker, bot, p.Subject, receiptSession)
+		VALUES($1,$2,$3,$4,'cloud','claude','fixture task',$5,'running','owner_workbench')`, user, worker, bot, p.Subject, receiptSession)
 	patch("agy", "alpha", "high")
-	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running' AND engine='pi'", worker, receiptSession) {
+	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running' AND engine='claude'", worker, receiptSession) {
 		t.Fatal("switch changed worker")
 	}
 	if !exists(ctx, a.db, "SELECT 1 FROM bot_collaborations WHERE id=$1 AND origin_session_id=$2 AND target_session_id=$3 AND status='running'", collaboration, receiptSession, targetSession) {

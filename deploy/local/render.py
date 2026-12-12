@@ -10,7 +10,6 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from resource_env import prepare_resource_env
 from user_avatar_env import prepare_user_avatar_env, user_avatar_identity
 from contract_checks import verify_user_avatar_contract, verify_user_avatar_identity
 from event_env import prepare_event_env
@@ -72,7 +71,7 @@ if not envfile.exists():
     env = {k: secrets.token_hex(32) for k in [
         "POSTGRES_PASSWORD", "IDENTITY_DB_PASSWORD", "SKIFF_DB_PASSWORD",
         "REDIS_PASSWORD", "IDENTITY_KEY", "PROVIDER_KEY",
-        "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CONNECTOR_ENCRYPTION_KEY",
+        "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CLOUD_NODE_SECRET", "CONNECTOR_ENCRYPTION_KEY",
         "FILE_SEED_CLIENT_SECRET", "FILE_INTROSPECTION_CLIENT_SECRET", "FILE_AUTH_TOKEN"
     ]}
     env["NETWORK_BASE_DIR"] = network_base_dir()
@@ -85,7 +84,7 @@ if not envfile.exists():
         f.write("".join(f"{k}={v}\n" for k,v in env.items()))
 env = dict(line.strip().split("=", 1) for line in envfile.read_text().splitlines() if line and not line.startswith("#") and "=" in line)
 if not args.contract:
-    for key in ["FILE_SEED_CLIENT_SECRET","FILE_INTROSPECTION_CLIENT_SECRET","FILE_AUTH_TOKEN"]:
+    for key in ["CLOUD_NODE_SECRET","BOT_RUNTIME_SECRET","FILE_SEED_CLIENT_SECRET","FILE_INTROSPECTION_CLIENT_SECRET","FILE_AUTH_TOKEN"]:
         if not env.get(key):
             env[key]=secrets.token_hex(32)
             with envfile.open("a") as f:f.write(key+"="+env[key]+"\n")
@@ -118,7 +117,6 @@ if not args.contract:
     prepare_event_env(envfile)
     prepare_push_env(envfile)
     prepare_release_env(envfile)
-    prepare_resource_env(local, envfile)
 origin = "http://127.0.0.1:" + env["SKIFF_PORT"]
 resource = origin + "/api/skiff"
 def dump(name, data):
@@ -127,9 +125,6 @@ def dump(name, data):
     p.chmod(0o644)  # config contains references, not secret values
 
 if not args.contract:
-    if not (local/"pi-models.json").exists():
-        dump("pi-models.json", {"providers": {}})
-
     dump("public-clients.json", public_clients(origin))
     file_resource=origin+"/api/files"
     release_workload, release_client, release_resource_server = release_file_identity(origin)
@@ -157,14 +152,13 @@ dump("gateway.json", {
     "runtime_contract":{"file":"/etc/skiff/runtime-contract.json","gateway_group":"skiff-local"},
     "security":{"require_backend_tls":False,"allowed_upstream_cidrs":[str(subnet)],
         "trusted_proxy_cidrs":[edge_ip+"/32"],
-        "allowed_upstream_dns_suffixes":["identity-provider","skiff-server","skiff-notification","skiff-resource","push-service"],
+        "allowed_upstream_dns_suffixes":["identity-provider","skiff-server","skiff-notification","push-service"],
         "rate_limit":{"requests_per_second":100,"burst":200,"max_concurrent":100},
         "duplicate_request":{"max_requests":200}},
     "system_routes":[
         push_admin_route("127.0.0.1"),
         {"service":"skiff-webhook","hosts":["127.0.0.1"],"path_prefix":"/api/v1/webhooks/inbound/",
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},
-        {"service":"skiff-resource-admin","hosts":["127.0.0.1"],"path_prefix":"/api/v1/admin/llm","upstreams":["http://skiff-resource:8080"],"auth_mode":"disabled","forward_access_key":True},
         {"service":"skiff-admin","hosts":["127.0.0.1"],"path_prefix":"/api/v1/admin",
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True},
         {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/admin",

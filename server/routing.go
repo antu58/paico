@@ -53,33 +53,14 @@ func selectExecutionEngine(node executionNode, explicit, preferred, lastNode, la
 	if node.DefaultWorkerEngine != nil && *node.DefaultWorkerEngine != "" {
 		return *node.DefaultWorkerEngine
 	}
-	switch node.DeviceType {
-	case "desktop", "server":
-		return "pi"
-	case "cloud":
-		return "pi"
-	}
 	return ""
 }
 
-// Use only an enabled and ready engine from this same node. A built-in
-// executor is the fallback; an external engine is selected automatically
-// only if it is the sole ready option.
+// Only an enabled, ready engine on this node can be selected.
 func readyExecutionEngine(node executionNode) string {
 	preferred := selectExecutionEngine(node, "", "", "", "")
-	fallback := "pi"
-	if node.DeviceType == "cloud" {
-		if slices.Contains(node.Engines, preferred) {
-			return preferred
-		}
-		return "pi"
-	}
-	for _, desired := range []string{preferred, fallback} {
-		for _, available := range node.Engines {
-			if desired == available {
-				return desired
-			}
-		}
+	if slices.Contains(node.Engines, preferred) {
+		return preferred
 	}
 	if len(node.Engines) == 1 {
 		return node.Engines[0]
@@ -136,9 +117,9 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		require(a.projectAccess(ctx, q, p, project, bot), 403, "project access denied")
 	}
 	var nodes []executionNode
-	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY (a.engine='pi') DESC,a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))
+	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.online,(n.id='cloud') AS recommended,COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY (n.id='cloud') DESC,n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
-	// cannot make an external engine (or the hosted built-in) runnable.
+	// cannot make an external engine runnable.
 	var cloud *platformChatDefaults
 	for idx := range nodes {
 		if nodes[idx].ID == "cloud" && a.cloudPolicy.Load() != nil {
@@ -174,7 +155,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		}
 		nodes[idx].Engines = available
 		if nodes[idx].ID == "cloud" && nodes[idx].DefaultWorkerEngine != nil &&
-			*nodes[idx].DefaultWorkerEngine != "pi" && !slices.Contains(available, *nodes[idx].DefaultWorkerEngine) {
+			!slices.Contains(available, *nodes[idx].DefaultWorkerEngine) {
 			nodes[idx].DefaultWorkerEngine = nil
 		}
 	}
@@ -221,16 +202,6 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		return route
 	}
 	selectedEngine := readyExecutionEngine(selected)
-	builtinClosed := selected.ID == "cloud" && !a.cloudAgentSnapshot().builtinOpen()
-	if builtinClosed && protocol.CanonicalEngine(engine) == "pi" {
-		selectedEngine = "pi"
-	}
-	// Legacy/requested external choices cannot block hosted execution when
-	// the platform has withdrawn their engine. Node preferences still own
-	// the model and thinking selection.
-	if selected.ID == "cloud" && slices.Contains(cloudExternalEngines, engine) && !slices.Contains(selected.Engines, engine) {
-		selectedEngine = "pi"
-	}
 	route := executionRoute{Status: "ready", NodeID: selected.ID, NodeName: selected.Name, Engine: selectedEngine}
 	if !selected.Online {
 		route.Status = "node_offline"
@@ -244,7 +215,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		Model    string `json:"model"`
 		Thinking string `json:"thinking"`
 	}
-	must(json.Unmarshal(many(ctx, q, `SELECT engine,name,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 ORDER BY (engine='pi') DESC,engine`, p.UserID, selected.ID), &agents))
+	must(json.Unmarshal(many(ctx, q, `SELECT engine,name,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 ORDER BY engine`, p.UserID, selected.ID), &agents))
 	ready := map[string]bool{}
 	for _, kind := range selected.Engines {
 		ready[kind] = true
@@ -264,47 +235,26 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	if !ready[selectedEngine] {
 		route.Status = "agent_unavailable"
 		route.Options = options
-		if selectedEngine == "" {
+		if len(selected.Engines) == 0 {
+			route.Message = "设备 " + selected.Name + " 未启用可用智能体，请先在设备页添加智能体。"
+		} else if selectedEngine == "" {
 			route.Message = "设备 " + selected.Name + " 尚未配置默认智能体，请先配置设备。"
 		} else {
 			if selectedName != selectedEngine {
 				selectedName += "（" + selectedEngine + "）"
 			}
 			route.Message = "设备 " + selected.Name + " 的目标智能体 " + selectedName + " 不可用。请选择其他设备，或检查当前设备配置。"
-			if selectedEngine == "pi" && builtinClosed {
-				route.Message = "内置托管已关闭，请配置已开放的执行引擎或选择其他设备。"
-			} else if selectedEngine == "pi" && !a.llmReady() {
-				route.Message = "设备 " + selected.Name + " 的默认智能体云端托管模型暂不可用。请选择其他已就绪智能体 或联系管理员。"
-			}
 		}
 		return route
 	}
 	validateWorkerModel(route.Model)
 	validateThinking(route.Thinking)
-	if selectedEngine == "pi" {
-		route.Model, route.Thinking = a.managedWorkerPreference(selectedEngine, route.Model, route.Thinking)
-	} else if selectedEngine == "agy" {
+	if selectedEngine == "agy" {
 		route.Model, route.Thinking = normalizeNodePreference(ctx, q, p.UserID, selected.ID, selectedEngine, route.Model, route.Thinking)
 	}
 	route.Candidates = nil
 	route.Message = "已锁定设备 " + selected.Name + " · " + route.Engine
 	return route
-}
-
-func (a *app) managedWorkerPreference(engine, model, thinking string) (string, string) {
-	if model != "" && !a.llmManagedModel(model) {
-		proxy := a.llmSnapshot()
-		if proxy != nil && proxy.list.DefaultModel != "" {
-			model = proxy.list.DefaultModel
-			fallback := proxy.models[model]
-			if !slices.Contains(fallback.SupportedThinkingLevels, thinking) {
-				thinking = fallback.DefaultThinking
-			}
-		} else if engine == "pi" {
-			fail(400, "model is not available in the managed catalog")
-		}
-	}
-	return model, thinking
 }
 
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {

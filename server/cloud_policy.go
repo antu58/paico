@@ -23,7 +23,7 @@ func (a *app) execDefaults() platformChatDefaults {
 	if p := a.cloudPolicy.Load(); p != nil {
 		return p.Exec
 	}
-	return platformChatDefaults{Engine: "pi"}
+	return platformChatDefaults{}
 }
 func putSetting(ctx context.Context, t *sql.Tx, key, value string) {
 	exec(ctx, t, `INSERT INTO platform_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=clock_timestamp()`, key, value)
@@ -32,7 +32,7 @@ func putSetting(ctx context.Context, t *sql.Tx, key, value string) {
 // The database is authoritative after first boot. Never use a stale env var
 // to undo an operator's switch (or enable a platform with no working model).
 func (a *app) loadCloudPolicy(ctx context.Context) {
-	p := cloudModelPolicy{Personal: true, Exec: platformChatDefaults{Engine: "pi"}}
+	p := cloudModelPolicy{Personal: true, Exec: platformChatDefaults{}}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
 		must(t.QueryRowContext(ctx, "SELECT value::boolean FROM platform_settings WHERE key='user_managed_models' FOR UPDATE").Scan(&p.Personal))
@@ -55,13 +55,10 @@ func (a *app) loadCloudPolicy(ctx context.Context) {
 	})
 	a.cloudPolicy.Store(&p)
 }
-func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, catalog *modelCatalog, execution bool) bool {
-	target, problem := d.resolve(s, catalog)
+func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, execution bool) bool {
+	target, problem := d.resolve(s)
 	if problem != nil || target.Model == "" {
 		return false
-	}
-	if d.Engine == "pi" {
-		return s.builtinOpen()
 	}
 	if execution && !s.active(d.Engine) {
 		return false
@@ -70,17 +67,7 @@ func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, catalog *
 }
 func (a *app) usableDefaults(ctx context.Context, chat, execution platformChatDefaults) bool {
 	s := a.cloudAgentSnapshot()
-	catalog := a.llmSnapshot()
-	if chat.Engine == "pi" || execution.Engine == "pi" {
-		// The resource service reads its own provider keys. The shared DB lock
-		// serializes this validation with provider, model and default mutations.
-		var fresh protocol.FuelCatalog
-		if a.resource.call(ctx, "GET", "/internal/catalog/current", nil, &fresh) != nil {
-			return false
-		}
-		catalog = newCatalog(fresh)
-	}
-	return validPlatformTarget(chat, s, catalog, false) && validPlatformTarget(execution, s, catalog, true)
+	return validPlatformTarget(chat, s, false) && validPlatformTarget(execution, s, true)
 }
 func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) {
 	ctx := r.Context()
@@ -104,7 +91,7 @@ func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) 
 		if execution != nil {
 			s := a.cloudAgentSnapshot()
 			next.Exec = execution.normalized(s)
-			require(validPlatformTarget(next.Exec, s, a.llmSnapshot(), true), 409, platformModelRequired)
+			require(validPlatformTarget(next.Exec, s, true), 409, platformModelRequired)
 			putSetting(ctx, t, "platform_exec_defaults", string(mustJSON(next.Exec)))
 		}
 		if managed != nil {
@@ -122,9 +109,8 @@ func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) 
 }
 func (a *app) platformView() cloudAgentsView {
 	s, d := a.chatDefaultsSnapshot()
-	catalog := a.llmSnapshot()
 	selection := func(d platformChatDefaults) *platformChatDefaults {
-		target, _ := d.resolve(s, catalog)
+		target, _ := d.resolve(s)
 		return &platformChatDefaults{Engine: target.Engine, Model: target.Model, Thinking: target.Thinking}
 	}
 	return cloudAgentsView{cloudSetup: cloudSetup{Mode: "platform_managed", cliPreferences: cliPreferences{Completed: true, Chat: selection(d), Exec: selection(a.execDefaults())}}, cliCatalog: cliCatalog{Engines: []cliEngine{}}}
@@ -170,6 +156,5 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	}
 	var agentID string
 	must(q.QueryRowContext(ctx, "SELECT md5($1::text||':cloud:'||$2::text)", user, d.Engine).Scan(&agentID))
-	row["agents"] = mustJSON([]any{map[string]any{"id": agentID, "engine": d.Engine, "name": externalAgentNames[d.Engine], "model": d.Model, "thinking": d.Thinking, "ready": ready, "enabled": true, "is_builtin": d.Engine == "pi"}})
-	row["agents"] = cleanTelemetryRows(row["agents"], cloudAgentCapabilities)
+	row["agents"] = mustJSON([]any{map[string]any{"id": agentID, "engine": d.Engine, "name": externalAgentNames[d.Engine], "model": d.Model, "thinking": d.Thinking, "ready": ready, "enabled": true}})
 }

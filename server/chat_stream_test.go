@@ -79,7 +79,7 @@ func TestChatStreamBatchingSnapshotAndRecovery(t *testing.T) {
 	if p = waitChatStream(t, ch, "chat.stream.delta"); p.Seq != 3 || p.Delta != "！" {
 		t.Fatal(p)
 	}
-	// Pi may run a tool and then start a new assistant message. The preview
+	// Claude may run a tool and then start a new assistant message. The preview
 	// must represent the final assistant message, not concatenate two replies.
 	s.append("", true)
 	s.append("最终答复", false)
@@ -154,7 +154,7 @@ func TestRuntimeChatStreamRequiresTerminalFrame(t *testing.T) {
 
 func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	a := platformTestApp(t)
-	a.llm = exampleCatalog()
+	configureTestCLI(a)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var bus eventbus.Bus = &eventbus.Memory{}

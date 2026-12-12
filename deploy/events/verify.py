@@ -54,14 +54,23 @@ def verify(tmp, race):
                 f"\nINSERT INTO schema_migrations VALUES('001_initial.sql','{hashlib.sha256(baseline).hexdigest()}');".encode())
         # Preserve both an unprocessed fact and an old idempotency fence.
         sql('upgraded', b"INSERT INTO users(id,subject) VALUES('u','s'); SELECT skiff_publish_domain_event('m','device.joined','u',now(),'{\"node_id\":\"n\",\"device_type\":\"desktop\"}'); INSERT INTO domain_event_inbox VALUES('u','urn:skiff:core','p');")
-        upgrade = (ROOT/'deploy/dev/ops/event-platform-outbox-inbox.sql').read_bytes()
-        sql('upgraded', upgrade)
-        # Fixed restrict key removes pg_dump's random psql safety marker, not
-        # schema or data. Even the receipt timestamp and sequence must survive.
+        # Each upgrade accepts only its own source and destination checksums.
+        # Retry each step before advancing. Even the receipt timestamp and
+        # sequence must survive; fix only pg_dump's random psql safety marker.
         dump = [*compose, 'exec', '-T', 'postgres', 'pg_dump', '--restrict-key=SkiffContract', '-U', 'skiff']
-        first = output(*dump, '-a', '-t', 'domain_event_*', '-t', 'schema_migrations', '-d', 'upgraded')
-        sql('upgraded', upgrade)
-        assert first == output(*dump, '-a', '-t', 'domain_event_*', '-t', 'schema_migrations', '-d', 'upgraded')
+        facts = [*dump, '-a', '-t', 'domain_event_*', '-t', 'schema_migrations', '-d', 'upgraded']
+        ops = ROOT/'deploy/dev/ops'
+        for script in ('event-platform-outbox-inbox.sql', 'session-intent-receipts.sql',
+                       'collaboration-expect-reply.sql', 'arch-hardening-p0-p1.psql',
+                       'user-cli-auth.psql', 'retire-fuel-and-builtin-pi.psql'):
+            upgrade = (ops/script).read_bytes()
+            if script == 'arch-hardening-p0-p1.psql':
+                # psql reads stdin here and cannot resolve a host-relative include.
+                upgrade = upgrade.replace(b'\\ir arch-hardening-p0-p1.sql', (ops/'arch-hardening-p0-p1.sql').read_bytes())
+            sql('upgraded', upgrade)
+            first = output(*facts)
+            sql('upgraded', upgrade)
+            assert first == output(*facts), script
         checksum = output(*compose, 'exec', '-T', 'postgres', 'psql', '-XAt', '-U', 'skiff', '-d', 'upgraded',
                           '-c', "SELECT checksum FROM schema_migrations WHERE version='001_initial.sql'").decode().strip()
         assert checksum == hashlib.sha256(current).hexdigest()

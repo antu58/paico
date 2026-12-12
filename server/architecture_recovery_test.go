@@ -62,16 +62,15 @@ func TestCoreLeadershipExcludesRecoveryAndStopsOnLoss(t *testing.T) {
 func TestPreferenceFailureAndStartupLeaseIsolation(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	a := f.a
-	real := a.resource
-	a.resource = resourceClient{}
-	a.queuePreference(nodePreference{user: f.p.UserID, bot: f.bots[0], node: "desk", engine: "pi"})
+	a.measureFiles = func(context.Context, string) (int64, error) { return 0, os.ErrPermission }
+	a.queuePreference(nodePreference{user: f.p.UserID, bot: f.bots[0], node: "desk", engine: "claude"})
 	queueEventually(t, func() bool {
 		a.preferences.mu.Lock()
 		defer a.preferences.mu.Unlock()
 		return a.preferences.running == 0
 	})
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND last_node_id IS NULL", f.bots[0])
-	a.resource = real
+	a.measureFiles = nil
 	token := a.storageLease(f.ctx, f.p.UserID)
 	another, bot := id(), id()
 	exec(f.ctx, a.db, "INSERT INTO users(id,subject) VALUES($1,$1)", another)
@@ -87,7 +86,7 @@ func TestPreferenceFailureAndStartupLeaseIsolation(t *testing.T) {
 		_, err := os.Stat(filepath.Join(a.root, another, "bots", bot, "MEMORY.md"))
 		return err == nil
 	})
-	req, err := http.NewRequest("POST", srv.URL, strings.NewReader(string(mustJSON(map[string]string{"lease": token}))))
+	req, err := http.NewRequest("POST", srv.URL, strings.NewReader(string(mustJSON(map[string]string{"lease": token, "user_id": f.p.UserID}))))
 	must(err)
 	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
 	resp, err := srv.Client().Do(req)
@@ -124,7 +123,7 @@ func TestMemoryQuotaOneScanAndReadDegradation(t *testing.T) {
 	if cached.BotUsedBytes != actual || actual == 0 {
 		t.Fatalf("report=%+v actual=%d", cached, actual)
 	}
-	a.resource = resourceClient{}
+	a.measureFiles = func(context.Context, string) (int64, error) { return 0, os.ErrPermission }
 	if a.reportedStorage(f.ctx, f.p.UserID) != cached {
 		t.Fatal("lost last good storage report")
 	}

@@ -88,69 +88,11 @@ func TestZeroExitRequiresValidCompletion(t *testing.T) {
 	}
 }
 
-func TestRunJobPiPermissionDiagnostics(t *testing.T) {
-	const protected = "read: /project/.git: Permission denied: protected node files or credentials"
-	const identityChanged = "read: /project/file: Permission denied: file identity changed"
-	const osError = "ls: /actual/Desktop: Operation not permitted"
-	const summary = "Completed the requested report."
-	srv := piModelFixture(t, func(piRequest) (map[string]any, string) {
-		t.Error("fixture unexpectedly requested a model completion")
-		return piText(summary)
-	}, "", "")
-	defer srv.Close()
-	for _, tc := range []struct {
-		name, diagnostic, blocked string
-		messageOnly               bool
-	}{
-		{"protected", protected, "", false},
-		{"identity changed", identityChanged, "", false},
-		{"message-only guardrail", protected, "", true},
-		{"mixed tool result", protected + "\n" + osError, "/actual/Desktop", false},
-		{"mixed message-only result", osError + "\n" + identityChanged, "/actual/Desktop", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			start := `{"type":"tool_execution_start","toolCallId":"read","toolName":"read","args":{"path":"/project/.git"}}`
-			content := fmt.Sprintf(`[{"type":"text","text":%q}]`, tc.diagnostic)
-			end := fmt.Sprintf(`{"type":"tool_execution_end","toolCallId":"read","toolName":"read","isError":true,"result":{"content":%s}}`, content)
-			message := fmt.Sprintf(`{"type":"message_end","message":{"role":"toolResult","toolCallId":"read","isError":true,"content":%s}}`, content)
-			final := fmt.Sprintf(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":%q}]}}`, summary)
-			// A real subprocess with synthetic Pi JSONL and session history
-			// exercises runJob even when bundled-Pi integration tests are skipped.
-			script := "printf '%s\\n' '{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"completed\"}]}}' > \"$PI_CODING_AGENT_SESSION_DIR/fixture.jsonl\"\n"
-			events := []string{start, message, final}
-			if !tc.messageOnly {
-				events = []string{start, end, message, final}
-			}
-			for _, event := range events {
-				script += "printf '%s\\n' '" + event + "'\n"
-			}
-			c, j, _ := localFixture(t, "pi", script)
-			c.Server = srv.URL
-			conn, frames := workerSocket(t)
-			q := runJob(context.Background(), c, &cache{client: srv.Client(), token: fixtureGatewayToken}, conn, j)
-			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-			if tc.blocked != "" {
-				if q == nil || q.Kind != "permission" || q.BlockedPath != tc.blocked {
-					t.Fatalf("expected genuine OS permission card: %+v", q)
-				}
-				return
-			}
-			if q != nil {
-				t.Fatalf("guardrail rejection suspended completed task: %+v", q)
-			}
-			if result := requireFrame(t, frames, protocol.WorkerResult, j.ID); result.Status != "succeeded" || result.Log != summary {
-				t.Fatalf("completed task lost its result: %+v", result)
-			}
-		})
-	}
-}
-
 func TestResolvedPermissionRetry(t *testing.T) {
-	s := newWorkerSummary("pi", nil, "")
+	s := newWorkerSummary("claude", nil, "")
 	for _, line := range []string{
-		`{"type":"tool_execution_start","toolCallId":"first","toolName":"read","args":{"path":"fixture.txt"}}`,
-		`{"type":"tool_execution_end","toolCallId":"first","isError":true,"result":{"content":[{"type":"text","text":"Permission denied"}]}}`,
-		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"first","content":[{"type":"text","text":"Permission denied"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"read","id":"first","input":{"path":"fixture.txt"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"first","is_error":true,"content":"Permission denied"}]}}`,
 	} {
 		s.event([]byte(line))
 	}
@@ -158,9 +100,9 @@ func TestResolvedPermissionRetry(t *testing.T) {
 		t.Fatal("permission failure not tracked")
 	}
 	for _, line := range []string{
-		`{"type":"tool_execution_start","toolCallId":"second","toolName":"read","args":{"path":"fixture.txt"}}`,
-		`{"type":"tool_execution_end","toolCallId":"second","isError":false,"result":{"content":[{"type":"text","text":"fixture"}]}}`,
-		`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"completed"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"read","id":"second","input":{"path":"fixture.txt"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"second","content":"fixture"}]}}`,
+		`{"type":"result","result":"completed"}`,
 	} {
 		s.event([]byte(line))
 	}
@@ -578,7 +520,7 @@ func TestExternalWorkerResumeRejectsEmptyOrMissingHistory(t *testing.T) {
 	}
 }
 
-func TestPiConversationLongRecords(t *testing.T) {
+func TestClaudeConversationLongRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	large := `{"type":"message","message":{"role":"toolResult","content":"` + strings.Repeat("x", 13*1024*1024) + `"}}`
 	for _, tc := range []struct {
@@ -587,13 +529,13 @@ func TestPiConversationLongRecords(t *testing.T) {
 	}{
 		{"only-header", `{"type":"session"}`, false},
 		{"oversized-at-eof", `{"type":"session"}` + "\n" + large, false},
-		{"valid-after-oversized-at-eof", `{"type":"session"}` + "\n" + large + "\n" + `{"type":"message","message":{"role":"user","content":"previous dialogue"}}`, true},
+		{"valid-after-oversized-at-eof", `{"type":"session"}` + "\n" + large + "\n" + `{"type":"message","message":{"role":"assistant","content":"previous dialogue"}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := hasConversation(path, "pi"); err != nil || ok != tc.valid {
+			if ok, err := hasConversation(path, "claude"); err != nil || ok != tc.valid {
 				t.Fatalf("conversation check: %v %v", ok, err)
 			}
 		})

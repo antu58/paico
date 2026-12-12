@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,10 +19,6 @@ import (
 
 func TestWorkerFinalSummary(t *testing.T) {
 	const final = "Final result [redacted] and [redacted]"
-	piEvents := `{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"intermediate"},{"type":"toolCall","name":"read"}]}}
-{"type":"tool_execution_end","result":{"content":[{"type":"text","text":"private file content"}]}}
-{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"thinking","thinking":"internal thought"},{"type":"text","text":"Final result local-login-token and local-provider-key"}]}}
-`
 	codexEvents := `{"type":"item.completed","item":{"type":"agent_message","text":"intermediate"}}
 {"type":"item.started","item":{"type":"command_execution","command":"private command"}}
 {"type":"item.completed","item":{"type":"command_execution","aggregated_output":"private stdout"}}
@@ -31,7 +26,7 @@ func TestWorkerFinalSummary(t *testing.T) {
 {"type":"turn.completed","usage":{"input_tokens":123}}
 `
 	for _, tc := range []struct{ engine, output string }{
-		{"pi", piEvents}, {"builtin_pi", piEvents}, {"codex", codexEvents},
+		{"codex", codexEvents},
 		{"agy", "private stdout\n" + `{"event":"step_update","step_update":{"text_delta":"private intermediate"}}` + "\n" + `{"event":"result","result":{"conversation_id":"fixture-conversation","status":"SUCCESS","response":"Final result local-login-token and local-provider-key"}}`},
 		{"zcode", "private stdout\n" + `{"type":"worker_result","summary":"Final result local-login-token and local-provider-key"}`},
 	} {
@@ -66,7 +61,7 @@ func TestWorkerFinalSummary(t *testing.T) {
 		}
 	})
 	t.Run("no answer or tool output fallback", func(t *testing.T) {
-		for _, engine := range []string{"pi", "codex", "agy", "zcode"} {
+		for _, engine := range []string{"claude", "codex", "agy", "zcode"} {
 			s := newWorkerSummary(engine, nil, "")
 			_, _ = s.Write([]byte("private stdout\n" + `{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"private command"}}`))
 			s.flush()
@@ -74,11 +69,11 @@ func TestWorkerFinalSummary(t *testing.T) {
 				t.Fatal("unstructured or tool output was accepted")
 			}
 		}
-		s := newWorkerSummary("pi", nil, "")
-		_, _ = s.Write([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"private provider error"}}`))
+		s := newWorkerSummary("claude", nil, "")
+		_, _ = s.Write([]byte(`{"type":"result","is_error":true,"result":"private provider error"}`))
 		s.flush()
 		if !s.failed || s.summary != "" {
-			t.Fatal("Pi failure diagnostics must not become a summary")
+			t.Fatal("CLI failure diagnostics must not become a summary")
 		}
 	})
 	t.Run("agy result envelope", func(t *testing.T) {
@@ -144,8 +139,7 @@ func TestWorkerSocketLifecycleOnly(t *testing.T) {
 		"printf '%s\\n' '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"stop\",\"content\":[{\"type\":\"text\",\"text\":\"stderr impostor\"}]}}' >&2\n" +
 		"while [ ! -f " + "'" + release + "'" + " ]; do sleep 0.1; done\n" +
 		"case \"$*\" in *fixture-failure*) printf 'private failure details\\n' >&2; exit 7;; esac\n" +
-		"printf '%s\\n' '{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"fixture final answer\"}]}}' > \"$PI_CODING_AGENT_SESSION_DIR/fixture.jsonl\"\n" +
-		"printf '%s\\n' '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"stop\",\"content\":[{\"type\":\"text\",\"text\":\"fixture final answer login-secret\"}]}}'\n"
+		"printf '%s\\n' '{\"type\":\"result\",\"result\":\"fixture final answer login-secret\"}'\n"
 	if err := os.WriteFile(fixture, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -165,15 +159,11 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 `, 0700)
 	user, worker := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	skill := protocol.Skill{ID: strings.Repeat("c", 32), Version: 1, Hash: hash([]byte("fixture reference"))}
-	job := protocol.Job{ID: worker, UserID: user, NodeID: "fixture", Engine: "pi", Path: repo, Task: "fixture", Skills: []protocol.Skill{skill}}
+	job := protocol.Job{ID: worker, UserID: user, NodeID: "fixture", Engine: "claude", Path: repo, Task: "fixture", Skills: []protocol.Skill{skill}}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(state, "skill-cache", skill.ID, "1"), 0700) })
 	var upgrader websocket.Upgrader
 	sockets := make(chan *websocket.Conn, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == managedLLMPath+"/models" {
-			_ = json.NewEncoder(w).Encode(protocol.LLMModelList{Object: "list", DefaultModel: "fixture", Data: []protocol.LLMModel{{ID: "fixture"}}})
-			return
-		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/workers/") {
 			w.Header().Set("X-Content-SHA256", skill.Hash)
 			_, _ = w.Write([]byte("fixture reference"))
@@ -187,7 +177,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 		}
 	}))
 	defer server.Close()
-	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo, nonGit}, Engines: map[string]engine{"pi": {Executable: fixture}}}
+	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo, nonGit}, Engines: map[string]engine{"claude": {Executable: fixture}}}
 	done := make(chan error, 1)
 	go func() { done <- connect(ctx, c, "login-secret", &nodeTelemetry{}) }()
 	defer func() { cancel(); <-done }()

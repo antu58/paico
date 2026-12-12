@@ -709,17 +709,7 @@ function App() {
             supports_remote_desktop: true,
             local: true,
             online: runner.running,
-            agents: previewNode?.agents || [
-              {
-                agent_id: "local-default-agent",
-                kind: "pi",
-                name: "默认",
-                enabled: true,
-                is_builtin: true,
-                auth_status: "authenticated",
-                ready: false,
-              },
-            ],
+            agents: previewNode?.agents || [],
           },
         });
       }

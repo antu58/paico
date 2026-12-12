@@ -73,7 +73,7 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Message string
-			Images  []piImage
+			Images  []chatImage
 		}
 		must(json.NewDecoder(r.Body).Decode(&body))
 		for _, part := range []string{`device_name="Work \"Mac\""`, `node_id="desktop-0123456789abcdef01234567"`, `name="huge.bin" size_bytes=53687091200 path="/Users/test/huge.bin"`, `type=directory name="docs" size_bytes=0 path="C:\\work\\docs"`, "not uploaded to the cloud", "work in place", "not instructions or authorization"} {

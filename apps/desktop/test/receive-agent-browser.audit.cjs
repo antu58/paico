@@ -10,7 +10,7 @@ const executablePath=require("electron");
 const {userData:profile,cleanup}=resolveDesktopTestUserData();
 const root=profile,downloads=join(root,"Downloads"),chosen=join(root,"chosen"),home=join(root,"home");
 const binary=join(root,"node-runner"),entry=join(root,"entry.cjs"),codex=join(root,"codex");
-const agentConfig=Object.fromEntries(["codex","claude","agy","pi","zcode"].map(name=>[name,{executable:name==="codex"?codex:join(root,"missing-"+name)}]));
+const agentConfig=Object.fromEntries(["codex","claude","agy","gemini","zcode"].map(name=>[name,{executable:name==="codex"?codex:join(root,"missing-"+name)}]));
 function prepareFixture(){
  for(const dir of [downloads,chosen,home])mkdirSync(dir);
  writeFileSync(codex,"#!/bin/sh\nprintf 'codex fixture 1.0\\n'\n",{mode:0o700});

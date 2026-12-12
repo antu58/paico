@@ -4,15 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	osexec "os/exec"
-	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,141 +203,6 @@ func TestInspectWorkerProgressRPC(t *testing.T) {
 	}
 }
 
-// Run the real packaged Pi against a loopback-only model fixture. The model
+// Run the real packaged Claude against a loopback-only model fixture. The model
 // calls the real unified MCP, which calls the Core capability and its live
 // node WebSocket. No provider or production service is involved.
-func TestInspectWorkerProgressRealPiRPC(t *testing.T) {
-	pi := os.Getenv("SKIFF_TEST_BUNDLED_PI")
-	if pi == "" {
-		t.Skip("set SKIFF_TEST_BUNDLED_PI to exercise real Pi RPC")
-	}
-	f := newCollaborationFixture(t)
-	f.a.nodes = map[string]*nodeConn{}
-	ws, _ := connectProgressFixture(t, f, "desk", true)
-	worker := f.worker(f.origin, f.bots[0], "desk", "running")
-	nodeResult := make(chan error, 1)
-	go func() {
-		var m protocol.Message
-		if err := ws.ReadJSON(&m); err != nil {
-			nodeResult <- err
-			return
-		}
-		if m.Type != protocol.WorkerProgressRead || m.WorkerID != worker || !validID.MatchString(m.RequestID) {
-			nodeResult <- fmt.Errorf("unexpected node request: %+v", m)
-			return
-		}
-		p := protocol.WorkerLiveProgress{WorkerID: worker, Phase: "running", CurrentActivity: "测试实时进度 /work/project", OutputTail: "fixture command result"}
-		nodeResult <- ws.WriteJSON(protocol.Message{Type: protocol.WorkerProgressResult, RequestID: m.RequestID, WorkerID: worker, LiveProgress: &p})
-	}()
-	var modelCalls atomic.Int32
-	var sawNodeResult atomic.Bool
-	runtimeSecret := id() + id()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/internal/v1/cloud-storage/lease":
-			jsonOut(w, 200, map[string]string{"lease": "fixture"})
-		case "/internal/v1/cloud-storage/check", "/internal/v1/cloud-storage/release":
-			jsonOut(w, 200, map[string]any{})
-		case "/v1/chat/completions":
-			if r.Header.Get("Authorization") != "Bearer fixture-fuel-token" {
-				t.Error("wrong model capability")
-				w.WriteHeader(401)
-				return
-			}
-			var payload json.RawMessage
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Error(err)
-				w.WriteHeader(400)
-				return
-			}
-			count := modelCalls.Add(1)
-			w.Header().Set("Content-Type", "text/event-stream")
-			send := func(delta map[string]any, finish any) {
-				fmt.Fprintf(w, "data: %s\n\n", mustJSON(map[string]any{
-					"id": "fixture-progress", "object": "chat.completion.chunk", "created": 1, "model": "model",
-					"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}},
-				}))
-			}
-			if count == 1 {
-				if !strings.Contains(string(payload), "mcp__skiff__device_tasks") {
-					t.Error("Pi tool not advertised")
-				}
-				send(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "inspect", "type": "function", "function": map[string]string{"name": "mcp__skiff__device_tasks", "arguments": string(mustJSON(map[string]string{"action": "inspect", "worker_id": worker}))}}}}, nil)
-				send(map[string]any{}, "tool_calls")
-			} else {
-				if strings.Contains(string(payload), "node_live") && strings.Contains(string(payload), "测试实时进度 /work/project") {
-					sawNodeResult.Store(true)
-				}
-				send(map[string]any{"role": "assistant", "content": "fixture verified"}, "stop")
-			}
-			fmt.Fprint(w, "data: [DONE]\n\n")
-		default:
-			f.a.handler().ServeHTTP(w, r)
-		}
-	}))
-	defer server.Close()
-	root := t.TempDir()
-	bin := filepath.Join(root, "bin")
-	must(os.Mkdir(bin, 0700))
-	must(os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\nexec '"+strings.ReplaceAll(pi, "'", "'\\''")+"' \"$@\"\n"), 0700))
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	must(err)
-	port := fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)
-	must(listener.Close())
-	ctx, cancel := context.WithTimeout(f.ctx, 30*time.Second)
-	defer cancel()
-	runtime := osexec.CommandContext(ctx, "node", "../runtime/bot-runtime/service.mjs")
-	runtime.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "WORKSPACE_ROOT="+root, "BOT_WORKSPACES_DIR="+root,
-		"BOT_RUNTIME_SECRET="+runtimeSecret, "SKIFF_CALLBACK_URL="+server.URL, "PI_PORT="+port, "PI_TURN_SECONDS=20")
-	var stderr bytes.Buffer
-	runtime.Stderr = &stderr
-	must(runtime.Start())
-	defer func() {
-		_ = runtime.Process.Kill()
-		_ = runtime.Wait()
-		if t.Failed() {
-			t.Log(stderr.String())
-		}
-	}()
-	origin := "http://127.0.0.1:" + port
-	client := &http.Client{Timeout: 25 * time.Second}
-	for {
-		res, err := client.Get(origin + "/healthz")
-		if err == nil {
-			res.Body.Close()
-			if res.StatusCode == 200 {
-				break
-			}
-		}
-		if ctx.Err() != nil {
-			t.Fatal("runtime did not become healthy")
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	payload := map[string]any{
-		"user_id": f.p.UserID, "bot_id": f.bots[0], "session_key": id() + id(), "turn_id": f.turn,
-		"token": f.sender, "name": "fixture Pai", "persona": "fixture", "memory": "", "message": "任务进度怎么样",
-		"permission": "plain_chat", "root_origin": "owner_workbench", "workspace_write_mode": "direct",
-		"engine": "pi", "model": "fixture/model", "fuel_base_url": server.URL + "/v1", "fuel_token": "fixture-fuel-token",
-		"catalog": map[string]any{"version": "fixture", "default_model": "fixture/model", "data": []any{map[string]any{"id": "fixture/model", "name": "fixture", "context_window": 32000, "max_tokens": 4096, "input": []string{"text"}}}},
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", origin+"/chat", bytes.NewReader(mustJSON(payload)))
-	must(err)
-	req.Header.Set("Authorization", "Bearer "+runtimeSecret)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := client.Do(req)
-	must(err)
-	defer res.Body.Close()
-	var result map[string]any
-	must(json.NewDecoder(res.Body).Decode(&result))
-	if res.StatusCode != 200 || result["text"] != "fixture verified" || !sawNodeResult.Load() {
-		t.Fatalf("Pi did not receive live progress: %d %v, calls=%d", res.StatusCode, result, modelCalls.Load())
-	}
-	select {
-	case err := <-nodeResult:
-		must(err)
-	case <-ctx.Done():
-		t.Fatal("no node reply")
-	}
-	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='running' AND log_summary=''", worker)
-}

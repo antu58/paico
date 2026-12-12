@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/antu58/skiff/resource/account"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,22 +11,13 @@ import (
 	"time"
 )
 
-func TestDefaultCloudQuota(t *testing.T) {
-	t.Setenv("SKIFF_DEFAULT_CLOUD_QUOTA_BYTES", "")
-	if got := account.DefaultPolicy().StorageQuotaBytes; got != 5368709120 {
-		t.Fatalf("default quota = %d", got)
-	}
-	t.Setenv("SKIFF_DEFAULT_CLOUD_QUOTA_BYTES", "2048")
-	if got := account.DefaultPolicy().StorageQuotaBytes; got != 2048 {
-		t.Fatalf("configured quota = %d", got)
-	}
-}
+const defaultCloudQuotaBytes = 5 << 30
 
 func TestCombinedCloudStorage(t *testing.T) {
 	root, transfers := t.TempDir(), t.TempDir()
 	a := platformTestApp(t)
 	a.root = root
-	startTestResource(t, a)
+
 	user, other := id(), id()
 	exec(context.Background(), a.db, "INSERT INTO users(id,subject) VALUES($1,$1)", user)
 	write := func(root, name string, size int) {
@@ -44,7 +34,7 @@ func TestCombinedCloudStorage(t *testing.T) {
 	write(root, user+"/bots/bot/MEMORY.md", 30)
 	write(root, user+"/bots/bot/rpc/session/sessions/history.jsonl", 40)
 	write(t.TempDir(), user+"/workers/worker/result", 50)
-	must(a.resource.call(context.Background(), "PUT", "/internal/storage/"+user+"/reports/worker", map[string]int64{"revision": 1, "file_bytes": 50}, &cloudStorage{}))
+	must(a.storeReport(context.Background(), user, "worker", 1, 50))
 	write(transfers, user+"/staged", 60)
 	write(root, other+"/secret", 999)
 	write(transfers, other+"/staged", 999)
@@ -81,7 +71,7 @@ func TestQuotaHTTPError(t *testing.T) {
 	h := func(incoming int64) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !account.Allows(s, incoming) {
+			if !allowsStorage(s, incoming) {
 				panic(quotaExceeded{s})
 			}
 			w.WriteHeader(204)
@@ -121,7 +111,7 @@ func TestQuotaWritersSerializePerUser(t *testing.T) {
 	select {
 	case <-unlocked:
 		t.Fatal("concurrent writer entered before lease release")
-	case <-time.After(310 * time.Millisecond): // Cross the resource service's busy response.
+	case <-time.After(310 * time.Millisecond): // Exercise multiple writer backoff intervals.
 	}
 	release()
 	select {

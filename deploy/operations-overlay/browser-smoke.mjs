@@ -24,11 +24,17 @@ const profile = { id: 'test-admin', name: '测试管理员', email: 'admin@examp
 const token = 'test-fixture-token';
 let admin = true;
 let id = 10;
-let providers = [
-  { id: 'p1', name: '测试供应商', slug: 'test-provider', api: 'openai-completions', base_url: 'https://example.test/v1', api_key_masked: 'sk-****1234', api_key_source: 'custom', has_api_key: true, supports_usage_in_streaming: true, enabled: true },
-  { id: 'p2', name: '环境变量供应商', slug: 'env-provider', api: 'openai-completions', base_url: 'https://example.test/api', api_key_env: 'OPENAI_API_KEY', api_key_source: 'env', has_api_key: true, supports_usage_in_streaming: true, enabled: true },
-];
-let models = [{ id: 'm1', provider_id: 'p1', upstream_id: 'test-model', name: '测试模型', context_window: 128000, max_tokens: 8192, reasoning: true, supported_thinking_levels: ['off', 'low', 'medium', 'high'], default_thinking: 'medium', input: ['text', 'image'], is_default: true, sort_order: 10, enabled: true }];
+const storageRoute = '/api/v1/admin/cloud-storage';
+const GiB = 2 ** 30;
+let defaultQuota = 5 * GiB;
+let customQuota = null;
+let usage = 2 * GiB;
+const storageResult = () => {
+  const effective = customQuota ?? defaultQuota;
+  return {default_quota_bytes:defaultQuota, users:[{user_id:'user-001',display_name:'Alex',subject:'alex',email:'alex@example.test',
+    effective_quota_bytes:effective,custom_quota_bytes:customQuota,used_bytes:usage,bot_used_bytes:GiB,worker_used_bytes:usage-GiB,
+    free_bytes:Math.max(0,effective-usage),updated_at:scannedAt}]};
+};
 let skills = [{ id: 's1', slug: 'seed-skill', name: '设计规范', description: '跨平台 UI 设计与交互规则', scope: 'both', source_type: 'builtin_seed', sort_order: 10, enabled: true, tags: ['design'], recommended_roles: ['design'], content: '# 设计规范', files: [{ path: 'references/guide.md', content: '原始参考正文' }, { path: 'references/image.bin', content_base64: 'AAEC' }] }];
 const cloudAgentsRoute = '/api/v1/admin/cloud-agents';
 const chatDefaultsRoute = '/api/v1/admin/cloud-chat-defaults';
@@ -36,36 +42,22 @@ const later = hours => new Date(Date.now() + hours * 3600000).toISOString();
 let scannedAt = new Date(Date.now() - 3600000).toISOString();
 let runtimeReachable = true;
 let cloudAgentReads = 0;
-const managedQuotaFixture = [
-  { provider: 'bailian', plan: 'token-plan', status: 'available', windows: [
-    { name: '5小时窗口', used_percent: 18.2, window_minutes: 300, resets_at: later(2.5) },
-    { name: '7天窗口', used_percent: 100, window_minutes: 10080, resets_at: later(93) },
-    { name: '月度窗口', used_percent: 5, resets_at: later(-1) },
-    { name: '请求次数' },
-  ] },
-  { provider: 'bailian', plan: 'coding-plan', status: 'stale', updated_at: later(-1), windows: [
-    { name: '5小时窗口', used_percent: 34, window_minutes: 300, resets_at: later(2) },
-  ] },
-  { provider: 'bailian', plan: 'api', status: 'available', balance: { amount: '12.345678', currency: 'CNY' } },
-];
-let managedQuota = structuredClone(managedQuotaFixture);
 const cloudAgents = [
-  { engine: 'pi', name: '默认', is_builtin: true, protected: true, enabled: true, found: true, runnable: true, available: true, status: 'available', model_count: 3, default_model: 'gpt-5.2', default_thinking: 'medium', models: [{id:'gpt-5.2',name:'GPT-5.2',supported_thinking_levels:['low','medium'],default_thinking:'medium'},{id:'gpt-5-mini',name:'GPT-5 mini',supported_thinking_levels:['off'],default_thinking:'off'},{id:'chat-basic',name:'基础模型'}] },
   { engine: 'codex', name: 'Codex', enabled: false, found: true, runnable: true, available: true, status: 'available', version: '0.117.0', model_count: 4, default_model: 'gpt-5.3-codex', default_thinking:'high', models:[{id:'gpt-5.3-codex',supported_thinking_levels:['high'],default_thinking:'high'},{id:'gpt-5-codex',supported_thinking_levels:['low','high'],default_thinking:'low'}], quota: { scope: 'shared', windows: [{ name: '5h', used_percent: 24, resets_at: later(2.5) }, { name: '7d', used_percent: 18, resets_at: later(70) }] } },
   { engine: 'claude', name: 'Claude Code', enabled: true, found: true, runnable: false, available: false, status: 'unavailable', version: '2.1.78', model_count: 0 },
   { engine: 'agy', name: 'Agy', enabled: true, found: true, runnable: true, available: true, status: 'available', version: '1.20.3', model_count: 8, default_model: 'gemini-3.1-pro', default_thinking:'high', models:[{id:'gemini-3.1-pro',supported_thinking_levels:['low','high'],default_thinking:'high'},{id:'gemini-flash',supported_thinking_levels:['low'],default_thinking:'low'}], quota: { scope: 'shared', windows: [{ group: 'Gemini Models', name: '5h', used_percent: 39, resets_at: later(3) }, { group: 'Claude and GPT models', name: '5h', used_percent: 100, resets_at: later(1) }, { group: 'Gemini Models', name: '7d', used_percent: 9, resets_at: later(48) }, { group: 'Claude and GPT models', name: '7d', used_percent: 57, resets_at: later(94) }] } },
   { engine: 'zcode', name: 'ZCode', enabled: false, found: false, runnable: false, available: false, status: 'not_installed', model_count: 0 },
-].map(agent => ({ is_builtin: false, protected: false, ...agent, installation_path: '/private/test-fixture-agent', credential: 'fixture-secret-not-for-display' }));
+].map(agent => ({ ...agent, installation_path: '/private/test-fixture-agent', credential: 'fixture-secret-not-for-display' }));
 let userManagedModels = true;
-let execDefaults = {engine:'pi',model:'',thinking:''};
-let chatDefaults = {engine:'pi',model:'',thinking:''};
+let execDefaults = {engine:'codex',model:'',thinking:''};
+let chatDefaults = {engine:'codex',model:'',thinking:''};
 const cloudAgentsResponse = () => {
   const selected = cloudAgents.find(agent => agent.engine === chatDefaults.engine);
   const effectiveModel = chatDefaults.model || selected.default_model || '';
   const effectiveThinking = chatDefaults.thinking || selected.models?.find(model => model.id === effectiveModel)?.default_thinking || '';
-  const available = selected.available && (selected.engine === 'pi' ? selected.enabled : runtimeReachable);
+  const available = selected.available && runtimeReachable;
   return { scanned_at: scannedAt, runtime_reachable: runtimeReachable,
-    agents: cloudAgents.map(agent => agent.engine === 'pi' ? { ...agent, shared_quota: managedQuota } : { ...agent, available: agent.available && runtimeReachable }),
+    agents: cloudAgents.map(agent => ({ ...agent, available: agent.available && runtimeReachable })),
     user_managed_models: userManagedModels,
     exec_defaults: {...execDefaults, effective_engine:execDefaults.engine, effective_model:execDefaults.model, effective_thinking:execDefaults.thinking, available:true},
     chat_defaults: {...chatDefaults,effective_engine:selected.engine,effective_model:effectiveModel,effective_thinking:effectiveThinking,available}
@@ -187,10 +179,7 @@ const server = createServer(async (req, res) => {
         if(payload.exec) {execDefaults = payload.exec; return json(res,cloudAgentsResponse())}
         assert.deepEqual(Object.keys(payload), ['engine','model','thinking']);
         const agent = cloudAgents.find(agent => agent.engine === payload.engine);
-        if (agent?.is_builtin && !agent.enabled) {
-          return json(res, { code: 'CLOUD_BUILTIN_CLOSED', error: 'test-fixture-only error' }, 409);
-        }
-        assert.ok(agent?.found && agent?.available && (agent.is_builtin || runtimeReachable));
+        assert.ok(agent?.found && agent?.available && (runtimeReachable));
         const model = agent.models?.find(model => model.id === (payload.model || agent.default_model));
         assert.ok(!payload.model || model);
         assert.ok(!payload.thinking || model?.supported_thinking_levels?.includes(payload.thinking));
@@ -202,25 +191,24 @@ const server = createServer(async (req, res) => {
         assert.ok(agent);
         assert.deepEqual(Object.keys(payload), ['enabled']);
         assert.equal(typeof payload.enabled, 'boolean');
-        assert.ok(!payload.enabled || agent.is_builtin || agent.available);
-        if (agent.is_builtin && !payload.enabled && (chatDefaults.engine === 'pi' || !runtimeReachable)) {
-          return json(res, { code: 'DEFAULT_CHAT_ENGINE_IN_USE', error: 'test-fixture-only error /private/test-fixture-agent' }, 409);
-        }
+        assert.ok(!payload.enabled || agent.available);
         agent.enabled = payload.enabled;
         return json(res, cloudAgentsResponse());
       }
-      if (route === '/api/v1/admin/llm/config') {
-        const model = models.find(model => model.is_default);
-        return json(res, { version: 'fixture', default_model: model ? `${providers.find(provider => provider.id === model.provider_id).slug}/${model.upstream_id}` : '', providers, models });
+      if (route === storageRoute && req.method === 'GET') {
+        const q = new URL(req.url,loopbackOrigin).searchParams.get('q');
+        const result = storageResult();
+        if (q && !'alex'.includes(q)) result.users = [];
+        return json(res,result);
       }
-      const llm = route.match(/^\/api\/v1\/admin\/llm\/(providers|models)(?:\/([^/]+))?$/);
-      if (llm) {
-        const items = llm[1] === 'providers' ? providers : models;
-        const index = items.findIndex(item => item.id === llm[2]);
-        if (llm[1] === 'models' && payload.is_default) models.forEach(model => model.is_default = false);
-        if (req.method === 'POST') { const created = { ...payload, id: String(++id) }; delete created.api_key; items.push(created); return json(res, created, 201); }
-        if (req.method === 'PATCH') { assert.ok(index >= 0); Object.assign(items[index], payload); delete items[index].api_key; return json(res, items[index]); }
-        if (req.method === 'DELETE') { assert.ok(index >= 0); items.splice(index, 1); res.writeHead(204); return res.end(); }
+      if (route === storageRoute + '/default' && req.method === 'PATCH') {
+        defaultQuota = payload.default_quota_bytes;
+        return json(res,{default_quota_bytes:defaultQuota});
+      }
+      if (route === storageRoute + '/users/user-001' && req.method === 'PATCH') {
+        if ((payload.quota_bytes ?? defaultQuota) <= usage) return json(res,{code:'QUOTA_BELOW_USED',used_bytes:usage},400);
+        customQuota = payload.quota_bytes;
+        return json(res,{user_id:'user-001'});
       }
       const recommended = route.match(/^\/api\/v1\/admin\/recommended-skills(?:\/([^/]+))?$/);
       if (recommended) {
@@ -259,7 +247,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 // Exercise the exact rendered public origin (including HTTPS :8443) without
 // contacting any deployed server or touching the user's browser profile.
 async function isolatedContext(options = {}) {
-  const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
+  const context = await browser.newContext({ locale:'zh-CN', ...options, serviceWorkers: 'block' });
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -337,8 +325,6 @@ async function smokeCloudAgents() {
   const modelField = page.getByLabel('默认模型',{exact:true});
   const thinkingField = page.getByLabel('思考强度',{exact:true});
   const save = button('保存默认配置');
-  const builtin = row('内置托管');
-  const builtinSwitch = builtin.getByRole('switch', { name: '对用户开放 默认（内置托管）' });
   const mode = page.getByRole('switch',{name:'用户自行配置模型'});
   assert.equal(await mode.isChecked(),true);
   await mode.click();
@@ -355,32 +341,8 @@ async function smokeCloudAgents() {
   assert.equal(execDefaults.engine,'agy');
   await mode.click();
   await page.waitForFunction(()=>!document.querySelector('.cloud-model-mode input').checked);
-  const replacementRequired = '请先保存可用的平台默认对话引擎，再关闭内置托管';
-  assert.equal(await engineField.inputValue(),'pi');
-  assert.equal(await modelField.inputValue(),'');
-  assert.ok(await modelField.locator('option[value=""]').textContent().then(text=>text.includes('GPT-5.2')));
-  assert.ok(await engineField.locator('option[value="claude"]').isDisabled());
-  assert.ok(await engineField.locator('option[value="zcode"]').isDisabled());
-  assert.ok(await builtinSwitch.isChecked());
-  await builtinSwitch.click();
-  await waitText(replacementRequired);
-  // The modal hides the background row from the accessibility tree.
-  assert.ok(await page.locator('input[aria-label="对用户开放 默认（内置托管）"]').isChecked());
-  assert.deepEqual(seen.at(-1), { route: `${cloudAgentsRoute}/pi`, method: 'PATCH', payload: { enabled: false }, contentType: 'application/json' });
-  await screenshot('cloud-agents-00-default-conflict');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.setViewportSize({ width: 390, height: 844 });
-  const conflictDialog = dialog();
-  const conflictBounds = await conflictDialog.boundingBox();
-  assert.ok(conflictBounds.x >= 0 && conflictBounds.x + conflictBounds.width <= 390 && conflictBounds.y >= 0 && conflictBounds.y + conflictBounds.height <= 844);
-  await screenshot('cloud-agents-00-conflict-mobile-dark');
-  await button('关闭', conflictDialog).last().click();
-  await conflictDialog.waitFor({state:'hidden'});
-  await page.setViewportSize({ width: 1440, height: 1300 });
-  await page.emulateMedia({ colorScheme: 'light' });
-  await modelField.selectOption('chat-basic');
-  assert.ok(await thinkingField.isDisabled());
-  await modelField.selectOption('gpt-5.2');
+  assert.equal(await engineField.inputValue(),'codex');
+  await modelField.selectOption('gpt-5-codex');
   await thinkingField.selectOption('low');
   await engineField.selectOption('agy');
   assert.equal(await modelField.inputValue(),'');
@@ -399,29 +361,6 @@ async function smokeCloudAgents() {
   assert.equal(await thinkingField.inputValue(),'low');
   await page.getByText('当前生效：Agy / gemini-flash / 低',{exact:true}).waitFor();
   assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['智能体', '状态', '版本', '可用模型', '共享剩余用量', '对用户开放']);
-  for (const label of ['默认', '托管模型可用', '内置托管', '3 个托管模型', 'gpt-5.2']) {
-    await builtin.getByText(label, { exact: true }).waitFor();
-  }
-  assert.equal(await builtin.locator('.cloud-agent-quota-group').count(), 3);
-  const tokenPlan = builtin.locator('.cloud-agent-quota-group').filter({ hasText: '百炼 · Token Plan' });
-  const codingPlan = builtin.locator('.cloud-agent-quota-group').filter({ hasText: '百炼 · Coding Plan' });
-  const apiPlan = builtin.locator('.cloud-agent-quota-group').filter({ hasText: '百炼 · API 按量' });
-  assert.equal(await tokenPlan.getByRole('progressbar').count(), 2);
-  for (const label of ['5小时', '7天', '81.8%', '0%', '额度未知', '月度窗口', '95%', '上次记录 · 已过重置时间']) {
-    await tokenPlan.getByText(label, { exact: true }).waitFor();
-  }
-  assert.equal(await tokenPlan.getByText('81.8%', { exact: true }).getAttribute('title'), '已使用 18.2%');
-  assert.equal(await tokenPlan.getByText(/后重置$/).count(), 2);
-  assert.ok(await tokenPlan.getByText(/后重置$/).first().getAttribute('title'));
-  await codingPlan.getByText('数据已过期 · 上次记录', { exact: true }).waitFor();
-  await codingPlan.getByText('66%', { exact: true }).waitFor();
-  assert.equal(await codingPlan.getByRole('progressbar').count(), 0);
-  await apiPlan.getByText('剩余余额 12.345678 CNY', { exact: true }).waitFor();
-  assert.equal(await apiPlan.getByRole('progressbar').count(), 0);
-  const assertBuiltinQuotaFits = () => builtin.locator('.cloud-agent-quota-group').evaluateAll(groups => groups.every(group => {
-    return group.scrollWidth <= group.clientWidth + 1 && group.scrollHeight <= group.clientHeight + 1 &&
-      [...group.querySelectorAll('span')].every(text => text.scrollWidth <= text.clientWidth + 1);
-  }));
   const codex = row('Codex');
   const agy = row('Agy');
   const claude = row('Claude Code');
@@ -453,7 +392,6 @@ async function smokeCloudAgents() {
   const lastRow = await zcode.boundingBox();
   assert.ok(lastRow.y + lastRow.height <= tableScroll.y + tableScroll.height, 'Desktop tall viewport must show the complete table');
   assert.ok(await page.locator('.cloud-agents-panel .nb-list-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Desktop page must not overflow horizontally');
-  assert.ok(await assertBuiltinQuotaFits(), 'Desktop shared quota rows must not clip');
   await screenshot('cloud-agents-01-desktop');
 
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -461,38 +399,16 @@ async function smokeCloudAgents() {
   await screenshot('cloud-agents-02-desktop-dark');
   await page.emulateMedia({ colorScheme: 'light' });
   // Verify the adjacent menu navigation, not just direct hash entry.
-  await navigation.getByText('模型配置', { exact: true }).click();
-  await waitText('测试供应商');
+  await navigation.getByText('云存储', { exact: true }).click();
+  await waitText('Alex');
   await navigation.getByText('云端智能体', { exact: true }).click();
   await row('Agy').waitFor();
-  await builtinSwitch.click();
-  await waitText('已关闭云电脑智能体');
-  assert.equal(await builtinSwitch.isChecked(), false);
-  assert.ok(await engineField.locator('option[value="pi"]').isDisabled());
-  await page.reload();
-  await builtinSwitch.waitFor();
-  assert.equal(await builtinSwitch.isChecked(), false);
-  await page.getByText('当前生效：Agy / gemini-flash / 低',{exact:true}).waitFor();
-  await screenshot('cloud-agents-02b-builtin-closed');
-  cloudAgents[0].available = false;
-  await builtinSwitch.click();
-  await waitText('已开放云电脑智能体');
-  assert.ok(await builtinSwitch.isChecked());
-  assert.ok(await engineField.locator('option[value="pi"]').isDisabled(), 'A managed agent can be opened before its models are ready');
-  cloudAgents[0].available = true;
   await switchFor('Codex').click();
   await waitText('已开放云电脑智能体');
   await page.waitForFunction(() => document.querySelector('input[aria-label="对用户开放 Codex"]')?.checked === true);
   assert.ok(await switchFor('Codex').isChecked());
   assert.deepEqual(seen.at(-1), { route: `${cloudAgentsRoute}/codex`, method: 'PATCH', payload: { enabled: true }, contentType: 'application/json' });
   await screenshot('cloud-agents-03-enabled');
-  await switchFor('Agy').click();
-  await waitText('已关闭云电脑智能体');
-  await page.getByText('当前生效：Agy / gemini-flash / 低',{exact:true}).waitFor();
-  assert.equal(await switchFor('Agy').isChecked(), false);
-  assert.deepEqual(seen.at(-1).payload, { enabled: false });
-  assert.equal(seen.at(-1).route, `${cloudAgentsRoute}/agy`);
-  await screenshot('cloud-agents-04-disabled');
   await switchFor('Claude Code').click();
   await page.waitForFunction(() => {
     const input = document.querySelector('input[aria-label="对用户开放 Claude Code"]');
@@ -501,44 +417,24 @@ async function smokeCloudAgents() {
   assert.ok(await switchFor('Claude Code').isDisabled());
 
   const previousScan = scannedAt;
-  managedQuota[0].windows[0].used_percent = 36.5;
-  managedQuota[1].status = 'available';
-  managedQuota[1].expires_at = later(-0.5);
   await button('重新扫描').click();
   await page.getByText(/^扫描完成 · /).waitFor();
   assert.notEqual(scannedAt, previousScan);
   assert.deepEqual(seen.at(-1), { route: `${cloudAgentsRoute}/rescan`, method: 'POST', payload: {}, contentType: 'application/json' });
   await page.getByText(`扫描时间：${new Date(scannedAt).toLocaleString('zh-CN')}`, { exact: true }).waitFor();
-  await tokenPlan.getByText('63.5%', { exact: true }).waitFor();
-  await codingPlan.getByText('数据已过期 · 上次记录', { exact: true }).waitFor();
   await screenshot('cloud-agents-05-rescan');
 
   runtimeReachable = false;
-  managedQuota = [
-    { provider: 'bailian', plan: 'token-plan', status: 'permission_denied' },
-    { provider: 'bailian', plan: 'coding-plan', status: 'no_data' },
-    { provider: 'bailian', plan: 'api', status: 'unsupported' },
-  ];
   await button('重新扫描').click();
   await waitText('云端运行时暂不可达，当前显示持久化配置');
   await waitText('当前平台默认配置暂不可用，请选择就绪的智能体和模型。');
   await page.getByText('当前配置：Agy / gemini-flash / 低',{exact:true}).waitFor();
-  await tokenPlan.getByText('额度查询未授权', { exact: true }).waitFor();
-  await codingPlan.getByText('暂无共享额度数据', { exact: true }).waitFor();
-  await apiPlan.getByText('不支持查询共享额度', { exact: true }).waitFor();
   assert.ok(await save.isDisabled());
   assert.ok(await switchFor('Codex').isChecked(), 'Persisted config remains visible while the runtime is unreachable');
-  await builtinSwitch.click();
-  await waitText(replacementRequired);
-  assert.ok(await builtinSwitch.isChecked());
   await screenshot('cloud-agents-06-runtime-unreachable');
-  await button('关闭', dialog()).last().click();
   runtimeReachable = true;
-  managedQuota = [{ provider: 'bailian', status: 'not_configured' }];
   await button('重新扫描').click();
   await page.getByText('云端运行时暂不可达，当前显示持久化配置').waitFor({ state: 'hidden' });
-  await builtin.getByText('待配置额度来源', { exact: true }).waitFor();
-  managedQuota = structuredClone(managedQuotaFixture);
   // Countdown updates are local, and foreground revalidation is event-driven.
   const readsBeforeFocus = cloudAgentReads;
   await Promise.all([
@@ -557,27 +453,12 @@ async function smokeCloudAgents() {
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cloud-agents-panel')).backgroundColor !== 'rgb(255, 255, 255)');
   await screenshot('cloud-agents-07b-mobile-defaults-dark');
   await page.emulateMedia({colorScheme:'light'});
-  await builtin.scrollIntoViewIfNeeded();
-  assert.ok(await assertBuiltinQuotaFits(), 'Mobile shared quota rows must not clip');
-  await screenshot('cloud-agents-07c-mobile-managed-light');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await screenshot('cloud-agents-07d-mobile-managed-dark');
+  await page.emulateMedia({colorScheme:'dark'});
   await agy.scrollIntoViewIfNeeded();
   await screenshot('cloud-agents-08-mobile-quota-dark');
   await page.emulateMedia({ colorScheme: 'light' });
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  // Another administrator may close Pi while this form still shows it open.
-  await engineField.selectOption('pi');
-  cloudAgents[0].enabled = false;
-  await save.click();
-  await waitText('请先开放内置托管，再设为平台默认对话引擎');
-  await button('关闭', dialog()).last().click();
-  await page.waitForFunction(() => document.querySelector('input[aria-label="对用户开放 默认（内置托管）"]')?.checked === false);
-  assert.ok(await engineField.locator('option[value="pi"]').isDisabled());
-  await page.getByText('当前生效：Agy / gemini-flash / 低', { exact: true }).waitFor();
-  await builtinSwitch.click();
-  await waitText('已开放云电脑智能体');
   const reads = adminReads;
   await page.goto(`${origin}/account/#skiff-cloud-agents-panel`);
   await waitText('个人信息');
@@ -599,59 +480,68 @@ async function smokeCloudAgents() {
     await deniedContext.close();
     admin = true;
   }
-  assert.deepEqual(seen.filter(request => request.route === `${cloudAgentsRoute}/pi`).map(request => request.payload.enabled), [false, false, true, false, true]);
-  console.log('PASS: cloud agents menu, default replacement guard, managed and external switches, quota windows, currency and freshness, rescan, runtime outage, and admin/account isolation');
+  console.log('PASS: cloud agent defaults, external switches, shared quota windows, rescan, outage and admin isolation');
 }
 
 async function smokeExistingPanels() {
+  await page.emulateMedia({colorScheme:'light'});
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.goto(`${origin}/skiff/operations/#skiff-models-panel`);
-  await waitText('测试供应商');
-  assert.equal(await page.getByText('派派协作', { exact: true }).count(), 1);
-  await waitText('sk-****1234'); await waitText('env:$OPENAI_API_KEY');
-  await screenshot('01-providers-desktop');
-  await button('新建供应商').click();
-  await fill('名称', '临时供应商'); await fill('Slug', 'temp-provider'); await fill('Base URL', 'https://test.example/v1');
-  await fill('自定义 API Key', 'fake-key-not-real');
-  assert.equal(await dialog().getByLabel('自定义 API Key').getAttribute('type'), 'password');
-  await screenshot('02-provider-create');
-  await button('保存', dialog()).click(); await done('临时供应商');
-  assert.equal(seen.at(-1).payload.api_key, 'fake-key-not-real');
-  assert.equal(await page.getByText('fake-key-not-real', { exact: true }).count(), 0);
-  await button('编辑', row('临时供应商')).click();
-  assert.equal(await dialog().getByLabel('自定义 API Key').inputValue(), '');
-  await fill('名称', '临时供应商已更新');
-  await button('保存', dialog()).click(); await done('临时供应商已更新');
-  assert.ok(!('api_key' in seen.at(-1).payload));
-  await button('编辑', row('临时供应商已更新')).click();
-  await dialog().getByRole('checkbox', { name: '清除自定义密钥' }).check();
-  assert.equal(await dialog().getByLabel('自定义 API Key').isDisabled(), true);
-  await button('保存', dialog()).click(); await done('临时供应商已更新');
-  assert.equal(seen.at(-1).payload.clear_api_key, true);
-  await button('删除', row('临时供应商已更新')).click();
-  await button('删除', dialog()).click(); await page.getByText('临时供应商已更新', { exact: true }).waitFor({ state: 'hidden' });
-
-  await page.getByRole('tab', { name: '托管模型' }).click();
-  await row('测试模型').waitFor(); await screenshot('03-models-desktop');
-  await button('新建模型').click();
-  await fill('上游模型 ID', 'new-upstream'); await fill('展示名称', '临时模型');
-  await dialog().getByRole('switch', { name: '支持推理' }).click();
-  await dialog().getByRole('checkbox', { name: '中', exact: true }).check();
-  await dialog().getByLabel('默认思考档位', { exact: true }).selectOption('medium');
-  await dialog().getByRole('checkbox', { name: '图像', exact: true }).check();
-  await screenshot('04-model-create');
-  await button('保存', dialog()).click(); await done('临时模型');
-  assert.equal(seen.at(-1).payload.default_thinking, 'medium');
-  assert.deepEqual(seen.at(-1).payload.input, ['text', 'image']);
-  await button('设为默认', row('临时模型')).click();
-  await row('临时模型').getByText('默认', { exact: true }).waitFor();
-  await button('设为默认', row('测试模型')).click();
-  await row('测试模型').getByText('默认', { exact: true }).waitFor();
-  await button('编辑', row('临时模型')).click(); await fill('展示名称', '临时模型已更新');
-  await button('保存', dialog()).click(); await done('临时模型已更新');
-  await button('删除', row('临时模型已更新')).click(); await button('删除', dialog()).click();
-  await page.getByText('临时模型已更新', { exact: true }).waitFor({ state: 'hidden' });
-
+  await page.goto(origin + '/skiff/operations/#skiff-cloud-storage-panel');
+  await waitText('Alex');
+  const storageScheme = () => page.locator('.identity-theme-light:has(.cloud-storage-panel)').evaluate(el=>getComputedStyle(el).colorScheme);
+  assert.notEqual(await storageScheme(), 'dark');
+  await screenshot('storage-desktop-light');
+  const search = page.getByLabel('搜索用户');
+  await search.fill('nomatch'); await button('搜索').click(); await waitText('没有匹配的用户');
+  await button('清除').click();
+  await button('调容').click();
+  const save = button('保存', dialog());
+  const below = '新容量必须大于该用户当前已用空间';
+  const count = seen.length;
+  await fill('容量', '0.01'); await save.click(); await waitText(below);
+  await button('2 GiB',dialog()).click(); await save.click(); await waitText(below);
+  await field('单位').selectOption('MiB');
+  assert.equal(await field('容量').inputValue(), '2048');
+  await fill('容量', '2047'); await save.click(); await waitText(below);
+  await button('1 GiB',dialog()).click(); await save.click(); await waitText(below);
+  assert.equal(seen.length,count);
+  usage = 3 * GiB; // A remote write races the form; verify the server-side error too.
+  await fill('容量', '3'); await save.click(); await waitText(below);
+  assert.equal(seen.length,count+1);
+  await button('10 GiB',dialog()).click(); await save.click(); await done('自定义');
+  assert.equal(customQuota,10 * GiB);
+  await button('默认容量 · 5 GiB').click();
+  await field('单位').selectOption('MiB');
+  await fill('容量','3072'); await save.click(); await done('默认容量 · 3 GiB');
+  await page.emulateMedia({colorScheme:'dark'});
+  assert.equal(await storageScheme(), 'dark');
+  await screenshot('storage-desktop-dark');
+  await page.setViewportSize({width:390,height:844});
+  await button('调容').click();
+  const writes = seen.length;
+  await button('恢复默认',dialog()).click(); await waitText(below);
+  assert.equal(seen.length,writes);
+  assert.equal(await field('容量').inputValue(),'3');
+  const bounds = await dialog().boundingBox();
+  assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=390 && bounds.y+bounds.height<=844);
+  await screenshot('storage-mobile-dark');
+  await button('取消',dialog()).click();
+  await page.emulateMedia({colorScheme:'light'});
+  assert.notEqual(await storageScheme(), 'dark');
+  await screenshot('storage-mobile-light');
+  await button('默认容量 · 3 GiB').click(); await button('5 GiB',dialog()).click(); await save.click(); await done('默认容量 · 5 GiB');
+  await button('调容').click(); await button('恢复默认',dialog()).click(); await done('默认');
+  assert.equal(customQuota,null);
+  const en = await isolatedContext({locale:'en-US',viewport:{width:1024,height:768},colorScheme:'dark'});
+  const enPage = await en.newPage();
+  await enPage.goto(origin + '/skiff/operations/#skiff-cloud-storage-panel');
+  await enPage.getByRole('button',{name:'Resize'}).click();
+  await enPage.getByLabel('Capacity',{exact:true}).fill('3');
+  await enPage.getByRole('button',{name:'Save',exact:true}).click();
+  await enPage.getByText('New capacity must exceed this user’s current usage').waitFor({timeout:4000});
+  await enPage.screenshot({path:path.join(shots,'storage-en.png')});
+  await en.close();
+  await page.setViewportSize({width:1440,height:960});
   await page.evaluate(() => location.hash = 'skiff-skills-panel');
   await waitText('设计规范'); await screenshot('05-skills-desktop');
   await button('编辑', row('设计规范')).click();
@@ -722,13 +612,10 @@ async function smokeExistingPanels() {
   await page.emulateMedia({ colorScheme: 'light' });
   await screenshot('12-skill-mobile-drawer'); await button('取消', dialog()).click();
   await button('上传 / 导入').click(); await screenshot('15-skill-mobile-import'); await button('取消', dialog()).click();
-  await page.evaluate(() => location.hash = 'skiff-models-panel'); await waitText('测试供应商'); await screenshot('13-providers-mobile');
-  await page.getByRole('tab', { name: '托管模型' }).click(); await row('测试模型').waitFor(); await screenshot('14-models-mobile');
-  await button('新建模型').click(); await dialog().getByRole('switch', { name: '设为平台默认模型' }).scrollIntoViewIfNeeded(); await screenshot('16-model-mobile-drawer-bottom'); await button('取消', dialog()).click();
   const reads = adminReads;
-  await page.goto(`${origin}/account/#skiff-models-panel`);
+  await page.goto(`${origin}/account/#skiff-cloud-storage-panel`);
   await waitText('个人信息'); assert.equal(await page.getByText('派派协作', { exact: true }).count(), 0);
-  assert.equal(await page.getByText('模型配置', { exact: true }).count(), 0);
+  assert.equal(await page.getByText('云存储', { exact: true }).count(), 0);
   assert.equal(adminReads, reads);
   admin = false;
   const deniedContext = await isolatedContext();
@@ -779,7 +666,7 @@ async function smokeRelease() {
   const nav = page.getByRole('navigation',{name:'运维控制台导航'});
   await page.locator('.release-version').filter({hasText:'1.2.0'}).waitFor();
   for (const [category, name, marker] of [
-    ['账号与认证','全局账号', '全局账号'], ['派派协作','模型配置','测试供应商'], ['派派协作','推荐技能','设计规范'],
+    ['账号与认证','全局账号', '全局账号'], ['派派协作','云存储','Alex'], ['派派协作','推荐技能','设计规范'],
     ['平台服务','消息推送','消息推送'], ['平台服务','版本发布','1.2.0']
   ]) {
     const group = nav.getByRole('button',{name:category,exact:true});

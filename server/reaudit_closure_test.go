@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -52,11 +50,14 @@ func reauditSocket(t *testing.T, a *app, p actor, engine string) (func(string) *
 		t.Helper()
 		headers := http.Header{}
 		if node == "cloud" {
+			a.cloudAgentsMu.Lock()
+			a.cloudAgents.enabled = map[string]bool{engine: true}
+			a.cloudAgentsMu.Unlock()
 			headers.Set("Authorization", "Bearer "+tenantNodeToken(secret, p.UserID))
 		}
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), headers)
 		must(err)
-		must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: node, UserID: p.UserID, Name: "Device", Engines: []string{engine},
+		must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
 			Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 		var m protocol.Message
 		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -289,15 +290,10 @@ func TestReauditCancelWorkerAndCommandCascade(t *testing.T) {
 func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
-	t.Setenv("REAUDIT_MODEL_KEY", "fixture-key")
-	t.Setenv("PI_DEFAULT_MODEL", "fixture/withdrawn")
-	path := filepath.Join(t.TempDir(), "models.json")
-	must(os.WriteFile(path, []byte(`{"providers":{"fixture":{"baseUrl":"https://example.test/v1","apiKey":"$REAUDIT_MODEL_KEY","models":[{"id":"withdrawn","reasoning":true},{"id":"current","supportedThinkingLevels":["off","low"],"defaultThinking":"low"}]}}}`), 0600))
-	t.Setenv("PI_MODELS_FILE", path)
-	startTestResource(t, a)
 	p, bot := reauditOwner(t, a)
-	connect, closeSocket := reauditSocket(t, a, p, "pi")
+	connect, closeSocket := reauditSocket(t, a, p, "claude")
 	ws := connect("device")
+	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready,model,thinking) VALUES($1,'device',$2,'claude','Claude',true,'fixture/withdrawn','high')", p.UserID, id())
 	skillIDs := []string{id(), id()}
 	slices.Sort(skillIDs)
 	// Deliberately insert and mount the skills in reverse ID order.
@@ -319,24 +315,20 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	qid := reauditAsk(t, a, p, "device", job.ID)
 	cloudSocket := connect("cloud")
 	defer closeSocket(cloudSocket, "cloud")
-	cloud := reauditInsertWorker(a, p, bot, "cloud", "pi", "running", session)
+	cloud := reauditInsertWorker(a, p, bot, "cloud", "claude", "running", session)
 	exec(ctx, a.db, "UPDATE workers SET model='fixture/withdrawn',thinking='high' WHERE id=$1", cloud)
 	cloudQID := reauditAsk(t, a, p, "cloud", cloud)
-	var old, current string
-	must(a.db.QueryRow("SELECT id FROM platform_llm_models WHERE upstream_id='withdrawn'").Scan(&old))
-	must(a.db.QueryRow("SELECT id FROM platform_llm_models WHERE upstream_id='current'").Scan(&current))
-	callPlatform(t, a, "DELETE", "/api/v1/admin/llm/models/"+old, "", "", true, 204)
 	reauditDecide(t, a, session, job.ID, qid, "retry", 200)
 	resume := reauditReadCommand(t, ws, protocol.WorkerResume)
-	if resume.Job.Model != "fixture/current" || resume.Job.Thinking != "low" || len(resume.Job.Skills) != 2 || resume.Job.Skills[0].ID != skillIDs[0] || resume.Job.Skills[1].ID != skillIDs[1] {
+	if resume.Job.Model != "fixture/withdrawn" || resume.Job.Thinking != "high" || len(resume.Job.Skills) != 2 || resume.Job.Skills[0].ID != skillIDs[0] || resume.Job.Skills[1].ID != skillIDs[1] {
 		t.Fatal(resume)
 	}
-	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND model='fixture/current' AND thinking='low'", job.ID) {
-		t.Fatal("fallback not persisted")
+	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND model='fixture/withdrawn' AND thinking='high'", job.ID) {
+		t.Fatal("CLI selection not persisted")
 	}
 	reauditDecide(t, a, session, cloud, cloudQID, "retry", 200)
 	actual := reauditReadCommand(t, cloudSocket, protocol.WorkerResume)
-	if actual.Job.Model != "fixture/current" || actual.Job.Thinking != "low" {
+	if actual.Job.Model != "fixture/withdrawn" || actual.Job.Thinking != "high" {
 		t.Fatal(actual)
 	}
 	must(cloudSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: cloud, Status: "succeeded", Log: "cloud done"}))
@@ -344,33 +336,22 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 
 	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: job.ID}, CommandID: resume.CommandID}))
 	reauditHeartbeat(t, ws)
-	qid = reauditAsk(t, a, p, "device", job.ID)
-	callPlatform(t, a, "DELETE", "/api/v1/admin/llm/models/"+current, "", "", true, 204)
-	reauditDecide(t, a, session, job.ID, qid, "retry", 503)
-	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user' AND pending_question_id=$2", job.ID, qid) {
-		t.Fatal("failed fallback consumed decision")
-	}
 	closeSocket(ws, "device")
 }
 
-func TestReauditBaselineDurabilityAndImportMarker(t *testing.T) {
+func TestReauditBaselineDurability(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	db := a.db
-	user, bot, provider := id(), id(), id()
+	user, bot := id(), id()
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,'fixture')", user)
-	exec(ctx, db, "INSERT INTO platform_llm_providers(id,slug,name,base_url) VALUES($1,'legacy','Legacy','https://example.test')", provider)
-	t.Setenv("SKIFF_FORCE_IMPORT_MODELS_FILE", "false")
-	startTestResource(t, a)
-	exec(ctx, db, "DELETE FROM platform_llm_providers")
-
 	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','fixture','file','avatar.webp')", user, bot)
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name) VALUES($1,'device','fixture','device'),($1,'cloud','fixture','cloud')", user)
 	if _, err := db.Exec("INSERT INTO worker_commands(id,user_id,node_id,worker_id,command_type,payload) VALUES($1,$2,'device',$3,'worker_resume','{}')", id(), user, id()); err == nil {
 		t.Fatal("orphan command accepted")
 	}
 	worker, cloud, resume, cancelCommand := id(), id(), id(), id()
-	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,'fixture','device','codex','fixture','running'),($1,$4,$3,'fixture','cloud','pi','fixture','running')", user, worker, bot, cloud)
+	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,'fixture','device','codex','fixture','running'),($1,$4,$3,'fixture','cloud','claude','fixture','running')", user, worker, bot, cloud)
 	exec(ctx, db, "INSERT INTO worker_commands(id,user_id,node_id,worker_id,command_type,decision_id,payload) VALUES($1,$2,'device',$3,'worker_resume',$4,'{}'),($5,$2,'device',$3,'worker_cancel',$4,'{}')", resume, user, worker, id(), cancelCommand)
 	exec(ctx, db, "UPDATE workers SET status='canceled' WHERE user_id=$1 AND id IN ($2,$3)", user, worker, cloud)
 	must(migrate(db))
@@ -381,27 +362,5 @@ func TestReauditBaselineDurabilityAndImportMarker(t *testing.T) {
 	exec(ctx, db, "DELETE FROM workers WHERE user_id=$1 AND id=$2", user, worker)
 	if exists(ctx, db, "SELECT 1 FROM worker_commands WHERE worker_id=$1", worker) {
 		t.Fatal("worker command did not cascade")
-	}
-
-	path := filepath.Join(t.TempDir(), "models.json")
-	must(os.WriteFile(path, []byte(`{"providers":{"legacy":{"baseUrl":"https://example.test/v1","apiKey":"$REAUDIT_MODEL_KEY","models":[{"id":"old"}]}}}`), 0600))
-	t.Setenv("REAUDIT_MODEL_KEY", "fixture-key")
-	t.Setenv("PI_MODELS_FILE", path)
-	t.Setenv("PI_DEFAULT_MODEL", "legacy/old")
-	t.Setenv("SKIFF_FORCE_IMPORT_MODELS_FILE", "false")
-	startTestResource(t, a)
-	if exists(ctx, db, "SELECT 1 FROM platform_llm_providers") || !exists(ctx, db, "SELECT 1 FROM platform_settings WHERE key='llm_file_imported' AND value='true'") {
-		t.Fatal("withdrawn provider resurrected")
-	}
-	t.Setenv("SKIFF_FORCE_IMPORT_MODELS_FILE", "true")
-	startTestResource(t, a)
-	startTestResource(t, a)
-	if !exists(ctx, db, "SELECT 1 FROM platform_llm_models WHERE upstream_id='old' AND is_default") {
-		t.Fatal("explicit force import did not work")
-	}
-	var count int
-	must(db.QueryRow("SELECT count(*) FROM platform_llm_providers").Scan(&count))
-	if count != 1 {
-		t.Fatal("duplicate forced import", count)
 	}
 }

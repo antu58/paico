@@ -27,7 +27,7 @@ cp -n skiff.config.example.json skiff.local.json
 
 默认安装标识为 Apple（iOS/iPadOS 与 macOS Electron）Bundle ID `com.paico.app`、Android `applicationId=com.paico.app`；Android 源码 `namespace=com.skiff.mobile` 不变。Apple 移动端通过 TestFlight/App Store 分发，macOS 通过 Developer ID 签名和公证分发，不启用 App Sandbox，以保留本机节点执行能力。同证书签名的旧桌面端首次换 ID 升级时，在 macOS 钥匙串弹窗选择「始终允许」即可继续使用原登录态；拒绝访问时保留旧密文。逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback` 和 `skiff://` 深链保持不变。正式切换新包推送时需在 `/skiff/operations/#push-panel` 安排通道配置切换窗口，详见 [消息推送配置](./deploy/dev/README.md#消息推送配置)。
 
-三层解耦：`skiff-resource` 托管模型、短期燃料凭证与个人云空间配额；Core Server（`skiff-server`）管理业务事实、派派规划和统一调度，`skiff-bot-runtime` 独立执行派派对话；电脑、服务器与 `skiff-cloud-node` 共用 `node-runner` 执行设备任务，云派派工作区与云设备工作区分卷隔离。
+Core Server（`skiff-server`）管理业务事实、派派规划、调度与云空间配额；`skiff-bot-runtime` 执行派派对话；电脑、服务器与 `skiff-cloud-node` 共用 `node-runner`。对话和执行可分别选用 `codex`、`claude`、`gemini`、`agy`、`zcode`。设备未安装 CLI 仍可接入。云空间默认 5 GiB，管理员可在运维台「云存储」按用户调容。
 
 派派个人记忆分热索引、主题笔记与月度归档。主人直发或同会话可核实来源的设备回执可异步提交长期事实。保存请求入库后逐项处理，重启可接续。外部 IM、Webhook 与跨派派协作隔离个人索引、主题、归档和原生历史。后台原文降级细节、限量退役，默认每日北京时间 03:00 空闲复盘、错过窗口自动补跑；四端用瞬态 SSE 提示保存结果。设备保留自己的路径、环境和排障记忆。项目共享事实由 `projects.context_note` 保存。四端支持全局检索、连发、停止生成及未使用的新会话内存草稿。平台管理员统一配置对话引擎，下一轮认领时原地静默交接；设备执行配置独立。各端的业务列表只由独立 SSE 通知唤醒补同步。
 
@@ -42,14 +42,12 @@ Core 用 PostgreSQL 主锁保证同一时间只有一个实例接单。前台队
 ```text
 skiff/
 ├── server/               # Go 云端业务服务（skiff-server）与独立 SSE 通知服务（skiff-notification）
-├── resource/             # 用户资源策略、模型燃料与云存储配额
 ├── node-runner/          # 桌面、独立电脑与共享云宿主共用的 Go 设备执行器
-├── runtime/
-│   └── bot-runtime/      # skiff-bot-runtime：派派对话运行时，提供 Pi、外部 CLI 与内部 MCP
+├── runtime/bot-runtime/  # 外部 CLI 对话、受控登录和内部 MCP
 ├── skills/               # 平台内部隐式技能与 6 项官方推荐技能种子
 ├── apps/
 │   ├── web/              # Web / PWA 前端（React + Vite + Tailwind，派派协作设计规范）
-│   ├── desktop/          # Electron 桌面壳（共享 apps/web + 内置 node-runner 与默认 Agent）
+│   ├── desktop/          # Electron 桌面壳（共享 apps/web + 内置 node-runner）
 │   └── mobile/
 │       ├── ios/          # 原生 SwiftUI 客户端（iPhone / iPadOS）
 │       └── android/      # 原生 Kotlin + Jetpack Compose 客户端（手机 / 平板）
@@ -95,8 +93,7 @@ skiff/
   - 24 款普通扁平派派与艾拉专属头像：[权威资产包](./packages/flat-avatars/README.md)
   - 正式网关公测核心冒烟：[scripts/README.md](./scripts/README.md)
   - 服务端 REST / WebSocket / SSE 契约：[server/README.md](./server/README.md)
-  - 云资源服务：[resource/README.md](./resource/README.md) · 派派对话运行时：[runtime/bot-runtime/README.md](./runtime/bot-runtime/README.md)
-  - 设备执行器：[node-runner/README.md](./node-runner/README.md)
+  - 设备执行器：[node-runner/README.md](./node-runner/README.md) · 派派对话运行时：[runtime/bot-runtime/README.md](./runtime/bot-runtime/README.md)
   - 运维控制台：[deploy/operations-overlay/README.md](./deploy/operations-overlay/README.md)
   - Web / PWA：[apps/web/README.md](./apps/web/README.md) · Electron：[apps/desktop/README.md](./apps/desktop/README.md)
   - iOS / iPadOS：[apps/mobile/ios/README.md](./apps/mobile/ios/README.md) · Android：[apps/mobile/android/README.md](./apps/mobile/android/README.md)

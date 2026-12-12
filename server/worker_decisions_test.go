@@ -43,8 +43,9 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(migrate(db))
 	user, bot, subject := id(), id(), "worker-decisions-owner"
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
-	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, llm: exampleCatalog()}
-	connectTestResource(t, a)
+	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
+	configureTestCLI(a)
+
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
 	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','Fixture','file','avatar.webp')", user, bot)
 	builtin, personal := id(), id()
@@ -53,7 +54,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	exec(ctx, db, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content,references_manifest) VALUES($1,$2,1,$4,'manual','internal','[]'),($1,$3,1,$5,'manual','personal',$6)", user, builtin, personal, digest("internal"), digest("personal"), string(mustJSON(refs)))
 	exec(ctx, db, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3),($1,$2,$4)", user, bot, builtin, personal)
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online) VALUES($1,'cloud',$2,'Cloud','cloud',true),($1,'device',$2,'Device','server',false)", user, subject)
-	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','cloud-pi','pi','Pi',true),($1,'device','device-pi','pi','Pi',false)", user)
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','cloud-claude','claude','Claude',true),($1,'device','device-claude','claude','Claude',false)", user)
 	dir := filepath.Join(a.root, user, "bots", bot)
 	must(os.MkdirAll(dir, 0700))
 	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Fixture"), 0600))
@@ -83,7 +84,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "device", Name: "Device", Engines: []string{"pi"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
 		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		var m protocol.Message
 		must(conn.ReadJSON(&m))
@@ -191,7 +192,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	session, turn, worker := dispatch("device")
 	j := read("dispatch").Job
-	if j == nil || j.ID != worker || j.Engine != "pi" {
+	if j == nil || j.ID != worker || j.Engine != "claude" {
 		t.Fatalf("wrong dispatch %+v", j)
 	}
 	if len(j.Skills) != 1 || j.Skills[0].ID != personal || len(j.Skills[0].References) != 1 {
@@ -322,7 +323,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatal("33rd question created a card")
 	}
 	// A shared cloud node answers and resumes using the same durable protocol.
-	connectCloud, closeCloud := reauditSocket(t, a, p, "pi")
+	connectCloud, closeCloud := reauditSocket(t, a, p, "claude")
 	cloud := connectCloud("cloud")
 	defer closeCloud(cloud, "cloud")
 	session, turn, worker = dispatch("cloud")

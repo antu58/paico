@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Drive the attachment Chrome checks with an isolated registered account.
 
-Start the remote Web production preview and the isolated deterministic Pi
-provider first. Playwright must be available to Node (NODE_PATH if needed).
+Start the remote Web preview and isolated chat-cli-fixture.cjs stack first.
 Test-only login tokens are written to a mode-0600 temporary file, never logged.
 """
 import json

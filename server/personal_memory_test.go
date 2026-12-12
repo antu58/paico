@@ -57,7 +57,7 @@ func TestLegacyMemoryReplacementPreservesManagedOrder(t *testing.T) {
 func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	path := filepath.Join(dir, "MEMORY.md")
-	managed := projectMemoryStart + "- [P-001] 项目简介\n" + projectMemoryEnd + "\n" + nodePreferencePrefix + devicePreferencePrefix + "desk；Agent：pi\n- 2026-01-01 暂不关联的项目位置：" + memoryQuoted("开发目录") + "\n"
+	managed := projectMemoryStart + "- [P-001] 项目简介\n" + projectMemoryEnd + "\n" + nodePreferencePrefix + devicePreferencePrefix + "desk；Agent：claude\n- 2026-01-01 暂不关联的项目位置：" + memoryQuoted("开发目录") + "\n"
 	must(os.WriteFile(path, []byte("# Memory\n\n历史普通行\n"+strings.Repeat("其他个人条目\n", 16)+managed), 0600))
 	token := personalUpkeepToken(f, f.origin)
 	remember := func(fact string, extra map[string]any, status int) map[string]any {
@@ -313,12 +313,13 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 	}
 	settings("PATCH", `{"enabled":null}`, 400)
 	settings("PATCH", `{"enabled":false}`, 200)
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-only-key")
-	// Platform selection is independent from the Bot's old Pi settings
+	configureTestCLI(a)
+	// Platform selection is independent from the Bot's old Claude settings
 	// and from the device-side enable switch.
 	a.cloudAgentsMu.Lock()
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, probes: map[string]protocol.AgentProbeStatus{"agy": {Found: true, Available: true, DefaultModel: "upkeep-model", DefaultThinking: "low"}}}
 	a.chatDefaults = platformChatDefaults{Engine: "agy"}
+	exec(f.ctx, a.db, "UPDATE bot_sessions SET chat_engine=NULL WHERE user_id=$1", f.p.UserID)
 	a.cloudAgentsMu.Unlock()
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -450,7 +451,7 @@ func TestMemoryPressureLeaseAndFailureBackoff(t *testing.T) {
 	exec(ctx, a.db, "DELETE FROM session_messages WHERE id=$1", mid)
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
 	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n"+strings.Repeat("老约定\n", memoryHotFactLimit)), 0600))
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-only")
+	configureTestCLI(a)
 	config := memoryUpkeepConfig()
 	start, release := make(chan struct{}, 1), make(chan struct{})
 	var count atomic.Int32

@@ -87,10 +87,9 @@ func (d *agentDiscovery) resolveExternal(name string) (engine, bool) {
 
 // Dispatch is authorized by the server. Preserve explicit local adapter
 // settings, but no longer require a local enable-list entry for external
-// desktop/server engines. Managed Pi and shared cloud tenants still require
+// desktop/server engines. Shared cloud tenants still require
 // explicit configuration.
 func resolveExecutionEngine(c config, name string) (engine, bool) {
-	name = protocol.CanonicalEngine(name)
 	if !slices.Contains(externalEngines, name) {
 		return engine{}, false
 	}
@@ -98,7 +97,7 @@ func resolveExecutionEngine(c config, name string) (engine, bool) {
 	if _, explicit := configured[name]; explicit {
 		return resolveEngine(configured, name)
 	}
-	if c.shared != nil || name == "pi" {
+	if c.shared != nil {
 		return engine{}, false
 	}
 	if c.discovery != nil {

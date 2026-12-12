@@ -92,16 +92,24 @@ it("fills grouped Agy preview quotas in caches created before the fixture existe
   expect(restored.find(a=>a.kind==="codex")!.quota).toEqual(codex.quota);
 });
 
+it("drops retired agents, probes and defaults from cached preview devices",async()=>{
+  const seed=previewSeed(),device=seed.nodes.find(node=>node.type==="device")!;
+  Object.assign(device,{agents:[{kind:"retired",enabled:true}],agent_probes:[{engine:"retired",found:true}],default_worker_engine:"retired"});
+  const memory=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
+  const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
+  expect((await api.load()).nodes.find(n=>n.node_id===device.node_id)).toMatchObject({agents:[],agent_probes:[],default_worker_engine:null});
+});
+
 it("upgrades legacy cloud previews with a platform-opened Agy and persists independent worker/model preferences",async()=>{
   const seed=previewSeed(),cloud=seed.nodes.find(n=>n.type==="cloud")!;
-  cloud.agents=cloud.agents.filter(a=>a.kind==="pi");
+  cloud.agents=cloud.agents.filter(a=>a.kind==="codex");
   cloud.agents[0].model="preview/reasoning";
   cloud.agents[0].thinking="high";
   cloud.agent_probes=[];
   const memory=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
   const state=await api.load(),node=state.nodes.find(n=>n.type==="cloud")!;
-  expect(node.agents.map(a=>a.kind)).toEqual(["pi","agy"]);
+  expect(node.agents.map(a=>a.kind)).toEqual(["codex","agy"]);
   expect(node.agents[0]).toMatchObject({model:"preview/reasoning",thinking:"high"});
   const agy=node.agents[1],bot=state.bots[0];
   expect(agy).toMatchObject({enabled:true,ready:true,quota:{scope:"shared"}});
@@ -121,7 +129,7 @@ it("upgrades legacy cloud previews with a platform-opened Agy and persists indep
   await expect(api.mutate({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:true})).rejects.toThrow();
   await expect(api.mutate({type:"node.agent.delete",node_id:node.node_id,agent_id:agy.agent_id})).rejects.toThrow();
   await api.mutate({type:"node.default-worker",node_id:node.node_id,engine:null});
-  expect(previewRoute(await api.load(),bot,node.node_id)).toMatchObject({engine:"pi",model:"preview/reasoning",thinking:"high"});
+  expect(previewRoute(await api.load(),bot,node.node_id).status).toBe("agent_unavailable");
 });
 
 it("keeps webhook directions, one-time credentials and member ownership independent", async () => {
@@ -392,7 +400,7 @@ describe("workspace mutations", () => {
   });
   it("only lists online and enabled Agents", () => {
     const s = previewSeed();
-    expect(onlineAgents(s).map((x) => x.id)).toContain("agent-cloud-pi");
+    expect(onlineAgents(s).map((x) => x.id)).toContain("agent-cloud-codex");
     expect(onlineAgents(s).map((x) => x.id)).not.toContain("agent-linux-zcode");
     const node = {
       ...s.nodes[0],
@@ -402,7 +410,7 @@ describe("workspace mutations", () => {
       onlineAgents(reduceWorkspace(s, { type: "node.save", node })).map(
         (x) => x.id,
       ),
-    ).not.toContain("agent-cloud-pi");
+    ).not.toContain("agent-cloud-codex");
   });
   it("reading and ordinary replies preserve unresolved needs-you items", async () => {
     const map = new Map<string, string>();
@@ -433,7 +441,7 @@ describe("workspace mutations", () => {
       needs_you: true,
     });
     const reply = await api.send(
-      { session_id: id, content: "回应", agent_id: "agent-cloud-pi" },
+      { session_id: id, content: "回应", agent_id: "agent-cloud-codex" },
       () => {},
     );
     expect(reply.sessions[0]).toMatchObject({
@@ -468,7 +476,7 @@ describe("workspace mutations", () => {
     );
     const id = "session-launch";
     const pending = api.send(
-      { session_id: id, content: "尚未回复", agent_id: "agent-cloud-pi" },
+      { session_id: id, content: "尚未回复", agent_id: "agent-cloud-codex" },
       () => {},
     );
     expect((await api.load()).sessions[0].status).toBe("running");
@@ -498,7 +506,7 @@ describe("workspace mutations", () => {
       {
         session_id: "session-launch",
         content: "测试消息",
-        agent_id: "agent-cloud-pi",
+        agent_id: "agent-cloud-codex",
       },
       (d) => (text += d),
     );
@@ -554,29 +562,27 @@ describe("node Worker preferences",()=>{
   };
   it("uses node default regardless of legacy member and turn settings",()=>{
     const {state,node,bot}=setup();
-    expect(previewRoute(state,bot).engine).toBe("pi");
+    expect(previewRoute(state,bot).engine).toBe("codex");
     const updated=reduceWorkspace(state,{type:"node.default-worker",node_id:node.node_id,engine:"codex"});
     expect(previewRoute(updated,bot).engine).toBe("codex");
     expect(previewRoute(updated,{...bot,default_agent_id:"agent-mac-agy"}).engine).toBe("codex");
     expect(previewRoute(updated,{...bot,last_node_id:node.node_id,last_engine:"agy"}).engine).toBe("codex");
-    expect(previewRoute(updated,{...bot,last_node_id:node.node_id,last_engine:"agy"},node.node_id,"pi").engine).toBe("codex");
+    expect(previewRoute(updated,{...bot,last_node_id:node.node_id,last_engine:"agy"},node.node_id,"codex").engine).toBe("codex");
   });
   it("does not silently override an unavailable default agent",()=>{
     const {state,node,bot}=setup();
-    node.agents[0].ready=false;
+    node.agents.forEach(agent=>agent.ready=false);
     const route=previewRoute(state,bot);
     expect(route.status).toBe("agent_unavailable");
-    expect(route.engine).toBe("pi");
+    expect(route.engine).toBe("codex");
     expect(previewRoute(state,bot,node.node_id,"codex").status).toBe("agent_unavailable");
   });
-  it("allows built-in model/thinking edits, protects identity, and falls back after disabling or deleting a selected manual Agent",()=>{
+  it("keeps external model choices and falls back to the only ready CLI on removal",()=>{
     const {state,node,bot}=setup();
-    const builtin=node.agents[0];
-    const configured=reduceWorkspace(state,{type:"node.agent.save",node_id:node.node_id,agent:{...builtin,model:"preview/reasoning",thinking:"high"}});
-    expect(previewRoute(configured,bot)).toMatchObject({engine:"pi",model:"preview/reasoning",thinking:"high"});
+    const selected=node.agents[0];
+    const configured=reduceWorkspace(state,{type:"node.agent.save",node_id:node.node_id,agent:{...selected,model:"preview/reasoning",thinking:"high"}});
+    expect(previewRoute(configured,bot)).toMatchObject({engine:"codex",model:"preview/reasoning",thinking:"high"});
     expect(previewRoute(configured,{...bot,worker_model:"preview/standard",worker_thinking:"low"})).toMatchObject({model:"preview/reasoning",thinking:"high"});
-    expect(()=>reduceWorkspace(state,{type:"node.agent.save",node_id:node.node_id,agent:{...builtin,name:"Renamed"}})).toThrow();
-    expect(()=>reduceWorkspace(state,{type:"node.agent.delete",node_id:node.node_id,agent_id:builtin.agent_id})).toThrow();
     const assigned=reduceWorkspace(configured,{type:"node.default-worker",node_id:node.node_id,engine:"codex"});
     const codex=node.agents.find(a=>a.kind==="codex")!;
     for(const changed of [
@@ -584,7 +590,7 @@ describe("node Worker preferences",()=>{
       reduceWorkspace(assigned,{type:"node.agent.save",node_id:node.node_id,agent:{...codex,enabled:false}}),
     ]) {
       expect(changed.nodes.find(n=>n.node_id===node.node_id)?.default_worker_engine).toBeNull();
-      expect(previewRoute(changed,bot).engine).toBe("pi");
+      expect(previewRoute(changed,bot).engine).toBe("agy");
     }
   });
 });
@@ -669,7 +675,7 @@ it("queues attachments by durable ID, releases canceled drafts, skips the queue 
   try {
     const memory=new Map<string,string>();
     const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},20);
-    const session_id="session-launch", req=(content:string)=>({session_id,agent_id:"agent-cloud-pi",content});
+    const session_id="session-launch", req=(content:string)=>({session_id,agent_id:"agent-cloud-codex",content});
     const session=async()=>(await api.load()).sessions.find(s=>s.session_id===session_id)!;
     const first=api.send(req("First"),()=>{}).catch(error=>error);
     const firstTurn=(await session()).active_turn_id!;
@@ -772,11 +778,11 @@ it("hides cached switch markers from search and sends independently of old snaps
   history.chat_engine = "claude";
   history.chat_model = "old";
   history.chat_thinking = "high";
-  history.messages.push({message_id:"old-switch",role:"system",content:"切换为",created_at:new Date().toISOString(),engine_switch:{from_engine:"pi",to_engine:"claude",to_model:"old"}});
+  history.messages.push({message_id:"old-switch",role:"system",content:"切换为",created_at:new Date().toISOString(),engine_switch:{from_engine:"codex",to_engine:"claude",to_model:"old"}});
   mem.set("skiff.preview.v2", JSON.stringify(seed));
   const next = await api.send({session_id:history.session_id,content:"Continue",dispatch:false,agent_id:""},()=>{});
   const finished = next.sessions.find(s=>s.session_id===history.session_id)!;
-  expect(finished.chat_engine).toBe("pi");
+  expect(finished.chat_engine).toBe("codex");
   expect(finished.messages.filter(m=>m.role==="system")).toEqual([history.messages[1]]);
   expect(finished.messages.at(-1)?.content).not.toMatch(/本次对话模型|Chat model/);
   expect((await api.search!({q:"切换为",scope:"messages"})).messages).toEqual([]);
@@ -788,7 +794,7 @@ it("keeps the platform preview default independent of device Worker preferences"
   const api = createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
   await api.mutate({type:"node.default-worker",node_id:cloud.node_id,engine:"agy"});
   const id="b".repeat(32), shell=await api.prepareSession(bot.bot_id,id);
-  expect(shell.chat_engine).toBe("pi");
+  expect(shell.chat_engine).toBe("codex");
   const result=await api.load();
   expect(result.sessions.some(s=>s.session_id===id)).toBe(false);
   expect(result.nodes.find(n=>n.node_id===cloud.node_id)?.default_worker_engine).toBe("agy");

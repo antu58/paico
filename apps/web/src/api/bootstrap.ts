@@ -6,7 +6,7 @@ export const memberSummary = (role?:string,persona?:string) => ({secretary:"协�
 export const executionIntent=(text:string)=>/帮我执行|执行任务|开始工作|帮我开发|帮我实现|帮我编写|运行任务|继续开发|execute the task|run the task|implement the/i.test(text);
 export function previewRoute(state:Workspace,bot:Bot,explicit?:string,_explicitEngine?:string):ExecutionRoute{
  const nodes=state.nodes.filter(isExecutionNode).sort((a,b)=>Number(b.type==="cloud")-Number(a.type==="cloud"));
- const defaultKind=(n:Node)=>n.default_worker_engine||(n.type==="cloud"?"pi":n.device_type==="desktop"?"pi":"");
+ const defaultKind=(n:Node)=>{const ready=n.agents.filter(a=>a.enabled&&a.ready!==false&&a.runnable!==false);return ready.find(a=>a.kind===n.default_worker_engine)?.kind||(ready.length===1?ready[0].kind:n.default_worker_engine||"");};
  const options=nodes.filter(n=>n.online&&n.agents.some(a=>a.kind===defaultKind(n)&&a.enabled&&a.ready!==false&&a.runnable!==false)).map(n=>({id:n.node_id,name:nodeDisplayName(n),online:true,recommended:n.type==="cloud",engines:[defaultKind(n)]}));
  const selected=explicit?nodes.find(n=>n.node_id===explicit):nodes.length===1?nodes[0]:nodes.find(n=>n.node_id===bot.last_node_id);
  if(!selected)return{status:"select_node",message:"请选择本次设备。",options};

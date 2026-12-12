@@ -15,6 +15,9 @@ func (a *app) adminAuth(write bool, h http.HandlerFunc) http.HandlerFunc {
 func (a *app) adminRoutes() []route {
 	const base = "/api/v1/admin"
 	return []route{
+		{"GET", base + "/cloud-storage", "adminListCloudStorage", a.adminCloudStorage},
+		{"PATCH", base + "/cloud-storage/default", "adminSetDefaultCloudStorage", a.adminCloudStorage},
+		{"PATCH", base + "/cloud-storage/users/{user_id}", "adminSetUserCloudStorage", a.adminCloudStorage},
 		{"PATCH", base + "/cloud-chat-defaults", "adminUpdateCloudChatDefaults", a.adminCloudChatDefaults},
 		{"GET", base + "/cloud-agents", "adminListCloudAgents", a.adminCloudAgents},
 		{"POST", base + "/cloud-agents/rescan", "adminRescanCloudAgents", a.adminCloudAgents},

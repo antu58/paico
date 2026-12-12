@@ -145,71 +145,71 @@
 /* Public workbench uses fixed light surfaces. The overlay additionally gives
    this page real dark Fluent tokens and adapts the shell's fixed colors. */
 @media (prefers-color-scheme: dark) {
-  body:has(.cloud-agents-panel) .fui-DialogSurface {
+  body:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .fui-DialogSurface {
     border-color: var(--colorNeutralStroke2);
   }
 
-  .identity-theme-light:has(.cloud-agents-panel) {
+  .identity-theme-light:has(:is(.cloud-agents-panel,.cloud-storage-panel)) {
     color-scheme: dark;
     color: var(--colorNeutralForeground1);
     background: var(--colorNeutralBackground2);
   }
-  .account-shell:has(.cloud-agents-panel),
-  .account-shell:has(.cloud-agents-panel) .nb-header,
-  .account-shell:has(.cloud-agents-panel) .account-navigation {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)),
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-header,
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .account-navigation {
     background: var(--colorNeutralBackground2);
     color: var(--colorNeutralForeground1);
     border-color: var(--colorNeutralStroke2);
   }
-  .account-shell:has(.cloud-agents-panel) .nb-account-trigger {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-trigger {
     color: var(--colorNeutralForeground1);
   }
-  .account-shell:has(.cloud-agents-panel) .nb-account-arrow,
-  .account-shell:has(.cloud-agents-panel) .nb-account-menu .nb-menu-icon {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-arrow,
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-menu .nb-menu-icon {
     filter: invert(1);
   }
-  .account-shell:has(.cloud-agents-panel) .nb-account-menu {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-menu {
     background: var(--colorNeutralBackground1);
     border-color: var(--colorNeutralStroke2);
   }
-  .account-shell:has(.cloud-agents-panel) .nb-account-menu > :is(a, button) {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-menu > :is(a, button) {
     background: var(--colorNeutralBackground1);
     color: var(--colorNeutralForeground1);
   }
-  .account-shell:has(.cloud-agents-panel) .nb-account-trigger:hover,
-  .account-shell:has(.cloud-agents-panel) .nb-account-menu > :is(a, button):hover {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-trigger:hover,
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .nb-account-menu > :is(a, button):hover {
     background: var(--colorNeutralBackground1Hover);
   }
-  .account-shell:has(.cloud-agents-panel) .fui-NavCategoryItem,
-  .account-shell:has(.cloud-agents-panel) .fui-NavSubItem {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .fui-NavCategoryItem,
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .fui-NavSubItem {
     color: var(--colorNeutralForeground2);
   }
-  .account-shell:has(.cloud-agents-panel) .fui-NavCategoryItem:hover,
-  .account-shell:has(.cloud-agents-panel) .fui-NavSubItem:hover,
-  .account-shell:has(.cloud-agents-panel) .fui-NavSubItem[aria-current="page"] {
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .fui-NavCategoryItem:hover,
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .fui-NavSubItem:hover,
+  .account-shell:has(:is(.cloud-agents-panel,.cloud-storage-panel)) .fui-NavSubItem[aria-current="page"] {
     background: var(--colorNeutralBackground1Hover);
     color: var(--colorNeutralForeground1);
   }
-  .cloud-agents-panel,
-  .cloud-agents-panel .nb-list-loading,
-  .cloud-agents-panel .nb-pagination,
-  .cloud-agents-panel .responsive-table tr {
+  .nb-list-panel:is(.cloud-agents-panel,.cloud-storage-panel),
+  :is(.cloud-agents-panel,.cloud-storage-panel) .nb-list-loading,
+  :is(.cloud-agents-panel,.cloud-storage-panel) .nb-pagination,
+  :is(.cloud-agents-panel,.cloud-storage-panel) .responsive-table tr {
     background: var(--colorNeutralBackground1);
     color: var(--colorNeutralForeground1);
     border-color: var(--colorNeutralStroke2);
   }
-  .cloud-agents-panel .nb-list-header > .page-header,
-  .cloud-agents-panel .responsive-table td {
+  :is(.cloud-agents-panel,.cloud-storage-panel) .nb-list-header > .page-header,
+  :is(.cloud-agents-panel,.cloud-storage-panel) .responsive-table td {
     border-color: var(--colorNeutralStroke2);
   }
-  .cloud-agents-panel .nb-list-scroll .responsive-table th {
+  :is(.cloud-agents-panel,.cloud-storage-panel) .nb-list-scroll .responsive-table th {
     background: var(--colorNeutralBackground3);
     color: var(--colorNeutralForeground2);
   }
-  .cloud-agents-panel .nb-page-button {
+  :is(.cloud-agents-panel,.cloud-storage-panel) .nb-page-button {
     color: var(--colorNeutralForeground3);
   }
-  .cloud-agents-panel .nb-page-button[aria-current="page"] {
+  :is(.cloud-agents-panel,.cloud-storage-panel) .nb-page-button[aria-current="page"] {
     background: var(--colorBrandBackground2);
     color: var(--colorBrandForeground1);
   }

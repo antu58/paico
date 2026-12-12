@@ -35,7 +35,6 @@ usage)
 esac
 `, 0700)
 	writeAgentFixture(t, home, "bin/codex", "#!/bin/sh\nprintf 'codex 1.2.3\\n'\n", 0700)
-	writeAgentFixture(t, home, "bin/builtin-pi", "#!/bin/sh\nexit 0\n", 0700)
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/antigravity-oauth-token", "fixture", 0600)
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/settings.json", `{"model":"gemini-local","effort":"high"}`, 0600)
 	writeAgentFixture(t, home, ".codex/auth.json", `{"tokens":{"access_token":"fixture"}}`, 0600)
@@ -63,7 +62,6 @@ esac
 		Server: server.URL, UserID: strings.Repeat("a", 32), NodeID: "two-stage", DeviceType: "desktop",
 		StateDir: t.TempDir(),
 		// External agents are discovered from PATH, not only this static map.
-		Engines: map[string]engine{"builtin_pi": {Executable: filepath.Join(home, "bin", "builtin-pi")}},
 	}
 	samples := &nodeTelemetry{}
 	done := make(chan error, 1)
@@ -102,7 +100,7 @@ esac
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Fatalf("register took %s", elapsed)
 	}
-	if register.Type != "register" || register.DetectedEngines == nil || !slices.Equal(register.Engines, []string{"agy", "codex", "pi"}) || register.AgentQuotas["agy"] != nil || register.Metrics == nil {
+	if register.Type != "register" || register.DetectedEngines == nil || !slices.Equal(register.Engines, []string{"agy", "codex"}) || register.AgentQuotas["agy"] != nil || register.Metrics == nil {
 		t.Fatalf("unexpected registration: %+v", register)
 	}
 	if p := agyProbe(register); !p.Found || !p.Available || !p.Runnable || p.Version != "" || p.DefaultModel != "gemini-local" || p.DefaultThinking != "high" || len(p.Models) != 1 {
@@ -121,7 +119,7 @@ esac
 	if elapsed := time.Since(ack); elapsed < 300*time.Millisecond || elapsed >= 3*time.Second {
 		t.Fatalf("enriched heartbeat arrived after %s, expected immediate sync after slow probes", elapsed)
 	}
-	if heartbeat.Type != "heartbeat" || heartbeat.DetectedEngines == nil || !slices.Equal(*heartbeat.DetectedEngines, []string{"codex", "agy", "pi"}) || heartbeat.ActiveWorkerIDs == nil || len(*heartbeat.ActiveWorkerIDs) != 0 {
+	if heartbeat.Type != "heartbeat" || heartbeat.DetectedEngines == nil || !slices.Equal(*heartbeat.DetectedEngines, []string{"codex", "agy"}) || heartbeat.ActiveWorkerIDs == nil || len(*heartbeat.ActiveWorkerIDs) != 0 {
 		t.Fatalf("unexpected second frame: %+v", heartbeat)
 	}
 	if p := agyProbe(heartbeat); !p.Available || p.Version != "1.5.25" || p.DefaultModel != "gemini-local" || len(p.Models) != 2 || p.Models[1].ID != "gpt-online" {
@@ -133,28 +131,17 @@ esac
 	}
 }
 
-func TestBuiltinPiCredentialIsolation(t *testing.T) {
-	env := builtinPiEnv([]string{"HOME=/tmp", "OPENAI_API_KEY=external", "ANTHROPIC_API_KEY=external", "OTHER_API_KEY=external", "SKIFF_TOKEN=other", "SKIFF_LLM_TOKEN=old"}, "/tmp/skiff/profile", "login-token")
-	joined := strings.Join(env, "\n")
-	if !strings.Contains(joined, "SKIFF_LLM_TOKEN=login-token") || !strings.Contains(joined, "PI_CODING_AGENT_DIR=/tmp/skiff/profile") || !strings.Contains(joined, "PI_CODING_AGENT_SESSION_DIR=/tmp/skiff/profile/sessions") || !strings.Contains(joined, "HOME=/tmp\n") || strings.Contains(joined, "HOME=/tmp/skiff/profile") || strings.Contains(joined, "=external") || strings.Contains(joined, "SKIFF_TOKEN=") || strings.Contains(joined, "=old") {
-		t.Fatal("built-in profile must isolate all external credentials")
-	}
-}
-
 func TestAgentProxyEnvironment(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 	t.Setenv("http_proxy", "http://127.0.0.1:7890")
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
 	t.Setenv("SKIFF_TOKEN", "fixture-not-for-agents")
 	env := safeEnv()
-	for _, e := range [][]string{env, builtinPiEnv(env, "/tmp/skiff", "builtin-only-token")} {
+	for _, e := range [][]string{env, localProcessEnv(env)} {
 		joined := strings.Join(e, "\n")
 		if !strings.Contains(joined, "HTTPS_PROXY=http://127.0.0.1:7890") || !strings.Contains(joined, "http_proxy=http://127.0.0.1:7890") || !strings.Contains(joined, "NO_PROXY=localhost,127.0.0.1,::1") || strings.Contains(joined, "SKIFF_TOKEN=") {
 			t.Fatal("Agent proxy propagation must preserve proxy settings but isolate Skiff credentials")
 		}
-	}
-	if strings.Contains(strings.Join(env, "\n"), "SKIFF_LLM_TOKEN=") {
-		t.Fatal("external Agents must not receive managed inference bearer")
 	}
 }
 
@@ -316,13 +303,8 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 	}
 }
 func TestArgumentBoundaries(t *testing.T) {
-	j := protocol.Job{Engine: "pi", Task: "-untrusted", Skills: []protocol.Skill{{ID: "test", Version: 1}}}
+	j := protocol.Job{Engine: "codex", Task: "-untrusted", Skills: []protocol.Skill{{ID: "test", Version: 1}}}
 	args := arguments(j, engine{}, []string{"/tmp/SKILL.md"})
-	if args[len(args)-2] != "--" || !strings.Contains(strings.Join(args, " "), "--skill /tmp/SKILL.md") {
-		t.Fatalf("unexpected arguments %v", args)
-	}
-	j.Engine = "codex"
-	args = arguments(j, engine{}, []string{"/tmp/SKILL.md"})
 	if strings.Contains(strings.Join(args, " "), "--add-dir") || !strings.Contains(strings.Join(args, " "), "--sandbox workspace-write") {
 		t.Fatal("cache writable or sandbox missing")
 	}

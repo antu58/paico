@@ -1,6 +1,6 @@
 import type { AccountClient } from "../identity/auth";
 
-export const ADMIN_LLM = "/api/v1/admin/llm";
+export const ADMIN_CLOUD_STORAGE = "/api/v1/admin/cloud-storage";
 export const ADMIN_SKILLS = "/api/v1/admin/recommended-skills";
 export const ADMIN_CLOUD_CHAT_DEFAULTS = "/api/v1/admin/cloud-chat-defaults";
 export const ADMIN_CLOUD_AGENTS = "/api/v1/admin/cloud-agents";

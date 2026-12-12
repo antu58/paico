@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, Ellipsis } from "lucide-react";
 import {
   type Agent,
-  type ManagedModelList,
   type Node,
   type Workspace,
   type AgentKind,
@@ -12,7 +11,7 @@ import {
   type AgentQuota,
 } from "../api/models";
 import { desktop, type RunnerState } from "../desktop";
-import { effectiveConfig, probeCatalog, thinkingLabel, supportedAgents, isBuiltinAgent, isReadyAgent } from "../api/agentModels";
+import { effectiveConfig, probeCatalog, thinkingLabel, supportedAgents, isReadyAgent } from "../api/agentModels";
 import { api } from "../api";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
@@ -55,11 +54,8 @@ export function NodeView({
   mobile?: boolean;
 }) {
   const [probeOpen,setProbeOpen]=useState(false);
-  const [catalog,setCatalog]=useState<ManagedModelList>();
   const cloudSetup = node.type === "cloud" ? state.cloud_setup : undefined;
   const modernCloud = node.type === "cloud" && (cloudSetup !== undefined || cloudSuppressed);
-  const hasBuiltin=!modernCloud && node.agents.some(agent=>isBuiltinAgent(node,agent));
-  useEffect(()=>{const control=new AbortController();if(hasBuiltin)void api.managedModels(control.signal).then(value=>{if(!control.signal.aborted)setCatalog(value);}).catch(()=>{});return()=>control.abort();},[node.node_id,hasBuiltin]);
   const [runnerState,setRunnerState]=useState<RunnerState>();
   const [busy, setBusy] = useState(false);
   const runnerBusy=useRef(false);
@@ -87,7 +83,7 @@ export function NodeView({
 
   const [defaultSaving, setDefaultSaving] = useState(false);
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
-  const visibleAgents=node.agents.filter(agent=>isBuiltinAgent(node,agent)||(node.type==="cloud"?isReadyAgent(agent):agent.enabled));
+  const visibleAgents=node.agents.filter(agent=>(node.type==="cloud"?isReadyAgent(agent):agent.enabled));
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && !node.ephemeral && node.owned!==false);
   const manageable = node.type!=="cloud"&&!node.ephemeral&&node.owned!==false&&node.supports_agents!==false;
   const localScan = writable&&api.mode==="remote"&&Boolean(desktop?.probeLocalAgents);
@@ -152,12 +148,12 @@ export function NodeView({
                 {visibleAgents.map(a=>{
                   const quota=resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&Date.parse(resetQuota.quota.updated_at||"")>=(Date.parse(a.quota?.updated_at||"")||0)?resetQuota.quota:a.quota;
                   const resetDisabled=api.mode==="remote"&&(state.offline||!node.online||node.owned===false||!a.enabled||a.ready===false||a.runnable===false||a.auth_status==="unauthenticated"||!a.record_id);
-                  return <AgentRow key={a.agent_id} agent={quota===a.quota?a:{...a,quota}} node={node} multipleAgents={visibleAgents.length>1} catalog={catalog} lang={lang} saving={defaultSaving}
+                  return <AgentRow key={a.agent_id} agent={quota===a.quota?a:{...a,quota}} node={node} multipleAgents={visibleAgents.length>1} lang={lang} saving={defaultSaving}
                     edit={()=>setAgentDraft(a)} remove={()=>setAgentDelete(a)}
                     resetCards={a.kind==="codex"?()=>setResetAgent(a):undefined} resetDisabled={resetDisabled}
-                    setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:isBuiltinAgent(node,a)?null:a.kind});}finally{setDefaultSaving(false);}}}/>;
+                    setDefault={async()=>{setDefaultSaving(true);try{await mutate({type:"node.default-worker",node_id:node.node_id,engine:a.kind});}finally{setDefaultSaving(false);}}}/>;
                 })}
-                {!visibleAgents.length && <p className="section-empty">{t("暂无智能体", "No agents")}</p>}
+                {!visibleAgents.length && <p className="section-empty">{manageable?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
               </Section>}
             </div>}
           </NodeActions>
@@ -168,10 +164,7 @@ export function NodeView({
               agent={agentDraft}
               lang={lang}
               close={() => setAgentDraft(null)}
-              loadModels={api.managedModels}
-              managed={isBuiltinAgent(node,agentDraft)}
               probe={node.agent_probes?.find(p=>p.engine===agentDraft.kind)}
-              initialCatalog={catalog}
               save={agent=>mutate({type:"node.agent.save",node_id:node.node_id,agent})}
             />
           )}
@@ -269,17 +262,16 @@ function RenameDeviceDialog({node,lang,close,save}:{
   </Modal>;
 }
 
-function AgentRow({agent,node,multipleAgents,catalog,lang,saving,edit,remove,setDefault,resetCards,resetDisabled}:{agent:Agent;node:Node;multipleAgents:boolean;catalog?:ManagedModelList;lang:"zh"|"en";saving:boolean;edit:()=>void;remove:()=>void;setDefault:()=>void;resetCards?:()=>void;resetDisabled?:boolean}){
+function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,resetCards,resetDisabled}:{agent:Agent;node:Node;multipleAgents:boolean;lang:"zh"|"en";saving:boolean;edit:()=>void;remove:()=>void;setDefault:()=>void;resetCards?:()=>void;resetDisabled?:boolean}){
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
   const anchor=useRef<HTMLButtonElement>(null);
   const [open,setOpen]=useState(false);
-  const builtin=isBuiltinAgent(node,agent);
-  const name=builtin?t("默认","Default"):agent.name||agent.kind[0].toUpperCase()+agent.kind.slice(1);
+  const name=agent.name||agent.kind[0].toUpperCase()+agent.kind.slice(1);
   const reason=!node.online?t("设备离线","Device offline"):!agent.enabled?t("未启用","Disabled"):agent.runnable===false?t("不可用","Unavailable"):agent.ready===false||agent.auth_status==="unauthenticated"?(agent.auth_status==="unauthenticated"?t("尚未登录","Sign-in required"):t("尚未就绪","Not ready")):undefined;
-  const capabilities=builtin?catalog:probeCatalog(node.agent_probes?.find(p=>p.engine===agent.kind));
+  const capabilities=probeCatalog(node.agent_probes?.find(p=>p.engine===agent.kind));
   const config=effectiveConfig(agent,capabilities||{data:[]});
   const knownModel=capabilities?.data.some(model=>model.id===config.model);
-  const current=node.default_worker_engine===agent.kind||(!node.default_worker_engine&&builtin);
+  const current=node.default_worker_engine===agent.kind;
   const close=()=>setOpen(false);
   const model = config.model ? config.model+((knownModel||agent.thinking)?" · "+thinkingLabel(knownModel?config.thinking:agent.thinking||"off",lang):"") : "";
   return <div className="agent-compact-row">
@@ -294,18 +286,17 @@ function AgentRow({agent,node,multipleAgents,catalog,lang,saving,edit,remove,set
     <button onClick={()=>{close();edit();}}>{t("模型设置","Model")}</button>
     {resetCards&&<button disabled={resetDisabled} title={resetDisabled?t("Codex 暂不可用","Codex is unavailable"):undefined} onClick={()=>{close();resetCards();}}>{t("重置卡","Reset cards")}</button>}
     {multipleAgents&&!current&&agent.enabled&&!reason&&<button disabled={saving} onClick={()=>{close();setDefault();}}>{t("设为默认","Set as default")}</button>}
-    {node.type!=="cloud"&&!builtin&&<button className="danger" onClick={()=>{close();remove();}}>{t("删除","Delete")}</button>}
+    {node.type!=="cloud"&&<button className="danger" onClick={()=>{close();remove();}}>{t("删除","Delete")}</button>}
   </Popover>}</div>;
 }
 
-export function AgentConfigDialog({agent,lang,close,loadModels,save,managed=agent.is_builtin===true||agent.kind==="builtin_pi",probe,initialCatalog}:{
- agent:Agent;lang:"zh"|"en";close:()=>void;loadModels:(signal?:AbortSignal)=>Promise<ManagedModelList>;save:(agent:Agent)=>Promise<boolean>;managed?:boolean;probe?:AgentCapability;initialCatalog?:ManagedModelList;
+export function AgentConfigDialog({agent,lang,close,save,probe}:{
+ agent:Agent;lang:"zh"|"en";close:()=>void;save:(agent:Agent)=>Promise<boolean>;probe?:AgentCapability;
 }) {
  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
- const [catalog,setCatalog]=useState<ManagedModelList|undefined>(managed?initialCatalog:probeCatalog(probe));
+ const catalog=probeCatalog(probe);
  const [draft,setDraft]=useState(()=>({model:agent.model||"",thinking:agent.thinking||""}));
- const [failed,setFailed]=useState(false),[saving,setSaving]=useState(false);
- useEffect(()=>{if(!managed)return;const control=new AbortController();void loadModels(control.signal).then(value=>{if(!control.signal.aborted)setCatalog(value);}).catch(()=>{if(!control.signal.aborted)setFailed(true);});return()=>control.abort();},[managed,loadModels]);
+ const [saving,setSaving]=useState(false);
  const config=effectiveConfig(draft,catalog||{data:[]});
  const available=Boolean(catalog?.data.some(m=>m.id===config.model));
  const levels=config.levels.length?config.levels:["off"];
@@ -317,7 +308,7 @@ export function AgentConfigDialog({agent,lang,close,loadModels,save,managed=agen
     </select>
   </Field>
   <Field label={t("思考","Thinking")}><select aria-label={t("思考","Thinking")} disabled={!available||levels.length===1} value={config.thinking} onChange={e=>setDraft({model:config.model,thinking:e.target.value})}>{levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}</select></Field>
-  {!catalog?<p className="muted small">{failed?t("暂时无法加载模型列表","Model catalog unavailable"):t("正在加载…","Loading…")}</p>:!catalog.data.length&&<p className="section-empty">{t("暂无可用模型","No models available")}</p>}
+  {!catalog.data.length&&<p className="section-empty">{t("暂无可用模型","No models available")}</p>}
   <DialogActions><button type="button" className="secondary" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={saving||!available}>{t("保存","Save")}</button></DialogActions>
  </Modal>;
 }
@@ -368,11 +359,10 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,loca
    const available=row?.status==="available"||row?.available===true||(row?.status===undefined&&row?.runnable===true);
    const installed=available||row?.status==="unavailable"||(row?.status===undefined&&row?.found===true);
    const checked=!!enabled[engine];
-   const builtin=node.agents.some(agent=>agent.kind===engine&&isBuiltinAgent(node,agent));
-   const showSwitch=installed||(checked&&!builtin);
-   const status=available?t("可用","Available"):installed?(engine==="pi"?t("不可用","Unavailable"):t("需登录","Sign in required")):row?t("未安装","Not installed"):t("未扫描","Not scanned");
+   const showSwitch=installed||checked;
+   const status=available?t("可用","Available"):installed?(t("需登录","Sign in required")):row?t("未安装","Not installed"):t("未扫描","Not scanned");
    return <div className="manage-agent-row" key={engine}><div><strong>{name}</strong>{showSwitch&&<span className="linear-pill">{status}</span>}{available&&row?.version&&<small className="muted manage-agent-version">{row.version}</small>}{available&&!!row?.models?.length&&<small className="muted manage-agent-models" title={row.models.map(model=>model.name||model.id).join(" · ")}>{t(`${row.models.length} 个模型`,row.models.length===1?"1 model":`${row.models.length} models`)}</small>}</div>
-    {showSwitch?<Toggle label={name} checked={checked} disabled={builtin||scanning||busy||readOnly||(!checked&&(!node.online||!available))} onChange={async value=>{setBusy(true);setError("");try{if(await save(engine,value))setEnabled(old=>({...old,[engine]:value}));else setError(t("更新失败，请重试。","Update failed. Try again."));}catch{setError(t("更新失败，请重试。","Update failed. Try again."));}finally{setBusy(false);}}}/>:<span className="muted small">{!row&&scanning?t("扫描中…","Scanning…"):status}</span>}
+    {showSwitch?<Toggle label={name} checked={checked} disabled={scanning||busy||readOnly||(!checked&&(!node.online||!available))} onChange={async value=>{setBusy(true);setError("");try{if(await save(engine,value))setEnabled(old=>({...old,[engine]:value}));else setError(t("更新失败，请重试。","Update failed. Try again."));}catch{setError(t("更新失败，请重试。","Update failed. Try again."));}finally{setBusy(false);}}}/>:<span className="muted small">{!row&&scanning?t("扫描中…","Scanning…"):status}</span>}
    </div>;
   })}</div>{error&&<p role="alert" className="danger-text small">{error}</p>}
   {!canScan&&<p className="muted small">{!node.online?t("设备离线，上线后可重新扫描或启用。","Device is offline. Rescan or enable agents when it is online."):t("网络暂不可用，请在连接恢复后重试。","Network unavailable. Try again when connected.")}</p>}

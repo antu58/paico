@@ -129,9 +129,9 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 	user, subject := id(), "telemetry-test-user"
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
 	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,'Cloud',true,'cloud'),($1,'device',$2,'Desktop',false,'desktop')`, user, subject)
-	exec(ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'device',$2,'codex','Codex'),($1,'device',$3,'agy','Agy'),($1,'device',$4,'pi','Pi')`, user, id(), id(), id())
+	exec(ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'device',$2,'codex','Codex'),($1,'device',$3,'agy','Agy'),($1,'device',$4,'claude','Claude')`, user, id(), id(), id())
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
-	connectTestResource(t, a)
+
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
 	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recoverHTTP(http.HandlerFunc(a.nodeSocket)).ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
@@ -175,14 +175,14 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 	}
 	m.CPUPercent = telemetryPtr(91.0)
 	q.Windows[0].UsedPercent = telemetryPtr(22.0)
-	heartbeat(m, map[string]*protocol.AgentQuota{"codex": q, "agy": agyQuota, "pi": q})
+	heartbeat(m, map[string]*protocol.AgentQuota{"codex": q, "agy": agyQuota, "claude": q})
 	if !exists(ctx, db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND (metrics->>'cpu_percent')::numeric=91`, user) || !exists(ctx, db, `SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='codex' AND (quota->'windows'->0->>'used_percent')::numeric=22`, user) {
 		t.Fatal("heartbeat telemetry was not persisted")
 	}
 	if !exists(ctx, db, `SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='agy' AND quota->'windows'->0->>'group'='Gemini Models' AND quota->'windows'->0->>'name'='5小时窗口'`, user) {
 		t.Fatal("grouped quota not persisted")
 	}
-	if exists(ctx, db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='pi' AND quota IS NOT NULL", user) {
+	if exists(ctx, db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='claude' AND quota IS NOT NULL", user) {
 		t.Fatal("unadvertised agent quota persisted")
 	}
 	read := func(handler http.HandlerFunc) []byte {

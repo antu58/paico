@@ -61,7 +61,7 @@ assert.doesNotMatch(release, /JSON.stringify\(check|不携带登录凭据/);
 assert.equal(text.split('id:"release-panel"').length - 1, 1);
 assert.ok(text.includes('config.releaseOrigin ? [{id:"release-panel" as const,label:"版本发布"}]'));
 assert.match(text, /activePanel === "release-panel" && config.releaseOrigin \? <ReleasePanel/);
-for (const panel of ['skiff-models-panel', 'skiff-skills-panel', 'skiff-cloud-agents-panel']) {
+for (const panel of ['skiff-cloud-storage-panel', 'skiff-skills-panel', 'skiff-cloud-agents-panel']) {
   assert.equal(text.split(`id:"${panel}"`).length - 1, 1, 'Each menu must appear once');
   assert.match(text, new RegExp(`mode === "operations" && profile.is_admin === true && activePanel === "${panel}"`));
 }
@@ -81,8 +81,10 @@ assert.ok(agents.includes('ADMIN_CLOUD_CHAT_DEFAULTS, { method: "PATCH"'));
 assert.ok(agents.includes('disabled={!chatReady(agent)}'));
 assert.match(api, /export const ADMIN_CLOUD_AGENTS = "\/api\/v1\/admin\/cloud-agents";/);
 assert.match(agents, /<Switch checked=\{agent\.enabled\}.*toggle\(agent, change\.checked\)/);
-assert.match(agents, /DEFAULT_CHAT_ENGINE_IN_USE/);
-assert.match(agents, /<ManagedQuota groups=\{agent\.shared_quota/);
+const storage = await readFile(path.join(components, 'SkiffCloudStoragePanel.tsx'), 'utf8');
+assert.ok(storage.includes('QUOTA_BELOW_USED') && storage.includes('effective_quota_bytes'));
+assert.ok(api.includes('"/api/v1/admin/cloud-storage"'));
+assert.doesNotMatch(agents, /is_builtin|shared_quota/);
 assert.match(agents, /\$\{ADMIN_CLOUD_AGENTS\}\/rescan.*method: "POST"/);
 assert.match(agents, /resourcePath\(ADMIN_CLOUD_AGENTS, agent\.engine\).*method: "PATCH", body: JSON\.stringify\(\{ enabled \}\)/);
 assert.match(agents, /<AutoRevalidate /);
@@ -105,7 +107,7 @@ if (outputArg) {
   }
   const assets = path.join(operations, 'assets');
   const contents = (await Promise.all((await readdir(assets)).filter(name => name.endsWith('.js')).map(name => readFile(path.join(assets, name), 'utf8')))).join('\n');
-  for (const marker of ['push-panel', '消息推送', 'release-panel', '版本发布', '/v1/admin/apps', 'skiff-models-panel', 'skiff-skills-panel', 'skiff-cloud-agents-panel', '/api/v1/admin/llm', '/api/v1/admin/recommended-skills', '/api/v1/admin/cloud-agents', '/api/v1/admin/cloud-chat-defaults', '平台默认对话引擎', '保存默认配置', '请先保存可用的平台默认对话引擎', '待配置额度来源']) assert.ok(contents.includes(marker), `Missing ${marker} in rendered operations assets`);
+  for (const marker of ['push-panel', '消息推送', 'release-panel', '版本发布', '/v1/admin/apps', 'skiff-cloud-storage-panel', 'skiff-skills-panel', 'skiff-cloud-agents-panel', '/api/v1/admin/cloud-storage', '/api/v1/admin/recommended-skills', '/api/v1/admin/cloud-agents', '/api/v1/admin/cloud-chat-defaults', '平台默认对话引擎', '保存默认配置', 'QUOTA_BELOW_USED', '恢复默认']) assert.ok(contents.includes(marker), `Missing ${marker} in rendered operations assets`);
   const config = await readFile(path.join(operations, 'config.js'), 'utf8');
   const runtime = JSON.parse(config.match(/Object.freeze\((.*)\);/)[1]);
   const publicUrl = new URL(runtime.operationsURL);

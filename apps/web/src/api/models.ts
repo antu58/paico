@@ -3,7 +3,7 @@ import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
 export type * from "./types";
-export type AgentKind = "builtin_pi"|"pi" | "codex" | "claude" | "custom" | "agy" | "zcode";
+export type AgentKind = "gemini" | "codex" | "claude" | "custom" | "agy" | "zcode";
 export type TelemetryScope = "shared" | "user";
 export type NodeMetrics = {
   cpu_percent?: number; gpu_percent?: number; gpu_name?: string;
@@ -23,8 +23,8 @@ export type ResetCredit = { id:string; title:string|null; description:string|nul
 export type ResetCredits = { available_count:number; credits:ResetCredit[]|null; quota?:AgentQuota };
 export type ResetCreditOutcome = "reset"|"nothingToReset"|"noCredit"|"alreadyRedeemed";
 export type ResetCreditResult = Partial<ResetCredits> & {outcome:ResetCreditOutcome};
-export type ManagedModel = { id: string; name?: string; owned_by?: string; is_default?: boolean; supported_thinking_levels?: string[]; default_thinking?: string };
-export type ManagedModelList = { data: ManagedModel[]; default_model?: string; default_thinking?: string };
+export type AgentModel = { id: string; name?: string; owned_by?: string; is_default?: boolean; supported_thinking_levels?: string[]; default_thinking?: string };
+export type AgentModelList = { data: AgentModel[]; default_model?: string; default_thinking?: string };
 export type CloudUsage = {bot_used_bytes:number; worker_used_bytes:number; free_bytes:number; quota_bytes:number; used_bytes:number};
 export type ChatDefaults = {chat_engine?:string | null; chat_model?:string | null; chat_thinking?:string | null};
 export type PlatformChatDefaults = {
@@ -32,8 +32,8 @@ export type PlatformChatDefaults = {
   effective_engine: string; effective_model: string; effective_thinking: string; available: boolean;
 };
 export type ChatResources = {agents: AgentCapability[]; chat_defaults?: PlatformChatDefaults};
-export type AgentCapability = {engine: AgentKind; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: ManagedModel[]};
-export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;is_builtin?:boolean;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
+export type AgentCapability = {engine: AgentKind; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
+export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
 export type DeviceType = "cloud" | "desktop" | "server" | "ios" | "android" | "browser";
 export type Node = {
   node_id: string;
@@ -333,9 +333,6 @@ export type UserProfile = {
   avatar_sha256: string | null;
   avatar_updated_at: string | null;
 };
-export type Settings = {
-  model: string;
-};
 export type NotificationToast = {
   kind: string;
   transfer_id?: string;
@@ -393,7 +390,6 @@ export type Workspace = {
   profile?: UserProfile;
   /** An in-memory local shell while credentials or the network recover. */
   offline?: boolean;
-  settings: Settings;
   bots: Bot[];
   sessions: Session[];
   items: Item[];
@@ -461,7 +457,6 @@ export type Action =
   | { type: "session.retry"; session_id:string; message_id:string }
   | { type: "session.stop"; session_id:string; turn_id:string }
   | { type: "session.queue.cancel" | "session.queue.interrupt"; session_id:string; message_id:string }
-  | { type: "settings.save"; settings: Settings }
   | { type: "account.login" | "account.logout" };
 export type SendMessage = ({
   session_id: string; bot_id?: string; new_session_id?: never; client_message_id?: string;
@@ -503,7 +498,6 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi {
   /** Current reference text, or null for a binary file. */
   skillReferenceContent?(skillId: string, path: string, signal?: AbortSignal): Promise<string | null>;
   chatResources(signal?: AbortSignal): Promise<ChatResources>;
-  managedModels(signal?: AbortSignal): Promise<ManagedModelList>;
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
   resetCredits(nodeId:string,agentId:string,signal?:AbortSignal):Promise<ResetCredits>;
   consumeResetCredit(nodeId:string,agentId:string,creditId:string|null,idempotencyKey:string):Promise<ResetCreditResult>;

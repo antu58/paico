@@ -50,7 +50,7 @@ func TestConnectorRoutesProjectTask(t *testing.T) {
 	for _, channel := range []string{"feishu", "wechat", "webhook"} {
 		t.Run(channel, func(t *testing.T) {
 			f := newIMFixture(t)
-			configureModelFixture(t, f.a, "http://127.0.0.1:1/v1", "fixture")
+			configureTestCLI(f.a)
 			target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "项目会话")
 			project, busyTurn := id(), id()
 			exec(f.ctx, f.a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'客户门户')`, f.p.UserID, project)

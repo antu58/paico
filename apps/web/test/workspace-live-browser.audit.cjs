@@ -36,12 +36,11 @@ const fixture=http.createServer(async(req,res)=>{
   if(url.pathname==='/api/v1/bot-avatars'){json(res,[]);return;}
   if(url.pathname==='/api/v1/chat-resources'){
     chatResourceReads++;
-    json(res,{chat_defaults:{engine:'pi',model:'',thinking:'',effective_engine:'pi',effective_model:'pi-model',effective_thinking:'off',available:true},agents:[
-      {engine:'pi',available:true,models:[{id:'pi-model',name:'Pi Fixture'}],default_model:'pi-model'},
+    json(res,{chat_defaults:{engine:'codex',model:'',thinking:'',effective_engine:'codex',effective_model:'codex-model',effective_thinking:'off',available:true},agents:[
+      {engine:'codex',available:true,models:[{id:'codex-model',name:'Codex Fixture'}],default_model:'codex-model'},
       {engine:'agy',available:true,models:[{id:'gemini',name:'Gemini Fixture',supported_thinking_levels:['high']}],default_model:'gemini'},
     ]});return;
   }
-  if(url.pathname==='/api/v1/llm/v1/models'){json(res,{data:[{id:'pi-model',name:'Pi Fixture',is_default:true}],default_model:'pi-model',default_thinking:'off'});return;}
   if(url.pathname==='/notifications/stream'){
     assert.equal(req.headers['x-skiff-notification-features'],'chat-stream-v1');
     res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache','x-accel-buffering':'no'});
@@ -70,7 +69,7 @@ const fixture=http.createServer(async(req,res)=>{
       assert.equal(data.session_id,undefined);assert.equal(lazyRequest,undefined);
       lazyRequest=data;lazyResponse=res;
       const id=data.new_session_id, user={id:'lazy-first',client_message_id:data.client_message_id,role:'user',turn_id:'lazy-turn',content:data.message,status:'sending',created_at:stamp()};
-      state.sessions.push({...session(id,data.message,0),chat_engine:'pi',chat_model:'pi-model',chat_thinking:'off',active_turn_id:'lazy-turn',status:'running',messages:[user]});
+      state.sessions.push({...session(id,data.message,0),chat_engine:'codex',chat_model:'codex-model',chat_thinking:'off',active_turn_id:'lazy-turn',status:'running',messages:[user]});
       changes.push({rev:++revision,session:id});
       notify('session.updated','session',id,{session_id:id});
       notify('chat.stream.start','session',id,{session_id:id,bot_id:'member',turn_id:'lazy-turn',seq:0});return;
@@ -139,7 +138,7 @@ async function audit(browser,origin,variants){
       assert.equal(await v.page.locator('.user-message').count(),1);
     }
     active.seq=2;active.text+=' 第二段继续补齐。';stream('delta',{seq:2,delta:' 第二段继续补齐。'});stream('delta',{seq:2,delta:' 第二段继续补齐。'});
-    state.nodes[0].online=false;state.nodes[0].default_worker_engine='pi';changes.push({rev:++revision,node:true});notify('node.updated','node','cloud',{});
+    state.nodes[0].online=false;state.nodes[0].default_worker_engine='codex';changes.push({rev:++revision,node:true});notify('node.updated','node','cloud',{});
     await eventually(()=>reads.some(r=>r.kind==='delta'&&r.fields.includes('nodes')&&r.fields.length===2));
     for(const v of [a,b]){
       await live(v.page).getByText(active.text,{exact:true}).waitFor();

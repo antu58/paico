@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,7 +44,6 @@ func platformTestApp(t *testing.T) *app {
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
 	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "192.0.2.1", runtimeSecret: strings.Repeat("r", 32), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}}
-	startTestResource(t, a)
 	return a
 }
 
@@ -66,22 +64,7 @@ func callPlatform(t *testing.T, a *app, method, path, op, body string, admin boo
 		r.Header.Set("X-User-Token-Expires-At", time.Now().Add(time.Hour).Format(time.RFC3339Nano))
 	}
 	w := httptest.NewRecorder()
-	if strings.HasPrefix(path, "/api/v1/admin/llm/") {
-		req, err := http.NewRequest(method, a.resource.url+path, strings.NewReader(body))
-		must(err)
-		req.Header = r.Header.Clone()
-		res, err := http.DefaultClient.Do(req)
-		must(err)
-		defer res.Body.Close()
-		w.WriteHeader(res.StatusCode)
-		_, err = io.Copy(w, res.Body)
-		must(err)
-		if method != "GET" && w.Code < 300 {
-			must(a.refreshResourceCatalog(r.Context()))
-		}
-	} else {
-		a.handler().ServeHTTP(w, r)
-	}
+	a.handler().ServeHTTP(w, r)
 	if w.Code != status {
 		t.Fatalf("%s %s expected %d got %d: %s", method, path, status, w.Code, w.Body.String())
 	}
@@ -163,7 +146,7 @@ func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
 
 func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	a := platformTestApp(t)
-	a.llm = exampleCatalog()
+	configureTestCLI(a)
 	ctx := context.Background()
 	a.initRecommendedSkills(ctx)
 	a.initRecommendedSkills(ctx)
@@ -353,13 +336,13 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
-	a.llm = exampleCatalog()
+	configureTestCLI(a)
 	session := a.createChatSession(ctx, a.db, p, bot, "测试内部技能")
 	call("POST", base+"/bots/"+bot+"/chat", "plainChat", fmt.Sprintf(`{"session_id":%q,"message":"hello"}`, session), 200)
 	if payload := <-runtimePayload; !strings.Contains(string(payload["skills"]), builtin) {
 		t.Fatal("cloud Bot lost internal skill")
 	}
-	connect, closeNode := reauditSocket(t, a, p, "pi")
+	connect, closeNode := reauditSocket(t, a, p, "claude")
 	ws := connect("cloud")
 	defer closeNode(ws, "cloud")
 	job := a.dispatch(ctx, p, bot, input{"task": mustJSON("test"), "node_id": mustJSON("cloud")}, "full", "")
@@ -388,90 +371,6 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func TestPlatformLLMAdminAndHotReload(t *testing.T) {
-	a := platformTestApp(t)
-	ctx := context.Background()
-	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("k", 32))
-	t.Setenv("FIXTURE_ENV_KEY", "env-test-key")
-	modelPath := filepath.Join(t.TempDir(), "models.json")
-	var seen atomic.Value
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.Store(r.Header.Get("Authorization"))
-		jsonOut(w, 200, map[string]any{"choices": []any{}, "usage": map[string]int{"total_tokens": 1}})
-	}))
-	defer upstream.Close()
-	must(os.WriteFile(modelPath, []byte(fmt.Sprintf(`{"providers":{"legacy":{"baseUrl":%q,"api":"openai-completions","apiKey":"$FIXTURE_ENV_KEY","models":[{"id":"old","name":"Old"}]}}}`, upstream.URL)), 0600))
-	t.Setenv("PI_MODELS_FILE", modelPath)
-	t.Setenv("PI_DEFAULT_MODEL", "legacy/old")
-	startTestResource(t, a)
-	startTestResource(t, a)
-	admin := func(method, path, body string, status int) *httptest.ResponseRecorder {
-		return callPlatform(t, a, method, "/api/v1/admin/llm"+path, "", body, true, status)
-	}
-	callPlatform(t, a, "GET", "/api/v1/admin/llm/config", "", "", false, 403)
-	config := platformObject(t, admin("GET", "/config", "", 200))
-	providers := config["providers"].([]any)
-	if len(providers) != 1 || providers[0].(map[string]any)["api_key_masked"] != "env:$FIXTURE_ENV_KEY" || config["default_model"] != "legacy/old" {
-		t.Fatal(config)
-	}
-	const key = "sk-super-secret-fixture-1234"
-	provider := platformObject(t, admin("POST", "/providers", fmt.Sprintf(`{"slug":"next","name":"New","base_url":%q,"api_key":%q}`, upstream.URL, key), 201))
-	pid := provider["id"].(string)
-	if provider["api_key_source"] != "custom" || provider["api_key_masked"] != "sk-****1234" || provider["has_api_key"] != true {
-		t.Fatal(provider)
-	}
-	var ciphertext string
-	must(a.db.QueryRow("SELECT api_key_ciphertext FROM platform_llm_providers WHERE id=$1", pid).Scan(&ciphertext))
-	if strings.Contains(ciphertext, key) || !strings.HasPrefix(ciphertext, "resource1.") {
-		t.Fatal("key not encrypted")
-	}
-	model := platformObject(t, admin("POST", "/models", fmt.Sprintf(`{"provider_id":%q,"upstream_id":"new","name":"New","is_default":true}`, pid), 201))
-	mid := model["id"].(string)
-	call := func(method, path, op, body string, status int) *httptest.ResponseRecorder {
-		return callPlatform(t, a, method, "/api/v1/llm/v1"+path, op, body, false, status)
-	}
-	list := platformObject(t, call("GET", "/models", "listManagedModels", "", 200))
-	if list["default_model"] != "next/new" || len(list["data"].([]any)) != 2 {
-		t.Fatal(list)
-	}
-	cfgBody := admin("GET", "/config", "", 200).Body.String()
-	if strings.Contains(cfgBody, key) || strings.Contains(cfgBody, "env-test-key") || strings.Contains(cfgBody, ciphertext) {
-		t.Fatal("admin credential leak")
-	}
-	internal := func() protocol.FuelCatalog {
-		var c protocol.FuelCatalog
-		must(a.resource.call(ctx, "GET", "/internal/catalog", nil, &c))
-		if b := string(mustJSON(c)); strings.Contains(b, key) || strings.Contains(b, upstream.URL) {
-			t.Fatal("private catalog fields leaked")
-		}
-		return c
-	}
-	cfg := internal()
-	if cfg.DefaultModel != "next/new" {
-		t.Fatal("runtime catalog incorrect")
-	}
-	call("POST", "/chat/completions", "managedChatCompletions", `{"messages":[{"role":"user","content":"test"}]}`, 200)
-	if seen.Load() != "Bearer "+key {
-		t.Fatal("hot model not used")
-	}
-	admin("PATCH", "/providers/"+pid, `{"api_key":"changed-private-secret"}`, 200)
-	cfg2 := internal()
-	if cfg2.Version == cfg.Version {
-		t.Fatal("key rotation not reflected")
-	}
-	admin("PATCH", "/models/"+mid, `{"enabled":false}`, 200)
-	if got := platformObject(t, call("GET", "/models", "listManagedModels", "", 200))["default_model"]; got != "legacy/old" {
-		t.Fatal(got)
-	}
-	// Reload from DB as a fresh process, not deployment JSON.
-	startTestResource(t, a)
-	if cfg3 := internal(); cfg3.DefaultModel != "legacy/old" || len(cfg3.Data) != 1 {
-		t.Fatal("disabled model revived")
-	}
-	admin("DELETE", "/models/"+mid, "", 204)
-	admin("DELETE", "/providers/"+pid, "", 204)
 }
 
 func TestAdminAuthIdentityScopes(t *testing.T) {

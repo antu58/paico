@@ -280,7 +280,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	t.Setenv("FILE_SEED_CLIENT_SECRET", "fixture-only")
 	var received []struct {
 		Message    string
-		Images     []piImage
+		Images     []chatImage
 		SessionKey string `json:"session_key"`
 	}
 	var receivedMu sync.Mutex
@@ -291,7 +291,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Message    string
-			Images     []piImage
+			Images     []chatImage
 			SessionKey string `json:"session_key"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
@@ -321,7 +321,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		if strings.Contains(body.Message, "cancelled-turn") {
 			close(runtimeStarted)
 			<-releaseRuntime
-			// Simulate Pi writing its final history after the browser canceled
+			// Simulate Claude writing its final history after the browser canceled
 			// its HTTP request and another client deleted the session.
 			dir := filepath.Join(runtimeRoot, user, "bots", bot, "rpc", body.SessionKey, "sessions")
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -335,8 +335,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	defer runtime.Close()
 	defer releaseOnce.Do(func() { close(releaseRuntime) })
 	a := &app{db: db, root: runtimeRoot, issuer: "https://identity.test", gatewayIP: "127.0.0.1", runtimeURL: runtime.URL, runtimeSecret: "fixture-runtime-only", calls: map[string]callContext{}}
-	connectTestResource(t, a)
-	a.llm = exampleCatalog()
+
+	configureTestCLI(a)
 	a.ensureBotFiles(user, bot, "Bot", "", "")
 	a.ensureBotFiles(other, otherBot, "Other", "", "")
 	h := a.handler()

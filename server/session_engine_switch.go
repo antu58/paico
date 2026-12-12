@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +28,7 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	var old cloudChatTarget
 	var bot, subject string
 	var history, attempted, active bool
-	err := t.QueryRowContext(ctx, `SELECT coalesce(s.chat_engine,'pi'),s.chat_model,s.chat_thinking,s.engine_generation,s.external_session_id,s.engine_handoff IS NOT NULL,
+	err := t.QueryRowContext(ctx, `SELECT coalesce(s.chat_engine,''),s.chat_model,s.chat_thinking,s.engine_generation,s.external_session_id,s.engine_handoff IS NOT NULL,
 		s.bot_id,u.subject,
 		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.role IN ('user','assistant') AND m.status='sent' AND NOT m.interrupted),
 		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id IS NOT NULL),
@@ -72,14 +71,6 @@ func (a *app) resolveCloudChatTarget(ctx context.Context, t *sql.Tx, user, sessi
 	}
 	exec(ctx, t, `UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4,external_session_id='',external_session_audience='',engine_generation=$5,engine_handoff=$6,updated_at=now() WHERE id=$1`,
 		session, target.Engine, target.Model, target.Thinking, target.Generation, pending)
-	if old.Engine == "pi" && target.Generation != old.Generation {
-		p := actor{UserID: user, Subject: subject}
-		onTransactionCommit(t, func() {
-			if os.RemoveAll(a.chatRuntimePath(p, bot, session, old.Generation)) == nil {
-				a.storageCleanupEvent(user)
-			}
-		})
-	}
 	return target, nil
 }
 

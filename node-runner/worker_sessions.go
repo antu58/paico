@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"github.com/antu58/skiff/packages/protocol"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,10 +15,9 @@ import (
 var sessionIDPattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
 
 type workerSession struct {
-	Engine      string `json:"engine"`
-	Ref         string `json:"session_ref"`
-	SessionFile string `json:"session_file,omitempty"`
-	PreLaunch   bool   `json:"pre_launch,omitempty"`
+	Engine    string `json:"engine"`
+	Ref       string `json:"session_ref"`
+	PreLaunch bool   `json:"pre_launch,omitempty"`
 }
 
 func workerSessionDir(c config, id string) string {
@@ -38,22 +36,22 @@ func readWorkerSession(c config, id, engine string) (workerSession, error) {
 	if err != nil {
 		return s, err
 	}
-	if json.Unmarshal(data, &s) != nil || protocol.CanonicalEngine(s.Engine) != protocol.CanonicalEngine(engine) {
+	if json.Unmarshal(data, &s) != nil || s.Engine != engine {
 		return workerSession{}, errors.New("invalid worker session")
 	}
 	if s.PreLaunch {
-		if s.Ref == "" && s.SessionFile == "" {
+		if s.Ref == "" {
 			return s, nil
 		}
 		return workerSession{}, errors.New("invalid worker session")
 	}
-	if !sessionIDPattern.MatchString(s.Ref) || s.SessionFile != "" && !safeSessionFilename(s.SessionFile) {
+	if !sessionIDPattern.MatchString(s.Ref) {
 		return workerSession{}, errors.New("invalid worker session")
 	}
 	return s, nil
 }
 func (s workerSession) firstLaunch(ref string) bool {
-	return s.PreLaunch && s.Ref == "" && s.SessionFile == "" && ref == ""
+	return s.PreLaunch && s.Ref == "" && ref == ""
 }
 
 func savePreLaunchSession(c config, id, engine string) error {
@@ -92,17 +90,6 @@ func consumePreLaunchSession(c config, id string) error {
 func readSessionRef(c config, id, engine string) (string, error) {
 	s, err := readWorkerSession(c, id, engine)
 	return s.Ref, err
-}
-func safeSessionFilename(name string) bool {
-	return name != "" && filepath.Base(name) == name && !strings.ContainsAny(name, "/\\:") && strings.HasSuffix(name, ".jsonl")
-}
-func savePiSession(c config, id, engine, path string) error {
-	name := filepath.Base(path)
-	if !validID.MatchString(id) || !safeSessionFilename(name) {
-		return errors.New("invalid worker session")
-	}
-	body, _ := json.Marshal(workerSession{Engine: engine, Ref: id, SessionFile: name})
-	return writePrivateFile(c.StateDir, sessionRefPath(c, id), body)
 }
 func saveSessionRef(c config, id, engine, ref string) error {
 	if !validID.MatchString(id) || !sessionIDPattern.MatchString(ref) {
@@ -195,10 +182,6 @@ func hasConversation(path, engine string) (bool, error) {
 				if rec.Type == "assistant" || rec.Message.Role == "assistant" {
 					return true, nil
 				}
-			default:
-				if rec.Type == "message" && (rec.Message.Role == "assistant" || rec.Message.Role == "user") {
-					return true, nil
-				}
 			}
 		}
 		if err == io.EOF {
@@ -210,32 +193,6 @@ func hasConversation(path, engine string) (bool, error) {
 }
 
 // Old records without a filename can resume only an unambiguous transcript.
-func piSessionFile(dir string, entries []os.DirEntry, name string) (string, error) {
-	if name == "" {
-		for _, entry := range entries {
-			if !strings.HasSuffix(entry.Name(), ".jsonl") {
-				continue
-			}
-			if name != "" {
-				return "", errors.New("ambiguous Pi history")
-			}
-			name = entry.Name()
-		}
-	}
-	if !safeSessionFilename(name) {
-		return "", errors.New("missing Pi history")
-	}
-	path := filepath.Join(dir, name)
-	ok, err := hasConversation(path, "pi")
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", errors.New("empty Pi history")
-	}
-	return path, nil
-}
-
 func sessionEnv(env []string, key string) string {
 	for _, item := range env {
 		if strings.HasPrefix(item, key+"=") {

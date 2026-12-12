@@ -11,30 +11,6 @@ import (
 	"unicode/utf8"
 )
 
-// LLMModelList is the public, credential-free managed model catalogue. The
-// default_model extension identifies the server's configured default.
-type LLMModelList struct {
-	Object          string     `json:"object"`
-	Data            []LLMModel `json:"data"`
-	DefaultModel    string     `json:"default_model"`
-	DefaultThinking string     `json:"default_thinking,omitempty"`
-}
-
-type LLMModel struct {
-	ID                      string   `json:"id"`
-	Object                  string   `json:"object"`
-	OwnedBy                 string   `json:"owned_by"`
-	Created                 int64    `json:"created"`
-	Name                    string   `json:"name"`
-	ContextWindow           int      `json:"context_window,omitempty"`
-	MaxTokens               int      `json:"max_tokens,omitempty"`
-	Reasoning               bool     `json:"reasoning"`
-	Input                   []string `json:"input,omitempty"`
-	IsDefault               bool     `json:"is_default,omitempty"`
-	SupportedThinkingLevels []string `json:"supported_thinking_levels,omitempty"`
-	DefaultThinking         string   `json:"default_thinking,omitempty"`
-}
-
 // NodeMetrics describes a sampled partition and machine, not a user's cloud
 // storage quota. Pointers distinguish a measured zero from missing data.
 type NodeMetrics struct {
@@ -395,8 +371,6 @@ func AgentThinkingLevels(engine string) []string {
 		return []string{"off", "low", "medium", "high", "max"}
 	case "agy":
 		return []string{"low", "medium", "high", "xhigh", "max"}
-	case "pi":
-		return []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 	default:
 		return nil
 	}

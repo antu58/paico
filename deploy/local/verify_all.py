@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run API verification in one process, sharing the local administrator session.
 
-Use an isolated stack for the Pi fixtures, which temporarily modify its own
-test model catalog. Do not run fixture tests on an operator's model catalog.
+Use an isolated stack with a configured external CLI.
 """
 import runpy
 import argparse
@@ -18,7 +17,7 @@ def main():
     args=parser.parse_args()
     scripts=[] if args.browser_only else [
         "verify_quota_registration.py","verify.py","verify_sessions.py",
-        "verify_pi.py","verify_nodes.py","verify_notifications.py","verify_refresh.py","verify_browser_presence.py",
+        "verify_nodes.py","verify_notifications.py","verify_refresh.py","verify_browser_presence.py",
     ]
     if args.browser or args.browser_only:
         if args.browser_only:

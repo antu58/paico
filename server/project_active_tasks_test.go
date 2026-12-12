@@ -147,7 +147,7 @@ func TestProjectActiveTaskAuthorizationAndLegacyCards(t *testing.T) {
 	newCard := func(task string) string {
 		key := id()
 		exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task)
-			VALUES($1,$2,$3,$4,$5,'desk','pi',$6)`, user, key, member, f.p.Subject, f.project, task)
+			VALUES($1,$2,$3,$4,$5,'desk','claude',$6)`, user, key, member, f.p.Subject, f.project, task)
 		return key
 	}
 	first := newCard("旧记录 Bearer private-fixture")
@@ -155,7 +155,7 @@ func TestProjectActiveTaskAuthorizationAndLegacyCards(t *testing.T) {
 	last := newCard("旧卡 https://admin:sensitive-url@host.example/path dont-expose-fixture")
 	key := id()
 	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task)
-		VALUES($1,$2,$3,$4,'desk','pi','unbound')`, user, key, member, f.p.Subject)
+		VALUES($1,$2,$3,$4,'desk','claude','unbound')`, user, key, member, f.p.Subject)
 	list := f.tool(f.sender, "list_project_active_tasks", nil, 200)["active_tasks"].([]any)
 	if len(list) != 2 || list[0].(map[string]any)["worker_id"] != last || list[1].(map[string]any)["worker_id"] != first || strings.Contains(string(mustJSON(list)), "private-fixture") || strings.Contains(string(mustJSON(list)), "sensitive-url") || strings.Contains(string(mustJSON(list)), "dont-expose-fixture") || list[1].(map[string]any)["session_id"] != nil {
 		t.Fatal("legacy tasks, filtering or sort", list)

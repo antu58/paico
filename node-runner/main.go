@@ -99,12 +99,8 @@ func parseConfig(path string) (config, error) {
 	// Legacy allowed_repos whitelist is retired; tolerate it in old config files
 	// without blocking startup on stale or unmounted entries.
 	c.AllowedRepos = nil
-	if legacy, ok := c.Engines["builtin_pi"]; ok {
-		c.Engines["pi"] = legacy
-		delete(c.Engines, "builtin_pi")
-	}
 	for name, e := range c.Engines {
-		if name != "pi" && name != "codex" && name != "claude" && name != "agy" && name != "zcode" && name != "gemini" {
+		if name != "codex" && name != "claude" && name != "agy" && name != "zcode" && name != "gemini" {
 			return c, fmt.Errorf("unsupported engine %s", name)
 		}
 		if e.Executable == "" {
@@ -112,22 +108,11 @@ func parseConfig(path string) (config, error) {
 		}
 		if resolved, available := resolveEngine(c.Engines, name); available {
 			e.Executable = resolved.Executable
-		} else if name == "pi" {
-			return c, fmt.Errorf("engine %s unavailable", name)
 		}
-		if name == "pi" && c.DeviceType != "" && c.DeviceType != "desktop" && c.DeviceType != "server" {
-			return c, errors.New("built-in Pi requires a computer or server node")
-		}
-		if (name == "pi" || name == "codex" || name == "claude") && len(e.Args) > 0 {
+		if (name == "codex" || name == "claude") && len(e.Args) > 0 {
 			return c, fmt.Errorf("%s has built-in safe adapter; custom args not accepted", name)
 		}
 		c.Engines[name] = e
-	}
-	if c.DeviceType == "desktop" {
-		// Remove the retired local credential profile without reading its contents.
-		if err := os.RemoveAll(filepath.Join(c.StateDir, "builtin-pi")); err != nil {
-			return c, errors.New("cannot remove obsolete built-in Pi profile")
-		}
 	}
 	return c, deviceConfig(&c)
 }
@@ -526,29 +511,12 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		} else {
 			binding := "$" + cloudSkillBinding(i)
 			reference := fmt.Sprintf("read the skill file via %q (use its containing directory for references)", binding)
-			if j.Engine == "pi" {
-				reference = fmt.Sprintf("call read with %q for the skill file, or %q followed by a declared relative reference path", binding, binding+"/")
-			}
 			preamble += fmt.Sprintf("Skill %s@%d (%s): %s; %s\n", s.ID, s.Version, paths.clean(s.Name), paths.clean(s.Description), reference)
 		}
 	}
 	prompt := preamble + "\nTask:\n" + j.Task
 	var args []string
-	switch protocol.CanonicalEngine(j.Engine) {
-	case "pi":
-		args = []string{"--mode", "json", "--print", "--no-extensions", "--no-mcp", "--no-context-files", "--no-approve", "--no-prompt-templates", "--no-skills", "--no-builtin-tools"}
-		if j.Model != "" {
-			args = append(args, "--provider", managedPiProvider)
-			args = append(args, "--model", j.Model)
-		}
-		if validThinking(j.Thinking) {
-			args = append(args, "--thinking", j.Thinking)
-		}
-		if paths == nil {
-			for _, f := range skills {
-				args = append(args, "--skill", f)
-			}
-		}
+	switch j.Engine {
 	case "codex":
 		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--json"}
 		if j.SessionRef != "" {
@@ -720,8 +688,6 @@ func workerFailureClass(ctx context.Context, reason string) string {
 	switch {
 	case ctx.Err() != nil:
 		return "canceled_or_timeout"
-	case reason == commandCapabilityBlocked:
-		return "capability_blocked"
 	case reason == errStorageExceeded.Error():
 		return "quota_exceeded"
 	case reason == errCloudBusy.Error():
@@ -742,7 +708,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
 		return
 	}
-	j.Engine = protocol.CanonicalEngine(j.Engine)
 	conn.liveProgress.phase(j.ID, "skills", "正在准备任务和技能")
 	started := time.Now()
 	terminal := false
@@ -827,7 +792,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	resume := len(j.ResumeHistory) > 0
-	sessionEngine := j.Engine == "gemini" || j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy" || j.Engine == "pi"
+	sessionEngine := j.Engine == "gemini" || j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy"
 	var saved workerSession
 	var refErr error
 	if resume {
@@ -874,7 +839,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	agentEnv := safeEnv()
-	var home, piProfile string
+	var home string
 	if c.shared != nil {
 		if j.AuthKind == "cli_login" {
 			home, err = prepareUserHome(c, j)
@@ -888,49 +853,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withEnv(localProcessEnv(agentEnv), "HOME", home)
 		agentEnv = withEnv(agentEnv, "TMPDIR", home)
 	}
-	if j.Engine == "pi" {
-		modelURL, modelToken := c.Server+managedLLMPath, cache.bearer()
-		var catalog *protocol.LLMModelList
-		if c.shared != nil {
-			var grant protocol.FuelGrant
-			if err = hostCall(ctx, "POST", c.Server+"/internal/cloud-node/workers/"+j.ID+"/fuel", cache.bearer(), nil, &grant); err != nil {
-				fail("task fuel grant unavailable")
-				return
-			}
-			catalog = &grant.Catalog.LLMModelList
-			modelToken = grant.Token
-			modelURL = c.shared.resource + "/v1"
-		} else if cache.tokens != nil {
-			var stop func()
-			modelURL, modelToken, stop, err = managedRelay(ctx, c, cache.tokens)
-			if err != nil {
-				fail("managed model connection unavailable")
-				return
-			}
-			defer stop()
-		}
-		profile, err := prepareBuiltinPiAt(ctx, c, cache.client, cache.bearer(), j.Model, modelURL, catalog)
-		if err != nil {
-			fail("managed Pi model or profile unavailable")
-			return
-		}
-		piProfile = profile
-		defer os.RemoveAll(profile)
-		agentEnv = builtinPiEnv(agentEnv, profile, modelToken)
-		if c.shared != nil {
-			endpoint, stop, err := workspace.writeAdmission(ctx, c, cache.bearer())
-			if err != nil {
-				fail("task storage unavailable")
-				return
-			}
-			defer stop()
-			agentEnv = withEnv(agentEnv, "SKIFF_WRITE_ADMISSION", endpoint)
-		}
-		if cache.tokens != nil && c.shared == nil {
-			agentEnv = append(agentEnv, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
-		}
-	}
-	paths = newCloudPathBoundary(c, workspace, home, piProfile, e.Executable)
+	paths = newCloudPathBoundary(c, workspace, home, e.Executable)
 	if c.shared != nil {
 		for i, file := range files {
 			agentEnv = withEnv(agentEnv, cloudSkillBinding(i), file)
@@ -958,9 +881,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	project := resolveNativeProject(c, routerDir, approved, j.Engine)
-	if c.shared != nil && j.Engine == "pi" {
-		promptJob.Task += "\n云电脑内置引擎仅支持工作目录内文件读写和检索，不支持执行 Shell 命令或脚本。如任务必须执行命令，明确说明没有命令执行能力，禁止声称实测完成。"
-	}
 	promptJob.Task += taskDirectoryContext(c, routerDir, approved, project.dir)
 	var d modelDiscovery
 	if j.Engine == "agy" {
@@ -989,41 +909,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// never grant the shared skill cache or state directory.
 		args = append(append(append([]string{}, args[:len(args)-1]...), "--add-dir", approved), args[len(args)-1:]...)
 	}
-	var piSessionDir, piFile string
-	if j.Engine == "pi" {
-		sessionDir, previous, err := prepareWorkerSessionDir(c, j.ID)
-		if err != nil {
-			if len(j.ResumeHistory) > 0 {
-				fail(unrecoverableSession)
-				return
-			}
-			fail("task session preparation failed")
-			return
-		}
-		extension, env, remove, err := preparePiGuardrail(c, j, files, agentEnv)
-		if err != nil {
-			fail("task guardrail preparation failed")
-			return
-		}
-		defer remove()
-		agentEnv = withEnv(env, "PI_CODING_AGENT_SESSION_DIR", sessionDir)
-		flags := []string{"--extension", extension, "--session-dir", sessionDir}
-		piSessionDir = sessionDir
-		if resume && !firstLaunch {
-			if refErr != nil || saved.Ref != j.ID || j.SessionRef != "" && j.SessionRef != j.ID {
-				fail(unrecoverableSession)
-				return
-			}
-			piFile, err = piSessionFile(sessionDir, previous, saved.SessionFile)
-			if err != nil {
-				fail(unrecoverableSession)
-				return
-			}
-			flags = append(flags, "--session", piFile)
-		}
-
-		args = append(append(append([]string{}, args[:len(args)-2]...), flags...), args[len(args)-2:]...)
-	}
 	if firstLaunch {
 		if err := consumePreLaunchSession(c, j.ID); err != nil {
 			fail("task session persistence failed")
@@ -1036,14 +921,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			fail("云电脑执行引擎未开放或不可用")
 			return
 		}
-		cmd = sharedCommand(ctx, c, e.Executable, args, files, approved, piSessionDir, piProfile)
+		cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
 	}
 	cmd.Dir = project.dir
 	cmd.Env = agentEnv
 	configureProcess(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
-	result.paths, result.task = paths, j.Task
+	result.paths = paths
 	if c.shared != nil && j.AuthKind == "cli_login" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
 	}
@@ -1083,24 +968,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	if sessionRef == "" {
 		sessionRef = promptJob.SessionRef
-	}
-	if piSessionDir != "" {
-		entries, readErr := os.ReadDir(piSessionDir)
-		name := ""
-		if piFile != "" {
-			name = filepath.Base(piFile)
-		}
-		path, historyErr := piSessionFile(piSessionDir, entries, name)
-		if readErr == nil && historyErr == nil {
-			sessionRef = j.ID
-			if err := savePiSession(c, j.ID, j.Engine, path); err != nil {
-				fail("task session persistence failed")
-				return
-			}
-		} else if err == nil {
-			fail(unrecoverableSession)
-			return
-		}
 	}
 	if (j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy" || j.Engine == "gemini") && sessionRef != "" {
 		if err := saveSessionRef(c, j.ID, j.Engine, sessionRef); err != nil {
@@ -1257,11 +1124,8 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	ws.SetReadLimit(5 << 20)
 	conn := &connection{ws: ws, activeWorkers: map[string]bool{}, discovery: c.discovery}
 	names := []string{}
-	if _, ok := resolveExecutionEngine(c, "pi"); ok {
-		names = append(names, "pi")
-	}
 	for _, p := range *registration.AgentProbes {
-		if p.Available && p.Engine != "pi" {
+		if p.Available {
 			names = append(names, p.Engine)
 		}
 	}
@@ -1512,7 +1376,6 @@ func main() {
 		log.Fatal("SKIFF_TOKEN required")
 	}
 	// Do not inherit the device credential in Git or external Agent processes.
-	// The built-in Pi receives only the scoped Skiff login bearer in its isolated profile.
 	_ = os.Unsetenv("SKIFF_TOKEN")
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

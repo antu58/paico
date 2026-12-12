@@ -1,9 +1,7 @@
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-// The managed Agent never imports, decrypts or retains a retired local
-// credential. Only the exact application-owned paths are removed; a user's
-// independent Pi/other CLI profiles and unrelated files are untouched.
+// Remove only retired app-owned credentials, never user-installed profiles.
 function directory(path: string): boolean {
   try {
     return lstatSync(path).isDirectory();
@@ -35,19 +33,15 @@ export function removeRetiredDefaultAgentFiles(userData: string) {
   }
 }
 
-// External engines remain owner-installed and retain their existing
-// environment. A managed-only runner does not receive ambient API keys.
 export function runnerEnvironment(
   base: NodeJS.ProcessEnv,
-  externalAgents: boolean,
 ): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(base).filter(
       ([key]) =>
         !key.startsWith("SKIFF_DEFAULT_PI_") &&
         key !== "SKIFF_LLM_TOKEN" &&
-        key !== "SKIFF_TOKEN" &&
-        (externalAgents || !key.toUpperCase().endsWith("API_KEY")),
+        key !== "SKIFF_TOKEN",
     ),
   );
 }

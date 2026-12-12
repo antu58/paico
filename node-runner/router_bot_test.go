@@ -85,7 +85,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 			t.Fatal("invalid fixed question JSON")
 		}
 	}
-	for _, kind := range []string{"codex", "claude", "agy", "pi", "zcode", "builtin_pi"} {
+	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		j := protocol.Job{Engine: kind, Task: context + "\n测试任务"}
 		args := arguments(j, engine{}, nil)
 		if !strings.Contains(args[len(args)-1], "PaiCo device background task executor, not a Pai") {
@@ -98,8 +98,8 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 			t.Fatalf("%s duplicated rules", kind)
 		}
 	}
-	rememberApprovedPath(state, "/tmp/example-approved", "pi")
-	rememberApprovedPath(state, "/tmp/example-approved", "pi")
+	rememberApprovedPath(state, "/tmp/example-approved", "claude")
+	rememberApprovedPath(state, "/tmp/example-approved", "claude")
 	b, err := os.ReadFile(memory)
 	if err != nil || !strings.HasPrefix(string(b), "# 已有记忆\n\n- "+time.Now().Format("2006-01-02")) || !strings.HasSuffix(string(b), "- 2026-01-01 本机项目路径映射\n") || strings.Count(string(b), "/tmp/example-approved") != 1 {
 		t.Fatalf("memory did not persist: %q %v", b, err)
@@ -340,12 +340,10 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 
 func TestStructuredWorkerSuspension(t *testing.T) {
 	raw := `{"type":"worker_question","kind":"decision","title":"请选择","summary":"选择文件夹","options":[{"id":"retry","label":"重试","style":"primary"},{"id":"cancel","label":"取消","style":"danger"}]}`
-	for _, kind := range []string{"codex", "pi", "builtin_pi", "claude", "agy", "zcode"} {
+	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		s := newWorkerSummary(kind, nil, "")
 		var event any
 		switch kind {
-		case "pi", "builtin_pi":
-			event = map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": []any{map[string]string{"type": "text", "text": raw}}}}
 		case "codex":
 			event = map[string]any{"type": "item.completed", "item": map[string]string{"type": "agent_message", "text": raw}}
 		case "claude":
@@ -410,7 +408,7 @@ func TestPermissionDiagnosticsExcludeGuardrail(t *testing.T) {
 			if got := hasPermissionError(tc.diagnostic); got != (tc.blocked != "") {
 				t.Fatalf("hasPermissionError = %v", got)
 			}
-			s := newWorkerSummary("pi", nil, "")
+			s := newWorkerSummary("claude", nil, "")
 			s.toolOutcome("read", tc.diagnostic, true)
 			recorded := s.permissionDiagnostic()
 			q := permissionQuestion(tc.diagnostic, fallback)

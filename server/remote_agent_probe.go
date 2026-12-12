@@ -166,7 +166,7 @@ func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n
 		}
 	}()
 	a.nodesMu.Lock()
-	next := probeReadyEngines(n.engines, probes, false)
+	next := probeReadyEngines(probes)
 	a.nodesMu.Unlock()
 	updated := false
 	tx(ctx, a.db, func(t *sql.Tx) {

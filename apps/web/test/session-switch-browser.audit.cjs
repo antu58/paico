@@ -36,20 +36,21 @@ async function verify(page, platform, width, theme, lang) {
     localStorage.setItem("skiff.theme",theme);
     localStorage.setItem("skiff.language",lang);
     const raw = JSON.parse(localStorage.getItem("skiff.preview.v2"));
+    raw.nodes.find(n=>n.node_id==="node-mac").alias="MacBook Pro";
     const bot = raw.bots.find(b => b.bot_id === "bot-orange");
     bot.name = lang === "zh" ? "开发派派" : "Dev Pai";
-    bot.chat_engine = "pi"; bot.chat_model = ""; bot.chat_thinking = "";
+    bot.chat_engine = "codex"; bot.chat_model = ""; bot.chat_thinking = "";
     const date = new Date().toISOString();
     raw.workers = [];
     raw.items = [];
     raw.sessions = ["Planning", "Review"].map((title,i) => ({
       session_id:"switch-audit-"+i, bot_id:bot.bot_id, title,
-      chat_engine:"pi", chat_model:"", chat_thinking:"",
+      chat_engine:"codex", chat_model:"", chat_thinking:"",
       updated_at:date,last_message_at:date,last_message_preview:"Ready",
       status:"idle",needs_you:false,has_unread:false,unread_count:0,
       messages:[
         {message_id:"user-"+i,role:"user",content:lang==="zh"?"请整理项目进度。":"Please summarize the project progress.",created_at:date},
-        {message_id:"old-switch-"+i,role:"system",content:"Historical engine switch",created_at:date,engine_switch:{from_engine:"pi",to_engine:"agy",to_model:"legacy"}},
+        {message_id:"old-switch-"+i,role:"system",content:"Historical engine switch",created_at:date,engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"legacy"}},
         {message_id:"assistant-"+i,role:"assistant",content:lang==="zh"?"已整理当前进度，下一步核对交付结果。":"The current progress is ready. Next, we can verify the deliverables.",created_at:date}
       ],
     }));
@@ -128,8 +129,8 @@ async function verify(page, platform, width, theme, lang) {
   await btn(page,mobile?t("关闭会话","Close chat"):t("关闭会话 草稿","Close chat Draft")).click();
   const nav=loc(mobile?".mobile-nav":".rail");
   await btn(nav,t("设备","Devices")).click();
-  await loc(".context-sidebar:visible .device-node-card").filter({hasText:t("云电脑","Cloud Computer")}).click();
-  await loc(".storage-legend").waitFor();
+  await loc(".context-sidebar:visible .device-node-card").filter({hasText:"MacBook Pro"}).click();
+  await loc(".agent-compact-row").first().waitFor();
   assert.equal(await loc(".agent-compact-row").count(),2);
   await shot("device");
   const agy=loc(".agent-compact-row").filter({has:loc(".agent-name").filter({hasText:/^Agy$/})});

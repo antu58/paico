@@ -117,15 +117,6 @@ try {
   run("npm", ["ci", "--omit=dev"], { cwd: appRoot });
   run("go", ["build", "-o", join(resources, "node-runner"), "./node-runner"], { cwd: root });
 
-  // Finder-launched apps do not inherit a Homebrew Node installation's PATH.
-  // Use Electron's own Node runtime for the existing built-in Pi CLI.
-  mkdirSync(join(appRoot, "bin"));
-  writeFileSync(join(appRoot, "bin/pi"), [
-    "#!/bin/sh",
-    'APP_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"',
-    'exec env ELECTRON_RUN_AS_NODE=1 "$APP_ROOT/../../MacOS/Skiff" "$APP_ROOT/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" "$@"',
-    "",
-  ].join("\n"), { mode: 0o755 });
   sign(join(resources, "node-runner"));
   sign(app);
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);

@@ -36,7 +36,7 @@ CREATE TABLE agent_nodes (
     allowed_repos text[] DEFAULT '{}'::text[] NOT NULL,
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
-    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (((default_worker_engine IS NULL) OR (default_worker_engine = ANY (ARRAY['pi'::text, 'codex'::text, 'claude'::text, 'custom'::text, 'agy'::text, 'zcode'::text])))),
+    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (((default_worker_engine IS NULL) OR (default_worker_engine = ANY (ARRAY['codex'::text, 'claude'::text, 'custom'::text, 'agy'::text, 'zcode'::text])))),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),
     CONSTRAINT agent_nodes_metrics_check CHECK (((metrics IS NULL) OR (jsonb_typeof(metrics) = 'object'::text))),
@@ -51,14 +51,13 @@ CREATE TABLE node_agents (
     name text NOT NULL,
     command text DEFAULT ''::text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
-    is_builtin boolean DEFAULT false NOT NULL,
     auth_status text DEFAULT 'not_required'::text NOT NULL,
     ready boolean DEFAULT false NOT NULL,
     quota jsonb,
     model text DEFAULT ''::text NOT NULL,
     thinking text DEFAULT ''::text NOT NULL,
     CONSTRAINT node_agents_auth_status_check CHECK ((auth_status = ANY (ARRAY['not_required'::text, 'unauthenticated'::text, 'authenticated'::text]))),
-    CONSTRAINT node_agents_engine_check CHECK ((engine = ANY (ARRAY['pi'::text, 'codex'::text, 'claude'::text, 'custom'::text, 'agy'::text, 'zcode'::text]))),
+    CONSTRAINT node_agents_engine_check CHECK ((engine = ANY (ARRAY['codex'::text, 'claude'::text, 'custom'::text, 'agy'::text, 'zcode'::text]))),
     CONSTRAINT node_agents_model_check CHECK ((length(model) <= 512)),
     CONSTRAINT node_agents_quota_check CHECK (((quota IS NULL) OR (jsonb_typeof(quota) = 'object'::text))),
     CONSTRAINT node_agents_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
@@ -89,7 +88,7 @@ CREATE TABLE platform_cloud_agents (
     engine text NOT NULL,
     enabled boolean DEFAULT false NOT NULL,
     updated_at timestamptz DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('pi', 'codex', 'claude', 'agy', 'zcode')),
+    CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex', 'claude', 'agy', 'zcode')),
     CONSTRAINT platform_cloud_agents_pkey PRIMARY KEY (engine)
 );
 
@@ -132,7 +131,7 @@ CREATE TABLE projects (
 );
 
 CREATE TABLE bots (
-    chat_engine text NOT NULL DEFAULT 'pi' CHECK (chat_engine IN ('pi','codex','claude','agy','zcode')),
+    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
@@ -288,7 +287,7 @@ CREATE TABLE bot_sessions (
     external_session_id text DEFAULT ''::text NOT NULL,
     source_bot_id text,
     collaboration_id text,
-    CONSTRAINT bot_sessions_chat_engine_check CHECK (((chat_engine IS NULL) OR (chat_engine = ANY (ARRAY['pi'::text, 'codex'::text, 'claude'::text, 'agy'::text, 'zcode'::text])))),
+    CONSTRAINT bot_sessions_chat_engine_check CHECK (((chat_engine IS NULL) OR (chat_engine = ANY (ARRAY['codex'::text, 'claude'::text, 'agy'::text, 'zcode'::text])))),
     CONSTRAINT bot_sessions_check CHECK ((has_unread = (unread_count > 0))),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
@@ -651,85 +650,17 @@ CREATE TABLE schedule_run_requests (
     CONSTRAINT schedule_run_requests_pkey PRIMARY KEY (user_id, schedule_id)
 );
 
--- Managed models, usage and quotas
+-- Platform settings and cloud storage
 
 CREATE TABLE platform_settings (
     key text NOT NULL,
     value text NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
+    default_cloud_storage_quota_bytes bigint DEFAULT 5368709120 NOT NULL CHECK (default_cloud_storage_quota_bytes BETWEEN 67108864 AND 10995116277760),
     CONSTRAINT platform_settings_pkey PRIMARY KEY (key)
 );
 
-CREATE TABLE platform_llm_providers (
-    id text NOT NULL,
-    slug text NOT NULL,
-    name text NOT NULL,
-    api text DEFAULT 'openai-completions'::text NOT NULL,
-    base_url text NOT NULL,
-    api_key_env text DEFAULT ''::text NOT NULL,
-    api_key_ciphertext text DEFAULT ''::text NOT NULL,
-    api_key_hint text DEFAULT ''::text NOT NULL,
-    supports_usage_in_streaming boolean DEFAULT true NOT NULL,
-    enabled boolean DEFAULT true NOT NULL,
-    created_at timestamptz DEFAULT now() NOT NULL,
-    updated_at timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT platform_llm_providers_pkey PRIMARY KEY (id),
-    CONSTRAINT platform_llm_providers_slug_key UNIQUE (slug)
-);
-
-CREATE TABLE platform_llm_models (
-    id text NOT NULL,
-    provider_id text NOT NULL,
-    upstream_id text NOT NULL,
-    name text NOT NULL,
-    context_window integer DEFAULT 32000 NOT NULL,
-    max_tokens integer DEFAULT 4096 NOT NULL,
-    reasoning boolean DEFAULT false NOT NULL,
-    input text[] DEFAULT ARRAY['text'::text] NOT NULL,
-    supported_thinking_levels text[] DEFAULT '{}'::text[] NOT NULL,
-    default_thinking text DEFAULT 'off'::text NOT NULL,
-    is_default boolean DEFAULT false NOT NULL,
-    enabled boolean DEFAULT true NOT NULL,
-    sort_order integer DEFAULT 100 NOT NULL,
-    created_at timestamptz DEFAULT now() NOT NULL,
-    updated_at timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT platform_llm_models_pkey PRIMARY KEY (id),
-    CONSTRAINT platform_llm_models_provider_id_upstream_id_key UNIQUE (provider_id, upstream_id)
-);
-
-CREATE TABLE llm_usage_records (
-    id text NOT NULL,
-    user_id text NOT NULL,
-    node_id text,
-    source text NOT NULL,
-    provider text NOT NULL,
-    model text NOT NULL,
-    prompt_tokens bigint,
-    completion_tokens bigint,
-    total_tokens bigint,
-    status text NOT NULL,
-    error_code text,
-    latency_ms bigint NOT NULL,
-    created_at timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT llm_usage_records_completion_tokens_check CHECK ((completion_tokens >= 0)),
-    CONSTRAINT llm_usage_records_latency_ms_check CHECK ((latency_ms >= 0)),
-    CONSTRAINT llm_usage_records_prompt_tokens_check CHECK ((prompt_tokens >= 0)),
-    CONSTRAINT llm_usage_records_source_check CHECK ((source = ANY (ARRAY['pi'::text, 'api'::text]))),
-    CONSTRAINT llm_usage_records_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text, 'usage_unavailable'::text]))),
-    CONSTRAINT llm_usage_records_total_tokens_check CHECK ((total_tokens >= 0)),
-    CONSTRAINT llm_usage_records_pkey PRIMARY KEY (id)
-);
-
-CREATE TABLE user_llm_quotas (
-    user_id text NOT NULL,
-    enabled boolean DEFAULT true NOT NULL,
-    daily_token_limit bigint,
-    monthly_token_limit bigint,
-    updated_at timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT user_llm_quotas_daily_token_limit_check CHECK ((daily_token_limit >= 0)),
-    CONSTRAINT user_llm_quotas_monthly_token_limit_check CHECK ((monthly_token_limit >= 0)),
-    CONSTRAINT user_llm_quotas_pkey PRIMARY KEY (user_id)
-);
+INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}');
 
 -- Committed events and workspace delta checkpoints
 
@@ -820,14 +751,8 @@ ALTER TABLE ONLY items
 ALTER TABLE ONLY items
     ADD CONSTRAINT items_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY llm_usage_records
-    ADD CONSTRAINT llm_usage_records_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY node_agents
     ADD CONSTRAINT node_agents_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY platform_llm_models
-    ADD CONSTRAINT platform_llm_models_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES platform_llm_providers(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY project_bots
     ADD CONSTRAINT project_bots_user_id_bot_id_fkey FOREIGN KEY (user_id, bot_id) REFERENCES bots(user_id, id) ON DELETE CASCADE;
@@ -898,9 +823,6 @@ ALTER TABLE ONLY skills
 ALTER TABLE ONLY skills
     ADD CONSTRAINT skills_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY user_llm_quotas
-    ADD CONSTRAINT user_llm_quotas_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY user_notifications
     ADD CONSTRAINT user_notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
@@ -940,10 +862,8 @@ CREATE UNIQUE INDEX bot_webhook_delivery_dedup ON bot_webhook_deliveries USING b
 CREATE INDEX bot_webhook_delivery_queue ON bot_webhook_deliveries USING btree (created_at, id) WHERE (status = 'accepted'::text);
 CREATE INDEX bot_webhook_delivery_recent ON bot_webhook_deliveries USING btree (webhook_id, created_at DESC);
 CREATE INDEX bot_webhook_delivery_session_queue ON bot_webhook_deliveries USING btree (session_id, created_at, id) WHERE (status = 'accepted'::text);
-CREATE INDEX llm_usage_records_user_created_idx ON llm_usage_records USING btree (user_id, created_at DESC);
 CREATE UNIQUE INDEX one_secretary_per_user ON bots USING btree (user_id) WHERE (kind = 'secretary'::text);
 CREATE INDEX personal_chat_recent ON bot_sessions USING btree (user_id, bot_id, last_message_at DESC, id);
-CREATE UNIQUE INDEX platform_llm_single_default ON platform_llm_models USING btree (is_default) WHERE is_default;
 CREATE INDEX project_bots_member ON project_bots USING btree (user_id, bot_id);
 CREATE INDEX project_group_bots_member ON project_group_bots USING btree (user_id, bot_id);
 CREATE INDEX scheduled_tasks_due_idx ON scheduled_tasks USING btree (status, enabled, next_run_at);
@@ -1459,7 +1379,7 @@ CREATE TRIGGER collaboration_target_attention AFTER UPDATE OF needs_you ON bot_s
 -- Fixed platform and workspace synchronization seed rows.
 
 INSERT INTO platform_cloud_agents(engine, enabled)
-VALUES ('pi', true), ('codex', false), ('claude', false), ('agy', false), ('zcode', false)
+VALUES ('codex', false), ('claude', false), ('agy', false), ('zcode', false)
 ON CONFLICT (engine) DO NOTHING;
 
 INSERT INTO workspace_sync_meta(singleton) VALUES (true) ON CONFLICT (singleton) DO NOTHING;
@@ -1569,7 +1489,7 @@ BEGIN
             NEW.active_turn_engine := NULL;
             NEW.active_turn_generation := NULL;
         ELSE
-            NEW.active_turn_engine := coalesce(NEW.chat_engine, 'pi');
+            NEW.active_turn_engine := nullif(NEW.chat_engine, '');
             NEW.active_turn_generation := NEW.engine_generation;
             IF NEW.engine_handoff IS NOT NULL THEN
                 NEW.engine_handoff := NEW.engine_handoff || '{"started":true}'::jsonb;
@@ -2198,16 +2118,17 @@ ALTER TABLE session_messages ADD COLUMN IF NOT EXISTS history_audience text NOT 
 
 -- User CLI profiles contain selections only. Never persist login secrets.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_preferences jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE users ADD COLUMN cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS auth_kind text NOT NULL DEFAULT '';
 ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
-    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('pi','codex','claude','custom','agy','zcode','gemini'));
+    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini'));
 ALTER TABLE node_agents DROP CONSTRAINT IF EXISTS node_agents_engine_check,
-    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('pi','codex','claude','custom','agy','zcode','gemini'));
+    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini'));
 ALTER TABLE platform_cloud_agents DROP CONSTRAINT IF EXISTS platform_cloud_agents_engine_check,
-    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('pi','codex','claude','agy','zcode','gemini'));
+    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini'));
 ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check,
-    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('pi','codex','claude','agy','zcode','gemini'));
+    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini'));
 ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_check,
-    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('pi','codex','claude','agy','zcode','gemini'));
+    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini'));
 INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false) ON CONFLICT DO NOTHING;
 INSERT INTO platform_settings(key,value) VALUES ('user_managed_models','true') ON CONFLICT DO NOTHING;

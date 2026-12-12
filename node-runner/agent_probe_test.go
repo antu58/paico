@@ -20,7 +20,7 @@ func isolatedAgentHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, key := range []string{"CODEX_HOME", "PI_CODING_AGENT_DIR", "SKIFF_AGENT_CONFIG", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "ZCODE_API_KEY"} {
+	for _, key := range []string{"CODEX_HOME", "SKIFF_AGENT_CONFIG", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "ZCODE_API_KEY"} {
 		t.Setenv(key, "")
 	}
 	return home
@@ -44,8 +44,8 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	check := func(status string) []protocol.AgentProbeStatus {
 		t.Helper()
 		rows := probeAgents(context.Background(), nil, true, false)
-		if len(rows) != 6 {
-			t.Fatalf("expected six probes: %+v", rows)
+		if len(rows) != 5 {
+			t.Fatalf("expected five probes: %+v", rows)
 		}
 		for _, p := range rows {
 			if p.Status != status || p.Found != (status != "not_installed") || p.Runnable != (status == "available") || p.Available != p.Runnable || p.Reason != "" {
@@ -59,7 +59,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	}
 	check("not_installed")
 	for _, name := range externalEngines {
-		writeAgentFixture(t, home, "bin/"+name, "#!/bin/sh\ncase \"$1\" in --version) printf 'fixture 1.2.3\\n';; models) if [ -f \"$HOME/agy-ready\" ]; then printf '%s\\n' '{\"models\":[\"gemini-fixture\",\"claude-fixture\"],\"default_model\":\"gemini-fixture\",\"default_thinking\":\"xhigh\"}'; else printf 'not logged in\\n'; fi;; --list-models) printf 'provider model context max\\nfixture pi-fixture 1000 100\\n';; esac\n", 0700)
+		writeAgentFixture(t, home, "bin/"+name, "#!/bin/sh\ncase \"$1\" in --version) printf 'fixture 1.2.3\\n';; models) if [ -f \"$HOME/agy-ready\" ]; then printf '%s\\n' '{\"models\":[\"gemini-fixture\",\"claude-fixture\"],\"default_model\":\"gemini-fixture\",\"default_thinking\":\"xhigh\"}'; else printf 'not logged in\\n'; fi;; esac\n", 0700)
 	}
 	check("unavailable")
 	for file, content := range map[string]string{
@@ -70,9 +70,6 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		".claude/settings.json":                 `{"model":"opus","effortLevel":"max"}`,
 		".gemini/antigravity-cli/settings.json": `{"model":"gemini-fixture"}`,
 		"agy-ready":                             "yes",
-		".pi/agent/auth.json":                   `{"fixture":{"type":"api_key","key":"fixture-private"}}`,
-		".pi/agent/settings.json":               `{"defaultProvider":"fixture","defaultModel":"pi-fixture","defaultThinkingLevel":"minimal"}`,
-		".pi/agent/models.json":                 `{"providers":{"fixture":{"models":[{"id":"pi-fixture"},{"id":"pi-second"}]}}}`,
 		".gemini/oauth_creds.json":              `{"refresh_token":"synthetic"}`,
 		".gemini/settings.json":                 `{"model":{"name":"gemini-3-flash"},"models":["gemini-3-flash","gemini-4-pro"]}`,
 		".zcode/config.json":                    `{"apiKey":"fixture-private","model":"zcode-fixture","thinking":"high","models":["zcode-fixture","zcode-second"]}`,
@@ -80,7 +77,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		writeAgentFixture(t, home, file, content, 0600)
 	}
 	rows := check("available")
-	defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "pi": {"fixture/pi-fixture", "minimal"}, "zcode": {"zcode-fixture", "high"}}
+	defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 	for _, p := range rows {
 		if [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) < 2 {
 			t.Fatalf("capabilities missing: %+v", p)
@@ -102,7 +99,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		}
 	}
 	detected, statuses := reportAgentProbes(context.Background(), config{}, false)
-	if len(*detected) != 6 {
+	if len(*detected) != 5 {
 		t.Fatalf("detected: %+v", *detected)
 	}
 	local, _ := json.Marshal(rows)
@@ -343,9 +340,6 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 		".gemini/antigravity-cli/antigravity-oauth-token": "fixture",
 
 		".gemini/antigravity-cli/settings.json": `{"model":{"name":"gemini-local","effort":"xhigh"}}`,
-		".pi/agent/auth.json":                   `{"fixture":{"type":"api_key","key":"fixture"}}`,
-		".pi/agent/settings.json":               `{"defaultProvider":"fixture","defaultModel":"pi-fixture","defaultThinkingLevel":"minimal"}`,
-		".pi/agent/models.json":                 `{"providers":{"fixture":{"models":[{"id":"pi-fixture"},{"id":"pi-second"}]}}}`,
 		".gemini/oauth_creds.json":              `{"refresh_token":"synthetic"}`,
 		".gemini/settings.json":                 `{"model":{"name":"gemini-3-flash"},"models":["gemini-3-flash","gemini-4-pro"]}`,
 		".zcode/config.json":                    `{"apiKey":"fixture","model":"zcode-fixture","thinking":"high","models":["zcode-fixture","zcode-second"]}`,
@@ -354,8 +348,8 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 	}
 	check := func(rows []protocol.AgentProbeStatus) {
 		t.Helper()
-		defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "pi": {"fixture/pi-fixture", "minimal"}, "zcode": {"zcode-fixture", "high"}}
-		modelCounts := map[string]int{"gemini": 2, "codex": 2, "claude": 3, "agy": 1, "pi": 2, "zcode": 2}
+		defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+		modelCounts := map[string]int{"gemini": 2, "codex": 2, "claude": 3, "agy": 1, "zcode": 2}
 		if len(rows) != len(externalEngines) {
 			t.Fatalf("expected all six engines: %+v", rows)
 		}

@@ -80,7 +80,7 @@ function previewDecisionSessions(lang: "zh" | "en"): Session[] {
     const request = card.kind === "permission" ? t("请读取项目笔记并整理摘要。", "Read the project notes and prepare a summary.") : t("请整理项目中的笔记。", "Organize the project notes.");
     return {
       ...emptySession("session-" + card.question_id, "bot-orange", title),
-      chat_engine: "pi",
+      chat_engine: "codex",
       needs_you: true, updated_at: timestamp, last_message_at: timestamp, last_message_preview: card.title,
       messages: [
         {message_id: card.question_id + "-user", role: "user", content: request, created_at: timestamp},
@@ -101,7 +101,7 @@ function previewSearchSessions(): Session[] {
         content: i % 2 ? "已记录，继续确认下一项。 / Noted, let's check the next item." : "已整理本次会议的行动清单和验收记录。 / Action items and acceptance notes are ready.",
         created_at: new Date(Date.parse(timestamp) - (8 - i) * 60000).toISOString()})),
     ];
-    return {...emptySession(id, botId, title), chat_engine: "pi", updated_at: timestamp, last_message_at: timestamp,
+    return {...emptySession(id, botId, title), chat_engine: "codex", updated_at: timestamp, last_message_at: timestamp,
       last_message_preview: messages.at(-1)!.content, ...(channel ? {connector_kind: channel, connector_id: "connector-feishu", external_chat_id: id} : {}),
       ...(closed ? {closed_at: resetIn(-ageHours + 1)} : {}), messages};
   };
@@ -178,7 +178,6 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     avatar_sha256: null,
     avatar_updated_at: null,
   },
-  settings: { model: "默认模型" },
   attachment_drafts: [],
   project_code_next:4,group_code_next:2,
   schedules: previewSchedules(lang),
@@ -196,7 +195,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
         "# MEMORY.md\n\n· 优先遵循项目内的 AGENTS.md。\n· 重要决策需要负责人确认。\n· 在项目关联设备开展工作。",
       model: "默认模型",
       thinking: "medium",
-      default_agent_id: "agent-cloud-pi",
+      default_agent_id: "agent-cloud-codex",
       skill_ids: ["skill-review", "skill-docs"],
       connectors: [
         {id:"connector-feishu", bot_id:"bot-orange", name:lang === "zh" ? "研发群" : "Engineering", kind:"feishu", enabled:true, configured:true, status:"connected",
@@ -220,19 +219,19 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       memory: "# MEMORY.md\n\n暂无记录。",
       model: "默认模型",
       thinking: "low",
-      default_agent_id: "agent-cloud-pi",
+      default_agent_id: "agent-cloud-codex",
       skill_ids: ["skill-docs"],
     },
-    {bot_id:"bot-secretary",project_id:null,kind:"secretary",is_protected:true,role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",memory:"# 个人工作台",model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-pi",skill_ids:[]},
-    {bot_id:"bot-server",project_id:null,kind:"project",is_protected:false,role_kind:"member",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理服务端项目",memory:"# 项目背景：Go 云端大脑与业务服务",model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-pi",skill_ids:[]},
-    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",project_id:null,kind:"project" as const,role_kind:"member",role_type:"project_manager",is_protected:false,name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理项目",memory:"# 项目管理："+project,model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-pi",skill_ids:[]})),
+    {bot_id:"bot-secretary",project_id:null,kind:"secretary",is_protected:true,role_type:"secretary",name:"艾拉",summary:"协助安排个人事务、创建项目并协调派派之间的协作",avatar:ellaAvatarId,color:"teal",soul:"你的个人工作台总入口",memory:"# 个人工作台",model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-codex",skill_ids:[]},
+    {bot_id:"bot-server",project_id:null,kind:"project",is_protected:false,role_kind:"member",role_type:"project_manager",name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理服务端项目",memory:"# 项目背景：Go 云端大脑与业务服务",model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-codex",skill_ids:[]},
+    ...["web","notes"].map(project=>({bot_id:"bot-"+project+"-manager",project_id:null,kind:"project" as const,role_kind:"member",role_type:"project_manager",is_protected:false,name:"项目经理",summary:"负责项目目标、计划、进度与派派协作",avatar:"mascot:seraph",color:"teal",soul:"管理项目",memory:"# 项目管理："+project,model:"默认模型",thinking:"medium",default_agent_id:"agent-cloud-codex",skill_ids:[]})),
   ],
   // The secretary is always pinned above project groups.
   sessions: [
     {
       session_id: "session-launch",
       connector_kind:"feishu", connector_id:"connector-feishu", external_chat_id:"engineering-preview",
-      chat_engine: "pi",
+      chat_engine: "codex",
       bot_id: "bot-orange",
       title: "派派协作 MVP 产品计划",
       updated_at: "2026-12-05T13:25:00Z",
@@ -257,7 +256,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
           message_id: "m2",
           role: "assistant",
           content:
-            "好的，我先按 **云端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **云端大脑**：统一派派、Skill 与项目权限，默认云端 Pi 开箱即用。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
+            "好的，我先按 **云端、设备、客户端** 三条主线拆解一期范围。\n\n### 一期交付重点\n\n- **云端大脑**：统一派派、Skill 与项目权限，云电脑可连接外部智能体。\n- **设备**：接入本机 Agent，按项目关联设备执行。\n- **多端体验**：Web 与桌面端共享界面，手机随时确认任务。\n\n请先确认一期范围，我会据此细化开发计划。",
           thinking:
             "先以已确认的产品边界为准，按独立模块拆解。交互设计需要负责人确认后再推进。",
           item_ids: ["item-scope"],
@@ -296,7 +295,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     {
       session_id: "session-schedule-daily",
-      chat_engine: "pi",
+      chat_engine: "codex",
       bot_id: "bot-server",
       title: "每日项目简报",
       updated_at: "2026-12-06T01:00:00Z",
@@ -322,7 +321,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       worker_id: "worker-web",
       bot_id: "bot-orange",
       title: "梳理前端工作台结构",
-      agent_id: "agent-cloud-pi",
+      agent_id: "agent-cloud-codex",
       status: "running",
       progress: 65,
       detail: "正在整理页面模块与交互骨架",
@@ -440,8 +439,9 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       agent_probes:previewAgentProbes.filter(p=>p.engine==="agy").map(p=>({
         ...p, models:p.models?.map(m=>({...m,name:m.id==="agy/standard"?"Gemini 4 Neon":"Fast"})),
       })),
+      default_worker_engine: "codex",
       agents: [
-        { agent_id: "agent-cloud-pi", kind: "pi", enabled: true, is_builtin: true, auth_status:"authenticated", ready:true, quota:{scope:"shared",windows:[{name:"7天窗口",used_percent:10,resets_at:resetIn(120)}]} },
+        { agent_id: "agent-cloud-codex", kind: "codex", enabled: true, name:"Codex", auth_status:"authenticated", ready:true, quota:{scope:"shared",windows:[{name:"7天窗口",used_percent:10,resets_at:resetIn(120)}]} },
         { agent_id: "agent-cloud-agy", kind: "agy", name:"Agy", enabled:true, ready:true, runnable:true, auth_status:"authenticated", quota:agyQuota("shared") },
       ],
     },
@@ -459,8 +459,8 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       supports_remote_desktop: true,
       online: true,
       agent_probes:previewAgentProbes,
+      default_worker_engine: "codex",
       agents: [
-        {agent_id:"agent-mac-default",kind:"pi",name:"默认",enabled:true,is_builtin:true,auth_status:"authenticated",ready:true},
         { agent_id: "agent-mac-codex", kind: "codex", enabled: true, model:"gpt-6.2-sol",thinking:"xhigh",quota:{scope:"user",windows:[{name:"5小时窗口",used_percent:22,resets_at:resetIn(3+20/60)},{name:"7天窗口",used_percent:54,resets_at:resetIn(4*24+17)}]} },
         { agent_id: "agent-mac-agy", kind: "agy", enabled: true, quota:agyQuota("user") },
       ],
@@ -531,7 +531,7 @@ export function previewProjectTasks(lang: "zh" | "en", pills: "single" | "dual")
     session_title:decisionSession.title, title:decision.title, description:decision.summary, status:"waiting_user", created_at:"2026-12-05T13:24:00Z"};
   const tasks = pills === "dual" ? [run, waiting, queued] : [run, queued];
   const messages = directedMessages(lang, "queued");
-  const release: Session = {...emptySession(run.session_id, run.bot_id, run.session_title), chat_engine:"pi", status:"running",
+  const release: Session = {...emptySession(run.session_id, run.bot_id, run.session_title), chat_engine:"codex", status:"running",
     messages, worker_ids:[run.worker_id], last_message_at:messages[1].created_at,
     updated_at:messages[1].created_at, last_message_preview:messages[1].content};
   return {...state,

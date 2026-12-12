@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Ordinary chat integration checks using real local Gateway, DB and Pi RPC.
-Only a deterministic plain-text model transport is substituted; no task tools
-or execution processes are invoked. Run against the dedicated local stack only.
+"""Ordinary chat checks using a dedicated stack with chat-cli-fixture.cjs.
+The fixture must be selected as the platform chat engine before running.
 SKIFF_LOCAL_CONFIG_DIR may identify the running stack's deployment directory.
-Optional trailing arguments run a browser command while the test provider is live.
+Optional trailing arguments run a browser command after the API checks.
 Use --browser-only before that command to avoid repeating API checks.
 """
 import concurrent.futures
@@ -19,41 +18,13 @@ CONFIG = Path(os.environ.get("SKIFF_LOCAL_CONFIG_DIR", Path(__file__).resolve().
 sys.path.insert(0, str(CONFIG))
 from login import login_registered as login, Client  # noqa: E402
 from verify_quota_registration import set_user_quota
-from model_fixture import managed_model
-
-COMPOSE = ["docker", "compose", "-p", os.getenv("SKIFF_COMPOSE_PROJECT", "skiff-local"), "-f", str(CONFIG / "docker-compose.yml"), "--env-file", str(CONFIG / ".env")]
-MODEL = "skiff-chat-fixture/chat-test"
-FIXTURE = '''
-import http from "node:http";
-const server = http.createServer(async (req,res) => {
-  if (req.method !== "POST" || req.url !== "/v1/chat/completions") { res.writeHead(404).end(); return; }
-  const chunks=[];
-  for await (const chunk of req) chunks.push(chunk);
-  const body=JSON.parse(Buffer.concat(chunks));
-  const last=[...body.messages].reverse().find(m=>m.role==="user");
-  const prompt=typeof last.content==="string"?last.content:last.content.map(x=>x.text||"").join("");
-  if(prompt==="test model failure") { res.writeHead(400,{"Content-Type":"application/json"}); res.end(JSON.stringify({error:{message:"fixture failure",type:"invalid_request_error"}})); return; }
-  await new Promise(resolve=>setTimeout(resolve,1300));
-  const chunk=(delta,finish_reason=null)=>({id:"chat-session-fixture",object:"chat.completion.chunk",created:Math.floor(Date.now()/1000),model:body.model,choices:[{index:0,delta,finish_reason}]});
-  res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
-  for(const value of [chunk({role:"assistant"}),chunk({content:"普通聊天测试回复："+prompt}),chunk({},"stop")])res.write("data: "+JSON.stringify(value)+"\\n\\n");
-  res.end("data: [DONE]\\n\\n");
-});
-server.listen(19893,"127.0.0.1",()=>console.log("READY "+process.pid));
-'''
-
-
-def provider():
-    return managed_model(COMPOSE, "skiff-chat-fixture", "chat-test", 19893, FIXTURE)
-
-
 def check_sessions():
     suffix = secrets.token_hex(5)
     owner = login(f"chat-owner-{suffix}@skiff.test")
     other = login(f"chat-other-{suffix}@skiff.test")
     base = "/api/v1"
     project = owner.request(base+"/projects","POST",{"name":"Chat fixture","description":"Verify ordinary chat session behavior"},201)["id"]
-    bot = owner.request(base + "/bots", "POST", {"name": "Ordinary Chat Fixture", "project_id":project,"model": MODEL, "thinking": "off"}, 201)["id"]
+    bot = owner.request(base + "/bots", "POST", {"name": "Ordinary Chat Fixture", "project_id":project}, 201)["id"]
     bot2 = owner.request(base + "/bots", "POST", {"name": "Other Pai","project_id":project}, 201)["id"]
     bot_path = f"/api/v1/bots/{bot}"
     bot2_path = f"/api/v1/bots/{bot2}"
@@ -114,7 +85,7 @@ def check_sessions():
             task.result()
         owner.request(sp(a) + "/messages", expected=404)
         assert all(x["id"] != a for x in list_sessions())
-        # A deterministic provider failure must return idle, retaining the user message.
+        # A deterministic CLI failure must return idle, retaining the user message.
         failed = owner.request(bot2_path + "/sessions", "POST", {}, 201)["id"]
         owner.request(bot2_path + "/chat", "POST", {"session_id": failed, "message": "test model failure"}, 503)
         assert owner.request(bot2_path + "/sessions")["items"][0]["status"] == "idle"
@@ -123,7 +94,7 @@ def check_sessions():
         owner.request(sp(b), "DELETE", expected=204)
         print("PASS: authenticated session CRUD, owner boundaries, ordinary text reply, unread/read/needs-you, running conflict, error/reset/delete fencing", flush=True)
         # Exercise the runtime's admission too: the incoming prompt fits,
-        # but materializing the model/Skill/system files for a new RPC does not.
+        # but materializing the model/Skill/system files for a new CLI session does not.
         fresh=owner.request(sessions,"POST",{},201)["id"]
         me=owner.request("/api/me")
         uid=me["user_id"]
@@ -157,8 +128,7 @@ if __name__ == "__main__":
         args.pop(0)
         if not args:
             raise SystemExit("--browser-only requires a command")
-    with provider():
-        if not browser_only:
-            check_sessions()
-        if args:
-            subprocess.run(args, check=True)
+    if not browser_only:
+        check_sessions()
+    if args:
+        subprocess.run(args, check=True)

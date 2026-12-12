@@ -27,7 +27,7 @@ type foregroundJob struct {
 	engineErr                                                                 error
 	options                                                                   input
 	pendingProposal, replay                                                   bool
-	images                                                                    []piImage
+	images                                                                    []chatImage
 	attachments                                                               []attachmentMetadata
 	// Bound attachments are read again after the claim, not copied into the
 	// queue payload. Only object metadata is durable in PostgreSQL.

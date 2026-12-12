@@ -222,7 +222,7 @@ func (s *liveChatStream) publish(bus eventbus.Bus, kind string, p chatStreamPayl
 
 func (s *liveChatStream) run(bus eventbus.Bus, registry *chatStreamRegistry) {
 	defer close(s.done)
-	// Loss of Pub/Sub is recoverable by prefix snapshot, never by blocking Pi.
+	// Loss of Pub/Sub is recoverable by prefix snapshot, never by blocking the CLI.
 	if !s.publish(bus, "chat.stream.start", s.payload()) {
 		s.mu.Lock()
 		if s.status == "" {

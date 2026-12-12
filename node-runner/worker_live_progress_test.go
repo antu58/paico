@@ -23,10 +23,6 @@ func TestLiveProgressEngineEvents(t *testing.T) {
 {"event":"step_update","step_update":{"step_index":3,"step_type":"CORTEX_STEP_TYPE_RUN_COMMAND","command":"go build"}}`, "go build", "正在检查", "command"},
 		{"claude", `{"type":"system","subtype":"init"}
 {"type":"assistant","message":{"content":[{"type":"text","text":"找到实现"},{"type":"tool_use","name":"Bash","input":{"command":"go test ./..."}}]}}`, "Bash go test ./...", "找到实现", "tool"},
-		{"pi", `{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"Check files"}]}}
-{"type":"tool_execution_start","toolName":"read","toolCallId":"fixture","args":{"path":"/work/project/main.go"}}`, "read /work/project/main.go", "Check files", "tool"},
-		{"builtin_pi", `{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"Check files"}]}}
-{"type":"tool_execution_start","toolName":"read","toolCallId":"fixture","args":{"path":"/work/project/main.go"}}`, "read /work/project/main.go", "Check files", "tool"},
 		{"zcode", "building /work/project\n\nchecking tests", "checking tests", "building /work/project", "output"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
@@ -108,7 +104,7 @@ func TestLiveProgressBoundedAndRedacted(t *testing.T) {
 func TestLiveProgressWaitingQuestion(t *testing.T) {
 	conn, frames := workerSocket(t)
 	id := strings.Repeat("a", 32)
-	conn.liveProgress.enqueue(id, "pi", 1)
+	conn.liveProgress.enqueue(id, "codex", 1)
 	conn.questionWorker(id, &protocol.WorkerQuestionPayload{Title: "需要确认", Summary: "请选择目录"})
 	requireFrame(t, frames, protocol.WorkerQuestion, id)
 	p := conn.liveProgress.snapshot(id)

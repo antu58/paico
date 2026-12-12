@@ -40,11 +40,9 @@ import {
   type Session,
   type Message,
   type Item,
-  type Settings,
-  type ManagedModelList,
   type ResetCredits,
   type ResetCreditResult,
-  type ManagedModel,
+  type AgentModel,
   type AgentCapability,
   type UserNotification,
   type UserProfile,
@@ -75,7 +73,7 @@ type WorkspaceSnapshot = {
 };
 const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,worker_ids:m.worker_ids||[],workers:m.workers||[],status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,item_ids:m.item_id?[m.item_id]:m.item_ids||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.status,active_turn_id:row.active_turn_id,unread_count:row.unread_count,has_unread:row.has_unread,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],worker_ids:row.worker_ids||[],workers:row.workers||[],messages:(row.messages||[]).map(mapMessage)});
-const publicModels = (rows: unknown): ManagedModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
+const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
 function mapSkill(s: Row): Skill {
@@ -89,12 +87,8 @@ function mapSkill(s: Row): Skill {
   };
 }
 const agentId = (node: string, engine: string) => node + ":" + engine;
-const defaultSettings: Settings = {
-  model: "",
-};
 const blank = (): Workspace => ({
   account: null,
-  settings: defaultSettings,
   bots: [],
   sessions: [],
   items: [],
@@ -136,7 +130,6 @@ export function createRemoteApi(base: string): SkiffApi {
   let cacheIdentity="", cursor="";
   let unfilteredCache=blank();
   let offlineSinceLastLoad=false;
-  const settingsKey = () => "skiff.remote.settings." + subject;
   async function request<T = Row>(
     path: string,
     method = "GET",
@@ -227,7 +220,7 @@ export function createRemoteApi(base: string): SkiffApi {
         const session=getAuth();
         if(!session)return;
         await bridge.configureRunner({
-          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>["pi","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
+          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>["gemini","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
         });
         if(!current())return;
         const started=await bridge.startRunner();
@@ -392,7 +385,7 @@ export function createRemoteApi(base: string): SkiffApi {
       default_worker_engine: n.default_worker_engine || null,
       agent_probes:publicAgentProbes(n.agent_probes),
       agents: (n.agents || []).map((a: Row) => ({
-        agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,is_builtin:a.is_builtin,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
+        agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
       })),
     })) : previous.nodes;
     if (nodes && localNodeId) {
@@ -431,13 +424,6 @@ export function createRemoteApi(base: string): SkiffApi {
     const mappedSkills=skills?skills.filter(s=>s.builtin!==true).map(mapSkill):previous.skills;
     const ordinary:Session[]=(snapshot.sessions||[]).map(mapSession);
     const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
-    let settings = defaultSettings;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(settingsKey()) || "null");
-      settings = { model: typeof saved?.model === "string" ? saved.model : defaultSettings.model };
-    } catch {
-      /* default */
-    }
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
     signal?.throwIfAborted();
     const next:Workspace = {
@@ -445,7 +431,6 @@ export function createRemoteApi(base: string): SkiffApi {
       cloud_setup: snapshot.cloud_setup === undefined ? previous.cloud_setup : snapshot.cloud_setup,
       profile,
       avatar_pool,
-      settings,
       bots: mappedBots,
       collaborations: snapshot.collaborations ?? previous.collaborations,
       sessions,
@@ -541,9 +526,6 @@ export function createRemoteApi(base: string): SkiffApi {
       case "account.login":
         return load();
       case "account.logout":
-        if (subject) {
-          sessionStorage.removeItem(settingsKey());
-        }
         await clearUserAvatarCache();
         await signOut();
         return load();
@@ -680,7 +662,7 @@ export function createRemoteApi(base: string): SkiffApi {
           server: gateway,
           user_id: userId,
           token: getAuth()!.token,
-          agents: a.node.agents.filter(x=>["codex","claude","agy","zcode","pi"].includes(x.kind)).map((x) => ({
+          agents: a.node.agents.filter(x=>["codex","claude","agy","zcode","gemini"].includes(x.kind)).map((x) => ({
             kind: x.kind,
             enabled: x.enabled,
           })),
@@ -720,12 +702,6 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/schedules/"+encodeURIComponent(a.schedule_id)+"/run","POST");break;
       case "schedule.delete":
         await write("/schedules/"+encodeURIComponent(a.schedule_id),"DELETE");break;
-      case "settings.save":
-        sessionStorage.setItem(
-          settingsKey(),
-          JSON.stringify({ ...defaultSettings, model: a.settings.model }),
-        );
-        break;
     }
     const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")||a.type==="project.node.relation"?["projects"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer"].includes(a.type)?[a.session_id]:undefined});
     return { ...state, created_id, created_session_id, has_active_workers };
@@ -733,7 +709,7 @@ export function createRemoteApi(base: string): SkiffApi {
   async function syncLocalAgents(nodeId: string) {
     if (!desktop || !cache.nodes.find(n=>n.node_id===nodeId)?.local) return;
     const agents=await get("/nodes/"+encodeURIComponent(nodeId)+"/agents");
-    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>["pi","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
+    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>["gemini","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
   }
   return {
     mode: "remote",
@@ -820,11 +796,6 @@ export function createRemoteApi(base: string): SkiffApi {
     updateCloudPreferences: value => request("/api/v1/cloud/preferences","PATCH",value),
     deleteCloudAgent: (engine,confirm) => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}${confirm ? "?confirm=true" : ""}`,"DELETE"),
     chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
-    async managedModels(signal) {
-      const catalog=await request<ManagedModelList>("/api/v1/llm/v1/models","GET",undefined,signal);
-      // Consume only the public catalog fields. No upstream credentials or config are retained.
-      return {data:publicModels(catalog.data),default_model:typeof catalog.default_model==="string"?catalog.default_model:undefined,...(typeof catalog.default_thinking==="string"?{default_thinking:catalog.default_thinking}:{})};
-    },
     async probeNodeAgents(nodeId) {
       const identity=authIdentity();
       const result=await request<ProbeNodeAgentsResult>(path("/nodes/"+encodeURIComponent(nodeId)+"/probe-agents"),"POST");

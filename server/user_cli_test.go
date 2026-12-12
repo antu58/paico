@@ -113,7 +113,7 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 		return call("POST", "/bots/"+bot+"/chat", "plainChat", `{"message":"hello","session_id":"`+session+`"}`, status)
 	}
 	work := func(status int) map[string]any {
-		return call("POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"fixture","node_id":"cloud","engine":"pi"}`, status)
+		return call("POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"fixture","node_id":"cloud","engine":"claude"}`, status)
 	}
 	for _, out := range []map[string]any{chat(409), work(409)} {
 		if out["code"] != "CLOUD_AGENT_SETUP_REQUIRED" {
@@ -220,14 +220,23 @@ func TestPlatformModelPolicy(t *testing.T) {
 	if !a.userManaged() || change(managed, 409)["code"] != "PLATFORM_MODEL_REQUIRED" {
 		t.Fatal("empty platform enabled")
 	}
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "synthetic-credential")
-	change(`{"exec":{"engine":"pi","model":"fixture/one","thinking":"off"}}`, 200)
+	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jsonOut(w, 200, map[string]any{"scanned_at": time.Now(), "probes": []protocol.AgentProbeStatus{testCLIProbe()}})
+	}))
+	defer rt.Close()
+	a.runtimeURL = rt.URL
+	a.refreshCloudAgents(ctx, true, true)
+	change(`{"engine":"claude","model":"fixture/one","thinking":"off"}`, 200)
+	change(managed, 409)
+	change(`{"exec":{"engine":"claude","model":"fixture/one","thinking":"off"}}`, 409)
+	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-agents/claude", "", `{"enabled":true}`, true, 200)
+	change(`{"exec":{"engine":"claude","model":"fixture/one","thinking":"off"}}`, 200)
 	if change(managed, 200)["user_managed_models"] != false {
 		t.Fatal("not switched")
 	}
 	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "user_cli")
 	a.loadCloudPolicy(ctx)
-	blocked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-agents/pi", "", `{"enabled":false}`, true, 409))
+	blocked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-agents/claude", "", `{"enabled":false}`, true, 409))
 	if blocked["code"] != "PLATFORM_MODEL_REQUIRED" {
 		t.Fatal("disabled last engine")
 	}
@@ -236,17 +245,10 @@ func TestPlatformModelPolicy(t *testing.T) {
 		t.Fatal(view)
 	}
 	callPlatform(t, a, "POST", "/api/v1/cloud/agents/codex/login/start", "startCloudLogin", "", false, 409)
-	var provider, model string
-	must(a.db.QueryRow("SELECT provider_id,id FROM platform_llm_models WHERE upstream_id='one'").Scan(&provider, &model))
-	for _, target := range []string{"models/" + model, "providers/" + provider} {
-		callPlatform(t, a, "DELETE", "/api/v1/admin/llm/"+target, "", "", true, 409)
-		callPlatform(t, a, "PATCH", "/api/v1/admin/llm/"+target, "", `{"enabled":false}`, true, 409)
-	}
 	change(`{"user_managed_models":true}`, 200)
 	t.Setenv("SKIFF_CLOUD_AUTH_MODE", "platform_managed")
 	a.loadCloudPolicy(ctx)
 	if !a.userManaged() {
 		t.Fatal("environment overrode saved policy")
 	}
-	callPlatform(t, a, "DELETE", "/api/v1/admin/llm/providers/"+provider, "", "", true, 204)
 }

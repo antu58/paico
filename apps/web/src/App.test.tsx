@@ -297,11 +297,11 @@ describe("personal Cloud Computer", () => {
   });
 
   it("does not request a personal catalog or expose edits in platform mode",async()=>{
-    const fixture=useCloudFixture("platform"), list=vi.spyOn(fixture,"listCloudAgents"), managed=vi.spyOn(fixture,"managedModels");
+    const fixture=useCloudFixture("platform"), list=vi.spyOn(fixture,"listCloudAgents");
     await render();await cloudDevice();
     expect(host.textContent).toContain("Managed by the platform");
     expect(host.querySelector(".cloud-model-fields,.cloud-add,.cloud-signed-in-list")).toBeNull();
-    expect(list).not.toHaveBeenCalled();expect(managed).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
     await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(el=>el.textContent?.includes("Dev Mac"))!);
     expect(host.querySelector(".node-add-agent")).not.toBeNull();
   });
@@ -1702,7 +1702,7 @@ describe("composer toolbar", () => {
     const chat = fixture.sessions[0];
     chat.messages = [
       {message_id:"prior-message",role:"user",content:"Previous chat",created_at:new Date().toISOString()},
-      {message_id:"old-switch",role:"system",content:"Historical switch",created_at:new Date().toISOString(),engine_switch:{from_engine:"pi",to_engine:"agy",to_model:"agy/standard"}},
+      {message_id:"old-switch",role:"system",content:"Historical switch",created_at:new Date().toISOString(),engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/standard"}},
       {message_id:"other-system",role:"system",content:"Other system message",created_at:new Date().toISOString()},
     ];
     chat.chat_engine = "agy";
@@ -3159,10 +3159,10 @@ it("renames cloud and personal devices, uses the live display name on task cards
 it("updates pending worker and execution confirmation cards using current device aliases, not stale card snapshots",async()=>{
   const state=previewSeed();
   const session=state.sessions.find(s=>s.session_id==="session-preview-permission")!;
-  const routeMessage="已锁定设备 MacBook Pro · pi";
+  const routeMessage="已锁定设备 MacBook Pro · codex";
   session.messages.push({
     message_id:"pending-execution",role:"assistant",content:routeMessage+"。请确认提交本次任务。",created_at:new Date().toISOString(),
-    execution_route:{status:"ready",node_id:"node-mac",node_name:"MacBook Pro",engine:"pi",message:routeMessage}
+    execution_route:{status:"ready",node_id:"node-mac",node_name:"MacBook Pro",engine:"codex",message:routeMessage}
   });
   localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
   await render();

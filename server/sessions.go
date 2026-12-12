@@ -163,7 +163,7 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 			var pending sql.NullString
 			var status, engine string
 			must(t.QueryRowContext(ctx, `SELECT project_relation_state::text,status,COALESCE(active_turn_engine,chat_engine,''),active_turn_id,coalesce(active_turn_generation,0) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&pending, &status, &engine, &endedTurn, &turnGeneration))
-			abortExternal = status == "running" && engine != "" && engine != "pi"
+			abortExternal = status == "running" && engine != ""
 			persistPendingRelationCard(ctx, t, key, pending)
 			exec(ctx, t, `UPDATE session_messages SET status='failed',error='回复中断，请重试' WHERE session_id=$1 AND status='sending' AND EXISTS(SELECT 1 FROM bot_sessions WHERE id=$1 AND user_id=$2)`, key, p.UserID)
 		}
@@ -224,7 +224,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		tx(ctx, conn, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			notificationLock(ctx, t, p.UserID)
-			// A plain Pi turn may finish during attachment cleanup. Read its
+			// A plain CLI turn may finish during attachment cleanup. Read its
 			// final status under a row lock before deciding transcript cleanup.
 			must(t.QueryRowContext(ctx, `SELECT status,COALESCE(active_turn_engine,chat_engine,''),active_turn_id,engine_generation,coalesce(active_turn_generation,0) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&status, &engine, &endedTurn, &generation, &turnGeneration))
 			validate(t)
@@ -235,7 +235,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 			if op != nil {
 				op.complete(ctx, t, p.UserID)
 			}
-			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('cloud_storage.updated',$1,'workspace',$1,'{}')`, p.UserID)
+			exec(ctx, t, storageEventSQL, p.UserID)
 			for gen := 0; gen <= generation; gen++ {
 				removeOperationPath(a.chatRuntimePath(p, bot, key, gen))
 			}
@@ -252,7 +252,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 		}
 	}
 	a.callsMu.Unlock()
-	if status == "running" && engine != "" && engine != "pi" {
+	if status == "running" && engine != "" {
 		a.abortChatTurn(p, key, endedTurn.String, turnGeneration)
 	}
 }
@@ -366,8 +366,8 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	if !externalChatSessionID.MatchString(externalID) {
 		externalID = ""
 	}
-	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET external_session_id=CASE WHEN chat_engine<>'pi' AND active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $6 ELSE external_session_id END,
-        external_session_audience=CASE WHEN chat_engine<>'pi' AND active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $7 ELSE external_session_audience END,
+	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET external_session_id=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $6 ELSE external_session_id END,
+        external_session_audience=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation AND $6<>'' THEN $7 ELSE external_session_audience END,
 		engine_handoff=CASE WHEN active_turn_engine=chat_engine AND active_turn_generation=engine_generation THEN NULL
 			WHEN engine_handoff IS NOT NULL AND engine_handoff->>'from_engine'=active_turn_engine
 			AND (engine_handoff->>'previous_engine_generation')::integer=active_turn_generation AND $6<>''
@@ -391,7 +391,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	return false
 }
 
-func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p actor, bot, key, turn, messageID, name, persona, prompt string, target cloudChatTarget, externalID string, images []piImage, attachments []attachmentMetadata) {
+func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p actor, bot, key, turn, messageID, name, persona, prompt string, target cloudChatTarget, externalID string, images []chatImage, attachments []attachmentMetadata) {
 	completed := false
 	defer func() {
 		if !completed {
@@ -428,14 +428,6 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 			jsonOut(w, 413, map[string]any{"error": quota.Error(), "code": quotaExceededCode, "used_bytes": quota.UsedBytes, "quota_bytes": quota.QuotaBytes, "session_id": key, "message_id": messageID})
 			return
 		}
-		if denial, ok := err.(resourceDenial); ok {
-			var detail map[string]json.RawMessage
-			must(json.Unmarshal(denial.body, &detail))
-			detail["session_id"] = mustJSON(key)
-			detail["message_id"] = mustJSON(messageID)
-			jsonOut(w, denial.status, detail)
-			return
-		}
 		jsonOut(w, 503, map[string]any{"error": "回复失败，请重试", "session_id": key, "message_id": messageID})
 		return
 	}
@@ -457,7 +449,7 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 // Both foreground and scheduled turns use the same chat payload, scoped tool
 // capability and persisted transcript. The scheduled route stages filesystem
 // writes without holding the foreground inference/lease queue.
-func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn, messageID, name, persona, prompt string, target cloudChatTarget, externalID string, images []piImage, scheduled bool, webhook ...webhookTurn) (chatModelReply, error) {
+func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn, messageID, name, persona, prompt string, target cloudChatTarget, externalID string, images []chatImage, scheduled bool, webhook ...webhookTurn) (chatModelReply, error) {
 	im, _ := ctx.Value(imTurnContextKey{}).(bool)
 	payload := plainChatPayload(p, bot, key, name, persona, target.Model, target.Thinking, prompt)
 	payload["session_key"] = chatRuntimeKey(p, key, target.Generation)
@@ -516,7 +508,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		historyAudience, _ = payload["audience_key"].(string)
 		if historyAudience != previousAudience {
 			delete(payload, "external_session_id")
-		} else if historyAudience != "" && target.Engine != "pi" && externalChatSessionID.MatchString(externalID) {
+		} else if historyAudience != "" && externalChatSessionID.MatchString(externalID) {
 			payload["external_session_id"] = externalID
 		}
 		if historyAudience != "" {
@@ -564,7 +556,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	a.calls[token] = call
 	a.callsMu.Unlock()
 	defer func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() }()
-	// A disconnected browser must not leave the Pi process writing a deleted
+	// A disconnected browser must not leave the CLI process writing a deleted
 	// session's transcript after this handler has already cleaned its files.
 	// Keep waiting for the bounded runtime request, but revoke tool capability
 	// immediately when the original request is canceled.
@@ -592,13 +584,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		runtimeCtx = ctx
 	}
 	stream := a.chatStreams.get(p.UserID, key, turn)
-	var result json.RawMessage
-	var err error
-	if target.Engine == "pi" || target.Engine == "" {
-		result, err = a.piRequest(runtimeCtx, path, payload, p, "bot_chat", stream)
-	} else {
-		result, err = a.runtimeRequest(runtimeCtx, path, payload, stream)
-	}
+	result, err := a.runtimeRequest(runtimeCtx, path, payload, stream)
 	var reply chatModelReply
 	if err == nil && (json.Unmarshal(result, &reply) != nil || strings.TrimSpace(reply.Text) == "") {
 		err = modelEmpty

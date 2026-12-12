@@ -19,33 +19,23 @@ var cloudExternalEngines = []string{"codex", "claude", "agy", "zcode", "gemini"}
 
 const cloudAgentRefreshInterval = 60 * time.Second
 const cloudAgentManaged = "CLOUD_AGENT_ADMIN_MANAGED: 云电脑智能体由平台管理员统一管理"
-const cloudBuiltinProtected = "BUILTIN_AGENT_PROTECTED: 云端内置默认智能体不可删除"
 const cloudAgentUnavailable = "CLOUD_AGENT_UNAVAILABLE: 该云端外部智能体未安装或未登录就绪，无法开放"
-const cloudDefaultInUse = "DEFAULT_CHAT_ENGINE_IN_USE: 请先保存一个可用的替代对话引擎，再关闭内置托管"
-const cloudBuiltinClosed = "CLOUD_BUILTIN_CLOSED: 请先开放内置托管，再设为平台默认对话引擎"
-const cloudWorkerBuiltinClosed = "CLOUD_BUILTIN_CLOSED: 内置托管已关闭，请选择已开放的执行引擎或其他设备"
 
 // Snapshots are immutable once published. The projection gate serializes
 // policy changes, refreshes, and cloud preference/dispatch transactions;
 // the snapshot mutex is only held for copying/publishing in-memory state.
 type cloudAgentSnapshot struct {
-	scannedAt    time.Time
-	checkedAt    time.Time
-	reachable    bool
-	probes       map[string]protocol.AgentProbeStatus
-	quotas       map[string]*protocol.AgentQuota
-	enabled      map[string]bool
-	managedQuota *managedQuotaGroup
+	scannedAt time.Time
+	checkedAt time.Time
+	reachable bool
+	probes    map[string]protocol.AgentProbeStatus
+	quotas    map[string]*protocol.AgentQuota
+	enabled   map[string]bool
 }
 
 func (s cloudAgentSnapshot) active(engine string) bool {
 	p := s.probes[engine]
 	return s.reachable && s.enabled[engine] && p.Found && p.Available
-}
-
-func (s cloudAgentSnapshot) builtinOpen() bool {
-	enabled, configured := s.enabled["pi"]
-	return !configured || enabled
 }
 
 func (s cloudAgentSnapshot) activeEngines() []string {
@@ -77,9 +67,6 @@ type sessionEngineUnavailable struct{ engine string }
 func (e sessionEngineUnavailable) Error() string {
 	if e.engine == "cli_login" {
 		return setupRequired
-	}
-	if e.engine == "pi" {
-		return "当前平台默认托管对话模型暂不可用，请稍后重试或联系管理员"
 	}
 	return "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员"
 }
@@ -115,7 +102,7 @@ func (target cloudChatTarget) apply(payload map[string]any, externalID string) {
 		payload["auth_kind"] = target.AuthKind
 	}
 	payload["engine"], payload["model"], payload["thinking"] = target.Engine, target.Model, target.Thinking
-	if target.Engine != "pi" && externalChatSessionID.MatchString(externalID) {
+	if externalChatSessionID.MatchString(externalID) {
 		payload["external_session_id"] = externalID
 	}
 }
@@ -129,7 +116,7 @@ type chatModelReply struct {
 }
 
 func (r *chatModelReply) sanitize(target cloudChatTarget) {
-	if target.Engine == "pi" || !externalChatSessionID.MatchString(r.ExternalSessionID) {
+	if !externalChatSessionID.MatchString(r.ExternalSessionID) {
 		r.ExternalSessionID = ""
 	}
 }
@@ -199,13 +186,6 @@ func (a *app) cleanCloudQuota(q *protocol.AgentQuota, now time.Time) *protocol.A
 }
 
 // Use the same disclosure for device details and both discovery tools.
-func cloudAgentCapabilities(agent map[string]json.RawMessage) {
-	if string(agent["engine"]) == `"pi"` {
-		agent["shell"] = json.RawMessage("false")
-		agent["capability"] = jsonString("仅支持工作目录内文件读写和检索，不支持执行 Shell 命令或脚本")
-	}
-}
-
 // During startup the previous database projection may outlive the process's
 // runtime snapshot. User-facing reads must also fail closed in this interval.
 func cleanCloudNodeRow(row map[string]json.RawMessage, s cloudAgentSnapshot) {
@@ -214,11 +194,8 @@ func cleanCloudNodeRow(row map[string]json.RawMessage, s cloudAgentSnapshot) {
 	if node != "cloud" {
 		return
 	}
-	if raw, ok := row["agents"]; ok {
-		row["agents"] = cleanTelemetryRows(raw, cloudAgentCapabilities)
-	}
 	_ = json.Unmarshal(row["default_worker_engine"], &engine)
-	if (engine == "pi" && !s.builtinOpen()) || (engine != "" && engine != "pi" && !s.enabled[engine]) {
+	if engine != "" && !s.enabled[engine] {
 		row["default_worker_engine"] = json.RawMessage("null")
 	}
 	if raw, ok := row["agent_probes"]; ok {
@@ -226,7 +203,7 @@ func cleanCloudNodeRow(row map[string]json.RawMessage, s cloudAgentSnapshot) {
 		_ = json.Unmarshal(raw, &probes)
 		visible := []protocol.AgentProbeStatus{}
 		for _, p := range probes {
-			if (p.Engine == "pi" && s.builtinOpen()) || s.enabled[p.Engine] {
+			if s.enabled[p.Engine] {
 				visible = append(visible, p)
 			}
 		}
@@ -247,10 +224,9 @@ func (a *app) refreshCloudAgents(ctx context.Context, rescan, forceRefresh bool)
 	defer cancel()
 	raw, err := a.runtimeRequest(probeCtx, "/cloud-agents/probe", map[string]bool{"rescan": rescan})
 	var wire struct {
-		ScannedAt    time.Time                       `json:"scanned_at"`
-		Probes       []protocol.AgentProbeStatus     `json:"probes"`
-		Quotas       map[string]*protocol.AgentQuota `json:"quotas"`
-		ManagedQuota json.RawMessage                 `json:"managed_quota"`
+		ScannedAt time.Time                       `json:"scanned_at"`
+		Probes    []protocol.AgentProbeStatus     `json:"probes"`
+		Quotas    map[string]*protocol.AgentQuota `json:"quotas"`
 	}
 	next := cloudAgentSnapshot{
 		scannedAt: before.scannedAt,
@@ -278,29 +254,6 @@ func (a *app) refreshCloudAgents(ctx context.Context, rescan, forceRefresh bool)
 			if quota := a.cleanCloudQuota(wire.Quotas[engine], next.checkedAt); quota != nil {
 				next.quotas[engine] = quota
 			}
-		}
-		var groups []managedQuotaGroup
-		if len(wire.ManagedQuota) != 0 && json.Unmarshal(wire.ManagedQuota, &groups) != nil {
-			next.managedQuota = &managedQuotaGroup{Provider: "bailian", Status: "unavailable"}
-		} else {
-			for _, group := range groups {
-				if group.Provider != "bailian" {
-					continue
-				}
-				if next.managedQuota != nil {
-					next.managedQuota = &managedQuotaGroup{Provider: group.Provider, Status: "unavailable"}
-					break
-				}
-				clean := cleanManagedQuota(group, next.checkedAt)
-				next.managedQuota = &clean
-			}
-		}
-	} else if before.managedQuota != nil && before.managedQuota.UpdatedAt != nil {
-		stale := *before.managedQuota
-		stale.Status = "stale"
-		clean := cleanManagedQuota(stale, next.checkedAt)
-		if clean.Status == "stale" {
-			next.managedQuota = &clean
 		}
 	}
 	// A canceled caller must not leave an unreachable runtime advertised as
@@ -350,11 +303,6 @@ func (a *app) commitCloudAgents(ctx context.Context, next cloudAgentSnapshot, en
 			if !enabled && a.cloudPolicy.Load() != nil && !a.userManaged() {
 				require(engine != a.execDefaults().Engine && engine != a.platformChatDefaults().Engine, 409, "PLATFORM_MODEL_REQUIRED: 请先选择可用的替代模型，或切回用户自行配置")
 			}
-			if engine == "pi" && !enabled && !a.userManaged() && lockBuiltinCloudPolicy(ctx, t) {
-				defaults := readPlatformChatDefaults(ctx, t)
-				_, problem := defaults.resolve(next, a.llmSnapshot())
-				require(defaults.Engine != "pi" && problem == nil, 409, cloudDefaultInUse)
-			}
 			exec(ctx, t, "UPDATE platform_cloud_agents SET enabled=$2,updated_at=clock_timestamp() WHERE engine=$1 AND enabled IS DISTINCT FROM $2", engine, enabled)
 		}
 		next.enabled = cloudAgentPolicy(ctx, t)
@@ -380,9 +328,6 @@ func (a *app) cloudAgentTx(ctx context.Context, fn func(*sql.Tx)) {
 // An empty user projects every cloud computer. Never update model/thinking:
 // these are personal settings, even when a platform engine is disabled.
 func projectCloudAgents(ctx context.Context, q querier, s cloudAgentSnapshot, user string) {
-	exec(ctx, q, `UPDATE node_agents a SET enabled=$1,ready=$1 AND n.online AND a.auth_status='authenticated'
-		FROM agent_nodes n WHERE a.user_id=n.user_id AND a.node_id=n.id AND n.id='cloud'
-		AND a.engine='pi' AND ($2='' OR a.user_id=$2) AND a.enabled IS DISTINCT FROM $1`, s.builtinOpen(), user)
 	// Worker capabilities originate on the node's socket. The Bot runtime
 	// contributes only the operations policy shared by both surfaces.
 	for _, engine := range cloudExternalEngines {
@@ -398,8 +343,6 @@ func projectCloudAgents(ctx context.Context, q querier, s cloudAgentSnapshot, us
 type adminCloudAgent struct {
 	Engine          string                          `json:"engine"`
 	Name            string                          `json:"name"`
-	IsBuiltin       bool                            `json:"is_builtin"`
-	Protected       bool                            `json:"protected"`
 	Enabled         bool                            `json:"enabled"`
 	Found           bool                            `json:"found"`
 	Runnable        bool                            `json:"runnable"`
@@ -411,7 +354,6 @@ type adminCloudAgent struct {
 	ModelCount      int                             `json:"model_count"`
 	Models          []protocol.AgentModelCapability `json:"models"`
 	Quota           *protocol.AgentQuota            `json:"quota"`
-	SharedQuota     []managedQuotaGroup             `json:"shared_quota,omitempty"`
 }
 
 func (a *app) cloudAgentList(w http.ResponseWriter) { jsonOut(w, 200, a.agentCatalog(false)) }
@@ -420,32 +362,11 @@ func (a *app) chatResources(w http.ResponseWriter, r *http.Request) {
 		a.userCloudAPI(w, r)
 		return
 	}
-	catalog := a.agentCatalog(true)
-	catalog["llm_usage"] = a.userModelUsage(r.Context(), who(r).UserID)
-	jsonOut(w, 200, catalog)
+	jsonOut(w, 200, a.agentCatalog(true))
 }
 func (a *app) agentCatalog(availableOnly bool) map[string]any {
 	s, defaults := a.chatDefaultsSnapshot()
-	proxy := a.llmSnapshot()
-	builtin := adminCloudAgent{Engine: "pi", Name: "默认", IsBuiltin: true, Protected: true, Enabled: s.builtinOpen(), Found: true,
-		Status: "unavailable", Models: []protocol.AgentModelCapability{}}
-	if proxy != nil && len(proxy.models) > 0 {
-		builtin.Available, builtin.Runnable, builtin.Status = true, true, "available"
-		builtin.DefaultModel, builtin.DefaultThinking = proxy.list.DefaultModel, proxy.list.DefaultThinking
-		for _, m := range proxy.list.Data {
-			builtin.Models = append(builtin.Models, protocol.AgentModelCapability{
-				ID: m.ID, Name: m.Name, IsDefault: m.IsDefault, DefaultThinking: m.DefaultThinking, SupportedThinkingLevels: m.SupportedThinkingLevels,
-			})
-		}
-		builtin.ModelCount = len(builtin.Models)
-	}
 	agents := []adminCloudAgent{}
-	if !availableOnly {
-		builtin.SharedQuota = managedQuotaForCatalog(proxy, s, time.Now())
-	}
-	if !availableOnly || builtin.Enabled {
-		agents = append(agents, builtin)
-	}
 	for _, engine := range cloudExternalEngines {
 		if engine == "gemini" && !s.probes[engine].Found && !s.enabled[engine] {
 			continue
@@ -475,9 +396,9 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 		scannedAt = &s.scannedAt
 	}
 	execution := a.execDefaults()
-	detail := execution.describe(s, proxy)
-	detail.Available = validPlatformTarget(execution, s, proxy, true)
-	return map[string]any{"user_managed_models": a.userManaged(), "exec_defaults": detail, "scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s, proxy)}
+	detail := execution.describe(s)
+	detail.Available = validPlatformTarget(execution, s, true)
+	return map[string]any{"user_managed_models": a.userManaged(), "exec_defaults": detail, "scanned_at": scannedAt, "runtime_reachable": s.reachable, "agents": agents, "chat_defaults": defaults.describe(s)}
 }
 
 func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {
@@ -489,22 +410,19 @@ func (a *app) adminCloudAgents(w http.ResponseWriter, r *http.Request) {
 		a.refreshCloudAgents(ctx, true, true)
 	case "PATCH", "DELETE":
 		engine := r.PathValue("engine")
-		if r.Method == "DELETE" {
-			require(protocol.CanonicalEngine(engine) != "pi" && engine != "default", 409, cloudBuiltinProtected)
-		}
 		require(r.Method != "DELETE", 409, "云端智能体仅支持启用或关闭，不支持删除")
 		require(validChatEngine(engine), 400, "invalid cloud agent engine")
 		i := readInput(w, r)
 		var enabled *bool
 		require(json.Unmarshal(i["enabled"], &enabled) == nil && enabled != nil, 400, "enabled must be an explicit boolean")
-		if (*enabled && engine != "pi") || (!*enabled && engine == "pi" && a.platformChatDefaults().Engine != "pi") {
+		if *enabled {
 			a.refreshCloudAgents(ctx, false, false)
 		}
 		a.cloudAgentSyncMu.Lock()
 		defer a.cloudAgentSyncMu.Unlock()
 		s := a.cloudAgentSnapshot()
 		p := s.probes[engine]
-		require(engine == "pi" || !*enabled || s.reachable && p.Found && p.Available || exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE id='cloud' AND online AND agent_probes @> jsonb_build_array(jsonb_build_object('engine',$1::text,'available',true))", engine), 409, cloudAgentUnavailable)
+		require(!*enabled || s.reachable && p.Found && p.Available || exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE id='cloud' AND online AND agent_probes @> jsonb_build_array(jsonb_build_object('engine',$1::text,'available',true))", engine), 409, cloudAgentUnavailable)
 		a.commitCloudAgents(ctx, s, engine, *enabled)
 	}
 	a.cloudAgentList(w)

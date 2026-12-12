@@ -39,8 +39,8 @@ func newCollaborationFixture(t *testing.T) *collaborationFixture {
 	db := connectorTestDB(t)
 	must(migrate(db))
 	f := &collaborationFixture{t: t, ctx: context.Background(), a: &app{db: db, root: t.TempDir(), calls: map[string]callContext{}, runtimeSecret: strings.Repeat("z", 32)}, p: actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}, turn: id(), project: id()}
-	connectTestResource(t, f.a)
-	f.a.llm = exampleCatalog()
+
+	configureTestCLI(f.a)
 	exec(f.ctx, db, `INSERT INTO users(id,subject) VALUES($1,$2)`, f.p.UserID, f.p.Subject)
 	exec(f.ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud'),($1,'desk',$2,'Desk','desktop')`, f.p.UserID, f.p.Subject)
 	for _, name := range []string{"A", "B", "C", "D", "E"} {
@@ -109,7 +109,7 @@ func (f *collaborationFixture) fact(query string, args ...any) {
 
 func (f *collaborationFixture) worker(session, bot, node, status string) string {
 	w := id()
-	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,'pi','fixture',$6,$7)`, f.p.UserID, w, bot, f.p.Subject, node, session, status)
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,'claude','fixture',$6,$7)`, f.p.UserID, w, bot, f.p.Subject, node, session, status)
 	return w
 }
 

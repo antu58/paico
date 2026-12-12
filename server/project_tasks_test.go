@@ -292,7 +292,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx := f.a, f.ctx
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-only")
+	configureTestCLI(a)
 	for _, bot := range f.bots[:2] {
 		exec(ctx, a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, bot)
 	}

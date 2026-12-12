@@ -42,7 +42,7 @@ func TestExternalIMMemoryBoundary(t *testing.T) {
 	for _, kind := range []string{"group", "p2p"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newIMFixture(t)
-			configureModelFixture(t, f.a, "http://127.0.0.1:1/v1", "fixture")
+			configureTestCLI(f.a)
 			seedPrivateMemory(f.a, f.p.UserID, f.bot)
 			_, session := f.submit(f.external("feishu", kind), "公开问题")
 			exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, privateHome)
@@ -65,7 +65,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	f, _, mid := personalFixture(t)
 	a, p, bot := f.a, f.p, f.bots[0]
 	seedPrivateMemory(a, p.UserID, bot)
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture")
+	configureTestCLI(a)
 	token := personalUpkeepToken(f, f.origin)
 	for _, cap := range []string{f.sender, token} {
 		for topic, want := range map[string]string{"notes": privateHome, "archive-2026-12": privateQuote} {
@@ -200,7 +200,7 @@ func TestDaylightPersonalBaseline(t *testing.T) {
 	initial := "# Memory\n- 2026-12-01 周五发布\n"
 	must(os.WriteFile(path, []byte(initial), 0600))
 	token := personalUpkeepToken(f, f.origin)
-	must(os.WriteFile(path, []byte(replaceNodePreference(initial, "desk", "pi")), 0600))
+	must(os.WriteFile(path, []byte(replaceNodePreference(initial, "desk", "claude")), 0600))
 	f.tool(token, "forget_fact", map[string]any{"fact": "周五", "replacement": "误改"}, 200)
 	if !strings.Contains(memoryContents(t, path), "周五发布") {
 		t.Fatal("partial text unexpectedly changed")

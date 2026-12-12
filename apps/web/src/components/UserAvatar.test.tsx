@@ -195,7 +195,10 @@ describe("App end-to-end user avatar synchronization", () => {
     await act(async () => {
       selectFile(fileInput, pngFile);
     });
-    await flush();
+    await vi.waitFor(async () => {
+      await flush();
+      expect(dialog.querySelector(".settings-profile-card img")).not.toBeNull();
+    });
 
     // Custom avatar appears in Settings and rail button via blob: URL (never raw /api/v1/users/)
     const settingsImg = dialog.querySelector<HTMLImageElement>(".settings-profile-card img");
@@ -260,7 +263,6 @@ describe("App end-to-end user avatar synchronization", () => {
       getRecommendedSkill: vi.fn(async () => { throw Error("unused"); }),
       installRecommendedSkill: vi.fn(async () => { throw Error("unused"); }),
       chatResources: vi.fn(async () => ({ agents: [] })),
-      managedModels: vi.fn(async () => ({ data: [] })),
       probeNodeAgents: vi.fn(async () => []),
       resetCredits: vi.fn(async () => ({ available_count: 0, credits: [] })),
       consumeResetCredit: vi.fn(async () => ({ outcome: "noCredit" as const })),

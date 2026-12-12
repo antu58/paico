@@ -9,7 +9,7 @@ import (
 	"github.com/antu58/skiff/packages/storageusage"
 )
 
-// CLI output stays on the host's temporary filesystem until Resource admits
+// CLI output stays on the host's temporary filesystem until Core admits
 // its measured size. The same working path is reused when a native CLI resumes.
 type sharedWorkspace struct {
 	work, saved   string

@@ -54,8 +54,8 @@ it("rescans a remote server with the user bearer, caches only public probe field
 it("preserves optional chat snapshots in workspace and session mutation snapshots", async () => {
   const mem = new Map([["skiff.auth.session", JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
-  const catalog = {agents:[{engine:"pi",available:true},{engine:"agy",available:true,default_model:"agy/new",models:[{id:"agy/new"}]}]};
-  const row = {id:"locked",bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"pi",to_engine:"agy",to_model:"agy/old"}}]};
+  const catalog = {agents:[{engine:"codex",available:true},{engine:"agy",available:true,default_model:"agy/new",models:[{id:"agy/new"}]}]};
+  const row = {id:"locked",bot_id:"bot",connector_kind:"wechat",connector_id:"a",external_chat_id:"external",closed_at:null,title:"Chat",chat_engine:"agy" as unknown,chat_model:"agy/old",chat_thinking:"low",messages:[{id:"marker",role:"system",content:"old switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"agy/old"}}]};
   const snapshot = {bots:[{id:"bot",name:"Member",kind:"project"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[
     row, {...row,id:"legacy",chat_engine:undefined}, {...row,id:"blank",chat_engine:""}, {...row,id:"invalid",chat_engine:42},
   ]};
@@ -83,7 +83,7 @@ it("preserves optional chat snapshots in workspace and session mutation snapshot
   const load = await api.load();
   expect(Object.fromEntries(load.sessions.map(s=>[s.session_id,s.chat_engine])))
     .toEqual({locked:"agy",legacy:null,blank:null,invalid:null});
-  expect(load.sessions.find(s=>s.session_id==="locked")?.messages[0].engine_switch).toEqual({from_engine:"pi",to_engine:"agy",to_model:"agy/old"});
+  expect(load.sessions.find(s=>s.session_id==="locked")?.messages[0].engine_switch).toEqual({from_engine:"codex",to_engine:"agy",to_model:"agy/old"});
   expect(await api.chatResources()).toEqual(catalog);
   const created = await api.prepareSession("bot","a".repeat(32));
   expect(created.session_id).toBe("a".repeat(32));
@@ -283,13 +283,13 @@ it("loads scheduled tasks and limits in the workspace snapshot and uses the thre
   await expect(api.mutate({type:"schedule.run",schedule_id:"schedule-research"})).rejects.toMatchObject({status:409,code:conflict});
 });
 
-describe("managed model and Worker settings wire contract",()=>{
+describe("CLI model and Worker settings wire contract",()=>{
   it("maps cloud external probe capabilities and shared quotas and patches only user preferences",async()=>{
     const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture-login",email:"user@example.test",expiresAt:Date.now()+60000})]]);
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
     const quota={scope:"shared",windows:[{group:"Gemini Models",name:"7d",used_percent:11},{group:"Gemini Models",name:"5h",used_percent:4},{group:"Claude and GPT models",name:"7d",used_percent:0},{group:"Claude and GPT models",name:"5h",used_percent:0}]};
     const node={node_id:"cloud",name:"云电脑",alias:"团队电脑",online:true,device_type:"cloud",supports_agents:true,default_worker_engine:null as string|null,
-      agents:[{id:"managed",name:"默认",engine:"pi",is_builtin:true,enabled:true,ready:true,model:"",thinking:""},{id:"agy record",name:"Agy",engine:"agy",is_builtin:false,enabled:true,ready:true,model:"",thinking:"",quota}],
+      agents:[{id:"managed",name:"默认",engine:"codex",enabled:true,ready:true,model:"",thinking:""},{id:"agy record",name:"Agy",engine:"agy",enabled:true,ready:true,model:"",thinking:"",quota}],
       agent_probes:[{engine:"agy",found:true,runnable:true,default_model:"agy/model",default_thinking:"medium",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium",private:"hidden"}]},
         {engine:"codex",found:true,runnable:true,default_model:"codex/model",models:[{id:"codex/model",supported_thinking_levels:["high"],default_thinking:"high"}]}]};
     const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[node],items:[],workers:[],connectors:[],sessions:[]};
@@ -312,7 +312,7 @@ describe("managed model and Worker settings wire contract",()=>{
     });
     const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
     const loaded=(await api.load()).nodes[0];
-    expect(loaded).toMatchObject({type:"cloud",name:"云电脑",alias:"团队电脑",default_worker_engine:null,agents:[{kind:"pi",is_builtin:true},{kind:"agy",record_id:"agy record",quota}],agent_probes:[{engine:"agy",default_model:"agy/model",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium"}]},{engine:"codex",default_model:"codex/model"}]});
+    expect(loaded).toMatchObject({type:"cloud",name:"云电脑",alias:"团队电脑",default_worker_engine:null,agents:[{kind:"codex"},{kind:"agy",record_id:"agy record",quota}],agent_probes:[{engine:"agy",default_model:"agy/model",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium"}]},{engine:"codex",default_model:"codex/model"}]});
     expect(JSON.stringify(loaded.agent_probes)).not.toContain("hidden");
     expect((await api.mutate({type:"node.agent.save",node_id:"cloud",agent:{...loaded.agents[1],model:"agy/model",thinking:"high"}})).nodes[0].agents[1]).toMatchObject({model:"agy/model",thinking:"high",quota});
     expect((await api.mutate({type:"node.default-worker",node_id:"cloud",engine:"agy"})).nodes[0].default_worker_engine).toBe("agy");
@@ -330,23 +330,22 @@ describe("managed model and Worker settings wire contract",()=>{
   it("uses the user bearer, strips non-public catalog fields and sends only allowed built-in edits",async()=>{
     const memory=new Map<string,string>([["skiff.auth.session",JSON.stringify({token:"fixture-login",email:"user@example.test",expiresAt:Date.now()+60000})]]);
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
-    const node={node_id:"desktop",name:"Desktop",online:true,device_type:"desktop",os_version:" macOS 15.4 ",allowed_repos:["/test/repos"],default_worker_engine:null as string|null,supports_agents:true,agent_probes:[{engine:"codex",found:true,runnable:true,available:true,status:"available",default_model:"codex/model",default_thinking:"medium",path:"/private/cli",models:[{id:"codex/model",supported_thinking_levels:["medium","high"],default_thinking:"medium",private:"hidden"}]}],agents:[{id:"builtin",name:"Default Agent",engine:"builtin_pi",is_builtin:true,enabled:true,ready:true,model:"",thinking:""}]};
+    const node={node_id:"desktop",name:"Desktop",online:true,device_type:"desktop",os_version:" macOS 15.4 ",allowed_repos:["/test/repos"],default_worker_engine:null as string|null,supports_agents:true,agent_probes:[{engine:"codex",found:true,runnable:true,available:true,status:"available",default_model:"codex/model",default_thinking:"medium",path:"/private/cli",models:[{id:"codex/model",supported_thinking_levels:["medium","high"],default_thinking:"medium",private:"hidden"}]}],agents:[] as Array<{id:string;name:string;engine:string;enabled:boolean;ready:boolean;model:string;thinking:string}>};
     const snapshot={bots:[],projects:[],groups:[],skills:[],nodes:[node],items:[],workers:[],connectors:[],sessions:[]};
     const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
       expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-login");
       if(path==="/api/me")return Response.json({user_id:"user",subject:"subject"});
       if(path==="/api/v1/workspace")return Response.json(snapshot);
       if(path==="/api/v1/bot-avatars")return Response.json([]);
-      if(path==="/api/v1/llm/v1/models")return Response.json({object:"list",default_model:"fixture/model",default_thinking:"high",data:[{id:"fixture/model",owned_by:"fixture",supported_thinking_levels:["off","high"],default_thinking:"high",apiKey:"test-only-invalid-field",baseUrl:"test-only-invalid-url"}]});
       if(path==="/api/v1/nodes/desktop/agents"&&init.method==="POST"){
         expect(JSON.parse(String(init.body))).toEqual({engine:"codex",enabled:true});
-        node.agents.push({id:"codex-record",name:"Codex",engine:"codex",is_builtin:false,enabled:true,ready:true,model:"",thinking:""});
+        node.agents.push({id:"codex-record",name:"Codex",engine:"codex",enabled:true,ready:true,model:"",thinking:""});
         return Response.json(node.agents.at(-1),{status:201});
       }
       if(path==="/api/v1/nodes/desktop/agents/codex-record"&&init.method==="PATCH"){
         const body=JSON.parse(String(init.body));
         expect(body).toEqual(body.enabled===false?{enabled:false}:{model:"codex/model",thinking:"medium"});
-        Object.assign(node.agents[1],body);return Response.json(node.agents[1]);
+        Object.assign(node.agents[0],body);return Response.json(node.agents[0]);
       }
       if(path==="/api/v1/nodes/desktop"&&init.method==="PATCH"){
         const body=JSON.parse(String(init.body));
@@ -354,30 +353,20 @@ describe("managed model and Worker settings wire contract",()=>{
         node.default_worker_engine="codex";
         return Response.json(node);
       }
-      if(path==="/api/v1/nodes/desktop/agents/builtin"&&init.method==="PATCH"){
-        const body=JSON.parse(String(init.body));
-        expect(body).toEqual({model:"fixture/model",thinking:"high"});
-        Object.assign(node.agents[0],body);
-        return Response.json(node.agents[0]);
-      }
       throw Error("Unexpected request "+path);
     });
     vi.stubGlobal("fetch",fetcher);
     const {createRemoteApi}=await import("./remote");
     const api=createRemoteApi("");
-    const modelList=await api.managedModels();
-    expect(modelList).toEqual({default_model:"fixture/model",default_thinking:"high",data:[{id:"fixture/model",owned_by:"fixture",supported_thinking_levels:["off","high"],default_thinking:"high"}]});
     const loaded=await api.load();
     expect(loaded.nodes[0].os_version).toBe("macOS 15.4");
     expect(loaded.nodes[0]).not.toHaveProperty("allowed_repos");
     expect(loaded.nodes[0].agent_probes?.[0]).toMatchObject({engine:"codex",status:"available",default_model:"codex/model",models:[{id:"codex/model",supported_thinking_levels:["medium","high"],default_thinking:"medium"}]});
     expect(JSON.stringify(loaded.nodes[0].agent_probes)).not.toContain("/private");
     const enabled=await api.mutate({type:"node.agent.enable",node_id:"desktop",engine:"codex",enabled:true});
-    const remoteAgent=enabled.nodes[0].agents[1];
-    expect((await api.mutate({type:"node.agent.save",node_id:"desktop",agent:{...remoteAgent,model:"codex/model",thinking:"medium"}})).nodes[0].agents[1]).toMatchObject({model:"codex/model",thinking:"medium"});
-    expect((await api.mutate({type:"node.agent.enable",node_id:"desktop",engine:"codex",enabled:false})).nodes[0].agents[1].enabled).toBe(false);
-    const changed=await api.mutate({type:"node.agent.save",node_id:"desktop",agent:{...loaded.nodes[0].agents[0],model:"fixture/model",thinking:"high"}});
-    expect(changed.nodes[0].agents[0]).toMatchObject({kind:"builtin_pi",model:"fixture/model",thinking:"high"});
+    const remoteAgent=enabled.nodes[0].agents[0];
+    expect((await api.mutate({type:"node.agent.save",node_id:"desktop",agent:{...remoteAgent,model:"codex/model",thinking:"medium"}})).nodes[0].agents[0]).toMatchObject({model:"codex/model",thinking:"medium"});
+    expect((await api.mutate({type:"node.agent.enable",node_id:"desktop",engine:"codex",enabled:false})).nodes[0].agents[0].enabled).toBe(false);
     const assigned=await api.mutate({type:"node.default-worker",node_id:"desktop",engine:"codex"});
     expect(assigned.nodes[0].default_worker_engine).toBe("codex");
   });
@@ -696,7 +685,7 @@ it("uses an account-scoped cursor for session merge/deletion and node-only refre
   const store={getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)};
   vi.stubGlobal("sessionStorage",store);vi.stubGlobal("localStorage",store);
   const bot={id:"b",name:"Member",skill_ids:[]},row=(id:string,content:string,engine:string|null=null)=>({id,chat_engine:engine,bot_id:"b",title:id,status:"idle",active_turn_id:null,last_message_at:"2026-12-08T00:00:00Z",messages:[{id:id+"-message",role:"assistant",content}]});
-  const initial={cursor:"first:0",bots:[bot],projects:[],groups:[],skills:[],nodes:[{node_id:"n",name:"Device",online:true}],items:[],workers:[],connectors:[],sessions:[row("one","old"),row("two","unchanged","pi")]};
+  const initial={cursor:"first:0",bots:[bot],projects:[],groups:[],skills:[],nodes:[{node_id:"n",name:"Device",online:true}],items:[],workers:[],connectors:[],sessions:[row("one","old"),row("two","unchanged","codex")]};
   let full={...initial},fullReads=0,meReads=0;
   const replies=[{cursor:"first:1",session_ids:["one"],sessions:[row("one","new","agy")]},{cursor:"first:2",nodes:[{node_id:"n",name:"Device",online:false}]},{cursor:"first:3",session_ids:["one"],sessions:[]},{resync_required:true}];
   const deltas:URLSearchParams[]=[];
@@ -714,7 +703,7 @@ it("uses an account-scoped cursor for session merge/deletion and node-only refre
   const one=await api.sync!({sessionIds:["one","one"]});
   expect(one.sessions.find(s=>s.session_id==="one")?.messages[0].content).toBe("new");
   expect(one.sessions.find(s=>s.session_id==="one")?.chat_engine).toBe("agy");
-  expect(one.sessions.find(s=>s.session_id==="two")?.chat_engine).toBe("pi");
+  expect(one.sessions.find(s=>s.session_id==="two")?.chat_engine).toBe("codex");
   expect(one.sessions.find(s=>s.session_id==="two")).toBe(untouched);
   expect(one.nodes).toBe(first.nodes);
   expect(deltas[0].get("since")).toBe("first:0");expect(deltas[0].get("session_ids")).toBe("one");

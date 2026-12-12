@@ -178,14 +178,15 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	must(migrate(db))
 	must(migrate(db))
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
-	a := &app{db: db, root: t.TempDir(), issuer: "https://skiff.example.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}, nodes: map[string]*nodeConn{}, llm: exampleCatalog()}
-	connectTestResource(t, a)
+	a := &app{db: db, root: t.TempDir(), issuer: "https://skiff.example.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}, nodes: map[string]*nodeConn{}}
+	configureTestCLI(a)
+
 	p := actor{UserID: id(), Subject: "fixture-owner", Expires: time.Now().Add(time.Hour)}
 	other := actor{UserID: id(), Subject: "fixture-other", Expires: p.Expires}
 	for _, owner := range []actor{p, other} {
 		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", owner.UserID, owner.Subject)
-		exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online,supports_agents,default_worker_engine) VALUES($1,'cloud',$2,'Cloud','cloud',true,true,'pi')", owner.UserID, owner.Subject)
-		exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','default-pi','pi','Pi',true)", owner.UserID)
+		exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online,supports_agents,default_worker_engine) VALUES($1,'cloud',$2,'Cloud','cloud',true,true,'claude')", owner.UserID, owner.Subject)
+		exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','default-claude','claude','Claude',true)", owner.UserID)
 	}
 	seedBot := func() string {
 		bot := id()
@@ -423,7 +424,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	}
 
 	// Exercise the actual background model path, server-owned capability and
-	// callback signing using a deterministic Pi response. The fixture's work
+	// callback signing using a deterministic Claude response. The fixture's work
 	// is an ordinary document summary, with a simulated decision card.
 	analyze := create(map[string]any{"secret": "fixture-analysis-secret", "callback_url": "https://8.8.8.8/webhook"})
 	auto := create(map[string]any{"permission": "auto_dispatch", "secret": "fixture-auto-secret", "session_mode": "new_each"})
@@ -433,7 +434,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	gate := make(chan struct{})
 	var release sync.Once
 	defer release.Do(func() { close(gate) })
-	connectCloud, closeCloud := reauditSocket(t, a, p, "pi")
+	connectCloud, closeCloud := reauditSocket(t, a, p, "claude")
 	cloud := connectCloud("cloud")
 	defer closeCloud(cloud, "cloud")
 	seedPrivateMemory(a, p.UserID, bot)

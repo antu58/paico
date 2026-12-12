@@ -10,7 +10,6 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from resource_env import prepare_resource_env
 from user_avatar_env import prepare_user_avatar_env, user_avatar_identity
 from contract_checks import verify_user_avatar_contract, verify_user_avatar_identity
 from event_env import prepare_event_env
@@ -88,10 +87,10 @@ def render_public_gateway():
             "cache_ttl":"1ms","negative_cache_ttl":"1ms"},
         "runtime_contract":{"file":"/etc/skiff/runtime-contract.json","gateway_group":"skiff-dev"},
         "security":{"require_backend_tls":False,"allowed_upstream_cidrs":["172.31.57.0/24"],
-            "allowed_upstream_dns_suffixes":["identity-provider","skiff-server","skiff-notification","skiff-resource","push-service"],
+            "allowed_upstream_dns_suffixes":["identity-provider","skiff-server","skiff-notification","push-service"],
             "trusted_proxy_cidrs":["172.31.57.11/32"],"rate_limit":{"requests_per_second":100,"burst":200,"max_concurrent":100},
             "duplicate_request":{"max_requests":200}},
-        "system_routes":[push_admin_route(host),{"service":"skiff-webhook","hosts":[host],"path_prefix":"/api/v1/webhooks/inbound/","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},{"service":"skiff-resource-admin","hosts":[host],"path_prefix":"/api/v1/admin/llm","upstreams":["http://skiff-resource:8080"],"auth_mode":"disabled","forward_access_key":True},{"service":"skiff-admin","hosts":[host],"path_prefix":"/api/v1/admin","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True}]+[identity_route(path) for path in identity_paths]+[identity_route("/identity-api", True),identity_route("/")]
+        "system_routes":[push_admin_route(host),{"service":"skiff-webhook","hosts":[host],"path_prefix":"/api/v1/webhooks/inbound/","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},{"service":"skiff-admin","hosts":[host],"path_prefix":"/api/v1/admin","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True}]+[identity_route(path) for path in identity_paths]+[identity_route("/identity-api", True),identity_route("/")]
     })
     gateway = json.loads((generated / "gateway.json").read_text())
     verify_cloud_chat_admin_gateway(gateway)
@@ -138,7 +137,7 @@ if not envfile.exists():
         raise SystemExit("Set IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER to an authorized administrator email or phone")
     if any(c in admin for c in "\r\n\x27\x22#&$"):
         raise SystemExit("Invalid administrator identifier")
-    keys = ["POSTGRES_PASSWORD", "IDENTITY_DB_PASSWORD", "SKIFF_DB_PASSWORD", "REDIS_PASSWORD", "IDENTITY_KEY", "PROVIDER_KEY", "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CONNECTOR_ENCRYPTION_KEY", "FILE_SEED_CLIENT_SECRET", "FILE_INTROSPECTION_CLIENT_SECRET", "FILE_AUTH_TOKEN"]
+    keys = ["POSTGRES_PASSWORD", "IDENTITY_DB_PASSWORD", "SKIFF_DB_PASSWORD", "REDIS_PASSWORD", "IDENTITY_KEY", "PROVIDER_KEY", "GATEWAY_RESOURCE_SECRET", "BOT_RUNTIME_SECRET", "CLOUD_NODE_SECRET", "CONNECTOR_ENCRYPTION_KEY", "FILE_SEED_CLIENT_SECRET", "FILE_INTROSPECTION_CLIENT_SECRET", "FILE_AUTH_TOKEN"]
     env = {k: secrets.token_hex(32) for k in keys}
     env.update(SKIFF_PUBLIC_ORIGIN=origin, SKIFF_SECRETS_DIR=str(private), NETWORK_BASE_DIR=str(network_base), IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER=admin)
     fd = os.open(envfile, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -151,7 +150,11 @@ else:
     persisted = dict(line.split("=",1) for line in envfile.read_text().splitlines() if "=" in line and not line.startswith("#"))
     if persisted.get("SKIFF_PUBLIC_ORIGIN") != origin or persisted.get("SKIFF_SECRETS_DIR") != str(private) or persisted.get("NETWORK_BASE_DIR") != str(network_base):
         raise SystemExit("Existing deployment origin or paths differ; migrate explicitly")
-for name in ["tls/fullchain.pem", "tls/privkey.pem", "notify-channels.env", "pi-llm.env", "pi-models.json"]:
+    missing = [key for key in ("CLOUD_NODE_SECRET", "BOT_RUNTIME_SECRET") if not persisted.get(key)]
+    if missing:
+        with envfile.open("a") as f:
+            f.write("\n" + "".join(f"{key}={secrets.token_hex(32)}\n" for key in missing))
+for name in ["tls/fullchain.pem", "tls/privkey.pem", "notify-channels.env"]:
     p = private / name
     if not p.is_file() or not p.stat().st_size:
         raise SystemExit(f"Missing required private material: {name}")
@@ -163,7 +166,6 @@ prepare_user_avatar_env(envfile)
 prepare_event_env(envfile)
 prepare_push_env(envfile)
 prepare_release_env(envfile)
-prepare_resource_env(private, envfile)
 dump("public-clients.json", public_clients())
 dump("confidential-clients.json", {"workloads":[{"id":"wld_skiff_avatar_seed","name":"PaiCo system avatar initializer","description":"Seeds and retains protected system avatar files"},attachment_workload,release_workload,*avatar_identity["workloads"]], "clients":[{
     "client_id":"skiff-gateway-resource", "name":"PaiCo Gateway",

@@ -295,14 +295,13 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f := newCollaborationFixture(t)
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 	db, p := f.a.db, f.p
-	pi, codex, cloudAgent := id(), id(), id()
-	exec(f.ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,is_builtin,enabled,ready) VALUES
-		($1,'desk',$2,'pi','默认',true,true,true),($1,'desk',$3,'codex','Codex',false,true,true),($1,'cloud',$4,'codex','Codex',false,true,true)`, p.UserID, pi, codex, cloudAgent)
+	claude, codex, cloudAgent := id(), id(), id()
+	exec(f.ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES
+		($1,'desk',$2,'claude','Claude',true,true),($1,'desk',$3,'codex','Codex',true,true),($1,'cloud',$4,'codex','Codex',true,true)`, p.UserID, claude, codex, cloudAgent)
 	f.tool(f.sender, "rename_device", map[string]any{"node_id": "desk", "alias": "开发电脑"}, 200)
 	f.tool(f.sender, "set_device_defaults", map[string]any{"node_id": "desk", "default_worker_engine": "codex", "model": "gpt-5", "thinking": "high"}, 200)
 	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND alias='开发电脑' AND default_worker_engine='codex'", p.UserID)
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND model='gpt-5' AND thinking='high'", codex)
-	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "desk", "engine": "pi"}, 409)
 	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "cloud", "engine": "codex"}, 409)
 	worker := id()
 	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,$4,'desk','codex','fixture','queued')", p.UserID, worker, f.bots[1], p.Subject)

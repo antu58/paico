@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Attachment lifecycle against an isolated local stack and deterministic Pi provider.
-
-Configure fixture/fixture-vision as the Pi default model and run
-attachment-rpc-fixture.mjs inside the isolated skiff-bot-runtime container.
+"""Attachment lifecycle against an isolated stack using chat-cli-fixture.cjs.
 The assertions inspect only objects belonging to newly registered test users.
 """
 import base64
@@ -15,7 +12,7 @@ from pathlib import Path
 
 from login import API, Client, login_registered
 from verify_notifications import Stream
-from verify_quota_registration import set_user_quota
+from verify_quota_registration import check_storage, set_user_quota
 
 
 PROJECT = os.environ.get("SKIFF_COMPOSE_PROJECT", "")
@@ -89,7 +86,7 @@ def main():
     def usage():
         storage = owner.request("/api/me")["cloud_storage"]
         cloud = next(n for n in owner.request("/api/v1/workspace")["nodes"] if n["node_id"] == "cloud")
-        assert storage == {"used_bytes": cloud["storage_used_bytes"], "quota_bytes": cloud["storage_quota_bytes"]}
+        check_storage(storage, cloud)
         return storage["used_bytes"]
 
     def attachments(message):
@@ -98,7 +95,8 @@ def main():
     try:
         draft_session = owner.request(bp+"/sessions", "POST", {}, 201)["id"]
         initial = usage()
-        assert owner.request("/api/me")["cloud_storage"]["quota_bytes"] == 5*1024**3
+        default_quota = owner.request("/api/me")["cloud_storage"]["quota_bytes"]
+        assert default_quota > 0
         upload(owner, "orphan.png", PNG, "image/png", expected=400)
         upload_id = secrets.token_hex(16)
         draft = upload(owner, "pixel.png", PNG, "image/png", bot_id=bot, session_id=draft_session, client_upload_id=upload_id)
@@ -118,7 +116,7 @@ def main():
         owner.request(draft_path(draft), "DELETE", expected=204)
         stream.wait("attachment.updated", draft["id"])
         assert not physical_object(obj) and usage() == initial
-        print("PASS actual File Platform upload, permanent retention, byte-exact 5 GiB usage, SSE, Bearer content, account isolation, draft cancellation", flush=True)
+        print("PASS actual File Platform upload, permanent retention, byte-exact storage usage, SSE, Bearer content, account isolation, draft cancellation", flush=True)
 
         set_user_quota(uid, initial + len(PNG)-1)
         try:
@@ -126,7 +124,7 @@ def main():
             assert refused["code"] == "CLOUD_STORAGE_QUOTA_EXCEEDED" and usage() == initial
             assert sql(f"SELECT count(*) FROM session_attachments WHERE user_id='{uid}'") == "0"
         finally:
-            set_user_quota(uid, 5*1024**3)
+            set_user_quota(uid, default_quota)
         upload(owner, "oversize.bin", bytes(20*1024**2+1), "application/octet-stream", expected=413, session_id=draft_session)
         large = upload(owner, "multi-chunk.bin", bytes(12*1024**2), "application/octet-stream", session_id=draft_session)
         large_obj = object_id(large)

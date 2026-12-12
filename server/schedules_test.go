@@ -90,8 +90,8 @@ func TestSchedulesPostgres(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}}
-	connectTestResource(t, a)
-	a.llm = exampleCatalog()
+
+	configureTestCLI(a)
 	seedUser := func(subject string) actor {
 		p := actor{UserID: id(), Subject: subject, Expires: time.Now().Add(time.Hour)}
 		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)

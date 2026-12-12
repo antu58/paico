@@ -9,9 +9,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && ln -s /app/node_modules/.bin/pi /usr/local/bin/pi
+RUN npm ci --omit=dev
 COPY --from=sandbox-build /tmp/external-sandbox /app/external-sandbox
-COPY files.mjs service.mjs attachments.mjs llm-catalog.mjs cloud-agents.mjs user-cli.mjs managed-quota.mjs external-cli.mjs external-chat.mjs bot-context.mjs skiff-mcp.mjs chat-stream.mjs ./
+COPY files.mjs service.mjs attachments.mjs cloud-agents.mjs user-cli.mjs external-cli.mjs external-chat.mjs bot-context.mjs skiff-mcp.mjs chat-stream.mjs ./
 RUN install -d -o 1000 -g 1000 -m 0700 /data/user-cli-homes && mkdir -p /data/cloud-agents/bin /data/cloud-agents/home && chown -R 1000:1000 /data/cloud-agents
 USER 1000:1000
 EXPOSE 8090

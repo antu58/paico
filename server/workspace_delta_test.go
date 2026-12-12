@@ -67,7 +67,7 @@ func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
 	must(migrate(db))
 	ctx := context.Background()
 	a := &app{db: db, root: t.TempDir()}
-	connectTestResource(t, a)
+
 	newOwner := func() (actor, string, string, string) {
 		p := actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}
 		bot, first, second := id(), id(), id()

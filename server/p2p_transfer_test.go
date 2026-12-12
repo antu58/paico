@@ -61,7 +61,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	user, subject := id(), "p2p-fixture"
 	bus := &eventbus.Memory{}
 	a := &app{db: db, root: root, nodes: map[string]*nodeConn{}, liveBus: bus}
-	connectTestResource(t, a)
+
 	execDB := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -213,7 +213,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	if err := os.MkdirAll(fakeBin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, engine := range []string{"codex", "claude", "pi", "agy", "zcode"} {
+	for _, engine := range []string{"codex", "claude", "claude", "agy", "zcode"} {
 		if err := os.WriteFile(filepath.Join(fakeBin, engine), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 			t.Fatal(err)
 		}

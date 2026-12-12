@@ -171,13 +171,10 @@ func (a *app) workspaceSkillTool(ctx context.Context, call callContext, tool str
 func (a *app) deviceDisableTarget(ctx context.Context, t *sql.Tx, p actor, node, engine string) (key, name string, enabled bool) {
 	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
 	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, node, p.Subject), 404, "device not found")
-	require(engine != "pi", 409, "BUILTIN_AGENT_PROTECTED: 内置默认智能体不可关闭")
 	require(node != "cloud", 409, cloudAgentManaged)
-	var builtin bool
-	err := t.QueryRowContext(ctx, "SELECT id,name,is_builtin,enabled FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&key, &name, &builtin, &enabled)
+	err := t.QueryRowContext(ctx, "SELECT id,name,enabled FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&key, &name, &enabled)
 	require(err != sql.ErrNoRows, 404, "agent not found")
 	must(err)
-	require(!builtin, 409, "BUILTIN_AGENT_PROTECTED: 内置默认智能体不可关闭")
 	require(!exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN "+collaborationActive, p.UserID, node, engine), 409, "ACTIVE_WORKERS_EXIST: 该智能体仍有任务正在执行，不能关闭")
 	return
 }
@@ -205,13 +202,13 @@ func (a *app) workspaceDeviceTool(ctx context.Context, call callContext, tool st
 			if i["model"] != nil || i["thinking"] != nil {
 				engine := configString(i, "engine")
 				if engine == "" {
-					must(t.QueryRowContext(ctx, "SELECT coalesce(default_worker_engine,'pi') FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&engine))
+					must(t.QueryRowContext(ctx, "SELECT coalesce(default_worker_engine,'') FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&engine))
 				}
 				var key, model, thinking string
 				err := t.QueryRowContext(ctx, "SELECT id,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND enabled", p.UserID, node, engine).Scan(&key, &model, &thinking)
 				require(err != sql.ErrNoRows, 404, "enabled agent not found")
 				must(err)
-				if node == "cloud" && engine != "pi" {
+				if node == "cloud" {
 					require(a.cloudAgentSnapshot().enabled[engine] && exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND enabled AND ready", p.UserID, node, key), 409, cloudAgentUnavailable)
 				}
 				a.updateNodeAgentPreferencesTx(ctx, t, p, node, key, engine, model, thinking, i)

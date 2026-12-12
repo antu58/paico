@@ -155,7 +155,7 @@ func TestCloudSummaryVirtualRoot(t *testing.T) {
 	}
 	c := config{shared: &sharedTenant{root: "/data/worker-workspaces/tenant"}}
 	w := sharedWorkspace{work: work, saved: c.shared.root + "/jobs/worker/workspace"}
-	s := newWorkerSummary("pi", nil, "")
+	s := newWorkerSummary("claude", nil, "")
 	s.paths = newCloudPathBoundary(c, w)
 	for _, tc := range []struct{ input, want string }{
 		{work + "/r812/manifest.txt " + w.saved + "//r812/relay.txt", "/r812/manifest.txt /r812/relay.txt"},
@@ -305,7 +305,7 @@ func TestCloudSkillPromptUsesBindings(t *testing.T) {
 	mountedSkill := c.shared.root + "/skill-cache/fixture/1/SKILL.md"
 	files := []string{mountedSkill}
 	paths := newCloudPathBoundary(c, sharedWorkspace{})
-	for _, name := range []string{"pi", "agy", "codex", "claude", "zcode"} {
+	for _, name := range []string{"gemini", "agy", "codex", "claude", "zcode"} {
 		j := protocol.Job{Engine: name, Skills: []protocol.Skill{{ID: "fixture", Version: 1, Description: "/opt/skiff/test"}}}
 		args := strings.Join(executionArguments(j, engine{}, files, paths), " ")
 		if strings.Contains(args, mountedSkill) || strings.Contains(args, "/opt/skiff") || !strings.Contains(args, "$SKIFF_TASK_SKILL_1") || strings.Contains(args, "--skill ") {

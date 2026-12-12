@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,24 +13,19 @@ import (
 )
 
 func TestQuotaBusyBackoffAndCancellation(t *testing.T) {
-	var calls atomic.Int32
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) <= 2 {
-			jsonOut(w, 429, map[string]string{"code": "storage_busy"})
-			return
-		}
-		jsonOut(w, 200, map[string]string{"lease": "fixture"})
-	}))
-	defer service.Close()
-	a := app{resource: resourceClient{url: service.URL, secret: "fixture"}}
-	if grant, err := a.tryStorageLease(context.Background(), id()); err != nil || grant == "" || calls.Load() != 3 {
-		t.Fatal("writer did not retry")
-	}
-	calls.Store(0)
+	a := app{}
+	user := id()
+	token := a.storageLease(context.Background(), user)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
 	defer cancel()
-	if _, err := a.tryStorageLease(ctx, id()); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := a.tryStorageLease(ctx, user); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
+	}
+	time.AfterFunc(80*time.Millisecond, func() { a.releaseWriter(token) })
+	next := a.storageLease(context.Background(), user)
+	defer a.releaseWriter(next)
+	if next == token {
+		t.Fatal("reused grant")
 	}
 }
 func TestQuotaConcurrentProjectMemoryAndCloudWork(t *testing.T) {
@@ -51,8 +44,8 @@ func TestQuotaConcurrentProjectMemoryAndCloudWork(t *testing.T) {
 	token := personalUpkeepToken(f, f.origin)
 	f.tool(token, "remember_fact", map[string]any{"fact": "并行记忆"}, 200)
 	lease := a.storageLease(ctx, f.p.UserID)
-	must(a.resource.call(ctx, "POST", "/internal/storage/"+f.p.UserID+"/check", map[string]int64{"incoming_bytes": 32}, &cloudStorage{}))
-	must(a.resource.call(ctx, "PUT", "/internal/storage/"+f.p.UserID+"/reports/worker", map[string]int64{"file_bytes": 32, "revision": time.Now().UnixNano()}, &cloudStorage{}))
+	a.checkQuota(ctx, a.db, f.p.UserID, 32)
+	must(a.storeReport(ctx, f.p.UserID, "worker", time.Now().UnixNano(), 32))
 	a.releaseWriter(lease)
 	f.fact("SELECT 1 FROM projects WHERE id=$1 AND description='并行项目编辑'", f.project)
 	f.fact("SELECT 1 FROM workers WHERE session_id=$1 AND status='running' GROUP BY session_id HAVING count(*)=2", f.origin)

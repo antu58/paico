@@ -26,7 +26,7 @@ export type SystemPrivacyTarget = "files_and_folders" | "full_disk_access";
 export type PowerSaveState = { preventSleep: boolean };
 export type SkillCacheStats = { bytes: number; versions: number; protectedVersions: number; skippedVersions: number; skippedNodes: number };
 export type SkillCacheResult = SkillCacheStats & { releasedBytes: number; clearedVersions: number };
-export type AgentProbe = AgentCapability & {engine:Exclude<AgentKind,"builtin_pi"|"custom">;label?:string;alreadyAdded?:boolean};
+export type AgentProbe = AgentCapability & {engine:Exclude<AgentKind,"custom">;label?:string;alreadyAdded?:boolean};
 export type DesktopAuthState = {
   status: "signed_out" | "restoring" | "authenticated";
   session: AuthSession | null;

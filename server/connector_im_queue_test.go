@@ -25,7 +25,7 @@ type imFixture struct {
 func newIMFixture(t *testing.T) *imFixture {
 	t.Helper()
 	a := platformTestApp(t)
-	a.llm = exampleCatalog()
+	configureTestCLI(a)
 	ctx := context.Background()
 	p := actor{Subject: "platform-owner", UserID: a.initUser(ctx, "platform-owner"), Expires: time.Now().Add(time.Hour)}
 	var bot string
@@ -320,7 +320,7 @@ func TestIMCrossSessionWorkerTools(t *testing.T) {
 	for _, kind := range []string{"feishu", "wechat"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newIMFixture(t)
-			configureModelFixture(t, f.a, "http://127.0.0.1:1/v1", "fixture")
+			configureTestCLI(f.a)
 			e := f.external(kind, "p2p")
 			manual := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "工作台任务")
 			cf := collaborationFixture{t: t, ctx: f.ctx, a: f.a, p: f.p}

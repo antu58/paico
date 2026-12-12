@@ -22,16 +22,6 @@ export interface CloudAgentQuota {
   updated_at?: string;
   windows?: CloudAgentQuotaWindow[];
 }
-type SharedQuotaStatus = "available" | "stale" | "not_configured" | "unsupported" | "permission_denied" | "unavailable" | "no_data";
-interface ManagedQuotaGroup {
-  provider?: string;
-  plan?: string;
-  status: SharedQuotaStatus;
-  updated_at?: string;
-  expires_at?: string;
-  windows?: CloudAgentQuotaWindow[];
-  balance?: { amount: string; currency: string };
-}
 export interface CloudAgentModel {
   id: string;
   name?: string;
@@ -41,7 +31,6 @@ export interface CloudAgentModel {
 export interface CloudAgentEntry {
   engine: string;
   name: string;
-  is_builtin: boolean;
   enabled: boolean;
   found: boolean;
   runnable: boolean;
@@ -53,7 +42,6 @@ export interface CloudAgentEntry {
   model_count: number;
   models?: CloudAgentModel[];
   quota?: CloudAgentQuota | null;
-  shared_quota?: ManagedQuotaGroup[];
 }
 interface ChatDefaults {
   engine: string;
@@ -75,7 +63,6 @@ export interface CloudAgentsResponse {
   user_managed_models?: boolean;
 }
 
-const isBuiltin = (agent: CloudAgentEntry) => agent.is_builtin || agent.engine === "pi";
 
 function remainingPercent(used?: number) {
   return typeof used === "number" && used >= 0 && used <= 100 ? 100 - used : undefined;
@@ -118,41 +105,8 @@ function QuotaWindow({ window, label, now, stale = false }: { window: CloudAgent
   </div>;
 }
 
-const quotaStatuses: Partial<Record<SharedQuotaStatus, string>> = {
-  stale: "数据已过期 · 上次记录",
-  not_configured: "待配置额度来源",
-  unsupported: "不支持查询共享额度",
-  permission_denied: "额度查询未授权",
-  unavailable: "暂时无法查询额度",
-  no_data: "暂无共享额度数据",
-};
-const quotaPlans: Record<string, string> = { "token-plan": "Token Plan", "coding-plan": "Coding Plan", api: "API 按量" };
-
-function ManagedQuota({ groups, now }: { groups: ManagedQuotaGroup[]; now: number }) {
-  if (!groups.length) return <span className="cloud-agent-secondary">暂无共享额度数据</span>;
-  return <div className="cloud-agent-quota">
-    {groups.map(group => {
-      const provider = group.provider === "bailian" ? "百炼" : group.provider;
-      const title = [provider, group.plan && quotaPlans[group.plan]].filter(Boolean).join(" · ");
-      const hasData = group.status === "available" || group.status === "stale";
-      const stale = hasData && (group.status === "stale" || quotaTimestamp(group.expires_at) <= now);
-      const status = quotaStatuses[stale ? "stale" : group.status];
-      const balance = group.balance;
-      const amount = balance && /^-?\d+(\.\d+)?$/.test(balance.amount) && /^[A-Z]{3}$/.test(balance.currency)
-        ? `${balance.amount} ${balance.currency}` : "";
-      return <div className="cloud-agent-quota-group" key={`${group.provider || ""}/${group.plan || ""}`}>
-        {title ? <Text size={200} weight="semibold">{title}</Text> : null}
-        {status ? <span className="cloud-agent-secondary" title={group.updated_at ? formatDate(group.updated_at) : undefined}>{status}</span> : null}
-        {hasData && amount ? <span className="cloud-agent-quota-balance">剩余余额 {amount}</span> : null}
-        {hasData && group.windows?.map((window, index) => <QuotaWindow key={`${window.name}-${index}`} window={window} label={title || "内置托管"} now={now} stale={stale} />)}
-        {hasData && !amount && !group.windows?.length ? <span className="cloud-agent-secondary">额度未知</span> : null}
-      </div>;
-    })}
-  </div>;
-}
 
 function SharedQuota({ agent, now }: { agent: CloudAgentEntry; now: number }) {
-  if (isBuiltin(agent)) return <ManagedQuota groups={agent.shared_quota || []} now={now} />;
   if (!agent.quota?.windows?.length || agent.quota.scope === "user") return <>—</>;
   const groups = new Map<string, CloudAgentQuotaWindow[]>();
   for (const window of agent.quota.windows) {
@@ -168,9 +122,6 @@ function SharedQuota({ agent, now }: { agent: CloudAgentEntry; now: number }) {
 }
 
 function AgentStatus({ agent }: { agent: CloudAgentEntry }) {
-  if (isBuiltin(agent)) {
-    return <Badge appearance="tint" color={agent.available ? "success" : "warning"}>{agent.available ? "托管模型可用" : "待配置"}</Badge>;
-  }
   if (!agent.found) return <Badge appearance="outline" color="subtle" className="cloud-agent-not-installed">未安装</Badge>;
   return agent.available
     ? <Badge appearance="tint" color="success">已就绪</Badge>
@@ -189,10 +140,9 @@ function safeError(cause: unknown, message: string) {
 }
 
 const thinkingNames: Record<string, string> = { off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
-const engineName = (agent?: CloudAgentEntry) => agent?.engine === "pi" ? "默认（内置托管）" : agent?.name || "—";
-const chatReady = (agent?: CloudAgentEntry) => !!agent?.found && agent.available && (!isBuiltin(agent) || agent.enabled);
+const engineName = (agent?: CloudAgentEntry) => agent?.name || "—";
+const chatReady = (agent?: CloudAgentEntry) => !!agent?.found && agent.available;
 function chatUnavailableReason(agent: CloudAgentEntry) {
-  if (isBuiltin(agent)) return agent.enabled ? "待配置模型" : "未开放";
   return agent.found ? "未就绪" : "未安装";
 }
 function modelName(agent: CloudAgentEntry | undefined, id: string) {
@@ -213,7 +163,7 @@ function ChatDefaultsForm({ data, busy, save, execution, children }: { children:
   const ready = chatReady(selected) && (!execution || !!selected?.enabled);
   const dirty = draft.engine !== engine || draft.model !== model || draft.thinking !== thinking;
   const blocked = busy || !ready || (missingModel && models.length > 0) || missingThinking || !dirty;
-  const follow = selected?.engine === "pi" ? "跟随「模型配置」默认模型" : "跟随智能体默认";
+  const follow = "跟随智能体默认";
   return <section className="cloud-chat-defaults" aria-labelledby="cloud-chat-defaults-title">
     <div className="cloud-config-header">
     <div className="cloud-chat-defaults-heading">
@@ -226,6 +176,7 @@ function ChatDefaultsForm({ data, busy, save, execution, children }: { children:
     <div className="cloud-chat-defaults-form">
       <Field label={execution ? "默认执行引擎" : "默认对话引擎"}>
         <Select value={draft.engine} disabled={busy} onChange={event => setDraft({ engine: event.target.value, model: "", thinking: "" })}>
+          {!draft.engine && <option value="" disabled>选择智能体</option>}
           {data.agents.filter(agent => !execution || agent.enabled || agent.engine === draft.engine).map(agent => <option key={agent.engine} value={agent.engine} disabled={!chatReady(agent)}>
             {engineName(agent)}{chatReady(agent) ? "" : ` · ${chatUnavailableReason(agent)}`}
           </option>)}
@@ -290,7 +241,7 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
   }
 
   async function toggle(agent: CloudAgentEntry, enabled: boolean) {
-    if (busy || pending.current || (enabled && !isBuiltin(agent) && !agent.available) || agent.enabled === enabled) return;
+    if (busy || pending.current || (enabled && !agent.available) || agent.enabled === enabled) return;
     pending.current = true;
     setMutating(true);
     try {
@@ -298,9 +249,8 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
       setData(result);
       notify(enabled ? "已开放云电脑智能体" : "已关闭云电脑智能体");
     } catch (error) {
-      const defaultInUse = !enabled && isBuiltin(agent) && error instanceof AccountError && error.payload?.code === "DEFAULT_CHAT_ENGINE_IN_USE";
       if (error instanceof AccountError && error.payload?.code === "PLATFORM_MODEL_REQUIRED") onError("请先选择替代模型，或切回用户自行配置");
-      else onError(safeError(error, defaultInUse ? "请先保存可用的平台默认对话引擎，再关闭内置托管" : enabled ? "开放智能体失败，请稍后重试" : "关闭智能体失败，请稍后重试"));
+      else onError(safeError(error, enabled ? "开放智能体失败，请稍后重试" : "关闭智能体失败，请稍后重试"));
     }
     finally { pending.current = false; setMutating(false); }
   }
@@ -309,7 +259,6 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
     if (busy || pending.current) return;
     pending.current = true;
     setMutating(true);
-    let builtinClosed = false;
     try {
       setData(await client.request<CloudAgentsResponse>(ADMIN_CLOUD_CHAT_DEFAULTS, { method: "PATCH", body: JSON.stringify(value) }));
       notify("user_managed_models" in value ? (value.user_managed_models ? "已切换为用户自行配置" : "已切换为平台统一配置") :
@@ -319,12 +268,10 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
         onError("请先配置可用的对话和执行模型，并开放执行引擎");
         return;
       }
-      builtinClosed = error instanceof AccountError && error.payload?.code === "CLOUD_BUILTIN_CLOSED";
-      onError(safeError(error, builtinClosed ? "请先开放内置托管，再设为平台默认对话引擎" : "保存失败，请确认智能体和模型仍然可用"));
+      onError(safeError(error, "保存失败，请确认智能体和模型仍然可用"));
     } finally {
       pending.current = false;
       setMutating(false);
-      if (builtinClosed) void load();
     }
   }
 
@@ -350,20 +297,19 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
       <h2 className="cloud-agent-table-title">云电脑智能体列表</h2>
       <ResponsiveTable headers={["智能体", "状态", "版本", "可用模型", "共享剩余用量", "对用户开放"]}>
       {rows.map(agent => {
-        const builtin = isBuiltin(agent);
-        return <tr key={agent.engine} className={builtin ? "cloud-agent-managed" : undefined}>
+        return <tr key={agent.engine}>
           <td data-label="智能体"><div className="cloud-agent-cell">
-            <Text weight="semibold">{builtin ? "默认" : agent.name}</Text>
-            {!builtin ? <span className="cloud-agent-secondary">{agent.engine}</span> : null}
+            <Text weight="semibold">{agent.name}</Text>
+            <span className="cloud-agent-secondary">{agent.engine}</span>
           </div></td>
           <td data-label="状态"><AgentStatus agent={agent} /></td>
-          <td data-label="版本">{builtin ? "内置托管" : agent.version || "—"}</td>
+          <td data-label="版本">{agent.version || "—"}</td>
           <td data-label="可用模型"><div className="cloud-agent-cell">
-            <span>{builtin ? `${agent.model_count} 个托管模型` : agent.model_count > 0 ? `${agent.model_count} 个` : "—"}</span>
+            <span>{agent.model_count > 0 ? `${agent.model_count} 个` : "—"}</span>
             {agent.default_model ? <span className="cloud-agent-secondary">{agent.default_model}</span> : null}
           </div></td>
           <td data-label="共享剩余用量"><SharedQuota agent={agent} now={now} /></td>
-          <td data-label="对用户开放"><Switch checked={agent.enabled} disabled={busy || (!builtin && !agent.enabled && !agent.available)} aria-label={`对用户开放 ${builtin ? "默认（内置托管）" : agent.name}`} onChange={(_, change) => void toggle(agent, change.checked)} /></td>
+          <td data-label="对用户开放"><Switch checked={agent.enabled} disabled={busy || (!agent.enabled && !agent.available)} aria-label={`对用户开放 ${agent.name}`} onChange={(_, change) => void toggle(agent, change.checked)} /></td>
         </tr>;
       })}
     </ResponsiveTable></>}

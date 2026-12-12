@@ -19,3 +19,8 @@
 - `items` 是项目任务（Task）的权威表；同一会话可以并行推进多条任务。设备执行与跨派派协作是关联或独立的动态（Activity），单次执行完成不得自动结束父任务。
 - 主人直发与合法主人来源受控轮次才可创建、跟进任务；派派只能更新自己的任务。定向来信优先使用 `target_task_id`，外部来源不得提升授权。主人手动完成/取消任务不隐式停止设备进程。
 - 项目与工作台保留 `active_tasks` 兼容字段；新客户端接入结构化 `tasks` 与 `activities`。
+
+## 云空间与外部 CLI
+
+- `skiff-server` 统一核算派派和 Worker 占用、协调短写租约并发布 `cloud_storage.updated`。`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
+- 对话和执行分别选用已安装且就绪的 `codex`、`claude`、`gemini`、`agy`、`zcode`。保留个人受控登录和平台统一模式；设备零引擎也可上线，客户端不得合成引擎、代理推理或注入供应商密钥。

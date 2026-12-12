@@ -3,7 +3,6 @@ import { access, lstat, open, readdir, realpath, mkdir, writeFile, rename, rm } 
 import { constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { probeManagedQuota } from "./managed-quota.mjs";
 
 export const engines = ["codex","claude","agy","zcode","gemini"];
 export const engineKeys = {
@@ -140,7 +139,7 @@ export function redactor(secrets=[],paths=[]) {
     // Also cover credentialed URLs not present in the configuration.
     text=text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s"<>?#]+@/gi,"$1[redacted]@");
     text=text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,"[redacted]")
-      .replace(/(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|oauth[ _-]?token|token|password|passwd|secret|BOT_RUNTIME_SECRET|PI_RUNTIME_SECRET|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)/gi,"[redacted]")
+      .replace(/(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|oauth[ _-]?token|token|password|passwd|secret|BOT_RUNTIME_SECRET|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)/gi,"[redacted]")
       .replace(/(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[A-Za-z0-9_.-]{12,})/g,"[redacted]");
     // Only a trusted owner project context_note may opt out of generic
     // filesystem masking. Known private runtime paths and secrets above
@@ -524,7 +523,6 @@ async function scan(rescan) {
   const location=await agentLocation(env);
   const configurations=await Promise.all(engines.map(engine=>agentConfiguration(engine,location,env)));
   const allSecrets=new Set(configurations.flatMap(c=>[...c.secrets]));
-  const managedQuota=probeManagedQuota(rescan,env);
   const results=await Promise.all(engines.map((engine,i)=>probe(engine,location,rescan,configurations[i],allSecrets,env)));
   const quotas={},now=Date.now();
   const codex=results[0],agy=results[2];
@@ -537,7 +535,7 @@ async function scan(rescan) {
     const value=parseAgyQuota(usage.output,Date.now(),agy.clean);
     if(value)quotas.agy=value;
   }
-  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p).filter(p=>p.found||p.engine!=="gemini"),quotas,managed_quota:[await managedQuota]};
+  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p).filter(p=>p.found||p.engine!=="gemini"),quotas};
 }
 export async function probeCloudAgents(rescan=false) {
   // Serialize refreshes, including explicit rescan, to avoid spawning a

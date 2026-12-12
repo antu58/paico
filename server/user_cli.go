@@ -76,7 +76,7 @@ type cliSession struct {
 	*cloudAgentsView `json:"agents,omitempty"`
 }
 
-var cliHTTP = &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{}, CheckRedirect: resourceNoRedirect}
+var cliHTTP = &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // Even on error, never forward request data or runtime diagnostics. GET and
 // DELETE carry the authenticated owner in a private body, never a query URL.

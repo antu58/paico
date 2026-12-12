@@ -24,7 +24,7 @@ async (page) => {
         memory: "# 测试记忆",
         model: "mock",
         default_node_id: "cloud",
-        default_engine: "pi",
+        default_engine: "codex",
         skill_ids: [],
       },
     ],
@@ -70,7 +70,7 @@ async (page) => {
         online: true,
         owned: true,
         supports_agents: true,
-        agents: [{ id: "agent", engine: "pi", enabled: true, is_builtin: true, ready: true }],
+        agents: [{ id: "agent", engine: "codex", enabled: true, ready: true }],
       },
       {
         node_id: "desktop-a",
@@ -80,8 +80,9 @@ async (page) => {
         owned: true,
         supports_agents: true,
         default_worker_engine: null,
+        agent_probes:[{engine:"claude",found:true,runnable:true,models:[{id:"fixture/reasoning",supported_thinking_levels:["low","high"]}]}],
         agents: [
-          { id: "builtin", engine: "builtin_pi", name: "默认", enabled: true, is_builtin: true, ready: true, auth_status: "authenticated" },
+          { id:"claude", engine:"claude", name:"Claude Code", enabled:true, ready:true },
           { id: "codex", engine: "codex", name: "Codex", enabled: true, ready: true },
         ],
       },
@@ -112,10 +113,6 @@ async (page) => {
     if (path === "/api/me")
       return route.fulfill({ json: { subject: "test", user_id: "test" } });
     if (path === "/api/v1/workspace") return route.fulfill({ json: fixture });
-    if(path === "/api/v1/llm/v1/models"){
-      assert(route.request().headers().authorization === "Bearer local-synthetic-fixture", "managed catalog must use bearer");
-      return route.fulfill({json:{object:"list",default_model:"fixture/standard",data:[{id:"fixture/standard",object:"model",owned_by:"fixture"},{id:"fixture/reasoning",object:"model",owned_by:"fixture"}]}});
-    }
     if(route.request().method()==="PATCH" && path==="/api/v1/nodes/desktop-a"){
       const body=route.request().postDataJSON();
       assert(Object.keys(body).length===1 && "default_worker_engine" in body,"unexpected default worker payload");
@@ -123,9 +120,9 @@ async (page) => {
       node.default_worker_engine=body.default_worker_engine;
       return route.fulfill({json:node});
     }
-    if(route.request().method()==="PATCH" && path==="/api/v1/nodes/desktop-a/agents/builtin"){
+    if(route.request().method()==="PATCH" && path==="/api/v1/nodes/desktop-a/agents/claude"){
       const body=route.request().postDataJSON();
-      assert(Object.keys(body).sort().join(",")==="model,thinking","protected Agent payload must contain only model/think");
+      assert(Object.keys(body).sort().join(",")==="model,thinking","Agent payload must contain only model/think");
       const agent=fixture.nodes.find(n=>n.node_id==="desktop-a").agents[0];
       Object.assign(agent,body);
       return route.fulfill({json:agent});
@@ -284,13 +281,6 @@ async (page) => {
       );
       await page.reload();
       await page.locator(".app-shell").waitFor();
-      const account = async () => {
-        await closeAll();
-        if (mobile) await click(btn("我的", page.locator(".mobile-nav")));
-        else await click(btn("用户菜单"));
-        await click(btn("全局模型 / API 设置"));
-      };
-      await dialogMethods("全局模型 / API 设置", account);
       await run("目标派派 / 共享项目", async () => {
         await openPage("连接器", /测试连接器/);
         for (const name of ["目标派派", "共享项目（只读必填）"]) {
@@ -340,7 +330,7 @@ async (page) => {
         if (await top().count()) await page.keyboard.press("Escape");
         await rect(detail().getByLabel("切换会话"), "切换会话");
       });
-      await run("设备默认 Worker / 托管模型配置", async() => {
+      await run("设备默认 Worker / 外部模型配置", async() => {
         await openPage("设备", /测试桌面设备/);
         const codexRow=detail().locator(".agent-compact-row").filter({hasText:/codex/i});
         await click(codexRow.locator(".agent-more"));
@@ -352,14 +342,14 @@ async (page) => {
         await openModel();
         const model=top().getByLabel("模型",{exact:false});
         await model.locator("option[value=\"fixture/reasoning\"]").waitFor({state:"attached"});
-        await rect(model,"managed model select");
+        await rect(model,"CLI model select");
         await model.selectOption("fixture/reasoning");
         const thinking=top().getByLabel("思考");
         await rect(thinking,"thinking select");
         await thinking.selectOption("high");
         await click(btn("保存",top()));
         await page.locator("dialog").waitFor({state:"detached"});
-        assert((await detail().getByText("fixture/reasoning · high",{exact:true}).count())===1,"saved model not shown");
+        assert((await detail().getByText("fixture/reasoning · 高",{exact:true}).count())===1,"saved model not shown");
         const n=fixture.nodes.find(n=>n.node_id==="desktop-a");
         n.default_worker_engine=null;
         n.agents[0].model="";

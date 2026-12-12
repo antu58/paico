@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -27,7 +26,7 @@ func (e quotaExceeded) Error() string {
 }
 
 // Reference counting lets unrelated accounts proceed even if one writer
-// blocks on disk or Resource. The map mutex never covers I/O.
+// blocks on disk. The map mutex never covers I/O.
 type accountLocks struct {
 	mu      sync.Mutex
 	entries map[string]*accountLock
@@ -83,12 +82,7 @@ func (a *app) measureBotFiles(ctx context.Context, user string) (int64, error) {
 }
 
 func (a *app) publishFileCount(ctx context.Context, user string, n int64) error {
-	var s cloudStorage
-	err := a.resource.call(ctx, "PUT", "/internal/storage/"+user+"/reports/bot", map[string]int64{"revision": time.Now().UnixNano(), "file_bytes": n}, &s)
-	if err == nil {
-		a.storageSnapshots.Store(user, s)
-	}
-	return err
+	return a.storeReport(ctx, user, "bot", time.Now().UnixNano(), n)
 }
 
 // A memory edit holds the storage writer lease throughout. Measure once
@@ -131,19 +125,10 @@ func (a *app) memoryWrite(ctx context.Context, user string) (context.Context, fu
 
 func (a *app) cloudStorage(ctx context.Context, q querier, user string) cloudStorage {
 	a.reportBotFiles(ctx, user)
-	return a.reportedStorage(ctx, user)
+	return storageSnapshot(ctx, q, user)
 }
 func (a *app) reportedStorage(ctx context.Context, user string) cloudStorage {
-	var s cloudStorage
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if a.resource.call(ctx, "GET", "/internal/storage/"+user, nil, &s) != nil {
-		cached, _ := a.storageSnapshots.Load(user)
-		s, _ = cached.(cloudStorage)
-		return s
-	}
-	a.storageSnapshots.Store(user, s)
-	return s
+	return storageSnapshot(ctx, a.db, user)
 }
 func (a *app) checkStorage(ctx context.Context, q querier, user string, delta int64, initial bool) cloudStorage {
 	if m, ok := ctx.Value(memoryQuotaKey{}).(*memoryQuota); ok && m.user == user {
@@ -153,26 +138,10 @@ func (a *app) checkStorage(ctx context.Context, q querier, user string, delta in
 	} else if _, inTransaction := q.(*sql.Tx); !initial && !inTransaction {
 		a.reportBotFiles(ctx, user)
 	}
-	payload := map[string]int64{"incoming_bytes": delta}
-	if _, ok := q.(*sql.Tx); ok {
-		// Include retained skills and attachments visible to this writer's open transaction.
-		n, err := storageusage.MetadataBytes(ctx, q, user)
-		must(err)
-		payload["metadata_bytes"] = n
-	}
-	started := time.Now()
-	path := "/internal/storage/" + user + "/check"
-	if initial {
-		path = "/internal/storage/" + user + "/initial-check"
-	}
-	var s cloudStorage
-	err := a.resource.call(ctx, "POST", path, payload, &s)
-	if d, ok := err.(resourceDenial); ok && d.status == 413 && json.Unmarshal(d.body, &s) == nil {
-		log.Printf("event=storage_check class=quota_exceeded request_id=%s attempt=1 elapsed_ms=%d", id(), time.Since(started).Milliseconds())
+	s := storageSnapshot(ctx, q, user)
+	if !allowsStorage(s, delta) {
 		panic(quotaExceeded{s})
 	}
-	require(err == nil, 503, "resource service unavailable")
-	a.storageSnapshots.Store(user, s)
 	return s
 }
 
@@ -183,41 +152,14 @@ func requireWriter(err error) {
 	require(err == nil, 503, "云存储服务暂不可用")
 }
 
-// Retry only an explicit busy rejection. An ambiguous transport failure
-// could already own a lease and must never be replayed as a fresh grant.
 func (a *app) tryStorageLease(ctx context.Context, user string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var grant struct {
-		Lease string `json:"lease"`
-	}
-	start, request := time.Now(), id()
-	for attempt := 1; ; attempt++ {
-		err := a.resource.call(ctx, "POST", "/internal/storage/"+user+"/lease", nil, &grant)
-		if err == nil && grant.Lease != "" {
-			return grant.Lease, nil
-		}
-		d, denied := err.(resourceDenial)
-		if !denied || d.status != 429 {
-			log.Printf("event=storage_lease class=unavailable request_id=%s attempt=%d elapsed_ms=%d", request, attempt, time.Since(start).Milliseconds())
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
-			return "", errResourceUnavailable
-		}
-		if attempt < 16 {
-			select {
-			case <-time.After(25 * time.Millisecond << min(attempt-1, 4)):
-				continue
-			case <-ctx.Done():
-			}
-		}
-		log.Printf("event=storage_lease class=busy request_id=%s attempt=%d elapsed_ms=%d", request, attempt, time.Since(start).Milliseconds())
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
+	token, err := a.leases.acquire(wait, user)
+	if err != nil && ctx.Err() == nil {
 		return "", errStorageBusy
 	}
+	return token, err
 }
 func (a *app) storageLease(ctx context.Context, user string) string {
 	token, err := a.tryStorageLease(ctx, user)
@@ -225,9 +167,7 @@ func (a *app) storageLease(ctx context.Context, user string) string {
 	return token
 }
 func (a *app) releaseWriter(token string) {
-	if err := a.releaseQuotaLease(context.Background(), token); err != nil {
-		log.Print("storage lease release failed")
-	}
+	a.leases.release("", token)
 }
 func (a *app) tryQuotaWriteLock(ctx context.Context, user string) (func(), error) {
 	token, err := a.tryStorageLease(ctx, user)
@@ -256,24 +196,18 @@ func (a *app) requireRuntimeCredential(r *http.Request) {
 	require(len(a.runtimeSecret) >= 32 && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+a.runtimeSecret)) == 1, 401, "runtime credential required")
 }
 
-func (a *app) releaseQuotaLease(ctx context.Context, token string) error {
-	return a.resource.call(ctx, "POST", "/internal/storage/release", map[string]string{"lease": token}, &struct{}{})
-}
 func (a *app) runtimeQuotaLease(w http.ResponseWriter, r *http.Request) {
 	a.requireRuntimeCredential(r)
 	user := safeID(readInput(w, r).str("user_id"))
 	require(exists(r.Context(), a.db, "SELECT 1 FROM users WHERE id=$1", user), 404, "user not found")
-	jsonOut(w, 200, map[string]string{"lease": a.storageLease(r.Context(), user)})
+	a.grantStorageLease(w, r, user)
 }
 func (a *app) runtimeQuotaRelease(w http.ResponseWriter, r *http.Request) {
 	a.requireRuntimeCredential(r)
 	i := readInput(w, r)
-	defer func() {
-		require(a.releaseQuotaLease(context.WithoutCancel(r.Context()), i.str("lease")) == nil, 503, "storage lease release failed")
-	}()
-	if user := i.str("user_id"); user != "" {
-		a.reportBotFiles(r.Context(), safeID(user))
-	}
+	user := safeID(i.str("user_id"))
+	defer a.leases.release(user, i.str("lease"))
+	a.reportBotFiles(r.Context(), user)
 	w.WriteHeader(204)
 }
 
@@ -286,7 +220,7 @@ func (a *app) checkQuota(ctx context.Context, q querier, user string, incoming i
 func (a *app) storageCleanupEvent(user string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := a.db.ExecContext(ctx, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('cloud_storage.updated',$1,'workspace',$1,'{}')`, user); err != nil {
+	if _, err := a.db.ExecContext(ctx, storageEventSQL, user); err != nil {
 		log.Print("cloud storage cleanup invalidation failed")
 	}
 }

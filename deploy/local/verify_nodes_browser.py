@@ -59,14 +59,14 @@ async (page) => {
     };
   });
   await page.reload();
-  await page.locator("nav[aria-label='主导航']").getByRole("button", {name: "工作节点", exact: true}).click();
+  await page.locator("nav[aria-label='主导航']").getByRole("button", {name:"设备", exact: true}).click();
   await page.locator(".device-node-card").filter({hasText:"浏览器"}).locator(".status-dot.online").waitFor({timeout:12000});
   await page.getByRole("button", {name: new RegExp(options.node)}).click();
   for (const name of ["发送文件", "开启终端", "开始远程桌面"]) {
     if (!await page.getByRole("button", {name, exact: true}).isEnabled()) throw Error(name + " disabled");
   }
   if(await page.getByText("文件传输记录", {exact: true}).count())throw Error("Unexpected transfer history");
-  if(await page.getByRole("button",{name:"添加智能体",exact:true}).count())throw Error("Web exposes Add Agent");
+  await page.getByRole("button",{name:"管理智能体",exact:true}).waitFor();
   await page.getByRole("button", {name: "开启终端", exact: true}).click();
   await page.locator(".remote-terminal .xterm-screen").waitFor();
   await page.getByText("已连接", {exact: true}).waitFor();
@@ -90,17 +90,19 @@ async (page) => {
   await page.addInitScript(({nodeId,nodeName,base})=>{
     const status={node_id:nodeId,name:nodeName,running:true,configured:true};
     window.skiffDesktop={isDesktop:true,hostname:nodeName,serverSettings:async()=>({baseUrl:base,clientId:"skiff-local-cli",proxyMode:"direct",proxyUrl:""}),runnerStatus:async()=>status,configureRunner:async()=>status,startRunner:async()=>status,readAvatarCache:async()=>null,writeAvatarCache:async()=>true,probeLocalAgents:async()=>[
-      {engine:"codex",label:"Codex",found:true,path:"/fixture/codex",version:"1.0"},
-      {engine:"claude",label:"Claude Code",found:false},{engine:"agy",label:"Agy",found:false},{engine:"pi",label:"Pi",found:false},{engine:"zcode",label:"ZCode",found:false}
+      {engine:"codex",label:"Codex",found:true,runnable:true,available:true,version:"1.0"},
+      {engine:"claude",label:"Claude Code",found:false},{engine:"agy",label:"Agy",found:false},{engine:"gemini",label:"Gemini CLI",found:false},{engine:"zcode",label:"ZCode",found:false}
     ]};
   }, {nodeId:options.nodeId,nodeName:options.node,base:options.api});
   await page.reload();
-  await page.locator("nav[aria-label=主导航]").getByRole("button",{name:"工作节点",exact:true}).click();
+  await page.locator("nav[aria-label=主导航]").getByRole("button",{name:"设备",exact:true}).click();
   await page.getByRole("button",{name:new RegExp(options.node)}).click();
-  await page.getByRole("button",{name:"添加智能体",exact:true}).click();
+  await page.getByRole("button",{name:"管理智能体",exact:true}).click();
   const dialog=page.getByRole("dialog");
   await dialog.getByText("Codex",{exact:true}).waitFor();
-  if(await dialog.getByRole("button",{name:"添加",exact:true}).count()!==1||await dialog.getByText("未找到",{exact:true}).count()!==4)throw Error("Agent probe gating failed");
+  const toggle=dialog.getByRole("switch",{name:"Codex",exact:true});
+  await toggle.waitFor();
+  if(!await toggle.isEnabled()||await dialog.getByRole("switch").count()!==1||await dialog.getByText("未安装",{exact:true}).count()!==4)throw Error("Agent probe gating failed");
   for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
     await page.setViewportSize(viewport);
     const b=await dialog.boundingBox();
@@ -108,7 +110,7 @@ async (page) => {
   }
   await page.keyboard.press("Escape");
   if (errors.length) throw Error("Chrome console errors: " + errors.join(" | "));
-  return "PASS: Chrome real OIDC session, three actions, xterm PTY echo, noVNC canvas, WebRTC file and transient result, Web hides Add Agent, desktop probe gating, zero overflow; 0 console errors";
+  return "PASS: Chrome real OIDC session, three actions, xterm PTY echo, noVNC canvas, WebRTC file and transient result, Web agent management, desktop probe gating, zero overflow; 0 console errors";
 }
 """
 

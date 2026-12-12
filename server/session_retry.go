@@ -15,14 +15,14 @@ func chatDrafts(ctx context.Context, q querier, p actor, key string) json.RawMes
 
 // A retry starts a new fenced attempt on the existing user message. No
 // attachment record or remote object is created. Repeat requests after a
-// successful attempt return the original reply instead of invoking Pi again.
+// successful attempt return the original reply instead of invoking the CLI again.
 func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	messageID := safeID(readInput(w, r).str("message_id"))
 	turn := id()
 	var bot, message, name, persona, prompt, replyID, reply, thinking string
-	var images []piImage
+	var images []chatImage
 	var target cloudChatTarget
 	var externalID string
 	var source, localFiles []byte

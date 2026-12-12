@@ -17,11 +17,11 @@ import (
 
 func TestDeviceBusinessEventSubscriptionLifecycle(t *testing.T) {
 	a := platformTestApp(t)
+	configureTestCLI(a)
 	p, ella := reauditOwner(t, a)
 	ctx := context.Background()
-	a.llm = exampleCatalog()
 	bot := id()
-	exec(ctx, a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,chat_model) VALUES($1,$2,'普通派派','file','avatar.webp','fixture/one')`, p.UserID, bot)
+	exec(ctx, a.db, `INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,chat_engine,chat_model) VALUES($1,$2,'普通派派','file','avatar.webp','claude','fixture/one')`, p.UserID, bot)
 	a.ensureBotFiles(p.UserID, bot, "普通派派", "", "")
 	call := func(method, path, op, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -120,7 +120,7 @@ func TestDeviceBusinessEventSubscriptionLifecycle(t *testing.T) {
 			t.Error("event grant or prompt incorrect", payload)
 		}
 		if strings.Contains(payload["message"].(string), "device.joined") && (!strings.Contains(payload["message"].(string), "首台桌面电脑") || !strings.Contains(payload["message"].(string), "我是艾拉")) {
-			t.Error("missing the seeded welcome or first-desktop context")
+			t.Errorf("missing context: welcome=%t first-desktop=%t", strings.Contains(payload["message"].(string), "我是艾拉"), strings.Contains(payload["message"].(string), "首台桌面电脑"))
 		}
 		token := payload["token"].(string)
 		req := httptest.NewRequest("POST", "/internal/tools/create_event_subscription", bytes.NewReader([]byte(`{"event_type":"device.joined"}`)))
@@ -226,7 +226,7 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 	ctx, a, user, bot := f.ctx, f.a, f.p.UserID, f.bots[0]
 	second := a.createChatSession(ctx, a.db, f.p, bot, "你好")
 	unrelated := a.createChatSession(ctx, a.db, f.p, bot, "Other")
-	exec(ctx, a.db, "UPDATE bots SET chat_model='fixture/one' WHERE user_id=$1 AND id=$2", user, bot)
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='claude',chat_model='fixture/one' WHERE user_id=$1 AND id=$2", user, bot)
 	exec(ctx, a.db, "UPDATE bot_sessions SET title='你好',chat_model='fixture/one' WHERE id=$1", f.origin)
 	exec(ctx, a.db, "UPDATE bot_sessions SET chat_model='fixture/two' WHERE id=$1", second)
 	c := memoryUpkeepConfig()
@@ -265,7 +265,7 @@ func TestMemoryUpkeepSourceModelAndTitleFence(t *testing.T) {
 		t.Fatal("missing source did not fall back to bot", target, err)
 	}
 	exec(ctx, a.db, "UPDATE bots SET chat_model='' WHERE user_id=$1 AND id=$2", user, bot)
-	a.chatDefaults = platformChatDefaults{Engine: "pi", Model: "fixture/two"}
+	a.chatDefaults = platformChatDefaults{Engine: "claude", Model: "fixture/two"}
 	target, err = a.resolveBackgroundChatTarget(ctx, a.db, user, bot, id())
 	if err != nil || target.Model != "fixture/two" {
 		t.Fatal("missing member target did not fall back to platform", target, err)
@@ -321,7 +321,7 @@ func TestScheduleBindsOriginAndDefersBusySession(t *testing.T) {
 	}
 	f.fact("SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND last_run_status='succeeded' AND session_id=$3", user, key, f.origin)
 	exec(ctx, a.db, "DELETE FROM bot_sessions WHERE id=$1", f.origin)
-	exec(ctx, a.db, "UPDATE bots SET chat_model='fixture/two' WHERE user_id=$1 AND id=$2", user, bot)
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='claude',chat_model='fixture/two' WHERE user_id=$1 AND id=$2", user, bot)
 	tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, user); a.requestScheduleRun(ctx, t, user, key, false) })
 	j = d.claim(ctx, candidate, true)
 	if j == nil {

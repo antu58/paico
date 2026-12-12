@@ -12,7 +12,6 @@
 2. 在 `~/services/skiff/secrets/` 准备授权运维交付的以下文件；目录 0700、私密文件 0600：
    - `tls/fullchain.pem`、`tls/privkey.pem`：适用于部署域名的有效完整 TLS 链和私钥。
    - `notify-channels.env`：`EMAIL_PROVIDER`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`SMTP_FROM`、`SMS_ACCESS_KEY_ID`、`SMS_ACCESS_KEY_SECRET`、`SMS_SIGN_NAME`、`SMS_TEMPLATE_CODE`、`SMS_ENDPOINT`、`SMS_REGION_ID`。
-   - `pi-llm.env`：模型供应商密钥与 `PI_DEFAULT_MODEL=bailian/qwen3.8-flash`；`pi-models.json`：4 个可用百炼模型及提供方配置。
 3. 首次运行时通过环境变量指定实际管理员的已授权邮箱或手机号；后续重启复用原有数据库与初始化密钥。
 
 ```sh
@@ -25,9 +24,9 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 
 ## 云资源、对话和设备执行服务
 
-托管模型种子 `pi-models.json` 与上游 Key 由 `skiff-resource` 读取，模型目录日常在运维页维护。Core 通过 `RESOURCE_SERVICE_URL=http://skiff-resource:8080` 和 `RESOURCE_SERVICE_SECRET` 调用私网接口；`RESOURCE_ENCRYPTION_KEY` 独立保护上游密钥，须长期备份。默认用户空间 5 GiB（`SKIFF_DEFAULT_CLOUD_QUOTA_BYTES`），日/月 Token 上限由 `RESOURCE_DEFAULT_DAILY_TOKEN_LIMIT`、`RESOURCE_DEFAULT_MONTHLY_TOKEN_LIMIT` 配置，留空为无限额，0 为禁止用量，单用户显式覆盖优先。
+`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 
-Core 通过 `BOT_RUNTIME_URL=http://skiff-bot-runtime:8090` 与 `BOT_RUNTIME_SECRET` 调用派派对话。渲染器从私密 `pi-llm.env` 生成 `pi-proxy.env`，仅注入 HTTP、HTTPS、ALL、NO_PROXY 大小写代理变量，内部服务与回环地址绕过代理。云电脑使用和本地相同的 `node-runner`，独立挂载 `worker-workspaces`，派派对话使用 `bot-workspaces`。分机部署通过私网或 TLS 设置 `CORE_SERVICE_URL`、`RESOURCE_SERVICE_URL` 和同一 `CLOUD_NODE_SECRET`；完整保留用户任务卷文件所有者、CLI 登录配置及代理。云节点回环健康检查须成功鉴权并刷新账户列表后才就绪。
+Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，使用 `CLOUD_NODE_SECRET` 校验共享节点。按[安装说明](../../runtime/bot-runtime/README.md)向运行时和云节点提供外部 CLI。个人模式受控登录；平台模式需先配置可用对话与执行目标。
 
 ## 业务事实投递
 
@@ -50,14 +49,14 @@ Core 通过 `BOT_RUNTIME_URL=http://skiff-bot-runtime:8090` 与 `BOT_RUNTIME_SEC
 当前源码的校验基线 `server/migrations/001_initial.sql` SHA-256 为：
 
 ```text
-d54719aeb5f4748e83f122083c2365a69ff8bbfea8175759ee0dd5dc56d9555a
+eef316c2823ee001b78bb34cd5417fc87358e6db38ae6a62a1504f608be722bc
 ```
 
 新库直接由 `skiff-migrate` 从唯一的 `001_initial.sql` 初始化。已有数据库在维护窗口等待在途工作结束、停止 Gateway 和全部业务写入，备份数据库、工作区卷、持久 CLI 目录及私密配置。以业务库所有者核对 `schema_migrations` 中 `001_initial.sql` 的校验和，从下表对应的来源校验和开始顺序执行后续 SQL（表内使用前 12 位定位，脚本校验完整 SHA-256）。每个脚本仅接受预期来源或本脚本目标，DDL 与基线校验和同事务提交；不手动篡改校验和，不跳级执行、不清空数据卷。
 
 | 升级脚本（`deploy/dev/ops/`） | 来源 → 目标校验和前缀 | 内容 |
 | --- | --- | --- |
-| [stage1-resource.sql](ops/stage1-resource.sql) | `423cb3db2502` → `cd7dc229d961` | 云资源服务、模型目录与用户资源策略 |
+| [stage1-resource.sql](ops/stage1-resource.sql) | `423cb3db2502` → `cd7dc229d961` | 历史账户资源结构 |
 | [stage2-decouple.sql](ops/stage2-decouple.sql) | `cd7dc229d961` → `2fdbeb92c26d` | 派派对话与设备执行解耦、引擎标识和工作区拆分 |
 | [connector-v2.sql](ops/connector-v2.sql) | `2fdbeb92c26d` → `c617084b4216` | 派派连接器归属与会话映射 |
 | [chat-queue-interrupt.sql](ops/chat-queue-interrupt.sql) | `c617084b4216` → `6773319b443c` | 持久前台排队及精确打断 |
@@ -71,11 +70,13 @@ d54719aeb5f4748e83f122083c2365a69ff8bbfea8175759ee0dd5dc56d9555a
 | [event-subscriptions-and-session-titles.sql](ops/event-subscriptions-and-session-titles.sql) | `6534e953e0c8` → `98194561293f` | 持久设备订阅、会话标题与加入标记 |
 | [worker-event-stream-cleanup.sql](ops/worker-event-stream-cleanup.sql) | `98194561293f` → `34c40c3db794` | 迁入待派设备事实与在途 Worker 监听 |
 | [event-platform-outbox-inbox.sql](ops/event-platform-outbox-inbox.sql) | `34c40c3db794` → `3b8620c59cfa` | 保留待派事实及 Inbox 去重键，新增发布状态与退避索引 |
-| [session-intent-receipts.sql](ops/session-intent-receipts.sql) | `3b8620c59cfa` → `0c5f87e847d5` | 保留历史消息和现有托管开关，补齐 Pi 开放记录及发送意图回执 |
+| [session-intent-receipts.sql](ops/session-intent-receipts.sql) | `3b8620c59cfa` → `0c5f87e847d5` | 保留历史消息，补齐发送意图回执 |
 | [collaboration-expect-reply.sql](ops/collaboration-expect-reply.sql) | `0c5f87e847d5` → `57913caceff3` | 增加协作回执开关，同步卡片与会话状态；既有协作仍需回执 |
 | [arch-hardening-p0-p1.psql](ops/arch-hardening-p0-p1.psql) | `57913caceff3` → `d54719aeb5f4` | 前台轮次到期、设备回执对账索引与逐项记忆保存请求 |
+| [user-cli-auth.psql](ops/user-cli-auth.psql) | `d54719aeb5f4` → `1ed636e90620` | 个人受控登录与双模型偏好 |
+| [retire-fuel-and-builtin-pi.psql](ops/retire-fuel-and-builtin-pi.psql) | `1ed636e90620` → `eef316c2823e` | 云存储内聚与外部 CLI 选择 |
 
-最后一步用 `.psql` 入口锁定并核对迁移记录，在同一事务中执行 [幂等结构变更](ops/arch-hardening-p0-p1.sql) 并登记新校验和。单独执行 `.sql` 只适用于结构比对，已有库须通过入口完成登记。
+升级前备份并验证可恢复，停止旧版写入服务。最后一步仅接受表列前后校验和，在同一事务中移除旧模型目录和用量表、清理失效选择、终止无法续跑的旧任务并登记新校验和。保留历史消息、任务记录及已有用户容量。缺少平台双选择时恢复个人配置模式。迁移后重新核对探测结果、登录及默认项，回退需配套恢复备份和旧程序。
 
 执行方式（先设置 `SCRIPT` 为上述对应的文件名，并连接目标业务库）：
 
@@ -85,7 +86,6 @@ psql -X -v ON_ERROR_STOP=1 -f "deploy/dev/ops/$SCRIPT"
 
 涉及对应升级阶段时，额外维护存量资源：
 
-- 云资源服务升级：若已有自定义上游 Key，首次启动资源服务时在私密部署环境临时将 `RESOURCE_LEGACY_ENCRYPTION_KEY` 设为原 `CONNECTOR_ENCRYPTION_KEY` 的值；健康后移除临时变量并重建资源服务。渲染器补齐独立的资源服务鉴权和加密密钥，已存在的值不覆盖。
 - 分卷升级：执行 `stage2-decouple.sql` 后，用 [split-stage2-workspaces.sh](ops/split-stage2-workspaces.sh) 将原卷拆分至派派与设备卷。参数依次为原 workspaces 卷、bot-workspaces 卷、worker-workspaces 卷；先核对实际卷名，要求目标为空，原卷只读挂载并保留以供回滚。原云任务与设备记忆归档在对应账户 Worker 卷的 legacy 目录。
 - 运行时密钥：`render.py` 在新变量缺失时复制原有运行时密钥至 `BOT_RUNTIME_SECRET`，保留旧值用于回滚。
 
@@ -119,7 +119,7 @@ Web 浏览器登录态初始化、恢复可见与成功刷新 OAuth2 令牌时�
 
 - Web 使用标准 OIDC Authorization Code + PKCE，通过站内邮箱验证码表单建立 SSO，启动时可静默复用已有 SSO。当前公开客户端闲置滚动续期为 30 天。公开 client `skiff-client` 或 `skiff-local-cli` 注册 `/skiff/callback`、授权码/刷新/PAT grant 与 `/api/skiff` resource；登录客户端提前两分钟调用 `/oauth2/token` 的 refresh_token grant，保留滚动新令牌。
 - 私有准入：管理员通过运维控制台预创建用户，或运行 `python3 deploy/dev/register_user.py --name "用户名" --email user@example.com`（通过 `--admin-identifier` 交互输入管理员验证码，或输入具备管理权限的最新账号中心访问令牌）。未知账号的验证码申请采用通用响应，不自动注册。
-- 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/skiff/operations/`、`/skiff/`、`/skiff/callback`；核对 `/operations/assets/example.js?x=1` 的 308 Location 为 `/skiff/operations/assets/example.js?x=1`，新路径不存在的 JS 返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 24 张扁平派派头像、既有派派规范 ID 与文件引用、SSE、云端 Pi、云空间配额。
+- 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/skiff/operations/`、`/skiff/`、`/skiff/callback`；核对 `/operations/assets/example.js?x=1` 的 308 Location 为 `/skiff/operations/assets/example.js?x=1`，新路径不存在的 JS 返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 24 张扁平派派头像、既有派派规范 ID 与文件引用、SSE、外部 CLI、云空间配额。
 - 使用部署域名检查 `/__gateway/readyz`；如有额外站点，确认双方路由相互隔离。所有密钥只保存在服务目录的私密路径，不进入 Git 或日志。
 
 公测核心链路使用 [正式网关 REST/SSE 冒烟脚本](../../scripts/README.md)，按记忆或任务操控套件使用隔离测试账号与专用在线执行设备；不使用生产主人的账号或设备。

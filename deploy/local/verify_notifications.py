@@ -93,13 +93,9 @@ def main():
     first = req("/nodes/register-device", "POST", register)
     registered = a.wait("node.registered", node)
     print("PASS: real cross-client node.registered in %.1f ms" % ((registered[2]-started)*1000), flush=True)
-    assert a.wait("node.agent.updated")[1]["payload"]["node_id"] == node
-    builtin = req("/nodes/" + node + "/agents")[0]
-    assert builtin["engine"] == "builtin_pi" and builtin["is_builtin"]
-    req("/nodes/register-device", "POST", {**register, "name":register["name"]+" renamed", "default_agent_auth_status":"authenticated"})
+    assert not req("/nodes/" + node + "/agents")
+    req("/nodes/register-device", "POST", {**register, "name":register["name"]+" renamed"})
     a.wait("node.updated", node)
-    # A client-supplied status cannot make an offline default Agent ready.
-    assert not req("/nodes/" + node + "/agents")[0]["ready"]
     rejected=req("/nodes/"+node+"/agents","POST",{"engine":"codex","name":"Codex"},409)
     assert rejected["code"]=="AGENT_NOT_INSTALLED"
     # Removing the only associated device leaves the project without nodes.

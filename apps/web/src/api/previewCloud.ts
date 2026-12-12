@@ -28,7 +28,7 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
   const engines = scenario === "empty" || platform ? [] : Object.keys(fixtures) as CloudEngine[];
   const signedIn = new Set<CloudEngine>(scenario === "personal" ? ["codex"] : []);
   let completed = platform || scenario === "personal";
-  let chat: CloudSelection | null = platform ? {engine:"pi",model:"preview/standard",thinking:"medium"} : mockAgent("codex",completed).recommended_chat;
+  let chat: CloudSelection | null = platform ? {engine:"codex",model:"codex/standard",thinking:"medium"} : mockAgent("codex",completed).recommended_chat;
   let exec: CloudSelection | null = platform ? {engine:"agy",model:"agy/standard",thinking:"medium"} : mockAgent("codex",completed).recommended_exec;
   const sessions = new Map<string, {session: CloudLoginSession; reads: number; submitted: boolean}>();
   const fail = (code: string, status = 409) => new RemoteRequestError(code,status,undefined,code);

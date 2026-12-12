@@ -9,11 +9,11 @@ const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth
 const profile = assertIsolatedDesktopUserData(process.argv.find(arg=>arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length));
 const first=join(profile,"first");
 mkdirSync(first,{recursive:true});
-const agents=["codex","claude","agy","zcode","pi"].map(kind=>({kind,enabled:true}));
+const agents=["codex","claude","agy","zcode","gemini"].map(kind=>({kind,enabled:true}));
 writeFileSync(join(profile,"runner-settings.json"),JSON.stringify({node_id:"fixture-node",agents,allowed_repos:[first],extra:"keep"}));
 const probes=[
   {engine:"codex",found:true,runnable:true,available:true},
-  {engine:"pi",found:true,runnable:true},
+  {engine:"gemini",found:true,runnable:true},
   {engine:"agy",available:true,found:true,runnable:false},
   {engine:"zcode",found:true,runnable:true},
   {engine:"claude",found:true,runnable:false,available:false},
@@ -98,7 +98,7 @@ async function check(window){
   assert.equal(Object.hasOwn(config,"allowed_repos"),false);
   assert.deepEqual(config.engines,{
     codex:{executable:"codex"},
-    pi:{executable:"fixture-pi",args:["--fixture"]},
+    gemini:{executable:"fixture-gemini",args:["--fixture"]},
     agy:{executable:"agy"},
     zcode:{executable:"zcode"},
   });
@@ -142,24 +142,23 @@ async function check(window){
       codex:{executable:"codex"},
       claude:{executable:"claude"},
       agy:{executable:"agy"},
-      pi:{executable:"fixture-pi",args:["--fixture"]},
+      gemini:{executable:"fixture-gemini",args:["--fixture"]},
     });
-    assert.ok(configurations.at(-1).engines.pi.executable);
     await invoke("stopRunner");
   }
   assert.equal(configurations.length,4);
   assert.equal(stops.length,4);
 
-  // A device initially running only Pi must retain its provider proxy and
+  // An empty selection must retain the provider proxy and
   // locally configured external credentials for later server authorization.
   probeFailure=undefined;
   probeStderr="";
-  const piOnly=agents.map(agent=>({...agent,enabled:agent.kind==="pi"}));
+  const emptySelection=agents.map(agent=>({...agent,enabled:false}));
   const configure=(choices,token="fixture")=>invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token,agents:choices});
-  await configure(piOnly);
+  await configure(emptySelection);
   await invoke("startRunner");
-  assert.deepEqual(Object.keys(configurations.at(-1).engines),["pi"]);
-  const piOnlyConfig=read("runner-config.json");
+  assert.deepEqual(configurations.at(-1).engines,{});
+  const emptySelectionConfig=read("runner-config.json");
   const environment=environments.at(-1);
   for(const key of ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"])assert.equal(environment[key],proxy);
   assert.equal(environment.NO_PROXY,"localhost,127.0.0.1,::1");
@@ -172,21 +171,21 @@ async function check(window){
   const active=child;
   const stdin=[];
   active.stdin.on("data",data=>stdin.push(data.toString()));
-  const withCodex=piOnly.map(agent=>({...agent,enabled:agent.kind==="pi"||agent.kind==="codex"}));
+  const withCodex=emptySelection.map(agent=>({...agent,enabled:agent.kind==="codex"}));
   assert.equal((await configure(withCodex,"new-fixture-token")).running,true);
   assert.deepEqual((await invoke("runnerStatus")).agents,withCodex);
   assert.deepEqual(read("runner-settings.json").agents,withCodex);
-  assert.deepEqual(read("runner-config.json"),piOnlyConfig);
+  assert.deepEqual(read("runner-config.json"),emptySelectionConfig);
   assert.deepEqual(stdin.map(line=>JSON.parse(line)),[{token:"new-fixture-token"}]);
   assert.equal(child,active);
-  assert.equal((await configure(piOnly,"new-fixture-token")).running,true);
-  assert.deepEqual((await invoke("runnerStatus")).agents,piOnly);
+  assert.equal((await configure(emptySelection,"new-fixture-token")).running,true);
+  assert.deepEqual((await invoke("runnerStatus")).agents,emptySelection);
   assert.equal(child,active);
   assert.equal(configurations.length,5);
   assert.equal(stops.length,4);
   assert.equal(read("runner-settings.json").extra,"keep");
   // Changing the account still uses the existing stop-before-start path.
-  await invoke("configureRunner",{server:connection.baseUrl,user_id:"b".repeat(32),token:"another-account",agents:piOnly});
+  await invoke("configureRunner",{server:connection.baseUrl,user_id:"b".repeat(32),token:"another-account",agents:emptySelection});
   assert.equal(configurations.length,6);
   assert.equal(stops.length,5);
   assert.equal(configurations.at(-1).user_id,"b".repeat(32));

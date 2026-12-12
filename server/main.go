@@ -36,14 +36,11 @@ type app struct {
 	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
 	completedLogins                                    sync.Map
 	db                                                 *sql.DB
-	llm                                                *modelCatalog
-	resource                                           resourceClient
-	llmMu                                              sync.RWMutex
+	leases                                             storageLeases
 	platformSkillMu                                    sync.Mutex
 	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
 	nodesMu, callsMu                                   sync.Mutex
 	fileLocks, reportLocks                             accountLocks
-	storageSnapshots                                   sync.Map
 	measureFiles                                       func(context.Context, string) (int64, error)
 	preferences                                        preferenceQueue
 	nodes                                              map[string]*nodeConn
@@ -236,8 +233,7 @@ func env(k, d string) string {
 }
 
 func botRuntimeConfig() (url, secret string) {
-	return env("BOT_RUNTIME_URL", env("PI_RUNTIME_URL", "http://skiff-bot-runtime:8090")),
-		env("BOT_RUNTIME_SECRET", os.Getenv("PI_RUNTIME_SECRET"))
+	return env("BOT_RUNTIME_URL", "http://skiff-bot-runtime:8090"), os.Getenv("BOT_RUNTIME_SECRET")
 }
 
 type querier interface {
@@ -397,15 +393,7 @@ func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Hea
 	// existing users, even during a concurrent administrator change.
 	a.cloudAgentSyncMu.RLock()
 	defer a.cloudAgentSyncMu.RUnlock()
-	// A newly created cloud agent must use the same catalog generation as
-	// the readiness projection. Hold the read lock through the commit.
 	created := false
-	locked := false
-	defer func() {
-		if locked {
-			a.llmMu.RUnlock()
-		}
-	}()
 	var user string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", sub)
@@ -425,10 +413,6 @@ func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Hea
 		chinese := onboardingChinese(headers.Values("Accept-Language"))
 		profile := newAccountProfile(chinese)
 		exec(ctx, t, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,$3,false,'cloud') ON CONFLICT DO NOTHING", user, sub, profile.cloud)
-		a.llmMu.RLock()
-		locked = true
-		exec(ctx, t, "INSERT INTO node_agents(user_id,node_id,engine,id,name,is_builtin,auth_status,ready,enabled) VALUES($1,'cloud','pi',md5($1||':cloud:pi'),$2,true,'unauthenticated',false,$3) ON CONFLICT DO NOTHING", user, profile.agent, a.cloudAgentSnapshot().builtinOpen())
-
 		rootID := id()
 		defaults := a.platformChatDefaults()
 		avatar := a.avatarAsset(ellaAvatarID)
@@ -546,8 +530,6 @@ func (a *app) routes() []route {
 	add("POST", base+"/attachments", "uploadAttachment", a.uploadAttachment)
 	add("DELETE", base+"/attachments/{id}", "deleteAttachment", a.deleteAttachment)
 	add("GET", base+"/attachments/{id}/content", "readAttachment", a.attachmentContent)
-	add("GET", base+"/llm/v1/models", "listManagedModels", a.forwardFuel)
-	add("POST", base+"/llm/v1/chat/completions", "managedChatCompletions", a.forwardFuel)
 	add("GET", base+"/recommended-skills", "listRecommendedSkills", a.listRecommendedSkills)
 	add("GET", base+"/recommended-skills/{id}", "getRecommendedSkill", a.getRecommendedSkill)
 	add("POST", base+"/recommended-skills/{id}/install", "installRecommendedSkill", a.installRecommendedSkill)
@@ -664,13 +646,11 @@ func (a *app) handler() http.Handler {
 	m.HandleFunc("GET /internal/cloud-node/users", a.sharedUsers)
 	m.HandleFunc("POST /internal/cloud-node/storage/{action}", a.nodeAuth(a.workerStorage, nil))
 	m.HandleFunc("POST /internal/cloud-node/workers/{id}/admit", a.nodeAuth(a.admitCloudAgent, nil))
-	m.HandleFunc("POST /internal/cloud-node/workers/{id}/fuel", a.nodeAuth(a.workerFuel, nil))
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
 	m.HandleFunc("POST /internal/v1/cloud-storage/check", a.runtimeQuota)
 	m.HandleFunc("POST /internal/v1/cloud-storage/lease", a.runtimeQuotaLease)
 	m.HandleFunc("POST /internal/v1/cloud-storage/release", a.runtimeQuotaRelease)
 	m.HandleFunc("POST /internal/v1/authorization/check", a.fileAuthorization)
-	m.HandleFunc("POST /internal/resource/users", a.resourceUser)
 	for _, rt := range a.adminRoutes() {
 		m.HandleFunc(rt.Method+" "+rt.Path, a.adminAuth(rt.Method != "GET", rt.Handler))
 	}
@@ -688,7 +668,7 @@ func (a *app) contract() {
 		ID       string `json:"operation_id"`
 		Security any    `json:"security"`
 	}
-	var api, ws, fuel []operation
+	var api, ws []operation
 	sec := map[string]any{"alternatives": []any{map[string]any{"requirements": []any{map[string]any{"scheme": "oauth2", "type": "oauth2", "scopes": []string{"skiff.access"}}}}}}
 	for _, rt := range a.routes() {
 		op := operation{rt.Method, rt.Path, rt.Op, sec}
@@ -705,8 +685,6 @@ func (a *app) contract() {
 		}
 		if strings.HasPrefix(rt.Path, "/ws/") {
 			ws = append(ws, op)
-		} else if strings.HasPrefix(rt.Path, "/api/v1/llm/") {
-			fuel = append(fuel, op)
 		} else {
 			api = append(api, op)
 		}
@@ -715,7 +693,7 @@ func (a *app) contract() {
 	for _, x := range []struct {
 		prefix, service string
 		ops             []operation
-	}{{"/api/v1/llm", "skiff-resource", fuel}, {"/api", "skiff-server", api}, {"/ws", "skiff-server", ws}} {
+	}{{"/api", "skiff-server", api}, {"/ws", "skiff-server", ws}} {
 		routes = append(routes, map[string]any{"service": "skiff", "hosts": []string{env("GATEWAY_HOST", "127.0.0.1")}, "path_prefix": x.prefix, "upstreams": []string{"http://" + x.service + ":8080"}, "resource_uri": env("IDENTITY_ISSUER", "http://127.0.0.1:28130") + "/api/skiff", "operations": x.ops, "allowed_upstream_dns_suffixes": []string{x.service}})
 	}
 	routes = append(routes, map[string]any{
@@ -742,13 +720,13 @@ func recoverWorkerState(db *sql.DB) error {
 	return recoverWorkerStateContext(context.Background(), db)
 }
 func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false,auth_status=CASE WHEN engine='pi' THEN 'unauthenticated' ELSE auth_status END; UPDATE workers SET status='failed',log_summary='server restarted',updated_at=now() WHERE status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND c.started_at IS NULL)")
+	_, err := db.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false; UPDATE workers SET status='failed',log_summary='server restarted',updated_at=now() WHERE status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND c.started_at IS NULL)")
 	return err
 }
 
 func main() {
 	runtimeURL, runtimeSecret := botRuntimeConfig()
-	a := &app{resource: resourceClient{url: strings.TrimRight(os.Getenv("RESOURCE_SERVICE_URL"), "/"), secret: os.Getenv("RESOURCE_SERVICE_SECRET"), executorURL: strings.TrimRight(os.Getenv("RESOURCE_INFERENCE_URL"), "/")}, root: env("BOT_WORKSPACES_DIR", env("WORKSPACE_ROOT", "/data/bot-workspaces")), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), runtimeURL: runtimeURL, runtimeSecret: runtimeSecret, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
+	a := &app{root: env("BOT_WORKSPACES_DIR", env("WORKSPACE_ROOT", "/data/bot-workspaces")), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), runtimeURL: runtimeURL, runtimeSecret: runtimeSecret, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
 	if len(os.Args) > 1 && os.Args[1] == "contract" {
 		a.contract()
 		return
@@ -764,8 +742,8 @@ func main() {
 		}
 		return
 	}
-	if a.issuer == "" || net.ParseIP(a.gatewayIP) == nil || len(a.runtimeSecret) < 32 || len(a.resource.secret) < 32 || a.resource.url == "" {
-		log.Fatal("missing trusted gateway, resource service or runtime configuration")
+	if a.issuer == "" || net.ParseIP(a.gatewayIP) == nil || len(a.runtimeSecret) < 32 {
+		log.Fatal("missing trusted gateway or runtime configuration")
 	}
 	db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
 	if err != nil {
@@ -792,12 +770,10 @@ func main() {
 	}
 	defer releaseCoreLock(leader)
 	go monitorCoreLock(upkeepCtx, leader, stopUpkeep)
+	a.initCloudStorage(upkeepCtx)
 	a.loadPlatformChatDefaults(upkeepCtx)
 	a.initRecommendedSkills(upkeepCtx)
-	_ = a.refreshResourceCatalog(upkeepCtx)
-	if env("SKIFF_CLOUD_AUTH_MODE", "user_cli") == "platform_managed" {
-		a.refreshCloudAgents(upkeepCtx, false, true)
-	}
+	a.refreshCloudAgents(upkeepCtx, false, true)
 	a.loadCloudPolicy(upkeepCtx)
 	a.refreshBuiltinSkills(upkeepCtx)
 
@@ -825,13 +801,6 @@ func main() {
 	}
 	a.recoverIMTurns(upkeepCtx)
 	a.recoverCollaborationTurns(upkeepCtx)
-	// Recovered queues may retain an external conversation or member
-	// model even when the current platform default is Pi.
-	if a.platformChatDefaults().Engine != "pi" || exists(upkeepCtx, db, `
-		SELECT 1 FROM bots WHERE chat_engine<>'pi' AND deleted_at IS NULL AND deleting_at IS NULL
-		UNION ALL SELECT 1 FROM bot_sessions WHERE chat_engine<>'pi' AND deleting_at IS NULL`) {
-		a.refreshCloudAgents(upkeepCtx, false, true)
-	}
 	go a.webhookDispatcher().run(upkeepCtx)
 	go a.scheduler().run(upkeepCtx)
 
@@ -858,7 +827,6 @@ func main() {
 	go a.expireMobileNodes()
 	go a.runWorkspaceChangePruning(upkeepCtx)
 	go a.expireTransfers()
-	go a.watchResourceCatalog(upkeepCtx, os.Getenv("DATABASE_URL"))
 	go a.runCloudAgents(upkeepCtx)
 	if err := checkCoreLock(upkeepCtx, leader); err != nil {
 		log.Fatal(err)

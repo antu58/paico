@@ -35,9 +35,9 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 	}{
 		{"GET", agentsPath, "", 401}, {"GET", agentsPath, "ordinary", 403},
 		{"PATCH", defaultsPath, "", 401}, {"PATCH", defaultsPath, "ordinary", 403}, {"PATCH", defaultsPath, read, 403},
-		{"PATCH", defaultsPath, write, 409},
+		{"PATCH", defaultsPath, write, 400},
 	} {
-		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"engine":"pi"}`))
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"engine":"unknown"}`))
 		r.RemoteAddr = a.gatewayIP + ":42"
 		if tc.token != "" {
 			r.Header.Set("Authorization", "Bearer "+tc.token)
@@ -85,11 +85,11 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 		must(json.Unmarshal(w.Body.Bytes(), &out))
 		return out.Defaults
 	}
-	if got := get(); got.Engine != "pi" || got.Available {
+	if got := get(); got.Engine != "" || got.Available {
 		t.Fatal(got)
 	}
 	patch(`{"engine":"other"}`, 400)
-	patch(`{"engine":"pi"}`, 409)
+	patch(`{"engine":"missing"}`, 400)
 	patch(`{"engine":"codex"}`, 409)
 	patch(`{"engine":"agy","model":"absent"}`, 400)
 	patch(`{"engine":"agy","model":"gemini-4-neon-max"}`, 400)
@@ -174,7 +174,7 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 		}
 	}
 	// Both new explicit members and sessions ignore the prior Bot defaults.
-	exec(ctx, a.db, "UPDATE bots SET chat_engine='pi',chat_model='',chat_thinking='' WHERE id=$1", bot)
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE id=$1", bot)
 	session := a.createChatSession(ctx, a.db, p, bot, "")
 	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='agy' AND chat_model='beta'", session) {
 		t.Fatal("session did not snapshot platform defaults")
@@ -183,36 +183,13 @@ func TestPlatformChatDefaultsAdminContract(t *testing.T) {
 	if !exists(ctx, a.db, "SELECT 1 FROM bots WHERE id=$1 AND chat_engine='agy' AND chat_model='beta'", newBot) {
 		t.Fatal("new member did not snapshot platform defaults")
 	}
-	if got := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot+"/chat-defaults", "updateBotChatDefaults", `{"chat_engine":"pi"}`, false, 409)); got["code"] != "CHAT_DEFAULTS_PLATFORM_MANAGED" {
+	if got := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/bots/"+bot+"/chat-defaults", "updateBotChatDefaults", `{"chat_engine":"claude"}`, false, 409)); got["code"] != "CHAT_DEFAULTS_PLATFORM_MANAGED" {
 		t.Fatal(got)
 	}
 	for _, route := range []struct{ path, op string }{{"/api/v1/chat-resources", "listChatResources"}, {"/api/v1/chat/resources", "listChatResourcesAlias"}} {
 		got := platformObject(t, callPlatform(t, a, "GET", route.path, route.op, "", false, 200))
-		if got["agents"] == nil || got["llm_usage"] == nil || got["chat_defaults"].(map[string]any)["engine"] != "agy" {
+		if got["agents"] == nil || got["chat_defaults"].(map[string]any)["engine"] != "agy" {
 			t.Fatal(got)
 		}
-	}
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-key")
-	patch(`{"engine":"pi","model":"absent"}`, 400)
-	patch(`{"engine":"pi","thinking":"high"}`, 400)
-	if got := patch(`{"engine":"builtin_pi"}`, 200); got.Engine != "pi" || got.Model != "" || got.EffectiveModel != "fixture/two" || got.EffectiveThinking != "off" {
-		t.Fatal(got)
-	}
-	// Change the real resource-service default model and refresh the Core
-	// catalogue. A follow-default policy must not freeze the old model.
-	var modelID string
-	must(a.db.QueryRow("SELECT id FROM platform_llm_models WHERE upstream_id='one'").Scan(&modelID))
-	callPlatform(t, a, "PATCH", "/api/v1/admin/llm/models/"+modelID, "", `{"is_default":true}`, true, 200)
-	if got := get(); got.Model != "" || got.EffectiveModel != "fixture/one" || !got.Available {
-		t.Fatal(got)
-	}
-	target, err := a.currentCloudChatTarget()
-	if err != nil || target.Model != "fixture/one" {
-		t.Fatal(target, err)
-	}
-	// Repeated invalid changes do not mutate the persisted policy.
-	persisted.loadPlatformChatDefaults(ctx)
-	if persisted.platformChatDefaults() != (platformChatDefaults{Engine: "pi"}) {
-		t.Fatal(persisted.platformChatDefaults())
 	}
 }

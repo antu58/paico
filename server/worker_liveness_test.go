@@ -48,7 +48,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','Secretary','file','avatar.webp')", user, bot)
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
-	connectTestResource(t, a)
+
 	handlerDone := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(handlerDone)
@@ -72,7 +72,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 			t.Fatalf("expected %s: %+v %v", typ, m, err)
 		}
 	}
-	write(protocol.Message{Type: "register", UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"pi"}})
+	write(protocol.Message{Type: "register", UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"claude"}})
 	read("registered")
 	heartbeat := func(active *[]string) {
 		t.Helper()
@@ -82,7 +82,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	newWorker := func(n string) string {
 		t.Helper()
 		worker := id()
-		exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'pi','fixture')", user, worker, bot, subject, n)
+		exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'claude','fixture')", user, worker, bot, subject, n)
 		return worker
 	}
 	type state struct {

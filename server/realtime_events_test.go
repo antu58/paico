@@ -55,7 +55,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,'Cloud',true,'cloud')", user, subject)
 	app := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
-	connectTestResource(t, app)
+
 	person := actor{Subject: subject, UserID: user, Expires: time.Now().Add(time.Hour)}
 	call := func(handler http.HandlerFunc, method, body, node string, status int) map[string]any {
 		t.Helper()
@@ -228,9 +228,10 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	if !newCreated.After(oldCreated) {
 		t.Fatal("device was not recreated with new created_at")
 	}
-	if !exists(ctx, db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='pi' AND is_builtin", user) {
-		t.Fatal("default agent was not restored")
+	if exists(ctx, db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device'", user) {
+		t.Fatal("agent restored without consent")
 	}
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'device',$2,'codex','Codex')", user, id())
 	exec(ctx, db, "UPDATE node_agents SET auth_status='authenticated' WHERE user_id=$1 AND node_id='device'", user)
 	exec(ctx, db, "UPDATE projects SET name='Updated' WHERE user_id=$1 AND id=$2", user, project)
 	tx(ctx, db, func(tx *sql.Tx) {

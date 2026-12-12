@@ -7,9 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/antu58/skiff/packages/protocol"
 )
@@ -168,108 +166,5 @@ func TestPreLaunchMarkerConsumedWithoutSessionRef(t *testing.T) {
 	}
 	if body, err := os.ReadFile(filepath.Join(repo, "calls.txt")); err != nil || string(body) != "launched" {
 		t.Fatalf("lost session launched a second process: %q %v", body, err)
-	}
-}
-
-func TestPreLaunchBundledPi(t *testing.T) {
-	pi := bundledPi(t)
-	for _, kind := range []string{"builtin_pi", "pi"} {
-		for _, mode := range []string{"intact", "deleted-record"} {
-			t.Run(kind+"/"+mode, func(t *testing.T) {
-				c, j := piWorkerConfig(t, pi, "")
-				j.Engine = kind
-				c.Engines[kind] = engine{Executable: pi}
-				t.Setenv("HOME", t.TempDir())
-				repo, err := filepath.EvalSymlinks(t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-					t.Fatalf("git init: %s %v", out, err)
-				}
-				var calls atomic.Int32
-				const question = `{"type":"worker_question","kind":"decision","title":"Continue?","summary":"First launch with artifact","options":[{"id":"retry","label":"Continue"}]}`
-				srv := piModelFixture(t, func(req piRequest) (map[string]any, string) {
-					switch calls.Add(1) {
-					case 1:
-						for _, msg := range req.Messages {
-							if msg.Role == "assistant" {
-								t.Error("first launch unexpectedly contained assistant history")
-							}
-						}
-						return piTool("write", "artifact", map[string]string{"path": "report.txt", "content": "first launch artifact"})
-					case 2:
-						return piText(question)
-					default:
-						return piText("Resumed after first launch")
-					}
-				}, "", "")
-				defer srv.Close()
-				c.Server = srv.URL
-				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-				defer cancel()
-				if kind == "pi" {
-					// The local adapter uses the user's own Pi profile, not
-					// the managed runtime's injected environment.
-					profile, err := prepareBuiltinPi(ctx, c, srv.Client(), fixtureGatewayToken, "")
-					if err != nil {
-						t.Fatal(err)
-					}
-					models := filepath.Join(profile, "models.json")
-					body, err := os.ReadFile(models)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(models, []byte(strings.ReplaceAll(string(body), "$"+managedPiToken, "$OPENAI_API_KEY")), 0600); err != nil {
-						t.Fatal(err)
-					}
-					t.Setenv("PI_CODING_AGENT_DIR", profile)
-					t.Setenv("OPENAI_API_KEY", "fixture-key")
-				}
-				cache := &cache{root: filepath.Join(c.StateDir, "skill-cache"), origin: srv.URL, token: fixtureGatewayToken, client: srv.Client()}
-				conn, frames := workerSocket(t)
-				j = confirmPreLaunch(t, ctx, c, cache, conn, frames, j, repo)
-				if calls.Load() != 0 {
-					t.Fatal("model called before directory confirmation")
-				}
-				card := runJob(ctx, c, cache, conn, j)
-				requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-				if card == nil || card.SessionRef != j.ID {
-					t.Fatalf("first launch failed to produce a real session: %+v", card)
-				}
-				if body, err := os.ReadFile(filepath.Join(repo, "report.txt")); err != nil || string(body) != "first launch artifact" {
-					t.Fatalf("first launch output: %q %v", body, err)
-				}
-				saved, err := readWorkerSession(c, j.ID, kind)
-				if err != nil || saved.PreLaunch || saved.Ref != j.ID || saved.SessionFile == "" {
-					t.Fatalf("real session did not replace pre-launch marker: %+v %v", saved, err)
-				}
-				if calls.Load() != 2 {
-					t.Fatalf("unexpected first launch model calls: %d", calls.Load())
-				}
-				j.ResumeHistory = append(j.ResumeHistory, protocol.WorkerDecisionPayload{QuestionID: "first-turn", OptionID: "retry"})
-				j.SessionRef = card.SessionRef
-				if mode == "deleted-record" {
-					if err := os.Remove(sessionRefPath(c, j.ID)); err != nil {
-						t.Fatal(err)
-					}
-					// The Pi transcript is still present, but the runner-owned
-					// record is missing. Never guess a fresh or legacy session.
-					j.SessionRef = ""
-				}
-				if card = runJob(ctx, c, cache, conn, j); card != nil {
-					t.Fatal(card)
-				}
-				requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-				m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
-				if mode == "deleted-record" {
-					if m.Status != "failed" || m.Log != unrecoverableSession || calls.Load() != 2 {
-						t.Fatalf("lost record invoked model: %+v calls=%d", m, calls.Load())
-					}
-				} else if m.Status != "succeeded" || m.Log != "Resumed after first launch" || calls.Load() != 3 {
-					t.Fatalf("valid session failed to resume: %+v calls=%d", m, calls.Load())
-				}
-			})
-		}
 	}
 }

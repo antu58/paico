@@ -373,13 +373,7 @@ func (a *app) executeMemoryUpkeep(ctx context.Context, c upkeepConfig, attempt u
 			exec(finishCtx, t, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1 AND bot_id=$2", user, bot)
 		})
 	}()
-	var raw json.RawMessage
-	var err error
-	if attempt.target.Engine == "pi" {
-		raw, err = a.piRequest(ctx, "/memory-upkeep", attempt.payload, call.Actor, "bot_chat")
-	} else {
-		raw, err = a.runtimeRequest(ctx, "/memory-upkeep", attempt.payload)
-	}
+	raw, err := a.runtimeRequest(ctx, "/memory-upkeep", attempt.payload)
 	var reply chatModelReply
 	return err == nil && json.Unmarshal(raw, &reply) == nil && strings.TrimSpace(reply.Text) != ""
 }

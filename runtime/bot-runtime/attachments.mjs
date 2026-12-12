@@ -6,7 +6,6 @@ export const maxImages = 5;
 export const maxImageDataLength = 4 * Math.ceil(maxImageBytes / 3);
 export const maxMessageBody = 8 * MiB;
 export const maxChatBody = maxMessageBody + maxImages * maxImageDataLength;
-export const maxRPCRecord = maxChatBody + 16 * MiB;
 
 const imageMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -26,27 +25,6 @@ export function validatedImages(value) {
 
 export function promptBytes(message, images = []) {
   if (typeof message !== "string") throw new Error("invalid prompt");
-  // Pi persists its normalized image data in JSONL. Reserve up to the
-  // original encoded length before sending the prompt; actual transcript
-  // growth is checked again and rolled back if quota was exceeded.
   return Buffer.byteLength(message) + images.reduce((total, image) =>
     total + image.data.length + image.mimeType.length + 64, 0);
-}
-
-// Pi defaults omitted input modalities to ["text"], then silently drops all
-// image content before calling the provider. For the operator-selected
-// OpenAI-compatible default model only, interpret omitted capabilities as
-// accepting both standard content blocks and leave actual support to the
-// upstream provider. Respect explicitly declared modalities (including
-// text-only); the installed read-only catalog is never modified.
-export function chatCatalog(catalog, defaultModel) {
-  if (!catalog || !defaultModel) return catalog;
-  const separator = defaultModel.indexOf("/");
-  if (separator < 0) return catalog;
-  const config = JSON.parse(catalog);
-  const provider = config.providers?.[defaultModel.slice(0, separator)];
-  const model = provider?.models?.find(m => m.id === defaultModel.slice(separator + 1));
-  if (!model || model.input !== undefined || (model.api || provider.api) !== "openai-completions") return catalog;
-  model.input = ["text", "image"];
-  return Buffer.from(JSON.stringify(config));
 }

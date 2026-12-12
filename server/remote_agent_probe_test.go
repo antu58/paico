@@ -24,7 +24,7 @@ func newAgentProbeFixture(t *testing.T) *agentProbeFixture {
 	t.Helper()
 	a := platformTestApp(t)
 	a.gatewayIP = "127.0.0.1"
-	a.llm = exampleCatalog()
+	configureTestCLI(a)
 	p := actor{UserID: id(), Subject: "agent-probe-owner", Expires: time.Now().Add(time.Hour)}
 	exec(context.Background(), a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
 	return &agentProbeFixture{t: t, a: a, p: p, h: a.handler()}
@@ -111,11 +111,28 @@ func (f *agentProbeFixture) enable(node, engine string, status int) map[string]a
 	return got
 }
 
+func TestDeviceOnlineWithoutCLI(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	probes := []protocol.AgentProbeStatus{}
+	for _, name := range cloudExternalEngines {
+		probes = append(probes, protocol.AgentProbeStatus{Engine: name, Status: "not_installed"})
+	}
+	f.connect("bare-device", true, []string{}, &[]string{}, &probes)
+	if !exists(context.Background(), f.a.db, `SELECT 1 FROM agent_nodes n
+		WHERE user_id=$1 AND id='bare-device' AND online AND supports_agents
+		AND default_worker_engine IS NULL AND cardinality(detected_engines)=0
+		AND NOT EXISTS(SELECT 1 FROM node_agents WHERE user_id=n.user_id AND node_id=n.id)`, f.p.UserID) {
+		t.Fatal("a device without installed CLIs must stay online without a synthetic agent")
+	}
+	w := f.call(f.p.Subject, "POST", "/nodes/bare-device/agents", "createNodeAgent", `{"engine":"codex","enabled":true}`)
+	assertProbeHTTP(t, w, 409, "")
+}
+
 func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	ctx := context.Background()
 	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true}}
-	ws := f.connect("desktop", true, []string{"pi"}, &[]string{"codex"}, &probes)
+	ws := f.connect("desktop", true, []string{"claude"}, &[]string{"codex"}, &probes)
 	// Simulate the startup advertisement being the only in-memory
 	// capability: the current persisted discovery is still authoritative.
 	f.a.nodesMu.Lock()
@@ -124,7 +141,7 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 		f.a.nodesMu.Unlock()
 		t.Fatal("register did not incorporate discovered external capability")
 	}
-	n.engines = map[string]bool{"pi": true}
+	n.engines = map[string]bool{"claude": true}
 	f.a.nodesMu.Unlock()
 	// No local enable or subsequent heartbeat is necessary.
 	f.enable("desktop", "codex", 201)
@@ -144,7 +161,7 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	}
 
 	// Older devices may only report the discovered installation names.
-	legacy := f.connect("legacy", false, []string{"pi"}, &[]string{"codex", "agy"}, nil)
+	legacy := f.connect("legacy", false, []string{"claude"}, &[]string{"codex", "agy"}, nil)
 	f.enable("legacy", "codex", 201)
 	w = f.call(f.p.Subject, "POST", "/nodes/legacy/agents", "createNodeAgent", `{"engine":"agy"}`)
 	assertProbeHTTP(t, w, 409, "AGENT_UNAVAILABLE")
@@ -156,7 +173,7 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 		t.Fatal("lost legacy discovery still ready")
 	}
 	f.enable("legacy", "claude", 201)
-	f.connect("reported", false, []string{"pi", "zcode"}, nil, nil)
+	f.connect("reported", false, []string{"claude", "zcode"}, nil, nil)
 	f.enable("reported", "zcode", 201)
 }
 
@@ -165,13 +182,11 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 	ctx := context.Background()
 	user := f.p.UserID
 	initial := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true}, {Engine: "agy", Found: true, Runnable: true}}
-	ws := f.connect("desktop", true, []string{"pi"}, &[]string{"codex", "agy"}, &initial)
-	old := f.connect("old", false, []string{"pi"}, nil, nil)
+	ws := f.connect("desktop", true, []string{"claude"}, &[]string{"codex", "agy"}, &initial)
+	old := f.connect("old", false, []string{"claude"}, nil, nil)
 	codex := f.enable("desktop", "codex", 201)["id"].(string)
 	w := f.call(f.p.Subject, "POST", "/nodes/desktop/agents", "createNodeAgent", `{"engine":"agy","enabled":false}`)
 	assertProbeHTTP(t, w, 201, "")
-	var piReady bool
-	must(f.a.db.QueryRow("SELECT ready FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='pi'", user).Scan(&piReady))
 
 	exec(ctx, f.a.db, `INSERT INTO users(id,subject) VALUES($1,'other-owner')`, id())
 	exec(ctx, f.a.db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents) VALUES
@@ -231,7 +246,6 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 			{"engine": "claude", "found": true, "runnable": true, "path": "/private/bin/claude", "reason": "/private/config", "version": "cli 1.2.3 /private"},
 			{"engine": "codex", "found": true, "available": false},
 			{"engine": "agy", "found": true, "available": true},
-			{"engine": "pi", "found": false},
 		},
 	}))
 	w = finish(result, 200, "")
@@ -240,18 +254,17 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 		Probes []protocol.AgentProbeStatus `json:"agent_probes"`
 	}
 	must(json.Unmarshal(w.Body.Bytes(), &got))
-	if got.NodeID != "desktop" || len(got.Probes) != 4 || !got.Probes[0].Available || got.Probes[0].Version != "1.2.3" || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), `"path"`) {
+	if got.NodeID != "desktop" || len(got.Probes) != 3 || !got.Probes[0].Available || got.Probes[0].Version != "1.2.3" || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), `"path"`) {
 		t.Fatalf("unexpected cleaned response: %s", w.Body)
 	}
 	var raw string
 	must(f.a.db.QueryRow("SELECT agent_probes::text FROM agent_nodes WHERE user_id=$1 AND id='desktop'", user).Scan(&raw))
-	if strings.Contains(raw, "private") || strings.Contains(raw, `"path"`) || !exists(ctx, f.a.db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND detected_engines @> ARRAY['claude','agy','codex'] AND NOT ('pi'=ANY(detected_engines))`, user) {
+	if strings.Contains(raw, "private") || strings.Contains(raw, `"path"`) || !exists(ctx, f.a.db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND detected_engines @> ARRAY['claude','agy','codex'] AND NOT ('gemini'=ANY(detected_engines))`, user) {
 		t.Fatalf("unexpected persisted probes: %s", raw)
 	}
 	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND id=$2 AND enabled AND NOT ready", user, codex) ||
-		!exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='agy' AND NOT enabled AND NOT ready", user) ||
-		!exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='pi' AND ready=$2", user, piReady) {
-		t.Fatal("scan changed enable switches or Pi readiness, or did not clear unavailable Codex")
+		!exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='agy' AND NOT enabled AND NOT ready", user) {
+		t.Fatal("scan changed enable switches, or did not clear unavailable Codex")
 	}
 	if !exists(ctx, f.a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.updated' AND resource_id='desktop' AND event_id>$2", user, cursor) ||
 		!exists(ctx, f.a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.agent.updated' AND resource_id=$2 AND payload->>'ready'='false' AND event_id>$3", user, codex, cursor) {
@@ -310,13 +323,13 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
 	w = finish(result, 200, "")
 	if !strings.Contains(w.Body.String(), `"agent_probes":[]`) || !exists(ctx, f.a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND cardinality(detected_engines)=0 AND agent_probes='[]'::jsonb", user) ||
-		exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine<>'pi' AND ready", user) {
+		exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND ready", user) {
 		t.Fatalf("empty scan did not clear external readiness: %s", w.Body)
 	}
 	// Reconnect fences the old waiter. Even a replay of its exact request
 	// ID on the replacement connection cannot overwrite its registration.
 	result, req = start()
-	replacement := f.connect("desktop", true, []string{"pi"}, &[]string{"codex"}, &initial)
+	replacement := f.connect("desktop", true, []string{"claude"}, &[]string{"codex"}, &initial)
 	finish(result, 409, "AGENT_PROBE_OFFLINE")
 	must(replacement.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
 	must(replacement.WriteJSON(protocol.Message{Type: "heartbeat"}))

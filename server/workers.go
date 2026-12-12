@@ -23,7 +23,6 @@ const nodeHeartbeatTimeout = 45 * time.Second
 
 type nodeConn struct {
 	userCLISupported      bool
-	legacyPi              bool
 	ws                    *websocket.Conn
 	mu                    sync.Mutex
 	generation            string
@@ -51,9 +50,6 @@ func (n *nodeConn) send(m any) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	_ = n.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if n.legacyPi {
-		m = legacyNodeFrame(m)
-	}
 	return n.ws.WriteJSON(m)
 }
 
@@ -84,7 +80,7 @@ func (a *app) renewNodeConnection(w http.ResponseWriter, r *http.Request) {
 }
 func nodeKey(userID, node string) string { return userID + "/" + node }
 
-var allowedEngine = map[string]bool{"pi": true, "codex": true, "claude": true, "agy": true, "zcode": true, "gemini": true}
+var allowedEngine = map[string]bool{"codex": true, "claude": true, "agy": true, "zcode": true, "gemini": true}
 
 func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
@@ -116,13 +112,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seen := map[string]bool{}
-	legacyPi := false
 	for _, e := range m.Engines {
-		if e == "builtin_pi" {
-			legacyPi = true
-		}
-		e = protocol.CanonicalEngine(e)
-		if !allowedEngine[e] || (e == "pi" && caps.DeviceType != "desktop" && caps.DeviceType != "server" && caps.DeviceType != "cloud") {
+		if !allowedEngine[e] {
 			return
 		}
 		seen[e] = true
@@ -139,15 +130,14 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.AgentProbes != nil && caps.SupportsAgents {
 		detected = foundProbeEngines(probes)
-		seen = probeReadyEngines(seen, probes, true)
+		seen = probeReadyEngines(probes)
 	} else if personal {
-		seen = probeReadyEngines(seen, probes, false)
+		seen = probeReadyEngines(probes)
 	}
-	// Preserve physical engine capability independently of managed-model readiness.
 	nid := m.NodeID
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
-		ws: ws, generation: id(), engines: seen, legacyPi: legacyPi,
+		ws: ws, generation: id(), engines: seen,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
@@ -185,12 +175,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, pq.Array(detected), probeJSON(probes))
 			readyEngines := []string{}
 			for engine := range seen {
-				if engine != "pi" || a.llmReady() {
-					readyEngines = append(readyEngines, engine)
-				}
-			}
-			if caps.DeviceType == "cloud" || caps.DeviceType == "desktop" || (caps.DeviceType == "server" && (seen["pi"] || exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine='pi'", p.UserID, nid))) {
-				a.ensureDesktopAgent(ctx, t, p.UserID, nid, seen["pi"] && a.llmReady())
+				readyEngines = append(readyEngines, engine)
 			}
 			exec(ctx, t, "UPDATE node_agents SET ready=COALESCE(enabled AND engine=ANY($3),false) WHERE user_id=$1 AND node_id=$2", p.UserID, nid, pq.Array(readyEngines))
 			if nid == "cloud" {
@@ -249,7 +234,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				count, err := res.RowsAffected()
 				must(err)
 				if count > 0 {
-					exec(ctx, t, "UPDATE node_agents SET ready=false,auth_status=CASE WHEN engine='pi' THEN 'unauthenticated' ELSE auth_status END WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
+					exec(ctx, t, "UPDATE node_agents SET ready=false WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
 					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device disconnected or connection timed out", nil)
 					enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.offline")
 					disconnected = true
@@ -521,7 +506,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if caps.SupportsAgents && (m.AgentProbes != nil || (personal && m.DetectedEngines != nil)) {
 			// Explicit probes replace external readiness; legacy discovery
 			// augments the advertised startup capability on personal devices.
-			next := probeReadyEngines(engines, probes, m.AgentProbes != nil)
+			next := probeReadyEngines(probes)
 			refreshExternalAgentReadiness(ctx, t, user, node, next)
 			a.nodesMu.Lock()
 			n.engines = next
@@ -531,7 +516,6 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if node == "cloud" {
 			projectCloudAgents(ctx, t, a.cloudAgentSnapshot(), user)
 		}
-		updateManagedAgent(ctx, t, user, node, "pi", engines["pi"] && a.llmReady())
 		if hardwareDevice(caps.DeviceType) && len(m.AgentQuotas) > 0 {
 			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
 		}
@@ -601,9 +585,9 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.id='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
  CASE WHEN n.id='cloud' THEN NULL ELSE n.metrics END AS metrics,
  CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $9::bigint END AS free_bytes,
- COALESCE((SELECT json_agg(na.engine ORDER BY CASE WHEN n.id='cloud' THEN na.is_builtin END DESC,na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready AND (n.id<>'cloud' OR (na.is_builtin AND $10) OR na.engine=ANY($6::text[]))),'[]') AS engines,
- COALESCE((SELECT json_agg(na ORDER BY CASE WHEN n.id='cloud' THEN na.is_builtin END DESC,na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND (n.id<>'cloud' OR (na.is_builtin AND $10) OR (na.enabled AND na.ready AND na.engine=ANY($6::text[])))),'[]') AS agents
- FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, pq.Array(snapshot.activeEngines()), storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes, snapshot.builtinOpen()), func(row map[string]json.RawMessage) {
+ COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready AND (n.id<>'cloud' OR na.engine=ANY($6::text[]))),'[]') AS engines,
+ COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND (n.id<>'cloud' OR (na.enabled AND na.ready AND na.engine=ANY($6::text[])))),'[]') AS agents
+ FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, pq.Array(snapshot.activeEngines()), storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
 		cleanCloudNodeRow(row, snapshot)
 		a.projectSelection(ctx, a.db, p.UserID, row)
@@ -862,7 +846,6 @@ func detectedEngines(input *[]string) ([]string, bool) {
 	}
 	seen := map[string]bool{}
 	for _, e := range *input {
-		e = protocol.CanonicalEngine(e)
 		if seen[e] {
 			continue
 		}

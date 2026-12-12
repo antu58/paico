@@ -35,14 +35,7 @@ func TestAuditBaselineConstraints(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND allowed_repos='{}'", user) {
 		t.Fatal("directory metadata not cleared on registration")
 	}
-	// Initialization with an existing model catalogue records its import marker.
-	exec(ctx, db, "INSERT INTO platform_llm_providers(id,slug,name,base_url) VALUES($1,'fixture','Fixture','https://example.test')", id())
-	t.Setenv("SKIFF_FORCE_IMPORT_MODELS_FILE", "false")
-	startTestResource(t, a)
 	must(migrate(db))
-	if !exists(ctx, db, "SELECT 1 FROM platform_settings WHERE key='llm_file_imported' AND value='true'") {
-		t.Fatal("model import marker missing")
-	}
 	exec(ctx, db, "DELETE FROM recommended_skills WHERE id=$1", rec)
 	for _, skill := range []string{deleted, active, manual} {
 		if !exists(ctx, db, "SELECT 1 FROM skills WHERE id=$1 AND recommended_skill_id IS NULL", skill) {
@@ -151,122 +144,9 @@ func TestAuditRecommendedInstallConcurrencyAndPublicCatalogue(t *testing.T) {
 	}
 }
 
-func TestAuditManagedModelsReloadConnectedDevicesAndRestart(t *testing.T) {
-	a := platformTestApp(t)
-	ctx := context.Background()
-	t.Setenv("AUDIT_TEST_LLM_KEY", "fixture-key")
-	modelPath := filepath.Join(t.TempDir(), "models.json")
-	must(os.WriteFile(modelPath, []byte(`{"providers":{"fixture":{"baseUrl":"https://example.test/v1","api":"openai-completions","apiKey":"$AUDIT_TEST_LLM_KEY","models":[{"id":"legacy","name":"Legacy","reasoning":true},{"id":"new","name":"New"}]}}}`), 0600))
-	t.Setenv("PI_MODELS_FILE", modelPath)
-	t.Setenv("PI_DEFAULT_MODEL", "fixture/legacy")
-	user := a.initUser(ctx, "platform-owner")
-	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
-	var bot string
-	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", user).Scan(&bot))
-	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
-	})))
-	defer srv.Close()
-	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
-	must(err)
-	defer func() {
-		ws.Close()
-		deadline := time.Now().Add(5 * time.Second)
-		for !exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND NOT online", user) {
-			if time.Now().After(deadline) {
-				t.Error("node did not disconnect")
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "device", Name: "Device", Engines: []string{"pi"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-	read := func(kind string) protocol.Message {
-		t.Helper()
-		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var m protocol.Message
-		must(ws.ReadJSON(&m))
-		if m.Type != kind {
-			t.Fatal(m)
-		}
-		return m
-	}
-	generation := read("registered").ConnectionID
-	connect, closeNode := reauditSocket(t, a, p, "pi")
-	cloudSocket := connect("cloud")
-	defer closeNode(cloudSocket, "cloud")
-	checkReady := func(want bool) {
-		t.Helper()
-		rows, err := a.db.Query("SELECT ready,auth_status FROM node_agents WHERE user_id=$1 AND ((node_id='device' AND engine='pi') OR (node_id='cloud' AND engine='pi'))", user)
-		must(err)
-		defer rows.Close()
-		n := 0
-		for rows.Next() {
-			var ready bool
-			var auth string
-			must(rows.Scan(&ready, &auth))
-			n++
-			if ready != want || (auth == "authenticated") != want {
-				t.Fatalf("ready=%t auth=%s, want %t", ready, auth, want)
-			}
-		}
-		must(rows.Err())
-		if n != 2 {
-			t.Fatal("missing managed Agent", n)
-		}
-	}
-	checkReady(false)
-	// Probe heartbeats must not erase the adapter advertised while no model exists.
-	empty := []protocol.AgentProbeStatus{}
-	must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &empty}))
-	read("heartbeat")
-	startTestResource(t, a)
-	checkReady(true)
-	if !exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND connection_id=$2 AND online", user, generation) || !exists(ctx, a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.agent.updated' AND payload->>'node_id'='device' AND payload->>'ready'='true'", user) {
-		t.Fatal("hot reload did not update existing device via event")
-	}
-	exec(ctx, a.db, "UPDATE node_agents SET model='fixture/legacy',thinking='high' WHERE user_id=$1 AND (engine='pi' OR node_id='cloud')", user)
-	var model, provider string
-	must(a.db.QueryRow("SELECT id,provider_id FROM platform_llm_models WHERE upstream_id='legacy'").Scan(&model, &provider))
-	callPlatform(t, a, "PATCH", "/api/v1/admin/llm/models/"+model, "", `{"enabled":false}`, true, 200)
-	checkReady(true)
-	for _, node := range []string{"device", "cloud"} {
-		route := a.resolveExecution(ctx, a.db, p, bot, "", node, "", "", "")
-		if route.Status != "ready" || route.Model != "fixture/new" || route.Thinking != "off" {
-			t.Fatalf("no fallback for %s: %+v", node, route)
-		}
-	}
-	callPlatform(t, a, "PATCH", "/api/v1/admin/llm/providers/"+provider, "", `{"enabled":false}`, true, 200)
-	checkReady(false)
-	callPlatform(t, a, "PATCH", "/api/v1/admin/llm/providers/"+provider, "", `{"enabled":true}`, true, 200)
-	checkReady(true)
-	callPlatform(t, a, "DELETE", "/api/v1/admin/llm/providers/"+provider, "", "", true, 204)
-	checkReady(false)
-	restarted := &app{db: a.db, root: a.root, nodes: map[string]*nodeConn{}}
-	startTestResource(t, restarted)
-	if restarted.llmReady() || exists(ctx, a.db, "SELECT 1 FROM platform_llm_providers") || !exists(ctx, a.db, "SELECT 1 FROM platform_settings WHERE key='llm_file_imported' AND value='true'") {
-		t.Fatal("deleted models reimported from old deployment file")
-	}
-}
-
-func TestProviderUnavailableInCore(t *testing.T) {
-	a := platformTestApp(t)
-	callPlatform(t, a, "POST", "/api/v1/admin/llm/providers", "", `{"slug":"remote","name":"Remote","base_url":"http://example.test"}`, true, 400)
-	// Existing legacy rows are excluded from both the proxy and the runtime catalog.
-	ctx := context.Background()
-	pid := id()
-	t.Setenv("AUDIT_TEST_LLM_KEY", "fixture-key")
-	exec(ctx, a.db, "INSERT INTO platform_llm_providers(id,slug,name,base_url,api_key_env) VALUES($1,'legacy','Legacy','http://example.test','AUDIT_TEST_LLM_KEY')", pid)
-	exec(ctx, a.db, "INSERT INTO platform_llm_models(id,provider_id,upstream_id,name) VALUES($1,$2,'model','Model')", id(), pid)
-	startTestResource(t, a)
-	if a.llmReady() || len(a.llm.list.Data) != 0 {
-		t.Fatal("unsafe pre-upgrade provider remained available")
-	}
-}
-
 func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	a := platformTestApp(t)
-	a.llm = exampleCatalog()
+	configureTestCLI(a)
 	ctx := context.Background()
 	user := a.initUser(ctx, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
@@ -288,14 +168,14 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	// Two different workers pin the same immutable version. One is on a
 	// disconnected device; the other is a cloud worker waiting for confirmation.
 	exec(ctx, a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,connection_id,online) VALUES($1,'device',$2,'Device','server','generation',true)", user, p.Subject)
-	connectCloud, closeCloud := reauditSocket(t, a, p, "pi")
+	connectCloud, closeCloud := reauditSocket(t, a, p, "claude")
 	cloudSocket := connectCloud("cloud")
 	defer closeCloud(cloudSocket, "cloud")
 	var generation string
 	must(a.db.QueryRow("SELECT connection_id FROM agent_nodes WHERE user_id=$1 AND id='cloud'", user).Scan(&generation))
 	local, cloud := id(), id()
 	firstSession, secondSession := id(), id()
-	for _, c := range []struct{ worker, session, node, engine string }{{local, firstSession, "device", "codex"}, {cloud, secondSession, "cloud", "pi"}} {
+	for _, c := range []struct{ worker, session, node, engine string }{{local, firstSession, "device", "codex"}, {cloud, secondSession, "cloud", "claude"}} {
 		exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id,status) VALUES($1,$2,$3,'running')", c.session, user, bot)
 		exec(ctx, a.db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,$6,'test',$7,'running')", user, c.worker, bot, p.Subject, c.node, c.engine, c.session)
 		exec(ctx, a.db, "INSERT INTO worker_skills VALUES($1,$2,$3,1)", user, c.worker, skill)

@@ -1,0 +1,17 @@
+.cloud-storage-panel .responsive-table { font-variant-numeric: tabular-nums; }
+.storage-form, .storage-user, .storage-meter { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.storage-user > :last-child { color: var(--colorNeutralForeground3); }
+.storage-meter { font-size: 13px; }
+.storage-form { gap: 16px; }
+.storage-capacity { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+.storage-capacity .fui-Input, .storage-capacity input { min-width: 0; }
+.storage-search, .storage-actions, .storage-presets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.storage-search { padding: 12px 0; }
+.storage-search .fui-Input { max-width: 340px; flex: 1; min-width: 0; }
+.storage-search input { min-width: 0; }
+.storage-presets .fui-Button[aria-pressed=true] { border-color: var(--colorBrandStroke1); color: var(--colorBrandForeground1); }
+.storage-actions { justify-content: flex-end; }
+.storage-actions > :first-child:nth-last-child(3) { margin-right: auto; }
+@media (min-width: 900px) {
+  .cloud-storage-panel .storage-user { max-width: 220px; }
+}

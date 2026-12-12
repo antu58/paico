@@ -339,7 +339,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	}
 	worker := strings.Repeat("f", 32)
 	exec("INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'fixture-node','identity-subject','private device','desktop')", user)
-	exec("INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status,session_id) VALUES($1,$2,$3,'identity-subject','fixture-node','pi','private task','queued',$4)", user, worker, bot, session)
+	exec("INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status,session_id) VALUES($1,$2,$3,'identity-subject','fixture-node','claude','private task','queued',$4)", user, worker, bot, session)
 	payload := `{"operation":"update"}`
 	resolve("worker.updated", "worker", worker, payload, "")
 	exec("UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$3 WHERE user_id=$1 AND id=$2", user, worker, strings.Repeat("a", 32))

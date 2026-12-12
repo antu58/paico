@@ -44,17 +44,27 @@ def check_registration():
     print("PASS unknown email receives no code, cannot log in, is not created; administrator registers idempotently and registered user logs in",flush=True)
     return owner
 
+def check_storage(storage, node):
+    assert storage == {
+        "used_bytes": node["storage_used_bytes"], "quota_bytes": node["storage_quota_bytes"],
+        "bot_used_bytes": node["bot_used_bytes"], "worker_used_bytes": node["worker_used_bytes"],
+        "free_bytes": node["free_bytes"],
+    }
+    assert storage["used_bytes"] == storage["bot_used_bytes"] + storage["worker_used_bytes"]
+    assert storage["free_bytes"] == max(0, storage["quota_bytes"] - storage["used_bytes"])
+
 def quota_test(owner):
     me=owner.request("/api/me")
     user=me["user_id"]
     base="/api/v1"
-    assert me["cloud_storage"]["quota_bytes"]==5368709120
+    default_quota=me["cloud_storage"]["quota_bytes"]
+    assert default_quota>0
     cloud=next(n for n in owner.request(base+"/nodes") if n["node_id"]=="cloud")
-    assert cloud["storage_quota_bytes"]==5368709120
+    assert cloud["storage_quota_bytes"]==default_quota
     def usage():
         storage=owner.request("/api/me")["cloud_storage"]
         node=next(n for n in owner.request(base+"/workspace")["nodes"] if n["node_id"]=="cloud")
-        assert storage=={"used_bytes":node["storage_used_bytes"],"quota_bytes":node["storage_quota_bytes"]}
+        check_storage(storage, node)
         return storage["used_bytes"]
     def set_quota(n):
         set_user_quota(user,n)
@@ -71,14 +81,14 @@ def quota_test(owner):
     memory=owner.request(bp+"/memory")
     refused(owner.request(bp+"/memory","PUT",{"content":"quota","content_hash":memory["content_hash"],"confirm":True},413))
     refused(owner.request(bp+"/chat","POST",{"message":"quota"},413))
-    refused(owner.request(bp+"/workers","POST",{"task":"quota","node_id":"cloud","engine":"pi"},413))
+    refused(owner.request(bp+"/workers","POST",{"task":"quota","node_id":"cloud","engine":"codex"},413))
     refused(owner.request(base+"/skills","POST",{"name":"Quota","content":"quota"},413))
     refused(owner.request(base+"/projects","POST",{"name":"Overflow","description":"This project cannot fit"},413))
     assert usage()==project_bytes
     owner.request(base+"/projects/"+project["id"],"DELETE",expected=204)
     assert usage()==initial
-    set_quota(5368709120)
-    print("PASS default 5 GiB, workspace bytes, exact admission, memory/chat/Worker/Skill/project rejection, cleanup releases bytes",flush=True)
+    set_quota(default_quota)
+    print("PASS configured default, workspace bytes, exact admission, memory/chat/Worker/Skill/project rejection, cleanup releases bytes",flush=True)
 
 if __name__=="__main__":
     quota_test(check_registration())

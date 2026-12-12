@@ -101,8 +101,8 @@ func TestWorkspaceSearch(t *testing.T) {
 	deletedBotSession := session(owner, deleted, "飞书 12小时已删除成员", nil, recent, false)
 	foreign := session(other, alice, "飞书 12小时独享", nil, recent, false)
 
-	first := msg(manual, "user", "😀飞书 12小时 P-001 skiff-resource 8443", old)
-	second := msg(feishu, "assistant", "飞书 12小时 SKIFF-RESOURCE", recent)
+	first := msg(manual, "user", "😀飞书 12小时 P-001 skiff-server 8443", old)
+	second := msg(feishu, "assistant", "飞书 12小时 SKIFF-SERVER", recent)
 	third := msg(wechat, "user", "12小时后需要飞书", recent.Add(time.Hour))
 	fourth := msg(webhook, "assistant", "飞书 12小时", old.Add(time.Hour))
 	msg(manual, "user", "只讨论飞书", recent)
@@ -129,7 +129,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,created_at) VALUES($1,$2,'飞书','上线 12小时',$3)", owner.UserID, direct, old)
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,group_id,created_at) VALUES($1,$2,'飞书 12小时','子项目',$3,$4)", owner.UserID, inherited, group, old)
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,description,created_at) VALUES($1,$2,'部署','飞书 12小时 P-001',$3)", owner.UserID, description, recent)
-	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note,created_at) VALUES($1,$2,'档案','# 共享 Markdown\n飞书 12小时 skiff-resource',$3)", owner.UserID, note, recent)
+	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note,created_at) VALUES($1,$2,'档案','# 共享 Markdown\n飞书 12小时 skiff-server',$3)", owner.UserID, note, recent)
 	exec(ctx, db, "INSERT INTO projects(user_id,id,name,context_note) VALUES($1,$2,'飞书 12小时','foreign-marker')", other.UserID, foreignProject)
 	exec(ctx, db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3),($1,$4,$5)", owner.UserID, direct, alice, description, deleting)
 	exec(ctx, db, "INSERT INTO project_group_bots(user_id,group_id,bot_id) VALUES($1,$2,$3)", owner.UserID, group, bob)
@@ -202,7 +202,7 @@ func TestWorkspaceSearch(t *testing.T) {
 	if got := q("飞", "messages"); got.Counts["messages"] != 5 {
 		t.Fatal(got)
 	}
-	messageMatch("skiff-RESOURCE", second, first)
+	messageMatch("skiff-SERVER", second, first)
 	messageMatch("P-001 8443", first)
 	messageMatch("%", wildPercent)
 	messageMatch("_", wildUnderline)

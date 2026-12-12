@@ -18,7 +18,7 @@ test("agent environment allows only the configured engine keys and eight valid p
     no_proxy:".internal"
   };
   const env={...allowed,OPENAI_API_KEY:"fixture-key",ANTHROPIC_API_KEY:"other-engine",
-    BOT_RUNTIME_SECRET:"runtime",PI_RUNTIME_SECRET:"legacy-runtime",SKIFF_CALLBACK_URL:"callback",DATABASE_URL:"db",REDIS_PASSWORD:"redis",
+    BOT_RUNTIME_SECRET:"runtime",SKIFF_CALLBACK_URL:"callback",DATABASE_URL:"db",REDIS_PASSWORD:"redis",
     CONNECTOR_ENCRYPTION_KEY:"connector",FILE_ACCESS_KEY:"file",CUSTOM_PROXY:"custom",http_proxy_extra:"extra"};
   assert.deepEqual(agentEnv("codex","/home","/bin",env),{
     HOME:"/home",PATH:"/bin",LANG:"C.UTF-8",LC_ALL:"C.UTF-8",TERM:"dumb",NO_COLOR:"1",

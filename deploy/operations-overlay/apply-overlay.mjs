@@ -13,23 +13,23 @@ if (existsSync(path.join(web, '.git')) || existsSync(path.join(web, '..', '.git'
 const app = path.join(web, 'features/workbench/App.tsx');
 const replacements = [
   ['  ShieldKeyhole20Regular\n', '  ShieldKeyhole20Regular,\n  Settings20Regular\n'],
-  ['type PanelID = IdentityPanelID | "login-apps" | "service-accounts" | "token-verifiers" | "push-panel" | "release-panel";', `const SkiffModelsPanel = lazy(() => import("../../features/skiff-admin/SkiffModelsPanel").then(module => ({ default: module.SkiffModelsPanel })));
+  ['type PanelID = IdentityPanelID | "login-apps" | "service-accounts" | "token-verifiers" | "push-panel" | "release-panel";', `const SkiffCloudStoragePanel = lazy(() => import("../../features/skiff-admin/SkiffCloudStoragePanel").then(module => ({ default: module.SkiffCloudStoragePanel })));
 const SkiffRecommendedSkillsPanel = lazy(() => import("../../features/skiff-admin/SkiffRecommendedSkillsPanel").then(module => ({ default: module.SkiffRecommendedSkillsPanel })));
 const SkiffCloudAgentsPanel = lazy(() => import("../../features/skiff-admin/SkiffCloudAgentsPanel").then(module => ({ default: module.SkiffCloudAgentsPanel })));
 
-type PanelID = IdentityPanelID | "login-apps" | "service-accounts" | "token-verifiers" | "push-panel" | "release-panel" | "skiff-models-panel" | "skiff-skills-panel" | "skiff-cloud-agents-panel";`],
+type PanelID = IdentityPanelID | "login-apps" | "service-accounts" | "token-verifiers" | "push-panel" | "release-panel" | "skiff-cloud-storage-panel" | "skiff-skills-panel" | "skiff-cloud-agents-panel";`],
   ['    {id:"push-panel",label:"消息推送"},\n    ...(config.releaseOrigin ? [{id:"release-panel" as const,label:"版本发布"}] : [])\n  ]}\n];', `    {id:"push-panel",label:"消息推送"},
     ...(config.releaseOrigin ? [{id:"release-panel" as const,label:"版本发布"}] : [])
   ]},
   {id:"skiff",label:"派派协作",icon:<Settings20Regular/>,items:[
-    {id:"skiff-models-panel",label:"模型配置"},
+    {id:"skiff-cloud-storage-panel",label:navigator.language.startsWith("en") ? "Cloud storage" : "云存储"},
     {id:"skiff-skills-panel",label:"推荐技能"},
     {id:"skiff-cloud-agents-panel",label:"云端智能体"}
   ]}
 ];`],
   [': navigationGroups.map(group => <NavCategory', ': navigationGroups.filter(group => group.id !== "skiff" || (mode === "operations" && profile.is_admin === true)).map(group => <NavCategory'],
   ['          {activePanel === "audit-panel" ? <AuditPanel {...panelProps} /> : null}', `          {activePanel === "audit-panel" ? <AuditPanel {...panelProps} /> : null}
-          {mode === "operations" && profile.is_admin === true && activePanel === "skiff-models-panel" ? <SkiffModelsPanel {...panelProps} /> : null}
+          {mode === "operations" && profile.is_admin === true && activePanel === "skiff-cloud-storage-panel" ? <SkiffCloudStoragePanel {...panelProps} /> : null}
           {mode === "operations" && profile.is_admin === true && activePanel === "skiff-skills-panel" ? <SkiffRecommendedSkillsPanel {...panelProps} /> : null}
           {mode === "operations" && profile.is_admin === true && activePanel === "skiff-cloud-agents-panel" ? <SkiffCloudAgentsPanel {...panelProps} /> : null}`],
 ];
@@ -101,13 +101,13 @@ releaseUpdated = replaceOnce(releaseUpdated, 'placeholder="轻舟 Skiff"', 'plac
 releaseUpdated = replaceOnce(releaseUpdated, '<pre>{JSON.stringify(check, null, 2)}</pre>',
   '<div className="release-check-summary">{check.latest ? <><strong>{check.latest.version} · Build {check.latest.build_number}</strong><span>{platformLabel(check.latest.platform)} · {check.latest.arch} · {check.latest.channel}</span>{check.latest.release_notes && <div className="release-notes">{check.latest.release_notes}</div>}{check.latest.artifacts.map(artifact => <div key={artifact.id} className="release-artifact"><span>{artifact.filename}</span><Button size="small" appearance="subtle" icon={<Copy20Regular />} onClick={() => void copy(artifact.download_url)}>复制地址</Button></div>)}{check.latest.external_url && <a className="release-external" href={check.latest.external_url} target="_blank" rel="noopener noreferrer">外部商店链接</a>}</> : <span>暂无可用版本</span>}</div>', "Release check summary");
 if (releaseOriginal !== releaseUpdated) await writeFile(release, releaseUpdated);
-// Scope dark Fluent tokens to the three operations pages only.
+// Scope dark Fluent tokens to the four operations pages only.
 const entry = path.join(web, "operations/src/main.tsx");
 const entryOriginal = await readFile(entry, "utf8");
 let entryUpdated = replaceOnce(entryOriginal, "createCSSRuleFromTheme, RendererProvider", "createCSSRuleFromTheme, RendererProvider, webDarkTheme", "operations theme import");
 entryUpdated = replaceOnce(entryUpdated,
   "[createCSSRuleFromTheme('.identity-theme-light',identityLightTheme)]",
-  "[createCSSRuleFromTheme('.identity-theme-light',identityLightTheme), '@media (prefers-color-scheme: dark){' + createCSSRuleFromTheme('.identity-theme-light:has(:is(.cloud-agents-panel,.push-panel,.release-panel)), body:has(:is(.cloud-agents-panel,.push-panel,.release-panel)) :is(.form-drawer,.fui-DialogSurface)',{...webDarkTheme,fontFamilyBase:identityLightTheme.fontFamilyBase,borderRadiusSmall:identityLightTheme.borderRadiusSmall,borderRadiusMedium:identityLightTheme.borderRadiusMedium}) + '}']",
+  "[createCSSRuleFromTheme('.identity-theme-light',identityLightTheme), '@media (prefers-color-scheme: dark){' + createCSSRuleFromTheme('.identity-theme-light:has(:is(.cloud-agents-panel,.cloud-storage-panel,.push-panel,.release-panel)), body:has(:is(.cloud-agents-panel,.cloud-storage-panel,.push-panel,.release-panel)) :is(.form-drawer,.fui-DialogSurface)',{...webDarkTheme,fontFamilyBase:identityLightTheme.fontFamilyBase,borderRadiusSmall:identityLightTheme.borderRadiusSmall,borderRadiusMedium:identityLightTheme.borderRadiusMedium}) + '}']",
   "operations dark theme");
 if (entryUpdated !== entryOriginal) await writeFile(entry, entryUpdated);
 // The operations tab has a fixed single-cloud-ear mark, independent of the

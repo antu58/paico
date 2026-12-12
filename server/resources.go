@@ -10,18 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/antu58/skiff/packages/protocol"
 )
 
-func (a *app) userModelUsage(ctx context.Context, user string) protocol.LLMUsageSummary {
-	var usage protocol.LLMUsageSummary
-	require(a.resource.call(ctx, "GET", "/internal/users/"+user+"/llm-usage", nil, &usage) == nil, 503, "resource service unavailable")
-	return usage
-}
 func (a *app) me(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
-	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID, "cloud_storage": a.cloudStorage(ctx, a.db, p.UserID), "llm_usage": a.userModelUsage(ctx, p.UserID)})
+	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID, "cloud_storage": a.cloudStorage(ctx, a.db, p.UserID)})
 }
 
 const projectMembers = `COALESCE((SELECT json_agg(json_build_object('bot_id',b.id,'name',b.name,'summary',b.summary,'relation_description',pb.relation_description,'updated_at',pb.updated_at) ORDER BY b.name,b.id) FROM project_bots pb JOIN bots b ON (b.user_id,b.id)=(pb.user_id,pb.bot_id) WHERE pb.user_id=x.user_id AND pb.project_id=x.id AND b.deleted_at IS NULL),'[]')`
@@ -264,7 +257,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				}
 				if f == "default_engine" {
 					engine := configString(i, f)
-					require(engine == "" || engine == "pi" || validAgentKind(engine), 400, "invalid default engine")
+					require(engine == "" || validAgentKind(engine), 400, "invalid default engine")
 					value = engine
 				}
 				if f == "thinking" || f == "worker_thinking" {
@@ -336,7 +329,7 @@ func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOp
 		if op != nil {
 			op.complete(ctx, t, p.UserID)
 		}
-		exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('cloud_storage.updated',$1,'workspace',$1,'{}')`, p.UserID)
+		exec(ctx, t, storageEventSQL, p.UserID)
 		// Validate any deferred foreign keys before deleting disk content.
 		exec(ctx, t, "SET CONSTRAINTS ALL IMMEDIATE")
 		func() {

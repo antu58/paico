@@ -3,10 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Languages } from "lucide-react";
 import { api } from "../api";
 import { desktop } from "../desktop";
-import type { Settings } from "../api/models";
 import { AuthRequestError } from "../api/auth";
 import { RemoteRequestError } from "../api/remote";
-import type { Mutate } from "./BotView";
 import { Field, Modal } from "./ui";
 import { LanguageOptions } from "./LanguageOptions";
 import { AppIcon } from "./AppIcon";
@@ -75,52 +73,6 @@ export function CreateDialog({
           <button className="primary" disabled={busy || !body.trim()}>
             {busy ? (lang==="en"?"Creating…":"创建中…") : (lang==="en"?"Create":"创建")}
           </button>
-        </DialogActions>
-      </>
-    </Modal>
-  );
-}
-export function SettingsDialog({
-  settings,
-  close,
-  mutate,
-}: {
-  settings: Settings;
-  close: () => void;
-  mutate: Mutate;
-}) {
-  const [draft, setDraft] = useState(settings);
-  return (
-    <Modal
-      title="全局模型 / API 设置"
-      close={close}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (
-          await mutate({
-            type: "settings.save",
-            settings: draft,
-          })
-        )
-          close();
-      }}
-    >
-      <>
-        <Field label="默认模型">
-          <input
-            value={draft.model}
-            onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-          />
-        </Field>
-        <div className="notice">
-          模型供应商凭据仅由服务端托管；此处仅设置本窗口添加派派的默认模型。
-          {api.mode === "preview" && " 预览模式不会调用真实模型。"}
-        </div>
-        <DialogActions>
-          <button className="secondary" type="button" onClick={close}>
-            取消
-          </button>
-          <button className="primary">保存</button>
         </DialogActions>
       </>
     </Modal>

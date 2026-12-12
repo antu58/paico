@@ -59,8 +59,6 @@ func failureClass(err error) modelFailure {
 		return storageBusy
 	case errors.As(err, &quota):
 		return modelQuota
-	case errors.Is(err, errResourceUnavailable):
-		return storageUnavailable
 	default:
 		return modelRejected
 	}

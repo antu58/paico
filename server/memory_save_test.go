@@ -40,9 +40,10 @@ func TestAsyncMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 	defer cancelSub()
 	events, err := bus.Subscribe(subCtx)
 	must(err)
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-only")
+	configureTestCLI(a)
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, probes: map[string]protocol.AgentProbeStatus{"agy": {Found: true, Available: true, DefaultModel: "upkeep-model", DefaultThinking: "low"}}}
 	a.chatDefaults = platformChatDefaults{Engine: "agy"}
+	exec(f.ctx, a.db, "UPDATE bot_sessions SET chat_engine=NULL WHERE user_id=$1", f.p.UserID)
 	t.Setenv("MEMORY_TEST_SECRET", "sensitive-fixture-literal")
 
 	// Both owner conversations are actively sending. The first tool response

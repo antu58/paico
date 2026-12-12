@@ -108,9 +108,6 @@ func (s *workerSummary) set(text string) {
 	s.question = s.readQuestion(text)
 	s.summary, s.blockedReason = "", ""
 	switch {
-	case s.commandBlocked(text):
-		s.blockedReason = commandCapabilityBlocked
-		s.question = nil
 	case s.question != nil:
 		// Never include the raw protocol in a result, even on an error exit.
 	case questionMarker.MatchString(text):
@@ -122,43 +119,8 @@ func (s *workerSummary) set(text string) {
 	}
 }
 
-const commandCapabilityBlocked = "云电脑内置引擎仅支持工作目录内文件读写和检索，无法执行命令或脚本。请改用支持命令的设备或引擎。"
-const commandObject = `(?:(?:shell|bash)(?:\s*(?:脚本|命令))?|脚本(?:\s*[/／]\s*命令(?:行)?)?|命令(?:行)?(?:\s*[/／]\s*脚本)?)`
-const commandAction = `(?:执行|运行|调用)`
-
-// "没有执行命令" describes an action; "没有命令执行权限" describes
-// a capability. Match bare absence only with a capability noun.
-var commandGap = regexp.MustCompile(`(?i)(?:不具备|缺少|不支持|无法|不能|未开放|无权|未能|没有可用的?)\s*(?:` + commandAction + `)?\s*` + commandObject +
-	`|(?:没有|无|未提供)\s*(?:任何|可用的?)?\s*(?:` + commandAction + `)?\s*` + commandObject + `\s*(?:执行|运行)?的?(?:工具|权限|能力|通道|环境)` +
-	`|(?:no|without) (?:a )?(?:shell|command execution) (?:access|tool|capability)|cannot (?:run|execute) (?:shell|commands|scripts)`)
-
-const scriptOrCommand = `(?:` + commandObject + `|[./\w-]+\.(?:sh|py|ps1|bat|js)\b)`
-
-var commandNotRun = regexp.MustCompile(`(?i)(?:没有|尚未|未能|未|没)(?:实际)?` + commandAction + `\s*(?:任何)?` + scriptOrCommand +
-	`|` + scriptOrCommand + `\s*(?:尚未|未能|未|没有)(?:实际)?` + commandAction + `|did(?: not|n't) (?:execute|run) (?:commands?|scripts?|shell)`)
-var negativeAction = regexp.MustCompile(`(?i)(?:不(?:需要|要再?|允许|用|必|得|能|可|支持|需)?|禁止|严禁|切勿|无(?:需|须|法)|勿|别|没有|未)\s*(?:实际|尝试)?` + commandAction + `|(?:do not|don't|never|without) (?:run|execute)`)
-var commandRequest = regexp.MustCompile(`(?i)(?:` + commandAction + `|\b(?:run|execute)\s+)\s*(?:以下|这个|测试|指定的?)?\s*[\x60"']?(?:` + scriptOrCommand + `|commands?|scripts?)`)
-var commandObstacle = regexp.MustCompile(`权限不足|权限受限|能力受限|缺少工具|执行受阻`)
 var missingReport = regexp.MustCompile(`(?i)(?:报告|report\.txt)\s*(?:尚未|未能|未|没有)生成|(?:尚未|未能|未|没有)生成\s*(?:报告|report\.txt)`)
 var incompleteWork = regexp.MustCompile(`(?:因权限|权限不足|权限受限|被拒绝访问|无法访问).{0,48}(?:未能|无法|失败|受阻)|(?:尚未|未能|无法)(?:实际)?(?:执行脚本|运行脚本|生成报告)|(?:尚未|未能|无法|没有)完成任务`)
-
-func (s *workerSummary) commandBlocked(text string) bool {
-	if s.paths == nil || (s.engine != "pi" && s.engine != "builtin_pi") {
-		return false
-	}
-	// Check only the job, never our own appended instructions about shell.
-	taskWantsCommand := commandRequest.MatchString(negativeAction.ReplaceAllString(s.task, ""))
-	missing := missingReport.MatchString(text)
-	// A capability disclaimer alone does not invalidate a completed file task.
-	if commandGap.MatchString(text) && (taskWantsCommand || missing || incompleteWork.MatchString(text) || commandObstacle.MatchString(text) || s.question != nil) {
-		return true
-	}
-	skipped := commandNotRun.MatchString(text)
-	if skipped && (missing || commandObstacle.MatchString(text) || s.question != nil && s.question.Kind == "permission") {
-		return true
-	}
-	return (skipped || missing) && taskWantsCommand
-}
 
 func isGuardrailDenial(line string) bool {
 	return strings.Contains(line, "protected node files or credentials") || strings.Contains(line, "file identity changed")
@@ -356,7 +318,7 @@ func (s *workerSummary) event(line []byte) {
 			ExitCode                                  int    `json:"exit_code"`
 		}
 	}
-	// Pi's tool result is an object while Claude's terminal result is text.
+	// A tool result is an object while Claude's terminal result is text.
 	if json.Unmarshal(line, &event) != nil {
 		s.observeText(line)
 		return
@@ -379,90 +341,6 @@ func (s *workerSummary) event(line []byte) {
 		return
 	}
 	switch s.engine {
-	case "pi", "builtin_pi":
-		switch event.Type {
-		case "message_update":
-			switch event.AssistantMessageEvent.Type {
-			case "text_delta":
-				s.live.delta(event.AssistantMessageEvent.Delta)
-			case "thinking_start":
-				s.live.event("status", "正在分析任务", "")
-			}
-		case "message_start":
-			if event.Message.Role == "assistant" {
-				s.live.resetDelta()
-				s.live.event("status", "正在生成回复", "")
-				s.summary = ""
-				s.question = nil
-			}
-		case "tool_execution_start":
-			s.live.event("tool", progressToolActivity(event.ToolName, event.Args), "")
-			s.summary = ""
-			s.question = nil
-			if s.pendingTools == nil {
-				s.pendingTools = map[string]string{}
-			}
-			s.pendingTools[event.ToolCallID] = permissionToolKey(event.ToolName, event.Args)
-		case "tool_execution_end":
-			activity := "工具结束: " + event.ToolName
-			if event.ToolError {
-				activity = "工具报告异常: " + event.ToolName
-			}
-			s.live.event("tool", activity, "")
-			key := s.pendingTools[event.ToolCallID]
-			if key == "" {
-				key = event.ToolCallID
-			}
-			s.toolOutcome(key, string(event.Result), event.ToolError)
-		case "message_end":
-			if event.Message.Role == "toolResult" && event.Message.ToolCallID != "" && event.Message.IsError {
-				// Versions reporting the error only in message_end still
-				// cannot manufacture a successful terminal result.
-				key := s.pendingTools[event.Message.ToolCallID]
-				if key == "" {
-					key = event.Message.ToolCallID
-				}
-				s.toolOutcome(key, string(line), true)
-			}
-			if event.Message.Role != "assistant" {
-				return
-			}
-			// The complete message below supersedes partial text.
-			s.live.resetDelta()
-			s.summary = ""
-			s.question = nil
-			var content []struct{ Type, Text, Name string }
-			contentErr := json.Unmarshal(event.Message.Content, &content)
-			if contentErr == nil {
-				for _, part := range content {
-					switch part.Type {
-					case "text":
-						s.live.event("message", "", part.Text)
-					case "toolCall":
-						s.live.event("tool", "准备调用工具: "+part.Name, "")
-					}
-				}
-			}
-			switch event.Message.StopReason {
-			case "error", "aborted":
-				s.failed = true
-			case "stop", "length":
-				var parts []string
-				if contentErr != nil {
-					return
-				}
-				for _, part := range content {
-					if part.Type == "toolCall" {
-						return
-					}
-					if part.Type == "text" {
-						parts = append(parts, part.Text)
-					}
-				}
-				s.set(strings.Join(parts, "\n"))
-				s.failed = false
-			}
-		}
 	case "codex":
 		switch event.Item.Type {
 		case "command_execution":

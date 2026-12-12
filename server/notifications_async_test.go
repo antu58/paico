@@ -121,7 +121,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2),($3,$4)", user, owner, other, outsider)
 	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Cloud','cloud'),($3,'cloud',$4,'Cloud','cloud')`, user, owner, other, outsider)
 	a := &app{db: db, root: t.TempDir(), issuer: "https://identity.test", gatewayIP: "127.0.0.1", calls: map[string]callContext{}}
-	connectTestResource(t, a)
+
 	seedBot := func(name, kind string) string {
 		key := id()
 		exec(ctx, db, "INSERT INTO bots(user_id,id,name,kind,avatar_file_id,avatar_filename) VALUES($1,$2,$3,$4,'file','avatar.webp')", user, key, name, kind)
@@ -147,7 +147,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	session := seedSession(keep, "待删除会话")
 	seedWorker := func(bot, session string) string {
 		key := id()
-		exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,'cloud','pi','fixture',$5,'running')`, user, key, bot, owner, session)
+		exec(ctx, db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,'cloud','claude','fixture',$5,'running')`, user, key, bot, owner, session)
 		return key
 	}
 	activeWorker := seedWorker(active, activeSession)

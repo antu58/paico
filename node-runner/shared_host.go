@@ -3,9 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,7 +97,6 @@ func hostCall(ctx context.Context, method, url, token string, body, out any) err
 // administrator has not yet installed a CLI in the mount.
 func sharedHostEngines() map[string]engine {
 	engines := configuredAgents(config{})
-	engines["pi"] = engine{Executable: "pi"}
 	for _, name := range externalEngines {
 		if _, ok := engines[name]; !ok {
 			engines[name] = engine{Executable: filepath.Join("/data/cloud-agents/bin", name)}
@@ -112,12 +108,9 @@ func sharedHostEngines() map[string]engine {
 // Every virtual node uses the same register, heartbeat, queue and job loop as a computer.
 func runSharedHost(ctx context.Context) error {
 	server := strings.TrimRight(os.Getenv("CORE_SERVICE_URL"), "/")
-	resource := strings.TrimRight(os.Getenv("RESOURCE_SERVICE_URL"), "/")
-	for _, base := range []string{server, resource} {
-		u, err := url.Parse(base)
-		if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
-			return errors.New("Core and resource origins required")
-		}
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("core origin required")
 	}
 	secret := os.Getenv("CLOUD_NODE_SECRET")
 	_ = os.Unsetenv("CLOUD_NODE_SECRET")
@@ -167,7 +160,7 @@ func runSharedHost(ctx context.Context) error {
 				}
 				child, cancel := context.WithCancel(ctx)
 				running[user] = cancel
-				cfg := config{Server: server, NodeID: "cloud", Name: "云电脑", UserID: user, DeviceType: "server", StateDir: dir, DisableTerminal: true, Engines: sharedHostEngines(), shared: &sharedTenant{root: dir, resource: resource}}
+				cfg := config{Server: server, NodeID: "cloud", Name: "云电脑", UserID: user, DeviceType: "server", StateDir: dir, DisableTerminal: true, Engines: sharedHostEngines(), shared: &sharedTenant{root: dir}}
 				wg.Go(func() {
 					samples := &nodeTelemetry{}
 					for child.Err() == nil {
@@ -197,8 +190,8 @@ func runSharedHost(ctx context.Context) error {
 }
 
 type sharedTenant struct {
-	root, resource string
-	reportMu       sync.Mutex
+	root     string
+	reportMu sync.Mutex
 }
 
 func (s *sharedTenant) report(ctx context.Context, c config, token string) error {
@@ -276,22 +269,11 @@ func prepareSharedHome(c config, engine string) (string, error) {
 	}
 	return home, nil
 }
-func sharedCommand(ctx context.Context, c config, exe string, args, files []string, workspace, sessionDir, piProfile string) *exec.Cmd {
+func sharedCommand(ctx context.Context, c config, exe string, args, files []string, workspace string) *exec.Cmd {
 	rules := []string{"rw", workspace, "ro", c.StateDir, "rw", filepath.Join(c.StateDir, "home"), "rx", "/opt/skiff", "rx", "/data/cloud-agents/bin"}
 	router := filepath.Join(routerStateDir(c), "router-bot")
-	// Keep the rules and the rest of the router directory read-only. The
-	// topic directory is the only subtree writable by the sandboxed agent.
 	rules = append(rules, "ro", router, "rw", filepath.Join(router, "memory"))
-	if piProfile != "" {
-		rules = append(rules, "rw", piProfile)
-	} else {
-		// External CLIs retain their native file behavior. Pi uses the
-		// supervisor's narrow atomic index writer instead.
-		rules = append(rules, "rw", filepath.Join(router, "MEMORY.md"))
-	}
-	if sessionDir != "" {
-		rules = append(rules, "rw", sessionDir)
-	}
+	rules = append(rules, "rw", filepath.Join(router, "MEMORY.md"))
 	for _, f := range files {
 		rules = append(rules, "ro", filepath.Dir(f))
 	}
@@ -330,84 +312,4 @@ func (q *workerQueue) cleanSharedWorkspace(ctx context.Context, m protocol.Messa
 		return err
 	}
 	return q.conn.send(protocol.Message{Type: "worker_workspace_cleaned", WorkerID: m.WorkerID, RemoveWorkspace: m.RemoveWorkspace})
-}
-
-// Give the Pi file writer a turn-scoped loopback capability for admission
-// and atomic publication of the single persistent memory index.
-func (s sharedWorkspace) writeAdmission(ctx context.Context, c config, token string) (string, func(), error) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return "", nil, err
-	}
-	var key [32]byte
-	rand.Read(key[:])
-	path := "/" + hex.EncodeToString(key[:])
-	srv := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" && r.URL.Path == path+"/memory-index" {
-			var edit struct {
-				Expected string  `json:"expected"`
-				Content  *string `json:"content"`
-			}
-			// JSON escaping can expand each byte to six bytes.
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*(64<<10)+1024))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&edit) != nil || edit.Content == nil || len(*edit.Content) > 64<<10 || len(edit.Expected) != 2*sha256.Size || dec.Decode(new(any)) != io.EOF {
-				http.Error(w, "invalid memory index", 400)
-				return
-			}
-			requestCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			stop := context.AfterFunc(r.Context(), cancel)
-			defer stop()
-			writeSharedMemoryIndex(requestCtx, c, s, token, edit.Expected, *edit.Content, w)
-			return
-		}
-		var delta int64
-		if r.Method != "POST" || r.URL.Path != path || json.NewDecoder(http.MaxBytesReader(w, r.Body, 32)).Decode(&delta) != nil || delta < 0 {
-			http.NotFound(w, r)
-			return
-		}
-		if err := s.check(ctx, c, token, delta); err != nil {
-			http.Error(w, "storage unavailable or quota exceeded", 413)
-			return
-		}
-		w.WriteHeader(204)
-	})}
-	go srv.Serve(ln)
-	return "http://" + ln.Addr().String() + path, func() { _ = srv.Close() }, nil
-}
-
-// Cloud Pi can atomically replace the persistent memory index without
-// granting write access to its parent directory (and managed rules).
-func writeSharedMemoryIndex(ctx context.Context, c config, s sharedWorkspace, token, expected, content string, w http.ResponseWriter) {
-	if !safeRouterMemoryText(content, token) {
-		http.Error(w, "device memory must not contain credentials", 400)
-		return
-	}
-	state := routerStateDir(c)
-	file := filepath.Join(state, "router-bot", "MEMORY.md")
-	info, err := os.Lstat(file)
-	if err != nil || !info.Mode().IsRegular() {
-		http.Error(w, "invalid memory index", 409)
-		return
-	}
-	data, err := readPrivateState(state, file, 64<<10)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != expected {
-		http.Error(w, "memory index changed", 409)
-		return
-	}
-	if err = s.check(ctx, c, token, max(0, int64(len(content)-len(data)))); err != nil {
-		http.Error(w, "storage unavailable or quota exceeded", 413)
-		return
-	}
-	routerMemoryMu.Lock()
-	defer routerMemoryMu.Unlock()
-	if ctx.Err() != nil {
-		return
-	}
-	if err = replaceRouterIndex(file, info, content); err != nil {
-		http.Error(w, "memory index changed", 409)
-		return
-	}
-	w.WriteHeader(204)
 }

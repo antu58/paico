@@ -181,7 +181,6 @@ services:
       identity-provider: {condition: service_healthy}
       skiff-server: {condition: service_healthy}
       skiff-notification: {condition: service_healthy}
-      skiff-resource: {condition: service_healthy}
     healthcheck:
       test: [CMD, wget, -qO-, "http://127.0.0.1:8080/__gateway/readyz"]
       interval: 2s
@@ -213,8 +212,7 @@ services:
       GATEWAY_IP: 172.31.57.10
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
-      RESOURCE_SERVICE_URL: http://skiff-resource:8080
-      RESOURCE_SERVICE_SECRET: ${RESOURCE_SERVICE_SECRET:?run render.py}
+      SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES: ${SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES:-5368709120}
       BOT_WORKSPACES_DIR: /data/bot-workspaces
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       MEMORY_UPKEEP_ENABLED: ${MEMORY_UPKEEP_ENABLED:-true}
@@ -225,9 +223,9 @@ services:
       MEMORY_UPKEEP_PRESSURE_RATIO: ${MEMORY_UPKEEP_PRESSURE_RATIO:-0.85}
       BOT_RUNTIME_URL: http://skiff-bot-runtime:8090
       SKIFF_CLOUD_AUTH_MODE: ${SKIFF_CLOUD_AUTH_MODE:-user_cli}
-      NO_PROXY: skiff-server,skiff-resource,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
-      no_proxy: skiff-server,skiff-resource,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
-      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:-${PI_RUNTIME_SECRET:?run render.py}}
+      NO_PROXY: skiff-server,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
+      no_proxy: skiff-server,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
+      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
       CONNECTOR_ENCRYPTION_KEY: ${CONNECTOR_ENCRYPTION_KEY:?run up.sh}
       FILE_CONTROL_URL: http://file-service:18301
       FILE_DATA_URL: http://file-service:18302
@@ -243,7 +241,6 @@ services:
       runtime: {}
     depends_on:
       event-init: {condition: service_completed_successfully}
-      skiff-resource: {condition: service_healthy}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
       identity-provider: {condition: service_healthy}
@@ -269,44 +266,6 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-  skiff-resource:
-    restart: unless-stopped
-    image: skiff-dev-resource:local
-    build:
-      context: ../..
-      dockerfile: resource/Dockerfile
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
-    env_file: ["${SKIFF_SECRETS_DIR:?}/pi-llm.env"]
-    environment:
-      DATABASE_URL: postgres://skiff:${SKIFF_DB_PASSWORD}@postgres:5432/skiff?sslmode=disable
-      IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
-      GATEWAY_IP: 172.31.57.10
-      PI_MODELS_FILE: /etc/skiff/pi-models.json
-      IDENTITY_INTERNAL_URL: http://identity-provider:18081
-      SKIFF_DEFAULT_CLOUD_QUOTA_BYTES: ${SKIFF_DEFAULT_CLOUD_QUOTA_BYTES:-5368709120}
-      RESOURCE_DEFAULT_DAILY_TOKEN_LIMIT: ${RESOURCE_DEFAULT_DAILY_TOKEN_LIMIT:-}
-      RESOURCE_DEFAULT_MONTHLY_TOKEN_LIMIT: ${RESOURCE_DEFAULT_MONTHLY_TOKEN_LIMIT:-}
-      CORE_SERVICE_URL: http://skiff-server:8080
-      RESOURCE_SERVICE_SECRET: ${RESOURCE_SERVICE_SECRET:?run render.py}
-      RESOURCE_ENCRYPTION_KEY: ${RESOURCE_ENCRYPTION_KEY:?run render.py}
-      RESOURCE_LEGACY_ENCRYPTION_KEY: ${RESOURCE_LEGACY_ENCRYPTION_KEY:-}
-    volumes:
-      - ${SKIFF_SECRETS_DIR:?}/pi-models.json:/etc/skiff/pi-models.json:ro
-    networks: [backend, runtime]
-    depends_on:
-      skiff-migrate: {condition: service_completed_successfully}
-      postgres: {condition: service_healthy}
-    healthcheck:
-      test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8080/healthz"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-  # Separate role and database, also provisioned on existing PostgreSQL volumes.
   push-db-init:
     image: postgres:16-alpine
     entrypoint: [/bin/sh, /opt/skiff/init-push-db.sh]
@@ -406,24 +365,17 @@ services:
     restart: unless-stopped
     build:
       context: ../../runtime/bot-runtime
-    env_file: ["${SKIFF_SECRETS_DIR:?}/pi-proxy.env"]
     environment:
-      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:-${PI_RUNTIME_SECRET:?run render.py}}
+      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
       SKIFF_CALLBACK_URL: http://skiff-server:8080
       BOT_WORKSPACES_DIR: /data/bot-workspaces
       CLOUD_AGENTS_DIR: /data/cloud-agents
       SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
-      PI_IDLE_SECONDS: ${PI_IDLE_SECONDS:-120}
-      SKIFF_BAILIAN_QUOTA_PLAN: ${SKIFF_BAILIAN_QUOTA_PLAN:-}
-      SKIFF_BAILIAN_QUOTA_CLI: ${SKIFF_BAILIAN_QUOTA_CLI:-}
-      SKIFF_BAILIAN_QUOTA_HOME: ${SKIFF_BAILIAN_QUOTA_HOME:-}
-      SKIFF_BAILIAN_QUOTA_PROFILE: ${SKIFF_BAILIAN_QUOTA_PROFILE:-}
+      BOT_RUNTIME_TURN_SECONDS: ${BOT_RUNTIME_TURN_SECONDS:-480}
     volumes:
       - bot-workspaces:/data/bot-workspaces
       - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents
       - user-cli-homes:/data/user-cli-homes
-      - ${SKIFF_SECRETS_DIR:?}/../bailian-quota/cli:/opt/skiff-bailian-quota/cli:ro
-      - ${SKIFF_SECRETS_DIR:?}/../bailian-quota/home:/var/lib/skiff-bailian-quota
     networks: [runtime]
     healthcheck:
       test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8090/healthz"]
@@ -443,10 +395,8 @@ services:
     build:
       context: ../..
       dockerfile: node-runner/Dockerfile
-    env_file: ["${SKIFF_SECRETS_DIR:?}/pi-proxy.env"]
     environment:
       CORE_SERVICE_URL: http://skiff-server:8080
-      RESOURCE_SERVICE_URL: http://skiff-resource:8080
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       WORKER_WORKSPACES_DIR: /data/worker-workspaces
       SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes

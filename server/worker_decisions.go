@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -154,22 +153,6 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 			a.checkCLI(ctx, t, p.UserID)
 		}
 		require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
-		if job.Engine == "pi" {
-			// Resolve against one immutable catalogue snapshot. The selected
-			// model and thinking level must still be usable after suspension.
-			proxy := a.llmSnapshot()
-			require(proxy != nil && proxy.list.DefaultModel != "", 503, "托管模型暂不可用")
-			model, ok := proxy.models[job.Model]
-			if !ok {
-				job.Model = proxy.list.DefaultModel
-				model, ok = proxy.models[job.Model]
-				require(ok, 503, "托管模型暂不可用")
-			}
-			if !slices.Contains(model.SupportedThinkingLevels, job.Thinking) {
-				job.Thinking = model.DefaultThinking
-			}
-		}
-
 		job.ResumeHistory = append(job.ResumeHistory, decision)
 		job.Skills = []protocol.Skill{}
 		rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws

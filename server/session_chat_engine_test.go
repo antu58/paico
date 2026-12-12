@@ -20,21 +20,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
 	ctx := context.Background()
-	const upstreamKey = "fixture-hosted-secret"
-	var upstreamCalls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstreamCalls.Add(1)
-		var request map[string]any
-		if json.NewDecoder(r.Body).Decode(&request) != nil || request["model"] != "one" || r.URL.Path != "/v1/chat/completions" ||
-			r.Header.Get("Authorization") != "Bearer "+upstreamKey || r.Header.Get("X-Skiff-Node-Id") != "" {
-			t.Errorf("desktop managed inference changed: %v", request)
-			w.WriteHeader(400)
-			return
-		}
-		jsonOut(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": "hosted response"}}}})
-	}))
-	defer upstream.Close()
-	configureModelFixture(t, a, upstream.URL+"/v1", upstreamKey)
+	configureTestCLI(a)
 	a.initRecommendedSkills(ctx)
 	user := a.initUser(ctx, "platform-owner")
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
@@ -116,7 +102,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 	must(err)
 	defer ws.Close()
-	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "desktop", Name: "Desktop", Engines: []string{"builtin_pi"},
+	must(ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "desktop", Name: "Desktop", Engines: []string{"claude"},
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	must(ws.SetReadDeadline(time.Now().Add(5 * time.Second)))
 	var registration protocol.Message
@@ -124,9 +110,10 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	if registration.Type != "registered" {
 		t.Fatalf("node registration: %+v", registration)
 	}
-	call("PATCH", "/nodes/desktop", "updateNode", `{"default_worker_engine":"pi"}`, 200)
+	call("POST", "/nodes/desktop/agents", "createNodeAgent", `{"engine":"claude"}`, 201)
+	call("PATCH", "/nodes/desktop", "updateNode", `{"default_worker_engine":"claude"}`, 200)
 	var desktopAgent string
-	must(a.db.QueryRow("SELECT id FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='pi'", user).Scan(&desktopAgent))
+	must(a.db.QueryRow("SELECT id FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='claude'", user).Scan(&desktopAgent))
 	call("PATCH", "/nodes/desktop/agents/"+desktopAgent, "updateNodeAgent", `{"model":"fixture/one","thinking":"off"}`, 200)
 
 	var failTurn atomic.Bool
@@ -142,6 +129,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 		}
 		if r.URL.Path == "/cloud-agents/probe" {
 			jsonOut(w, 200, map[string]any{"scanned_at": time.Now().UTC(), "probes": []any{
+				testCLIProbe(),
 				map[string]any{"engine": "agy", "found": true, "available": agyReady.Load(), "runnable": true,
 					"default_model": "alpha", "default_thinking": "high",
 					"models": []any{
@@ -177,7 +165,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 				return response
 			}
 			lookup := tool("lookup_nodes", "{}")
-			if lookup.Code != 200 || !strings.Contains(lookup.Body.String(), "pi") {
+			if lookup.Code != 200 || !strings.Contains(lookup.Body.String(), "claude") {
 				t.Errorf("unexpected node lookup: %d %s", lookup.Code, lookup.Body)
 				w.WriteHeader(500)
 				return
@@ -192,13 +180,13 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 			must(json.Unmarshal(response.Body.Bytes(), &job))
 			dispatchID.Store(job.ID)
 
-			if job.NodeID != "desktop" || job.Engine != "pi" || job.Model != "fixture/one" || job.Thinking != "off" {
+			if job.NodeID != "desktop" || job.Engine != "claude" || job.Model != "fixture/one" || job.Thinking != "off" {
 				t.Errorf("desktop dispatch inherited cloud chat: %+v", job)
 			}
 			var command protocol.Message
 			must(ws.SetReadDeadline(time.Now().Add(5 * time.Second)))
 			must(ws.ReadJSON(&command))
-			if command.Type != "dispatch" || command.Job == nil || command.Job.ID != job.ID || command.Job.Engine != "builtin_pi" {
+			if command.Type != "dispatch" || command.Job == nil || command.Job.ID != job.ID || command.Job.Engine != "claude" {
 				t.Errorf("invalid desktop command: %+v", command)
 			}
 			// Finish before the dispatching turn commits, to exercise its
@@ -226,39 +214,30 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 		if body["engine"] == "agy" {
 			jsonOut(w, 200, map[string]string{"text": "Agy 回复", "thinking": "thought", "external_session_id": "agy-context"})
 		} else {
-			jsonOut(w, 200, map[string]string{"text": "Pi 回复", "external_session_id": "must-not-store"})
+			jsonOut(w, 200, map[string]string{"text": "Claude 回复", "external_session_id": "claude-native"})
 		}
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
+	a.refreshCloudAgents(ctx, true, true)
 	stopQueue := runCollaborationQueueForTest(ctx, a)
 	defer stopQueue()
 
-	limited := createSession()
-	exec(ctx, a.db, "INSERT INTO user_llm_quotas(user_id,daily_token_limit) VALUES($1,0)", user)
-	denied := chat(limited, "over quota", 429)
-	if denied["code"] != "LLM_TOKEN_QUOTA_EXCEEDED" || denied["session_id"] != limited || denied["message_id"] == nil {
-		t.Fatalf("cloud chat quota denial: %v", denied)
-	}
-	exec(ctx, a.db, "DELETE FROM user_llm_quotas WHERE user_id=$1", user)
 	legacy := createSession()
 	chat(legacy, "before switch", 200)
-	readCall("/chat", map[string]any{"engine": "pi", "external_session_id": nil})
-	assertState(legacy, "pi", "", "idle")
+	readCall("/chat", map[string]any{"engine": "claude", "external_session_id": nil})
+	assertState(legacy, "claude", "claude-native", "idle")
 	unmarked := createSession()
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','历史消息')", id(), unmarked)
 	admin(true)
 	call("PATCH", "/bots/"+bot+"/chat-defaults", "updateBotChatDefaults", `{"chat_engine":"agy"}`, 409)
 	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"agy"}`, true, 200)
 	empty := createSession()
-	var pi string
-	must(a.db.QueryRow("SELECT id FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND engine='pi'", user).Scan(&pi))
 	probeDefault := createSession()
 	chat(probeDefault, "follow probe defaults", 200)
 	readCall("/chat", map[string]any{"engine": "agy", "model": "alpha", "thinking": "high"})
 	assertState(probeDefault, "agy", "agy-context", "idle")
 	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"agy","model":"alpha","thinking":"high"}`, true, 200)
-	call("PATCH", "/nodes/cloud/agents/"+pi, "updateNodeAgent", `{"model":"fixture/one","thinking":"off"}`, 200)
 	chat(empty, "first external", 200)
 	sessionKey := digest("plain-chat|" + p.Subject + "|" + empty)
 	readCall("/chat", map[string]any{"engine": "agy", "model": "alpha", "thinking": "high", "external_session_id": nil, "session_key": sessionKey})
@@ -328,27 +307,13 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	}
 	assertState(empty, "agy", "agy-report-context", "idle")
 	if !exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE role='assistant' AND session_id=$1 AND content='Agy 汇报：桌面摘要已完成'", empty) ||
-		!exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND node_id='desktop' AND engine='pi' AND status='succeeded'", dispatchID.Load().(string), empty) {
+		!exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND node_id='desktop' AND engine='claude' AND status='succeeded'", dispatchID.Load().(string), empty) {
 		t.Fatal("worker completion was not closed in the original conversation")
-	}
-
-	// The actual hosted endpoint still maps the desk's model and injects
-	// the operator-owned upstream API key regardless of the cloud selection.
-	req := httptest.NewRequest("POST", "/api/v1/llm/v1/chat/completions", strings.NewReader(`{"model":"fixture/one","messages":[]}`))
-	req.RemoteAddr = a.gatewayIP + ":1234"
-	for key, value := range map[string]string{"X-Gateway-Service": "skiff", "X-Gateway-Operation-ID": "managedChatCompletions", "X-Gateway-Authenticated": "true",
-		"X-Gateway-Context-Version": "1", "X-Gateway-Principal-Type": "user", "X-User-Subject": p.Subject, "X-Gateway-Issuer": a.issuer,
-		"X-User-Token-Expires-At": p.Expires.Format(time.RFC3339Nano), "X-Skiff-Node-Id": "desktop"} {
-		req.Header.Set(key, value)
-	}
-	res := httptest.NewRecorder()
-	h.ServeHTTP(res, req)
-	if res.Code != 200 || upstreamCalls.Load() != 1 || !strings.Contains(res.Body.String(), "hosted response") || strings.Contains(res.Body.String(), upstreamKey) {
-		t.Fatalf("hosted desktop proxy regression: %d %s", res.Code, res.Body)
 	}
 
 	// A dedicated scheduled session follows the default once, then resumes
 	// its lock and ref, including on later scheduled invocations.
+	exec(ctx, a.db, "UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE id=$1", bot)
 	var scheduleInput input
 	must(json.Unmarshal([]byte(`{"schedule_kind":"interval","interval_seconds":43200,"content":"scheduled fixture"}`), &scheduleInput))
 	s := a.createSchedule(ctx, p, bot, scheduleInput)
@@ -426,7 +391,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	// without invoking a different engine or duplicating the terminal result.
 	fallbackWorker := id()
 	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status,log_summary)
-		VALUES($1,$2,$3,$4,'desktop','pi','fixture',$5,'succeeded','fallback fixture')`, user, fallbackWorker, bot, p.Subject, empty)
+		VALUES($1,$2,$3,$4,'desktop','claude','fixture',$5,'succeeded','fallback fixture')`, user, fallbackWorker, bot, p.Subject, empty)
 	reauditWait(t, a, "SELECT 1 FROM session_messages WHERE id=md5($3||':'||$1||':worker-fallback') AND session_id=$2 AND content='设备任务执行成功。设备摘要：fallback fixture'", fallbackWorker, empty, user)
 	if exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE id=md5($1||'worker-final')", fallbackWorker) {
 		t.Fatal("trigger produced a synthetic terminal reply")
@@ -444,14 +409,14 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	default:
 	}
 	stopQueue()
-	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"pi","model":"fixture/one","thinking":"off"}`, true, 200)
+	callPlatform(t, a, "PATCH", "/api/v1/admin/cloud-chat-defaults", "", `{"engine":"claude","model":"fixture/one","thinking":"off"}`, true, 200)
 	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='agy' AND chat_model='beta' AND chat_thinking='low'", empty) {
 		t.Fatal("switch lost the prior engine configuration")
 	}
 	after := createSession()
 	chat(after, "new session after disable", 200)
-	readCall("/chat", map[string]any{"engine": "pi", "model": "fixture/one", "thinking": "off", "external_session_id": nil})
-	assertState(after, "pi", "", "idle")
+	readCall("/chat", map[string]any{"engine": "claude", "model": "fixture/one", "thinking": "off", "external_session_id": nil})
+	assertState(after, "claude", "claude-native", "idle")
 
 	// Aborting or deleting an external turn sends a bounded best-effort
 	// abort even when that engine is no longer enabled.
@@ -472,10 +437,10 @@ func TestSessionChatEngineBaselineAndMissingCloud(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$3,$4,'old'),($2,$3,$4,'empty')", oldSession, emptySession, user, bot)
 	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','history')", id(), oldSession)
 	// A populated database restart retains the persisted engine lock.
-	exec(ctx, a.db, "UPDATE bot_sessions SET chat_engine='pi' WHERE id=$1", oldSession)
+	exec(ctx, a.db, "UPDATE bot_sessions SET chat_engine='claude' WHERE id=$1", oldSession)
 	must(migrate(a.db))
-	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='pi' AND external_session_id=''", oldSession) ||
-		!exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='pi' AND external_session_id=''", emptySession) {
+	if !exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND chat_engine='claude' AND external_session_id=''", oldSession) ||
+		!exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND COALESCE(chat_engine,'')='' AND external_session_id=''", emptySession) {
 		t.Fatal("baseline lost engine lock or left empty session locked")
 	}
 	if _, err := a.db.Exec("UPDATE bot_sessions SET chat_engine='unknown' WHERE id=$1", emptySession); err == nil {
@@ -483,7 +448,7 @@ func TestSessionChatEngineBaselineAndMissingCloud(t *testing.T) {
 	}
 	a.cloudAgentTx(ctx, func(tx *sql.Tx) {
 		got, err := a.resolveCloudChatTarget(ctx, tx, user, emptySession)
-		if _, ok := err.(sessionEngineUnavailable); !ok || got.Engine != "pi" {
+		if _, ok := err.(sessionEngineUnavailable); !ok || got.Engine != "" {
 			t.Fatalf("missing hosted model must fail clearly: %+v %v", got, err)
 		}
 	})

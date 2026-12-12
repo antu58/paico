@@ -1,6 +1,6 @@
 # 派派协作（PaiCo） · Electron 桌面端
 
-轻量 Electron 桌面外壳，100% 复用 `apps/web` 前端界面，并在本机托管 `node-runner` 执行器与使用云端托管模型的内置「默认 Agent」。窗口关闭默认隐藏至系统托盘，保持本机设备持续在线。
+轻量 Electron 桌面外壳，100% 复用 `apps/web` 前端界面，并在本机托管 `node-runner` 执行器。窗口关闭默认隐藏至系统托盘，保持本机设备持续在线。
 
 云电脑、电脑和服务器共用一份节点列表。节点详情中的默认执行智能体、模型与思考强度只用于本节点的 Worker。云电脑详情以三色条展示派派、任务和闲置空间，同时列出各段大小及总配额。 所有持久设备支持在详情更多菜单修改别名，清空恢复上报原名；临时浏览器不支持。Codex 智能体菜单可查询和兑换重置卡，额度随 SSE 同步。
 
@@ -47,7 +47,7 @@ npm --prefix apps/desktop run package:mac
 open "apps/desktop/dist-app/派派协作.app"
 ```
 
-打包命令重新编译 Web 生产静态包、桌面主进程、当前机器架构的 `node-runner`，并内置默认 Agent 的运行依赖。macOS Bundle ID 与 iOS/iPadOS 默认均为 `com.paico.app`。正式 macOS 分发采用 Developer ID Application 签名与公证（不走 Mac App Store），不启用 App Sandbox，以保留本机节点执行能力；Electron renderer 自身的安全沙箱不变。本机打包优先使用 Developer ID Application 或 Apple Development 证书，可用 `SKIFF_MAC_SIGN_IDENTITY` 指定证书 SHA-1 指纹。没有有效证书时回退到 ad-hoc 本机签名，本机打包不自动公证。中文系统显示「派派协作」，英文系统显示 `PaiCo`。开发时直接运行 Electron 可以显示派派协作图标，但 Dock 悬停名称和系统菜单栏以原生应用包名称为准。
+打包命令重新编译 Web 生产静态包、桌面主进程、当前机器架构的 `node-runner`。macOS Bundle ID 与 iOS/iPadOS 默认均为 `com.paico.app`。正式 macOS 分发采用 Developer ID Application 签名与公证（不走 Mac App Store），不启用 App Sandbox，以保留本机节点执行能力；Electron renderer 自身的安全沙箱不变。本机打包优先使用 Developer ID Application 或 Apple Development 证书，可用 `SKIFF_MAC_SIGN_IDENTITY` 指定证书 SHA-1 指纹。没有有效证书时回退到 ad-hoc 本机签名，本机打包不自动公证。中文系统显示「派派协作」，英文系统显示 `PaiCo`。开发时直接运行 Electron 可以显示派派协作图标，但 Dock 悬停名称和系统菜单栏以原生应用包名称为准。
 
 退出旧的开发版桌面端后再打开新应用；两者共享设置和单实例锁。默认继续使用 `~/Library/Application Support/@skiff/desktop`；若已有配置只在历史 `Skiff` 目录中则继续使用该目录。正式签名的派派协作使用与证书绑定的独立 macOS 钥匙串身份。同一证书签名的旧桌面端从 `com.skiff.desktop` 首次升级至新 Bundle ID 时，在系统钥匙串弹窗选择「始终允许」即可免重新登录（会话仍须有效）；拒绝时无法解密恢复，但旧密文原样保留。旧开发态 Electron 会话不迁入正式签名存储；开发态和 ad-hoc 构建只在内存中保留当前运行的登录会话，退出后需要重新登录。
 
@@ -63,7 +63,7 @@ macOS 打包需 Xcode 26 或更新工具链。`actool` 将传统 `AppIcon.appico
 
 macOS 打包会同步更新应用和 Helper 的 Bundle ID、Web 构建参数，并把上述三个公开值写入 `Contents/Resources/skiff-build-config.json`。已安装应用使用包内网关、系统代理和 `/skiff/callback`，不接受运行时环境变量改写，不提供配置界面，也不读取历史 `server-settings.json`。更换目标后重新打包。
 
-Electron 动态解析系统代理，跳过 loopback，代理端口不可用时直连；启动 runner 与执行完整本机 Agent 扫描均同步注入代理环境变量，即使启动时仅启用 Pi 也保留外部 Agent 的本机登录与代理环境。网关直连、Agent 走代理时，将网关主机加入 `NO_PROXY`（默认包含 localhost、127.0.0.1、::1）。托管 Pi 执行仍隔离外部 Agent 密钥。启动登录恢复与本机节点拉起和主界面彻底解耦：本地存在未失效加密凭据时断网也直接进入主界面，结合 `powerMonitor`（`resume`/`unlock-screen`）与网络恢复信号自动续签自愈；`startRunner` 走纯本地快扫并支持失败降级，不阻塞工作台打开。默认主题与语言均跟随系统，登录页面右上角即可切换语言。
+Electron 动态解析系统代理，跳过 loopback，代理端口不可用时直连；启动 runner 与执行完整本机 Agent 扫描均同步注入代理环境变量，保留外部 Agent 的本机登录与代理环境。网关直连、Agent 走代理时，将网关主机加入 `NO_PROXY`（默认包含 localhost、127.0.0.1、::1）。启动登录恢复与本机节点拉起和主界面彻底解耦：本地存在未失效加密凭据时断网也直接进入主界面，结合 `powerMonitor`（`resume`/`unlock-screen`）与网络恢复信号自动续签自愈；`startRunner` 走纯本地快扫并支持失败降级，不阻塞工作台打开。默认主题与语言均跟随系统，登录页面右上角即可切换语言。
 
 代理回归测试会启动独立临时用户数据目录的 Electron，使用本地 HTTP/SOCKS5 测试代理与直连验证页面加载，不依赖 Clash 或线上服务。Linux 无图形会话时请通过 `xvfb-run -a npm --prefix apps/desktop test` 运行。
 
@@ -77,7 +77,7 @@ Electron 动态解析系统代理，跳过 loopback，代理端口不可用时�
 
 检测结果不会写入磁盘，也不代表永久授权；修改系统权限后可点「重新检测」，重新启动应用后从「未检测」开始。未配置时仍由 macOS 按需请求相应权限，不设置应用目录白名单，不改变本机节点的执行范围。Windows/Linux 不显示该面板，独立 Web Preview 使用演示状态。
 
-## 本机节点与内置默认 Agent
+## 本机节点与外部 Agent
 
 联调本地 `node-runner` 时，先编译 Go 执行器并指定路径启动桌面端：
 
@@ -87,8 +87,8 @@ go build -o /tmp/skiff-local-bin/node-runner ./node-runner
 SKIFF_RUNNER_BINARY=/tmp/skiff-local-bin/node-runner SKIFF_GATEWAY_URL=http://127.0.0.1:28130 SKIFF_OIDC_CLIENT_ID=skiff-local-cli npm --prefix apps/desktop run dev
 ```
 
-- **登录即节点**：真实登录后自动注册本机桌面节点并拉起内置 `node-runner`，支持通过设备页手动增删改外部 Agent（如本机自装 `pi`、`codex`、`claude`、`agy`、`zcode`）。
-- **内置「默认 Agent」**：桌面节点自带受保护的「默认 Agent」（`Default Agent`，独立内置 Pi），登录派派协作并连接后，由服务端托管模型可用性决定就绪状态。推理复用派派协作登录 Bearer 访问服务端中转接口，服务端模型列表确定默认模型，节点详情可选择托管模型和思考强度。上游 API Key 永不出服务端。手动安装的外部 Agent 使用独立配置。
+- 登录后自动注册桌面节点并拉起 `node-runner`。无 CLI 或未启用任何引擎时，设备仍可在线。
+- 在设备页扫描本机安装的 `codex`、`claude`、`gemini`、`agy`、`zcode`，使用各自原生登录。启用就绪的 Agent 后可选择执行默认项、模型与思考强度，也可停用或删除。
 - **三大远程能力**：启动 runner 时透传 `SKIFF_RECEIVED_DIR`（默认系统下载目录，可在账号菜单的「文件接收目录」中修改或恢复，写入 desktop-settings.json 后重启本机 runner）、`SKIFF_VNC_ADDR`（默认 `127.0.0.1:5900`）与 `SKIFF_ENABLE_REMOTE_DESKTOP`（默认关闭，开启本机屏幕共享后按需启用）。
 
 ## 安全桥接与磁盘缓存

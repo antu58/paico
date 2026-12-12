@@ -61,7 +61,7 @@ func TestLazyChatAtomicAdmissionAndReplay(t *testing.T) {
 		}
 		first = mid
 	}
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND title=$2 AND chat_engine='pi' AND chat_model='fixture/two' AND chat_thinking='off'`, api.session, message)
+	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND title=$2 AND chat_engine='claude' AND chat_model='fixture/two' AND chat_thinking='off'`, api.session, message)
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1)=1
 		AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND status='queued')=1`, api.session)
 	f.fact(`SELECT 1 FROM workspace_change_log WHERE resource_type='message' AND resource_id=$1 AND session_id=$2`, first, api.session)

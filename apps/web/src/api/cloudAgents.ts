@@ -1,5 +1,5 @@
 export type CloudEngine = "codex" | "claude" | "gemini" | "agy" | "zcode";
-export type CloudSelection = { engine: CloudEngine | "pi"; model: string; thinking: string };
+export type CloudSelection = { engine: CloudEngine; model: string; thinking: string };
 export type PersonalCloudSelection = CloudSelection & { engine: CloudEngine };
 export type CloudSetup = {
   auth_mode: "user_cli" | "platform_managed";
@@ -67,7 +67,7 @@ export interface CloudAgentsApi {
 }
 export type CloudRole = "chat" | "exec";
 export const cloudEngineNames: Record<CloudSelection["engine"], string> = {
-  codex: "Codex", claude: "Claude Code", gemini: "Gemini CLI", agy: "Agy", zcode: "ZCode", pi: "Pi",
+  codex: "Codex", claude: "Claude Code", gemini: "Gemini CLI", agy: "Agy", zcode: "ZCode",
 };
 export const needsCloudSetup = (setup?: CloudSetup | null) =>
   setup?.user_managed_models === true && setup.setup_required === true;

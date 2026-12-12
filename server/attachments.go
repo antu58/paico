@@ -283,7 +283,7 @@ func parseAttachmentIDs(i input) []string {
 	return ids
 }
 
-type piImage struct {
+type chatImage struct {
 	Type     string `json:"type"`
 	Data     string `json:"data"`
 	MimeType string `json:"mimeType"`
@@ -323,8 +323,8 @@ func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, 
 	return selected
 }
 
-func (a *app) materializeChatAttachments(ctx context.Context, message string, selected []chatAttachment) (string, []piImage, []attachmentMetadata) {
-	var images []piImage
+func (a *app) materializeChatAttachments(ctx context.Context, message string, selected []chatAttachment) (string, []chatImage, []attachmentMetadata) {
+	var images []chatImage
 	metadata := make([]attachmentMetadata, 0, len(selected))
 	var prompt strings.Builder
 	prompt.WriteString(message)
@@ -335,7 +335,7 @@ func (a *app) materializeChatAttachments(ctx context.Context, message string, se
 		if meta.Kind == "image" {
 			mimeType, kind := attachmentType(content)
 			require(kind == "image" && mimeType == meta.MimeType, 503, "attachment image unavailable")
-			images = append(images, piImage{"image", base64.StdEncoding.EncodeToString(content), meta.MimeType})
+			images = append(images, chatImage{"image", base64.StdEncoding.EncodeToString(content), meta.MimeType})
 		} else if textAttachment(meta.Filename, meta.MimeType, content) {
 			text := content
 			if len(text) > maxAttachmentTextBytes {

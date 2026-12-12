@@ -41,6 +41,5 @@ test("retired default Agent files are removed without touching external profiles
 
 test("managed-only runner receives no provider key; external engines keep their own environment", () => {
   const ambient = { PATH:"/bin", HTTPS_PROXY:"http://proxy:8080", OPENAI_API_KEY:"independent-key", CUSTOM_API_KEY:"independent-custom-key", SKIFF_DEFAULT_PI_API_KEY:"retired", SKIFF_DEFAULT_PI_MODEL:"retired-model", SKIFF_DEFAULT_PI_PROVIDER:"retired-provider", SKIFF_LLM_TOKEN:"stale", SKIFF_TOKEN:"previous-user" };
-  assert.deepEqual(runnerEnvironment(ambient,false), { PATH:"/bin", HTTPS_PROXY:"http://proxy:8080" });
-  assert.deepEqual(runnerEnvironment(ambient,true), { PATH:"/bin", HTTPS_PROXY:"http://proxy:8080", OPENAI_API_KEY:"independent-key", CUSTOM_API_KEY:"independent-custom-key" });
+  assert.deepEqual(runnerEnvironment(ambient), { PATH:"/bin", HTTPS_PROXY:"http://proxy:8080", OPENAI_API_KEY:"independent-key", CUSTOM_API_KEY:"independent-custom-key" });
 });

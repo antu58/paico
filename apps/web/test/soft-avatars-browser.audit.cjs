@@ -73,7 +73,7 @@ async function run() {
     await boot.c.close();
     const stamp=new Date().toISOString();
     const session={session_id:"qa-avatar",bot_id:"bot-secretary",title:"头像验收",updated_at:stamp,last_message_at:stamp,last_message_preview:"静态历史",
-      status:"idle",active_turn_id:null,needs_you:false,has_unread:false,unread_count:0,chat_engine:"pi",
+      status:"idle",active_turn_id:null,needs_you:false,has_unread:false,unread_count:0,chat_engine:"codex",
       messages:[{message_id:"qa-user",role:"user",content:"请梳理一下需求。",created_at:stamp},
         {message_id:"qa-reply",role:"assistant",content:"已经整理好，接下来逐项核对。",created_at:stamp}]};
     const state={...initial,sessions:[session],workers:[],items:[],collaborations:[],schedules:[],notifications:[],activities:[]};

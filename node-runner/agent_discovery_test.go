@@ -20,8 +20,7 @@ func TestResolveExecutionEngineDiscovery(t *testing.T) {
 	home := isolatedAgentHome(t)
 	dir := filepath.Join(home, "bin")
 	t.Setenv("PATH", dir)
-	c := config{Engines: map[string]engine{"pi": {Executable: "pi"}}, discovery: &agentDiscovery{}}
-	writeAgentFixture(t, home, "bin/pi", "#!/bin/sh\nexit 0\n", 0700)
+	c := config{Engines: map[string]engine{}, discovery: &agentDiscovery{}}
 	// Cache a negative initial scan, then simulate installation on this
 	// still-running device. Every supported external name can resolve.
 	reportAgentProbes(context.Background(), c, true)
@@ -66,10 +65,6 @@ func TestResolveExecutionEngineDiscovery(t *testing.T) {
 	if _, ok := resolveExecutionEngine(c, "zcode"); ok {
 		t.Fatal("unavailable explicit adapter must not silently switch executables")
 	}
-	delete(c.Engines, "pi")
-	if _, ok := resolveExecutionEngine(c, "pi"); ok {
-		t.Fatal("managed Pi must be explicitly configured")
-	}
 }
 
 func TestSharedAgentDiscoveryRemainsExplicit(t *testing.T) {
@@ -78,7 +73,7 @@ func TestSharedAgentDiscoveryRemainsExplicit(t *testing.T) {
 	for _, name := range externalEngines {
 		writeAgentFixture(t, home, "bin/"+name, "#!/bin/sh\nexit 0\n", 0700)
 	}
-	c := config{Engines: map[string]engine{"pi": {Executable: "pi"}}, discovery: &agentDiscovery{}}
+	c := config{Engines: map[string]engine{}, discovery: &agentDiscovery{}}
 	reportAgentProbes(context.Background(), c, true) // even an existing physical-device cache must not widen shared mode.
 	c.shared = &sharedTenant{}
 	t.Setenv("SKIFF_AGENT_CONFIG", `{"codex":{"executable":"codex"}}`)
@@ -88,7 +83,7 @@ func TestSharedAgentDiscoveryRemainsExplicit(t *testing.T) {
 		}
 	}
 	detected, _ := reportAgentProbes(context.Background(), c, true)
-	if !slices.Equal(*detected, []string{"pi"}) {
+	if len(*detected) != 0 {
 		t.Fatalf("shared probe advertised host CLI: %v", *detected)
 	}
 	c.Engines["codex"] = engine{Executable: "codex"}
@@ -98,7 +93,7 @@ func TestSharedAgentDiscoveryRemainsExplicit(t *testing.T) {
 	// The real shared-host supervisor explicitly provisions the existing
 	// read-only cloud CLI mount and honors operator adapter overrides.
 	host := sharedHostEngines()
-	if host["codex"].Executable != "codex" || host["agy"].Executable != filepath.Join("/data/cloud-agents/bin", "agy") || host["pi"].Executable != "pi" {
+	if host["codex"].Executable != "codex" || host["agy"].Executable != filepath.Join("/data/cloud-agents/bin", "agy") || len(host) != len(externalEngines) {
 		t.Fatalf("shared host configuration: %+v", host)
 	}
 	conn, frames := workerSocket(t)
@@ -119,9 +114,8 @@ func TestDispatchDiscoveredEngineWithoutConfigChange(t *testing.T) {
 	t.Setenv("ZCODE_API_KEY", "fixture-key")
 	const script = `printf '%s\n' '{"type":"worker_result","summary":"dynamic adapter completed"}'`
 	c, j, _ := localFixture(t, "zcode", script)
-	c.Engines = map[string]engine{"pi": {Executable: "pi"}}
+	c.Engines = map[string]engine{}
 	c.discovery = &agentDiscovery{}
-	writeAgentFixture(t, home, "bin/pi", "#!/bin/sh\nexit 0\n", 0700)
 	writeAgentFixture(t, home, "bin/zcode", "#!/bin/sh\n"+script+"\n", 0700)
 	detected, probes := reportAgentProbes(context.Background(), c, true)
 	if !slices.Contains(*detected, "zcode") || !slices.ContainsFunc(*probes, func(p protocol.AgentProbeStatus) bool { return p.Engine == "zcode" && p.Available }) {
@@ -133,7 +127,7 @@ func TestDispatchDiscoveredEngineWithoutConfigChange(t *testing.T) {
 	}
 	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 	result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
-	if result.Status != "succeeded" || result.Log != "dynamic adapter completed" || len(c.Engines) != 1 {
+	if result.Status != "succeeded" || result.Log != "dynamic adapter completed" || len(c.Engines) != 0 {
 		t.Fatalf("dynamic execution failed or mutated config: %+v, %+v", result, c.Engines)
 	}
 	for _, name := range []string{"claude", filepath.Join(home, "bin", "zcode"), "not-a-standard-engine"} {
@@ -168,10 +162,9 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	t.Setenv("ZCODE_API_KEY", "fixture-private")
-	writeAgentFixture(t, home, "bin/pi", "#!/bin/sh\nexit 0\n", 0700)
 	c, j, _ := localFixture(t, "zcode", "exit 1")
 	c.DeviceType = "desktop"
-	c.Engines = map[string]engine{"pi": {Executable: "pi"}}
+	c.Engines = map[string]engine{}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	sockets := make(chan *websocket.Conn, 1)

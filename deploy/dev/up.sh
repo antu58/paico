@@ -17,8 +17,6 @@ cp identity-web-nginx.conf "$identity_context/skiff-identity-web-nginx.conf"
 cp identity-web.Dockerfile "$identity_context/skiff-identity-web.Dockerfile"
 cp -R ../operations-overlay "$identity_context/skiff-operations-overlay"
 mkdir -p "$(dirname "$SKIFF_SECRETS_DIR")/cloud-agents/bin" "$(dirname "$SKIFF_SECRETS_DIR")/cloud-agents/home"
-mkdir -p "$(dirname "$SKIFF_SECRETS_DIR")/bailian-quota/cli" "$(dirname "$SKIFF_SECRETS_DIR")/bailian-quota/home"
-chmod 700 "$(dirname "$SKIFF_SECRETS_DIR")/bailian-quota/home"
 compose() (
     # Compose must use the normalized origin written by render.py, not an
     # unnormalized shell value (e.g. a trailing slash in the issuer).
@@ -29,7 +27,6 @@ compose() (
 . ../events/prepare.sh
 prepare_event_broker
 compose build skiff-server
-compose build skiff-resource
 python3 render.py --contract
 compose build push-service
 compose build release-service

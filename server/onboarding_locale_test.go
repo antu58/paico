@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/antu58/skiff/resource"
 )
 
 func TestOnboardingLanguage(t *testing.T) {
@@ -47,24 +45,6 @@ func onboardingRequest(a *app, method, path, operation, subject string, body io.
 
 // A desktop model preflight can beat the first /api/me request. Exercise the
 // real resource -> Core hop, not just its header construction.
-func TestResourceFirstUsePreservesLanguage(t *testing.T) {
-	a := platformTestApp(t)
-	core := httptest.NewServer(http.HandlerFunc(a.resourceUser))
-	defer core.Close()
-	service := resource.New(t.Context(), a.db, resource.Config{
-		Secret: a.resource.secret, EncryptionKey: strings.Repeat("e", 32), Issuer: a.issuer, GatewayIP: a.gatewayIP, CoreURL: core.URL,
-	})
-	r := onboardingRequest(a, http.MethodGet, "/api/v1/llm/v1/models", "listManagedModels", "preflight", nil)
-	r.Header.Set("X-Skiff-Client", "desktop")
-	r.Header.Add("Accept-Language", "zh-TW;q=0.5")
-	r.Header.Add("Accept-Language", "en-GB;q=0.8")
-	w := httptest.NewRecorder()
-	service.Handler().ServeHTTP(w, r)
-	if !exists(t.Context(), a.db, "SELECT 1 FROM bots b JOIN users u ON b.user_id=u.id JOIN bot_sessions s ON s.bot_id=b.id JOIN session_messages m ON m.session_id=s.id WHERE u.subject='preflight' AND b.name='Ella' AND b.kind='secretary' AND s.title='Welcome to PaiCo' AND m.content LIKE '%iOS or Android%'") {
-		t.Fatalf("resource preflight did not create Ella (HTTP %d)", w.Code)
-	}
-}
-
 func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 	a := platformTestApp(t)
 	login := func(subject, header string) string {
@@ -85,13 +65,13 @@ func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 		var bot, name, summary, persona, cloud, agent string
 		read := func() {
 			t.Helper()
-			err := a.db.QueryRow(`SELECT b.id,b.name,b.summary,b.persona,n.name,p.name FROM bots b JOIN agent_nodes n ON n.user_id=b.user_id AND n.id='cloud' JOIN node_agents p ON p.user_id=n.user_id AND p.node_id=n.id AND p.engine='pi' WHERE b.user_id=$1 AND b.kind='secretary'`, user).Scan(&bot, &name, &summary, &persona, &cloud, &agent)
+			err := a.db.QueryRow(`SELECT b.id,b.name,b.summary,b.persona,n.name FROM bots b JOIN agent_nodes n ON n.user_id=b.user_id AND n.id='cloud' WHERE b.user_id=$1 AND b.kind='secretary'`, user).Scan(&bot, &name, &summary, &persona, &cloud)
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 		read()
-		if name != tc.name || cloud != tc.cloud || agent != tc.agent {
+		if name != tc.name || cloud != tc.cloud {
 			t.Fatalf("%q: %q, %q, %q", tc.header, name, cloud, agent)
 		}
 		intro, identity := "我是你的默认派派", "我是艾拉，派派协作（PaiCo）"
@@ -124,7 +104,7 @@ func TestFirstAuthenticatedRequestSeedsProfileOnlyOnce(t *testing.T) {
 		}
 		read()
 		after, err := os.ReadFile(file)
-		if err != nil || string(after) != string(soul) || name != "My Pai" || summary != "My summary" || persona != originalPersona || cloud != tc.cloud || agent != tc.agent {
+		if err != nil || string(after) != string(soul) || name != "My Pai" || summary != "My summary" || persona != originalPersona || cloud != tc.cloud {
 			t.Fatal("existing account was reseeded")
 		}
 	}

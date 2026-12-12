@@ -76,7 +76,7 @@ func (a *app) runtimeRequest(ctx context.Context, path string, payload any, stre
 	return body, nil
 }
 
-// The internal runtime may emit one NDJSON object per real Pi text update.
+// The internal runtime may emit one NDJSON object per CLI text update.
 // A final frame is mandatory; partial content must never become a persisted
 // reply if the runtime connection ends unexpectedly.
 func readRuntimeChatStream(r io.Reader, stream *liveChatStream) (int, []byte, error) {
@@ -136,10 +136,6 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 			quotaErrorResponse(w, quota)
 			return
 		}
-		if denial, ok := err.(resourceDenial); ok {
-			jsonOut(w, denial.status, denial.body)
-			return
-		}
 		jsonOut(w, 503, map[string]string{"error": err.Error()})
 		return
 	}
@@ -174,10 +170,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 	if err != nil {
 		return nil, err
 	}
-	key := p.Subject + "|" + permission + "|" + project
-	if target.Engine != "pi" {
-		key += "|" + target.Engine
-	}
+	key := p.Subject + "|" + permission + "|" + project + "|" + target.Engine
 	token := id() + id()
 	expiry := time.Now().Add(10 * time.Minute)
 	if p.Expires.Before(expiry) {
@@ -206,10 +199,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
 		runtimeToolHints(ctx, t, payload, p.UserID, bot, "", "")
 	})
-	if target.Engine != "pi" {
-		return a.runtimeRequest(ctx, "/chat", payload)
-	}
-	return a.piRequest(ctx, "/chat", payload, p, "bot_chat")
+	return a.runtimeRequest(ctx, "/chat", payload)
 }
 func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	token, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

@@ -28,7 +28,7 @@ func (s *liveProgressStore) enqueue(id, engine string, position int) {
 	p := s.workers[id]
 	if p == nil {
 		now := time.Now().UTC()
-		p = &protocol.WorkerLiveProgress{WorkerID: id, Engine: protocol.CanonicalEngine(engine), StartedAt: &now}
+		p = &protocol.WorkerLiveProgress{WorkerID: id, Engine: engine, StartedAt: &now}
 		s.workers[id] = p
 	}
 	p.QueuePosition = position

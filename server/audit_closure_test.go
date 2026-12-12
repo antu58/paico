@@ -46,10 +46,11 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	defer runtime.Close()
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
-	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, runtimeURL: runtime.URL, llm: exampleCatalog()}
-	connectTestResource(t, a)
+	a := &app{db: db, root: t.TempDir(), avatars: avatars, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, runtimeURL: runtime.URL}
+	configureTestCLI(a)
+
 	p := actor{Subject: "owner", UserID: a.initUser(ctx, "owner"), Expires: time.Now().Add(time.Hour)}
-	connect, closeNode := reauditSocket(t, a, p, "pi")
+	connect, closeNode := reauditSocket(t, a, p, "claude")
 	ws := connect("cloud")
 	defer closeNode(ws, "cloud")
 	invoke := func(fn http.HandlerFunc, method, key, body string, status int) map[string]any {
@@ -100,7 +101,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if frame.Job == nil || frame.Job.ID != worker {
 		t.Fatal(frame)
 	}
-	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND m.worker_ids->>0=w.id AND m.workers->0->>'id'=w.id AND w.engine='pi'", worker) {
+	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.id=w.message_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND s.status='running' AND m.content='' AND m.worker_ids->>0=w.id AND m.workers->0->>'id'=w.id AND w.engine='claude'", worker) {
 		t.Fatal("worker/session/message linkage missing")
 	}
 	if res := remove("bots", member, 409); res["code"] != "ACTIVE_WORKERS_EXIST" {
@@ -140,7 +141,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	}
 	// B06: project-scoped worker is protected too.
 	projectWorker := id()
-	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'cloud','pi','fixture')", p.UserID, projectWorker, member, p.Subject, project)
+	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task) VALUES($1,$2,$3,$4,$5,'cloud','claude','fixture')", p.UserID, projectWorker, member, p.Subject, project)
 	remove("projects", project, 409)
 	exec(ctx, db, "UPDATE workers SET status='failed' WHERE id=$1", projectWorker)
 	// B05: use scoped lookup helpers and validate only bound data.

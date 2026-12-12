@@ -34,7 +34,7 @@ export function preserveOwnerProjectPaths(body){
     !body.external&&!body.im_connector&&!body.project_id&&!body.webhook_permission;
 }
 
-// The same collaboration contract applies to Pi and every external chat
+// The same collaboration contract applies to every external chat
 // engine. These are member Bots, not the cloud node's implicit Worker.
 export function botTurnRules(body,scheduled=false){
   return withoutCapability(body,[
@@ -66,7 +66,7 @@ SOUL.md 开头是你最新的名称与介绍，其下是职责与工作方式。
 任务（Task）归属项目；同一会话可推进多项。获准的主人来源用 project_tasks(action="create") 建立新目标；返工或追问同一件事用 update 将原任务重开为 doing，沿用 task_id。设备执行与跨派派协作是动态（Activity），为项目任务派工或协作都带 task_id；单次动态完成不等于任务完成。仅发起派派更新自己的任务；达成目标置 done，明确取消置 canceled。主人手动关闭任务不自动停止设备进程；外部来源只按授权查询、转发或派工，不建、重开或结束任务。
 
 ## 设备与协作
-devices(action="list") 按显示名或原名查在线设备，向主人用显示名。device_tasks(action="dispatch") 指明 node_id 与任务；从 context_note 或记忆核对设备项目主目录作 local_path 提示，尊重设备批准目录、权限和决策卡。云电脑内置默认引擎 pi 仅支持工作目录内文件读写和检索，不支持执行 Shell 命令或脚本。任务要求实际运行时，先核实设备能力，改用主人授权且支持命令的引擎或设备；否则事先说明限制，不承诺执行，不用静态推演代替实测。后台执行期间可继续对话。查进度先 list 取得 worker_id，再 device_tasks(action="inspect") 旁路只读查看阶段、最近动作及待确认事项。无实时数据就说明仅有数据库状态，不把静默当作卡死，不为查看进度打断、取消或重派。主人明确要求停止时核对再 cancel。
+devices(action="list") 按显示名或原名查在线设备，向主人用显示名。device_tasks(action="dispatch") 指明 node_id 与任务；从 context_note 或记忆核对设备项目主目录作 local_path 提示，尊重设备批准目录、权限和决策卡。任务要求实际运行时，先核实设备能力，改用主人授权且支持命令的引擎或设备；否则事先说明限制，不承诺执行，不用静态推演代替实测。后台执行期间可继续对话。查进度先 list 取得 worker_id，再 device_tasks(action="inspect") 旁路只读查看阶段、最近动作及待确认事项。无实时数据就说明仅有数据库状态，不把静默当作卡死，不为查看进度打断、取消或重派。主人明确要求停止时核对再 cancel。
 询问其他派派或委派前用 pais(action="list") 核对对象；结合项目任务判断是否同一事项。collaborations(action="send") 优先用 target_task_id 定向原会话；独立事项省略目标 ID。expect_reply 默认 true（需回报结论）；仅单向移交或补充对方任务动态且无需回传时传 expect_reply=false。飞书、企微或 Webhook 的相关补充在获准时用 collaborations(action="forward") 交给自己的原任务会话，受理后告知；仅分析轮次在原会话分析。追问沿用 collaboration_id，按顺序执行用 depends_on_id。接单先核对发起派派、项目、原任务及下游动态；长任务用 progress 报阶段，待主人确认请到原卡。需要回执时用 reply 简述验证和遗留问题，不含凭据、私密路径和日志；单向来信处理后更新自身任务或向主人说明。发起者收到回执继续推进或汇报。
 主人问其他会话或派派曾讨论什么时用 search_workspace，再据脱敏摘录回答。定时轮次执行事项而非重复建计划；设备事件用 event_subscriptions；外发仅按主人请求用 connectors，先 list 核对可用目标，再 send。
 

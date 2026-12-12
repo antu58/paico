@@ -18,7 +18,7 @@ const json = (res, data, status = 200) => {res.writeHead(status, {"content-type"
 function fixture(lang) {
   const t = (zh,en) => lang === "zh" ? zh : en;
   const member = (id,name,kind) => ({id, name, kind, avatar:"mascot:A1", color:"teal", skill_ids:[]});
-  const session = (id, bot_id, title) => ({id, bot_id, title, status:"idle", active_turn_id:null, chat_engine:"pi",
+  const session = (id, bot_id, title) => ({id, bot_id, title, status:"idle", active_turn_id:null, chat_engine:"codex",
     last_message_at:now(), updated_at:now(), has_unread:false, needs_you:false, unread_count:0, messages:[]});
   const origin = {...session("origin","author",t("本周发布准备","Release preparation")),status:"running",needs_you:true};
   const sessions=[origin];
@@ -51,8 +51,8 @@ function fixture(lang) {
   streams=[{session_id:stream.id,bot_id:stream.bot_id,turn_id:"foreground",seq:0,text:""}];
   state = {sessions, collaborations, bots:[member("author",t("艾拉","Ella"),"secretary"),member("receiver",t("设计","Design"),"project")],
     projects:[],groups:[],skills:[],nodes:[],items:[],connectors:[],schedules:[],notifications:[],
-    workers:[{id:"origin-worker",bot_id:"author",engine:"pi",task:t("整理发布资料","Prepare release assets"),status:"running"},
-      {id:"other-worker",bot_id:"author",engine:"pi",task:t("整理其他资料","Prepare other assets"),status:"queued"}]};
+    workers:[{id:"origin-worker",bot_id:"author",engine:"codex",task:t("整理发布资料","Prepare release assets"),status:"running"},
+      {id:"other-worker",bot_id:"author",engine:"codex",task:t("整理其他资料","Prepare other assets"),status:"queued"}]};
   cursor=1;evidence={full:0,delta:0,cancels:0,workerCancels:0,chats:0,decisions:0};
 }
 function changed(kind,id,payload={}) {
@@ -75,7 +75,6 @@ const server = createServer(async(req,res) => {
     return json(res,{cursor:String(cursor),collaborations:state.collaborations,workers:state.workers,session_ids:state.sessions.map(s=>s.id),sessions:state.sessions});
   }
   if (pathname === "/api/v1/workspace/streams") return json(res,{streams});
-  if (pathname === "/api/v1/llm/v1/models") return json(res,{data:[],default_model:""});
   if (pathname === "/api/v1/collaborations/order-0/cancel" && req.method==="POST") {
     evidence.cancels++;state.collaborations[0].status="canceled";state.collaborations[0].progress_note="";state.sessions[1].status="idle";
     changed("collaboration.updated","order-0");return json(res,state.collaborations[0]);

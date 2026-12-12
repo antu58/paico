@@ -30,9 +30,6 @@ func (a *app) chatDefaultsSnapshot() (cloudAgentSnapshot, platformChatDefaults) 
 	a.cloudAgentsMu.RLock()
 	defer a.cloudAgentsMu.RUnlock()
 	d := a.chatDefaults
-	if d.Engine == "" {
-		d.Engine = "pi"
-	}
 	return a.cloudAgents, d.normalized(a.cloudAgents)
 }
 
@@ -42,7 +39,7 @@ func (a *app) platformChatDefaults() platformChatDefaults {
 }
 
 func validChatEngine(engine string) bool {
-	return engine == "pi" || slices.Contains(cloudExternalEngines, engine)
+	return slices.Contains(cloudExternalEngines, engine)
 }
 
 func (a *app) loadPlatformChatDefaults(ctx context.Context) {
@@ -51,7 +48,6 @@ func (a *app) loadPlatformChatDefaults(ctx context.Context) {
 	var d platformChatDefaults
 	var enabled map[string]bool
 	tx(ctx, a.db, func(t *sql.Tx) {
-		lockBuiltinCloudPolicy(ctx, t)
 		d = readPlatformChatDefaults(ctx, t)
 		enabled = cloudAgentPolicy(ctx, t)
 	})
@@ -61,14 +57,8 @@ func (a *app) loadPlatformChatDefaults(ctx context.Context) {
 	a.cloudAgentsMu.Unlock()
 }
 
-func lockBuiltinCloudPolicy(ctx context.Context, t *sql.Tx) bool {
-	var enabled bool
-	must(t.QueryRowContext(ctx, "SELECT enabled FROM platform_cloud_agents WHERE engine='pi' FOR UPDATE").Scan(&enabled))
-	return enabled
-}
-
 func readPlatformChatDefaults(ctx context.Context, q querier) platformChatDefaults {
-	d := platformChatDefaults{Engine: "pi"}
+	var d platformChatDefaults
 	var raw string
 	err := q.QueryRowContext(ctx, "SELECT value FROM platform_settings WHERE key=$1", platformChatDefaultsKey).Scan(&raw)
 	if err != sql.ErrNoRows {
@@ -92,40 +82,25 @@ func (d platformChatDefaults) normalized(s cloudAgentSnapshot) platformChatDefau
 	return d
 }
 
-func (d platformChatDefaults) resolve(s cloudAgentSnapshot, catalog *modelCatalog) (target cloudChatTarget, problem *apiError) {
+func (d platformChatDefaults) resolve(s cloudAgentSnapshot) (target cloudChatTarget, problem *apiError) {
 	d = d.normalized(s)
 	target.Engine, target.Model, target.Thinking = d.Engine, d.Model, d.Thinking
 	var levels []string
-	modelMissing := false
-	ready := false
-	if d.Engine == "pi" {
-		if catalog != nil {
-			target.Model = firstConfigured(d.Model, catalog.list.DefaultModel)
-			model, ok := catalog.models[target.Model]
-			ready = len(catalog.models) > 0
-			modelMissing = !ok
-			levels = model.SupportedThinkingLevels
-			if target.Thinking == "" {
-				target.Thinking = model.DefaultThinking
-			}
+	p := s.probes[d.Engine]
+	ready := validChatEngine(d.Engine) && s.chatReady(d.Engine)
+	target.Model = firstConfigured(d.Model, p.DefaultModel)
+	fallback := p.DefaultThinking
+	idx := slices.IndexFunc(p.Models, func(m protocol.AgentModelCapability) bool { return m.ID == target.Model })
+	modelMissing := d.Model != "" && len(p.Models) > 0 && idx < 0
+	if idx >= 0 {
+		model := p.Models[idx]
+		levels = model.SupportedThinkingLevels
+		if d.Engine == "agy" || !slices.Contains(levels, fallback) {
+			fallback = model.DefaultThinking
 		}
-	} else {
-		p := s.probes[d.Engine]
-		ready = s.chatReady(d.Engine)
-		target.Model = firstConfigured(d.Model, p.DefaultModel)
-		fallback := p.DefaultThinking
-		idx := slices.IndexFunc(p.Models, func(m protocol.AgentModelCapability) bool { return m.ID == target.Model })
-		modelMissing = d.Model != "" && len(p.Models) > 0 && idx < 0
-		if idx >= 0 {
-			model := p.Models[idx]
-			levels = model.SupportedThinkingLevels
-			if d.Engine == "agy" || !slices.Contains(levels, fallback) {
-				fallback = model.DefaultThinking
-			}
-		}
-		if target.Thinking == "" && slices.Contains([]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, fallback) {
-			target.Thinking = fallback
-		}
+	}
+	if target.Thinking == "" && slices.Contains([]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, fallback) {
+		target.Thinking = fallback
 	}
 	if !ready {
 		return target, &apiError{409, (sessionEngineUnavailable{d.Engine}).Error()}
@@ -139,25 +114,24 @@ func (d platformChatDefaults) resolve(s cloudAgentSnapshot, catalog *modelCatalo
 	return target, nil
 }
 
-func (d platformChatDefaults) describe(s cloudAgentSnapshot, catalog *modelCatalog) platformChatDefaultsView {
+func (d platformChatDefaults) describe(s cloudAgentSnapshot) platformChatDefaultsView {
 	d = d.normalized(s)
-	target, problem := d.resolve(s, catalog)
-	return platformChatDefaultsView{d, target.Engine, target.Model, target.Thinking, problem == nil && (d.Engine != "pi" || s.builtinOpen())}
+	target, problem := d.resolve(s)
+	return platformChatDefaultsView{d, target.Engine, target.Model, target.Thinking, problem == nil}
 }
 
 func (a *app) currentCloudChatTarget() (cloudChatTarget, error) {
 	s, defaults := a.chatDefaultsSnapshot()
-	target, problem := defaults.resolve(s, a.llmSnapshot())
-	if problem != nil || (defaults.Engine == "pi" && !s.builtinOpen()) {
+	target, problem := defaults.resolve(s)
+	if problem != nil {
 		return target, sessionEngineUnavailable{defaults.Engine}
 	}
 	return target, nil
 }
 
 // Background work follows the source conversation's actual configured model.
-// A blank inherited Pi configuration falls through to member/platform defaults.
 func explicitChatDefaults(d platformChatDefaults) bool {
-	return validChatEngine(d.Engine) && (d.Model != "" || d.Thinking != "" || d.Engine != "pi")
+	return validChatEngine(d.Engine)
 }
 
 func (a *app) backgroundChatDefaults(ctx context.Context, q querier, user, bot, session string) platformChatDefaults {
@@ -184,7 +158,7 @@ func (a *app) resolveBackgroundChatTarget(ctx context.Context, q querier, user, 
 		return a.accountChat(ctx, q, user)
 	}
 	d := a.backgroundChatDefaults(ctx, q, user, bot, session)
-	target, problem := d.resolve(a.cloudAgentSnapshot(), a.llmSnapshot())
+	target, problem := d.resolve(a.cloudAgentSnapshot())
 	if problem != nil {
 		return target, sessionEngineUnavailable{d.Engine}
 	}
@@ -202,19 +176,15 @@ func (a *app) adminCloudChatDefaults(w http.ResponseWriter, r *http.Request) {
 	require(validChatEngine(d.Engine), 400, "无效的默认对话智能体")
 	validateWorkerModel(d.Model)
 	require(a.cloudPublicText(d.Model, true), 400, "无效的默认对话模型")
-	if d.Engine != "pi" {
-		require(d.Model == "" || protocol.ValidAgentModelID(d.Model), 400, "无效的默认对话模型")
-		a.refreshCloudAgents(ctx, false, false)
-	}
+	require(d.Model == "" || protocol.ValidAgentModelID(d.Model), 400, "无效的默认对话模型")
+	a.refreshCloudAgents(ctx, false, false)
 	a.cloudAgentSyncMu.Lock()
 	defer a.cloudAgentSyncMu.Unlock()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(4075140)")
-		enabled := lockBuiltinCloudPolicy(ctx, t)
-		require(d.Engine != "pi" || enabled, 409, cloudBuiltinClosed)
 		s := a.cloudAgentSnapshot()
 		d = d.normalized(s)
-		if _, problem := d.resolve(s, a.llmSnapshot()); problem != nil {
+		if _, problem := d.resolve(s); problem != nil {
 			fail(problem.status, problem.message)
 		}
 		if a.cloudPolicy.Load() != nil && !a.userManaged() {

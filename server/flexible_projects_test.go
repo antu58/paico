@@ -39,7 +39,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	avatars := newAvatarStore()
 	avatars.catalog = testAvatarCatalog(t)
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: avatars}
-	connectTestResource(t, a)
+
 	p := actor{UserID: a.initUser(ctx, "owner"), Subject: "owner", Expires: time.Now().Add(time.Hour)}
 	other := a.initUser(ctx, "other")
 	request := func(fn http.HandlerFunc, method, body, pathID, nodeID string, status int) map[string]any {

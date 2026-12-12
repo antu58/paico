@@ -72,9 +72,6 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, "UPDATE agent_nodes SET os_version=$4 WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND os_version IS DISTINCT FROM $4", p.UserID, nid, p.Subject, osVersion)
 		}
 		exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
-		if c.DeviceType == "desktop" {
-			a.ensureDesktopAgent(ctx, t, p.UserID, nid, a.agentReady(ctx, t, p.UserID, nid, "pi", true))
-		}
 		if mobile {
 			notifyDeviceJoined(ctx, t, p.UserID, nid)
 			if !wasOnline {
@@ -83,18 +80,6 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	jsonOut(w, 200, cleanTelemetryRow(one(ctx, a.db, "SELECT "+nodeColumns+" FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), cleanNodeRow))
-}
-
-// Only an authenticated connected runner advertising the built-in adapter,
-// together with a configured managed model catalog, establishes readiness.
-func (a *app) ensureDesktopAgent(ctx context.Context, q querier, user, node string, ready bool) {
-	status := "unauthenticated"
-	if ready {
-		status = "authenticated"
-	}
-	exec(ctx, q, `INSERT INTO node_agents(user_id,node_id,id,engine,name,is_builtin,auth_status,ready)
-	VALUES($1,$2,md5($1||':'||$2||':pi'),'pi','默认',true,$3,$4)
-	ON CONFLICT(user_id,node_id,engine) DO UPDATE SET auth_status=excluded.auth_status,ready=node_agents.enabled AND excluded.ready`, user, node, status, ready)
 }
 
 // Parse optional configuration as a string or explicit null (reset), not a
@@ -107,7 +92,7 @@ func configString(i input, field string) string {
 	var value string
 	require(json.Unmarshal(raw, &value) == nil, 400, "invalid "+field)
 	if field == "engine" || field == "default_worker_engine" || field == "default_engine" {
-		return protocol.CanonicalEngine(strings.TrimSpace(value))
+		return strings.TrimSpace(value)
 	}
 	return strings.TrimSpace(value)
 }
@@ -141,19 +126,6 @@ func (a *app) agentThinkingAllowed(ctx context.Context, q querier, user, node, e
 	if thinking == "" {
 		return true
 	}
-	if engine == "pi" {
-		proxy := a.llmSnapshot()
-		if proxy == nil || len(proxy.models) == 0 {
-			return true
-		}
-		if model == "" {
-			model = proxy.list.DefaultModel
-		}
-		if m, ok := proxy.models[model]; ok && len(m.SupportedThinkingLevels) > 0 {
-			return slices.Contains(m.SupportedThinkingLevels, thinking)
-		}
-		return true
-	}
 	p, _, _ := agentProbeFor(ctx, q, user, node, engine)
 	if model == "" {
 		model = p.DefaultModel
@@ -181,14 +153,10 @@ func (a *app) validateAgentModel(node, engine, model string) {
 	if model == "" {
 		return
 	}
-	if engine == "pi" {
-		require(a.llmManagedModel(model), 400, "model is not available in the managed catalog")
-	} else {
-		require(protocol.ValidAgentModelID(model), 400, "invalid model")
-	}
+	require(protocol.ValidAgentModelID(model), 400, "invalid model")
 }
 
-var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "pi": "Pi", "zcode": "ZCode", "gemini": "Gemini CLI"}
+var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "zcode": "ZCode", "gemini": "Gemini CLI"}
 
 func validatedNodeAlias(raw json.RawMessage) string {
 	var alias *string
@@ -232,14 +200,11 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	}
 	require(node != "cloud" || a.cloudPolicy.Load() == nil, 409, "请在云电脑模型设置中修改")
 	engine := configString(i, "default_worker_engine")
-	if node == "cloud" && engine == "pi" {
-		require(a.cloudAgentSnapshot().builtinOpen(), 409, cloudWorkerBuiltinClosed)
-	}
-	if engine == "" || (node == "cloud" && engine == "pi") {
+	if engine == "" {
 		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
 		return
 	}
-	require(validAgentKind(engine) || engine == "pi", 400, "invalid default execution agent")
+	require(validAgentKind(engine), 400, "invalid default execution agent")
 	if node == "cloud" {
 		require(a.cloudAgentSnapshot().enabled[engine] && exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND engine=$2 AND enabled AND ready", p.UserID, engine), 400, "default execution agent must be available")
 	}
@@ -248,12 +213,12 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=$3 WHERE user_id=$1 AND id=$2 AND default_worker_engine IS DISTINCT FROM $3", p.UserID, node, engine)
 }
 func (a *app) agentReady(ctx context.Context, q querier, user, node, engine string, enabled bool) bool {
-	if !enabled || (engine == "pi" && !a.llmReady()) {
+	if !enabled {
 		return false
 	}
 	if node == "cloud" {
 		s := a.cloudAgentSnapshot()
-		if (engine == "pi" && !s.builtinOpen()) || (engine != "pi" && !s.enabled[engine]) {
+		if !s.enabled[engine] {
 			return false
 		}
 	}
@@ -261,7 +226,7 @@ func (a *app) agentReady(ctx context.Context, q querier, user, node, engine stri
 	n := a.nodes[nodeKey(user, node)]
 	reported := n != nil && n.engines[engine]
 	a.nodesMu.Unlock()
-	if node == "cloud" || engine == "pi" {
+	if node == "cloud" {
 		return reported
 	}
 	if n == nil || !allowedEngine[engine] || n.expiresAt.Load() <= time.Now().UnixNano() {
@@ -300,9 +265,6 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	var deviceType string
 	must(a.db.QueryRowContext(ctx, "SELECT device_type FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&deviceType))
 	clean := func(row map[string]json.RawMessage) {
-		if node == "cloud" {
-			cloudAgentCapabilities(row)
-		}
 		var engine string
 		_ = json.Unmarshal(row["engine"], &engine)
 		if engine == "agy" {
@@ -322,8 +284,8 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		snapshot := a.cloudAgentSnapshot()
 		jsonOut(w, 200, cleanTelemetryRows(many(ctx, a.db, `SELECT * FROM node_agents WHERE user_id=$1 AND node_id=$2
-		 AND ($2<>'cloud' OR (is_builtin AND $4) OR (enabled AND ready AND engine=ANY($3::text[])))
-		 ORDER BY CASE WHEN $2='cloud' THEN is_builtin END DESC,name,engine,id`, p.UserID, node, pq.Array(snapshot.activeEngines()), snapshot.builtinOpen()), clean))
+		 AND ($2<>'cloud' OR (enabled AND ready AND engine=ANY($3::text[])))
+		 ORDER BY name,engine,id`, p.UserID, node, pq.Array(snapshot.activeEngines())), clean))
 		return
 	}
 	key := r.PathValue("agentId")
@@ -336,28 +298,25 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if r.Method == "DELETE" {
-			require(!exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND is_builtin", p.UserID, node, key), 409, "BUILTIN_AGENT_PROTECTED: 内置 Agent 不可删除")
 			changed(ctx, t, "DELETE FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key)
 			return
 		}
 		i := readInput(w, r)
 		if r.Method == "POST" {
-			engine := protocol.CanonicalEngine(i.str("engine"))
+			engine := i.str("engine")
 			require(validAgentKind(engine), 400, "invalid agent type")
 			enabled := true
 			if _, ok := i["enabled"]; ok {
 				enabled = i.yes("enabled")
 			}
 			var existing, name, model, thinking string
-			var protected bool
-			err := t.QueryRowContext(ctx, "SELECT id,name,model,thinking,is_builtin FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&existing, &name, &model, &thinking, &protected)
+			err := t.QueryRowContext(ctx, "SELECT id,name,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&existing, &name, &model, &thinking)
 			if err == sql.ErrNoRows {
 				created = true
 				name = externalAgentNames[engine]
 			} else {
 				must(err)
 				key = existing
-				require(!protected, 409, "BUILTIN_AGENT_PROTECTED: 内置 Agent 不可停用")
 			}
 			if enabled || created {
 				requireAgentAvailable(ctx, t, p.UserID, node, engine)
@@ -378,18 +337,9 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			require(exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key), 404, "agent not found")
-			protected := exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND is_builtin", p.UserID, node, key)
-			if protected {
-				for f := range i {
-					require(f == "model" || f == "thinking", 409, "BUILTIN_AGENT_PROTECTED: 内置 Agent 仅可配置模型和思考强度")
-				}
-			}
 			var currentEngine, model, thinking string
 			must(t.QueryRowContext(ctx, "SELECT engine,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key).Scan(&currentEngine, &model, &thinking))
-			if node == "cloud" && currentEngine == "pi" {
-				require(a.cloudAgentSnapshot().builtinOpen(), 409, cloudWorkerBuiltinClosed)
-			}
-			if node == "cloud" && currentEngine != "pi" {
+			if node == "cloud" {
 				require(a.cloudAgentSnapshot().enabled[currentEngine] && exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='cloud' AND id=$2 AND enabled AND ready", p.UserID, key), 409, cloudAgentUnavailable)
 			}
 			a.updateNodeAgentPreferencesTx(ctx, t, p, node, key, currentEngine, model, thinking, i)
@@ -461,7 +411,7 @@ func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, e
 		validateThinking(thinking)
 	}
 	model, thinking = normalizeNodePreference(ctx, q, user, node, engine, model, thinking)
-	if modelChanged && node == "cloud" && engine != "pi" && model != "" {
+	if modelChanged && node == "cloud" && model != "" {
 		probe, _, _ := agentProbeFor(ctx, q, user, node, engine)
 		require(slices.ContainsFunc(probe.Models, func(cap protocol.AgentModelCapability) bool { return cap.ID == model }), 400, "model is not available on this cloud agent")
 	}
@@ -473,7 +423,7 @@ func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, e
 	return model, thinking
 }
 func validAgentKind(kind string) bool {
-	return kind == "pi" || kind == "codex" || kind == "claude" || kind == "agy" || kind == "zcode" || kind == "gemini"
+	return kind == "codex" || kind == "claude" || kind == "agy" || kind == "zcode" || kind == "gemini"
 }
 func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")

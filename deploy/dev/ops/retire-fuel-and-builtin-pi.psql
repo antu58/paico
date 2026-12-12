@@ -1,0 +1,91 @@
+-- Stop writers and back up the database before applying the baseline transition.
+\set ON_ERROR_STOP on
+BEGIN;
+SELECT pg_advisory_xact_lock(4075139);
+DO $check$
+DECLARE baseline text;
+BEGIN
+    IF to_regclass('schema_migrations') IS NOT NULL THEN
+        SELECT checksum INTO STRICT baseline FROM schema_migrations WHERE version='001_initial.sql' FOR UPDATE;
+        IF EXISTS (SELECT 1 FROM schema_migrations WHERE version<>'001_initial.sql') OR baseline NOT IN (
+            '1ed636e90620fb561e5717e307b54bfa35a985352a246a3593b8540cf74b4470',
+            'eef316c2823ee001b78bb34cd5417fc87358e6db38ae6a62a1504f608be722bc'
+        ) THEN RAISE EXCEPTION 'unexpected baseline'; END IF;
+    END IF;
+END $check$;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL;
+ALTER TABLE platform_settings ADD COLUMN IF NOT EXISTS default_cloud_storage_quota_bytes bigint
+    DEFAULT 5368709120 NOT NULL CHECK (default_cloud_storage_quota_bytes BETWEEN 67108864 AND 10995116277760);
+INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}') ON CONFLICT DO NOTHING;
+
+DROP TABLE IF EXISTS llm_usage_events, llm_usage_records, user_llm_quotas, platform_llm_models, platform_llm_providers;
+DELETE FROM platform_settings WHERE key='llm_file_imported';
+DELETE FROM platform_settings WHERE key IN ('platform_chat_defaults','platform_exec_defaults')
+    AND CASE WHEN key IN ('platform_chat_defaults','platform_exec_defaults') THEN value::jsonb->>'engine' IN ('pi','builtin_pi') END;
+-- Never strand an existing tenant in centrally managed mode without a pair.
+UPDATE platform_settings SET value='true',updated_at=clock_timestamp()
+ WHERE key='user_managed_models' AND value='false'
+   AND (SELECT count(*) FROM platform_settings WHERE key IN ('platform_chat_defaults','platform_exec_defaults'))<2;
+
+DELETE FROM platform_cloud_agents WHERE engine IN ('pi','builtin_pi');
+DELETE FROM node_agents WHERE engine IN ('pi','builtin_pi');
+UPDATE agent_nodes SET default_worker_engine=NULL WHERE default_worker_engine IN ('pi','builtin_pi');
+UPDATE agent_nodes SET detected_engines=array_remove(array_remove(detected_engines,'pi'),'builtin_pi')
+ WHERE detected_engines && ARRAY['pi','builtin_pi'];
+UPDATE agent_nodes SET agent_probes=coalesce((SELECT jsonb_agg(p) FROM jsonb_array_elements(agent_probes) p
+ WHERE p->>'engine' NOT IN ('pi','builtin_pi')),'[]')
+ WHERE agent_probes @> '[{"engine":"pi"}]' OR agent_probes @> '[{"engine":"builtin_pi"}]';
+UPDATE users SET cloud_preferences='{}' WHERE cloud_preferences#>>'{chat_selection,engine}' IN ('pi','builtin_pi')
+ OR cloud_preferences#>>'{exec_selection,engine}' IN ('pi','builtin_pi');
+
+ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check, ALTER COLUMN chat_engine SET DEFAULT '';
+UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE chat_engine IN ('pi','builtin_pi');
+UPDATE bots SET default_engine='',worker_model='',worker_thinking='' WHERE default_engine IN ('pi','builtin_pi');
+UPDATE bots SET last_engine=NULL WHERE last_engine IN ('pi','builtin_pi');
+UPDATE bot_sessions SET chat_engine=NULL,chat_model='',chat_thinking='',external_session_id='',external_session_audience='',engine_handoff=NULL
+ WHERE chat_engine IN ('pi','builtin_pi');
+UPDATE bot_sessions SET active_turn_engine=NULL WHERE active_turn_engine IN ('pi','builtin_pi');
+UPDATE bot_sessions SET engine_handoff=NULL WHERE engine_handoff->>'from_engine' IN ('pi','builtin_pi') OR engine_handoff->>'to_engine' IN ('pi','builtin_pi');
+-- Keep task history, but never replay an obsolete command against a different engine.
+UPDATE workers SET status='failed',pending_question=NULL,pending_question_id=NULL,log_summary='执行智能体已下线，请重新选择',updated_at=now()
+ WHERE engine IN ('pi','builtin_pi') AND status IN ('queued','running','waiting_user');
+DELETE FROM worker_commands c USING workers w WHERE (c.user_id,c.worker_id)=(w.user_id,w.id)
+ AND w.engine IN ('pi','builtin_pi') AND c.command_type='worker_resume';
+
+ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
+    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini'));
+ALTER TABLE node_agents DROP COLUMN IF EXISTS is_builtin;
+ALTER TABLE node_agents DROP CONSTRAINT IF EXISTS node_agents_engine_check,
+    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini'));
+ALTER TABLE platform_cloud_agents DROP CONSTRAINT IF EXISTS platform_cloud_agents_engine_check,
+    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini'));
+ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check,
+    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini'));
+ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_check,
+    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini'));
+
+CREATE OR REPLACE FUNCTION snapshot_chat_turn_engine() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' OR NEW.active_turn_id IS DISTINCT FROM OLD.active_turn_id THEN
+        IF NEW.active_turn_id IS NULL THEN
+            NEW.active_turn_engine := NULL;
+            NEW.active_turn_generation := NULL;
+        ELSE
+            NEW.active_turn_engine := nullif(NEW.chat_engine, '');
+            NEW.active_turn_generation := NEW.engine_generation;
+            IF NEW.engine_handoff IS NOT NULL THEN
+                NEW.engine_handoff := NEW.engine_handoff || '{"started":true}'::jsonb;
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+
+DO $finish$
+BEGIN
+    IF to_regclass('schema_migrations') IS NOT NULL THEN
+        UPDATE schema_migrations SET checksum='eef316c2823ee001b78bb34cd5417fc87358e6db38ae6a62a1504f608be722bc' WHERE version='001_initial.sql';
+    END IF;
+END $finish$;
+COMMIT;

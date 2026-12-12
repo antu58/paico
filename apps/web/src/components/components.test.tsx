@@ -26,7 +26,7 @@ describe("core components", () => {
       <WorkerCard worker={state.workers[0]} state={state} />,
     );
     expect(html).toContain("65%");
-    expect(html).toContain("云电脑 · pi");
+    expect(html).toContain("云电脑 · Codex");
     const noPercent = renderToStaticMarkup(
       <WorkerCard
         worker={{ ...state.workers[0], progress_known: false }}

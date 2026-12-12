@@ -149,7 +149,7 @@ function sendUpdateEvent(channel: string, payload?: DownloadProgress) {
 const systemTitleBarTheme = (): TitleBarTheme => nativeTheme.shouldUseDarkColors ? "dark" : "light";
 let rendererThemePreference: "system" | TitleBarTheme | undefined;
 let rendererTitleBarTheme: TitleBarTheme | undefined;
-type AgentKind = "codex" | "claude" | "agy" | "zcode" | "pi";
+type AgentKind = "codex" | "claude" | "agy" | "zcode" | "gemini";
 type AgentProbe = {engine:AgentKind;label:string;found:boolean;runnable:boolean;reason?:string;command?:string;path?:string;version?:string;alreadyAdded?:boolean;available?:boolean;status?:string;models?:unknown;default_model?:string;default_thinking?:string};
 type Choice = { kind: AgentKind; enabled: boolean };
 type LocalSettings = {
@@ -163,9 +163,6 @@ let runnerConfig:
 let runnerMessage = "";
 const skillCache = new SkillCacheControl();
 const folderPermissions = new FolderPermissions({ openExternal: url => shell.openExternal(url) });
-const bundledPi = () => join(__dirname, app.isPackaged && process.platform === "darwin"
-  ? "../bin/pi"
-  : "../node_modules/.bin/pi");
 const runnerBinary = () =>
   process.env.SKIFF_RUNNER_BINARY ||
   join(
@@ -188,7 +185,7 @@ async function probeLocalAgents(options?:AgentProbeOptions): Promise<AgentProbe[
   const proxy=localOnly?undefined:await providerProxy();
   return new Promise((resolve,reject)=>{
     execFile(runnerBinary(), localOnly?["-probe-agents","-probe-local-only"]:["-probe-agents"], {
-      env:{...runnerEnvironment(process.env,true),...proxyEnvironment(proxy,[])},
+      env:{...runnerEnvironment(process.env),...proxyEnvironment(proxy,[])},
       timeout:localOnly?5_000:15_000,maxBuffer:1024<<10,windowsHide:true,
     },(error,stdout,stderr)=>{
       if(error){
@@ -291,8 +288,6 @@ async function startRunner() {
   const engines: Record<string, { executable: string; args?: string[] }> =
     JSON.parse(process.env.SKIFF_AGENT_CONFIG || "{}");
   const selected: typeof engines = {};
-  if (existsSync(bundledPi()))
-    selected.pi = { executable: realpathSync(bundledPi()) };
   let probes: AgentProbe[] | undefined;
   try {
     probes = await probeLocalAgents({localOnly:true});
@@ -300,7 +295,7 @@ async function startRunner() {
     // A cold-start CLI scan must not prevent the node from connecting. The
     // runner will resolve the configured engines and report their availability.
   }
-  for (const a of settings.agents.filter((a) => a.enabled)) {
+  for (const a of settings.agents.filter((a) => a.enabled && ["codex", "claude", "agy", "zcode", "gemini"].includes(a.kind))) {
     if (!probes) {
       selected[a.kind] = engines[a.kind] || { executable: a.kind };
       continue;
@@ -332,14 +327,14 @@ async function startRunner() {
   const gatewayProxy = await proxyFor(activeConfig.server).catch(()=>undefined);
   // The server may authorize a previously disabled (or newly installed)
   // external Agent after startup. Keep its local provider environment ready
-  // even if the initial selection contains only managed Pi.
+  // even before the first CLI is enabled.
   const proxy = gatewayProxy || await providerProxy();
   const directHosts =
     !gatewayProxy && proxy ? [new URL(activeConfig.server).hostname] : [];
   if (quitting || runnerConfig !== activeConfig || runner) return status();
   runner = spawn(runnerBinary(), ["-config", configPath], {
     env: {
-      ...runnerEnvironment(process.env, true),
+      ...runnerEnvironment(process.env),
       ...proxyEnvironment(proxy, directHosts),
       SKIFF_TOKEN: activeConfig.token,
       SKIFF_RECEIVED_DIR: currentReceiveDir(),
@@ -596,7 +591,7 @@ function installIpc() {
         config.agents.length > 5 ||
         config.agents.some(
           (a) =>
-            !["codex", "claude", "agy", "zcode", "pi"].includes(a.kind) ||
+            !["codex", "claude", "agy", "zcode", "gemini"].includes(a.kind) ||
             typeof a.enabled !== "boolean",
         )
       )

@@ -48,7 +48,7 @@ def main():
     assert len(bots) == 1 and bots[0]["kind"] == "secretary" and bots[0]["project_id"] is None
     secretary = bots[0]["id"]
     snapshot=request("/workspace")
-    assert set(snapshot)=={"bots","projects","groups","skills","nodes","items","workers","sessions","connectors"}
+    assert set(snapshot)>={"bots","projects","groups","skills","nodes","items","workers","sessions","connectors"}
     assert snapshot["bots"][0]["id"] == secretary and "memory" in snapshot["bots"][0] and snapshot["bots"][0]["skill_ids"]
     assert other.request(BASE+"/workspace")["bots"][0]["id"] != secretary
     assert snapshot["projects"] == [] and snapshot["groups"] == [] and snapshot["sessions"] == []
@@ -69,7 +69,7 @@ def main():
     request("/bots/"+secretary,"PATCH",{"avatar":"mascot:ella"})
     check("25 retained flat Pai avatars (24 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
     cloud = request("/nodes")[0]
-    assert cloud["kind"] == "cloud" and cloud["online"] and cloud["engines"] == ["pi"]
+    assert cloud["kind"] == "cloud" and cloud["online"] and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini"}
     assert request("/bots/" + secretary + "/skills")[0]["name"] == "project-bootstrap"
     request("/bots/" + secretary, "DELETE", expected=409)
     member = request("/bots", "POST", {"name": "独立开发派派", "description": "开发和文档"}, 201)
@@ -104,22 +104,25 @@ def main():
         (repo/"README.md").write_text("safe test fixture\n")
         subprocess.run(["git","-C",str(repo),"add","."],check=True)
         subprocess.run(["git","-C",str(repo),"-c","user.email=fixture@skiff.test","-c","user.name=Fixture","commit","-qm","fixture"],check=True)
-        fixture=tmp/"agent-fixture"
-        fixture.write_text("#!/bin/sh\nprintf \"fixture completed\\n\"\n")
+        fixture=tmp/"codex"
+        fixture.write_bytes(Path(__file__).with_name("chat-cli-fixture.cjs").read_bytes())
         fixture.chmod(0o700)
+        (tmp/".codex").mkdir()
+        (tmp/".codex"/"auth.json").write_text('{"fixture":true}')
+        (tmp/".codex"/"config.toml").write_text('model = "fixture-model"\n')
         runner=tmp/"runner"
         subprocess.run(["go","build","-o",str(runner),"./node-runner"],cwd=ROOT,check=True)
         cfg=tmp/"node.json"
-        cfg.write_text(json.dumps({"server":API,"user_id":me["user_id"],"node_id":"audit-pc","name":"Audit fixture","state_dir":str(tmp/"state"),"allowed_repos":[str(repo)],"engines":{"pi":{"executable":str(fixture)}}}))
-        process=subprocess.Popen([str(runner),"-config",str(cfg)],env={**os.environ,"SKIFF_TOKEN":owner.token},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        cfg.write_text(json.dumps({"server":API,"user_id":me["user_id"],"node_id":"audit-pc","name":"Audit fixture","state_dir":str(tmp/"state"),"allowed_repos":[str(repo)],"engines":{"codex":{"executable":str(fixture)}}}))
+        process=subprocess.Popen([str(runner),"-config",str(cfg)],env={"HOME":str(tmp),"PATH":os.environ["PATH"],"SKIFF_TOKEN":owner.token},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             eventually(lambda: any(n["node_id"]=="audit-pc" and n["online"] for n in request("/nodes")))
             assert request("/nodes/audit-pc/agents") == []
             route=chat("执行任务：验证临时仓库中的文档",bot=member["id"],execute=True,node_id="audit-pc")
             assert route["execution_route"]["status"]=="agent_unavailable"
             assert any(o["id"]=="cloud" for o in route["execution_route"]["options"])
-            agent=request("/nodes/audit-pc/agents","POST",{"name":"Pi fixture","engine":"pi"},201)
-            request("/nodes/audit-pc","PATCH",{"default_worker_engine":"pi"})
+            agent=request("/nodes/audit-pc/agents","POST",{"name":"Codex fixture","engine":"codex"},201)
+            request("/nodes/audit-pc","PATCH",{"default_worker_engine":"codex"})
             result=request("/sessions/"+route["session_id"]+"/execution","POST",{"confirm":True,"node_id":"audit-pc"},202)
             job=eventually(lambda: (lambda w:w if w["status"] in ("succeeded","failed") else None)(request("/workers/"+result["worker_id"])))
             assert job["status"]=="succeeded",job

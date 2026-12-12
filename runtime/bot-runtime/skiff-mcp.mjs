@@ -32,7 +32,7 @@ const domains={
     rename:op("rename_device","node_id alias",{},["node_id","alias"]),set_defaults:op("set_device_defaults","node_id default_worker_engine engine model thinking",{},["node_id"]),
     disable_agent:op("disable_device_agent","node_id engine",{},["node_id","engine"]),
   }],
-  device_tasks:["Dispatch device work; inspect reads live progress without interruption. Cloud pi only reads, writes and searches workspace files; no shell or script execution.",{
+  device_tasks:["Dispatch device work; inspect reads live progress without interruption.",{
     dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id node_id engine local_path",{},["task"]),
     list:op("list_workers","session_id worker_id",{active_only:B}),inspect:op("inspect_worker_progress","worker_id",{},["worker_id"]),cancel:op("cancel_worker","worker_id",{},["worker_id"]),
   }],

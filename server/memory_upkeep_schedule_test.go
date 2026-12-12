@@ -85,12 +85,13 @@ func TestMemoryUpkeepNightlyWindow(t *testing.T) {
 func setupNightlyScheduleFixture(t *testing.T, f *collaborationFixture) *atomic.Int32 {
 	t.Helper()
 	a := f.a
-	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture-only-key")
+	configureTestCLI(a)
 	a.cloudAgentsMu.Lock()
 	a.cloudAgents = cloudAgentSnapshot{reachable: true, probes: map[string]protocol.AgentProbeStatus{
 		"agy": {Found: true, Available: true, DefaultModel: "upkeep-model", DefaultThinking: "low"},
 	}}
 	a.chatDefaults = platformChatDefaults{Engine: "agy"}
+	exec(f.ctx, a.db, "UPDATE bot_sessions SET chat_engine=NULL WHERE user_id=$1", f.p.UserID)
 	a.cloudAgentsMu.Unlock()
 	count := new(atomic.Int32)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

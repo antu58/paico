@@ -1,12 +1,12 @@
 # 本机 Docker 联调
 
-运行 `./deploy/local/up.sh` 生成私密配置并启动 `skiff-local`。Core 默认通过 `http://skiff-bot-runtime:8090` 访问派派对话运行时，`BOT_RUNTIME_SECRET` 优先，兼容旧 `PI_RUNTIME_SECRET`；渲染会原样补齐新变量并保留旧值。启动时只清理同一 Compose 项目中的孤立服务，保留所有持久卷；禁止 `down -v`。
+运行 `./deploy/local/up.sh` 生成私密配置并启动 `skiff-local`。Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，以 `CLOUD_NODE_SECRET` 校验共享节点。
 
-`skiff-bot-runtime` 与 `skiff-cloud-node` 共享 `pi-proxy.env` 的外网代理及云端 CLI 配置（云节点只读挂载），内部服务与回环地址不走代理。云节点只在共享宿主模式提供 `127.0.0.1:8091/healthz`，成功鉴权并刷新 Core 用户清单后才就绪。
+`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 
-查看 `docker compose -p skiff-local --env-file deploy/local/.env -f deploy/local/docker-compose.yml ps`；使用 `python3 deploy/local/verify_pi.py` 验证真实 Pi 对话与云节点派工（确定性测试模型）。其余联调入口见 [本机后端 MVP 部署与验收](../../docs/okf/deployment/本机后端MVP部署与验收.md)。
+`skiff-bot-runtime` 与 `skiff-cloud-node` 共用外部 CLI 安装卷和按用户隔离的登录目录，详见[运行时](../../runtime/bot-runtime/README.md)。未安装 CLI 时仍可启动和接入设备。用 `docker compose -p skiff-local --env-file deploy/local/.env -f deploy/local/docker-compose.yml ps` 查看健康状态。
 
-数据库新库由 `skiff-migrate` 应用校验基线和后续增量迁移；既有库按[升级索引](../dev/README.md#单基线数据库与升级索引)匹配校验和，勿直接篡改迁移记录。
+数据库新库由 `skiff-migrate` 应用单一校验基线；既有库按[升级索引](../dev/README.md#单基线数据库与升级索引)匹配校验和，勿直接篡改迁移记录。
 
 ## 业务事实与 JetStream
 
@@ -21,7 +21,7 @@ python3 deploy/events/verify.py --race
 
 ## 连发排队、停止与打断验收
 
-仅在独立本机 Compose 项目及测试账号执行。确定性模型提供长流回复，独立模拟设备经真实 WebSocket 报告后台任务状态，不执行本机命令。
+仅在隔离的本机 Compose 项目和测试账号上执行。会话、附件和队列验收使用 [chat-cli-fixture.cjs](chat-cli-fixture.cjs) 作为测试 Codex：在专用空白 `cloud-agents` 卷的 `bin/codex` 放置此可执行文件，`home/.codex/auth.json` 使用测试标记 `{"fixture":true}`，`home/.codex/config.toml` 指定 `model = "fixture-model"`。不要复用真实 CLI 配置。管理员重新扫描、开放 Codex，将对话和执行目标都设为该模型后切换到平台模式。独立模拟设备通过真实 WebSocket 报告任务状态。
 
 - `SKIFF_COMPOSE_PROJECT=<测试项目> python3 deploy/local/verify_chat_queue.py`：真实网关 REST、附件、部分回复、队列状态与双 SSE 订阅验证。
 - 按 Web README 启动连接该网关的远程模式前端后，设置 `SKIFF_WEB_URL` 为前端地址，重跑上述命令即可驱动两个隔离的真实 Chrome 上下文验证同一会话。可设置 `SKIFF_GATEWAY_ELECTRON=1`，将第二个 Chrome 上下文替换为已构建的本机 Electron（独立测试用户目录）。浏览器脚本使用可解析的 `playwright` 包（可通过 `NODE_PATH` 指向其安装目录）及本机 Chrome，截图写入 `SKIFF_TEST_SCREENSHOT_DIR` 指定目录。

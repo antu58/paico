@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real local Gateway/Identity/Pi/Notification queue acceptance, optionally
+"""Real local Gateway/Identity/CLI/Notification queue acceptance, optionally
 through two independent Chrome profiles. Only run against a dedicated local
 Compose project with a clean test database and no real model credentials.
 """
@@ -16,13 +16,9 @@ import time
 import urllib.request
 
 from login import API, HERE, Client, login_registered as login
-from model_fixture import managed_model
 from verify import check, eventually
 from verify_notifications import Stream
 
-COMPOSE = ["docker", "compose", "-p", os.environ["SKIFF_COMPOSE_PROJECT"],
-           "-f", str(HERE / "docker-compose.yml"), "--env-file",
-           os.environ.get("SKIFF_LOCAL_ENV_FILE", str(HERE / ".env"))]
 BASE = "/api/v1"
 
 
@@ -173,43 +169,41 @@ def device_fixture(owner, user_id):
 
 
 def main():
-    with managed_model(COMPOSE, "queue-fixture", "queue-test", 19892,
-                       (HERE / "chat-queue-provider-fixture.mjs").read_text()):
-        email = "queue-" + secrets.token_hex(5) + "@skiff.test"
-        owner = login(email)
-        user_id = owner.request("/api/me")["user_id"]
-        with device_fixture(owner, user_id):
-            eventually(lambda: any(n["node_id"] == "queue-test-device" and n["online"]
-                                   for n in owner.request(BASE + "/nodes")), 30)
-            bot = owner.request(BASE + "/bots", "POST", {
-                "name": "Queue acceptance", "model": "queue-fixture/queue-test",
-            }, 201)["id"]
-            session = owner.request(BASE + "/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
-            owner.request(BASE + "/bots/" + bot + "/chat", "POST", {
-                "session_id": session, "message": "SKIFF_QUEUE_TEST_DISPATCH"
-            })
-            worker = eventually(lambda: next((w for w in owner.request(BASE + "/workers")
-                                               if w.get("session_id") == session and w["status"] == "running"), None), 15)
-            check("Authenticated fixture device task is running in the real chat")
-            try:
-                if os.environ.get("SKIFF_WEB_URL"):
-                    with tempfile.TemporaryDirectory(prefix="skiff-queue-browser-") as tmp:
-                        config = Path(tmp) / "config.json"
-                        fd = os.open(config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                        with os.fdopen(fd, "w") as f:
-                            json.dump({
-                                "api": API, "bot": bot, "session": session, "worker": worker["id"],
-                                "auth": {"token": owner.token, "email": email,
-                                         "expiresAt": int(time.time()*1000)+600_000}
-                            }, f)
-                        subprocess.run(["node", str(HERE / "verify_chat_queue_browser.cjs"), str(config)], check=True)
-                else:
-                    verify_api(owner, bot, session, worker["id"])
-            finally:
-                owner.request(BASE + "/sessions/" + session + "/stop", "POST", {"cancel_queued": True})
-                if owner.request(BASE + "/workers/" + worker["id"])["status"] in ("queued", "running"):
-                    owner.request(BASE + "/workers/" + worker["id"] + "/cancel", "POST")
-        check("CHAT QUEUE ACCEPTANCE PASSED")
+    email = "queue-" + secrets.token_hex(5) + "@skiff.test"
+    owner = login(email)
+    user_id = owner.request("/api/me")["user_id"]
+    with device_fixture(owner, user_id):
+        eventually(lambda: any(n["node_id"] == "queue-test-device" and n["online"]
+                               for n in owner.request(BASE + "/nodes")), 30)
+        owner.request(BASE + "/nodes/queue-test-device/agents","POST",{"engine":"codex","enabled":True},201)
+        owner.request(BASE + "/nodes/queue-test-device","PATCH",{"default_worker_engine":"codex"})
+        bot = owner.request(BASE + "/bots", "POST", {"name":"Queue acceptance"}, 201)["id"]
+        session = owner.request(BASE + "/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
+        owner.request(BASE + "/bots/" + bot + "/chat", "POST", {
+            "session_id": session, "message": "SKIFF_QUEUE_TEST_DISPATCH"
+        })
+        worker = eventually(lambda: next((w for w in owner.request(BASE + "/workers")
+                                           if w.get("session_id") == session and w["status"] == "running"), None), 15)
+        check("Authenticated fixture device task is running in the real chat")
+        try:
+            if os.environ.get("SKIFF_WEB_URL"):
+                with tempfile.TemporaryDirectory(prefix="skiff-queue-browser-") as tmp:
+                    config = Path(tmp) / "config.json"
+                    fd = os.open(config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    with os.fdopen(fd, "w") as f:
+                        json.dump({
+                            "api": API, "bot": bot, "session": session, "worker": worker["id"],
+                            "auth": {"token": owner.token, "email": email,
+                                     "expiresAt": int(time.time()*1000)+600_000}
+                        }, f)
+                    subprocess.run(["node", str(HERE / "verify_chat_queue_browser.cjs"), str(config)], check=True)
+            else:
+                verify_api(owner, bot, session, worker["id"])
+        finally:
+            owner.request(BASE + "/sessions/" + session + "/stop", "POST", {"cancel_queued": True})
+            if owner.request(BASE + "/workers/" + worker["id"])["status"] in ("queued", "running"):
+                owner.request(BASE + "/workers/" + worker["id"] + "/cancel", "POST")
+    check("CHAT QUEUE ACCEPTANCE PASSED")
 
 
 if __name__ == "__main__":

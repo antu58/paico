@@ -24,7 +24,7 @@ import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
 import { adjustPreviewStorage, previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
 import {canonicalAvatarId, ellaAvatarId, unusedAvatar} from "./avatars";
-import {previewChatResources, previewModelCatalog, previewAgentProbes, isBuiltinAgent, isReadyAgent, supportedLevels} from "./agentModels";
+import {previewChatResources, previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, emptySession, isActiveWorker, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
@@ -32,8 +32,8 @@ import { executionIntent, groupCard, previewCreateProject, previewGroup, preview
 import { currentLanguage } from "../preferences";
 import { migratePreviewConnectors, previewConnectors } from "./previewConnectors";
 import { parsePaiCreationMessage } from "./paiCreation";
-const previewModels = previewModelCatalog.data.map(m=>m.id);
 const thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const supportedEngine = (value: string) => supportedAgents.some(({engine}) => engine === value);
 const retainDefault = (node: Workspace["nodes"][number], agents: Agent[]) =>
   node.default_worker_engine && agents.some(a => a.kind === node.default_worker_engine && a.enabled)
     ? node.default_worker_engine : null;
@@ -440,14 +440,12 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       if(!node||node.supports_agents===false)throw Error("该设备不支持 Agent");
       const previous=node.agents.find(agent=>agent.agent_id===a.agent.agent_id);
       if (!thinkingLevels.includes(a.agent.thinking||"")) throw Error("思考强度无效");
-      const builtin=previous&&isBuiltinAgent(node,previous);
-      const preferencesOnly=builtin||node.type==="cloud";
+      const preferencesOnly=node.type==="cloud";
       if (node.type==="cloud"&&!previous) throw Error("云电脑智能体由平台管理");
       if (preferencesOnly && previous && (
         previous.name!==a.agent.name || previous.kind!==a.agent.kind || previous.command!==a.agent.command || previous.enabled!==a.agent.enabled
       )) throw Error("仅允许设置模型与思考强度");
-      if(builtin && a.agent.model && !previewModels.includes(a.agent.model)) throw Error("请选择托管模型");
-      if(node.type==="cloud"&&previous&&!builtin&&a.agent.model){
+      if(node.type==="cloud"&&previous&&a.agent.model){
         const model=node.agent_probes?.find(p=>p.engine===previous.kind)?.models?.find(m=>m.id===a.agent.model);
         if(!model)throw Error("请选择该智能体的模型");
         const levels=supportedLevels(model);
@@ -460,7 +458,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "node.agent.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(node?.type==="cloud")throw Error("云电脑智能体由平台管理");
-      if(node&&node.agents.some(x=>x.agent_id===a.agent_id&&isBuiltinAgent(node,x)))throw Error("内置 Agent 不可删除");
       const agents=node?.agents.filter(x=>x.agent_id!==a.agent_id)||[];
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
@@ -470,8 +467,6 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       if(message.source?.kind==="collaboration")throw new RemoteRequestError("请通过原协作单重新发送",409);
       const ts=now(),content="本地预览：已重试原消息。";return {...s,sessions:s.sessions.map(x=>x===session?{...x,status:"idle",has_unread:true,unread_count:x.unread_count+1,updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m===message?{...m,status:undefined,error:undefined}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
     }
-    case "settings.save":
-      return { ...s, settings: { model: a.settings.model } };
     case "account.logout":
       return { ...s, account: null };
     case "account.login":
@@ -535,7 +530,7 @@ export function createPreviewApi(
   // Preview history or storage until an attachment or message commits.
   const prepared = new Map<string,{account:string;session:Session}>();
   const validChatID = (id:string)=>/^[0-9a-f]{32}$/.test(id);
-  const createShell = (id:string,bot:string):Session=>({...emptySession(id,bot),chat_engine:"pi",chat_model:"",chat_thinking:""});
+  const createShell = (id:string,bot:string):Session=>({...emptySession(id,bot),chat_engine:"codex",chat_model:"",chat_thinking:""});
   function reserved(state:Workspace,id:string) {
     const shell=prepared.get(id);
     return shell?.account===state.account?.user_id?shell?.session:undefined;
@@ -577,7 +572,6 @@ export function createPreviewApi(
             : state.profile,
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
-          settings: {model:state.settings.model},
           avatar_pool:seed.avatar_pool,
           bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project",project_id:null,group_id:null,is_protected:b.kind==="secretary",role_kind:"member"})),
           projects:state.projects.map((p,i)=>({...p,code:p.code||"P-"+String(i+1).padStart(3,"0"),node_ids:[],created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
@@ -585,6 +579,7 @@ export function createPreviewApi(
           project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
+            const agents = node.agents.filter(agent => supportedEngine(agent.kind));
             // Platform-managed cloud fixtures are not user-removable; add new
             // offerings to legacy Preview caches without losing preferences.
             const cloudAgents=node.type==="cloud"?example?.agents.filter(a=>!node.agents.some(old=>old.kind===a.kind))||[]:[];
@@ -599,13 +594,12 @@ export function createPreviewApi(
             }
             return {
               ...example, ...node, cloud_storage: storage,
-              agent_probes: probes,
-              agents: [...node.agents,...cloudAgents].map(agent=>{
+              default_worker_engine: retainDefault(node, agents),
+              agent_probes: probes?.filter(probe => supportedEngine(probe.engine)),
+              agents: [...agents,...cloudAgents].map(agent=>{
                 const quota=example?.agents.find(a=>a.agent_id===agent.agent_id&&a.kind===agent.kind)?.quota;
                 const expired=agent.quota?.windows?.some(w=>w.resets_at&&Date.parse(w.resets_at)<=Date.now());
-                const seeded=example?.agents.find(a=>a.agent_id===agent.agent_id&&a.kind===agent.kind);
-                const updated=seeded?.is_builtin&&(!agent.is_builtin||agent.auth_status==="unauthenticated")?{...agent,is_builtin:true,auth_status:seeded.auth_status,ready:node.online&&seeded.ready===true}:agent;
-                return quota&&(!agent.quota||expired)?{...updated,quota}:updated;
+                return quota&&(!agent.quota||expired)?{...agent,quota}:agent;
               }),
             };
           }),
@@ -735,7 +729,7 @@ export function createPreviewApi(
   }
   function claim(state:PreviewWorkspace,session:Session,message:Message) {
     const turn=uid("turn");
-    const updated:Session={...session,chat_engine:"pi",chat_model:"",chat_thinking:"",active_turn_id:turn,status:"running",updated_at:now(),
+    const updated:Session={...session,chat_engine:"codex",chat_model:"",chat_thinking:"",active_turn_id:turn,status:"running",updated_at:now(),
       messages:session.messages.map(m=>m.message_id===message.message_id?{...m,status:"sending",turn_id:turn}:m)};
     const next=publishSession(state,updated);
     return {next,session:updated,turn};
@@ -877,7 +871,7 @@ export function createPreviewApi(
       const stamp = now();
       const previous = state.sessions.find(s => s.bot_id === botId && s.connector_id === connectorId && s.external_chat_id === externalChatId && !s.closed_at);
       const expired = previous && Date.parse(stamp) - Date.parse(previous.last_message_at) >= 12*60*60*1000;
-      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:"pi",chat_model:"",chat_thinking:""};
+      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:"codex",chat_model:"",chat_thinking:""};
       const updated: Session = {...session, connector_id:connectorId, connector_kind:channel.kind, external_chat_id:externalChatId,
         updated_at:stamp, last_message_at:stamp, last_message_preview:text, has_unread:true, unread_count:session.unread_count+1,
         messages:[...session.messages,{message_id:uid("msg"),role:"user",content:text,created_at:stamp}]};
@@ -938,9 +932,6 @@ export function createPreviewApi(
       return project.active_tasks ?? [];
     },
     async chatResources() { return previewChatResources; },
-    async managedModels() {
-      return previewModelCatalog;
-    },
     async probeNodeAgents(nodeId) {
       const state=load(),node=state.nodes.find(n=>n.node_id===nodeId);
       const zh=currentLanguage()==="zh";

@@ -18,10 +18,6 @@ func nodeAgentProbes(input *[]protocol.AgentProbeStatus, detected []string, conf
 	seen := map[string]bool{}
 	if input != nil {
 		for _, p := range *input {
-			if p.Engine == "builtin_pi" && slices.ContainsFunc(*input, func(other protocol.AgentProbeStatus) bool { return other.Engine == "pi" }) {
-				continue
-			}
-			p.Engine = protocol.CanonicalEngine(p.Engine)
 			if !validAgentKind(p.Engine) || seen[p.Engine] || ((p.Runnable || p.Available) && !p.Found) {
 				return nil, false
 			}
@@ -125,16 +121,10 @@ func legacyPersonalDetection(detected []string, reported map[string]bool) []stri
 	return detected
 }
 
-// A full snapshot replaces external readiness, without consulting local
-// enable switches. Only the existing register/heartbeat path can establish
-// pi capability.
-func probeReadyEngines(base map[string]bool, probes []protocol.AgentProbeStatus, includePi bool) map[string]bool {
+func probeReadyEngines(probes []protocol.AgentProbeStatus) map[string]bool {
 	next := map[string]bool{}
-	if base["pi"] {
-		next["pi"] = true
-	}
 	for _, p := range probes {
-		if p.Found && p.Available && (p.Engine != "pi" || includePi) {
+		if p.Found && p.Available {
 			next[p.Engine] = true
 		}
 	}
@@ -146,5 +136,5 @@ func refreshExternalAgentReadiness(ctx context.Context, q querier, user, node st
 	for engine := range engines {
 		ready = append(ready, engine)
 	}
-	exec(ctx, q, "UPDATE node_agents SET ready=COALESCE(enabled AND engine=ANY($3),false) WHERE user_id=$1 AND node_id=$2 AND engine<>'pi' AND ready IS DISTINCT FROM COALESCE(enabled AND engine=ANY($3),false)", user, node, pq.Array(ready))
+	exec(ctx, q, "UPDATE node_agents SET ready=COALESCE(enabled AND engine=ANY($3),false) WHERE user_id=$1 AND node_id=$2 AND ready IS DISTINCT FROM COALESCE(enabled AND engine=ANY($3),false)", user, node, pq.Array(ready))
 }

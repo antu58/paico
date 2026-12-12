@@ -1,22 +1,18 @@
 # `runtime/bot-runtime/` — 派派对话运行时镜像与扩展
 
-Core 在这个服务中运行派派对话。默认引擎为打包的 Pi 1.8.0，也可以启用服务器已安装的外部 CLI。
+派派对话运行时按 Core 授权调用已就绪的外部 CLI：`codex`、`claude`、`gemini`、`agy`、`zcode`。详见[云端大脑与调度服务](../../docs/okf/services/云端大脑与调度服务.md)。
 
-原型基石参考 `@antu58/pi-bots`，设计文档见 [云端大脑与调度服务](../../docs/okf/services/云端大脑与调度服务.md)。
+运行时在 Compose 私有网络监听 8090。Core 默认使用 `BOT_RUNTIME_URL=http://skiff-bot-runtime:8090` 与 `BOT_RUNTIME_SECRET` 调用。会话按用户、派派与上下文隔离，文件保存在派派数据卷。Worker 由独立的 Go 节点运行。
 
-运行时在 Compose 私有网络监听 8090。Core 默认使用 `BOT_RUNTIME_URL=http://skiff-bot-runtime:8090` 与 `BOT_RUNTIME_SECRET` 调用；兼容读取旧 `PI_RUNTIME_URL` / `PI_RUNTIME_SECRET`，新变量优先。会话按用户、派派与上下文隔离，文件保存在派派数据卷。Worker 由独立的 Go 节点运行。
+云空间由 Core按用户策略分配，设备点对点文件传输不计入云空间。前后台轮次均在独立目录推理和流式输出，沿用各自的工具权限与历史受众。发布时短暂取得用户写入租约，复核文件净增量后先安装历史、再发布答复缓存；失败时清理暂存。超额返回 `CLOUD_STORAGE_QUOTA_EXCEEDED`。普通模型会话请求以会话当前活动轮次 ID 作为 `turn_id`，以原用户消息 ID 作为可选 `message_id` 保存成功答复缓存（旧请求未提供 `message_id` 时仍使用 `turn_id`）。缓存计入云空间；响应丢失后重新请求同一消息返回原答复而非重复模型调用。租约与 Go 写入串行协调，不阻塞仅查询或派发工具。
 
-云空间由资源服务按用户策略分配，设备点对点文件传输不计入云空间。前后台轮次均在独立目录推理和流式输出，沿用各自的工具权限与历史受众。发布时短暂取得用户写入租约，复核文件净增量后先安装历史、再发布答复缓存；失败时清理暂存。超额返回 `CLOUD_STORAGE_QUOTA_EXCEEDED`。普通模型会话请求以会话当前活动轮次 ID 作为 `turn_id`，以原用户消息 ID 作为可选 `message_id` 保存成功答复缓存（旧请求未提供 `message_id` 时仍使用 `turn_id`）。缓存计入云空间；响应丢失后重新请求同一消息返回原答复而非重复模型调用。租约与 Go 写入串行协调，不阻塞仅查询或派发工具。
-
-附件由服务端按当前用户与会话校验后传入 RPC：图片使用 Pi `prompt.images`（`image/png`、`image/jpeg`、`image/webp`、`image/gif`，最多 5 张，每张原始数据不超过 20 MiB；公开聊天接口图片合计最多 40 MiB），文本附件的文件名与限长内容进入本轮文本消息。Pi 将规范化后的图文消息保存在该会话 JSONL 中（占用实际运行时云空间），同一会话继续对话或进程闲置重启后仍可引用历史图文；模型上下文仍受其窗口及压缩策略限制。进程闲置不删除附件或会话。未声明长度或超过 8 MiB 的请求逐个接收和解码。暂存字节有上限，图片写入 Pi 或外部引擎工作区后释放。不同账号可同时推理。
-
-每次 Pi 对话，Core 向 `skiff-resource` 申请该用户的短期燃料 Token，并将 `fuel_base_url`、`fuel_token` 和公开模型目录随请求交给运行时。Pi 使用与桌面一致的 OpenAI 兼容 provider，模型文件引用环境变量 `SKIFF_LLM_TOKEN`。新凭证或模型目录生效时重建子进程并续接原会话。Worker 优先采用目标节点的模型配置。图片对话需上游模型支持视觉输入：运维目录宜明确声明 `input: ["text", "image"]`。历史 OpenAI-compatible 目录中默认模型未声明 `input` 时，普通对话的运行时配置快照补齐图文能力，让标准图片内容块交由上游处理，不改动原只读目录；显式 text-only 模型拒绝图片请求，避免 Pi 静默省略图片。无可用模型凭据或上游不支持图片时服务本身正常启动，相关模型请求明确失败；手动项目维护与执行路由不依赖模型。
+Core 校验会话和所有权后传入图片或文本附件，运行时按外部 CLI 的原生能力构造输入，临时文件不会跨用户共享。未声明长度或超过 8 MiB 的请求逐个接收和解码。
 
 ### MCP 工具契约
 
 主人工作台直发通常提供 12 个工具：`memory`、`search_workspace`、`devices`、`device_tasks`、`projects`、`project_tasks`、`pais`、`collaborations`、`schedules`、`event_subscriptions`、`skills`、`sessions`。有启用连接器或在获准 IM 轮次才提供 `connectors`。文中“域.动作”表示传入 `action`，如 `device_tasks.inspect` 即 `device_tasks(action="inspect",worker_id=…)`。独立检索工具不传 action。
 
-`tools/list` 仅公布本轮允许的动作及相应字段，`tools/call` 拒绝未公开名称、动作或不属于所选动作的字段。门面将有效调用映射到单个 Core 接口；`projects.propose_relation` 的 `relation_action` 和 `memory.save` 的 `save_action` 转成后端 `action`。接单轮次或仍有活跃接单时，已有协作权限才可见 `collaborations.reply/progress`。Core 下发的 `has_connectors` 和 `has_received_collaborations` 是可见性提示，改变即刷新 Pi 缓存，不代替服务端鉴权。Webhook 的 `webhook_needs_attention`、整理记忆的 `update_session_title`、full 的 `update_item` 不进入普通主人直发轮次。
+`tools/list` 仅公布本轮允许的动作及相应字段，`tools/call` 拒绝未公开名称、动作或不属于所选动作的字段。门面将有效调用映射到单个 Core 接口；`projects.propose_relation` 的 `relation_action` 和 `memory.save` 的 `save_action` 转成后端 `action`。接单轮次或仍有活跃接单时，已有协作权限才可见 `collaborations.reply/progress`。Core 下发的 `has_connectors` 和 `has_received_collaborations` 是可见性提示，不代替服务端鉴权。Webhook 的 `webhook_needs_attention`、整理记忆的 `update_session_title`、full 的 `update_item` 不进入普通主人直发轮次。
 
 主人接受上手引导时，派派用 `skills.list_library` 查找个人库中的 `user-onboarding`，按需挂载。所有可挂载技能都在 `skills.mount` 成功时返回最新正文，当轮即可使用；下一轮读取原生挂载。完成引导或主人跳过时用 `skills.unmount` 移除，不影响个人技能库，也不改变工具授权。
 
@@ -28,7 +24,7 @@ Core 传入 `memory_audience`，运行时结合来源、渠道和权限限制读
 
 Core 核实主人的直发消息。其个人会话内的设备回执须能追溯到发起派工的主人原话，才额外开放 `memory.save`；该批次只可补充核实后的事实，不开放配置或搜索权限。飞书、企业微信、Webhook、转达与普通定时任务隐藏全部记忆写动作。按需保存时，模型给每个变更带上对应的 `save_id`。按需保存与定期复盘均由内部 `POST /memory-upkeep` 启动独立的临时轮次，开放 `memory.list_topics`、`memory.read_topic`、`memory.remember`、`memory.demote`、`memory.forget`（设备资料核实批次仅允许读和追加），Core 提供 `session_title_write=true` 时额外开放 `update_session_title(session_id,title)`；模型优先跟随本轮最新来源会话实际配置，退出后丢弃临时会话。后台外部 CLI 的临时 HOME 只复制该引擎的登录凭据，工具配置由本轮生成。后续工作台对话中的变更提醒由 Core 按会话游标生成；后台只整理可核实的主人直发资料，不把记忆要点及对话摘录当作当前指令。[Core 记忆契约](../../server/README.md#派派个人记忆)
 
-普通会话通过派派协作内部 MCP Server（`skiff-mcp.mjs`）统一开放按当前用户与会话权限裁剪后的系统工具。Core 随可信请求传入 `root_origin`（`owner_workbench/external_im/external_webhook/schedule/memory_upkeep/business_event`）、`workspace_write_mode` 与数据库认定的 `is_secretary`。缺少来源、来源非主人或受限项目的轮次隐藏全部工作台写工具；主人直发 `direct` 开放受控配置工具；同一主人源头的跨派派协作 `self_skills` 仅开放自身 `skills.mount/unmount`。缓存 Pi 授权签名包含来源、范围及 `is_secretary`，切换时刷新 RPC，Core 独立复核授权并拒绝越权请求。飞书/企微获准来信、自动派工 Webhook 可以在已有权限内派工或向其他派派转达，派生链继承外部根源，不能获得配置权限。仅分析 Webhook 不派工或委托。非主人共享项目只读会话只查获准项目及派派。
+普通会话通过派派协作内部 MCP Server（`skiff-mcp.mjs`）统一开放按当前用户与会话权限裁剪后的系统工具。Core 随可信请求传入 `root_origin`（`owner_workbench/external_im/external_webhook/schedule/memory_upkeep/business_event`）、`workspace_write_mode` 与数据库认定的 `is_secretary`。缺少来源、来源非主人或受限项目的轮次隐藏全部工作台写工具；主人直发 `direct` 开放受控配置工具；同一主人源头的跨派派协作 `self_skills` 仅开放自身 `skills.mount/unmount`。飞书/企微获准来信、自动派工 Webhook 可以在已有权限内派工或向其他派派转达，派生链继承外部根源，不能获得配置权限。仅分析 Webhook 不派工或委托。非主人共享项目只读会话只查获准项目及派派。
 
 主人直发可用 `event_subscriptions` 的 list/create/update/delete 动作管理自身业务事件订阅（列表附支持类型和 filters）；来源是业务事件、定时、外部或协作时隐藏写订阅工具。业务事件会话走普通 `/chat`，沿用统一记忆、技能和未读机制。定时任务沿用绑定会话的模型，只续接相同受众的原生历史。主人直发可查询个人技能库、创建/编辑/删除个人技能、管理自身名称/自我介绍/工作方式/预设头像、设备别名与执行默认配置、关闭设备智能体、管理自身会话、建组与移动项目，以及设置设备-项目用途备注；共享技能修改、任何技能删除与关闭智能体先等待会话确认卡。禁止代他人修改自身配置；通过 `collaborations.send` 交由目标派派自主处理。项目派派关系加入/离开采用 `projects.propose_relation` 确认，设备回执及其他后台来信仅汇报新线索，等待主人直接提出配置。项目共享事实存 `context_note`，派派职责描述投影受管记忆，设备用途为结构化短备注，不建立额外 Markdown。账号安全操作、不可逆删除和记忆整理开关不提供派派工具。完整参数、确认与 SSE 契约见 [Core 对话式工作台配置](../../server/README.md#对话式工作台配置)。
 
@@ -36,9 +32,7 @@ Core 核实主人的直发消息。其个人会话内的设备回执须能追溯
 
 `pais.update_self` 调整自己的名字、自我介绍、工作方式或头像；派派始终以第一人称「我」与主人交流，调整后自然说明（如「我把自己的介绍整理了一下」），不将自己当成外部配置对象。
 
-独立 Docker 多模态回归：在仓库根目录运行 `python3 deploy/local/verify_attachment_rpc.py`，脚本构建当前 runtime 镜像并临时运行私有模型与配额 fixture，验证实际模型传输、跨轮及重启后历史图文、配额拒绝和 text-only 模型拒绝；设置 `SKIFF_ATTACHMENT_RPC_STRESS=1` 额外验证单轮五张 20 MiB 图片。
-
-运行对话与 MCP 回归可执行 `node --test runtime/bot-runtime/*.test.mjs`。本地 Compose 的真实 Pi 派工链路由 `python3 deploy/local/verify_pi.py` 验证。
+在仓库根目录运行 `node --test runtime/bot-runtime/*.test.mjs`，验证受控登录、外部 CLI 对话、附件、会话恢复、配额提交和 MCP。
 
 ## 项目任务与动态
 
@@ -50,7 +44,7 @@ Core 核实主人的直发消息。其个人会话内的设备回执须能追溯
 
 Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIFF_USER_CLI_HOMES_DIR=/data/user-cli-homes`，根、用户和引擎目录属 UID 1000、权限 0700；只有 Runtime 可写。不要把卷放入工作区、静态目录或版本库。登录管理器使用单个 Runtime 进程，重启后应重新发起未完成的会话。
 
-容器默认自带 Pi，不代装或登录外部服务。在可信构建环境预装与架构匹配并锁定版本的官方发行包。推荐将自包含可执行文件放到两个容器共享的 `/data/cloud-agents/bin/`；npm 发布物可在该目录内使用独立前缀安装并将入口链接到此目录，保留包与依赖，确保 UID 1000 可执行。只发布实际安装的引擎。逐个检查 `--version`、登录子命令和能力探针，勿用交互式 Shell 作为适配器。
+容器不代装或登录外部服务。在可信构建环境预装与架构匹配并锁定版本的官方发行包。推荐将自包含可执行文件放到两个容器共享的 `/data/cloud-agents/bin/`；npm 发布物可在该目录内使用独立前缀安装并将入口链接到此目录，保留包与依赖，确保 UID 1000 可执行。只发布实际安装的引擎。逐个检查 `--version`、登录子命令和能力探针，勿用交互式 Shell 作为适配器。
 
 | 入口 | 官方来源 | 受控登录及模型来源 |
 |---|---|---|
@@ -72,26 +66,13 @@ Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POS
 - 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode、gemini 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 只扫描有界 JSONL 尾部并在独立执行后保存纯额度事件；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
 - Agy 模型目录将 `gemini-4-neon-low`、`gemini-4-neon-high` 等档位变体合并为 `gemini-4-neon` / `Gemini 4 Neon`，仅上报实际支持的档位；默认变体拆出家族 ID 和默认档位。无档位后缀的模型支持全档位，`gemini-pro-orchestrator*` 不支持思考档位。执行按最新同账户探测缓存还原原始模型 ID，再传匹配的 `--effort`；带后缀的配置仍可执行，也可切换到已探测的同族档位。无映射时安全透传模型和合法档位，带后缀的模型保持匹配档位，Orchestrator 不传 `--effort`。
 
-内置托管的 `managed_quota` 由同一探测接口携带，Core 按托管目录供应商筛选后仅在管理员列表返回。百炼有独立的探测缓存，正常刷新间隔 5 分钟，手工重扫最快 30 秒一次。命令总超时 8 秒。短暂失败可显示一小时前以内的上次结果，明确标记过期；权限、配置失效或服务返回无数据时清空旧值。Pi 1.8.0 的 `get_session_stats` 只提供会话统计。
-
-启用该额度源须先核实 `bailian` 目录中的模型使用同一账户与套餐，再在 Bot Runtime 部署覆盖中配置：
-
-| 环境变量 | 值 |
-| --- | --- |
-| `SKIFF_BAILIAN_QUOTA_PLAN` | 核实后的 `token-plan`、`coding-plan` 或 `api`。按量暂未接入可信的套餐余额数据源。 |
-| `SKIFF_BAILIAN_QUOTA_CLI` | 只读安装的官方 `bl` 可执行文件的绝对路径，版本 2.8.0 或兼容版本。 |
-| `SKIFF_BAILIAN_QUOTA_HOME` | 单独挂载的私有目录，归 Runtime UID 1000 管理且权限 0700。放在用户工作区、外部智能体共享目录和系统目录之外。 |
-| `SKIFF_BAILIAN_QUOTA_PROFILE` | 专门为额度查询授权的官方 CLI profile 名称。其 Console 账户、区域及站点须与托管模型套餐一致。 |
-
-由运维按[百炼 CLI 官方鉴权](https://help.aliyun.com/zh/model-studio/cli/installation)在隔离目录预先配置获授权的 Console profile。容器仅调用[官方额度查询](https://help.aliyun.com/zh/model-studio/cli/usage-quota)，关闭自动更新与遥测。额度进程使用独立的环境变量白名单。模型 API Key 和用户登录不参与额度探测。Coding Plan 官方命令选择账户首个有效实例，配置时须核对此实例就是共享套餐。未配置时运维台会给出相应状态。
-
 ## 云上派派对话
 
 - 主人工作台会话通过 `collaborations.send` 发问、委托或在原单补充，通过 `collaborations.list` 与 `device_tasks.list` 找到在途任务，再调用 `device_tasks(action="inspect",worker_id)` 按需只读查看设备实时进展。获准 IM 会话也可查询本派派设备任务。托管规则引导派派先查最近动作和静默时间再汇报，不为查进度打断或重派。通过 `collaborations.cancel` 取消协作；接单派派用 `collaborations.progress` 更新进展，用 `collaborations.reply` 提交回执。
 - 协作轮次走内部 `POST /collaboration-chat`。运行时在独立暂存目录推理，开始和提交时回调 `collaboration_turn_valid` 校验当前会话轮次，在短写入租约内发布结果。其他会话可以同时响应主人。取消可向 `/chat/abort` 传 `user_id`、`session_key` 和精确的 `turn_id`。
-- 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。Pi 使用 `--skill`。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
+- 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
 
-- `POST /chat` 接受空 engine 或 `pi`、`codex`、`claude`、`gemini`、`agy`、`zcode`。Pi 在受管模型目录内选用请求模型，否则回退默认模型；模型或合法思考档位变化时带 `--continue` 重启。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
+- `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
 - 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。平台原子刷新只读的派派工作规范 `AGENTS.md`（`CLAUDE.md` 引用 `@AGENTS.md`）、`SOUL.md`、`MEMORY.md`；SOUL 采用 Core 提供的最新名字、自我介绍头块及原始工作方式正文。Core 给已有会话注入一次性自我介绍变更提示；运行时按当前许可注入来源、Webhook 策略、技能和附件。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
-- 系统工具统一由运行时进程内的回环 MCP（`127.0.0.1` 随机端口、Streamable HTTP）提供。Pi 使用官方内置 MCP，Codex、Claude、Agy 使用各自原生配置连接；服务端凭据不进入聊天子进程。MCP 按用户、派派、会话、权限与 Webhook 策略过滤工具，服务端再次校验归属和真实业务权限。工程任务先查询在线节点再由 `device_tasks.dispatch` 派发，承接节点完成报告的 lookup-only 轮次不开放工具。外部 CLI 每轮凭据结束即吊销；缓存 Pi 会话只有当前轮次持有有效调用租约，空闲期间拒绝工具调用。
-- 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对内置 Pi 和外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的 Pi 或外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。Pi 使用官方 RPC `abort` 等待推理收口；短超时未响应则终止子进程并恢复原历史长度，后续轮次从已保存的 JSONL 重新启动；正常收口且配额校验通过的中断历史保留。外部 CLI 与连接断开时一样终止整个进程组并清理隔离 HOME。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。
+- 系统工具统一由运行时进程内的回环 MCP（`127.0.0.1` 随机端口、Streamable HTTP）提供。Codex、Claude、Agy 使用各自原生配置连接；服务端凭据不进入聊天子进程。MCP 按用户、派派、会话、权限与 Webhook 策略过滤工具，服务端再次校验归属和真实业务权限。工程任务先查询在线节点再由 `device_tasks.dispatch` 派发，承接节点完成报告的 lookup-only 轮次不开放工具。外部 CLI 每轮凭据结束即吊销。
+- 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。外部 CLI 与连接断开时一样终止整个进程组并清理隔离 HOME。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

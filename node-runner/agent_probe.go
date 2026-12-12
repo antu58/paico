@@ -21,7 +21,7 @@ import (
 	"github.com/antu58/skiff/packages/protocol"
 )
 
-var externalEngines = []string{"codex", "claude", "agy", "pi", "zcode", "gemini"}
+var externalEngines = []string{"codex", "claude", "agy", "zcode", "gemini"}
 
 func extendAgentPath() {
 	home, _ := os.UserHomeDir()
@@ -43,8 +43,8 @@ func extendAgentPath() {
 }
 
 func resolveEngine(configured map[string]engine, name string) (engine, bool) {
-	e, configuredEngine := configured[name]
-	if !slices.Contains(externalEngines, name) && !(name == "builtin_pi" && configuredEngine) {
+	e := configured[name]
+	if !slices.Contains(externalEngines, name) {
 		return engine{}, false
 	}
 	if e.Executable == "" {
@@ -658,52 +658,6 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 			d.defaultThinking = thinking
 		}
 		ready = ready || len(d.models) > 0
-	case "pi":
-		dir := os.Getenv("PI_CODING_AGENT_DIR")
-		if dir == "" {
-			dir = root(".pi", "agent")
-		}
-		for _, value := range probeJSONFile(filepath.Join(dir, "auth.json")) {
-			if m, ok := value.(map[string]any); ok && hasAuthFields(m) {
-				ready = true
-			}
-		}
-		ready = ready || hasEnv("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY")
-		cfg := probeJSONFile(filepath.Join(dir, "settings.json"))
-		d.defaultModel, d.defaultThinking = field(cfg, "defaultModel"), field(cfg, "defaultThinkingLevel")
-		if provider := field(cfg, "defaultProvider"); provider != "" && d.defaultModel != "" && !strings.Contains(d.defaultModel, "/") {
-			d.defaultModel = provider + "/" + d.defaultModel
-		}
-		providers, _ := probeJSONFile(filepath.Join(dir, "models.json"))["providers"].(map[string]any)
-		providerNames := make([]string, 0, len(providers))
-		for provider := range providers {
-			providerNames = append(providerNames, provider)
-		}
-		slices.Sort(providerNames)
-		for _, provider := range providerNames {
-			value := providers[provider]
-			m, ok := value.(map[string]any)
-			if !ok {
-				continue
-			}
-			var models modelDiscovery
-			models.addJSONModels(m["models"])
-			for _, id := range models.models {
-				d.add(provider + "/" + id)
-			}
-			key := field(m, "apiKey")
-			if len(models.models) > 0 && (key != "" && piModelKeyConfigured(key) || key == "" && field(m, "baseUrl") != "") {
-				ready = true
-			}
-		}
-		if ready && !localOnly {
-			for _, line := range strings.Split(string(probeCommand(ctx, e.Executable, "--list-models")), "\n") {
-				columns := strings.Fields(line)
-				if len(columns) >= 4 && columns[0] != "provider" && protocol.ValidAgentModelID(columns[0]) && protocol.ValidAgentModelID(columns[1]) {
-					d.add(columns[0] + "/" + columns[1])
-				}
-			}
-		}
 	case "zcode":
 		cfg := probeJSONFile(root(".zcode", "config.json"))
 		if cfg == nil {
@@ -774,23 +728,9 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	return p
 }
 
-var environmentKeyName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-
-func piModelKeyConfigured(key string) bool {
-	if strings.HasPrefix(key, "$") || environmentKeyName.MatchString(key) {
-		return hasEnv(strings.TrimPrefix(key, "$"))
-	}
-	// Pi also accepts an explicitly configured key or a local command.
-	// Do not execute that command during installation probing.
-	return true
-}
-
 func configuredAgents(c config) map[string]engine {
 	configured := map[string]engine{}
 	merge := func(engines map[string]engine) {
-		if old, ok := engines["builtin_pi"]; ok {
-			configured["pi"] = old
-		}
 		for name, e := range engines {
 			if slices.Contains(externalEngines, name) {
 				configured[name] = e
@@ -820,18 +760,6 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 	}
 	resolved, seq := discovery.scan(c)
 	statuses := probeResolvedAgents(ctx, resolved, true, localOnly, cache)
-	if c.DeviceType != "" {
-		// A PATH-only Pi can be detected but is not a configured managed
-		// adapter. Do not advertise it as ready for managed jobs.
-		if _, explicit := configuredAgents(c)["pi"]; !explicit {
-			for i := range statuses {
-				if statuses[i].Engine == "pi" && statuses[i].Found {
-					statuses[i].Available, statuses[i].Runnable = false, false
-					statuses[i].Status = "unavailable"
-				}
-			}
-		}
-	}
 	result := []string{}
 	for _, p := range statuses {
 		if p.Found {

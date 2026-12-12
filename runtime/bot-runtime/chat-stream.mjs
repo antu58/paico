@@ -1,24 +1,3 @@
-// Project only user-visible assistant text from Pi's real JSONL RPC events.
-// Thinking, tool arguments and internal events never cross this boundary.
-export function assistantTextStream(write) {
-  let started=false, textBlocks=0;
-  return event=>{
-    if(event.type==="message_start"&&event.message?.role==="assistant"){
-      if(started&&textBlocks)write({type:"snapshot",text:""});
-      started=true;textBlocks=0;
-      return;
-    }
-    if(event.type!=="message_update")return;
-    const update=event.assistantMessageEvent;
-    if(update?.type==="text_start"){
-      // The final Pi reply joins multiple text content blocks with LF.
-      if(textBlocks++)write({type:"delta",delta:"\n"});
-    }else if(update?.type==="text_delta"&&typeof update.delta==="string"&&update.delta){
-      write({type:"delta",delta:update.delta});
-    }
-  };
-}
-
 // A credential or URL can straddle native token/event boundaries. Release
 // only complete lexical tokens (CJK text can advance character-by-character)
 // and hold any boundary that intersects a known secret/path. Re-run the
@@ -50,7 +29,7 @@ function safeBoundary(text,literals){
 }
 
 // The source can send cumulative assistant messages (CLI) or fine-grained
-// delta/snapshot frames (Pi). Only the redacted projection leaves this layer;
+// delta/snapshot frames (CLI). Only the redacted projection leaves this layer;
 // when the provider replaces a message or the redactor changes the prefix,
 // a snapshot replaces the temporary bubble instead of concatenating it.
 export function redactedTextProjection(write,clean,literals=()=>[]){
@@ -64,7 +43,7 @@ export function redactedTextProjection(write,clean,literals=()=>[]){
     else write({type:"snapshot",text:next});
     visible=next;
   };
-  // Pi may emit many tiny RPC events in one read. Coalesce the redaction
+  // CLI may emit many tiny events in one read. Coalesce the redaction
   // work before sending it to Go's independent 60ms broadcast batcher.
   const consume=frame=>{
     raw=frame.type==="snapshot"?frame.text:raw+frame.delta;
@@ -75,7 +54,7 @@ export function redactedTextProjection(write,clean,literals=()=>[]){
 
 // Start streaming lazily only on the first real delta. Ending before that
 // preserves the original JSON contract (including runtime retry cache hits).
-// Backpressure on the internal HTTP response never blocks Pi generation.
+// Backpressure on the internal HTTP response never blocks CLI generation.
 export function chatStreamResponse(res) {
   let stopped=false;
   return frame=>{
