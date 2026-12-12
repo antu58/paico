@@ -309,7 +309,11 @@ final class AppState: ObservableObject {
     private var sceneGeneration = 0
     private var pendingReadIDs = Set<String>()
     private let networkMonitor = NWPathMonitor()
-    private var networkAvailable: Bool?
+    @Published private var networkAvailable: Bool?
+    let deviceTools = DeviceToolsController()
+    #if DEBUG
+    private var previewDeviceTools: PreviewDeviceToolsClient?
+    #endif
     private var notificationTask: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var streamGeneration = 0
@@ -437,6 +441,33 @@ final class AppState: ObservableObject {
     var signedIn: Bool { session != nil || preview }
     var authScreenState: AuthScreenState { loading ? .loading : (signedIn ? .signedIn : .signedOut) }
     var repository: Repository { Repository(auth: auth) }
+
+    func deviceToolsOnline(_ node: Node) -> Bool { node.showsDeviceTools && node.online && (preview || networkAvailable != false) }
+
+    func attachDeviceTools(_ presentation: UUID, node id: String) {
+        guard let account = workspace.account else { return }
+        let read: () -> Node? = { [weak self] in
+            guard let self, self.signedIn, self.workspace.account?.user_id == account.user_id,
+                  self.workspace.account?.subject == account.subject else { return nil }
+            return self.workspace.nodes.first { $0.id == id && $0.showsDeviceTools }
+        }
+        deviceTools.attach(presentation, context: .init(node: id, read: read, online: { [weak self] in
+            guard let self, let node = read() else { return false }
+            return self.deviceToolsOnline(node)
+        }, client: { [weak self] in
+            guard let self, read() != nil else { throw DeviceToolFailure.forbidden }
+            #if DEBUG
+            if self.preview, let client = self.previewDeviceTools { return client }
+            #endif
+            let authorization = try await self.auth.deviceToolsAuthorization()
+            guard read() != nil else { throw DeviceToolFailure.forbidden }
+            return RemoteDeviceToolsClient(auth: self.auth, authorization: authorization)
+        }, apply: { [weak self] tools, bootstrap in
+            guard let self, let node = read(), !bootstrap || node.tools?.isEmpty != false,
+                  let index = self.workspace.nodes.firstIndex(where: { $0.id == id }) else { return }
+            if node.tools != tools { self.workspace.nodes[index].tools = tools }
+        }))
+    }
 
     var cloudClient: any CloudClient {
         #if DEBUG
@@ -716,6 +747,7 @@ final class AppState: ObservableObject {
     }
     func signOut() async {
         await perform {
+            deviceTools.detach()
             if !preview { await unregisterPush() }
             try await auth.logout()
             await userAvatarCache.clearAll()
@@ -760,6 +792,9 @@ final class AppState: ObservableObject {
             }
             #endif
             initialWorkspace.hideSystemSkills()
+            #if DEBUG
+            previewDeviceTools = PreviewDeviceToolsClient(nodes: initialWorkspace.nodes)
+            #endif
             workspace = initialWorkspace
             if ProcessInfo.processInfo.arguments.contains("--preview-notifications") { workspace.notifications = [.preview(name: preferences.text("开发助手", "Developer"))] }
             #if DEBUG
@@ -1347,6 +1382,10 @@ final class AppState: ObservableObject {
         conversations.append(conversation)
     }
     private func resetWorkspace() {
+        deviceTools.detach()
+        #if DEBUG
+        previewDeviceTools = nil
+        #endif
         pendingPush = nil; pushNavigationRevision += 1
         pushRetryTask?.cancel(); pushRetryTask = nil
         pendingReadIDs.removeAll()
@@ -1411,11 +1450,13 @@ final class AppState: ObservableObject {
             let ended = liveChatStreams.terminalTurns
             let checkedTurns = liveChatStreams.activeTurns
             var fresh: Workspace
+            var baseTools: [String: [DeviceTool]] = [:]
             if workspace.account?.user_id == account.user_id {
                 var base: Workspace
                 var historyRevision: Int
                 repeat {
                     base = workspace
+                    baseTools = Self.deviceToolSnapshots(base.nodes)
                     historyRevision = projectHistoryRevision
                     fresh = try await repository.loadChanges(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, sessionIDs: Set(ended.keys).union(sessionIDs))
                     guard workspace.account?.user_id == account.user_id else { return }
@@ -1426,7 +1467,7 @@ final class AppState: ObservableObject {
                 fresh = try await repository.load(account: account)
             }
             if noticeRevision != notificationRevision { fresh.notifications = workspace.notifications }
-            try await applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects)
+            try await applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects, baseTools: baseTools)
             await transfers.refresh()
             startNotifications()
         }
@@ -1492,6 +1533,7 @@ final class AppState: ObservableObject {
         guard !Task.isCancelled else { return }
         if scene.active != active { sceneGeneration += 1 }
         scene.active = active
+        deviceTools.setForeground(active)
         if !active {
             stopNotifications()
             pushRetryTask?.cancel(); pushRetryTask = nil
@@ -1505,6 +1547,7 @@ final class AppState: ObservableObject {
     func networkAvailabilityChanged(_ available: Bool) async {
         let recovered = networkAvailable == false && available
         networkAvailable = available
+        deviceTools.reconcile()
         if recovered && sceneActive { await recoverConnectedWorkspace(restartNode: true) }
     }
 
@@ -1761,6 +1804,7 @@ final class AppState: ObservableObject {
                         let ended = self.liveChatStreams.terminalTurns
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
+                        let baseTools = Self.deviceToolSnapshots(self.workspace.nodes)
                         var fresh = try await self.repository.loadChanges(from: self.workspace, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
@@ -1769,7 +1813,7 @@ final class AppState: ObservableObject {
                         }
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         if revision == self.revision && !self.busy {
-                            try await self.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects)
+                            try await self.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects, baseTools: baseTools)
                         } else {
                             self.pendingWorkspace = true
                             self.pendingNodes = self.pendingNodes || refreshNodes
@@ -2340,7 +2384,11 @@ final class AppState: ObservableObject {
         }
         for draft in invalid { discardNewChat(draft.draftSessionId) }
     }
-    private func applySnapshot(_ snapshot: Workspace, endedBeforeRequest: [String: String] = [:], checkedTurns: [String: String] = [:], refreshedProjects: Bool = false) async throws {
+    private static func deviceToolSnapshots(_ nodes: [Node]) -> [String: [DeviceTool]] {
+        Dictionary(nodes.filter(\.showsDeviceTools).map { ($0.id, $0.tools ?? []) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func applySnapshot(_ snapshot: Workspace, endedBeforeRequest: [String: String] = [:], checkedTurns: [String: String] = [:], refreshedProjects: Bool = false, baseTools: [String: [DeviceTool]] = [:]) async throws {
         var fresh = snapshot
         fresh.hideSystemSkills()
         let projectsChanged = refreshedProjects || fresh.projects != workspace.projects || fresh.tasks != workspace.tasks || fresh.activities != workspace.activities
@@ -2375,12 +2423,25 @@ final class AppState: ObservableObject {
         let nextAccountID = fresh.account?.user_id
         let accountSwitched = previousAccountID != nil && nextAccountID != nil && previousAccountID != nextAccountID
         let profileChanged = workspace.profile != fresh.profile
-        if previousAccountID != nil && previousAccountID != nextAccountID { clearAttachmentReferences() }
+        if previousAccountID != nextAccountID || workspace.account?.subject != fresh.account?.subject {
+            deviceTools.detach()
+            if previousAccountID != nil { clearAttachmentReferences() }
+        } else {
+            let lastTools = Self.deviceToolSnapshots(workspace.nodes)
+            for index in fresh.nodes.indices where fresh.nodes[index].showsDeviceTools {
+                let node = fresh.nodes[index]
+                // Keep the latest receipt across deltas that omitted nodes, or an older response still in flight.
+                if let last = lastTools[node.id], node.tools?.isEmpty != false || baseTools[node.id] == node.tools {
+                    fresh.nodes[index].tools = last.isEmpty ? node.tools : last
+                }
+            }
+        }
         if accountSwitched {
             await userAvatarCache.clearAll()
         }
         if workspace.notifications != fresh.notifications { notificationRevision += 1 }
         if workspace != fresh { workspace = fresh }
+        deviceTools.reconcile()
         if accountSwitched || profileChanged {
             let targetUserID = fresh.profile?.user_id ?? nextAccountID ?? ""
             if !targetUserID.isEmpty {

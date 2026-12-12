@@ -182,7 +182,7 @@ class NodeTelemetryTest {
 
     @Test fun detailOrderDoesNotDependOnViewportOrTelemetryAvailability() {
         val node = desktop.copy(owned = true, supports_agents = true, supports_terminal = true)
-        val expected = listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.Agents)
+        val expected = listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.ThirdPartyTools, NodeDetailSection.Agents)
         assertEquals(expected, nodeDetailSections(node))
         assertEquals(expected, nodeDetailSections(node.copy(online = false, metrics = null)))
         assertEquals(listOf(NodeDetailSection.DeviceInfo), nodeDetailSections(node.copy(device_type = "browser")))

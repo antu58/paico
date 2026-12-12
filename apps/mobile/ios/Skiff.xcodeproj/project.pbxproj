@@ -26,11 +26,15 @@
         DD0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkiffUITests.swift; sourceTree = "<group>"; };
         DD0000000000000000000002 = { isa = PBXBuildFile; fileRef = DD0000000000000000000001; };
         DD0000000000000000000003 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SkiffUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-        DD0000000000000000000004 = { isa = PBXGroup; children = (DD0000000000000000000001,); path = SkiffUITests; sourceTree = "<group>"; };
+        DD3900000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsTests.swift; sourceTree = "<group>"; };
+        DD3900000000000000000004 = {isa = PBXBuildFile; fileRef = DD3900000000000000000003; };
+        DD3900000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolsUITests.swift; sourceTree = "<group>"; };
+        DD3900000000000000000006 = {isa = PBXBuildFile; fileRef = DD3900000000000000000005; };
+        DD0000000000000000000004 = { isa = PBXGroup; children = (DD0000000000000000000001, DD3900000000000000000005,); path = SkiffUITests; sourceTree = "<group>"; };
         DD0000000000000000000005 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; SDKROOT = iphoneos; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = "$(SKIFF_BUNDLE_ID).uitests"; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = Skiff; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; };
         DD0000000000000000000006 = { isa = XCBuildConfiguration; name = Release; buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; SDKROOT = iphoneos; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = "$(SKIFF_BUNDLE_ID).uitests"; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = Skiff; }; };
         DD0000000000000000000007 = { isa = XCConfigurationList; buildConfigurations = (DD0000000000000000000005, DD0000000000000000000006,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-        DD0000000000000000000008 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (DD0000000000000000000002,); runOnlyForDeploymentPostprocessing = 0; };
+        DD0000000000000000000008 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (DD0000000000000000000002, DD3900000000000000000006,); runOnlyForDeploymentPostprocessing = 0; };
         DD0000000000000000000009 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         DD0000000000000000000010 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         DD0000000000000000000011 = { isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = AC44A5EE06496B21A17CA082; remoteInfo = Skiff; };
@@ -68,6 +72,8 @@
         "BB0000000000000000000002" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000001"; };
         "BB0000000000000000000003" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "DeviceViews.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000004" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000003"; };
+        DD3900000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTools.swift; sourceTree = "<group>"; };
+        DD3900000000000000000002 = {isa = PBXBuildFile; fileRef = DD3900000000000000000001; };
         "BB0000000000000000000005" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder"; "path" = "Desktop"; "sourceTree" = "<group>"; };
         "BB0000000000000000000006" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000005"; };
 		"AA0000000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "folder.assetcatalog"; "path" = "Assets.xcassets"; "sourceTree" = "<group>"; };
@@ -183,6 +189,7 @@
                 "AA0000000000000000001061",
                 "BB0000000000000000000001",
                 "BB0000000000000000000003",
+                DD3900000000000000000001,
                 "BB0000000000000000000007",
                 "BB0000000000000000000009",
                 "BB0000000000000000000011",
@@ -213,6 +220,7 @@
 			"isa" = "PBXGroup";
 			"children" = (
 				"C20C7C6D8072BE2041F350BD",
+				DD3900000000000000000003,
                 F20000000000000000000001,
 			);
 			"path" = "SkiffTests";
@@ -426,6 +434,7 @@
                 "AA0000000000000000001032",
                 "BB0000000000000000000002",
                 "BB0000000000000000000004",
+                DD3900000000000000000002,
                 "BB0000000000000000000032",
                 "BB0000000000000000000034",
                 "BB0000000000000000000008",
@@ -504,6 +513,7 @@
 			"buildActionMask" = 2147483647;
 			"files" = (
 				"D188FD5FD420DEBC1B4478A0",
+				DD3900000000000000000004,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;
 		};

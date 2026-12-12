@@ -343,10 +343,12 @@ struct Node: Codable, Identifiable, Equatable {
     var default_worker_engine: String? = nil
     var ephemeral: Bool? = nil
     var agent_probes: [AgentProbe]? = nil
+    var tools: [DeviceTool]? = nil
+    var showsDeviceTools: Bool { owned == true && !isBrowser && ["cloud", "desktop", "server"].contains(type) }
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
-        case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes
+        case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
     }
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1789,12 +1791,13 @@ struct Workspace: Equatable {
         var sharedAgyQuota = agyQuota
         sharedAgyQuota.scope = "shared"
         w.nodes = [.init(node_id: "cloud", name: "云电脑", online: true, engines: ["codex", "agy"],
+                         device_type: "cloud", owned: true,
                          agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
                                   .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],
                          storage_used_bytes: 512_000_000, storage_quota_bytes: 5 * Int64(gib), kind: "cloud",
                          metrics: .init(cpu_percent: 23, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib, scope: "shared", sampled_at: iso.string(from: now)),
                          default_worker_engine: "codex",
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)]),
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)], tools: [.preview(.loggedIn)]),
                    .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
                          alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
@@ -1803,15 +1806,15 @@ struct Workspace: Equatable {
                                   .init(id: "preview-gemini", engine: "gemini", name: "Gemini", auth_status: "unauthenticated")],
                          metrics: .init(cpu_percent: 87, disk_used_bytes: 186 * gib, disk_total_bytes: 256 * gib, memory_used_bytes: 18 * gib, memory_total_bytes: 32 * gib, scope: "user", sampled_at: iso.string(from: now)),
                          default_worker_engine: "codex",
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: true), .preview("agy", found: true, available: true), .preview("gemini", found: true, available: false), .preview("zcode", found: false, available: false)]),
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: true), .preview("agy", found: true, available: true), .preview("gemini", found: true, available: false), .preview("zcode", found: false, available: false)], tools: [.preview(.loggedOut)]),
                    .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],
-                         device_type: "desktop", supports_agents: true, owned: true),
+                         device_type: "desktop", supports_agents: true, owned: true, tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],
                          device_type: "ios", osVersion: "iOS 18.4", supports_file_transfer: true, owned: true),
                    .init(node_id: "preview-android", name: "Android — Long-name portable development device", online: false, engines: [], device_type: "android", osVersion: "Android 15", supports_file_transfer: true, owned: true),
                    .init(node_id: "preview-server", name: "Linux", online: false, engines: ["codex"], device_type: "server", osVersion: "Ubuntu 24.04 LTS", supports_agents: true, supports_terminal: true, owned: true,
                          metrics: .init(cpu_percent: 18, gpu_percent: 91, gpu_name: "NVIDIA", disk_used_bytes: 470 * gib, disk_total_bytes: 512 * gib, scope: "user"),
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: false)]),
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: false)], tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-browser", name: "Safari", online: true, engines: [], device_type: "browser", osVersion: "iPadOS · Safari", ephemeral: true)]
         w.groups = [.init(id: "preview-group", name: t("个人工作", "Personal work"), project_ids: ["preview-project"], code: "PG-001", context_note: "# Shared notes", created_at: Conversation.now(), bot_ids: ["preview-manager", "preview-member"])]
         w.projects = [.init(id: "preview-project", name: t("产品计划", "Product roadmap"), description: t("协作推进产品计划", "Collaborate on the product roadmap"), group_id: "preview-group", bot_ids: ["preview-manager", "preview-member"], code: "P-001", context_note: "# Roadmap", created_at: Conversation.now(), members: [.init(bot_id: "preview-manager", relation_description: t("跟踪进度", "Track progress")), .init(bot_id: "preview-member", relation_description: t("实现需求", "Implement features"))])]

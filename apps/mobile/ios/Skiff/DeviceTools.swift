@@ -1,0 +1,561 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct DeviceTool: Codable, Equatable {
+    enum State: String { case loggedIn = "logged_in", loggedOut = "logged_out", notInstalled = "not_installed", unknown }
+    let id: String
+    let name: String?
+    let installed: Bool?
+    let logged_in: Bool?
+    let status: String?
+    let account_label: String?
+    let supports_remote_login: Bool?
+    let login_flow: String?
+
+    var state: State {
+        switch State(rawValue: status ?? "") {
+        case .loggedIn where installed == true && logged_in == true: .loggedIn
+        case .loggedOut where installed == true && logged_in == false: .loggedOut
+        case .notInstalled where installed == false && logged_in == false: .notInstalled
+        default: .unknown
+        }
+    }
+    var canDisconnect: Bool { id == "github" && state == .loggedIn }
+    var canSignIn: Bool {
+        id == "github" && state == .loggedOut && supports_remote_login == true && login_flow == "device_code"
+    }
+    static func preview(_ status: State) -> Self {
+        .init(id: "github", name: "GitHub", installed: status != .notInstalled, logged_in: status == .loggedIn,
+              status: status.rawValue, account_label: status == .loggedIn ? "octo-preview" : nil,
+              supports_remote_login: status != .notInstalled, login_flow: "device_code")
+    }
+}
+
+struct DeviceToolsReceipt: Codable {
+    let node_id: String
+    let tools: [DeviceTool]
+}
+
+struct DeviceToolLogin: Codable {
+    static let authorizationPage = "https://github.com/login/device"
+    let session_id: String
+    let node_id: String
+    let tool: String
+    let status: String
+    let flow: String
+    let expires_at: String
+    var auth_url: String? = nil
+    var user_code: String? = nil
+    var tools: [DeviceTool]? = nil
+    private var challengeFieldsPresent = false
+
+    private enum CodingKeys: String, CodingKey { case session_id, node_id, tool, status, flow, expires_at, auth_url, user_code, tools }
+
+    init(session_id: String, node_id: String, tool: String, status: String, flow: String, expires_at: String,
+         auth_url: String? = nil, user_code: String? = nil, tools: [DeviceTool]? = nil) {
+        self.session_id = session_id; self.node_id = node_id; self.tool = tool; self.status = status
+        self.flow = flow; self.expires_at = expires_at; self.auth_url = auth_url; self.user_code = user_code; self.tools = tools
+    }
+    init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: CodingKeys.self)
+        func string(_ key: CodingKeys) -> String? { try? row.decode(String.self, forKey: key) }
+        self.init(session_id: string(.session_id) ?? "", node_id: string(.node_id) ?? "", tool: string(.tool) ?? "",
+                  status: string(.status) ?? "", flow: string(.flow) ?? "", expires_at: string(.expires_at) ?? "",
+                  auth_url: string(.auth_url), user_code: string(.user_code), tools: try? row.decode([DeviceTool].self, forKey: .tools))
+        challengeFieldsPresent = row.contains(.auth_url) || row.contains(.user_code)
+    }
+
+    var validSessionID: Bool { session_id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil }
+    var hasChallenge: Bool { challengeFieldsPresent || auth_url != nil || user_code != nil }
+    var challenge: String? {
+        guard status == "pending", tool == "github", flow == "device_code", auth_url == Self.authorizationPage,
+              let user_code, user_code.range(of: #"\A[A-Z0-9]{4}-[A-Z0-9]{4}\z"#, options: .regularExpression) != nil else { return nil }
+        return user_code
+    }
+    var expiry: Date? {
+        guard expires_at.range(of: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})\z"#,
+                               options: .regularExpression) != nil else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: expires_at) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: expires_at)
+    }
+}
+
+enum DeviceToolFailure: String, Error {
+    case offline = "DEVICE_TOOL_OFFLINE", busy = "DEVICE_TOOL_BUSY", unavailable = "DEVICE_TOOL_UNAVAILABLE"
+    case timeout = "DEVICE_TOOL_TIMEOUT", notFound = "DEVICE_TOOL_NOT_FOUND", loginNotFound = "DEVICE_TOOL_LOGIN_NOT_FOUND"
+    case forbidden, expired, retry
+
+    static func http(_ status: Int, code: String?) -> Self {
+        switch status {
+        case 401, 403: return .forbidden
+        default: break
+        }
+        if let code {
+            // The gateway also uses `error: "CODE: …"`. Keep only a recognized code.
+            let prefix = String(code.prefix(80)).split(separator: ":", maxSplits: 1).first.map(String.init)
+            if let prefix, let known = Self(rawValue: prefix), prefix.hasPrefix("DEVICE_TOOL_") { return known }
+        }
+        switch status {
+        case 404: return .notFound
+        case 502, 503: return .unavailable
+        case 504: return .timeout
+        default: return .retry
+        }
+    }
+
+    @MainActor func message(_ p: Preferences) -> String {
+        switch self {
+        case .offline: p.text("设备已离线，请在重新上线后重试。", "The device is offline. Try again when it’s online.")
+        case .busy: p.text("工具正在处理另一项操作，请稍后重试。", "The tool is busy. Try again in a moment.")
+        case .unavailable: p.text("此设备暂时无法操作该工具。", "This tool isn’t available on the device right now.")
+        case .timeout: p.text("设备响应超时，请重试。", "The device took too long to respond. Try again.")
+        case .notFound: p.text("未找到设备或工具。", "The device or tool is no longer available.")
+        case .loginNotFound: p.text("此次登录已结束，请重新登录。", "This sign-in session has ended. Start again.")
+        case .forbidden: p.text("无法操作此设备，请检查当前账号。", "You can’t manage this device. Check which account is signed in.")
+        case .expired: p.text("设备码已过期，请重新登录。", "The code expired. Sign in again.")
+        case .retry: p.text("操作未完成，请重试。", "Couldn’t complete the action. Try again.")
+        }
+    }
+}
+
+enum DeviceToolsRoute {
+    case list, start(String), status(String), cancel(String), disconnect(String)
+    func request(_ node: String) -> (path: String, method: String) {
+        let path = "/api/v1/nodes/" + HTTPClient.segment(node) + "/tools"
+        switch self {
+        case .list: return (path, "GET")
+        case .start(let tool): return (path + "/" + HTTPClient.segment(tool) + "/login/start", "POST")
+        case .status(let session): return (path + "/login/" + HTTPClient.segment(session), "GET")
+        case .cancel(let session): return (path + "/login/" + HTTPClient.segment(session) + "/cancel", "POST")
+        case .disconnect(let tool): return (path + "/" + HTTPClient.segment(tool), "DELETE")
+        }
+    }
+    var isCancel: Bool { if case .cancel = self { true } else { false } }
+}
+
+@MainActor protocol DeviceToolsClient {
+    func request(_ route: DeviceToolsRoute, node: String) async throws -> Data
+    func authorizePreview(_ session: String)
+}
+
+struct RemoteDeviceToolsClient: DeviceToolsClient {
+    let auth: AuthService
+    let authorization: AuthService.DeviceToolsAuthorization
+    func request(_ route: DeviceToolsRoute, node: String) async throws -> Data {
+        try await auth.deviceToolsRequest(route, node: node, authorization: authorization)
+    }
+    func authorizePreview(_ session: String) {}
+}
+
+#if DEBUG
+@MainActor final class PreviewDeviceToolsClient: DeviceToolsClient {
+    private var snapshots: [String: [DeviceTool]]
+    private struct Attempt { let node: String; let expires: Date; var authorized = false }
+    private var pending: [String: Attempt] = [:]
+
+    init(nodes: [Node]) { snapshots = Dictionary(uniqueKeysWithValues: nodes.compactMap { n in n.tools.map { (n.id, $0) } }) }
+
+    func authorizePreview(_ session: String) { pending[session]?.authorized = true }
+
+    func request(_ route: DeviceToolsRoute, node: String) async throws -> Data {
+        let encoder = JSONEncoder()
+        func receipt() throws -> Data { try encoder.encode(DeviceToolsReceipt(node_id: node, tools: snapshots[node] ?? [])) }
+        func login(_ session: String, _ attempt: Attempt, status: String, showCode: Bool = false) throws -> Data {
+            try encoder.encode(DeviceToolLogin(session_id: session, node_id: node, tool: "github", status: status, flow: "device_code",
+                expires_at: ISO8601DateFormatter().string(from: attempt.expires), auth_url: showCode ? DeviceToolLogin.authorizationPage : nil,
+                user_code: showCode ? "DEMO-390A" : nil, tools: status == "completed" ? snapshots[node] : nil))
+        }
+        switch route {
+        case .list: return try receipt()
+        case .disconnect(let tool):
+            guard tool == "github", snapshots[node]?.first?.canDisconnect == true else { throw DeviceToolFailure.unavailable }
+            snapshots[node] = [.preview(.loggedOut)]
+            return try receipt()
+        case .start(let tool):
+            guard tool == "github", snapshots[node]?.first?.canSignIn == true else { throw DeviceToolFailure.unavailable }
+            pending = pending.filter { $0.value.expires > .now }
+            guard !pending.values.contains(where: { $0.node == node }) else { throw DeviceToolFailure.busy }
+            let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            let attempt = Attempt(node: node, expires: Date().addingTimeInterval(300))
+            pending[id] = attempt
+            return try login(id, attempt, status: "pending")
+        case .status(let id), .cancel(let id):
+            guard let attempt = pending[id], attempt.node == node else { throw DeviceToolFailure.loginNotFound }
+            if route.isCancel || attempt.expires <= .now || attempt.authorized {
+                pending.removeValue(forKey: id)
+                if route.isCancel { return try login(id, attempt, status: "canceled") }
+                if attempt.expires <= .now { return try login(id, attempt, status: "expired") }
+                snapshots[node] = [.preview(.loggedIn)]
+                return try login(id, attempt, status: "completed")
+            }
+            return try login(id, attempt, status: "pending", showCode: true)
+        }
+    }
+}
+#endif
+
+@MainActor final class DeviceToolsController: ObservableObject {
+    struct Context {
+        let node: String
+        let read: () -> Node?
+        let online: () -> Bool
+        let client: () async throws -> any DeviceToolsClient
+        let apply: ([DeviceTool], Bool) -> Void
+    }
+    enum Dialog { case login, disconnect }
+    @Published private(set) var dialog: Dialog?
+    @Published private(set) var code: String?
+    @Published private(set) var failure: DeviceToolFailure?
+    @Published private(set) var copied = false
+    @Published private(set) var disconnecting = false
+    private(set) var presentation: UUID?
+
+    private final class Attempt {
+        let context: Context
+        let tool: String
+        let limit: Date
+        let monotonicLimit: ContinuousClock.Instant
+        var deadline: Date
+        var client: (any DeviceToolsClient)?
+        var session: String?
+        init(context: Context, tool: String, now: Date, monotonic: ContinuousClock.Instant) {
+            self.context = context; self.tool = tool
+            limit = now.addingTimeInterval(300); deadline = limit; monotonicLimit = monotonic.advanced(by: .seconds(300))
+        }
+    }
+    private var context: Context?
+    private var attempt: Attempt?
+    private var bootstrap: Task<Void, Never>?
+    private var didBootstrap = false
+    private var poll: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var disconnect: Task<Void, Never>?
+    private var foreground = true
+    private let now: () -> Date
+    private let monotonic: () -> ContinuousClock.Instant
+    init(now: @escaping () -> Date = { .now }, monotonic: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.now = now; self.monotonic = monotonic
+    }
+
+    func attach(_ id: UUID, context: Context) {
+        if presentation == id { return }
+        detach()
+        presentation = id; self.context = context; didBootstrap = false
+        reconcile()
+    }
+    func detach(_ id: UUID? = nil) {
+        guard id == nil || presentation == id else { return }
+        close()
+        bootstrap?.cancel(); bootstrap = nil
+        context = nil; presentation = nil
+    }
+    func reconcile() {
+        guard let context, let id = presentation else { return }
+        guard let node = context.read(), node.showsDeviceTools else { detach(); return }
+        guard context.online() else { bootstrap?.cancel(); bootstrap = nil; close(); return }
+        guard node.tools?.isEmpty != false, !didBootstrap, foreground else { return }
+        didBootstrap = true
+        bootstrap = Task { [weak self] in
+            do {
+                let client = try await context.client()
+                try Task.checkCancellation()
+                let receipt: DeviceToolsReceipt = try await Self.read(client, .list, node.id)
+                guard !Task.isCancelled, self?.presentation == id, context.online(), receipt.node_id == node.id else { return }
+                context.apply(receipt.tools, true)
+            } catch { /* Tool status stays unknown. */ }
+        }
+    }
+    func setForeground(_ active: Bool) {
+        guard foreground != active else { return }
+        foreground = active
+        if !active {
+            poll?.cancel(); poll = nil; hideChallenge()
+        } else {
+            reconcile()
+            if let attempt, check(attempt), attempt.session != nil { schedule(attempt, after: .zero) }
+        }
+    }
+    func begin(_ id: UUID, _ tool: DeviceTool) {
+        guard presentation == id, dialog == nil, foreground, let context, context.online(),
+              let current = context.read()?.tools?.first(where: { $0.id == tool.id }) else { return }
+        if current.canDisconnect { dialog = .disconnect }
+        else if current.canSignIn { start(context, tool: current.id) }
+    }
+    func retry(_ id: UUID) {
+        guard presentation == id, foreground, dialog == .login, failure != nil, let context, context.online(),
+              let current = context.read()?.tools?.first(where: { $0.canSignIn }) else { return }
+        start(context, tool: current.id)
+    }
+    private func start(_ context: Context, tool: String) {
+        failure = nil; dialog = .login
+        let a = Attempt(context: context, tool: tool, now: now(), monotonic: monotonic())
+        attempt = a
+        armTimer(a)
+        // Do not cancel start in flight: its response may be the only way to release the session.
+        Task { [weak self] in
+            do {
+                let client = try await context.client()
+                guard self?.check(a) == true else { return }
+                a.client = client
+                let response: DeviceToolLogin = try await Self.read(client, .start(tool), context.node)
+                if let self, self.attempt === a { self.accept(response, a) }
+                else if Self.matches(response, a), response.status == "pending" { Self.release(a, response.session_id) }
+            } catch {
+                if self?.attempt === a { self?.fail(Self.failure(error)) }
+            }
+        }
+    }
+    private static func matches(_ response: DeviceToolLogin, _ a: Attempt) -> Bool {
+        response.validSessionID && response.node_id == a.context.node && response.tool == a.tool &&
+            (a.session == nil || a.session == response.session_id)
+    }
+    private func accept(_ response: DeviceToolLogin, _ a: Attempt) {
+        guard attempt === a else { return }
+        guard Self.matches(response, a) else { fail(.retry); return }
+        if response.status == "pending" { a.session = response.session_id }
+        else if ["completed", "expired", "failed", "canceled"].contains(response.status) { a.session = nil }
+        guard check(a) else { return }
+        guard response.flow == "device_code", let expiry = response.expiry,
+              !response.hasChallenge || response.challenge != nil else { fail(.retry); return }
+        switch response.status {
+        case "completed":
+            guard let tools = response.tools else { fail(.retry); return }
+            close(); a.context.apply(tools, false)
+        case "expired": fail(.expired)
+        case "failed", "canceled": fail(.retry)
+        case "pending":
+            a.deadline = min(a.deadline, expiry)
+            guard check(a) else { return }
+            let nextCode = foreground ? response.challenge : nil
+            if code != nextCode { hideChallenge(); code = nextCode }
+            armTimer(a)
+            if foreground { schedule(a, after: code == nil ? .milliseconds(600) : .milliseconds(1800)) }
+        default: fail(.retry)
+        }
+    }
+    private func check(_ a: Attempt) -> Bool {
+        guard attempt === a else { return false }
+        guard a.context.online() else { close(); return false }
+        guard now() < a.deadline, monotonic() < a.monotonicLimit else { fail(.expired); return false }
+        return true
+    }
+    private func schedule(_ a: Attempt, after delay: Duration) {
+        guard let session = a.session, let client = a.client else { return }
+        poll = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+                guard self?.check(a) == true else { return }
+                let response: DeviceToolLogin = try await Self.read(client, .status(session), a.context.node)
+                guard !Task.isCancelled else { return }
+                self?.accept(response, a)
+            } catch {
+                if !Task.isCancelled, self?.attempt === a { self?.fail(Self.failure(error)) }
+            }
+        }
+    }
+    private func armTimer(_ a: Attempt) {
+        timer?.cancel()
+        let remaining = min(monotonic().duration(to: a.monotonicLimit), .seconds(a.deadline.timeIntervalSince(now())))
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: remaining) } catch { return }
+            guard self?.attempt === a else { return }
+            self?.fail(.expired)
+        }
+    }
+    private static func release(_ a: Attempt, _ session: String) {
+        guard let client = a.client else { return }
+        Task { _ = try? await client.request(.cancel(session), node: a.context.node) }
+    }
+    private func hideChallenge() { code = nil; copied = false }
+    private func invalidate() {
+        let prior = attempt; attempt = nil
+        hideChallenge(); poll?.cancel(); poll = nil; timer?.cancel(); timer = nil
+        if let prior, let session = prior.session { Self.release(prior, session) }
+    }
+    private func fail(_ error: DeviceToolFailure) { invalidate(); failure = error }
+    func close(_ id: UUID? = nil) {
+        guard id == nil || presentation == id else { return }
+        invalidate(); disconnect?.cancel(); disconnect = nil
+        dialog = nil; disconnecting = false; failure = nil
+    }
+    func confirmDisconnect(_ id: UUID) {
+        guard presentation == id, foreground, dialog == .disconnect, !disconnecting, let context, context.online(),
+              let tool = context.read()?.tools?.first(where: { $0.canDisconnect }) else { return }
+        failure = nil; disconnecting = true
+        disconnect = Task { [weak self] in
+            do {
+                let client = try await context.client()
+                try Task.checkCancellation()
+                guard context.online() else { throw DeviceToolFailure.offline }
+                let receipt: DeviceToolsReceipt = try await Self.read(client, .disconnect(tool.id), context.node)
+                guard !Task.isCancelled, self?.presentation == id, context.online() else { return }
+                guard receipt.node_id == context.node else { throw DeviceToolFailure.retry }
+                self?.close(); context.apply(receipt.tools, false)
+            } catch {
+                guard !Task.isCancelled, self?.presentation == id else { return }
+                self?.failure = Self.failure(error); self?.disconnecting = false
+            }
+        }
+    }
+    func copyCode(_ id: UUID) {
+        guard presentation == id, foreground, let a = attempt, check(a), let code else { return }
+        let expiry = min(a.deadline, now().addingTimeInterval(60))
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: code]], options: [.localOnly: true, .expirationDate: expiry])
+        copied = true
+    }
+    func openAuthorization(_ id: UUID, preview: Bool, open: (URL) -> Void) {
+        guard presentation == id, foreground, let a = attempt, check(a), code != nil, let session = a.session else { return }
+        if preview {
+            a.client?.authorizePreview(session)
+            poll?.cancel(); schedule(a, after: .zero)
+        } else if let url = URL(string: DeviceToolLogin.authorizationPage) { open(url) }
+    }
+    static func read<T: Decodable>(_ client: any DeviceToolsClient, _ route: DeviceToolsRoute, _ node: String) async throws -> T {
+        // Don't retain decoder diagnostics; they may reference a challenge.
+        let data = try await client.request(route, node: node)
+        guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw DeviceToolFailure.retry }
+        return value
+    }
+    private static func failure(_ error: Error) -> DeviceToolFailure {
+        if let error = error as? DeviceToolFailure { return error }
+        if case SkiffError.http(let status, let code) = error { return .http(status, code: code) }
+        if case SkiffError.expired = error { return .forbidden }
+        if (error as? URLError)?.code == .timedOut { return .timeout }
+        return .retry
+    }
+}
+
+struct DeviceToolsSection: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @ObservedObject var controller: DeviceToolsController
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var presentation = UUID()
+    let node: Node
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SkiffSectionHeader(p.text("第三方工具", "Third-Party Tools"))
+                .accessibilityIdentifier("device-tools-heading")
+            if let tools = node.tools, !tools.isEmpty {
+                ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
+                    SkiffCard { row(tool) }
+                }
+            } else {
+                SkiffCard {
+                    Text(p.text("暂时无法获取工具状态", "Tool status unavailable"))
+                        .font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+        }
+        .onAppear { state.attachDeviceTools(presentation, node: node.id) }
+        .onDisappear { controller.detach(presentation) }
+        .onChange(of: node.online) { _, _ in controller.reconcile() }
+        .sheet(isPresented: Binding(get: { controller.presentation == presentation && controller.dialog != nil },
+                                    set: { if !$0 { controller.close(presentation) } })) {
+            modal.presentationDetents([.height(controller.dialog == .disconnect ? 175 : 265), .large])
+                .presentationDragIndicator(.visible)
+                .interactiveDismissDisabled(controller.disconnecting)
+        }
+    }
+
+    private func row(_ tool: DeviceTool) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: "powerplug").font(.system(size: 17)).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tool.id == "github" ? "GitHub" : (tool.name ?? "").isEmpty ? p.text("未知工具", "Unknown tool") : (tool.name ?? ""))
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1)
+                HStack(spacing: 5) {
+                    if tool.state == .loggedIn {
+                        Circle().fill(SkiffTheme.success).frame(width: 6, height: 6).accessibilityHidden(true)
+                    }
+                    Text(label(tool)).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                        .accessibilityIdentifier(tool.id == "github" ? "device-tool-github-status" : "device-tool-status")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if state.deviceToolsOnline(node), tool.canDisconnect || tool.canSignIn {
+                Button(tool.canDisconnect ? p.text("断开", "Disconnect") : p.text("远程登录", "Remote sign in")) {
+                    controller.begin(presentation, tool)
+                }
+                .buttonStyle(SkiffSecondaryButtonStyle())
+                .accessibilityIdentifier(tool.canDisconnect ? "device-tool-disconnect" : "device-tool-sign-in")
+            }
+        }
+    }
+
+    private func label(_ tool: DeviceTool) -> String {
+        switch tool.state {
+        case .loggedIn:
+            let account = tool.account_label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return account.isEmpty ? p.text("已登录", "Signed in") : "@" + account
+        case .loggedOut: return p.text("未登录", "Signed out")
+        case .notInstalled:
+            return tool.id == "github" ? p.text("未安装 · 请安装 GitHub CLI (gh)", "Not installed · Install GitHub CLI (gh)") : p.text("未安装", "Not installed")
+        case .unknown: return p.text("状态未知", "Status unknown")
+        }
+    }
+
+    private var modal: some View {
+        let disconnect = controller.dialog == .disconnect
+        return VStack(spacing: 0) {
+            SkiffSheetHeader(title: disconnect ? p.text("断开 GitHub？", "Disconnect GitHub?") : p.text("登录 GitHub", "Sign in to GitHub"),
+                             fill: SkiffTheme.floatingBg, leading: {
+                SkiffIconButton(symbol: "xmark", label: p.text("关闭", "Close")) { controller.close(presentation) }
+                    .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")
+            })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    if disconnect {
+                        Text(p.text("仅在此设备上退出 GitHub。", "This signs out of GitHub on this device only."))
+                        if let failure = controller.failure { errorLabel(failure) }
+                        Button(p.text("断开", "Disconnect")) { controller.confirmDisconnect(presentation) }
+                            .buttonStyle(SkiffDangerButtonStyle()).disabled(controller.disconnecting)
+                            .accessibilityIdentifier("device-tool-disconnect-confirm")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else if let failure = controller.failure {
+                        errorLabel(failure)
+                        Button(p.text("重试", "Try again")) { controller.retry(presentation) }
+                            .buttonStyle(SkiffSecondaryButtonStyle())
+                    } else if scenePhase == .active, let code = controller.code {
+                        Text(p.text("复制设备码，在 GitHub 授权页输入后返回。", "Copy the code, enter it on GitHub, then return here."))
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) { codeLabel(code); copyButton }
+                            VStack(alignment: .leading, spacing: 8) { codeLabel(code); copyButton }
+                        }
+                        Button(p.text("前往 GitHub 授权", "Continue to GitHub")) {
+                            controller.openAuthorization(presentation, preview: state.preview) { url in UIApplication.shared.open(url) }
+                        }
+                        .buttonStyle(SkiffPrimaryButtonStyle()).accessibilityIdentifier("device-tool-authorize")
+                        progress(p.text("等待授权…", "Waiting for authorization…"))
+                    } else {
+                        progress(p.text("正在获取授权码…", "Getting an authorization code…"))
+                    }
+                }
+                .font(.system(size: 14)).foregroundStyle(SkiffTheme.ink)
+                .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
+            }
+        }
+        .background(SkiffTheme.floatingBg.ignoresSafeArea())
+        .onDisappear { controller.close(presentation) }
+    }
+    private func codeLabel(_ code: String) -> some View {
+        Text(code).font(.system(size: 20, weight: .semibold, design: .monospaced)).privacySensitive()
+            .accessibilityIdentifier("device-tool-code")
+    }
+    private var copyButton: some View {
+        Button(controller.copied ? p.text("已复制", "Copied") : p.text("复制设备码", "Copy code")) { controller.copyCode(presentation) }
+            .buttonStyle(SkiffSecondaryButtonStyle()).accessibilityIdentifier("device-tool-copy")
+    }
+    private func errorLabel(_ error: DeviceToolFailure) -> some View {
+        Text(error.message(p)).foregroundStyle(SkiffTheme.danger)
+    }
+    private func progress(_ text: String) -> some View {
+        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).foregroundStyle(SkiffTheme.muted) }
+    }
+}

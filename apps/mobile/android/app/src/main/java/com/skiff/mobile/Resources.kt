@@ -561,6 +561,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     }
                                     if (ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
+                                NodeDetailSection.ThirdPartyTools -> DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (n.isCloud && model.workspace.cloudSetup != null) {
                                     model.workspace.cloudSetup?.let { setup ->
                                         if (setup.userManagedModels) CloudPanel(model, onboarding = false)

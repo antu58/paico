@@ -190,6 +190,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
+    private val toolsHttp = http.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
     private val chatHttp = http.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
 
     override suspend fun send(path: String, method: String, body: String?, headers: Map<String, String>): HttpReply =
@@ -205,7 +206,12 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                 gateway.hostHeader?.let { header("Host", it) }
                 headers.forEach { (key, value) -> header(key, value) }
             }.method(method, payload).build()
-            val client = if (path.endsWith("/chat")) chatHttp else http
+            val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
+            val client = when {
+                toolRequest -> toolsHttp
+                path.endsWith("/chat") -> chatHttp
+                else -> http
+            }
             val call = client.newCall(request)
             // A stale workspace read must release its snapshot mutex on foreground
             // reconnect, rather than waiting out a blocking socket/read timeout.
@@ -220,6 +226,14 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                             val raw = it.body?.string().orEmpty()
                             val value = if (raw.isBlank()) JsonObject() else runCatching { JsonParser.parseString(raw) }.getOrDefault(JsonObject())
                             if (!it.isSuccessful) {
+                                if (toolRequest && it.code != 401) {
+                                    val error = value.takeIf { json -> json.isJsonObject }?.asJsonObject
+                                    val code = listOf("code", "error").firstNotNullOfOrNull { field ->
+                                        error?.get(field)?.takeIf { item -> item.isJsonPrimitive && item.asJsonPrimitive.isString }?.asString
+                                    }
+                                    throw DeviceToolsException(DeviceToolFailure.http(it.code, code))
+                                }
+                                if (toolRequest) throw ApiFailure(it.code)
                                 val retryAfter = it.header("Retry-After")?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                                 throw ApiFailure(it.code, if (value.isJsonObject) value.asJsonObject else JsonObject(), retryAfter, path)
                             }
@@ -255,6 +269,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private val mutex = Mutex()
     private var challenge: LoginChallenge? = null
     private var session: TokenSession? = null
+    @Volatile private var ownerGeneration = 0L
     private var accountBearer: Pair<String, Long>? = null
     private val updates = MutableStateFlow<TokenSession?>(null)
     internal val sessions = updates.asStateFlow()
@@ -282,6 +297,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             "code" to authorization, "redirect_uri" to gateway.redirect, "code_verifier" to pending.verifier,
             "resource" to gateway.resource))
         val next = TokenSession.from(tokens, pending.identifier, gateway)
+        ownerGeneration++
         persist(next)
         accountBearer = null
         challenge = null
@@ -310,6 +326,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         } else { forget(); null }
     }
     private suspend fun forget() {
+        ownerGeneration++
         session = null; challenge = null; accountBearer = null
         updates.value = null
         withContext(NonCancellable + Dispatchers.IO) { store.clear() }
@@ -393,7 +410,8 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             send(accountToken(token))
         }
     }
-    private suspend fun active(rejected: String? = null): TokenSession = mutex.withLock {
+    private suspend fun active(rejected: String? = null, owner: Long? = null): TokenSession = mutex.withLock {
+        if (owner != null && owner != ownerGeneration) throw SessionExpired()
         val current = session ?: throw SessionExpired()
         if (current.token == rejected || !current.valid() || current.needsRefresh()) {
             try { refresh(current) }
@@ -421,6 +439,34 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         return try { send(current.token) } catch (e: ApiFailure) {
             if (e.status != 401) throw e
             send(active(current.token).token)
+        }
+    }
+    internal suspend fun deviceToolsClient(): DeviceToolsClient {
+        val (generation, fallback) = mutex.withLock { ownerGeneration to (session?.token ?: throw SessionExpired()) }
+        return object : DeviceToolsClient {
+            override suspend fun request(route: DeviceToolsRoute, node: String): JsonObject {
+                val path = route.path(node)
+                require(!path.contains('?') && !path.contains('#') && node !in listOf("", ".", ".."))
+                suspend fun send(token: String): JsonObject {
+                    val value = http.send(path, route.method, null, mapOf("Authorization" to "Bearer $token", "Cache-Control" to "no-store")).value
+                    return value.takeIf { it.isJsonObject }?.asJsonObject ?: throw DeviceToolsException(DeviceToolFailure.Retry)
+                }
+                // A delayed start may only cancel with this owner's credentials, not a replacement login.
+                val token = try { active(owner = generation).token }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { if (route is DeviceToolsRoute.Cancel) return send(fallback) else throw e }
+                if (generation != ownerGeneration) {
+                    if (route is DeviceToolsRoute.Cancel) return send(fallback)
+                    throw SessionExpired()
+                }
+                return try { send(token) } catch (e: ApiFailure) {
+                    if (route is DeviceToolsRoute.Cancel && e.status == 404) return JsonObject()
+                    if (e.status != 401) throw DeviceToolsException(DeviceToolFailure.from(e))
+                    val renewed = active(token, generation)
+                    if (generation != ownerGeneration) throw SessionExpired()
+                    send(renewed.token)
+                }
+            }
         }
     }
     private fun attachmentRequest(path: String, token: String): Request.Builder =

@@ -123,7 +123,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val default_worker_engine: String? = null, val ephemeral: Boolean = false,
                 val agent_probes: List<AgentProbe> = emptyList(),
                 @SerializedName("os_version") val osVersion: String? = null,
-                val alias: String = "") {
+                val alias: String = "", val tools: List<DeviceTool> = emptyList()) {
+    val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
     val isCloud get() = kind == "cloud" || device_type == "cloud"
@@ -157,7 +158,7 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.str("default_worker_engine").ifBlank { null }, row.str("ephemeral") == "true",
                 row.rows("agent_probes").map(AgentProbe::from),
                 row.get("os_version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-                    ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"))
+                    ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty())
         }
     }
 }
@@ -725,6 +726,12 @@ class Repository(
         try { objectAt(path, method, body) }
         catch (e: SessionExpired) { throw e }
         catch (e: ApiFailure) { throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable) }
+
+    internal suspend fun deviceToolsClient(): DeviceToolsClient = when (val source = endpoint) {
+        is PreviewEndpoint -> source.deviceToolsClient
+        is AuthClient -> source.deviceToolsClient()
+        else -> throw DeviceToolsException(DeviceToolFailure.Unavailable)
+    }
 
     internal suspend fun cloudAgents() = CloudCatalog.from(cloudObject("/cloud/agents"))
     internal suspend fun startCloudLogin(engine: CloudEngine) =

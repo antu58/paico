@@ -21,6 +21,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         Instant.now().plusSeconds(hours * 3600 + minutes * 60).toString()
     private val agents = mutableListOf(
         Node("cloud", t("云电脑", "Cloud Computer"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
+            tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn)),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), scope = "shared"),
             agents = listOf(NodeAgent("cloud-codex", "codex", "Codex", ready = true,
                 quota = AgentQuota(scope = "shared", windows = listOf(QuotaWindow("7天窗口", 10.0, resetIn(120))))),
@@ -34,7 +35,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 ModelCapability("claude-sonnet-4.6", supported_thinking_levels = listOf("medium", "high"), default_thinking = "medium")),
                 default_model = "gemini-3", default_thinking = "high"))),
         Node("demo-mac", "Mac Studio", true, listOf("codex"), "desktop", true, true, true, true, owned = true, default_worker_engine = "codex",
-            osVersion = "macOS 15.4",
+            osVersion = "macOS 15.4", tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedOut)),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), memory_used_bytes = gib(16), memory_total_bytes = gib(32), scope = "user"),
             agents = listOf(NodeAgent("codex", "codex", "Codex", ready = true, quota = AgentQuota(scope = "user", label = "Codex",
                     windows = listOf(QuotaWindow("5小时窗口", 22.0, resetIn(3)), QuotaWindow("7天窗口", 54.0, resetIn(113))))),
@@ -54,14 +55,25 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 AgentProbe("claude", true, false, status = "unavailable"),
                 AgentProbe("gemini", false, false, status = "not_installed"),
                 AgentProbe("zcode", false, false, status = "not_installed"))),
-        Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true),
+        Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true,
+            tools = listOf(DeviceTool.preview(DeviceTool.State.NotInstalled))),
         Node("demo-linux", "Linux", false, listOf("codex"), "server", true, true, true, owned = true,
-            osVersion = "Ubuntu 24.04 LTS", metrics = NodeMetrics(cpu_percent = 85.0, gpu_percent = 42.0, gpu_name = "NVIDIA GPU",
+            osVersion = "Ubuntu 24.04 LTS", tools = listOf(DeviceTool.preview(DeviceTool.State.NotInstalled)), metrics = NodeMetrics(cpu_percent = 85.0, gpu_percent = 42.0, gpu_name = "NVIDIA GPU",
                 disk_used_bytes = gib(90), disk_total_bytes = gib(100), scope = "user"),
             agent_probes = listOf(AgentProbe("codex", true, true), AgentProbe("claude", true, false, status = "unavailable"))),
         Node("demo-ios", "iPhone 16 Pro Max · Personal Development Device", true, emptyList(), "ios", supports_file_transfer = true, owned = true, osVersion = "iOS 18.4", alias = "Personal iPhone"),
         Node("browser-preview", "Safari · iPad", true, emptyList(), "browser", owned = true, ephemeral = true, osVersion = "iPadOS · Safari"))
     private val data = mutableMapOf<String, MutableList<JsonObject>>()
+    private val toolPreview = PreviewDeviceTools({ id -> agents.firstOrNull { it.node_id == id } }) { id, tools ->
+        val index = agents.indexOfFirst { it.node_id == id }
+        if (index >= 0) agents[index] = agents[index].copy(tools = tools)
+    }
+    internal val deviceToolsClient = object : DeviceToolsClient {
+        override suspend fun request(route: DeviceToolsRoute, node: String): JsonObject = synchronized(this@PreviewEndpoint) {
+            toolPreview.request(route, node)
+        }
+        override fun authorizePreview(session: String) = toolPreview.authorize(session)
+    }
     private val resetCards = mutableMapOf<Pair<String, String>, List<CodexResetCredit>>()
     private val resetAttempts = mutableMapOf<Triple<String, String, String>, com.google.gson.JsonElement>()
     private fun resetCredits(node: String, agentId: String, method: String, operation: String?, input: JsonObject): com.google.gson.JsonElement = synchronized(this) {

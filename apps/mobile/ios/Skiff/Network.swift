@@ -275,7 +275,16 @@ struct HTTPClient {
                   headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
+        let pathParts = path.split(separator: "/")
+        let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
         var req = URLRequest(url: url)
+        if deviceTools {
+            guard url.query == nil, url.fragment == nil else { throw SkiffError.invalidResponse }
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+            req.httpShouldHandleCookies = false
+            req.timeoutInterval = 25
+        }
         req.httpMethod = method
         req.httpBody = body
         if url.path.hasPrefix("/identity-api/") || url.path == "/oauth2/token" {
@@ -292,10 +301,10 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transport.data(for: req)
+            (data, response) = try await transport.data(for: req, delegate: deviceTools ? NoRedirect() : nil)
         } catch {
-            let idempotent = method == "GET" ||
-                (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read"))
+            let idempotent = !deviceTools && (method == "GET" ||
+                (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
             guard idempotent, MobileConnectionFailure.canReplay(error), !Task.isCancelled, await isForeground() else { throw error }
             try await Task.sleep(for: .milliseconds(250))
             guard await isForeground() else { throw error }
@@ -306,6 +315,11 @@ struct HTTPClient {
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            if deviceTools {
+                if http.statusCode == 401 { throw SkiffError.http(401, "") }
+                if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
+                throw DeviceToolFailure.http(http.statusCode, code: failure?.code ?? failure?.error)
+            }
             if url.path.hasPrefix("/api/v1/cloud/"), http.statusCode != 401 {
                 // Never pass login endpoint diagnostics or user input into a presentable error.
                 throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
@@ -577,6 +591,39 @@ actor AuthService {
             guard generation == current else { throw SkiffError.expired }
             return result
         }
+    }
+    struct DeviceToolsAuthorization: Sendable {
+        fileprivate let generation: Int
+        fileprivate let fallback: String
+    }
+    func deviceToolsAuthorization() throws -> DeviceToolsAuthorization {
+        guard let session else { throw SkiffError.expired }
+        return .init(generation: generation, fallback: session.token)
+    }
+    func deviceToolsRequest(_ route: DeviceToolsRoute, node: String, authorization: DeviceToolsAuthorization) async throws -> Data {
+        let (path, method) = route.request(node)
+        // A stale attempt may only release its own session, never use the next owner's bearer.
+        func send(_ token: String) async throws -> Data {
+            try Task.checkCancellation()
+            return try await http.request(path, method: method, token: token)
+        }
+        let current: AuthSession
+        do {
+            guard generation == authorization.generation else { throw SkiffError.expired }
+            current = try await validSession()
+            guard generation == authorization.generation else { throw SkiffError.expired }
+        } catch {
+            if route.isCancel { return try await send(authorization.fallback) }
+            throw error
+        }
+        do { return try await send(current.token) }
+        catch SkiffError.http(401, _) {
+            guard generation == authorization.generation else { throw SkiffError.expired }
+            let renewed = try await validSession(rejectedToken: current.token)
+            guard generation == authorization.generation else { throw SkiffError.expired }
+            return try await send(renewed.token)
+        }
+        // Don't discard a late start receipt here: the controller uses its ID to cancel.
     }
     func binary(_ path: String, method: String = "GET", body: Data? = nil, headers: [String: String] = [:], contentType: String = "application/octet-stream") async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }

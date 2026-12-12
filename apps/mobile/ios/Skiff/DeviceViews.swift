@@ -471,6 +471,11 @@ struct NodeDetail: View {
                         }
                     }
 
+                    if node.showsDeviceTools, let account = state.workspace.account {
+                        DeviceToolsSection(controller: state.deviceTools, node: node)
+                            .id([account.user_id, account.subject, node.id])
+                    }
+
                     if node.isCloud, let setup = state.workspace.cloudSetup {
                         if setup.user_managed_models { CloudPanel(onboarding: false) }
                         else { PlatformCloudModels(setup: setup) }

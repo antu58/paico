@@ -401,9 +401,10 @@ internal fun LinearInput(
 internal fun LinearDialog(
     onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit
 ) {
-    KeyboardDismissDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    KeyboardDismissDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = securePolicy)) {
         Surface(
             modifier = modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
             shape = LinearTokens.floating, color = linear.floating,

@@ -184,6 +184,34 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } catch (e: SessionExpired) { resetWorkspace(); throw e }
     }
     private var repository: Repository? = null
+    internal val deviceTools = DeviceToolsController(viewModelScope)
+    private var toolNetworkAvailable by mutableStateOf(true)
+
+    internal fun setToolNetworkAvailable(available: Boolean) {
+        toolNetworkAvailable = available
+        deviceTools.reconcile()
+    }
+
+    internal fun deviceToolsOnline(node: Node) = node.showsDeviceTools && node.online && (preview || toolNetworkAvailable)
+
+    internal fun attachDeviceTools(presentation: Any, node: String) {
+        val account = workspace.account ?: return
+        val repo = repository ?: return
+        fun read(): Node? {
+            if (repo !== repository || workspace.account?.subject != account.subject || workspace.account?.user_id != account.user_id) return null
+            val current = workspace.nodes.firstOrNull { it.node_id == node && it.showsDeviceTools } ?: return null
+            return if (deviceToolsOnline(current)) current else current.copy(online = false)
+        }
+        deviceTools.attach(presentation, DeviceToolsController.Context(node, ::read, client = {
+            if (read() == null) throw DeviceToolsException(DeviceToolFailure.Forbidden)
+            repo.deviceToolsClient()
+        }, apply = { tools, bootstrap ->
+            val current = read()
+            if (current != null && (!bootstrap || current.tools.isEmpty()) && tools != current.tools) {
+                workspace = workspace.copy(nodes = workspace.nodes.map { if (it.node_id == node) it.copy(tools = tools) else it })
+            }
+        }))
+    }
     internal val cloudRepository get() = repository
     internal val cloudScope get() = viewModelScope
     internal var cloudRefresh by mutableLongStateOf(0)
@@ -945,6 +973,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         startRealtime()
     }
     fun logout() = launchAction {
+        deviceTools.detach()
         stopRealtime()
         authJob?.cancel(); authJob = null
         nodeOperations?.close()
@@ -953,6 +982,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        deviceTools.detach()
         pendingReadIds.clear()
         push.abandon(); pushLinks.clear()
         pushSequence++; pushNavigationJob?.cancel(); pushNavigationJob = null
@@ -999,6 +1029,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun setActive(value: Boolean) {
         if (foreground != value) sceneGeneration++
         active = value; foreground = value
+        deviceTools.setForeground(value)
         if (value) { nodeOperations?.start(); reconnectRealtime(); consumePushLink() }
         else stopRealtime()
     }
@@ -1160,6 +1191,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val ended = liveChatStreams.terminalTurns
             val checkedTurns = liveChatStreams.activeTurns
             sessionIds = sessionIds + ended.keys
+            val baseTools = workspace.nodes.filter { it.showsDeviceTools }.associate { it.node_id to it.tools }
             val next = repo.load(workspace, refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
                 refreshProjects = refreshProjects, refreshProfile = refreshProfile, refreshCloud = refreshCloud)
             if (repository !== repo) return@withLock
@@ -1180,7 +1212,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             liveChatStreams = liveChatStreams.reconcile(next.sessions, ended,
                 if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges)
-            applyWorkspace(next, repo)
+            applyWorkspace(next, repo, baseTools)
             if (refreshProjects) projectHistoryRevision++
         } catch (e: Exception) {
             if (repository === repo) {
@@ -1195,7 +1227,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             throw e
         }
     }
-    private suspend fun applyWorkspace(next: Workspace, repo: Repository) {
+    private suspend fun applyWorkspace(next: Workspace, repo: Repository, baseTools: Map<String, List<DeviceTool>>) {
         val removedBots = workspace.bots.map { it.id }.toSet() - next.bots.map { it.id }.toSet()
         removedBots.forEach { id -> memberProfileJobs.remove(id)?.cancel() }
         memberProfileDrafts = memberProfileDrafts - removedBots
@@ -1240,6 +1272,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removedSessions.forEach(::clearSessionAttachments)
         val previousUserId = workspace.account?.user_id
         val nextUserId = next.account?.user_id
+        if (!sameAccount) deviceTools.detach()
         if (previousUserId != null && !sameAccount) {
             attachmentDrafts = emptyMap()
             attachmentPickerTarget = null
@@ -1254,7 +1287,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
         val profileChanged = workspace.profile != next.profile
         val removedSkills = workspace.userSkills.map { it.id }.toSet() - next.userSkills.map { it.id }.toSet()
-        if (workspace != next) workspace = next
+        val projection = if (sameAccount) {
+            val last = workspace.nodes.filter { it.showsDeviceTools && it.tools.isNotEmpty() }.associateBy { it.node_id }
+            next.copy(nodes = next.nodes.map { node ->
+                // Don't let an omitted node domain or an older in-flight projection undo a local receipt.
+                if (node.showsDeviceTools && (node.tools.isEmpty() || node.tools == baseTools[node.node_id])) {
+                    last[node.node_id]?.let { node.copy(tools = it.tools) } ?: node
+                } else node
+            })
+        } else next
+        if (workspace != projection) workspace = projection
+        deviceTools.reconcile()
         if (profileChanged) {
             val targetUserId = next.profile?.user_id?.ifBlank { nextUserId.orEmpty() } ?: nextUserId.orEmpty()
             if (targetUserId.isNotBlank()) {
@@ -2426,6 +2469,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {
+        deviceTools.detach()
         nodeOperations?.close()
         previewChatEndpoint?.disableLiveChat()
         stopRealtime()

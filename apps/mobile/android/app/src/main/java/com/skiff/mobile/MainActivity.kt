@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (lastNetwork != network) {
                     lastNetwork = network; validated = false
+                    if (::model.isInitialized) model.setToolNetworkAvailable(true)
                     recoverNetwork(network)
                 }
             }
@@ -178,7 +179,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         override fun onLost(network: android.net.Network) {
-            runOnUiThread { if (lastNetwork == network) { lastNetwork = null; validated = false; lastRecoveryNetwork = null } }
+            runOnUiThread {
+                if (lastNetwork == network) {
+                    lastNetwork = null; validated = false; lastRecoveryNetwork = null
+                    if (::model.isInitialized) model.setToolNetworkAvailable(false)
+                }
+            }
         }
     }
 
@@ -186,6 +192,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         val manager = getSystemService(android.net.ConnectivityManager::class.java)
         lastNetwork = manager.activeNetwork
+        if (::model.isInitialized) model.setToolNetworkAvailable(lastNetwork != null)
         validated = manager.getNetworkCapabilities(lastNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         runCatching { manager.registerDefaultNetworkCallback(networkCallback) }.onSuccess { networkManager = manager }
     }
