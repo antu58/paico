@@ -49,8 +49,8 @@ class Stage2TasksWorkspaceUiTest {
             ready { model.signedIn && model.preview }
 
             // 1. Workspace configuration confirmation card in chat
-            compose.runOnIdle { model.openChat("bot-1", "s-workspace-stage2") }
-            ready { model.viewedConversation == "s-workspace-stage2" }
+            compose.runOnIdle { model.openChat("bot-1", "session-workspace-stage2") }
+            ready { model.viewedConversation == "session-workspace-stage2" }
             compose.onNodeWithTag("workspace-action-wa-preview-update").assertIsDisplayed()
             compose.onNodeWithText("工作台配置确认").assertIsDisplayed()
             compose.onNodeWithText("同时挂载于：项目协调员、研究助手", substring = true).assertIsDisplayed()
@@ -83,14 +83,14 @@ class Stage2TasksWorkspaceUiTest {
             compose.runOnIdle { model.page = Page.Projects }
             compose.waitForIdle()
             compose.onNodeWithTag("project-tile-p-3").assertIsDisplayed()
-            compose.onNodeWithTag("structured-task-t-preview-api", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("structured-task-task-preview-api", useUnmergedTree = true).assertIsDisplayed()
             shot(theme, "03-projects-grid")
 
             // 5. Project detail (p-1 Skiff): structured tasks, nested activities, independent activity
             compose.runOnIdle { model.openProject("p-1", "project") }
             compose.waitForIdle()
             compose.onNodeWithTag("project-detail-p-1").assertIsDisplayed()
-            compose.onNodeWithTag("structured-task-t-preview-release").assertIsDisplayed()
+            compose.onNodeWithTag("structured-task-task-preview-release").assertIsDisplayed()
             compose.onNodeWithText("发布前界面验收").assertIsDisplayed()
             compose.onNodeWithTag("project-activity-device_run-w-stage2-run").assertIsDisplayed()
             compose.onAllNodesWithText("Mac Studio").onFirst().assertIsDisplayed()
@@ -99,10 +99,10 @@ class Stage2TasksWorkspaceUiTest {
             // 6. Expand Past tasks (on-demand history)
             compose.onNodeWithTag("project-task-history-p-1").performScrollTo().performClick()
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithTag("structured-task-t-preview-history").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithTag("structured-task-task-preview-history").fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("structured-task-t-preview-history").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithTag("task-more-t-preview-history").assertIsEnabled()
+            compose.onNodeWithTag("structured-task-task-preview-history").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("task-more-task-preview-history").assertIsEnabled()
             shot(theme, "05-project-history")
 
             // 7. Scroll to Devices section & verify purpose note + dialog
@@ -132,8 +132,8 @@ class Stage2TasksWorkspaceUiTest {
             }
 
             // 8. Task actions: Edit, Complete, Cancel (with has_active_workers confirmation dialog)
-            compose.onNodeWithTag("task-more-t-preview-docs").performScrollTo().performClick()
-            compose.onNodeWithTag("task-action-edit-t-preview-docs").performClick()
+            compose.onNodeWithTag("task-more-task-preview-docs").performScrollTo().performClick()
+            compose.onNodeWithTag("task-action-edit-task-preview-docs").performClick()
             compose.onNodeWithTag("task-edit-dialog").assertIsDisplayed()
             compose.onNodeWithTag("task-edit-title").performTextReplacement("整理上线核对单")
             compose.onNodeWithTag("task-edit-save").performClick()
@@ -142,21 +142,21 @@ class Stage2TasksWorkspaceUiTest {
             }
             compose.onNodeWithText("整理上线核对单").performScrollTo().assertIsDisplayed()
 
-            compose.onNodeWithTag("task-more-t-preview-docs").performScrollTo().performClick()
-            compose.onNodeWithTag("task-action-complete-t-preview-docs").performClick()
+            compose.onNodeWithTag("task-more-task-preview-docs").performScrollTo().performClick()
+            compose.onNodeWithTag("task-action-complete-task-preview-docs").performClick()
             compose.waitUntil(10_000) {
                 model.workspace.projects.single { it.id == "p-1" }.resolvedActiveTasks(model.workspace)
-                    .none { it.id == "t-preview-docs" }
+                    .none { it.id == "task-preview-docs" }
             }
 
-            compose.onNodeWithTag("task-more-t-preview-release").performScrollTo().performClick()
-            compose.onNodeWithTag("task-action-cancel-t-preview-release").performClick()
+            compose.onNodeWithTag("task-more-task-preview-release").performScrollTo().performClick()
+            compose.onNodeWithTag("task-action-cancel-task-preview-release").performClick()
             compose.onNodeWithTag("task-cancel-dialog").assertIsDisplayed()
             shot(theme, "08-task-cancel-dialog")
-            compose.onNodeWithTag("task-cancel-confirm-t-preview-release").performClick()
+            compose.onNodeWithTag("task-cancel-confirm-task-preview-release").performClick()
             compose.waitUntil(10_000) {
                 model.workspace.projects.single { it.id == "p-1" }.resolvedActiveTasks(model.workspace)
-                    .none { it.id == "t-preview-release" }
+                    .none { it.id == "task-preview-release" }
             }
             // Device run continues uninterrupted after task cancellation
             assertEquals("running", model.workspace.workers.single { it.id == "w-stage2-run" }.status)
@@ -164,8 +164,8 @@ class Stage2TasksWorkspaceUiTest {
             compose.waitForIdle()
 
             // 9. Confirm update_skill workspace action card settles to 已确认
-            compose.runOnIdle { model.openChat("bot-1", "s-workspace-stage2") }
-            ready { model.viewedConversation == "s-workspace-stage2" }
+            compose.runOnIdle { model.openChat("bot-1", "session-workspace-stage2") }
+            ready { model.viewedConversation == "session-workspace-stage2" }
             compose.onNodeWithTag("workspace-action-confirm-wa-preview-update").performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag("workspace-action-confirm-wa-preview-update").fetchSemanticsNodes().isEmpty()
@@ -180,8 +180,8 @@ class Stage2TasksWorkspaceUiTest {
             model.enterPreview(PreviewEndpoint(true))
         }
         ready { model.signedIn && model.preview }
-        compose.runOnIdle { model.openChat("bot-1", "s-workspace-stage2") }
-        ready { model.viewedConversation == "s-workspace-stage2" }
+        compose.runOnIdle { model.openChat("bot-1", "session-workspace-stage2") }
+        ready { model.viewedConversation == "session-workspace-stage2" }
         compose.onNodeWithText("Workspace configuration confirmation").assertIsDisplayed()
         compose.runOnIdle { model.openProject("p-1", "project") }
         compose.waitForIdle()

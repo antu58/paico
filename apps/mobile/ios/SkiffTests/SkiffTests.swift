@@ -8354,10 +8354,10 @@ final class GlobalSearchTests: XCTestCase {
         // Same session owns parallel tasks across two different projects
         let indTasks = state.workspace.activeTasks(for: pInd)
         let grpTasks = state.workspace.activeTasks(for: pGrp)
-        XCTAssertEqual(indTasks.count, 3)
-        XCTAssertEqual(grpTasks.count, 1)
-        XCTAssertEqual(indTasks.first?.session_id, "session-stage2-shared")
-        XCTAssertEqual(grpTasks.first?.session_id, "session-stage2-shared")
+        XCTAssertEqual(indTasks.count, 4)
+        XCTAssertEqual(grpTasks.count, 2)
+        XCTAssertEqual(indTasks.first?.session_id, "session-workspace-stage2")
+        XCTAssertEqual(grpTasks.first?.session_id, "session-workspace-stage2")
 
         // All 3 nested activity types + independent unlinked activities
         let nestedTypes = Set(indTasks.flatMap(\.activities).map(\.activity_type))
@@ -8367,21 +8367,21 @@ final class GlobalSearchTests: XCTestCase {
 
         // Past history loading
         let historyBefore = try await state.loadProjectTasksHistory(pInd.id)
-        XCTAssertEqual(historyBefore.map(\.id), ["task-stage2-history"])
+        XCTAssertEqual(historyBefore.map(\.id), ["task-preview-history"])
 
         // Edit task
-        let editErr = await state.editProjectTask("task-stage2-docs", title: "整理上线检查清单", summary: "全部检查已汇总。")
+        let editErr = await state.editProjectTask("task-preview-docs", title: "整理上线检查清单", summary: "全部检查已汇总。")
         XCTAssertNil(editErr)
-        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.tasks?.first(where: { $0.id == "task-stage2-docs" })?.title, "整理上线检查清单")
+        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.tasks?.first(where: { $0.id == "task-preview-docs" })?.title, "整理上线检查清单")
 
         // Complete task moves it out of active into history
-        let completeErr = await state.completeProjectTask("task-stage2-docs")
+        let completeErr = await state.completeProjectTask("task-preview-docs")
         XCTAssertNil(completeErr)
         let historyAfterComplete = try await state.loadProjectTasksHistory(pInd.id)
-        XCTAssertTrue(historyAfterComplete.contains { $0.id == "task-stage2-docs" && $0.status == "done" })
+        XCTAssertTrue(historyAfterComplete.contains { $0.id == "task-preview-docs" && $0.status == "done" })
 
         // Cancel task with active device_run keeps worker running and emits 5s warning toast
-        let cancelErr = await state.cancelProjectTask("task-stage2-release")
+        let cancelErr = await state.cancelProjectTask("task-preview-release")
         XCTAssertNil(cancelErr)
         XCTAssertTrue(state.workspace.workers.first(where: { $0.id == "worker-stage2-run" })?.active == true)
         XCTAssertTrue(state.operationToasts.contains { $0.title.contains("设备仍在执行") && $0.displayDurationMs == 5000 })
@@ -8405,10 +8405,10 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(expErr, "配置已变化，确认卡已失效，请重新提出。")
         XCTAssertEqual(state.conversations.first(where: { $0.id == "session-stage2-expired" })?.messages.last?.card_status, "expired")
 
-        let updateAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-shared" })?.messages.last?.workspaceAction)
-        let confirmErr = await state.answerWorkspaceAction(sessionID: "session-stage2-shared", messageID: "workspace-stage2-update", action: updateAction, choice: "confirm")
+        let updateAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-workspace-stage2" })?.messages.last?.workspaceAction)
+        let confirmErr = await state.answerWorkspaceAction(sessionID: "session-workspace-stage2", messageID: "workspace-stage2-update", action: updateAction, choice: "confirm")
         XCTAssertNil(confirmErr)
-        XCTAssertEqual(state.conversations.first(where: { $0.id == "session-stage2-shared" })?.messages.last?.card_status, "confirmed")
+        XCTAssertEqual(state.conversations.first(where: { $0.id == "session-workspace-stage2" })?.messages.last?.card_status, "confirmed")
 
         let deleteAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-delete" })?.messages.last?.workspaceAction)
         let cancelCardErr = await state.answerWorkspaceAction(sessionID: "session-stage2-delete", messageID: "workspace-stage2-delete", action: deleteAction, choice: "cancel")
@@ -8417,9 +8417,9 @@ final class GlobalSearchTests: XCTestCase {
 
         // Task & activity jump to source session
         await state.openProjectTask(grpTasks[0])
-        XCTAssertEqual(state.navigationRequest?.conversation, "session-stage2-shared")
+        XCTAssertEqual(state.navigationRequest?.conversation, "session-workspace-stage2")
         await state.openProjectActivity(state.workspace.independentActivities(for: pInd)[0])
-        XCTAssertEqual(state.navigationRequest?.conversation, "session-stage2-shared")
+        XCTAssertEqual(state.navigationRequest?.conversation, "session-workspace-stage2")
     }
 
     @MainActor func testStage2SSETaskUpdatedRefreshesProjectsDomainAndHistoryRevision() async throws {
@@ -8470,6 +8470,151 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertGreaterThan(app.projectHistoryRevision, revBefore)
         XCTAssertTrue(lock.withLock { deltaQueries.contains { $0.contains("domains=projects") || $0.contains("projects") } })
         await app.setSceneActive(false)
+    }
+}
+
+final class ProjectTaskCodesTests: XCTestCase {
+    func testCodeAndSevenStatesDecodeWithoutDroppingLegacyRows() throws {
+        let states = ["planned", "todo", "doing", "needs-you", "blocked", "done", "canceled"]
+        let rows = try states.map { status in
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": "stable", "project_id": "project", "status": status,
+                "code": "T-001", "title": "Deploy preview", "bot_id": "", "session_id": ""
+            ])
+            return try JSONDecoder().decode(ProjectTask.self, from: data)
+        }
+        XCTAssertEqual(rows.filter(\.isActive).count, 5)
+        XCTAssertEqual(rows.filter(\.isInProgress).count, 4)
+        XCTAssertEqual(rows.filter(\.isPlanned).count, 1)
+        XCTAssertTrue(rows[0].matches(" t-001 "))
+        XCTAssertTrue(rows[0].matches("PREVIEW"))
+        XCTAssertFalse(rows[0].matches("t-1"))
+        let old = try JSONDecoder().decode(ProjectTask.self, from:
+            Data(#"{"id":"legacy","project_id":"p","title":"Old","status":"future"}"#.utf8))
+        XCTAssertEqual(old.id, "legacy")
+        XCTAssertEqual(old.code, "")
+        XCTAssertTrue(old.isActive)
+        XCTAssertFalse(old.isInProgress)
+        XCTAssertFalse(old.isPlanned)
+        let queue = [
+            ProjectTask(id: "b", project_id: "p", title: "B", status: "planned", created_at: "2026-12-12T10:00:00.1Z"),
+            ProjectTask(id: "a", project_id: "p", title: "A", status: "planned", created_at: "2026-12-12T10:00:00.1Z"),
+            ProjectTask(id: "c", project_id: "p", title: "C", status: "planned", created_at: "2026-12-12T10:00:00Z")
+        ]
+        XCTAssertEqual(queue.planQueue.map(\.id), ["c", "a", "b"])
+    }
+
+    @MainActor func testPreviewStartCancelSearchCreateAndReopen() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        await app.startPreview(includeStage2: true)
+        let workers = app.workspace.workers
+        let activities = app.workspace.activities
+        XCTAssertEqual(app.workspace.tasks?.count, 6)
+        XCTAssertEqual(app.workspace.tasks?.filter(\.isInProgress).count, 4)
+        XCTAssertEqual(app.workspace.tasks?.planQueue.map(\.code), ["T-007", "T-006"])
+        XCTAssertEqual(app.workspace.items.compactMap(\.code), ["T-008", "T-009", "T-010"])
+        let startError = await app.startProjectTask("task-preview-plan")
+        XCTAssertNil(startError)
+        XCTAssertEqual(app.workspace.tasks?.first(where: { $0.code == "T-006" })?.status, "doing")
+        XCTAssertEqual(app.workspace.tasks?.count, 6)
+        XCTAssertEqual(app.workspace.workers, workers)
+        XCTAssertEqual(app.workspace.activities, activities)
+        let cancelError = await app.cancelProjectTask("task-preview-notes")
+        XCTAssertNil(cancelError)
+        XCTAssertEqual(app.workspace.tasks?.count, 5)
+        let results = PreviewWorkspaceSearch.search(.init(query: "t-007", scope: .projects),
+            workspace: app.workspace, sessions: app.conversations, chinese: false)
+        let hit = try XCTUnwrap(results.projects.first)
+        XCTAssertEqual(hit.matched_field, "task_code")
+        XCTAssertEqual(hit.target, .projectTask(projectID: "preview-project", code: "T-007"))
+        try await app.prepareSearchTarget(hit.target)
+        let history = try await app.loadProjectTasksHistory("preview-project")
+        XCTAssertEqual(history.first?.status, "canceled")
+        XCTAssertNotNil(history.first?.closed_at)
+        let createError = await app.createProjectTask("preview-independent", title: " Review delivery ", description: "Optional context")
+        XCTAssertNil(createError)
+        let created = try XCTUnwrap(app.workspace.tasks?.first(where: { $0.code == "T-011" }))
+        XCTAssertEqual(created.title, "Review delivery")
+        XCTAssertTrue(created.isPlanned)
+        XCTAssertTrue((created.bot_id ?? "").isEmpty && (created.session_id ?? "").isEmpty)
+        let cancelNew = await app.cancelProjectTask(created.id)
+        XCTAssertNil(cancelNew)
+        await app.refresh()
+        let createAgain = await app.createProjectTask("preview-project", title: "Second", description: "")
+        XCTAssertNil(createAgain)
+        XCTAssertTrue(app.workspace.tasks?.contains(where: { $0.code == "T-012" }) == true)
+        let old = try XCTUnwrap(app.workspace.projectTaskHistory["preview-independent"]?.first(where: { $0.code == "T-005" }))
+        let reopenError = await app.reopenProjectTask(old.id)
+        XCTAssertNil(reopenError)
+        let reopened = try XCTUnwrap(app.workspace.tasks?.first(where: { $0.id == old.id }))
+        XCTAssertEqual(reopened.code, old.code)
+        XCTAssertEqual(reopened.status, "doing")
+        XCTAssertNil(reopened.closed_at)
+    }
+
+    @MainActor func testRepositoryTaskPathsAndTopLevelMutationResponses() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
+        _ = try await repo.auth.restore()
+        MockProtocol.respond = { request in
+            let url = try XCTUnwrap(request.url)
+            let status: String
+            let code: String
+            switch (request.httpMethod, url.path) {
+            case ("GET", "/api/v1/tasks"), ("GET", "/api/v1/projects/p/tasks"):
+                let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                XCTAssertEqual(params?.first { $0.name == "status" }?.value, "all")
+                XCTAssertEqual(params?.first { $0.name == "task_code" }?.value, "t-007")
+                XCTAssertEqual(params?.first { $0.name == "task_id" }?.value, "fixture-id")
+                return (200, MockProtocol.json(["tasks": [
+                    ["id": "fixture-id", "code": "T-007", "project_id": "p", "title": "Notes", "status": "canceled"]
+                ], "activities": []]))
+            case ("POST", "/api/v1/projects/p/tasks"):
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["title": "New", "description": "Optional", "status": "planned"])
+                status = "planned"; code = "T-011"
+            case ("POST", "/api/v1/tasks/t-007/start"), ("POST", "/api/v1/tasks/t-007/reopen"):
+                status = "doing"; code = "T-007"
+            case ("POST", "/api/v1/tasks/t-007/cancel"):
+                status = "canceled"; code = "T-007"
+            case ("POST", "/api/v1/tasks/t-007/complete"):
+                status = "done"; code = "T-007"
+            case ("PATCH", "/api/v1/tasks/t-007"):
+                status = "todo"; code = "T-007"
+            default: throw URLError(.unsupportedURL)
+            }
+            return (code == "T-011" ? 201 : 200, MockProtocol.json([
+                "id": "fixture-id", "project_id": "p", "code": code, "title": "New", "status": status,
+                "has_active_workers": status == "canceled"
+            ]))
+        }
+        defer { MockProtocol.respond = nil }
+        for project in [nil, "p"] as [String?] {
+            let projection = try await repo.tasks(projectID: project, status: "all", taskCode: "t-007", taskID: "fixture-id")
+            XCTAssertEqual(projection.tasks.first?.code, "T-007")
+            XCTAssertTrue(projection.activities.isEmpty)
+        }
+        let created = try await repo.createProjectTask("p", title: "New", description: "Optional")
+        XCTAssertEqual(created.code, "T-011")
+        XCTAssertTrue(created.isPlanned)
+        let started = try await repo.startTask("t-007")
+        XCTAssertEqual(started.task.code, "T-007")
+        XCTAssertEqual(started.task.status, "doing")
+        XCTAssertFalse(started.has_active_workers)
+        let canceled = try await repo.cancelTask("t-007")
+        XCTAssertEqual(canceled.task.status, "canceled")
+        XCTAssertTrue(canceled.has_active_workers)
+        let reopened = try await repo.reopenProjectTask(id: "t-007")
+        XCTAssertEqual(reopened.task.code, "T-007")
+        XCTAssertEqual(reopened.task.status, "doing")
+        let completed = try await repo.completeTask("t-007")
+        XCTAssertEqual(completed.task.status, "done")
+        let patched = try await repo.updateTask("t-007", status: "todo")
+        XCTAssertEqual(patched.task.status, "todo")
     }
 }
 
@@ -8636,9 +8781,9 @@ final class ProjectTaskReopenTests: XCTestCase {
         await app.startPreview(includeStage2: true)
         let projectID = "preview-independent"
         let done = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first)
-        let cancelError = await app.cancelProjectTask("task-stage2-release")
+        let cancelError = await app.cancelProjectTask("task-preview-release")
         XCTAssertNil(cancelError)
-        let canceled = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first(where: { $0.id == "task-stage2-release" }))
+        let canceled = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first(where: { $0.id == "task-preview-release" }))
         XCTAssertEqual(canceled.status, "canceled")
         XCTAssertNotNil(canceled.closed_at)
         let before = app.workspace

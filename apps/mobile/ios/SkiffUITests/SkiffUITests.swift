@@ -3279,6 +3279,133 @@ final class GlobalSearchUITests: XCTestCase {
     }
 }
 
+final class ProjectTaskCodesUITests: XCTestCase {
+    @MainActor func testChineseLight() { verify("zh", "light") }
+    @MainActor func testChineseDark() { verify("zh", "dark") }
+    @MainActor func testEnglishLight() { verify("en", "light") }
+    @MainActor func testEnglishDark() { verify("en", "dark") }
+
+    @MainActor private func verify(_ language: String, _ theme: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        let zh = language == "zh"
+        let suffix = "\(language)-\(theme)"
+        func find(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        func reveal(_ element: XCUIElement, down: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+            for _ in 0..<6 where !element.isHittable {
+                if down { app.swipeUp() } else { app.swipeDown() }
+            }
+            XCTAssertTrue(element.isHittable, "Not visible: \(element)", file: file, line: line)
+        }
+        func shot(_ scene: String) {
+            let artifact = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            artifact.name = "task-codes-\(suffix)-\(scene)"
+            artifact.lifetime = .keepAlways
+            add(artifact)
+        }
+        func back() { button("skiff-nav-back").tap() }
+        func openProject(_ id: String) {
+            let tile = button("skiff-project-" + id)
+            XCTAssertTrue(tile.waitForExistence(timeout: 8))
+            reveal(tile)
+            tile.tap()
+            XCTAssertTrue(find("skiff-project-detail-code-" + id).waitForExistence(timeout: 8))
+        }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stage2",
+                               "--preview-" + language, "--preview-" + theme,
+                               "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+        app.launch()
+        XCTAssertTrue(find("skiff-auth-state-signed-in-isolated").waitForExistence(timeout: 15))
+        button(phone ? "skiff-phone-tab-projects" : "skiff-rail-projects").tap()
+        openProject("preview-independent")
+
+        let start = button("skiff-project-task-start-task-preview-plan")
+        reveal(start)
+        let planned = button("skiff-project-task-task-preview-plan")
+        XCTAssertTrue(planned.label.contains("T-006"))
+        XCTAssertTrue(planned.label.contains(zh ? "计划中" : "Planned"))
+        shot("plan")
+        start.tap()
+        XCTAssertTrue(start.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(planned.label.contains(zh ? "进行中" : "In progress"))
+        back()
+
+        button("skiff-project-all-tasks").tap()
+        button("skiff-project-task-filter").tap()
+        button(zh ? "计划中" : "Planned").tap()
+        let query = app.textFields["skiff-project-task-query"]
+        query.tap(); query.typeText("t-007\n")
+        let hit = button("skiff-tasks-result-task-preview-notes")
+        XCTAssertTrue(hit.waitForExistence(timeout: 6))
+        XCTAssertTrue(hit.label.contains("T-007"))
+        shot("filter")
+        hit.tap()
+        let notesMenu = button("skiff-project-task-menu-task-preview-notes")
+        XCTAssertTrue(notesMenu.waitForExistence(timeout: 8))
+        reveal(notesMenu)
+        notesMenu.tap()
+        let cancel = zh ? "取消任务" : "Cancel task"
+        button(cancel).tap()
+        XCTAssertTrue(app.alerts.buttons[cancel].waitForExistence(timeout: 5))
+        shot("confirm")
+        app.alerts.buttons[cancel].tap()
+        XCTAssertTrue(notesMenu.waitForNonExistence(timeout: 8))
+        back()
+
+        if phone { button("skiff-phone-tab-search").tap() }
+        else {
+            let trigger = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: \.isHittable)
+            XCTAssertNotNil(trigger)
+            trigger?.tap()
+        }
+        let field = app.textFields["skiff-search-input"]
+        field.tap(); field.typeText("t-007\n")
+        let searchHit = button("skiff-search-project-preview-project")
+        XCTAssertTrue(searchHit.waitForExistence(timeout: 8))
+        searchHit.tap()
+        let pastNotes = button("skiff-project-task-task-preview-notes")
+        XCTAssertTrue(pastNotes.waitForExistence(timeout: 8))
+        XCTAssertTrue(pastNotes.isHittable, "Search must scroll to the canceled task")
+        XCTAssertTrue(pastNotes.label.contains(zh ? "已取消" : "Canceled"))
+        shot("history")
+        back()
+
+        openProject("preview-independent")
+        let history = button("skiff-project-history-toggle-preview-independent")
+        reveal(history)
+        history.tap()
+        let doneMenu = button("skiff-project-task-menu-task-preview-history")
+        reveal(doneMenu)
+        doneMenu.tap()
+        button(zh ? "重新打开" : "Reopen").tap()
+        let reopened = button("skiff-project-task-task-preview-history")
+        XCTAssertTrue(reopened.label.contains("T-005"))
+        XCTAssertTrue(reopened.label.contains(zh ? "进行中" : "In progress"))
+
+        let new = button("skiff-new-plan-preview-independent")
+        if !new.isHittable { app.swipeDown() }
+        reveal(new)
+        new.tap()
+        let title = app.textFields["skiff-new-plan-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap(); title.typeText("Delivery 392")
+        button("skiff-new-plan-save").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8))
+        let code = app.staticTexts["T-011"].firstMatch
+        reveal(code)
+        let createdStart = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-project-task-start-")).firstMatch
+        XCTAssertTrue(createdStart.isHittable)
+        let createdID = createdStart.identifier.replacingOccurrences(of: "skiff-project-task-start-", with: "")
+        XCTAssertFalse(button("skiff-project-task-" + createdID).exists, "A no-source plan cannot jump to a chat")
+        shot("created")
+    }
+}
+
 final class VisualRedesignShowcaseUITests: XCTestCase {
     @MainActor func testFullVisualRedesignCapture() throws {
         continueAfterFailure = false
@@ -3574,25 +3701,25 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
 
             let projectBtn = app.buttons["skiff-project-preview-independent"]
             XCTAssertTrue(projectBtn.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["skiff-project-task-task-stage2-release"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-release"].waitForExistence(timeout: 6))
             XCTAssertTrue(app.buttons["skiff-project-tasks-more-preview-independent"].waitForExistence(timeout: 6))
             snap("01_projects_grid_\(language)_\(theme)")
 
             // 2. Project detail: all tasks, nested activities, past tasks expand, device purpose notes
             projectBtn.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["skiff-project-task-task-stage2-docs"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-docs"].waitForExistence(timeout: 6))
 
             // Expand past tasks history
             let historyToggle = app.buttons["skiff-project-history-toggle-preview-independent"].firstMatch
             if !historyToggle.isHittable { app.swipeUp() }
             XCTAssertTrue(historyToggle.waitForExistence(timeout: 6))
             historyToggle.tap()
-            XCTAssertTrue(app.buttons["skiff-project-task-task-stage2-history"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-history"].waitForExistence(timeout: 6))
             snap("02_project_detail_tasks_history_\(language)_\(theme)")
 
-            // Mark complete on task-stage2-docs (only in light/zh to verify flow, or every pass)
-            let docsMenu = app.buttons["skiff-project-task-menu-task-stage2-docs"].firstMatch
+            // Mark complete on task-preview-docs (only in light/zh to verify flow, or every pass)
+            let docsMenu = app.buttons["skiff-project-task-menu-task-preview-docs"].firstMatch
             if !docsMenu.isHittable { app.swipeDown() }
             XCTAssertTrue(docsMenu.waitForExistence(timeout: 6))
             docsMenu.tap()
@@ -3601,8 +3728,8 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             completeItem.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].firstMatch.waitForExistence(timeout: 5))
 
-            // Cancel task-stage2-release (has active device_run -> confirmation alert + non-stopping toast)
-            let releaseMenu = app.buttons["skiff-project-task-menu-task-stage2-release"].firstMatch
+            // Cancel task-preview-release (has active device_run -> confirmation alert + non-stopping toast)
+            let releaseMenu = app.buttons["skiff-project-task-menu-task-preview-release"].firstMatch
             XCTAssertTrue(releaseMenu.waitForExistence(timeout: 6))
             releaseMenu.tap()
             let cancelItem = app.buttons[zh ? "取消任务" : "Cancel task"].firstMatch
@@ -3630,8 +3757,8 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             savePurpose.tap()
             XCTAssertTrue(deviceEdit.waitForExistence(timeout: 6))
 
-            // 3. Jump from remaining task (task-stage2-config) straight to source session with WorkspaceActionCard
-            let configTask = app.buttons["skiff-project-task-task-stage2-config"].firstMatch
+            // 3. Jump from remaining task (task-preview-config) straight to source session with WorkspaceActionCard
+            let configTask = app.buttons["skiff-project-task-task-preview-config"].firstMatch
             for _ in 0..<4 where !configTask.isHittable { app.swipeDown() }
             XCTAssertTrue(configTask.waitForExistence(timeout: 6))
             configTask.tap()
@@ -3706,7 +3833,7 @@ final class ProjectTaskReopenUITests: XCTestCase {
             let historyToggle = app.buttons["skiff-project-history-toggle-preview-independent"].firstMatch
             reveal(historyToggle)
             historyToggle.tap()
-            let doneMenu = app.buttons["skiff-project-task-menu-task-stage2-history"].firstMatch
+            let doneMenu = app.buttons["skiff-project-task-menu-task-preview-history"].firstMatch
             reveal(doneMenu)
             doneMenu.tap()
             let reopen = app.buttons[zh ? "重新打开" : "Reopen"].firstMatch
@@ -3731,11 +3858,11 @@ final class ProjectTaskReopenUITests: XCTestCase {
             reveal(project, up: false)
             project.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
-            let reopenedRow = app.buttons["skiff-project-task-task-stage2-history"].firstMatch
+            let reopenedRow = app.buttons["skiff-project-task-task-preview-history"].firstMatch
             XCTAssertTrue(reopenedRow.waitForExistence(timeout: 6))
             XCTAssertTrue(reopenedRow.label.contains(zh ? "进行中" : "In progress"))
 
-            let docsMenu = app.buttons["skiff-project-task-menu-task-stage2-docs"].firstMatch
+            let docsMenu = app.buttons["skiff-project-task-menu-task-preview-docs"].firstMatch
             reveal(docsMenu)
             docsMenu.tap()
             let cancel = app.buttons[zh ? "取消任务" : "Cancel task"].firstMatch
@@ -3753,7 +3880,7 @@ final class ProjectTaskReopenUITests: XCTestCase {
             snap("03_canceled_detail_menu_" + suffix)
             reopen.tap()
             XCTAssertTrue(toast.waitForExistence(timeout: 5))
-            let docsRow = app.buttons["skiff-project-task-task-stage2-docs"].firstMatch
+            let docsRow = app.buttons["skiff-project-task-task-preview-docs"].firstMatch
             XCTAssertTrue(docsRow.waitForExistence(timeout: 6))
             XCTAssertTrue(docsRow.label.contains(zh ? "进行中" : "In progress"))
             reveal(noHistory)

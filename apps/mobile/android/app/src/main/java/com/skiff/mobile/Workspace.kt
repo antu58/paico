@@ -227,7 +227,11 @@ data class ProjectTask(val id: String, val project_id: String, val project_code:
                        val session_title: String = "", val title: String, val description: String = "",
                        val summary: String = "", val status: String = "todo", val created_at: String = "",
                        val updated_at: String = "", val closed_at: String? = null,
-                       val activities: List<ProjectActivity> = emptyList()) {
+                       val activities: List<ProjectActivity> = emptyList(), val code: String = "") {
+    val planned get() = status == "planned"
+    val inProgress get() = status in setOf("todo", "doing", "needs-you", "blocked")
+    fun matches(query: String) = code.contains(query.trim(), ignoreCase = true) ||
+        title.contains(query.trim(), ignoreCase = true)
     val active get() = status != "done" && status != "canceled"
     companion object {
         fun from(row: JsonObject) = ProjectTask(
@@ -237,10 +241,31 @@ data class ProjectTask(val id: String, val project_id: String, val project_code:
             session_title = row.str("session_title"), title = row.str("title"), description = row.str("description"),
             summary = row.str("summary"), status = row.str("status", "todo"), created_at = row.str("created_at"),
             updated_at = row.str("updated_at"), closed_at = row.str("closed_at").ifBlank { null },
-            activities = row.rows("activities").map(ProjectActivity::from)
+            activities = row.rows("activities").map(ProjectActivity::from), code = row.str("code")
         )
     }
 }
+internal val taskCodePattern = Regex("[Tt]-[0-9]+")
+internal data class ProjectTaskJump(val projectId: String, val taskId: String, val past: Boolean, val sequence: Long)
+internal enum class TaskFilter(val wire: String, val zh: String, val en: String) {
+    Open("active", "未完成", "Open"),
+    InProgress("in_progress", "进行中 / 待处理", "In progress / pending"),
+    Planned("planned", "计划中", "Planned"),
+    Done("done", "已完成", "Done"),
+    Canceled("canceled", "已取消", "Canceled");
+    fun includes(task: ProjectTask) = when (this) {
+        Open -> task.active
+        InProgress -> task.inProgress
+        Planned -> task.planned
+        Done, Canceled -> task.status == wire
+    }
+}
+
+internal fun List<ProjectTask>.planQueue() = filter { it.planned }.sortedWith(
+    compareBy<ProjectTask> { runCatching { java.time.Instant.parse(it.created_at) }.getOrDefault(java.time.Instant.MIN) }
+        .thenBy { it.id }
+)
+
 data class TaskProjection(val tasks: List<ProjectTask> = emptyList(), val activities: List<ProjectActivity> = emptyList()) {
     companion object {
         fun from(row: JsonObject) = TaskProjection(
@@ -254,9 +279,9 @@ data class TaskMutationResult(val task: ProjectTask, val hasActiveWorkers: Boole
     }
 }
 
-/** Use the authoritative reopen response immediately in both structured projections. */
-internal fun Workspace.withReopenedProjectTask(task: ProjectTask): Workspace {
-    fun upsert(tasks: List<ProjectTask>) = (tasks.filterNot { it.id == task.id } + task)
+/** Apply one authoritative task row without replacing either independent activity projection. */
+internal fun Workspace.withProjectTask(task: ProjectTask): Workspace {
+    fun upsert(tasks: List<ProjectTask>) = (tasks.filterNot { it.id == task.id } + listOfNotNull(task.takeIf { it.active }))
         .sortedWith(compareByDescending<ProjectTask> { it.updated_at }.thenBy { it.id })
     return copy(
         tasks = tasks?.let(::upsert),
@@ -328,11 +353,11 @@ data class Skill(val id: String, val name: String, val description: String = "",
 }
 data class WorkItem(val id: String, val title: String, val description: String = "", val status: String = "todo",
                     val decision: String = "", val project_id: String? = null,
-                    val options: List<String> = emptyList(), val question_card: QuestionCard? = null) {
+                    val options: List<String> = emptyList(), val question_card: QuestionCard? = null, val code: String = "") {
     companion object {
         fun from(row: JsonObject) = WorkItem(row.str("id"), row.str("title"), row.str("description"), row.str("status", "todo"),
             row.str("decision"), row.str("project_id").ifBlank { null }, row.strings("options"),
-            row.obj("question_card")?.let(QuestionCard::from))
+            row.obj("question_card")?.let(QuestionCard::from), row.str("code"))
     }
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
@@ -954,8 +979,20 @@ class Repository(
         UserNotification.from(objectAt("/notifications/${enc(id)}/dismiss", "POST"))
     suspend fun projectActiveTasks(projectId: String) =
         objectAt("/projects/${enc(projectId)}/active-tasks").rows("active_tasks").map(ProjectActiveTask::from)
-    suspend fun projectTasks(projectId: String, status: String = "all"): TaskProjection =
-        TaskProjection.from(objectAt("/projects/${enc(projectId)}/tasks?status=${enc(status)}"))
+    suspend fun tasks(projectId: String? = null, status: String = "active", taskCode: String? = null,
+                      taskId: String? = null): TaskProjection {
+        val base = projectId?.let { "/projects/${enc(it)}/tasks" } ?: "/tasks"
+        val query = listOfNotNull("status" to status, taskCode?.let { "task_code" to it }, taskId?.let { "task_id" to it })
+        return TaskProjection.from(objectAt(base + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
+    }
+    suspend fun projectTasks(projectId: String, status: String = "all") = tasks(projectId, status)
+    suspend fun createProjectTask(projectId: String, title: String, description: String = "", status: String = "planned"): ProjectTask {
+        val input = json("title" to title.trim(), "status" to status)
+        if (description.isNotBlank()) input.addProperty("description", description.trim())
+        return ProjectTask.from(objectAt("/projects/${enc(projectId)}/tasks", "POST", input))
+    }
+    suspend fun startTask(taskId: String): TaskMutationResult =
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/start", "POST", json()))
     suspend fun completeTask(taskId: String): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/complete", "POST", json()))
     suspend fun cancelTask(taskId: String): TaskMutationResult =
@@ -963,11 +1000,17 @@ class Repository(
     suspend fun reopenProjectTask(taskId: String, summary: String? = null): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/reopen", "POST",
             if (summary == null) json() else json("summary" to summary)))
-    suspend fun updateTask(taskId: String, title: String, summary: String): ProjectTask {
-        val cleanTitle = title.trim()
-        require(cleanTitle.isNotBlank())
-        return ProjectTask.from(objectAt("/tasks/${enc(taskId)}", "PATCH", json("title" to cleanTitle, "summary" to summary.trim())))
+    suspend fun patchTask(taskId: String, title: String? = null, summary: String? = null,
+                          description: String? = null, status: String? = null): TaskMutationResult {
+        val fields = JsonObject()
+        mapOf("title" to title?.trim(), "summary" to summary?.trim(),
+            "description" to description?.trim(), "status" to status).forEach { (key, value) ->
+            if (value != null) fields.addProperty(key, value)
+        }
+        return TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", fields))
     }
+    suspend fun updateTask(taskId: String, title: String, summary: String): ProjectTask =
+        patchTask(taskId, title = title, summary = summary).task
     suspend fun projectNodeRelations(projectId: String): List<ProjectNodeRelation> =
         rows("/projects/${enc(projectId)}/nodes").map(ProjectNodeRelation::from)
     suspend fun saveProjectNodeRelation(projectId: String, nodeId: String, description: String): JsonObject {

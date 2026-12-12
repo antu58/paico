@@ -82,12 +82,12 @@ class Stage2ScreenshotUiTest {
             androidx.test.espresso.Espresso.pressBack()
 
             compose.runOnIdle { model.page = Page.Projects }
-            compose.onNodeWithText("P-003").assertIsDisplayed()
+            compose.onNodeWithText("P-002").assertIsDisplayed()
             compose.onNodeWithText("PG-001").assertIsDisplayed()
-            compose.onNodeWithText("P-001").assertDoesNotExist()
+            compose.onNodeWithText("P-003").assertDoesNotExist()
             capture(theme, "project-grid")
             compose.runOnIdle { model.openProject("p-1", "project") }
-            compose.onNodeWithText("P-001").assertIsDisplayed()
+            compose.onNodeWithText("P-003").assertIsDisplayed()
             compose.onNodeWithText("共享信息").assertIsDisplayed()
             capture(theme, "project-detail")
             compose.onNodeWithContentDescription("返回").performClick()

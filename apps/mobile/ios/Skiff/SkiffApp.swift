@@ -831,7 +831,7 @@ struct Workbench: View {
                     tabletBotsArea
                 case .projects:
                     NavigationStack(path: $projectPath) {
-                        WorkspaceList(area: .projects, tabletRoot: true)
+                        WorkspaceList(area: .projects, botPath: $projectPath, tabletRoot: true)
                     }
                     .id(area)
                 case .nodes:
@@ -1142,8 +1142,14 @@ struct Workbench: View {
             else { botPath = [Destination(id: botID, conversation: sessionID)] }
         case .project(let kind, let id):
             state.searchMessageJump = nil
+            state.projectTaskJump = nil
             area = .projects
             projectPath = [Destination(id: kind == .group ? "group:" + id : id, conversation: nil)]
+        case .projectTask(let id, let code):
+            state.searchMessageJump = nil
+            state.projectTaskJump = ProjectTaskJump(projectID: id, reference: code)
+            area = .projects
+            projectPath = [Destination(id: id, conversation: nil)]
         }
     }
     private func openTab(_ botID: String, _ sessionID: String?) {

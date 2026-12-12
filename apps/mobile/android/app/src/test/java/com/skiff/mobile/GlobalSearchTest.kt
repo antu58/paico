@@ -66,7 +66,7 @@ class GlobalSearchTest {
         assertTrue(repo.search(SearchOptions("%_")).messages.isEmpty())
         val project = all.projects.first { it.kind == "project" }
         assertEquals("context_note", project.matchedField)
-        assertEquals("code", repo.search(SearchOptions("P-001 release", SearchScope.Projects)).projects.single().matchedField)
+        assertEquals("code", repo.search(SearchOptions("P-003 release", SearchScope.Projects)).projects.single().matchedField)
         assertTrue(repo.projectDetail(project.id).context_note.contains("😀 搜索 Search"))
         assertEquals("PG-001", repo.groupDetail("g-1").code)
         val session = repo.memberSessions("bot-2").single { it.id == historic.sessionId }

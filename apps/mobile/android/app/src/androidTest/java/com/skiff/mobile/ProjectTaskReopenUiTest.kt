@@ -30,7 +30,7 @@ class ProjectTaskReopenUiTest {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val english = language == Language.en
         val preview = PreviewEndpoint(english)
-        runBlocking { Repository(preview, "preview").cancelTask("t-preview-release") }
+        runBlocking { Repository(preview, "preview").cancelTask("task-preview-release") }
         var reopenRequests = 0
         val releaseReopen = CompletableDeferred<Unit>()
         val releaseRefresh = CompletableDeferred<Unit>()
@@ -45,8 +45,8 @@ class ProjectTaskReopenUiTest {
                 return preview.request(path, method, body)
             }
         }
-        val done = "t-preview-history"
-        val canceled = "t-preview-release"
+        val done = "task-preview-history"
+        val canceled = "task-preview-release"
         val label = if (english) "Reopen" else "重新打开"
         fun active() = model.workspace.projects.single { it.id == "p-1" }.resolvedActiveTasks(model.workspace)
         fun menu(id: String) = compose.onNodeWithTag("task-more-$id").performScrollTo().performClick()

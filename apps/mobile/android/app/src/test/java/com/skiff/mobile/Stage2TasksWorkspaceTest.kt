@@ -18,7 +18,7 @@ class Stage2TasksWorkspaceTest {
         }
         val repo = Repository(endpoint, "preview@test")
         val initial = repo.load()
-        val updateSession = initial.sessions.single { it.id == "s-workspace-stage2" }
+        val updateSession = initial.sessions.single { it.id == "session-workspace-stage2" }
         val updateMsg = updateSession.messages.single { it.question_card?.workspace_action != null }
         assertTrue(updateMsg.pendingWorkspaceAction)
         assertFalse(updateMsg.pendingWorkerDecision)
@@ -28,7 +28,7 @@ class Stage2TasksWorkspaceTest {
         // Confirm update_skill via dedicated workspace-action endpoint (never worker cancel)
         val beforeVersion = initial.skills.single { it.id == "skill-1" }.version
         repo.answerWorkspaceAction(updateSession.id, "wa-preview-update", "confirm")
-        assertTrue(requests.any { it == ("POST" to "/api/v1/sessions/s-workspace-stage2/workspace-action") })
+        assertTrue(requests.any { it == ("POST" to "/api/v1/sessions/${updateSession.id}/workspace-action") })
         assertTrue(requests.none { it.second.contains("/workers/") && it.second.endsWith("/cancel") })
         val afterUpdate = repo.load()
         assertEquals(beforeVersion + 1, afterUpdate.skills.single { it.id == "skill-1" }.version)
@@ -106,8 +106,8 @@ class Stage2TasksWorkspaceTest {
         val p3 = initial.projects.single { it.id == "p-3" }
         assertTrue(p1.hasStructuredTasks(initial))
         // Same session hosts parallel tasks across two different projects
-        val releaseTask = p1.resolvedActiveTasks(initial).single { it.id == "t-preview-release" }
-        val apiTask = p3.resolvedActiveTasks(initial).single { it.id == "t-preview-api" }
+        val releaseTask = p1.resolvedActiveTasks(initial).single { it.id == "task-preview-release" }
+        val apiTask = p3.resolvedActiveTasks(initial).single { it.id == "task-preview-api" }
         assertEquals(releaseTask.session_id, apiTask.session_id)
         assertEquals(listOf("device_run", "collaboration"), releaseTask.activities.map { it.activity_type })
         assertTrue(p1.resolvedIndependentActivities(initial).any { it.id == "w-stage2-indep" && it.task_id == null })
@@ -115,27 +115,27 @@ class Stage2TasksWorkspaceTest {
 
         // On-demand history query returns closed tasks
         val allP1 = repo.projectTasks("p-1", "all")
-        assertTrue(allP1.tasks.any { it.id == "t-preview-history" && it.status == "done" })
+        assertTrue(allP1.tasks.any { it.id == "task-preview-history" && it.status == "done" })
 
         // Edit task title & summary
-        val edited = repo.updateTask("t-preview-docs", "  Updated checklist  ", "  Synced final items  ")
+        val edited = repo.updateTask("task-preview-docs", "  Updated checklist  ", "  Synced final items  ")
         assertEquals("Updated checklist", edited.title)
         assertEquals("Synced final items", edited.summary)
 
         // Complete task without active workers
-        val completed = repo.completeTask("t-preview-docs")
+        val completed = repo.completeTask("task-preview-docs")
         assertEquals("done", completed.task.status)
         assertFalse(completed.hasActiveWorkers)
-        assertEquals(409, (runCatching { repo.cancelTask("t-preview-docs") }.exceptionOrNull() as ApiFailure).status)
+        assertEquals(409, (runCatching { repo.cancelTask("task-preview-docs") }.exceptionOrNull() as ApiFailure).status)
 
         // Cancel task with active worker reports has_active_workers == true AND keeps worker running!
-        val canceled = repo.cancelTask("t-preview-release")
+        val canceled = repo.cancelTask("task-preview-release")
         assertEquals("canceled", canceled.task.status)
         assertTrue(canceled.hasActiveWorkers)
         val afterCancel = repo.load()
         assertEquals("running", afterCancel.workers.single { it.id == "w-stage2-run" }.status)
-        assertTrue(afterCancel.projects.single { it.id == "p-1" }.resolvedActiveTasks(afterCancel).none { it.id == "t-preview-release" })
-        assertTrue(repo.projectTasks("p-1", "all").tasks.any { it.id == "t-preview-release" && it.status == "canceled" })
+        assertTrue(afterCancel.projects.single { it.id == "p-1" }.resolvedActiveTasks(afterCancel).none { it.id == "task-preview-release" })
+        assertTrue(repo.projectTasks("p-1", "all").tasks.any { it.id == "task-preview-release" && it.status == "canceled" })
 
         // Top-level projection fallback and legacy server compatibility
         val topLevelOnly = Workspace(

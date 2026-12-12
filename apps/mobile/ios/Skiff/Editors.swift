@@ -220,27 +220,40 @@ struct ProjectEditor: View {
                 .disabled(!canSave)
             })
 
+            ScrollViewReader { proxy in
+                projectContent { id in proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .skiffNavigationChrome()
+        .task(id: project.id) { await state.refreshProjectTasks(project.id) }
+        .onAppear { if baseline == nil { baseline = project; relations = project.members ?? [] } }
+        .sheet(isPresented: $upgrade) {
+            GroupBootstrapEditor(initialProjects: [project.id], onSaved: {
+                upgrade = false
+                if let updated = state.workspace.projects.first(where: { $0.id == project.id }) {
+                    project = updated; baseline = updated; relations = updated.members ?? []
+                }
+            })
+        }
+        .alert(p.text("删除项目？", "Delete project?"), isPresented: $confirmDelete) {
+            Button(p.text("删除", "Delete"), role: .destructive) { Task { if await state.deleteProject(project) { dismiss() } } }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: { Text(p.text("将同步更新关联派派的记忆，不删除派派与会话。", "Related Pais' memory will be updated. Pais and conversations are kept.")) }
+    }
+
+    private func projectContent(locate: @escaping (String) -> Void) -> some View {
             ScrollView {
                 let liveProject = state.workspace.projects.first(where: { $0.id == project.id }) ?? project
                 VStack(alignment: .leading, spacing: 20) {
-                    if state.workspace.hasStructuredTasks(for: liveProject) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkiffSectionHeader(p.text("任务", "Tasks"))
-                            SkiffCard {
-                                ProjectTasksSectionView(project: liveProject, compact: false)
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkiffSectionHeader(p.text("任务", "Tasks"))
+                        SkiffCard {
+                            if !state.workspace.hasStructuredTasks(for: liveProject) {
+                                ForEach(liveProject.active_tasks ?? []) { task in ProjectActiveTaskRow(task: task) }
                             }
-                        }
-                    } else if let tasks = liveProject.active_tasks, !tasks.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkiffSectionHeader(p.text("任务", "Tasks"))
-                            SkiffGroupedCard {
-                                ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
-                                    if index > 0 { SkiffHairlineDivider() }
-                                    ProjectActiveTaskRow(task: task)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                }
-                            }
+                            ProjectTasksSectionView(project: liveProject, locate: locate)
                         }
                     }
 
@@ -330,24 +343,6 @@ struct ProjectEditor: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-        }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
-        .task(id: project.id) { await state.refreshProjectTasks(project.id) }
-        .onAppear { if baseline == nil { baseline = project; relations = project.members ?? [] } }
-        .sheet(isPresented: $upgrade) {
-            GroupBootstrapEditor(initialProjects: [project.id], onSaved: {
-                upgrade = false
-                if let updated = state.workspace.projects.first(where: { $0.id == project.id }) {
-                    project = updated; baseline = updated; relations = updated.members ?? []
-                }
-            })
-        }
-        .alert(p.text("删除项目？", "Delete project?"), isPresented: $confirmDelete) {
-            Button(p.text("删除", "Delete"), role: .destructive) { Task { if await state.deleteProject(project) { dismiss() } } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { Text(p.text("将同步更新关联派派的记忆，不删除派派与会话。", "Related Pais' memory will be updated. Pais and conversations are kept.")) }
     }
 }
 

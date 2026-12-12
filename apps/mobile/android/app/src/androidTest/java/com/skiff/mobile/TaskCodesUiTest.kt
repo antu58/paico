@@ -1,0 +1,100 @@
+package com.skiff.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class TaskCodesUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun chineseLight() = verify(Language.zh, Appearance.light)
+    @Test fun chineseDark() = verify(Language.zh, Appearance.dark)
+    @Test fun englishLight() = verify(Language.en, Appearance.light)
+    @Test fun englishDark() = verify(Language.en, Appearance.dark)
+
+    private fun verify(language: Language, theme: Appearance) {
+        assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)
+        val en = language == Language.en
+        val suffix = "${language.name}-${theme.name}"
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        fun tag(id: String) = compose.onNodeWithTag(id, useUnmergedTree = true)
+        fun has(id: String) = compose.onAllNodesWithTag(id, useUnmergedTree = true)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        fun await(id: String) = compose.waitUntil(10_000) { has(id) }
+        fun shot(scene: String) { compose.waitForIdle(); captureUxScreenshot("task-codes-$suffix-$scene") }
+        fun back() = compose.onNodeWithContentDescription(if (en) "Back" else "返回").performClick()
+        fun openProject(id: String) {
+            compose.runOnIdle { model.openProject(id, "project") }
+            await("project-detail-$id")
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.changeLanguage(language)
+            model.changeAppearance(theme)
+            model.enterPreview(PreviewEndpoint(en))
+        }
+        compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
+        val workers = model.workspace.workers
+
+        openProject("p-1")
+        val start = "task-start-task-preview-plan"
+        tag(start).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("T-006", useUnmergedTree = true).assertIsDisplayed()
+        shot("plan")
+        tag(start).performClick()
+        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-006" && it.status == "doing" } }
+        assertEquals(workers, model.workspace.workers)
+        tag(start).assertDoesNotExist()
+
+        back()
+        tag("project-all-tasks").performClick()
+        tag("tasks-filter").performClick()
+        tag("tasks-filter-planned").performClick()
+        tag("tasks-query").performTextInput("t-007")
+        tag("tasks-query").performImeAction()
+        await("tasks-result-task-preview-notes")
+        tag("tasks-result-task-preview-notes").assertIsDisplayed()
+        shot("filter")
+        tag("tasks-result-task-preview-notes").performClick()
+        await("project-detail-p-3")
+        tag("task-more-task-preview-notes").performScrollTo().performClick()
+        tag("task-action-cancel-task-preview-notes").performClick()
+        compose.waitUntil(5_000) { has("task-cancel-dialog") && tag("task-cancel-dialog").isDisplayed() }
+        shot("confirm")
+        tag("task-cancel-confirm-task-preview-notes").performClick()
+        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().none { it.code == "T-007" } }
+
+        back()
+        if (has("rail-Bots")) tag("global-search-open").performClick() else tag("nav-Search").performClick()
+        tag("global-search-query").performTextReplacement("t-007")
+        tag("global-search-query").performImeAction()
+        await("search-hit-project-p-3")
+        tag("search-hit-project-p-3").performClick()
+        await("structured-task-task-preview-notes")
+        compose.waitUntil(10_000) { model.taskJump == null }
+        tag("structured-task-task-preview-notes").assertIsDisplayed()
+        compose.onNodeWithText(if (en) "Canceled" else "已取消", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        shot("history")
+
+        openProject("p-1")
+        tag("project-task-history-p-1").performScrollTo().performClick()
+        await("task-more-task-preview-history")
+        tag("task-more-task-preview-history").performScrollTo().performClick()
+        tag("task-action-reopen-task-preview-history").performClick()
+        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-005" && it.status == "doing" } }
+        tag("new-plan-p-1").performScrollTo().performClick()
+        tag("new-plan-title").performTextInput(if (en) "Review new delivery" else "复核交付计划")
+        tag("new-plan-save").performClick()
+        compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-011" } }
+        val created = model.workspace.tasks.orEmpty().single { it.code == "T-011" }
+        tag("task-start-${created.id}").performScrollTo().assertIsDisplayed()
+        tag("structured-task-link-${created.id}").assert(!hasClickAction())
+        compose.onNodeWithText("T-011", useUnmergedTree = true).assertIsDisplayed()
+        shot("created")
+    }
+}

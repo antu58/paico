@@ -56,12 +56,14 @@ fun ProjectScreen(model: AppModel, wide: Boolean) {
     var newProject by rememberSaveable { mutableStateOf(false) }
     var newGroup by rememberSaveable { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
+    var showingTasks by rememberSaveable { mutableStateOf(false) }
     val selectionKey = selected
     val project = model.workspace.projects.find { "p:" + it.id == selectionKey }
     val group = model.workspace.groups.find { "g:" + it.id == selectionKey }
     val navigation = model.projectNavigation
     LaunchedEffect(navigation) {
         navigation?.let { (id, kind) ->
+            showingTasks = false
             val parentId = if (kind == "project") model.workspace.projects.find { it.id == id }?.group_id else null
             backGroup = parentId?.takeIf { selected == "g:$it" }.orEmpty()
             selected = if (kind == "project_group") "g:$id" else "p:$id"
@@ -76,9 +78,13 @@ fun ProjectScreen(model: AppModel, wide: Boolean) {
     LaunchedEffect(selectionKey, project, group) {
         if (selected == selectionKey && selectionKey.isNotBlank() && project == null && group == null) goBack()
     }
-    ReportDetailVisibility(project != null || group != null)
-    BackHandler(project != null || group != null) { goBack() }
-    if (project == null && group == null) {
+    ReportDetailVisibility(project != null || group != null || showingTasks)
+    BackHandler(project != null || group != null || showingTasks) {
+        if (showingTasks) showingTasks = false else goBack()
+    }
+    if (showingTasks) {
+        AllProjectTasksScreen(model) { showingTasks = false }
+    } else if (project == null && group == null) {
         val tiles = (model.workspace.groups.map { it.tile() } +
             model.workspace.standaloneProjects.map { it.tile() }).newestFirst()
         Column(Modifier.fillMaxSize().background(linear.canvas)) {
@@ -90,6 +96,7 @@ fun ProjectScreen(model: AppModel, wide: Boolean) {
                 ) {
                     Text(pageTitle(model, Page.Projects), style = MaterialTheme.typography.headlineSmall, color = linear.ink)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProjectTasksEntry(model) { showingTasks = true }
                         LinearSecondaryButton(
                             onClick = { newGroup = true }, enabled = !model.busy,
                             modifier = Modifier.height(36.dp),
@@ -105,6 +112,7 @@ fun ProjectScreen(model: AppModel, wide: Boolean) {
                 HorizontalDivider(color = linear.border)
             } else {
                 PageTopBar(model, pageTitle(model, Page.Projects)) {
+                    ProjectTasksEntry(model) { showingTasks = true }
                     Box {
                         LinearIconAction("+", model.t("新建", "Create")) { createMenu = true }
                         LinearDropdownMenu(expanded = createMenu, onDismissRequest = { createMenu = false }) {
@@ -155,6 +163,13 @@ fun ProjectScreen(model: AppModel, wide: Boolean) {
     }
     if (newProject) NewProjectDialog(model, null) { newProject = false }
     if (newGroup) NewGroupDialog(model) { newGroup = false }
+}
+
+@Composable
+private fun ProjectTasksEntry(model: AppModel, open: () -> Unit) {
+    LinearTextButton(onClick = open, modifier = Modifier.testTag("project-all-tasks")) {
+        Text(model.t("任务", "Tasks"), maxLines = 1)
+    }
 }
 
 @Composable
@@ -351,14 +366,12 @@ private fun ProjectDetail(
                         }
                     }
                 }
-                if (project != null && project.hasStructuredTasks(model.workspace)) {
-                    Panel {
-                        Heading(model.t("任务", "Tasks"))
-                        ProjectTasksSection(model, project, compact = false)
-                    }
-                } else if (tile.tasks.isNotEmpty()) Panel {
+                if (project != null) Panel {
                     Heading(model.t("任务", "Tasks"))
-                    tile.tasks.forEach { task -> key(task.worker_id) { ActiveTaskRow(model, task) } }
+                    if (!project.hasStructuredTasks(model.workspace)) {
+                        tile.tasks.forEach { task -> key(task.worker_id) { ActiveTaskRow(model, task) } }
+                    }
+                    ProjectTasksSection(model, project)
                 }
                 Panel {
                     Heading(model.t("共享信息", "Shared information")) {

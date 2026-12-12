@@ -283,7 +283,7 @@ class CoreTest {
         val card = chat.messages.last().question_card!!
         assertEquals("project-relation", card.kind)
         val relation = card.relation!!
-        assertEquals("P-003", relation.code)
+        assertEquals("P-002", relation.code)
         assertEquals("Provides engineering support", relation.relation_description)
         assertEquals(setOf("link_existing", "create_and_link", "skip"), card.fields.single().options.map { it.id }.toSet())
         val conflict = runCatching { r.confirmProjectRelation(chat.id, "stale-proposal", "link_existing") }.exceptionOrNull() as ApiFailure
@@ -291,7 +291,7 @@ class CoreTest {
         r.confirmProjectRelation(chat.id, relation.proposal_id, "link_existing")
         val after = r.load()
         assertFalse(after.sessions.single { it.id == chat.id }.needsYou)
-        assertEquals("Provides engineering support", after.bots.single { it.id == chat.botId }.project_relations.single { it.code == "P-003" }.relation_description)
+        assertEquals("Provides engineering support", after.bots.single { it.id == chat.botId }.project_relations.single { it.code == "P-002" }.relation_description)
         assertEquals(409, (runCatching { r.confirmProjectRelation(chat.id, relation.proposal_id, "link_existing") }.exceptionOrNull() as ApiFailure).status)
     }
 

@@ -6,6 +6,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal fun projectTaskStatusLabel(model: AppModel, status: String): String = when (status) {
+    "planned" -> model.t("计划中", "Planned")
     "todo" -> model.t("待办", "Todo")
     "doing" -> model.t("进行中", "In progress")
     "needs-you" -> model.t("待确认", "Needs you")
@@ -65,7 +77,8 @@ internal fun TaskStatusGlyph(status: String, size: Dp = 15.dp) {
         val stroke = 1.9f * s
         val center = Offset(12f * s, 12f * s)
         val radius = 9.2f * s
-        drawCircle(color, radius, center, style = Stroke(stroke))
+        val dash = if (status == "planned") PathEffect.dashPathEffect(floatArrayOf(3 * s, 2.5f * s)) else null
+        drawCircle(color, radius, center, style = Stroke(stroke, pathEffect = dash))
         when (status) {
             "doing" -> drawCircle(color, 3.2f * s, center)
             "needs-you" -> {
@@ -221,7 +234,9 @@ private fun ProjectTaskCard(
     model: AppModel,
     task: ProjectTask,
     surfaceColor: Color,
-    openSource: (String, String) -> Unit
+    openSource: (String, String) -> Unit,
+    jump: ProjectTaskJump? = null,
+    directStart: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -248,11 +263,21 @@ private fun ProjectTaskCard(
         }
     }
 
+    val bringIntoView = remember { BringIntoViewRequester() }
+    var highlighted by remember(task.id) { mutableStateOf(false) }
+    LaunchedEffect(jump) {
+        if (jump?.taskId == task.id) {
+            highlighted = true
+            withFrameNanos { }
+            bringIntoView.bringIntoView()
+            model.consumeTaskJump(jump)
+        }
+    }
     Surface(
-        modifier = Modifier.fillMaxWidth().testTag("structured-task-${task.id}"),
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).testTag("structured-task-${task.id}"),
         shape = LinearTokens.md,
         color = surfaceColor,
-        border = linearBorder,
+        border = if (highlighted) BorderStroke(1.dp, linear.link) else linearBorder,
         tonalElevation = 0.dp
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -275,13 +300,7 @@ private fun ProjectTaskCard(
                 ) {
                     Box(Modifier.padding(top = 2.dp)) { TaskStatusGlyph(task.status, size = 15.dp) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            task.title,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = linear.ink,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        TaskTitle(task)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -313,6 +332,16 @@ private fun ProjectTaskCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                }
+                if (task.planned && directStart) {
+                    LinearTextButton(
+                        onClick = { run { model.startProjectTask(task.id) } },
+                        enabled = !inFlight,
+                        modifier = Modifier.testTag("task-start-${task.id}"),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        Text(model.t("开始执行", "Start task"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
                 Box {
@@ -370,7 +399,7 @@ private fun ProjectTaskCard(
             }
             if (task.activities.isNotEmpty()) {
                 HorizontalDivider(color = linear.border)
-                ProjectActivityList(model, task.activities, nested = true)
+                ProjectActivityList(model, task.activities, nested = true, openSource = openSource.takeUnless { task.active })
             }
             if (error.isNotBlank() && dialog == null) {
                 Text(
@@ -468,9 +497,14 @@ internal fun ProjectTasksSection(
 ) {
     val tasks = project.resolvedActiveTasks(model.workspace)
     val activities = project.resolvedIndependentActivities(model.workspace)
-    val visible = if (compact) tasks.take(2) else tasks
+    val plans = tasks.planQueue()
+    val pending = tasks.filterNot { it.planned }
+    val visible = if (compact) (pending + plans).take(2) else pending
     val cardSurface = if (compact) linear.panel else linear.canvas
+    val jump = model.taskJump?.takeIf { !compact && it.projectId == project.id }
     var expanded by remember(project.id) { mutableStateOf(false) }
+    var creating by remember(project.id) { mutableStateOf(false) }
+    LaunchedEffect(jump) { if (jump?.past == true) expanded = true }
     var history by remember(project.id) { mutableStateOf<List<ProjectTask>?>(null) }
     var historyFailed by remember(project.id) { mutableStateOf(false) }
     var retryTick by remember(project.id) { mutableIntStateOf(0) }
@@ -490,24 +524,31 @@ internal fun ProjectTasksSection(
 
     Column(Modifier.fillMaxWidth().testTag("project-tasks-${project.id}"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (compact && tasks.isNotEmpty()) {
-            Text(
-                model.t("任务", "Tasks"),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = linear.secondary
-            )
+            TaskSectionLabel(model.t("任务", "Tasks"))
+        } else if (!compact && pending.isNotEmpty()) {
+            TaskSectionLabel(model.t(TaskFilter.InProgress.zh, TaskFilter.InProgress.en))
         }
         if (visible.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 visible.forEach { task ->
                     key(task.id) {
-                        ProjectTaskCard(model, task, cardSurface, model::openSourceConversation)
+                        ProjectTaskCard(model, task, cardSurface, model::openSourceConversation, jump, directStart = !compact)
                     }
                 }
             }
-        } else if (!compact) {
-            SectionEmptyState(model.t("暂无进行中的任务", "No active tasks"))
         }
-        if (visible.size < tasks.size) {
+        if (!compact) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { TaskSectionLabel(model.t("计划中", "Planned")) }
+                LinearTextButton(onClick = { creating = true }, modifier = Modifier.testTag("new-plan-${project.id}")) {
+                    Text(model.t("新建计划", "New plan"), maxLines = 1)
+                }
+            }
+            plans.forEach { task ->
+                key(task.id) { ProjectTaskCard(model, task, cardSurface, model::openSourceConversation, jump) }
+            }
+        }
+        if (compact && visible.size < tasks.size) {
             val remaining = tasks.size - visible.size
             Text(
                 model.t("还有 $remaining 项任务", "$remaining more"),
@@ -567,7 +608,137 @@ internal fun ProjectTasksSection(
                 else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     visibleHistory.forEach { task ->
                         key(task.id) {
-                            ProjectTaskCard(model, task, cardSurface, model::openSourceConversation)
+                            ProjectTaskCard(model, task, cardSurface, model::openSourceConversation, jump)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (creating) NewPlanDialog(model, project.id) { creating = false }
+}
+
+@Composable
+private fun TaskSectionLabel(title: String) {
+    Text(title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = linear.secondary)
+}
+
+@Composable
+private fun TaskTitle(task: ProjectTask) {
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (task.code.isNotBlank()) Surface(
+            shape = RoundedCornerShape(4.dp), color = linear.raised, border = linearBorder
+        ) {
+            Text(task.code, Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                style = LinearTokens.mono, color = linear.secondary, maxLines = 1, softWrap = false)
+        }
+        Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun NewPlanDialog(model: AppModel, projectId: String, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LinearDialog(
+        onDismissRequest = { if (!busy) close() },
+        title = { Text(model.t("新建计划", "New plan")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LinearInput(title, { if (it.codePointCount(0, it.length) <= 120) title = it },
+                    modifier = Modifier.fillMaxWidth().testTag("new-plan-title"), singleLine = true, enabled = !busy,
+                    label = { Text(model.t("标题", "Title")) })
+                LinearInput(description, { if (it.codePointCount(0, it.length) <= 8000) description = it },
+                    modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4, enabled = !busy,
+                    label = { Text(model.t("说明（可选）", "Description (optional)")) })
+                error?.let { Text(it, color = linear.danger, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            LinearPrimaryButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.testTag("new-plan-save"), onClick = {
+                if (busy) return@LinearPrimaryButton
+                busy = true
+                scope.launch {
+                    error = model.createProjectTask(projectId, title, description)
+                    busy = false
+                    if (error == null) close()
+                }
+            }) { Text(model.t("新建计划", "New plan")) }
+        },
+        dismissButton = { LinearTextButton(onClick = close, enabled = !busy) { Text(model.t("取消", "Cancel")) } }
+    )
+}
+
+@Composable
+internal fun AllProjectTasksScreen(model: AppModel, onBack: () -> Unit) {
+    var filter by remember { mutableStateOf(TaskFilter.Open) }
+    var query by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var remote by remember(filter) { mutableStateOf<List<ProjectTask>?>(null) }
+    var error by remember(filter) { mutableStateOf(false) }
+    var retries by remember { mutableIntStateOf(0) }
+    val projects = model.workspace.projects
+    val open = projects.flatMap { it.resolvedActiveTasks(model.workspace) }
+    val openIDs = open.mapTo(HashSet()) { it.id }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val closed = filter == TaskFilter.Done || filter == TaskFilter.Canceled
+    LaunchedEffect(filter, model.projectHistoryRevision, retries) {
+        if (!closed) return@LaunchedEffect
+        error = false
+        try { remote = model.loadTasks(filter.wire) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = true }
+    }
+    val rows = (if (closed) remote.orEmpty() else open).filter {
+        filter.includes(it) && it.matches(query) && (!closed || it.id !in openIDs)
+    }.let { if (filter == TaskFilter.Planned) it.planQueue() else it }
+    Column(Modifier.fillMaxSize().background(linear.canvas)) {
+        PageTopBar(model, model.t("任务", "Tasks"), back = onBack)
+        Column(Modifier.widthIn(max = 750.dp).fillMaxWidth().align(Alignment.CenterHorizontally).weight(1f)
+            .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LinearInput(query, { query = it }, modifier = Modifier.fillMaxWidth().testTag("tasks-query"), singleLine = true,
+                placeholder = { Text(model.t("搜索编号或标题", "Search code or title")) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus() }))
+            Box {
+                LinearSecondaryButton(onClick = { menu = true }, modifier = Modifier.testTag("tasks-filter")) {
+                    Text(model.t(filter.zh, filter.en))
+                    Spacer(Modifier.width(6.dp))
+                    LinearChevronDown(size = 12.dp)
+                }
+                LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    TaskFilter.entries.forEach { option ->
+                        LinearDropdownItem(text = model.t(option.zh, option.en), modifier = Modifier.testTag("tasks-filter-${option.wire}"),
+                            onClick = { filter = option; menu = false })
+                    }
+                }
+            }
+            when {
+                error -> LinearTextButton(onClick = { retries++ }) { Text(model.t("无法加载任务，重试", "Couldn't load tasks. Retry")) }
+                closed && remote == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                rows.isEmpty() -> EmptyState(model.t("未找到任务", "No tasks found"), Modifier.weight(1f))
+                else -> LazyColumn(Modifier.testTag("all-project-tasks"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(rows, key = { it.id }) { task ->
+                        Surface(onClick = { onBack(); model.openTaskProject(task) },
+                            shape = LinearTokens.md, border = linearBorder, color = linear.navigation,
+                            modifier = Modifier.fillMaxWidth().testTag("tasks-result-${task.id}")) {
+                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TaskStatusGlyph(task.status)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    TaskTitle(task)
+                                    Text(listOf(projectTaskStatusLabel(model, task.status),
+                                        projects.find { it.id == task.project_id }?.name ?: task.project_name)
+                                        .filter { it.isNotBlank() }.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall, color = linear.secondary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }

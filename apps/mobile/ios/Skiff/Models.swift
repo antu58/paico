@@ -855,6 +855,7 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
 
 struct ProjectTask: Codable, Identifiable, Equatable {
     var id: String
+    var code: String = ""
     var project_id: String
     var project_code: String? = nil
     var project_name: String? = nil
@@ -872,13 +873,20 @@ struct ProjectTask: Codable, Identifiable, Equatable {
     var activities: [ProjectActivity] = []
 
     var isActive: Bool { status != "done" && status != "canceled" }
+    var isPlanned: Bool { status == "planned" }
+    var isInProgress: Bool { ["todo", "doing", "needs-you", "blocked"].contains(status) }
+    func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || code.localizedCaseInsensitiveContains(term) || title.localizedCaseInsensitiveContains(term)
+    }
     var displaySummary: String { !summary.isEmpty ? summary : description }
 
     init(id: String, project_id: String, project_code: String? = nil, project_name: String? = nil,
          bot_id: String? = nil, bot_name: String? = nil, session_id: String? = nil, session_title: String? = nil,
          title: String, description: String = "", summary: String = "", status: String,
-         created_at: String = "", updated_at: String = "", closed_at: String? = nil, activities: [ProjectActivity] = []) {
-        self.id = id; self.project_id = project_id; self.project_code = project_code; self.project_name = project_name
+         created_at: String = "", updated_at: String = "", closed_at: String? = nil, activities: [ProjectActivity] = [],
+         code: String = "") {
+        self.id = id; self.code = code; self.project_id = project_id; self.project_code = project_code; self.project_name = project_name
         self.bot_id = bot_id; self.bot_name = bot_name; self.session_id = session_id; self.session_title = session_title
         self.title = title; self.description = description; self.summary = summary; self.status = status
         self.created_at = created_at; self.updated_at = updated_at; self.closed_at = closed_at; self.activities = activities
@@ -887,6 +895,7 @@ struct ProjectTask: Codable, Identifiable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
         project_id = try c.decode(String.self, forKey: .project_id)
         project_code = try c.decodeIfPresent(String.self, forKey: .project_code)
         project_name = try c.decodeIfPresent(String.self, forKey: .project_name)
@@ -905,18 +914,53 @@ struct ProjectTask: Codable, Identifiable, Equatable {
     }
 }
 
+enum ProjectTaskFilter: String, CaseIterable, Identifiable {
+    case open = "active", inProgress = "in_progress", planned, done, canceled
+    var id: String { rawValue }
+    var isHistory: Bool { self == .done || self == .canceled }
+
+    func includes(_ task: ProjectTask) -> Bool {
+        switch self {
+        case .open: task.isActive
+        case .inProgress: task.isInProgress
+        case .planned: task.isPlanned
+        case .done, .canceled: task.status == rawValue
+        }
+    }
+    @MainActor func label(_ p: Preferences) -> String {
+        switch self {
+        case .open: p.text("未完成", "Open")
+        case .inProgress: p.text("进行中 / 待处理", "In progress / pending")
+        case .planned: p.text("计划中", "Planned")
+        case .done, .canceled: p.taskStatus(rawValue)
+        }
+    }
+}
+
+extension Array where Element == ProjectTask {
+    var planQueue: [ProjectTask] {
+        filter(\.isPlanned).sorted {
+            (Conversation.parseDate($0.created_at), $0.id) < (Conversation.parseDate($1.created_at), $1.id)
+        }
+    }
+}
+
+struct ProjectTaskJump: Equatable {
+    let projectID: String
+    let reference: String
+    let requestID = UUID()
+
+    func matches(_ task: ProjectTask) -> Bool {
+        projectID == task.project_id && (reference == task.id || (!task.code.isEmpty && reference.lowercased() == task.code.lowercased()))
+    }
+}
+
 struct TaskProjection: Codable, Equatable {
     var tasks: [ProjectTask]
     var activities: [ProjectActivity]
 }
 
-struct TaskMutationResult: Codable, Equatable {
-    var id: String? = nil
-    var status: String? = nil
-    var has_active_workers: Bool? = nil
-}
-
-struct TaskReopenResult: Decodable {
+struct TaskMutationResult: Decodable {
     let task: ProjectTask
     let has_active_workers: Bool
 
@@ -924,9 +968,11 @@ struct TaskReopenResult: Decodable {
 
     init(from decoder: Decoder) throws {
         task = try ProjectTask(from: decoder)
-        has_active_workers = try decoder.container(keyedBy: CodingKeys.self).decode(Bool.self, forKey: .has_active_workers)
+        has_active_workers = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .has_active_workers) ?? false
     }
 }
+
+typealias TaskReopenResult = TaskMutationResult
 
 struct WorkspaceAction: Codable, Equatable {
     var proposal_id: String
@@ -1090,6 +1136,7 @@ struct Item: Codable, Identifiable, Equatable {
     var decision = ""
     var project_id: String?
     var session_id: String?
+    var code: String? = nil
 }
 struct Worker: Codable, Identifiable, Equatable {
     var id: String; var bot_id: String; var task: String; var status: String

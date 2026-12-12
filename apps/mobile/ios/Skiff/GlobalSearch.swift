@@ -134,9 +134,17 @@ struct SearchProject: Codable, Identifiable {
     var highlights: [SearchRange]
     var updated_at: String
     var key: String { kind.rawValue + ":" + id }
+    var target: SearchTarget {
+        let prefix = String(snippet.prefix(while: { $0 != " " }))
+        if kind == .project, matched_field == "task_code", validTaskCode(prefix) {
+            return .projectTask(projectID: id, code: prefix)
+        }
+        return .project(kind: kind, id: id)
+    }
     @MainActor func fieldLabel(_ p: Preferences) -> String {
         switch matched_field {
         case "code": p.text("编号", "Code")
+        case "task_code": p.text("任务编号", "Task code")
         case "name": p.text("名称", "Name")
         case "description": p.text("简介", "Description")
         default: p.text("共享档案", "Shared notes")
@@ -159,6 +167,12 @@ struct SearchResponse: Codable {
 enum SearchTarget: Hashable {
     case conversation(botID: String, sessionID: String, messageID: String?)
     case project(kind: SearchProject.Kind, id: String)
+    case projectTask(projectID: String, code: String)
+}
+func validTaskCode(_ value: String) -> Bool {
+    let bytes = value.utf8
+    guard bytes.count > 2, bytes.first == 84 || bytes.first == 116, bytes.dropFirst().first == 45 else { return false }
+    return bytes.dropFirst(2).allSatisfy { (48...57).contains($0) }
 }
 struct SearchMessageJump: Hashable {
     let sessionID: String
@@ -272,6 +286,17 @@ enum PreviewWorkspaceSearch {
             for project in workspace.projects {
                 let group = workspace.groups.first { $0.id == project.group_id }
                 let inherited = group?.direct_bot_ids ?? group?.bot_ids ?? []
+                let tasks = workspace.activeTasks(for: project) + (workspace.projectTaskHistory[project.id] ?? [])
+                if validTaskCode(phrase), let match = tasks.first(where: {
+                    $0.code.lowercased() == phrase.lowercased() && (request.botID == nil || $0.bot_id == request.botID)
+                }) {
+                    let (snippet, ranges) = excerpt(match.code + " " + match.title, terms: terms)
+                    rows.append((0, match.updated_at, project.id + ":project",
+                        .init(kind: .project, id: project.id, code: project.code ?? "", name: project.name,
+                              description: project.description, matched_field: "task_code", snippet: snippet,
+                              highlights: ranges, updated_at: match.updated_at)))
+                    continue
+                }
                 append(kind: .project, id: project.id, code: project.code, name: project.name, description: project.description,
                        note: project.context_note, date: project.created_at, botIDs: Set(project.bot_ids + inherited))
             }
@@ -585,7 +610,7 @@ private struct GlobalSearchContent: View {
                                 SkiffGroupedCard {
                                     ForEach(Array(result.projects.enumerated()), id: \.element.key) { index, hit in
                                         if index > 0 { SkiffHairlineDivider() }
-                                        Button { opening = .init(target: .project(kind: hit.kind, id: hit.id), job: job) } label: { projectRow(hit) }
+                                        Button { opening = .init(target: hit.target, job: job) } label: { projectRow(hit) }
                                             .buttonStyle(.plain)
                                             .accessibilityIdentifier("skiff-search-project-" + hit.id)
                                     }

@@ -366,6 +366,7 @@ private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, o
                     Text(hit.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val field = when (hit.matchedField) {
                         "code" -> model.t("编号", "Code")
+                        "task_code" -> model.t("任务编号", "Task code")
                         "name" -> model.t("名称", "Name")
                         "description" -> model.t("简介", "Description")
                         "context_note" -> model.t("共享档案", "Shared notes")

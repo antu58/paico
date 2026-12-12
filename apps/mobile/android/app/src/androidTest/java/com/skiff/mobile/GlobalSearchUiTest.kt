@@ -149,7 +149,7 @@ class GlobalSearchUiTest {
         compose.waitUntil(10_000) { m.page == Page.Projects && !m.globalSearchOpen }
         awaitTag("project-detail-p-1")
         compose.onNodeWithText(if (english) "PaiCo" else "派派协作").assertIsDisplayed()
-        compose.onNodeWithTag("project-detail-code").assertIsDisplayed().assertTextEquals("P-001")
+        compose.onNodeWithTag("project-detail-code").assertIsDisplayed().assertTextEquals("P-003")
         compose.onNodeWithText("PG-001").assertDoesNotExist()
         captureUxScreenshot("global-search-$suffix-project-detail")
     }

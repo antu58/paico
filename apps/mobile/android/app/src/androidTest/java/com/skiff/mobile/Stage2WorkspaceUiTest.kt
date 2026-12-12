@@ -71,7 +71,7 @@ class Stage2WorkspaceUiTest {
         compose.runOnIdle { model.openChat("bot-2", "s-5") }
         ready(model) { model.selection.conversation == "s-5" }
         compose.onNodeWithText("Link existing project").assertIsDisplayed().performClick()
-        ready(model) { model.workspace.bots.single { it.id == "bot-2" }.project_relations.any { it.code == "P-003" } }
+        ready(model) { model.workspace.bots.single { it.id == "bot-2" }.project_relations.any { it.code == "P-002" } }
         compose.onNode(hasText("Link existing project") and hasClickAction()).assertDoesNotExist()
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
     }
@@ -97,12 +97,12 @@ class Stage2WorkspaceUiTest {
     @Test fun mixedGridGroupDrilldownAndEditableSharedInformation() {
         val model = openPreview()
         compose.runOnIdle { model.page = Page.Projects }
-        compose.onNodeWithText("P-003").assertIsDisplayed()
+        compose.onNodeWithText("P-002").assertIsDisplayed()
         compose.onNodeWithText("PG-001").assertIsDisplayed()
-        compose.onNodeWithText("P-001").assertDoesNotExist()
+        compose.onNodeWithText("P-003").assertDoesNotExist()
         compose.onNodeWithText("PG-001").performClick()
-        compose.onNodeWithText("P-001").performScrollTo().performClick()
-        compose.onNodeWithText("P-001").assertIsDisplayed()
+        compose.onNodeWithText("P-003").performScrollTo().performClick()
+        compose.onNodeWithText("P-003").assertIsDisplayed()
         compose.onNodeWithText("Link Pais").performScrollTo().assertIsDisplayed()
         captureUxScreenshot("project-link-pais-en-dark")
         compose.onNodeWithText("Edit shared information").performScrollTo().performClick()
@@ -116,7 +116,7 @@ class Stage2WorkspaceUiTest {
         compose.onNodeWithText("Relationship description").performTextReplacement("Updated responsibility")
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.projects.single { it.id == "p-1" }.members.any { it.relation_description == "Updated responsibility" } }
-        assertEquals("P-001", model.workspace.projects.single { it.id == "p-1" }.code)
+        assertEquals("P-003", model.workspace.projects.single { it.id == "p-1" }.code)
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
     }
 

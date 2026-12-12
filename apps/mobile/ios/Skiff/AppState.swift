@@ -61,6 +61,7 @@ final class Preferences: ObservableObject {
     }
     func taskStatus(_ value: String) -> String {
         switch value {
+        case "planned": text("计划中", "Planned")
         case "todo": text("待办", "Todo")
         case "doing": text("进行中", "In progress")
         case "needs-you": text("待确认", "Needs you")
@@ -329,6 +330,8 @@ final class AppState: ObservableObject {
     private var pendingIdentity = false
     private var pendingSessions = Set<String>()
     @Published private(set) var projectHistoryRevision = 0
+    @Published var projectTaskJump: ProjectTaskJump?
+    private var previewTaskSequence = 10
     @Published private(set) var workspaceActionsInFlight = Set<String>()
     @Published private(set) var taskActionsInFlight = Set<String>()
     @Published private(set) var liveChatStreams = LiveChatStreams()
@@ -1037,8 +1040,14 @@ final class AppState: ObservableObject {
         let macNode = workspace.nodes.first(where: { $0.id == "preview-mac" })
         let macAlias = macNode?.displayName ?? "Studio Workspace"
         let macName = macNode?.name ?? "Mac Studio"
-        let sharedSessionID = "session-stage2-shared"
+        let sharedSessionID = "session-workspace-stage2"
         let sharedTitle = t("发布与配置", "Release & configuration")
+        previewProjectSequence = max(previewProjectSequence, 3)
+        if !workspace.items.isEmpty { workspace.items[0].code = "T-008" }
+        workspace.items.append(contentsOf: [
+            Item(id: "preview-item-notes", title: t("更新项目资料", "Update project notes"), status: "doing", code: "T-009"),
+            Item(id: "preview-item-archive", title: t("归档发布资料", "Archive release notes"), status: "done", code: "T-010")
+        ])
 
         // Ensure extra personal skill for delete confirmation sample and mount preview-skill on multiple members.
         let reviewSkill = Skill(id: "skill-stage2-review", name: t("代码审查", "Code review"),
@@ -1068,54 +1077,62 @@ final class AppState: ObservableObject {
         let runActivity = ProjectActivity(
             id: "worker-stage2-run", activity_type: "device_run", status: "running",
             summary: t("检查导航和响应式布局", "Review navigation and responsive layouts"),
-            project_id: "preview-independent", task_id: "task-stage2-release",
+            project_id: "preview-independent", task_id: "task-preview-release",
             bot_id: botID, session_id: sharedSessionID,
             node_id: "preview-mac", node_name: macName, node_alias: macAlias, updated_at: at
         )
         let collabActivity = ProjectActivity(
             id: "activity-stage2-review", activity_type: "collaboration", status: "running",
             summary: t("正在复核交付范围", "Reviewing release scope"),
-            project_id: "preview-independent", task_id: "task-stage2-release",
+            project_id: "preview-independent", task_id: "task-preview-release",
             bot_id: botID, session_id: sharedSessionID,
             target_bot_id: "preview-manager", target_bot_name: managerName, updated_at: at
         )
         let needsYouActivity = ProjectActivity(
             id: sharedSessionID, activity_type: "needs_you", status: "needs-you",
-            summary: "", project_id: "preview-independent", task_id: "task-stage2-config",
+            summary: "", project_id: "preview-independent", task_id: "task-preview-config",
             bot_id: botID, session_id: sharedSessionID, updated_at: at
         )
 
         let independentTasks: [ProjectTask] = [
-            ProjectTask(id: "task-stage2-release", project_id: "preview-independent",
-                        project_code: "P-002", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+            ProjectTask(id: "task-preview-release", project_id: "preview-independent",
+                        project_code: "P-003", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
                         bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
                         title: t("发布前界面验收", "Release UI review"),
                         summary: t("已完成主要页面检查，正在验证深浅主题。", "Main screens reviewed; checking both themes."),
                         status: "doing", created_at: at, updated_at: at,
-                        activities: [runActivity, collabActivity]),
-            ProjectTask(id: "task-stage2-config", project_id: "preview-independent",
-                        project_code: "P-002", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        activities: [runActivity, collabActivity], code: "T-001"),
+            ProjectTask(id: "task-preview-config", project_id: "preview-independent",
+                        project_code: "P-003", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
                         bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
                         title: t("更新共享文档技能", "Update shared writing skill"),
                         summary: t("等待主人确认技能变更。", "Waiting for approval of skill changes."),
                         status: "needs-you", created_at: at, updated_at: at,
-                        activities: [needsYouActivity]),
-            ProjectTask(id: "task-stage2-docs", project_id: "preview-independent",
-                        project_code: "P-002", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        activities: [needsYouActivity], code: "T-002"),
+            ProjectTask(id: "task-preview-docs", project_id: "preview-independent",
+                        project_code: "P-003", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
                         bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
                         title: t("整理上线清单", "Prepare rollout checklist"),
                         summary: t("汇总界面验收结果。", "Collect UI review results."),
-                        status: "todo", created_at: at, updated_at: at)
+                        status: "todo", created_at: at, updated_at: at, code: "T-003"),
+            ProjectTask(id: "task-preview-plan", project_id: "preview-independent", project_code: "P-003",
+                        project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("安排发布演练", "Plan release test"), status: "planned", created_at: at, updated_at: at, code: "T-006")
         ]
 
         // Same session creates a parallel task in another project (preview-project inside preview-group).
         let groupedTasks: [ProjectTask] = [
-            ProjectTask(id: "task-stage2-api", project_id: "preview-project",
-                        project_code: "P-001", project_name: workspace.projects.first(where: { $0.id == "preview-project" })?.name,
+            ProjectTask(id: "task-preview-api", project_id: "preview-project",
+                        project_code: "P-002", project_name: workspace.projects.first(where: { $0.id == "preview-project" })?.name,
                         bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
                         title: t("核对任务接口", "Review task endpoints"),
                         summary: t("等待接口验收资料。", "Waiting for API acceptance notes."),
-                        status: "blocked", created_at: at, updated_at: at)
+                        status: "blocked", created_at: at, updated_at: at, code: "T-004"),
+            ProjectTask(id: "task-preview-notes", project_id: "preview-project", project_code: "P-002",
+                        project_name: workspace.projects.first(where: { $0.id == "preview-project" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("准备变更说明", "Draft change notes"), status: "planned", created_at: at, updated_at: at, code: "T-007")
         ]
 
         let independentUnlinked = ProjectActivity(
@@ -1134,17 +1151,18 @@ final class AppState: ObservableObject {
         )
 
         let historyTask = ProjectTask(
-            id: "task-stage2-history", project_id: "preview-independent",
-            project_code: "P-002", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+            id: "task-preview-history", project_id: "preview-independent",
+            project_code: "P-003", project_name: workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
             bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
             title: t("完成任务接口接入", "Connect task endpoints"),
             summary: t("接口和数据契约已验证。", "API and data contracts verified."),
-            status: "done", created_at: at, updated_at: at, closed_at: at
+            status: "done", created_at: at, updated_at: at, closed_at: at, code: "T-005"
         )
         workspace.projectTaskHistory["preview-independent"] = [historyTask]
 
         for i in workspace.projects.indices {
             if workspace.projects[i].id == "preview-independent" {
+                workspace.projects[i].code = "P-003"
                 workspace.projects[i].tasks = independentTasks
                 workspace.projects[i].activities = [independentUnlinked]
                 workspace.projects[i].node_relations = [
@@ -1153,6 +1171,7 @@ final class AppState: ObservableObject {
                                         relation_description: t("界面开发与发布前视觉验收", "UI development and pre-release visual review"))
                 ]
             } else if workspace.projects[i].id == "preview-project" {
+                workspace.projects[i].code = "P-002"
                 workspace.projects[i].tasks = groupedTasks
                 workspace.projects[i].activities = [groupedUnlinked]
                 workspace.projects[i].node_relations = []
@@ -1165,7 +1184,7 @@ final class AppState: ObservableObject {
         workspace.tasks = independentTasks + groupedTasks
         workspace.activities = [independentUnlinked, groupedUnlinked]
 
-        // Running worker linked to task-stage2-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)
+        // Running worker linked to task-preview-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)
         let stage2Worker = Worker(id: runActivity.id, bot_id: botID, task: independentTasks[0].title,
                                   status: "running", node_id: "preview-mac", engine: "codex",
                                   log_summary: runActivity.summary, session_id: sharedSessionID)
@@ -1426,6 +1445,7 @@ final class AppState: ObservableObject {
         pendingNotificationActions = []; deletingBotIDs = []; deletedBotIDs = []; showsNotificationCenter = false
         toastTask?.cancel(); toastTask = nil; operationToasts = []
         projectHistoryRevision = 0
+        projectTaskJump = nil
         workspaceActionsInFlight = []; taskActionsInFlight = []
         conversations = []
         activeConversation = nil
@@ -3361,6 +3381,10 @@ final class AppState: ObservableObject {
                 revealConversation(sessionID)
             case .project(let kind, let id):
                 guard kind == .group ? workspace.groups.contains(where: { $0.id == id }) : workspace.projects.contains(where: { $0.id == id }) else { throw missing }
+            case .projectTask(let id, let code):
+                guard let project = workspace.projects.first(where: { $0.id == id }),
+                      (workspace.activeTasks(for: project) + (workspace.projectTaskHistory[id] ?? []))
+                        .contains(where: { $0.code.lowercased() == code.lowercased() }) else { throw missing }
             }
             return
         }
@@ -3372,7 +3396,7 @@ final class AppState: ObservableObject {
         }
         func checkAccount() throws {
             try Task.checkCancellation()
-            guard !preview, signedIn, workspace.account?.user_id == account.user_id else { throw CancellationError() }
+            guard !preview, session == expectedSession, workspace.account?.user_id == account.user_id else { throw CancellationError() }
         }
         do {
             switch target {
@@ -3396,24 +3420,29 @@ final class AppState: ObservableObject {
                 workspace.sessions.upsert(found)
                 reconcileDrafts(sessionID: sessionID, attachments: history.draft_attachments)
                 revealConversation(sessionID)
-            case .project(let kind, let id):
-                switch kind {
-                case .group:
-                    let found: GroupRecord = try await repository.get(try path("project-groups", id))
+            case .project(.group, let id):
+                let found: GroupRecord = try await repository.get(try path("project-groups", id))
+                try checkAccount()
+                guard found.id == id else { throw missing }
+                workspace.groups.upsert(found)
+            case .project(.project, let id), .projectTask(let id, _):
+                var found: Project = try await repository.get(try path("projects", id))
+                try checkAccount()
+                guard found.id == id else { throw missing }
+                var match: ProjectTask?
+                if case .projectTask(_, let code) = target {
+                    let projection = try await repository.tasks(projectID: id, status: "all", taskCode: code)
                     try checkAccount()
-                    guard found.id == id else { throw missing }
-                    workspace.groups.upsert(found)
-                case .project:
-                    var found: Project = try await repository.get(try path("projects", id))
-                    try checkAccount()
-                    guard found.id == id else { throw missing }
-                    let existing = workspace.projects.first(where: { $0.id == id })
-                    found.active_tasks = found.active_tasks ?? existing?.active_tasks
-                    found.tasks = found.tasks ?? existing?.tasks
-                    found.activities = found.activities ?? existing?.activities
-                    found.node_relations = found.node_relations ?? existing?.node_relations
-                    workspace.projects.upsert(found)
+                    match = projection.tasks.first { $0.project_id == id && $0.code.lowercased() == code.lowercased() }
+                    guard match != nil else { throw missing }
                 }
+                let existing = workspace.projects.first(where: { $0.id == id })
+                found.active_tasks = found.active_tasks ?? existing?.active_tasks
+                found.tasks = found.tasks ?? existing?.tasks
+                found.activities = found.activities ?? existing?.activities
+                found.node_relations = found.node_relations ?? existing?.node_relations
+                workspace.projects.upsert(found)
+                if let match { applyProjectTaskMutation(match) }
             }
         } catch SkiffError.expired {
             if !Task.isCancelled { await expireSession(expectedSession) }
@@ -3490,13 +3519,72 @@ final class AppState: ObservableObject {
         return rows
     }
 
+    func loadTaskList(_ filter: ProjectTaskFilter) async throws -> [ProjectTask] {
+        if preview {
+            let open = workspace.projects.flatMap { workspace.activeTasks(for: $0) }
+            return (open + workspace.projectTaskHistory.values.flatMap { $0 }).filter(filter.includes)
+        }
+        guard let expectedSession = session else { throw SkiffError.expired }
+        do {
+            let rows = try await repository.tasks(status: filter.rawValue).tasks
+            try Task.checkCancellation()
+            guard session == expectedSession, !preview else { throw CancellationError() }
+            return rows
+        } catch SkiffError.expired {
+            if !Task.isCancelled { await expireSession(expectedSession) }
+            throw SkiffError.expired
+        }
+    }
+
+    func createProjectTask(_ projectID: String, title: String, description: String) async -> String? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanDescription.unicodeScalars.count <= 8000 else {
+            return preferences.projectTaskError(SkiffError.invalidInput)
+        }
+        return await runProjectTaskAction("create:" + projectID) {
+            if preview {
+                guard let project = workspace.projects.first(where: { $0.id == projectID }) else {
+                    throw SkiffError.http(404, "project not found")
+                }
+                previewTaskSequence += 1
+                let now = Conversation.now()
+                let task = ProjectTask(id: UUID().uuidString, project_id: projectID, project_code: project.code,
+                                       project_name: project.name, title: cleanTitle, description: cleanDescription,
+                                       status: "planned", created_at: now, updated_at: now,
+                                       code: String(format: "T-%03d", previewTaskSequence))
+                applyProjectTaskMutation(task)
+                showLocalToast(zh: "计划已新建", en: "Plan created", resourceType: "task", resourceID: task.id)
+            } else {
+                let expectedSession = session
+                let task = try await repository.createProjectTask(projectID, title: cleanTitle, description: cleanDescription)
+                try applyRemoteTask(task, expectedSession: expectedSession, expectedProjectID: projectID)
+                showLocalToast(zh: "计划已新建", en: "Plan created", resourceType: "task", resourceID: task.id)
+            }
+        }
+    }
+
+    func startProjectTask(_ taskID: String) async -> String? {
+        await runProjectTaskAction(taskID) {
+            if preview {
+                try applyPreviewTaskMutation(taskID: taskID, newStatus: "doing", title: nil, summary: nil, starting: true)
+            } else {
+                let expectedSession = session
+                let result = try await repository.startTask(taskID)
+                try applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
+            }
+            showLocalToast(zh: "任务已开始", en: "Task started", resourceType: "task", resourceID: taskID)
+        }
+    }
+
     func completeProjectTask(_ taskID: String) async -> String? {
         await runProjectTaskAction(taskID) {
             if preview {
                 try applyPreviewTaskMutation(taskID: taskID, newStatus: "done", title: nil, summary: nil)
             } else {
-                _ = try await repository.completeTask(taskID)
-                try await reload(refreshProjects: true)
+                let expectedSession = session
+                let result = try await repository.completeTask(taskID)
+                try applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
             }
             showLocalToast(zh: "任务已完成", en: "Task completed", resourceType: "task", resourceID: taskID)
         }
@@ -3508,9 +3596,10 @@ final class AppState: ObservableObject {
             if preview {
                 hasActiveWorkers = try applyPreviewTaskMutation(taskID: taskID, newStatus: "canceled", title: nil, summary: nil)
             } else {
+                let expectedSession = session
                 let result = try await repository.cancelTask(taskID)
-                hasActiveWorkers = result.has_active_workers == true
-                try await reload(refreshProjects: true)
+                hasActiveWorkers = result.has_active_workers
+                try applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
             }
             if hasActiveWorkers {
                 showLocalToast(
@@ -3528,23 +3617,14 @@ final class AppState: ObservableObject {
         guard (summary?.unicodeScalars.count ?? 0) <= 4000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
-        return await runProjectTaskAction(taskID, refreshOnFailure: false) {
+        return await runProjectTaskAction(taskID) {
             if preview {
                 try applyPreviewTaskMutation(taskID: taskID, newStatus: "doing", title: nil, summary: summary)
             } else {
-                let expectedAccount = workspace.account?.user_id
                 let expectedSession = session
                 let result = try await repository.reopenProjectTask(id: taskID, summary: summary)
-                guard !preview, session == expectedSession, workspace.account?.user_id == expectedAccount else {
-                    throw CancellationError()
-                }
-                let task = result.task
-                guard task.id == taskID, task.status == "doing", task.closed_at == nil,
-                      workspace.projects.contains(where: { $0.id == task.project_id }) else { throw SkiffError.invalidResponse }
-                applyProjectTaskMutation(task)
-                // The POST is authoritative; a later sync failure must not
-                // undo the successful reopen or turn it into an action error.
-                requestSync(workspace: true, transfers: false, refreshProjects: true)
+                guard result.task.status == "doing", result.task.closed_at == nil else { throw SkiffError.invalidResponse }
+                try applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
             }
             showLocalToast(zh: "任务已重新打开", en: "Task reopened", resourceType: "task", resourceID: taskID)
         }
@@ -3558,20 +3638,35 @@ final class AppState: ObservableObject {
         }
         return await runProjectTaskAction(taskID) {
             if preview {
-                _ = try applyPreviewTaskMutation(taskID: taskID, newStatus: nil, title: cleanTitle, summary: cleanSummary)
+                try applyPreviewTaskMutation(taskID: taskID, newStatus: nil, title: cleanTitle, summary: cleanSummary)
             } else {
-                _ = try await repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary)
-                try await reload(refreshProjects: true)
+                let expectedSession = session
+                let result = try await repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary)
+                try applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
             }
             showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: taskID)
         }
     }
 
-    private func runProjectTaskAction(_ taskID: String, refreshOnFailure: Bool = true, operation: () async throws -> Void) async -> String? {
-        guard !taskID.isEmpty, !taskActionsInFlight.contains(taskID) else { return nil }
-        taskActionsInFlight.insert(taskID)
-        defer { taskActionsInFlight.remove(taskID) }
+    private func applyRemoteTask(_ task: ProjectTask, expectedSession: AuthSession?, expectedProjectID: String? = nil,
+                                 expectedID: String? = nil) throws {
+        guard !preview, session == expectedSession else { throw CancellationError() }
+        guard (expectedID == nil || expectedID == task.id),
+              (expectedProjectID == nil || expectedProjectID == task.project_id),
+              workspace.projects.contains(where: { $0.id == task.project_id }) else { throw SkiffError.invalidResponse }
+        applyProjectTaskMutation(task)
+        // A successful write is authoritative even when the follow-up sync fails.
+        requestSync(workspace: true, transfers: false, refreshProjects: true)
+    }
+
+    private func runProjectTaskAction(_ key: String, operation: () async throws -> Void) async -> String? {
+        guard !key.isEmpty, !taskActionsInFlight.contains(key) else { return nil }
+        taskActionsInFlight.insert(key)
         let expectedSession = session
+        let expectedPreview = preview
+        defer {
+            if session == expectedSession, preview == expectedPreview { taskActionsInFlight.remove(key) }
+        }
         do {
             try await operation()
             return nil
@@ -3579,18 +3674,24 @@ final class AppState: ObservableObject {
             if let expectedSession { await expireSession(expectedSession) }
             return preferences.message(SkiffError.expired)
         } catch {
-            if refreshOnFailure, !preview { try? await reload(refreshProjects: true) }
+            if case SkiffError.http(409, _) = error, !preview, session == expectedSession {
+                requestSync(workspace: true, transfers: false, refreshProjects: true)
+            }
             return preferences.projectTaskError(error)
         }
     }
 
     @discardableResult
-    private func applyPreviewTaskMutation(taskID: String, newStatus: String?, title: String?, summary: String?) throws -> Bool {
+    private func applyPreviewTaskMutation(taskID: String, newStatus: String?, title: String?, summary: String?,
+                                          starting: Bool = false) throws -> Bool {
         let existing = workspace.projects.flatMap { $0.tasks ?? [] }.first(where: { $0.id == taskID })
             ?? workspace.tasks?.first(where: { $0.id == taskID })
             ?? workspace.projectTaskHistory.values.lazy.flatMap { $0 }.first(where: { $0.id == taskID })
         guard var task = existing else { throw SkiffError.http(404, "task not found") }
-        guard task.isActive || newStatus == "doing" else { throw SkiffError.http(409, "task already closed") }
+        if starting, !task.isPlanned, task.status != "doing" { throw SkiffError.http(409, "task cannot start") }
+        guard task.isActive || newStatus == "doing" || newStatus == task.status else {
+            throw SkiffError.http(409, "task already closed")
+        }
         let now = Conversation.now()
         task.updated_at = now
         if let title { task.title = title }
@@ -3617,7 +3718,8 @@ final class AppState: ObservableObject {
                 $0.updated_at == $1.updated_at ? $0.id < $1.id : $0.updated_at > $1.updated_at
             }
         }
-        if let rows = next.tasks { next.tasks = replace(rows, include: task.isActive) }
+        let topRows = next.tasks ?? next.projects.flatMap { $0.tasks ?? [] }
+        next.tasks = replace(topRows, include: task.isActive)
         if let index = next.projects.firstIndex(where: { $0.id == task.project_id }) {
             let rows = workspace.projects[index].tasks ?? workspace.activeTasks(for: workspace.projects[index])
             next.projects[index].tasks = replace(rows, include: task.isActive)
@@ -4453,8 +4555,18 @@ final class AppState: ObservableObject {
     }
     func deleteProject(_ project: Project) async -> Bool {
         await perform {
-            if preview { workspace.projects.removeAll { $0.id == project.id } }
-            else { try await repository.change(path("projects", project.id), "DELETE") }
+            if preview {
+                guard workspace.activeTasks(for: workspace.projects.first { $0.id == project.id } ?? project).isEmpty else {
+                    throw SkiffError.http(409, "PROJECT_HAS_ACTIVE_TASKS")
+                }
+                var next = workspace
+                next.projects.removeAll { $0.id == project.id }
+                next.tasks?.removeAll { $0.project_id == project.id }
+                next.activities?.removeAll { $0.project_id == project.id }
+                next.projectTaskHistory.removeValue(forKey: project.id)
+                workspace = next
+                projectHistoryRevision += 1
+            } else { try await repository.change(path("projects", project.id), "DELETE") }
             try await reload()
         }
     }

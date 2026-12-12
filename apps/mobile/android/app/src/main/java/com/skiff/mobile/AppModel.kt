@@ -101,6 +101,12 @@ internal fun projectTaskErrorText(e: Throwable, english: Boolean): String {
     return t("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
 }
 
+internal fun taskCanceledNotice(hasActiveWorkers: Boolean): JsonObject = if (hasActiveWorkers) json(
+    "title" to "任务已取消；设备仍在执行，如需停止请前往会话或设备取消。",
+    "title_en" to "Task canceled. Device runs continue. Stop them from the chat or device if needed.",
+    "duration_ms" to 5000L
+) else json("title" to "任务已取消", "title_en" to "Task canceled")
+
 internal fun reopenProjectTaskErrorText(e: Throwable, english: Boolean): String {
     fun t(zh: String, en: String) = if (english) en else zh
     if (e is ApiFailure) {
@@ -469,6 +475,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     var projectNavigation by mutableStateOf<Pair<String, String>?>(null)
         private set
+    internal var taskJump by mutableStateOf<ProjectTaskJump?>(null)
+        private set
+    internal fun consumeTaskJump(jump: ProjectTaskJump) {
+        if (taskJump == jump) taskJump = null
+    }
     internal var globalSearchOpen by mutableStateOf(false)
     internal var searchMessageTarget by mutableStateOf<SearchMessageTarget?>(null)
         private set
@@ -500,9 +511,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         when (hit.kind) {
                             "project" -> {
                                 val project = repo.projectDetail(hit.id).takeIf { it.id == hit.id } ?: throw ApiFailure(404)
+                                val task = hit.taskCode?.let { code ->
+                                    repo.tasks(project.id, "all", taskCode = code).tasks
+                                        .singleOrNull { it.project_id == project.id && it.code.equals(code, true) }
+                                        ?: throw ApiFailure(404)
+                                }
                                 if (repository !== repo) throw CancellationException("Workspace changed")
-                                workspace = workspace.copy(projects = workspace.projects.filterNot { it.id == project.id } + project)
-                                openProject(project.id, "project")
+                                val old = workspace.projects.find { it.id == project.id }
+                                val merged = project.copy(tasks = project.tasks ?: old?.tasks, activities = project.activities ?: old?.activities)
+                                workspace = workspace.copy(projects = workspace.projects.filterNot { it.id == project.id } + merged)
+                                if (task != null) workspace = workspace.withProjectTask(task)
+                                if (task != null) openTaskProject(task) else openProject(project.id, "project")
                             }
                             "group" -> {
                                 val group = repo.groupDetail(hit.id).takeIf { it.id == hit.id } ?: throw ApiFailure(404)
@@ -1037,7 +1056,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         sessionShelf = SessionShelf()
         memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
         memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
-        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; preservePaiExpansion = false; composerFocusRequest = null; projectNavigation = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; preservePaiExpansion = false; composerFocusRequest = null; projectNavigation = null; taskJump = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
@@ -1593,7 +1612,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
     }
     fun consumeChatNavigation() { chatNavigation = 0; preservePaiExpansion = false }
+    internal fun openTaskProject(task: ProjectTask) {
+        openProject(task.project_id, "project")
+        taskJump = ProjectTaskJump(task.project_id, task.id, !task.active, ++searchTargetSequence)
+    }
+
     fun openProject(entityId: String, kind: String) {
+        taskJump = null
         searchMessageTarget = null
         projectNavigation = entityId to kind
         page = Page.Projects
@@ -1926,72 +1951,66 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal suspend fun completeProjectTask(taskId: String): String? = runTaskAction(taskId) { repo ->
-        repo.completeTask(taskId)
-        receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId,
-            json("title" to "任务已完成", "title_en" to "Task completed")))
-    }
-
-    internal suspend fun cancelProjectTask(taskId: String): String? = runTaskAction(taskId) { repo ->
-        val result = repo.cancelTask(taskId)
-        val payload = if (result.hasActiveWorkers) json(
-            "title" to "任务已取消；设备仍在执行，如需停止请前往会话或设备取消。",
-            "title_en" to "Task canceled. Device runs continue. Stop them from the chat or device if needed.",
-            "duration_ms" to 5000L
-        ) else json("title" to "任务已取消", "title_en" to "Task canceled")
-        receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId, payload))
-    }
-
-    internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? {
-        val repo = repository ?: return reopenProjectTaskErrorText(ApiFailure(401), display.english())
-        if (taskId.isBlank() || taskId in taskActionsInFlight) return null
-        taskActionsInFlight = taskActionsInFlight + taskId
-        return try {
-            // Serialize the mutation with snapshot reads so an earlier snapshot cannot undo it.
-            snapshotLock.withLock {
-                if (repository !== repo) return@withLock
-                val result = repo.reopenProjectTask(taskId, summary)
-                if (repository !== repo) return@withLock
-                workspace = workspace.withReopenedProjectTask(result.task)
-                projectHistoryRevision++
-                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId,
-                    json("title" to "任务已重新打开", "title_en" to "Task reopened")))
-                // Reconcile other projections independently of the now-disposed history card.
-                requestWorkspaceSync(refreshProjects = true)
-            }
-            null
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            if (repository !== repo) return null
-            if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
-            reopenProjectTaskErrorText(e, display.english())
-        } finally {
-            if (repository === repo) taskActionsInFlight = taskActionsInFlight - taskId
+    internal suspend fun loadTasks(status: String): List<ProjectTask> {
+        val repo = repository ?: throw ApiFailure(401)
+        try {
+            val tasks = repo.tasks(status = status).tasks
+            if (repository !== repo) throw CancellationException("Workspace changed")
+            return tasks
+        } catch (e: SessionExpired) {
+            if (repository === repo) resetWorkspace()
+            throw e
         }
     }
 
-    internal suspend fun editProjectTask(taskId: String, title: String, summary: String): String? = runTaskAction(taskId) { repo ->
-        repo.updateTask(taskId, title, summary)
-        receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId,
-            json("title" to "已更新", "title_en" to "Updated")))
-    }
+    internal suspend fun createProjectTask(projectId: String, title: String, description: String): String? =
+        runTaskAction("create:$projectId", "计划已新建", "Plan created") { repo ->
+            TaskMutationResult(repo.createProjectTask(projectId, title, description), false)
+        }
 
-    private suspend fun runTaskAction(taskId: String, action: suspend (Repository) -> Unit): String? {
+    internal suspend fun startProjectTask(taskId: String): String? =
+        runTaskAction(taskId, "任务已开始", "Task started") { it.startTask(taskId) }
+
+    internal suspend fun completeProjectTask(taskId: String): String? =
+        runTaskAction(taskId, "任务已完成", "Task completed") { it.completeTask(taskId) }
+
+    internal suspend fun cancelProjectTask(taskId: String): String? =
+        runTaskAction(taskId, "任务已取消", "Task canceled", canceling = true) { it.cancelTask(taskId) }
+
+    internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? =
+        runTaskAction(taskId, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(taskId, summary) }
+
+    internal suspend fun editProjectTask(taskId: String, title: String, summary: String): String? =
+        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary) }
+
+    private suspend fun runTaskAction(
+        key: String, successZh: String, successEn: String, canceling: Boolean = false, reopening: Boolean = false,
+        action: suspend (Repository) -> TaskMutationResult
+    ): String? {
         val repo = repository ?: return projectTaskErrorText(ApiFailure(401), display.english())
-        if (taskId.isBlank() || taskId in taskActionsInFlight) return null
-        taskActionsInFlight = taskActionsInFlight + taskId
+        if (key.isBlank() || key in taskActionsInFlight) return null
+        taskActionsInFlight = taskActionsInFlight + key
         return try {
-            action(repo)
-            if (repository === repo) syncWorkspace(repo, forceProjects = true)
+            snapshotLock.withLock {
+                if (repository !== repo) return@withLock
+                val result = action(repo)
+                if (repository !== repo) return@withLock
+                workspace = workspace.withProjectTask(result.task)
+                projectHistoryRevision++
+                val payload = if (canceling) taskCanceledNotice(result.hasActiveWorkers) else
+                    json("title" to successZh, "title_en" to successEn)
+                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", result.task.id, payload))
+            }
+            if (repository === repo) requestWorkspaceSync(refreshProjects = true)
             null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             if (repository !== repo) return null
             if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
-            runCatching { syncWorkspace(repo, forceProjects = true) }
-            projectTaskErrorText(e, display.english())
+            if (e is ApiFailure && e.status == 409) requestWorkspaceSync(refreshProjects = true)
+            if (reopening) reopenProjectTaskErrorText(e, display.english()) else projectTaskErrorText(e, display.english())
         } finally {
-            if (repository === repo) taskActionsInFlight = taskActionsInFlight - taskId
+            if (repository === repo) taskActionsInFlight = taskActionsInFlight - key
         }
     }
 

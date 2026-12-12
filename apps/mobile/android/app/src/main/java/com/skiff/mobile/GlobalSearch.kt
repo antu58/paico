@@ -74,6 +74,9 @@ internal sealed interface SearchHit {
                           val description: String, val matchedField: String, val snippet: String,
                           override val ranges: List<SearchRange>, val updatedAt: String) : SearchHit {
         override val stableId get() = "$kind-$id"
+        val taskCode: String? get() = snippet.substringBefore(' ').takeIf {
+            kind == "project" && matchedField == "task_code" && taskCodePattern.matches(it)
+        }
     }
 }
 
