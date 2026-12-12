@@ -163,7 +163,13 @@ struct SkiffApp: App {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(AuthScreenState.loading.identifier(isIsolated: state.storage.isIsolated))
                 case .signedIn:
-                    Workbench()
+                    Group {
+                        if state.workspace.cloudSetup?.needsSetup == true {
+                            CloudPanel(onboarding: true).id(state.workspace.account?.user_id)
+                        } else {
+                            Workbench()
+                        }
+                    }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier(AuthScreenState.signedIn.identifier(isIsolated: state.storage.isIsolated))
                 case .signedOut:

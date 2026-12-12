@@ -184,6 +184,36 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } catch (e: SessionExpired) { resetWorkspace(); throw e }
     }
     private var repository: Repository? = null
+    internal val cloudRepository get() = repository
+    internal val cloudScope get() = viewModelScope
+    internal var cloudRefresh by mutableLongStateOf(0)
+        private set
+
+    internal fun refreshCloudWorkspace() = requestWorkspaceSync(refreshCloud = true)
+
+    internal suspend fun applyCloudReceipt(repo: Repository, setup: CloudSetup) {
+        snapshotLock.withLock {
+            if (repository === repo) workspace = workspace.copy(cloudSetup = setup)
+        }
+        if (repository === repo) refreshCloudWorkspace()
+    }
+
+    internal fun openExistingCloudWelcome() {
+        val ella = workspace.secretary ?: return
+        val titles = setOf("欢迎使用派派协作", "Welcome to PaiCo")
+        val existing = book.sessions.singleOrNull {
+            it.botId == ella.id && it.deletingAt.isBlank() && it.closedAt.isBlank() &&
+                it.connectorKind.isBlank() && it.title in titles
+        } ?: return
+        openChat(ella.id, existing.id)
+    }
+
+    internal fun cloudSessionExpired(repo: Repository) {
+        if (repository === repo) {
+            resetWorkspace()
+            error = SessionExpired()
+        }
+    }
     private val installation = settings.getString("device_installation", null) ?: UUID.randomUUID().toString().also {
         settings.edit().putString("device_installation", it).apply()
     }
@@ -670,6 +700,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var realtimeGeneration = 0L
     private var invalidations = SnapshotInvalidations()
     private var pendingNodes = false
+    private var pendingCloud = false
     private var pendingProjects = false
     private var pendingProfile = false
     private var pendingStreams = false
@@ -762,6 +793,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "CODEX_RESET_UNAVAILABLE" -> t("暂时无法获取 Codex 重置卡，请检查登录状态后重试。", "Could not access Codex reset cards. Check sign-in and try again.")
             "CHAT_ENGINE_UNAVAILABLE", "SESSION_ENGINE_UNAVAILABLE" -> t("当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。", "The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.")
             "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
+            "CLOUD_AGENT_SETUP_REQUIRED" -> t("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
             "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "The cloud computer is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
             "BUILTIN_AGENT_PROTECTED" -> t("内置智能体不可删除。", "Built-in agents cannot be deleted.")
@@ -820,6 +852,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             catch (e: Exception) {
                 failure = e
+                if (CloudCode.from(e) == CloudCode.SetupRequired) refreshCloudWorkspace()
                 if (e is SessionExpired && (signedIn || repository != null || retryRestore)) {
                     resetWorkspace()
                 }
@@ -955,7 +988,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = NotificationCenterState(); notificationOpen = false; retryingNotifications = emptySet()
         notificationRevision++
         invalidations = SnapshotInvalidations()
-        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
@@ -1014,9 +1047,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (!signedIn) return
         val repo = repository ?: return
         val generation = realtimeGeneration
+        cloudRefresh++
         fun current() = repository === repo && realtimeGeneration == generation
         requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
-            recoverStreams = !preview, refreshIdentity = true, sessionIds = setOfNotNull(viewedConversation.takeIf(String::isNotBlank)))
+            recoverStreams = !preview, refreshIdentity = true, refreshCloud = true, sessionIds = setOfNotNull(viewedConversation.takeIf(String::isNotBlank)))
         nodeOperations?.requestSync()
         if (refreshJob?.isActive != true) refreshJob = viewModelScope.launch {
             invalidations.run(5_000, onError = { e ->
@@ -1052,6 +1086,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 },
                 onEvent = { event ->
                     if (current()) {
+                        if (event == null || (event.type == "node.updated" && event.resourceId == "cloud")) cloudRefresh++
                         if (event == null) clearMemorySaveHints()
                         event?.let(::receiveNotification)
                         when {
@@ -1060,6 +1095,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             event.invalidatesWorkspace() -> requestWorkspaceSync(
                                 refreshNodes = event.refreshesNodes(), refreshProjects = event.refreshesProjects(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
                                 refreshIdentity = event == null || event.type == "cloud_storage.updated" || event.type == "attachment.updated",
+                                refreshCloud = event == null,
                                 sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" }?.resourceId
                                     ?: event?.payload?.str("session_id")?.takeIf(String::isNotBlank)))
                         }
@@ -1081,7 +1117,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun requestWorkspaceSync(refreshNodes: Boolean = false, refreshProjects: Boolean = false,
                                      refreshProfile: Boolean = false,
                                      recoverStreams: Boolean = false, refreshIdentity: Boolean = false,
-                                     sessionIds: Set<String> = emptySet()) {
+                                     refreshCloud: Boolean = false, sessionIds: Set<String> = emptySet()) {
+        pendingCloud = pendingCloud || refreshCloud
         pendingNodes = pendingNodes || refreshNodes
         pendingProjects = pendingProjects || refreshProjects
         pendingProfile = pendingProfile || refreshProfile
@@ -1132,12 +1169,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val revision = actionRevision
         val noticeRevision = notificationRevision
         val refreshNodes = pendingNodes || forceNodes
+        val refreshCloud = pendingCloud
         val refreshProjects = pendingProjects || forceProjects
         val refreshProfile = pendingProfile
         val recoverStreams = pendingStreams
         val refreshIdentity = pendingIdentity
         var sessionIds = pendingSessionIds + requestedSessions
-        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         try {
             if (recoverStreams && workspace.cursor != null) {
                 val before = liveChatStreams.entries
@@ -1150,10 +1188,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val checkedTurns = liveChatStreams.activeTurns
             sessionIds = sessionIds + ended.keys
             val next = repo.load(workspace, refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
-                refreshProjects = refreshProjects, refreshProfile = refreshProfile)
+                refreshProjects = refreshProjects, refreshProfile = refreshProfile, refreshCloud = refreshCloud)
             if (repository !== repo) return@withLock
             if (background && (revision != actionRevision || (busy && !liveChatInFlight))) {
                 pendingNodes = pendingNodes || refreshNodes
+                pendingCloud = pendingCloud || refreshCloud
                 pendingProjects = pendingProjects || refreshProjects
                 pendingProfile = pendingProfile || refreshProfile
                 pendingIdentity = pendingIdentity || refreshIdentity
@@ -1173,6 +1212,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } catch (e: Exception) {
             if (repository === repo) {
                 pendingNodes = pendingNodes || refreshNodes
+                pendingCloud = pendingCloud || refreshCloud
                 pendingProjects = pendingProjects || refreshProjects
                 pendingProfile = pendingProfile || refreshProfile
                 pendingStreams = pendingStreams || recoverStreams
@@ -2338,6 +2378,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             catch (e: Exception) {
                 if (repository !== repo) return@launchChat
                 val failure = e as? ApiFailure
+                if (CloudCode.from(e) == CloudCode.SetupRequired) refreshCloudWorkspace()
                 val wasStopped = failure?.status == 409 && failure.body.str("error") == "session was reset or deleted"
                 val legacyBusy = failure?.status == 409 &&
                     failure.body.str("error") in setOf("session busy", "session is busy")

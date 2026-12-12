@@ -75,6 +75,12 @@ iPhone 与 iPad 启动时匿名检查一次稳定渠道，登录后可在手机�
 | `Skiff/GlobalSearch.swift` | 全局搜索协议、Unicode 码点高亮、原生搜索抽屉与离线搜索 |
 | `Skiff/MemberConnectorViews.swift` | 派派连接器原生表单、一次性密钥和投递记录 |
 
+## 云电脑
+
+个人模式下，首次登录后完成三步云电脑设置；以后可在「设备 → 云电脑」切换对话与执行模型、添加或移除智能体。授权会话只在登录页内使用，离开即请求取消；除了打开该会话时的状态检查，模型与账号变化通过工作台增量和 SSE 同步。平台模式只显示生效模型。
+
+离线 UI 用例 `SkiffUITests/SkiffUITests/testCloudOnboardingAndManagementMatrix` 复用隔离 Preview，覆盖中英文、深浅主题、两种登录方式和最后一个账号的二次确认。手动使用 Debug 启动参数 `--preview --ui-testing-fresh --preview-cloud-onboarding`；把最后一个参数替换成 `--preview-cloud-managed` 或 `--preview-cloud-platform` 可直接查看对应详情页。替身回调输入 `demo`，不会打开外部浏览器。
+
 ## 构建与测试
 
 更新 M3 四形抱团收心图标资产时，从仓库根目录执行 `swift apps/mobile/ios/scripts/generate-app-icons.swift /path/to/skiff-app-icon-final`，按 `v3.0.0` 交付包 `manifest.json` 校验 SHA-256 并逐字节同步主屏幕图标与应用内标记。主屏幕 `AppIcon` 的默认浅色和深色外观槽均使用 1024×1024、8-bit RGB、无 Alpha 的满画幅方图，由系统裁切；`BrandIconDark` / `BrandIconLight` 为 1024×1024、8-bit RGBA，原件已带 SwiftUI 原生连续曲率圆角与透明角，`SkiffMark` 直接显示，不再二次裁切。

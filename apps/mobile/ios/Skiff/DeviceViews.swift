@@ -474,8 +474,10 @@ struct NodeDetail: View {
                         }
                     }
 
-                    // Agents section
-                    if node.supportsAgents {
+                    if node.isCloud, let setup = state.workspace.cloudSetup {
+                        if setup.user_managed_models { CloudPanel(onboarding: false) }
+                        else { PlatformCloudModels(setup: setup) }
+                    } else if node.supportsAgents {
                         VStack(alignment: .leading, spacing: 10) {
                             SkiffSectionHeader(p.text("智能体", "Agents")) {
                                 if node.canManageExternalAgents {
@@ -541,7 +543,8 @@ struct NodeDetail: View {
         }
         .sheet(isPresented: $managingAgents) { ManageAgentsView(nodeID: node.id).presentationDetents([.large]) }
         .task(id: node.id) {
-            if node.registeredAgents.contains(where: { $0.builtIn(onCloud: node.isCloud) }) {
+            if (!node.isCloud || state.workspace.cloudSetup == nil),
+               node.registeredAgents.contains(where: { $0.builtIn(onCloud: node.isCloud) }) {
                 managedCatalog = try? await state.loadManagedModels()
             }
         }

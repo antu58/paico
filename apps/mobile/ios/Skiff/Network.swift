@@ -306,6 +306,11 @@ struct HTTPClient {
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            if url.path.hasPrefix("/api/v1/cloud/"), http.statusCode != 401 {
+                // Never pass login endpoint diagnostics or user input into a presentable error.
+                throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
+            }
+            if failure?.code == CloudFailure.setupRequired.rawValue { throw CloudFailure.setupRequired }
             if http.statusCode == 409, failure?.status == "expired" { throw SkiffError.workspaceActionExpired }
             if http.statusCode == 409, let bots = failure?.bots { throw SkiffError.skillReferenced(bots) }
             if http.statusCode == 409, let route = failure?.execution_route { throw SkiffError.executionRoute(route) }
@@ -630,6 +635,7 @@ struct Repository {
         var schedules: [ScheduledTask]?
         var schedule_limits: ScheduleLimits?
         var profile: UserProfile?
+        var cloud_setup: CloudSetupPatch = .absent
 
         var isFull: Bool {
             bots != nil && items != nil && projects != nil && groups != nil && skills != nil &&
@@ -673,6 +679,7 @@ struct Repository {
             if let schedules { w.schedules = schedules }
             if let schedule_limits { w.scheduleLimits = schedule_limits }
             if let profile { w.profile = profile }
+            w.cloudSetup = cloud_setup.applying(to: w.cloudSetup)
             w.hideSystemSkills()
             return w
         }
@@ -684,13 +691,14 @@ struct Repository {
         guard snapshot.isFull else { throw SkiffError.invalidResponse }
         return snapshot.applying(to: Workspace(account: account))
     }
-    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
+    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, refreshCloud: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
         guard let account = previous.account, let cursor = previous.cursor, !cursor.isEmpty else {
             return try await load(account: previous.account)
         }
         var path = Self.base + "/workspace/delta?since=" + HTTPClient.segment(cursor)
         var domains: [String] = []
         if refreshNodes { domains.append("nodes") }
+        if refreshCloud { domains.append("cloud_setup") }
         if refreshProjects { domains.append("projects") }
         if refreshProfile { domains.append("profile") }
         if !domains.isEmpty { path += "&domains=" + domains.joined(separator: ",") }

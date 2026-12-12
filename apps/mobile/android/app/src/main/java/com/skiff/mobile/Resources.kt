@@ -560,7 +560,12 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     }
                                     if (ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
-                                NodeDetailSection.Agents -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                NodeDetailSection.Agents -> if (n.isCloud && model.workspace.cloudSetup != null) {
+                                    model.workspace.cloudSetup?.let { setup ->
+                                        if (setup.userManagedModels) CloudPanel(model, onboarding = false)
+                                        else PlatformCloudModels(model, setup)
+                                    }
+                                } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (n.agents.any(n::isBuiltin) && model.managedModels == null) {
                                         LaunchedEffect(n.node_id) { model.loadManagedModels() }
                                     }

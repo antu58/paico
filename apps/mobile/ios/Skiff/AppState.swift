@@ -213,6 +213,7 @@ final class Preferences: ObservableObject {
         case SkiffError.persistedMessageFailure: text("回复失败，请在原消息中重试。", "Reply failed. Retry from the original message.")
         case SkiffError.http(503, "QUEUE_CANCEL_RETRY"): text("附件暂时无法清理，请重试取消排队。", "Couldn't remove the attachments. Try canceling again.")
         case SkiffError.http(409, "STALE_RELATION"), SkiffError.http(409, "PROJECT_RELATION_EXPIRED"), SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
+        case CloudFailure.setupRequired: text("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
         case SkiffError.workspaceActionExpired: text("配置已变化，确认卡已失效，请重新提出。", "Configuration changed. This request expired; ask again.")
         case SkiffError.http(409, _): text("当前状态不允许此操作，请刷新并检查设备、引用或权限。", "This operation conflicts with the current state. Refresh and check devices, references or permissions.")
         case SkiffError.http(let status, _): text("网关请求失败 (\(status))。", "Gateway request failed (\(status)).")
@@ -277,6 +278,10 @@ final class AppState: ObservableObject {
     private let transport: URLSession?
     private let notificationTransport: URLSession?
     @Published private(set) var workspace = Workspace()
+    @Published private(set) var cloudRefresh = 0
+    #if DEBUG
+    private var previewCloud: PreviewCloudClient?
+    #endif
     @Published private(set) var managedModels: ManagedModelList?
     private var managedModelsRequest: (id: UUID, task: Task<ManagedModelList, Error>)?
     @Published private(set) var recommendedSkills: [RecommendedSkill] = []
@@ -318,6 +323,7 @@ final class AppState: ObservableObject {
     private var pendingWorkspace = false
     private var pendingTransfers = false
     private var pendingNodes = false
+    private var pendingCloud = false
     private var pendingProjects = false
     private var pendingProfile = false
     private var pendingStreams = false
@@ -436,6 +442,41 @@ final class AppState: ObservableObject {
     var signedIn: Bool { session != nil || preview }
     var authScreenState: AuthScreenState { loading ? .loading : (signedIn ? .signedIn : .signedOut) }
     var repository: Repository { Repository(auth: auth) }
+
+    var cloudClient: any CloudClient {
+        #if DEBUG
+        if let previewCloud, preview { return previewCloud }
+        #endif
+        return repository
+    }
+
+    func applyCloudReceipt(_ setup: CloudSetup, account: String) {
+        guard workspace.account?.user_id == account else { return }
+        revision += 1
+        workspace.cloudSetup = setup
+        refreshCloudWorkspace()
+    }
+
+    func refreshCloudWorkspace() {
+        requestSync(workspace: true, transfers: false, immediate: true, refreshCloud: true)
+    }
+
+    func openExistingCloudWelcome() {
+        guard let ella = workspace.secretary else { return }
+        let titles = ["欢迎使用派派协作", "Welcome to PaiCo"]
+        let welcome = conversations.filter {
+            $0.botID == ella.id && $0.deleting_at == nil && $0.closed_at == nil &&
+                $0.connector_kind == nil && titles.contains($0.title)
+        }
+        guard welcome.count == 1, let session = welcome.first else { return }
+        revealConversation(session.id)
+        navigationRequest = Destination(id: ella.id, conversation: session.id)
+    }
+
+    func cloudSessionExpired() {
+        resetWorkspace()
+        error = SkiffError.expired
+    }
     private func path(_ resource: String, _ id: String? = nil) throws -> String {
         guard workspace.account != nil else { throw SkiffError.expired }
         return Repository.base + "/" + resource + (id.map { "/" + HTTPClient.segment($0) } ?? "")
@@ -488,6 +529,9 @@ final class AppState: ObservableObject {
         } catch SkiffError.expired {
             resetWorkspace()
             error = SkiffError.expired
+            return false
+        } catch CloudFailure.setupRequired {
+            refreshCloudWorkspace()
             return false
         } catch {
             if automatic && (!sceneActive || MobileConnectionFailure.isTransient(error) || Task.isCancelled) {
@@ -702,6 +746,13 @@ final class AppState: ObservableObject {
             if ProcessInfo.processInfo.arguments.contains("--preview-zh") { preferences.language = .zh }
             #endif
             var initialWorkspace = Workspace.preview(chinese: preferences.chinese)
+            #if DEBUG
+            let cloudArgs = ProcessInfo.processInfo.arguments
+            if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding) }
+            else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
+            else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
+            initialWorkspace.cloudSetup = previewCloud?.catalog.setup
+            #endif
             recommendedSkills = RecommendedSkill.preview(chinese: preferences.chinese)
             recommendedSkillsLoaded = true
             #if DEBUG
@@ -735,6 +786,14 @@ final class AppState: ObservableObject {
                 conversations = [c]
                 if !workspace.items.isEmpty { workspace.items[0].session_id = c.id; conversations[0].messages[0].item_id = workspace.items[0].id }
             }
+            #if DEBUG
+            if cloudArgs.contains("--preview-cloud-onboarding"), let ella = workspace.secretary {
+                var welcome = Conversation(id: "preview-cloud-welcome", botID: ella.id,
+                    title: preferences.text("欢迎使用派派协作", "Welcome to PaiCo"))
+                welcome.receive(preferences.text("你好，我是艾拉。", "Hi, I’m Ella."), isVisible: false)
+                conversations.append(welcome)
+            }
+            #endif
             if let owner = workspace.secretary, let i = workspace.bots.firstIndex(where: { $0.id == owner.id }) {
                 let alerts = Connector(id: "preview-alerts", bot_id: owner.id, kind: .webhook,
                     name: preferences.text("发布提醒", "Release alerts"), enabled: true, configured: true, status: "configured",
@@ -1303,6 +1362,10 @@ final class AppState: ObservableObject {
         lastNotificationEventID = nil
         session = nil; identityProfile = nil; preview = false; challengeIdentifier = ""; loginRetryAfter = nil
         workspace = Workspace()
+        #if DEBUG
+        previewCloud = nil
+        #endif
+        cloudRefresh += 1
         previewResetCards = [:]; previewResetAttempts = [:]
         liveChatStreams = LiveChatStreams()
         for task in avatarPulseTasks.values { task.cancel() }
@@ -1466,7 +1529,7 @@ final class AppState: ObservableObject {
         if let account = workspace.account {
             startNotifications()
             requestSync(workspace: true, transfers: true, immediate: true, refreshNodes: true, refreshProjects: true,
-                        recoverStreams: true, refreshIdentity: true, sessionIDs: Set([activeConversation].compactMap { $0 }))
+                        recoverStreams: true, refreshIdentity: true, refreshCloud: true, sessionIDs: Set([activeConversation].compactMap { $0 }))
             try? await registerDevice(account)
         } else {
             await refresh(automatic: true)
@@ -1503,8 +1566,9 @@ final class AppState: ObservableObject {
         switch signal {
         case .ready:
             clearMemorySaveHints()
+            cloudRefresh += 1
             notificationReady = true
-            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true)
+            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: true)
         case .disconnected:
             clearMemorySaveHints()
             notificationReady = false
@@ -1637,6 +1701,7 @@ final class AppState: ObservableObject {
         if event.type == "transfer.signal" { await transfers.signalAvailable(event.resource_id) }
         else {
             let nodes = event.resource_type == "node" || event.resource_type == "node_agent" || event.type.hasPrefix("node.") || event.type == "cloud_storage.updated"
+            if event.type == "node.updated", event.resource_id == "cloud" { cloudRefresh += 1 }
             let projects = event.refreshesProjects
             let profile = event.refreshesProfile
             let changedSession = event.resource_type == "session" ? event.resource_id : event.payload.session_id
@@ -1652,14 +1717,15 @@ final class AppState: ObservableObject {
         syncTask?.cancel(); syncTask = nil
         notificationReady = false
         clearMemorySaveHints()
-        pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
+        pendingWorkspace = false; pendingTransfers = false; pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessions.removeAll()
     }
     private func requestSync(workspace: Bool, transfers: Bool, immediate: Bool = false,
-                             refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, sessionIDs: Set<String> = []) {
+                             refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, refreshCloud: Bool = false, sessionIDs: Set<String> = []) {
         guard !preview, let session, self.workspace.account != nil else { return }
         pendingWorkspace = pendingWorkspace || workspace
         pendingTransfers = pendingTransfers || transfers
         pendingNodes = pendingNodes || refreshNodes
+        pendingCloud = pendingCloud || refreshCloud
         pendingProjects = pendingProjects || refreshProjects
         pendingProfile = pendingProfile || refreshProfile
         pendingStreams = pendingStreams || recoverStreams
@@ -1680,13 +1746,14 @@ final class AppState: ObservableObject {
                 let refreshWorkspace = self.pendingWorkspace
                 let refreshTransfers = self.pendingTransfers
                 let refreshNodes = self.pendingNodes
+                let refreshCloud = self.pendingCloud
                 let refreshProjects = self.pendingProjects
                 let refreshProfile = self.pendingProfile
                 let recoverStreams = self.pendingStreams
                 let refreshIdentity = self.pendingIdentity
                 var sessionIDs = self.pendingSessions
                 self.pendingWorkspace = false; self.pendingTransfers = false
-                self.pendingNodes = false; self.pendingProjects = false; self.pendingProfile = false; self.pendingStreams = false; self.pendingIdentity = false; self.pendingSessions.removeAll()
+                self.pendingNodes = false; self.pendingCloud = false; self.pendingProjects = false; self.pendingProfile = false; self.pendingStreams = false; self.pendingIdentity = false; self.pendingSessions.removeAll()
                 let revision = self.revision
                 do {
                     if recoverStreams && self.workspace.cursor != nil {
@@ -1703,7 +1770,7 @@ final class AppState: ObservableObject {
                         let ended = self.liveChatStreams.terminalTurns
                         let checkedTurns = self.liveChatStreams.activeTurns
                         sessionIDs.formUnion(ended.keys)
-                        var fresh = try await self.repository.loadChanges(from: self.workspace, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: sessionIDs)
+                        var fresh = try await self.repository.loadChanges(from: self.workspace, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, refreshCloud: refreshCloud, sessionIDs: sessionIDs)
                         if refreshIdentity {
                             let account: Account = try await self.repository.get("/api/me")
                             guard account.user_id == fresh.account?.user_id else { throw SkiffError.expired }
@@ -1715,6 +1782,7 @@ final class AppState: ObservableObject {
                         } else {
                             self.pendingWorkspace = true
                             self.pendingNodes = self.pendingNodes || refreshNodes
+                            self.pendingCloud = self.pendingCloud || refreshCloud
                             self.pendingProjects = self.pendingProjects || refreshProjects
                             self.pendingProfile = self.pendingProfile || refreshProfile
                             self.pendingIdentity = self.pendingIdentity || refreshIdentity
@@ -1744,6 +1812,7 @@ final class AppState: ObservableObject {
                     self.pendingWorkspace = self.pendingWorkspace || refreshWorkspace
                     self.pendingTransfers = self.pendingTransfers || refreshTransfers
                     self.pendingNodes = self.pendingNodes || refreshNodes
+                    self.pendingCloud = self.pendingCloud || refreshCloud
                     self.pendingProjects = self.pendingProjects || refreshProjects
                     self.pendingProfile = self.pendingProfile || refreshProfile
                     self.pendingStreams = self.pendingStreams || recoverStreams

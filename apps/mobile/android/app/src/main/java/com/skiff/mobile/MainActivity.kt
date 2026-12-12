@@ -85,7 +85,10 @@ internal fun AuthStateContent(model: AppModel) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
             }
         }
-        else if (model.signedIn) AppShell(model)
+        else if (model.signedIn) {
+            if (model.workspace.cloudSetup?.needsSetup == true) CloudPanel(model, onboarding = true)
+            else AppShell(model)
+        }
         else LoginScreen(model)
     }
 }

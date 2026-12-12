@@ -1,0 +1,117 @@
+package com.skiff.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CloudPreferencesUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    private val model get() = ViewModelProvider(compose.activity)[AppModel::class.java]
+    private fun waitForTag(tag: String) = compose.waitUntil(8_000) {
+        compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+    }
+    private fun enter(mode: CloudPreviewMode, language: Language, appearance: Appearance) {
+        val state = model
+        compose.waitUntil(10_000) { !state.loading && !state.busy }
+        compose.runOnIdle {
+            state.changeLanguage(language)
+            state.changeAppearance(appearance)
+            state.enterPreview(PreviewEndpoint(language == Language.en, cloudMode = mode))
+        }
+        compose.waitUntil(10_000) { state.signedIn && state.preview && !state.busy }
+    }
+    private fun openCloud() {
+        val state = model
+        compose.runOnIdle { state.page = Page.Nodes }
+        waitForTag("node-row-cloud")
+        compose.onNodeWithTag("node-row-cloud").performScrollTo().performClick()
+    }
+
+    @Test fun onboardingAndManagementThemeLanguageMatrix() {
+        val state = model
+        for ((language, theme) in listOf(Language.en to Appearance.light, Language.zh to Appearance.dark,
+            Language.en to Appearance.dark, Language.zh to Appearance.light)) {
+            val suffix = "${language.name}-${theme.name}"
+            enter(CloudPreviewMode.Onboarding, language, theme)
+            waitForTag("cloud-engine-claude")
+            val next = compose.onNodeWithTag("cloud-next")
+            compose.onNodeWithTag("cloud-step").assertTextEquals("1/3")
+            next.assertIsNotEnabled()
+            compose.onNodeWithTag("cloud-engine-zcode").assertDoesNotExist()
+            captureUxScreenshot("cloud-step1-$suffix")
+            if (suffix == "en-light") {
+                compose.onNodeWithTag("cloud-engine-codex").performClick()
+                waitForTag("cloud-device-code")
+                captureUxScreenshot("cloud-device-$suffix")
+                compose.onNodeWithTag("cloud-cancel-login").performClick()
+                next.assertIsNotEnabled()
+            }
+            compose.onNodeWithTag("cloud-engine-claude").performClick()
+            waitForTag("cloud-callback")
+            captureUxScreenshot("cloud-callback-$suffix")
+            if (suffix == "zh-light") {
+                compose.onNodeWithTag("cloud-cancel-login").performClick()
+                compose.onNodeWithTag("cloud-engine-codex").performClick()
+                waitForTag("cloud-device-code")
+            } else {
+                compose.onNodeWithTag("cloud-callback").performTextInput("demo")
+                compose.onNodeWithTag("cloud-submit-callback").performClick()
+            }
+            compose.waitUntil(12_000) { state.workspace.cloudSetup?.loggedInCount == 1 }
+            next.performClick()
+            compose.onNodeWithTag("cloud-step").assertTextEquals("2/3")
+            compose.onNodeWithText("Swift").assertIsDisplayed()
+            captureUxScreenshot("cloud-step2-$suffix")
+            next.performClick()
+            compose.onNodeWithTag("cloud-step").assertTextEquals("3/3")
+            compose.onNodeWithText("Pro").assertIsDisplayed()
+            captureUxScreenshot("cloud-step3-$suffix")
+            next.performClick()
+            compose.waitUntil(8_000) { state.workspace.cloudSetup?.needsSetup == false && state.selection.conversation == "preview-cloud-welcome" }
+            compose.onNodeWithText(if (language == Language.zh) "你好，我是艾拉。" else "Hi, I’m Ella.").assertIsDisplayed()
+            openCloud()
+            waitForTag("cloud-chat-model")
+            compose.onNodeWithTag("cloud-chat-model").performScrollTo()
+            captureUxScreenshot("cloud-management-$suffix")
+            if (suffix == "en-light") {
+                compose.onNodeWithTag("cloud-add-agent").performScrollTo().performClick()
+                waitForTag("cloud-engine-gemini")
+                compose.onNodeWithTag("cloud-engine-claude").assertDoesNotExist()
+                compose.onNodeWithTag("cloud-cancel-login").performClick()
+                compose.onNodeWithTag("cloud-chat-model").performScrollTo().performClick()
+                compose.onNodeWithText("Mini").performClick()
+                compose.waitUntil(8_000) { state.workspace.cloudSetup?.chat?.model == "preview-simple" }
+                compose.onNodeWithTag("cloud-chat-thinking").assertDoesNotExist()
+                val menu = compose.onNodeWithTag("cloud-actions-claude")
+                menu.performScrollTo().performClick()
+                compose.onNodeWithTag("cloud-remove-claude").performClick()
+                waitForTag("cloud-confirm-remove")
+                captureUxScreenshot("cloud-last-remove-$suffix")
+                compose.onNodeWithText("Cancel").performClick()
+                menu.performClick()
+                compose.onNodeWithTag("cloud-remove-claude").performClick()
+                compose.onNodeWithTag("cloud-confirm-remove").performClick()
+                waitForTag("cloud-step")
+                compose.onNodeWithTag("cloud-step").assertTextEquals("1/3")
+            }
+        }
+    }
+
+    @Test fun platformModeHasNoPersonalControls() {
+        enter(CloudPreviewMode.Platform, Language.en, Appearance.light)
+        compose.onNodeWithTag("cloud-step").assertDoesNotExist()
+        openCloud()
+        waitForTag("cloud-platform-models")
+        compose.onNodeWithTag("cloud-platform-models").assertIsDisplayed()
+        compose.onNodeWithTag("cloud-add-agent").assertDoesNotExist()
+        compose.onNodeWithTag("cloud-chat-model").assertDoesNotExist()
+        captureUxScreenshot("cloud-platform-en-light")
+    }
+}

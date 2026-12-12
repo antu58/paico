@@ -361,7 +361,7 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val cursor: String? = null, val sessionChanges: Set<String>? = null,
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<ProjectTask>? = null, val activities: List<ProjectActivity>? = null,
-                     val profile: UserProfile? = null) {
+                     val profile: UserProfile? = null, val cloudSetup: CloudSetup? = null) {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }
@@ -714,6 +714,8 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         notifications = if (has("notifications")) snapshot.rows("notifications").map(UserNotification::from) else previous.notifications,
         schedules = if (has("schedules")) snapshot.rows("schedules").map(ScheduledTask::from) else previous.schedules,
         scheduleLimits = if (snapshot.has("schedule_limits")) ScheduleLimits.from(snapshot.obj("schedule_limits")) else previous.scheduleLimits,
+        cloudSetup = if (snapshot.has("cloud_setup")) snapshot.obj("cloud_setup")?.let(CloudSetup::from)
+            else if (full) null else previous.cloudSetup,
         profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile)
 }
 
@@ -727,6 +729,33 @@ class Repository(
         }
     private suspend fun objectAt(part: String, method: String = "GET", body: JsonObject? = null) =
         request(part, method, body).asJsonObject
+    private suspend fun cloudObject(path: String, method: String = "GET", body: JsonObject? = null): JsonObject =
+        try { objectAt(path, method, body) }
+        catch (e: SessionExpired) { throw e }
+        catch (e: ApiFailure) { throw CloudFailure(CloudCode.from(e) ?: CloudCode.Unavailable) }
+
+    internal suspend fun cloudAgents() = CloudCatalog.from(cloudObject("/cloud/agents"))
+    internal suspend fun startCloudLogin(engine: CloudEngine) =
+        CloudLoginSession.from(cloudObject("/cloud/agents/${engine.wire}/login/start", "POST"))
+    private fun cloudLoginPath(id: String): String {
+        if (!cloudSessionId.matches(id)) throw CloudFailure(CloudCode.LoginMissing)
+        return "/cloud/agents/login/$id"
+    }
+    internal suspend fun cloudLogin(id: String) = CloudLoginSession.from(cloudObject(cloudLoginPath(id)))
+    internal suspend fun submitCloudCallback(id: String, callback: String): CloudLoginSession {
+        if (!CloudLoginSession.validCallback(callback)) throw CloudFailure(CloudCode.InvalidCallback)
+        return CloudLoginSession.from(cloudObject(cloudLoginPath(id) + "/callback", "POST", json("callback" to callback)))
+    }
+    internal suspend fun cancelCloudLogin(id: String) =
+        CloudLoginSession.from(cloudObject(cloudLoginPath(id) + "/cancel", "POST"))
+    internal suspend fun saveCloudPreferences(chat: CloudSelection, exec: CloudSelection, complete: Boolean): CloudCatalog {
+        val body = json("chat" to chat.wire(), "exec" to exec.wire())
+        if (complete) body.addProperty("complete_onboarding", true)
+        return CloudCatalog.from(cloudObject("/cloud/preferences", "PATCH", body))
+    }
+    internal suspend fun removeCloudAgent(engine: CloudEngine, confirm: Boolean) = CloudCatalog.from(
+        cloudObject("/cloud/agents/${engine.wire}" + if (confirm) "?confirm=true" else "", "DELETE"))
+
     private suspend fun rows(part: String) = request(part).asJsonArray.map { it.asJsonObject }
     internal suspend fun search(options: SearchOptions) = SearchResponse.from(objectAt(options.path()))
     internal suspend fun searchMember(id: String): Bot {
@@ -741,7 +770,7 @@ class Repository(
     private var registered = false
     suspend fun load(previous: Workspace? = null, refreshNodes: Boolean = false,
                      sessionIds: Set<String> = emptySet(), refreshIdentity: Boolean = true,
-                     refreshProjects: Boolean = false, refreshProfile: Boolean = false): Workspace {
+                     refreshProjects: Boolean = false, refreshProfile: Boolean = false, refreshCloud: Boolean = false): Workspace {
         val identity = if (!refreshIdentity && previous?.account != null) previous.account
             else retryMobileRead("GET", false, isForeground) { endpoint.request("/api/me") }
                 .asJsonObject.decode<Account>().copy(email = email)
@@ -753,6 +782,7 @@ class Repository(
         if (!old?.cursor.isNullOrBlank()) {
             val domains = buildList {
                 if (refreshNodes) add("nodes")
+                if (refreshCloud) add("cloud_setup")
                 if (refreshProjects) add("projects")
                 if (refreshProfile) add("profile")
             }

@@ -42,6 +42,10 @@
         CC0000000000000000000001 = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/stasel/WebRTC.git"; requirement = { kind = exactVersion; version = 158.0.0; }; };
         CC0000000000000000000002 = { isa = XCSwiftPackageProductDependency; package = CC0000000000000000000001; productName = WebRTC; };
         CC0000000000000000000003 = { isa = PBXBuildFile; productRef = CC0000000000000000000002; };
+        "BB0000000000000000000031" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudModels.swift; sourceTree = "<group>"; };
+        "BB0000000000000000000032" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000031"; };
+        "BB0000000000000000000033" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudViews.swift; sourceTree = "<group>"; };
+        "BB0000000000000000000034" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000033"; };
         "BB0000000000000000000021" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "AppUpdateService.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000022" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000021"; };
         "BB0000000000000000000023" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "PhoneNumberField.swift"; "sourceTree" = "<group>"; };
@@ -188,6 +192,8 @@
                 "BB0000000000000000000017",
                 "BB0000000000000000000021",
                 "BB0000000000000000000019",
+                "BB0000000000000000000031",
+                "BB0000000000000000000033",
                 "BB0000000000000000000005",
                 "2AD9303F74EE1D685D7E9CBC",
 				"08E639495B517AA3049ED5BE",
@@ -420,6 +426,8 @@
                 "AA0000000000000000001032",
                 "BB0000000000000000000002",
                 "BB0000000000000000000004",
+                "BB0000000000000000000032",
+                "BB0000000000000000000034",
                 "BB0000000000000000000008",
                 "BB0000000000000000000010",
                 "BB0000000000000000000012",

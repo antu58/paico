@@ -13,7 +13,8 @@ import kotlinx.coroutines.launch
 
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
-                      private val chatDelayMillis: Long = 4_000) : Endpoint {
+                      private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null) : Endpoint {
+    private val cloud = cloudMode?.let(::PreviewCloud)
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
@@ -351,6 +352,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     question_card = QuestionCard("worker-decision", question.title, "", "", emptyList(), worker_decision = question))),
                 needsYou = true, lastMessageAt = old(8), worker_ids = listOf(worker.id), workers = listOf(worker))
         })
+        if (cloudMode == CloudPreviewMode.Onboarding) {
+            conversations = conversations.copy(sessions = conversations.sessions + Conversation(
+                "preview-cloud-welcome", "secretary", t("欢迎使用派派协作", "Welcome to PaiCo"),
+                listOf(Message("assistant", t("你好，我是艾拉。", "Hi, I’m Ella."), "preview-cloud-greeting")),
+                lastMessageAt = old(0), unreadCount = 1, hasUnread = true))
+        }
         val projectQuestion = WorkerDecision("w-project-review", "q-project-review", "decision",
             t("确认访谈摘要", "Approve interview notes"), t("请确认可引用的访谈记录。", "Review the notes for publication."),
             "demo-mac", "Mac Studio", options = listOf(WorkerDecisionOption("approve", t("确认", "Approve"), "primary")))
@@ -825,7 +832,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         "sessions" to visibleSessions().map(::sessionWire),
         "notifications" to list("notifications").filter { it.str("status") == "pending" },
         "schedules" to list("schedules"), "schedule_limits" to scheduleLimits,
-        "profile" to previewProfile)
+        "profile" to previewProfile).apply {
+        cloud?.let { add("cloud_setup", it.catalog().setup.wire()) }
+    }
     private fun bootstrap(input: JsonObject, group: Boolean): JsonObject {
         val entity = saveEntity(if (group) "project-groups" else "projects", "", input.deepCopy().apply {
             if (!group && str("name").isBlank()) addProperty("name", str("description").take(80))
@@ -1157,6 +1166,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
 
     override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+        if (path.startsWith("/api/v1/cloud/")) return synchronized(this) {
+            cloud?.request(path, method, body) ?: throw ApiFailure(404)
+        }
         if (path.substringBefore('?') == "/api/v1/search" && method == "GET") return synchronized(this) { previewSearch(path) }
         if (path == "/api/v1/chat-resources") return json("agents" to chatAgents())
         if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview",

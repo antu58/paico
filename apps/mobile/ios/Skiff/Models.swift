@@ -1699,6 +1699,7 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
 struct Workspace: Equatable {
     var account: Account?
     var profile: UserProfile?
+    var cloudSetup: CloudSetup?
     var cursor: String?
     // nil: authoritative session collection; empty: no session changes.
     var sessionChanges: Set<String>?
