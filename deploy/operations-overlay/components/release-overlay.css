@@ -1,0 +1,18 @@
+@import "./push-overlay.css";
+/* Match the compact operations workbench; native ReleasePanel owns behavior. */
+.release-panel { gap: 14px; }
+.release-panel .release-card { padding: 18px; gap: 14px; border-radius: 8px; }
+.release-panel .release-version { padding: 14px; border-radius: 6px; gap: 10px; }
+.release-panel .release-card h2, .release-panel .release-version-title strong { font-size: 15px; }
+.release-panel .release-toolbar { padding-bottom: 12px; gap: 10px; }
+.release-panel .release-artifact { border-radius: 6px; padding: 10px; }
+.release-panel .release-notes { border-radius: 6px; }
+.release-panel .release-check-summary { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.release-panel .release-check-summary > span { color: var(--colorNeutralForeground2); font-size: 12px; }
+.release-panel .release-upload-label input { min-width: 0; max-width: 100%; }
+@media (max-width: 640px) {
+  .release-panel .release-card, .release-panel .release-version { padding: 12px; }
+  .release-panel .release-filter-fields, .release-panel .release-app-switcher { width: 100%; }
+  .release-panel .release-filter-fields > *, .release-panel .release-app-switcher > .fui-Field { flex: 1 1 115px; min-width: 0; }
+  .release-panel .release-toolbar .release-actions { flex-wrap: wrap; }
+}

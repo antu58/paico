@@ -1,0 +1,2421 @@
+package com.skiff.mobile
+
+import com.google.gson.JsonObject
+
+import android.app.Application
+import android.os.Build
+import android.net.Uri
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Locale
+
+enum class Language { system, zh, en }
+enum class Appearance { system, light, dark }
+data class DisplaySettings(val language: Language = Language.system, val appearance: Appearance = Appearance.system) {
+    fun english(system: Locale = Locale.getDefault()) = language == Language.en || (language == Language.system && system.language != "zh")
+    fun dark(systemDark: Boolean) = when (appearance) {
+        Appearance.system -> systemDark
+        Appearance.light -> false
+        Appearance.dark -> true
+    }
+}
+enum class Page { Bots, Projects, Skills, Nodes, Search, Me, Privacy, Schedules }
+data class ActionCompletion(val id: Long, val failure: Throwable?)
+
+internal fun nodeAliasErrorText(e: Throwable, english: Boolean): String? {
+    if (e !is ApiFailure) return null
+    fun t(zh: String, en: String) = if (english) en else zh
+    val message = e.body.str("error", e.body.str("message"))
+    return when {
+        e.status == 400 && message.startsWith("invalid device alias") -> when {
+            "60 characters" in message -> t("设备名称最多 60 个字符。", "Use at most 60 characters for the device name.")
+            "control characters" in message -> t("设备名称不能包含控制字符或换行。", "The device name cannot contain control characters or line breaks.")
+            else -> t("请输入有效的设备名称。", "Enter a valid device name.")
+        }
+        e.status == 404 && message == "device not found" ->
+            t("该设备已不存在，请刷新设备列表。", "This device no longer exists. Refresh the device list.")
+        else -> null
+    }
+}
+
+internal fun workspaceActionErrorText(e: Throwable, english: Boolean): String {
+    fun t(zh: String, en: String) = if (english) en else zh
+    if (e is ApiFailure && e.status == 409) {
+        if (e.body.str("status") == "expired") {
+            return t("配置已变化，确认卡已失效，请重新提出。", "Configuration changed. This request expired; ask again.")
+        }
+        val code = e.body.str("code")
+        val raw = e.body.str("error", e.body.str("message"))
+        if (code == "ACTIVE_WORKERS_EXIST" || "ACTIVE_WORKERS_EXIST" in raw) {
+            return t("设备智能体仍有任务执行，请等待结束或先停止执行。", "The device agent is still running tasks. Wait for them to finish or stop them first.")
+        }
+        return t("确认暂不可用，请刷新后重试。", "Confirmation is unavailable. Refresh and try again.")
+    }
+    return t("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
+}
+
+internal fun projectNodeRelationErrorText(e: Throwable, english: Boolean): String {
+    fun t(zh: String, en: String) = if (english) en else zh
+    if (e is ApiFailure) {
+        when (e.status) {
+            400 -> return t("请输入不含凭据的一句话用途备注（最多 200 字）。", "Enter a one-line purpose without credentials, up to 200 characters.")
+            404 -> return t("项目或设备已不存在。", "The project or device no longer exists.")
+        }
+    }
+    return t("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
+}
+
+internal fun projectTaskErrorText(e: Throwable, english: Boolean): String {
+    fun t(zh: String, en: String) = if (english) en else zh
+    if (e is ApiFailure) {
+        when (e.status) {
+            409 -> return t("任务已结项，请刷新查看。", "This task has already closed. Refresh to view it.")
+            404 -> return t("任务已不存在。", "The task no longer exists.")
+            400 -> return t("请检查任务标题和摘要。", "Check the task title and summary.")
+        }
+    }
+    return t("暂时无法保存，请稍后重试。", "Could not save. Try again later.")
+}
+
+internal fun reopenProjectTaskErrorText(e: Throwable, english: Boolean): String {
+    fun t(zh: String, en: String) = if (english) en else zh
+    if (e is ApiFailure) {
+        when (e.status) {
+            401 -> return t("请重新登录后再试。", "Sign in again and retry.")
+            403 -> return t("没有权限重新打开此任务。", "You do not have permission to reopen this task.")
+            404 -> return projectTaskErrorText(e, english)
+            400 -> return t("请检查任务摘要。", "Check the task summary.")
+            409 -> return t("任务状态已变化，请刷新后重试。", "The task status changed. Refresh and try again.")
+        }
+    }
+    return t("无法重新打开任务，请稍后重试。", "Could not reopen task. Try again later.")
+}
+
+/** Identity/OAuth errors are distinct from ordinary workspace API errors. */
+internal fun loginErrorText(e: Throwable, english: Boolean, phone: Boolean = false): String? {
+    fun t(zh: String, en: String) = if (english) en else zh
+    val expired = t("登录验证已失效，请重新发送验证码。", "Sign-in session expired. Please request a new verification code.")
+    val network = t("网络连接失败或服务暂不可用，请检查网络后稍后重试。", "Network error or service unavailable. Check your connection and try again.")
+    if (e is AuthFailure) return expired
+    if (e is IOException) return network
+    if (e !is ApiFailure) return null
+    val path = e.path.substringBefore('?')
+    if (path !in setOf("/login", "/login/codes", "/oauth2/authorize", "/oauth2/token")) return null
+    val fields = listOf("code", "error", "error_description", "message").map {
+        e.body.str(it).lowercase(Locale.ROOT).replace('_', ' ').replace('-', ' ')
+    }
+    fun contains(vararg terms: String) = fields.any { field -> terms.any { it in field } }
+    return when {
+        e.status == 429 || contains("too soon", "rate limit", "too many requests") ->
+            if (e.retryAfter > 0) t("发送过于频繁，请 ${e.retryAfter} 秒后再试。", "Too many requests. Try again in ${e.retryAfter}s.")
+            else t("发送过于频繁，请稍后再试。", "Too many requests. Please try again later.")
+        contains("user not found or disabled", "account disabled", "account not", "not registered", "not enabled",
+            "registration disabled", "auto registration", "access denied") ->
+            if (phone) t("该手机号尚未开通账号或已被停用，请检查是否输错或联系管理员。", "This phone number does not have an active account. Check for typos or contact your administrator.")
+            else t("该邮箱尚未开通账号或已被停用，请检查是否输错或联系管理员。", "This email does not have an active account. Check for typos or contact your administrator.")
+        contains("identifier is required", "valid email address", "invalid email", "invalid identifier", "invalid phone") ->
+            if (phone) t("请输入有效的手机号。", "Enter a valid phone number.")
+            else t("请输入正确的邮箱地址。", "Please enter a valid email address.")
+        contains("invalid login challenge", "login context expired") -> expired
+        contains("delivery failed") ->
+            if (phone) t("短信发送失败，请检查手机号或稍后重试。", "Could not send the SMS. Check your phone number or try again later.")
+            else t("验证码发送失败，请检查邮箱地址或稍后重试。", "Failed to send verification code. Check your email address or try again later.")
+        e.status in 500..599 || contains("server error", "temporarily unavailable", "persist verification code") -> network
+        contains("invalid verification code", "verification code does not match", "verification code expired",
+            "verification code is invalid", "verification code is expired") ||
+            (path == "/login" && (e.status == 401 || contains("invalid grant"))) ->
+            t("验证码错误或已过期，请核对后重试或重新获取。", "Verification code is invalid or expired. Check it or request a new code.")
+        else -> if (phone) t("登录失败，请检查手机号或重新获取验证码。", "Sign-in failed. Check your phone number or request a new code.")
+            else t("登录失败，请检查邮箱或重新发送验证码后重试。", "Sign-in failed. Check your email or request a new code and try again.")
+    }
+}
+
+class AppModel internal constructor(application: Application, val gateway: Gateway,
+                                    transport: Transport = HttpTransport(gateway)) : AndroidViewModel(application) {
+    // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
+    constructor(application: Application) : this(application, Gateway())
+    internal val storage = AppStorage.current(application)
+    internal var updates by mutableStateOf(AppUpdateController.create(application, gateway, viewModelScope))
+    private val settings = storage.settings()
+    private val store = SecureSession(storage)
+    var display by mutableStateOf(DisplaySettings(
+        runCatching { Language.valueOf(settings.getString("language", "system")!!) }.getOrDefault(Language.system),
+        runCatching { Appearance.valueOf(settings.getString("appearance", "system")!!) }.getOrDefault(Appearance.system)))
+        private set
+    private val auth = AuthClient(gateway, store, transport) {
+        when (display.language) {
+            Language.zh -> "zh-CN"
+            Language.en -> "en-US"
+            Language.system -> Locale.getDefault().toLanguageTag()
+        }
+    }
+    private var previewAccount = PreviewAccountEndpoint()
+    internal suspend fun accountRequest(path: String, method: String = "GET", body: JsonObject? = null): JsonObject {
+        suspend fun perform() = if (preview) previewAccount.request(path, method, body) else auth.accountRequest(path, method, body)
+        return try {
+            if (path == "/api/me/deletion" && method == "POST") withContext(NonCancellable) {
+                val result = perform()
+                if (result.str("status") == "deleted") {
+                    auth.clearSession()
+                    resetWorkspace()
+                }
+                result
+            } else perform()
+        } catch (e: SessionExpired) { resetWorkspace(); throw e }
+    }
+    private var repository: Repository? = null
+    private val installation = settings.getString("device_installation", null) ?: UUID.randomUUID().toString().also {
+        settings.edit().putString("device_installation", it).apply()
+    }
+    private val push = SkiffPushSession(application, viewModelScope, installation, gateway, { auth.notificationToken() })
+    private val pushLinks = PushLinkQueue()
+    private var pushNavigationJob: Job? = null
+    private var pushSequence = 0L
+    internal var pushNavigationVersion by mutableLongStateOf(0L)
+        private set
+
+    internal fun receivePushLink(raw: String) {
+        pushSequence++
+        pushNavigationJob?.cancel(); pushNavigationJob = null
+        pushLinks.submit(raw)
+        consumePushLink()
+    }
+    private fun consumePushLink() {
+        val repo = repository ?: return
+        if (pushNavigationJob != null) return
+        fun ready() = !busy && !loading && foreground
+        val target = pushLinks.take(signedIn, preview, ready()) ?: return
+        val sequence = pushSequence
+        fun current() = repository === repo && pushSequence == sequence && signedIn && !preview
+        fun closeOverlays() {
+            notificationOpen = false
+            globalSearchOpen = false
+            referenceWarning = null
+            pushNavigationVersion++
+        }
+        fun home() { closeOverlays(); page = Page.Bots; updateSelection(Selection()); chatNavigation = -1 }
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            var backoff = 1_000L
+            try {
+                while (current()) {
+                    if (!ready()) { pushLinks.restoreIfEmpty(target); return@launch }
+                    when (target) {
+                        SkiffPushLink.Home -> { home(); return@launch }
+                        is SkiffPushLink.Conversation -> {
+                            try {
+                                openSearchHit(SearchHit.SessionHit(target.session, "", target.bot, "", "", "", "", "", emptyList())) {
+                                    if (current() && ready()) { closeOverlays(); true }
+                                    else { if (current()) pushLinks.restoreIfEmpty(target); false }
+                                }
+                                return@launch
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                if (!current()) return@launch
+                                if (!ready()) { pushLinks.restoreIfEmpty(target); return@launch }
+                                val verified = workspace.bots.any { it.id == target.bot && it.deletingAt.isBlank() } &&
+                                    book.sessions.any { it.id == target.session && it.botId == target.bot && it.deletingAt.isBlank() }
+                                when (pushFailureAction(e, verified)) {
+                                    PushFailureAction.Home -> { home(); return@launch }
+                                    PushFailureAction.OpenCached -> {
+                                        closeOverlays()
+                                        openChat(target.bot, target.session)
+                                        requestWorkspaceSync(sessionIds = setOf(target.session))
+                                        return@launch
+                                    }
+                                    PushFailureAction.KeepCurrent -> return@launch
+                                    PushFailureAction.Retry -> { delay(backoff); backoff = (backoff * 2).coerceAtMost(15_000) }
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (pushSequence == sequence) {
+                    pushNavigationJob = null
+                    consumePushLink()
+                }
+            }
+        }
+        pushNavigationJob = job
+        job.start()
+    }
+    private fun device(demo: Boolean = false) = AndroidDevice(
+        if (demo) "preview" else installation,
+        if (demo) t("Android（预览）", "Android (Preview)") else (Build.MANUFACTURER + " " + Build.MODEL).trim().take(32).ifBlank { "Android" },
+        if (demo) "preview" else gateway.canonical,
+        if (demo) "Android 15" else "Android ${Build.VERSION.RELEASE}")
+    var nodeOperations by mutableStateOf<NodeOperations?>(null)
+        private set
+    var foreground by mutableStateOf(true)
+        private set
+    var workspace by mutableStateOf(Workspace())
+        private set
+    var recommendedSkills by mutableStateOf<List<RecommendedSkill>?>(null)
+        private set
+    var recommendedError by mutableStateOf<Throwable?>(null)
+        private set
+    var recommendedLoading by mutableStateOf(false)
+        private set
+    var recommendedDetailLoading by mutableStateOf<String?>(null)
+        private set
+    var recommendedInstalling by mutableStateOf<String?>(null)
+        private set
+    var book by mutableStateOf(SessionBook())
+        private set
+    var selection by mutableStateOf(Selection())
+        private set
+    internal var sessionShelf by mutableStateOf(SessionShelf())
+        private set
+    private var newSessionDrafts by mutableStateOf(NewSessionDrafts())
+    private val draftAccountScope get() = "${gateway.canonical}|${workspace.account?.subject.orEmpty()}"
+    internal val activeSessionDraft get() = newSessionDrafts.find(selection)
+    internal fun sessionDraft(target: Selection) = newSessionDrafts.find(target)
+    internal var attachmentPickerTarget: Selection? = null
+    private val pendingLazyIds = mutableSetOf<String>()
+    private val promotedDraftIds = mutableSetOf<String>()
+    // An uploaded attachment projects a server row, but does not admit a message.
+    private val attachmentShellByBot = mutableStateMapOf<String, String>()
+    private val lastEditedHistory = mutableMapOf<String, String>()
+    internal fun resumableChat(bot: String): Selection? = pendingNewChat(bot) ?: lastEditedHistory[bot]?.let { id ->
+        if (!realTextDrafts[id].isNullOrEmpty() && id !in sessionShelf.hidden &&
+            book.sessions.any { it.botId == bot && it.id == id && it.closedAt.isEmpty() }) Selection(bot, id) else null
+    }
+    internal fun pendingNewChat(bot: String): Selection? =
+        newSessionDrafts.ordinary(draftAccountScope, bot)?.selection ?: attachmentShellByBot[bot]?.let { id ->
+            book.sessions.firstOrNull { it.id == id && it.botId == bot && it.realMessages.isEmpty() &&
+                it.preview.isBlank() && it.activeTurnId == null && it.closedAt.isEmpty() }?.let { Selection(bot, id) }
+        }
+    private var realTextDrafts by mutableStateOf<Map<String, String>>(emptyMap())
+    private val textRevisions = mutableMapOf<String, Long>()
+    private data class SendIntent(val key: String, val signature: List<String>)
+    private val sendIntents = mutableMapOf<String, SendIntent>()
+    internal fun composerText(target: Selection) = sessionDraft(target)?.text ?: realTextDrafts[target.conversation].orEmpty()
+    // Preserve the existing Android saved-state behavior for *real* conversations
+    // only. Draft IDs and their text never cross this boundary.
+    internal fun exportRealComposerText(): List<String> = listOf(draftAccountScope, "v2") +
+        realTextDrafts.filterKeys { id -> book.sessions.any { it.id == id } }.flatMap { (id, text) ->
+            val intent = sendIntents[id]
+            listOf(id, text, intent?.key.orEmpty(), intent?.signature?.let { gson.toJson(it) }.orEmpty())
+        }
+    internal fun importRealComposerText(saved: List<String>) {
+        if (saved.firstOrNull() != draftAccountScope) return
+        val keyed = saved.getOrNull(1) == "v2"
+        val width = if (keyed) 4 else 2
+        val restored = saved.drop(if (keyed) 2 else 1).chunked(width).filter { row ->
+            row.size == width && row[0] !in textRevisions && book.sessions.any { it.id == row[0] }
+        }.associate { row ->
+            if (keyed && row[2].isNotEmpty()) {
+                runCatching { gson.fromJson(row[3],Array<String>::class.java).toList() }.getOrNull()?.let {
+                    sendIntents[row[0]] = SendIntent(row[2],it)
+                }
+            }
+            row[0] to row[1]
+        }
+        restored.keys.forEach { textRevisions.putIfAbsent(it, 0L) }
+        realTextDrafts = restored + realTextDrafts
+    }
+    internal fun updateComposerText(target: Selection, text: String) {
+        val draft = sessionDraft(target)
+        if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.edit(text))
+        else if (book.sessions.any { it.id == target.conversation && it.botId == target.bot }) {
+            sendIntents.remove(target.conversation)
+            if (text.isNotEmpty()) lastEditedHistory[target.bot] = target.conversation
+            textRevisions[target.conversation] = (textRevisions[target.conversation] ?: 0) + 1
+            realTextDrafts = if (text.isEmpty()) realTextDrafts - target.conversation else realTextDrafts + (target.conversation to text)
+        }
+    }
+    internal fun submitComposerText(target: Selection, text: String, interrupt: Boolean) {
+        if (selection != target) return
+        val submitted = SubmittedDraft(target.conversation, text, textRevisions[target.conversation])
+        send(text.trim(), execute = false, interrupt = interrupt,
+            accepted = { realTextDrafts = submitted.clear(realTextDrafts) },
+            restoreDraft = { realTextDrafts = submitted.restore(realTextDrafts, textRevisions[target.conversation]) })
+    }
+    internal fun sessionTabs(now: java.time.Instant = java.time.Instant.now()) =
+        sessionShelf.tabs(book.sessions, selection, now).withActiveDraft(activeSessionDraft, selection)
+            .includingPending(pendingNewChat(selection.bot))
+    internal val sessionTabs get() = sessionTabs()
+    private fun beginDraft(bot: String): NewSessionDraft? {
+        if (workspace.bots.none { it.id == bot && it.deletingAt.isEmpty() } || workspace.account == null) return null
+        val (next, draft) = newSessionDrafts.getOrCreate(SessionDraftKey(draftAccountScope, bot))
+        newSessionDrafts = next
+        return draft
+    }
+    private fun discardDraft(draft: NewSessionDraft) {
+        newSessionDrafts = newSessionDrafts.remove(draft)
+        clearSessionAttachments(draft.draftSessionId)
+        if (attachmentPickerTarget == draft.selection) attachmentPickerTarget = null
+    }
+    private fun promoteDraft(session: Conversation) {
+        if (session.id in pendingLazyIds) promotedDraftIds.add(session.id)
+        val draft = sessionDraft(Selection(session.botId, session.id)) ?: return
+        // Attachment promotion and an outdated admission receipt must not
+        // consume text that the server has not actually accepted.
+        val unsent = draft.textAfterPromotion(session)
+        if (unsent.isNotEmpty()) realTextDrafts = realTextDrafts + (session.id to unsent)
+        if (draft.key.delegationId.isEmpty() && session.draft_attachments.isNotEmpty() && session.realMessages.isEmpty()) {
+            attachmentShellByBot[session.botId] = session.id
+        }
+        newSessionDrafts = newSessionDrafts.remove(draft)
+        updateSessionShelf(sessionShelf.reopen(session))
+    }
+    internal fun memberListCandidates() = sessionShelf.listCandidates(book.sessions)
+    internal fun memberShortcuts(bot: String, now: java.time.Instant = java.time.Instant.now()) =
+        sessionShelf.visible(book.sessions, bot, now)
+    private fun updateSessionShelf(next: SessionShelf) { sessionShelf = next }
+    private var pendingConversationView = false
+    var viewedConversation by mutableStateOf("")
+        private set
+    var chatNavigation by mutableStateOf(0)
+        private set
+    internal var preservePaiExpansion by mutableStateOf(false)
+        private set
+    internal var composerFocusRequest by mutableStateOf<ComposerFocusRequest?>(null)
+        private set
+    private var focusToken = 0L
+    internal fun consumeComposerFocus(request: ComposerFocusRequest) {
+        if (composerFocusRequest == request) composerFocusRequest = null
+    }
+    var projectNavigation by mutableStateOf<Pair<String, String>?>(null)
+        private set
+    internal var globalSearchOpen by mutableStateOf(false)
+    internal var searchMessageTarget by mutableStateOf<SearchMessageTarget?>(null)
+        private set
+    private var searchTargetSequence = 0L
+
+    internal fun consumeSearchMessageTarget(target: SearchMessageTarget) {
+        if (searchMessageTarget == target) searchMessageTarget = null
+    }
+
+    internal suspend fun search(options: SearchOptions): SearchResponse {
+        val repo = repository ?: throw ApiFailure(401)
+        return try {
+            repo.search(options).also { if (repository !== repo) throw CancellationException("Workspace changed") }
+        } catch (e: SessionExpired) {
+            if (repository === repo) resetWorkspace()
+            throw e
+        }
+    }
+
+    /** Resolve the actual result again, even if its parent is already cached.
+     * No search navigation may fall back to a newer session or create a chat. */
+    internal suspend fun openSearchHit(hit: SearchHit, allowConversation: () -> Boolean = { true }) {
+        val repo = repository ?: throw ApiFailure(401)
+        try {
+            snapshotLock.withLock {
+                if (repository !== repo) throw CancellationException("Workspace changed")
+                when (hit) {
+                    is SearchHit.ProjectHit -> {
+                        when (hit.kind) {
+                            "project" -> {
+                                val project = repo.projectDetail(hit.id).takeIf { it.id == hit.id } ?: throw ApiFailure(404)
+                                if (repository !== repo) throw CancellationException("Workspace changed")
+                                workspace = workspace.copy(projects = workspace.projects.filterNot { it.id == project.id } + project)
+                                openProject(project.id, "project")
+                            }
+                            "group" -> {
+                                val group = repo.groupDetail(hit.id).takeIf { it.id == hit.id } ?: throw ApiFailure(404)
+                                if (repository !== repo) throw CancellationException("Workspace changed")
+                                workspace = workspace.copy(groups = workspace.groups.filterNot { it.id == group.id } + group)
+                                openProject(group.id, "project_group")
+                            }
+                            else -> throw ApiFailure(404)
+                        }
+                    }
+                    else -> {
+                        val botId = when (hit) { is SearchHit.MessageHit -> hit.botId; is SearchHit.SessionHit -> hit.botId; else -> error("group") }
+                        val sessionId = when (hit) { is SearchHit.MessageHit -> hit.sessionId; is SearchHit.SessionHit -> hit.id; else -> error("group") }
+                        val session = repo.memberSessions(botId).find { it.id == sessionId && it.botId == botId }
+                            ?: throw ApiFailure(404)
+                        val (messages, drafts) = repo.conversationHistory(sessionId)
+                        val messageId = (hit as? SearchHit.MessageHit)?.id
+                        if (messageId != null && messages.none { it.id == messageId }) throw ApiFailure(404)
+                        val member = repo.searchMember(botId)
+                        if (member.id != botId) throw ApiFailure(404)
+                        if (repository !== repo) throw CancellationException("Workspace changed")
+                        if (!allowConversation()) return@withLock
+                        val loaded = session.copy(messages = messages, draft_attachments = drafts)
+                        if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
+                        workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
+                        book = book.copy(sessions = book.sessions.filterNot { it.id == sessionId } + loaded)
+                        reconcileDrafts(book.sessions)
+                        openChat(botId, sessionId)
+                        searchMessageTarget = messageId?.let { SearchMessageTarget(sessionId, it, ++searchTargetSequence) }
+                    }
+                }
+                globalSearchOpen = false
+            }
+        } catch (e: SessionExpired) {
+            if (repository === repo) resetWorkspace()
+            throw e
+        }
+    }
+    private val draftStore = AttachmentDraftStore(storage)
+    private var attachmentDrafts by mutableStateOf<Map<String, List<AttachmentDraft>>>(emptyMap())
+    private val cancelledUploads = mutableSetOf<String>()
+    private var deletingAttachments by mutableStateOf(emptySet<String>())
+    private var pendingAttachmentSync by mutableStateOf(emptySet<String>())
+    internal val softAvatarCatalog = SoftAvatarCatalog.get(application)
+    val avatars: List<AvatarAsset> = softAvatarCatalog.assets()
+    var managedModels by mutableStateOf<ManagedModels?>(null)
+        private set
+    private var managedModelsJob: Job? = null
+    private val avatarCache = AvatarCache(storage.avatars)
+    private var avatarSource: AvatarSource? = null
+    suspend fun avatarBytes(fileId: String, filename: String) = if (preview) null else
+        avatarSource?.let { avatarCache.load(fileId, filename, it) }
+    internal val userAvatarCache = UserAvatarCache(storage.userAvatars)
+    var userAvatarBusy by mutableStateOf(false)
+        private set
+    var userAvatarError by mutableStateOf("")
+        private set
+    var userAvatarVersion by mutableStateOf(0)
+        private set
+    fun clearUserAvatarError() { userAvatarError = "" }
+    suspend fun userAvatarBytes(profile: UserProfile?): ByteArray? {
+        val current = profile ?: return null
+        val sha = current.avatar_sha256 ?: return null
+        val url = current.avatar_url ?: return null
+        val repo = repository ?: return null
+        if (!current.hasCustomAvatar) return null
+        val source = object : UserAvatarSource {
+            override suspend fun fetch(userId: String, sha256: String, url: String): ByteArray =
+                repo.userAvatarContent(userId, sha256, url)
+        }
+        return userAvatarCache.load(current.user_id, sha, url, source)
+    }
+    fun uploadUserAvatarFromUri(uri: android.net.Uri) {
+        if (userAvatarBusy) return
+        val repo = repository ?: return
+        userAvatarBusy = true
+        userAvatarError = ""
+        viewModelScope.launch {
+            try {
+                val prepared = withContext(Dispatchers.IO) { prepareUserAvatarUpload(getApplication(), uri) }
+                applyUploadedUserAvatar(repo, prepared.bytes, prepared.mimeType, prepared.filename)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SessionExpired) {
+                if (repository === repo) { resetWorkspace(); error = e }
+            } catch (e: Exception) {
+                if (repository === repo) userAvatarError = userAvatarErrorMessage(this@AppModel, e)
+            } finally {
+                userAvatarBusy = false
+            }
+        }
+    }
+    internal fun uploadUserAvatarBytes(bytes: ByteArray, mimeType: String, filename: String = "avatar.png") {
+        if (userAvatarBusy) return
+        val repo = repository ?: return
+        userAvatarBusy = true
+        userAvatarError = ""
+        viewModelScope.launch {
+            try {
+                applyUploadedUserAvatar(repo, bytes, mimeType, filename)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SessionExpired) {
+                if (repository === repo) { resetWorkspace(); error = e }
+            } catch (e: Exception) {
+                if (repository === repo) userAvatarError = userAvatarErrorMessage(this@AppModel, e)
+            } finally {
+                userAvatarBusy = false
+            }
+        }
+    }
+    private suspend fun applyUploadedUserAvatar(repo: Repository, bytes: ByteArray, mimeType: String, filename: String) {
+        val updated = repo.uploadUserAvatar(bytes, mimeType, filename)
+        if (repository !== repo) return
+        val userId = updated.user_id.ifBlank { workspace.account?.user_id.orEmpty() }
+        userAvatarCache.reconcile(userId, updated.avatar_sha256)
+        workspace = workspace.copy(profile = updated)
+        if (updated.hasCustomAvatar) {
+            userAvatarBytes(updated)
+        }
+        userAvatarVersion++
+    }
+    fun resetUserAvatar() {
+        if (userAvatarBusy) return
+        val repo = repository ?: return
+        userAvatarBusy = true
+        userAvatarError = ""
+        viewModelScope.launch {
+            try {
+                val updated = repo.deleteUserAvatar()
+                if (repository !== repo) return@launch
+                val userId = updated.user_id.ifBlank { workspace.account?.user_id.orEmpty() }
+                userAvatarCache.reconcile(userId, null)
+                workspace = workspace.copy(profile = updated)
+                userAvatarVersion++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SessionExpired) {
+                if (repository === repo) { resetWorkspace(); error = e }
+            } catch (e: Exception) {
+                if (repository === repo) userAvatarError = userAvatarErrorMessage(this@AppModel, e)
+            } finally {
+                userAvatarBusy = false
+            }
+        }
+    }
+    fun loadManagedModels(quiet: Boolean = false) {
+        if (!quiet) {
+            launchAction {
+                managedModelsJob?.cancel()
+                managedModels = null
+                managedModels = repository?.managedModels()
+            }
+            return
+        }
+        // The composer is read-only; loading its catalog must not block chat
+        // input, compete with history loading, or surface a global error.
+        val repo = repository ?: return
+        if (managedModels != null || managedModelsJob?.isActive == true) return
+        managedModelsJob = viewModelScope.launch {
+            try {
+                val result = repo.managedModels()
+                if (repository === repo) managedModels = result
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* A later composer entry can retry. */ }
+        }
+    }
+    var page by mutableStateOf(Page.Bots)
+    var loading by mutableStateOf(true)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    internal var quietAction by mutableStateOf(false)
+        private set
+    internal var cancelingWorkers by mutableStateOf(emptySet<String>())
+        private set
+    private var memberProfileDrafts by mutableStateOf<Map<String, MemberProfileDraft>>(emptyMap())
+    private var memberProfileErrors by mutableStateOf<Map<String, Throwable>>(emptyMap())
+    private val memberProfileJobs = mutableMapOf<String, Job>()
+    internal fun memberProfileDraft(id: String) = memberProfileDrafts[id] ?: MemberProfileDraft()
+    internal fun memberProfileError(id: String) = memberProfileErrors[id]
+    var signedIn by mutableStateOf(false)
+        private set
+    var preview by mutableStateOf(false)
+        private set
+    var challengeIdentifier by mutableStateOf("")
+        private set
+    var resendAt by mutableStateOf(0L)
+        private set
+    var error by mutableStateOf<Throwable?>(null)
+        private set
+    var referenceWarning by mutableStateOf<Pair<String, List<String>>?>(null)
+        private set
+    var retryRestore by mutableStateOf(false)
+        private set
+    private var active = true
+    private var refreshJob: Job? = null
+    private var authJob: Job? = null
+    internal var notificationCenter by mutableStateOf(NotificationCenterState())
+        private set
+    internal var notificationOpen by mutableStateOf(false)
+    internal var retryingNotifications by mutableStateOf(emptySet<String>())
+        private set
+    private var notificationRevision = 0L
+    internal fun receiveNotification(event: WorkspaceEvent) {
+        if (event.type !in setOf("notification.created", "notification.updated", "toast")) return
+        notificationRevision++
+        notificationCenter = notificationCenter.event(event)
+        retryingNotifications = retryingNotifications - event.resourceId - event.payload.str("resolved_notification_id")
+    }
+    internal fun consumeToast(id: String) { notificationCenter = notificationCenter.consumeToast(id) }
+    internal fun retryNotification(id: String) = launchAction(quiet = true) {
+        val repo = repository ?: return@launchAction
+        val row = notificationCenter.pending.find { it.id == id && it.canRetry } ?: return@launchAction
+        retryingNotifications = retryingNotifications + id
+        try {
+            repo.retryNotification(id)
+            if (preview) {
+                syncWorkspace(repo)
+                if (notificationCenter.pending.none { it.id == id }) receiveNotification(WorkspaceEvent(
+                    UUID.randomUUID().toString(), "toast", row.resourceId,
+                    json("title" to "操作已完成", "title_en" to "Operation completed", "resolved_notification_id" to id)))
+                retryingNotifications = retryingNotifications - id
+            }
+        } catch (e: Exception) { retryingNotifications = retryingNotifications - id; throw e }
+    }
+    internal fun dismissNotification(id: String) = launchAction(quiet = true) {
+        val row = repository?.dismissNotification(id) ?: return@launchAction
+        notificationRevision++
+        notificationCenter = notificationCenter.update(row)
+        retryingNotifications = retryingNotifications - id
+    }
+    private var notificationJob: Job? = null
+    private var notifications: WorkspaceNotifications? = null
+    private var notificationConnected = false
+    private var realtimeGeneration = 0L
+    private var invalidations = SnapshotInvalidations()
+    private var pendingNodes = false
+    private var pendingProjects = false
+    private var pendingProfile = false
+    private var pendingStreams = false
+    private var pendingIdentity = false
+    private var pendingSessionIds = emptySet<String>()
+    private val pendingReadIds = mutableSetOf<String>()
+    private var sceneGeneration = 0
+    internal var projectHistoryRevision by mutableStateOf(0L)
+        private set
+    internal var workspaceActionsInFlight by mutableStateOf(emptySet<String>())
+        private set
+    internal var taskActionsInFlight by mutableStateOf(emptySet<String>())
+        private set
+    internal var liveChatStreams by mutableStateOf(LiveChatStreams())
+        private set
+    internal var avatarFeedback by mutableStateOf<Map<String, AvatarTurnFeedback>>(emptyMap())
+        private set
+    internal var memorySaveHints by mutableStateOf<Map<String, MemorySaveHint>>(emptyMap())
+        private set
+    private val memorySaveTracker = MemorySaveStatusTracker(viewModelScope) { memorySaveHints = it }
+    internal fun memorySaveHintFor(sessionId: String): MemorySaveHint? = memorySaveHints[sessionId]
+    internal fun receiveMemorySaveStatus(event: WorkspaceEvent) {
+        memorySaveTracker.accept(event)
+    }
+    internal fun clearMemorySaveHints() {
+        memorySaveTracker.clearAll()
+    }
+    private val snapshotLock = Mutex()
+    private var actionJob: Job? = null
+    private var actionRevision = 0L
+    var actionId = 0L
+        private set
+    var actionCompletion by mutableStateOf<ActionCompletion?>(null)
+        private set
+    private var completedActions by mutableStateOf<Map<Long, ActionCompletion>>(emptyMap())
+    internal fun completionFor(id: Long?) = id?.let { completedActions[it] }
+    private var deferredInvalidation = false
+    private val chatJobs = mutableStateMapOf<String, Job>()
+    private data class AvatarSend(val target: Selection, val started: Long)
+    private val avatarSends = mutableStateMapOf<String, AvatarSend>()
+    internal fun avatarSendPending(botId: String, sessionId: String?): Boolean {
+        val ended = sessionId?.let { avatarFeedback[it]?.endedAt } ?: Long.MIN_VALUE
+        return avatarSends.values.any {
+            it.target.bot == botId && it.target.conversation == sessionId.orEmpty() && it.started > ended
+        }
+    }
+    private val liveChatInFlight get() = chatJobs.isNotEmpty()
+    internal fun isGenerating(session: Conversation) = !session.activeTurnId.isNullOrBlank()
+    private val submittedAttachmentIds = mutableSetOf<String>()
+    internal var chatControlsInFlight by mutableStateOf(emptySet<String>())
+        private set
+    private var previewChatEndpoint: PreviewEndpoint? = null
+
+    init {
+        restore()
+    }
+    fun t(zh: String, en: String) = if (display.english()) en else zh
+    fun nodeDisplayName(node: Node): String =
+        if (node.isCloud && node.alias.isBlank() && node.name in setOf("云电脑", "Cloud Computer"))
+            t("云电脑", "Cloud Computer") else node.displayName
+    fun nodeDisplayName(id: String?, fallback: String? = null): String? =
+        workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
+    fun memberName(bot: Bot) = bot.displayName(display.english())
+    fun memberName(id: String, fallback: String = "") = workspace.bots.firstOrNull { it.id == id }?.let(::memberName) ?: fallback
+    fun changeLanguage(value: Language) {
+        display = display.copy(language = value)
+        settings.edit().putString("language", value.name).apply()
+    }
+    fun changeAppearance(value: Appearance) {
+        display = display.copy(appearance = value)
+        settings.edit().putString("appearance", value.name).apply()
+    }
+
+    fun errorText(e: Throwable): String = loginErrorText(e, display.english()) ?: nodeAliasErrorText(e, display.english()) ?: connectorErrorText(e) ?: when (e) {
+        is EllaUnavailable -> t("暂时找不到艾拉，请刷新后重试。", "Ella is unavailable. Refresh and try again.")
+        is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
+        is ApiFailure -> when (e.body.str("code").ifBlank { e.body.str("error") }) {
+            "SECRETARY_PROTECTED", "MANAGER_PROTECTED" -> t("艾拉不可删除。", "Ella cannot be deleted.")
+            "CLOUD_STORAGE_QUOTA_EXCEEDED" -> t("云端空间不足。请清理无用项目或会话后重试。", "Cloud storage is full. Remove unneeded projects or conversations and retry.")
+            "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
+            "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
+            "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
+            "PROJECT_RELATION_STALE", "PROJECT_RELATION_EXPIRED" -> t("该项目关系确认已处理或失效。", "This project relationship confirmation was already handled or has expired.")
+            "PENDING_CONFIRMATION" -> t("请先处理当前确认卡。", "Resolve the pending confirmation first.")
+            "ACTIVE_WORKERS_EXIST" -> t("仍有任务正在执行，请等待完成或停止后再删除。", "Tasks are still running. Wait for them to finish or stop them before deleting.")
+            "AGENT_ADAPTER_UNAVAILABLE", "AGENT_NOT_INSTALLED" -> t("该智能体暂不可用。", "This agent is unavailable.")
+            "CODEX_RESET_OFFLINE" -> t("设备已离线，请连接后重试。", "The device is offline. Reconnect and try again.")
+            "CODEX_RESET_BUSY" -> t("正在处理其他重置卡请求，请稍后重试。", "Another reset card request is in progress. Try again shortly.")
+            "CODEX_RESET_TIMEOUT" -> t("Codex 响应超时，请重试。", "Codex did not respond in time. Try again.")
+            "CODEX_RESET_UNAVAILABLE" -> t("暂时无法获取 Codex 重置卡，请检查登录状态后重试。", "Could not access Codex reset cards. Check sign-in and try again.")
+            "CHAT_ENGINE_UNAVAILABLE", "SESSION_ENGINE_UNAVAILABLE" -> t("当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。", "The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.")
+            "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
+            "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "The cloud computer is protected.")
+            "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
+            "BUILTIN_AGENT_PROTECTED" -> t("内置智能体不可删除。", "Built-in agents cannot be deleted.")
+            "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
+            "SCHEDULE_LIMIT_REACHED" -> t("已达到活跃定时任务上限，请先暂停其他任务。", "Active schedule limit reached. Pause another task first.")
+            "SCHEDULE_TIME_IN_PAST" -> t("单次任务的执行时间已过。", "The scheduled time has passed.")
+            "LLM_ACCESS_DISABLED", "LLM_TOKEN_QUOTA_EXCEEDED" -> llmFailureText(e, display.english()).orEmpty()
+            "AGENT_UNAVAILABLE", "NODE_OFFLINE", "SELECT_NODE" -> t("请检查设备的状态。", "Check the device status.")
+            else -> when (e.status) {
+            400 -> t("请求内容无效，请检查填写项。", "Invalid request. Check the form.")
+            401 -> if (e is SessionExpired) t("登录已过期，请重新登录。", "Your session expired. Sign in again.")
+                else t("认证暂不可用，请稍后重试。", "Authentication is temporarily unavailable. Try again.")
+            403 -> t("没有访问权限，请检查设备或项目归属。", "Access denied. Check device or project ownership.")
+            404 -> t("记录不存在。", "Record not found.")
+            409 -> t("数据冲突或仍有引用，请刷新并检查。", "Conflict or active references. Refresh and review.")
+            429 -> t("请求过于频繁，请稍后重试。", "Too many requests. Try again later.")
+            503 -> if (e.path.contains("/queue/")) t("附件暂时无法清理，请重试取消。", "Couldn't remove attachments. Try canceling again.")
+                else t("服务、执行设备或云端模型不可用，请检查配置。", "Service, agent or cloud model unavailable. Check configuration.")
+            else -> t("服务请求失败", "Service request failed") + " (HTTP ${e.status})"
+            }
+        }
+        is IllegalArgumentException -> t("请检查填写项。", "Check the form.")
+        else -> t("操作失败，请检查网络后重试。", "Operation failed. Check your connection and retry.")
+    }
+    private fun connectorErrorText(e: Throwable): String? {
+        if (e !is ApiFailure || !e.path.contains("/connectors")) return null
+        return when (e.body.str("error", e.body.str("message"))) {
+            "target_url must be a public HTTPS URL" -> t("请输入公网 HTTPS 地址。", "Enter a public HTTPS URL.")
+            "invalid connector name" -> t("连接器名称须为 1–120 个字符。", "Connector name must contain 1–120 characters.")
+            "provider account already connected" -> t("这个平台账号已连接，请先停用原连接器。", "This account is already connected. Disable its existing connector first.")
+            "provider credentials required" -> t("请填写平台账号和密钥。", "Enter the platform account ID and secret.")
+            "invalid sender", "invalid allowed_senders" -> t("请检查发送者 ID，每项最多 256 字节，最多可添加 1000 项。", "Check the sender IDs. Use up to 1,000 IDs of 256 bytes each.")
+            "invalid signing_header" -> t("签名请求头无效。", "Invalid signing header.")
+            "connector configuration changed during test" -> t("测试期间配置已更新，请重新测试。", "Configuration changed during the test. Test again.")
+            "connector credential unavailable", "connector encryption key not configured" -> t("连接器凭据暂不可用，请联系管理员。", "Connector credentials are unavailable. Contact your administrator.")
+            else -> null
+        }
+    }
+    fun clearError() { error = null }
+    private fun launchAction(
+        onFailure: ((Exception) -> Unit)? = null, quiet: Boolean = false,
+        retryAutomatic: (() -> Unit)? = null, action: suspend () -> Unit
+    ) {
+        if (busy) return
+        val startedInScene = sceneGeneration
+        busy = true; quietAction = quiet
+        if (retryAutomatic == null) error = null
+        actionRevision++
+        val id = ++actionId
+        actionJob = viewModelScope.launch {
+            var failure: Throwable? = null
+            try { action() }
+            catch (e: CancellationException) {
+                failure = e
+                throw e
+            }
+            catch (e: Exception) {
+                failure = e
+                if (e is SessionExpired && (signedIn || repository != null || retryRestore)) {
+                    resetWorkspace()
+                }
+                if (retryAutomatic != null && suppressMobileError(e, foreground, automatic = true)) {
+                    retryAutomatic()
+                } else if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) {
+                    if (onFailure != null) onFailure(e) else error = e
+                }
+            } finally {
+                val completion = ActionCompletion(id, failure)
+                actionCompletion = completion
+                completedActions = (completedActions + (id to completion)).filterKeys { it >= id - 32 }
+                busy = false; quietAction = false; loading = false
+                actionRevision++
+                consumePushLink()
+                if (deferredInvalidation) {
+                    deferredInvalidation = false
+                    invalidations.request()
+                }
+                if (pendingConversationView) viewModelScope.launch {
+                    // Let the action finish before starting the newly selected history load.
+                    yield()
+                    loadViewedConversation()
+                }
+            }
+        }
+    }
+    fun restore() = launchAction(onFailure = { e ->
+        retryRestore = e !is SessionExpired
+        error = e
+    }) {
+        retryRestore = false
+        auth.restore()?.let { open(auth, it.email, false) }
+    }
+    fun clearLoginInput() {
+        challengeIdentifier = ""
+        clearError()
+    }
+    fun sendCode(identifier: String) = launchAction {
+        challengeIdentifier = ""
+        val normalized = identifier.trim().lowercase()
+        try { auth.sendCode(normalized) }
+        catch (e: ApiFailure) {
+            if (e.status == 429) setLoginCooldown(e.retryAfter)
+            throw e
+        }
+        challengeIdentifier = normalized
+        setLoginCooldown(60)
+    }
+    fun login(identifier: String, code: String) = launchAction(onFailure = { e ->
+        if (e is ApiFailure && e.status == 429) setLoginCooldown(e.retryAfter)
+        error = e; retryRestore = repository != null
+    }) {
+        val token = auth.login(identifier, code)
+        open(auth, token.email, false)
+    }
+    private fun setLoginCooldown(retryAfter: Int) {
+        val duration = if (retryAfter > 0) retryAfter else 60
+        resendAt = maxOf(resendAt, System.currentTimeMillis() + duration * 1000L)
+    }
+    fun enterPreview() = enterPreview(PreviewEndpoint(display.english()))
+    internal fun enterPreview(endpoint: Endpoint) = launchAction {
+        // Preview is deliberately isolated; no real credentials or writes.
+        stopRealtime()
+        auth.clearSession()
+        resetWorkspace()
+        open(endpoint, "preview@skiff.test", true)
+    }
+    private suspend fun open(endpoint: Endpoint, email: String, demo: Boolean) {
+        clearMemorySaveHints()
+        val device = device(demo)
+        val repo = Repository(endpoint, email, device, isForeground = { foreground })
+        repository = repo
+        preview = demo
+        previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
+            fixture.enableLiveChat(viewModelScope) { event ->
+                if (repository === repo) {
+                    when {
+                        event.type.startsWith("chat.stream.") -> receiveLiveStream(event)
+                        event.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
+                        else -> requestWorkspaceSync(
+                            refreshNodes = event.refreshesNodes(),
+                            refreshProjects = event.refreshesProjects(),
+                            refreshProfile = event.refreshesProfile(),
+                            refreshIdentity = true,
+                            sessionIds = setOfNotNull(event.resourceId.takeIf { event.type == "session.updated" || event.type == "question.updated" })
+                        )
+                    }
+                }
+            }
+        }
+        avatarSource = (endpoint as? AuthClient)?.let(::GatewayAvatarSource)
+        syncWorkspace(repo)
+        val subject = requireNotNull(workspace.account).subject
+        val local = device.id(subject)
+        nodeOperations?.close()
+        nodeOperations = NodeOperations(getApplication(), viewModelScope, local, device,
+            subject, requireNotNull(workspace.account).user_id, if (demo) null else DeviceApi(auth), demo,
+            workspace.nodes.firstOrNull { it.node_id == local }?.created_at.orEmpty(), storage,
+            onCompleted = { row ->
+                receiveNotification(transferCompletedEvent(row, local))
+            }, isForeground = { foreground }).also {
+            it.reconcileRegistration(workspace.nodes)
+        }
+        notifications = (endpoint as? AuthClient)?.let { WorkspaceNotifications(it, requireNotNull(workspace.account).user_id) }
+        nodeOperations?.start()
+        signedIn = true
+        if (!demo) runCatching { push.login(requireNotNull(workspace.account).user_id, false) }
+        consumePushLink()
+        authJob?.cancel()
+        if (!demo) authJob = viewModelScope.launch {
+            try { auth.maintain() }
+            catch (e: SessionExpired) { resetWorkspace(); error = e }
+        }
+        retryRestore = false
+        startRealtime()
+    }
+    fun logout() = launchAction {
+        stopRealtime()
+        authJob?.cancel(); authJob = null
+        nodeOperations?.close()
+        if (!preview) push.logout()
+        auth.logout()
+        resetWorkspace()
+    }
+    private fun resetWorkspace() {
+        pendingReadIds.clear()
+        push.abandon(); pushLinks.clear()
+        pushSequence++; pushNavigationJob?.cancel(); pushNavigationJob = null
+        stopRealtime()
+        authJob?.cancel(); authJob = null
+        notifications = null
+        notificationCenter = NotificationCenterState(); notificationOpen = false; retryingNotifications = emptySet()
+        notificationRevision++
+        invalidations = SnapshotInvalidations()
+        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
+        chatJobs.values.toList().forEach { it.cancel() }
+        chatJobs.clear()
+        avatarSends.clear()
+        submittedAttachmentIds.clear()
+        chatControlsInFlight = emptySet()
+        previewChatEndpoint?.disableLiveChat()
+        previewChatEndpoint = null
+        liveChatStreams = LiveChatStreams()
+        avatarFeedback = emptyMap()
+        clearMemorySaveHints()
+        deferredInvalidation = false
+        nodeOperations?.close(); nodeOperations = null
+        workspace.account?.let { account -> if (!preview) draftStore.clear(gateway.canonical, account.subject) }
+        attachmentDrafts = emptyMap()
+        cancelledUploads.clear(); deletingAttachments = emptySet(); pendingAttachmentSync = emptySet()
+        storage.attachments.deleteRecursively()
+        userAvatarCache.clearAll()
+        userAvatarBusy = false; userAvatarError = ""; userAvatarVersion++
+        previewAccount = PreviewAccountEndpoint()
+        recommendedSkills = null; recommendedError = null; recommendedLoading = false
+        recommendedDetailLoading = null; recommendedInstalling = null
+        workspace = Workspace(); book = SessionBook(); selection = Selection()
+        newSessionDrafts = NewSessionDrafts(); pendingLazyIds.clear(); promotedDraftIds.clear(); attachmentShellByBot.clear(); attachmentPickerTarget = null
+        realTextDrafts = emptyMap(); textRevisions.clear(); sendIntents.clear(); lastEditedHistory.clear()
+        cancelingWorkers = emptySet()
+        sessionShelf = SessionShelf()
+        memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
+        memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
+        managedModelsJob?.cancel(); managedModelsJob = null
+        pendingConversationView = false; viewedConversation = ""; managedModels = null; avatarSource = null; chatNavigation = 0; preservePaiExpansion = false; composerFocusRequest = null; projectNavigation = null; globalSearchOpen = false; searchMessageTarget = null
+        repository = null; signedIn = false; preview = false; retryRestore = false
+        challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
+    }
+    fun setActive(value: Boolean) {
+        if (foreground != value) sceneGeneration++
+        active = value; foreground = value
+        if (value) { nodeOperations?.start(); reconnectRealtime(); consumePushLink() }
+        else stopRealtime()
+    }
+    /** Restart the stream and its local backoff even if the old job still appears active. */
+    fun reconnectRealtime() {
+        if (!signedIn || !foreground) return
+        stopRealtime()
+        invalidations = SnapshotInvalidations()
+        startRealtime()
+    }
+    private fun stopRealtime() {
+        realtimeGeneration++
+        notificationJob?.cancel(); notificationJob = null
+        refreshJob?.cancel(); refreshJob = null
+        notificationConnected = false
+        clearMemorySaveHints()
+    }
+    private fun startRealtime() {
+        if (!signedIn) return
+        val repo = repository ?: return
+        val generation = realtimeGeneration
+        fun current() = repository === repo && realtimeGeneration == generation
+        requestWorkspaceSync(refreshNodes = true, refreshProjects = true, refreshProfile = true,
+            recoverStreams = !preview, refreshIdentity = true, sessionIds = setOfNotNull(viewedConversation.takeIf(String::isNotBlank)))
+        nodeOperations?.requestSync()
+        if (refreshJob?.isActive != true) refreshJob = viewModelScope.launch {
+            invalidations.run(5_000, onError = { e ->
+                if (e is SessionExpired && current()) {
+                    actionJob?.cancel()
+                    resetWorkspace()
+                    error = e
+                }
+                // Network errors are retried without flashing an error banner.
+            }) {
+                if (current() && foreground) {
+                    syncWorkspace(repo, background = true)
+                    if (current() && foreground && (!busy || liveChatInFlight)) {
+                        for (id in pendingReadIds.toList()) {
+                            try { recordRead(repo, id) }
+                            catch (e: CancellationException) { throw e }
+                            catch (e: SessionExpired) { throw e }
+                            catch (e: IOException) { throw e }
+                            catch (_: Exception) { pendingReadIds.remove(id) }
+                        }
+                    }
+                }
+            }
+        }
+        val stream = notifications ?: return
+        if (notificationJob?.isActive != true) notificationJob = viewModelScope.launch {
+            stream.subscribe(
+                onConnection = { connected ->
+                    if (current()) {
+                        if (!connected || !notificationConnected) clearMemorySaveHints()
+                        notificationConnected = connected
+                    }
+                },
+                onEvent = { event ->
+                    if (current()) {
+                        if (event == null) clearMemorySaveHints()
+                        event?.let(::receiveNotification)
+                        when {
+                            event?.type?.startsWith("chat.stream.") == true -> receiveLiveStream(event)
+                            event?.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
+                            event.invalidatesWorkspace() -> requestWorkspaceSync(
+                                refreshNodes = event.refreshesNodes(), refreshProjects = event.refreshesProjects(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
+                                refreshIdentity = event == null || event.type == "cloud_storage.updated" || event.type == "attachment.updated",
+                                sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" }?.resourceId
+                                    ?: event?.payload?.str("session_id")?.takeIf(String::isNotBlank)))
+                        }
+                        if (event == null || event.type.startsWith("transfer."))
+                            nodeOperations?.requestSync(signalChanged = event == null || event.type == "transfer.signal")
+                        if (event?.type == "node.deleted" && event.resourceId == nodeOperations?.localNode)
+                            nodeOperations?.registrationRemoved()
+                    }
+                },
+                onUnauthorized = {
+                    if (current()) {
+                        actionJob?.cancel()
+                        resetWorkspace()
+                        error = ApiFailure(401)
+                    }
+                })
+        }
+    }
+    private fun requestWorkspaceSync(refreshNodes: Boolean = false, refreshProjects: Boolean = false,
+                                     refreshProfile: Boolean = false,
+                                     recoverStreams: Boolean = false, refreshIdentity: Boolean = false,
+                                     sessionIds: Set<String> = emptySet()) {
+        pendingNodes = pendingNodes || refreshNodes
+        pendingProjects = pendingProjects || refreshProjects
+        pendingProfile = pendingProfile || refreshProfile
+        pendingStreams = pendingStreams || recoverStreams
+        pendingIdentity = pendingIdentity || refreshIdentity
+        pendingSessionIds = pendingSessionIds + sessionIds
+        invalidations.request()
+    }
+    internal fun receiveLiveStream(event: WorkspaceEvent) {
+        val id = event.resourceId
+        val turn = event.payload.str("turn_id")
+        if (book.sessions.find { it.id == id }?.messages?.any { it.role == "assistant" && it.turnId == turn } == true) return
+        val previous = liveChatStreams.entries[id]
+        val hadStream = previous != null
+        val updated = liveChatStreams.accept(event)
+        if (updated == liveChatStreams) return
+        liveChatStreams = updated
+        val entry = updated.entries[id]
+        if (entry != null) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            var feedback = avatarFeedback[id]?.takeIf { it.turnId == turn } ?: AvatarTurnFeedback(turn)
+            if (event.type in setOf("chat.stream.delta", "chat.stream.snapshot") && entry.stream.text.isNotEmpty() &&
+                previous?.stream?.turnId == turn && previous.stream.text.isEmpty()) {
+                feedback = feedback.text(now)
+            }
+            if (event.type == "chat.stream.end") feedback = feedback.end(event.payload.str("status"), now)
+            avatarFeedback = avatarFeedback + (id to feedback)
+        }
+        if (event.type == "chat.stream.end") {
+            requestWorkspaceSync(refreshIdentity = true, sessionIds = setOf(id))
+        } else if (!hadStream || event.type == "chat.stream.start" || updated.entries[id]?.needsRecovery == true) {
+            book = book.status(id, "running")
+            updateSessionShelf(sessionShelf.reconcile(book.sessions))
+            requestWorkspaceSync(recoverStreams = updated.entries[id]?.needsRecovery == true, sessionIds = setOf(id))
+        }
+    }
+
+    private suspend fun syncWorkspace(repo: Repository, background: Boolean = false, forceNodes: Boolean = false,
+                                      forceProjects: Boolean = false,
+                                      requestedSessions: Set<String> = emptySet()) = snapshotLock.withLock {
+        if (repository !== repo) return@withLock
+        // Preserve the selection/optimistic state of short local mutations;
+        // long-running chat requests can still receive live messages.
+        if (background && busy && !liveChatInFlight) {
+            deferredInvalidation = true
+            return@withLock
+        }
+        val revision = actionRevision
+        val noticeRevision = notificationRevision
+        val refreshNodes = pendingNodes || forceNodes
+        val refreshProjects = pendingProjects || forceProjects
+        val refreshProfile = pendingProfile
+        val recoverStreams = pendingStreams
+        val refreshIdentity = pendingIdentity
+        var sessionIds = pendingSessionIds + requestedSessions
+        pendingNodes = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        try {
+            if (recoverStreams && workspace.cursor != null) {
+                val before = liveChatStreams.entries
+                val activeStreams = repo.activeChatStreams()
+                if (repository !== repo) return@withLock
+                liveChatStreams = liveChatStreams.restore(activeStreams, before)
+                sessionIds = sessionIds + before.keys + activeStreams.map { it.sessionId }
+            }
+            val ended = liveChatStreams.terminalTurns
+            val checkedTurns = liveChatStreams.activeTurns
+            sessionIds = sessionIds + ended.keys
+            val next = repo.load(workspace, refreshNodes, sessionIds, refreshIdentity = !background || refreshIdentity,
+                refreshProjects = refreshProjects, refreshProfile = refreshProfile)
+            if (repository !== repo) return@withLock
+            if (background && (revision != actionRevision || (busy && !liveChatInFlight))) {
+                pendingNodes = pendingNodes || refreshNodes
+                pendingProjects = pendingProjects || refreshProjects
+                pendingProfile = pendingProfile || refreshProfile
+                pendingIdentity = pendingIdentity || refreshIdentity
+                pendingSessionIds = pendingSessionIds + sessionIds
+                if (busy) deferredInvalidation = true else invalidations.request()
+                return@withLock
+            }
+            if (noticeRevision == notificationRevision) {
+                val unchanged = notificationCenter.pending.filter { old -> next.notifications.any { it == old } }.map { it.id }.toSet()
+                retryingNotifications = retryingNotifications.intersect(unchanged)
+                notificationCenter = notificationCenter.snapshot(next.notifications)
+            }
+            liveChatStreams = liveChatStreams.reconcile(next.sessions, ended,
+                if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges)
+            applyWorkspace(next, repo)
+            if (refreshProjects) projectHistoryRevision++
+        } catch (e: Exception) {
+            if (repository === repo) {
+                pendingNodes = pendingNodes || refreshNodes
+                pendingProjects = pendingProjects || refreshProjects
+                pendingProfile = pendingProfile || refreshProfile
+                pendingStreams = pendingStreams || recoverStreams
+                pendingIdentity = pendingIdentity || refreshIdentity
+                pendingSessionIds = pendingSessionIds + sessionIds
+            }
+            throw e
+        }
+    }
+    private suspend fun applyWorkspace(next: Workspace, repo: Repository) {
+        val removedBots = workspace.bots.map { it.id }.toSet() - next.bots.map { it.id }.toSet()
+        removedBots.forEach { id -> memberProfileJobs.remove(id)?.cancel() }
+        memberProfileDrafts = memberProfileDrafts - removedBots
+        memberProfileErrors = memberProfileErrors - removedBots
+        val projectedSessions = next.sessionChanges?.let { changed ->
+            (book.sessions.filterNot { it.id in changed } + next.sessions.filter { it.id in changed })
+                .filter { session -> next.bots.any { it.id == session.botId } }
+                .sortedWith(compareByDescending<Conversation> { it.latest }.thenBy { it.id })
+        } ?: next.sessions
+        val removedSessions = book.sessions.map { it.id }.toSet() - projectedSessions.map { it.id }.toSet()
+        // Removing the last unbound attachment hides an otherwise unused shell.
+        // Keep owned composers (including background Pais) without navigating away.
+        val sameAccount = workspace.account?.subject == next.account?.subject && workspace.account?.user_id == next.account?.user_id
+        val hiddenComposers = book.sessions.filter {
+            sameAccount && it.id in removedSessions && it.id !in sessionShelf.hidden &&
+                (attachmentShellByBot[it.botId] == it.id || it.id == selection.conversation && it.botId == selection.bot) &&
+                it.realMessages.isEmpty() && it.preview.isBlank() && it.connectorKind.isBlank() && it.draft_attachments.isNotEmpty()
+        }.associate { Selection(it.botId, it.id) to realTextDrafts[it.id].orEmpty() }
+        newSessionDrafts.entries.values.filter { it.key.botId in removedBots }.forEach(::discardDraft)
+        // A persisted reply can win the race with the SSE end frame. Only a turn
+        // we actually observed running may trigger a smile (never old history).
+        val now = android.os.SystemClock.elapsedRealtime()
+        val feedback = avatarFeedback.toMutableMap()
+        val previousTurns = book.sessions.associate { it.id to it.activeTurnId }
+        projectedSessions.forEach { session ->
+            val previous = previousTurns[session.id]
+            val prior = feedback[session.id]
+            val pulse = if (previous != null && prior?.terminal != null && prior.turnId != previous)
+                AvatarTurnFeedback(previous)
+            else prior ?: previous?.let(::AvatarTurnFeedback)
+            if (pulse != null && pulse.terminal == null) {
+                val reply = session.messages.firstOrNull { it.role == "assistant" && it.turnId == pulse.turnId }
+                if (reply != null) {
+                    val status = if (reply.interrupted || reply.status in setOf("failed", "canceled", "cancelled") ||
+                        reply.error.isNotBlank()) "canceled" else "completed"
+                    feedback[session.id] = pulse.end(status, now)
+                }
+            }
+        }
+        removedSessions.forEach { feedback.remove(it) }
+        avatarFeedback = feedback
+        removedSessions.forEach(::clearSessionAttachments)
+        val previousUserId = workspace.account?.user_id
+        val nextUserId = next.account?.user_id
+        if (previousUserId != null && !sameAccount) {
+            attachmentDrafts = emptyMap()
+            attachmentPickerTarget = null
+            newSessionDrafts = NewSessionDrafts()
+            realTextDrafts = emptyMap()
+            textRevisions.clear(); sendIntents.clear()
+            lastEditedHistory.clear()
+            attachmentShellByBot.clear()
+            composerFocusRequest = null
+            userAvatarCache.clearAll()
+            userAvatarVersion++
+        }
+        val profileChanged = workspace.profile != next.profile
+        val removedSkills = workspace.userSkills.map { it.id }.toSet() - next.userSkills.map { it.id }.toSet()
+        if (workspace != next) workspace = next
+        if (profileChanged) {
+            val targetUserId = next.profile?.user_id?.ifBlank { nextUserId.orEmpty() } ?: nextUserId.orEmpty()
+            if (targetUserId.isNotBlank()) {
+                userAvatarCache.reconcile(targetUserId, next.profile?.avatar_sha256)
+            }
+            userAvatarVersion++
+        }
+        recommendedSkills = recommendedSkills?.map { it.reconcile(next.userSkills, removedSkills) }
+        nodeOperations?.reconcileRegistration(next.nodes)
+        val nextBook = SessionBook(projectedSessions.map { session ->
+            if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
+        })
+        if (book != nextBook) book = nextBook
+        updateSessionShelf(sessionShelf.reconcile(book.sessions))
+        newSessionDrafts = newSessionDrafts.retain(draftAccountScope, next.bots.map { it.id }.toSet())
+        projectedSessions.forEach(::promoteDraft)
+        realTextDrafts = realTextDrafts - removedSessions
+        removedSessions.forEach { textRevisions.remove(it); sendIntents.remove(it) }
+        hiddenComposers.forEach { (target, priorText) ->
+            // A fresh local ID avoids trying to lazily create over a hidden server shell.
+            beginDraft(target.bot)?.let { draft ->
+                if (priorText.isNotEmpty() && draft.text.isEmpty()) newSessionDrafts = newSessionDrafts.put(draft.edit(priorText))
+                if (selection == target) updateSelection(draft.selection)
+            }
+        }
+        attachmentShellByBot.entries.removeAll { (bot, id) ->
+            book.sessions.none { it.botId == bot && it.id == id && it.realMessages.isEmpty() && it.preview.isBlank() }
+        }
+        reconcileDrafts(projectedSessions)
+        reconcileSelection()
+        syncViewed(repo)
+    }
+    private suspend fun syncViewed(repo: Repository) {
+        val id = viewedConversation
+        if (active && id.isNotBlank() && id !in pendingReadIds && book.sessions.firstOrNull { it.id == id }?.unread == true) {
+            markReadSilently(repo, id)
+        }
+    }
+    fun refresh() = launchAction { repository?.let { syncWorkspace(it, forceNodes = true) } }
+    internal fun loadMemberConnectors(bot: String) = launchAction(quiet = true) {
+        val repo = repository ?: return@launchAction
+        val rows = repo.connectors(bot)
+        if (repository === repo) replaceMemberConnectors(bot, rows)
+    }
+
+    private fun replaceMemberConnectors(bot: String, rows: List<Connector>) {
+        workspace = workspace.copy(bots = workspace.bots.map { if (it.id == bot) it.copy(connectors = rows) else it })
+    }
+
+    internal fun writeConnector(bot: String, id: String, body: JsonObject, saved: (JsonObject) -> Unit = {}) =
+        launchAction(quiet = true) {
+            val repo = repository ?: return@launchAction
+            val result = repo.saveConnector(bot, id, body)
+            if (repository !== repo) return@launchAction
+            saved(result)
+            syncAfterWrite(repo)
+        }
+
+    internal fun rotateConnector(bot: String, id: String, secret: String, saved: (JsonObject) -> Unit) =
+        launchAction(quiet = true) {
+            val repo = repository ?: return@launchAction
+            val result = repo.rotateConnectorSecret(bot, id, secret)
+            if (repository !== repo) return@launchAction
+            saved(result)
+            syncAfterWrite(repo)
+        }
+
+    internal fun testConnector(bot: String, id: String) = mutate {
+        testConnector(bot, id)
+        val status = connectorStatus(bot, id)
+        val rows = workspace.bots.firstOrNull { it.id == bot }?.connectors.orEmpty()
+        replaceMemberConnectors(bot, rows.map { if (it.id == id) it.copy(status = status.str("status"),
+            last_test_ok = status.str("last_test_ok").toBooleanStrictOrNull(),
+            last_tested_at = status.str("last_tested_at"), last_test_error = status.str("last_test_error")) else it })
+    }
+
+    internal fun removeConnector(bot: String, id: String) = mutate { deleteConnector(bot, id) }
+    internal fun openSourceConversation(botId: String, sessionId: String) {
+        if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
+        else launchAction {
+            val repo = repository ?: return@launchAction
+            syncWorkspace(repo, requestedSessions = setOf(sessionId))
+            if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
+            else throw ApiFailure(404)
+        }
+    }
+    internal fun toggleSchedule(id: String, enabled: Boolean) = mutate {
+        val task = workspace.schedules.firstOrNull { it.id == id } ?: throw ApiFailure(404)
+        if (task.canToggle && task.enabled != enabled) toggleSchedule(id, enabled)
+    }
+    internal fun runSchedule(id: String) = mutate {
+        val task = workspace.schedules.firstOrNull { it.id == id } ?: throw ApiFailure(404)
+        if (task.canRun) {
+            runSchedule(id)
+            receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", id,
+                json("title" to "已提交执行", "title_en" to "Run requested")))
+        }
+    }
+    internal fun deleteSchedule(id: String) = mutate { deleteSchedule(id) }
+    internal fun openScheduleConversation(task: ScheduledTask) {
+        val id = task.session_id ?: return
+        openSourceConversation(task.executor_bot_id, id)
+    }
+    private fun updateSelection(next: Selection) {
+        if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
+        if (composerFocusRequest?.target != next) composerFocusRequest = null
+        selection = next
+    }
+
+    private fun reconcileSelection() {
+        if (activeSessionDraft != null && workspace.bots.any { it.id == selection.bot }) return
+        updateSelection(selection.reconcile(workspace, SessionBook(memberListCandidates())))
+    }
+
+    fun selectBot(id: String) {
+        resumableChat(id)?.let { selectSession(id, it.conversation); return }
+        updateSelection(Selection(id, memberShortcuts(id).firstOrNull()?.id.orEmpty())
+            .reconcile(workspace, SessionBook(memberListCandidates())))
+    }
+
+    fun selectConversation(id: String) = selectSession(selection.bot, id)
+
+    fun selectSession(botId: String, sessionId: String) {
+        val target = Selection(botId, sessionId)
+        if (sessionDraft(target) != null) { updateSelection(target); return }
+        book.sessions.find { it.id == sessionId && it.botId == botId }?.let {
+            updateSessionShelf(sessionShelf.reopen(it))
+        }
+        updateSelection(Selection(botId, sessionId).reconcile(workspace, SessionBook(memberListCandidates())))
+    }
+
+    internal fun closeSessionTab(tab: Selection) {
+        sessionDraft(tab)?.let { draft ->
+            val tabs = sessionTabs
+            discardDraft(draft)
+            if (selection == tab) updateSelection(tabs.close(tab).active ?: Selection(tab.bot))
+            return
+        }
+        val session = book.sessions.find { it.id == tab.conversation && it.botId == tab.bot } ?: return
+        fun hide() {
+            if (attachmentShellByBot[tab.bot] == tab.conversation) attachmentShellByBot.remove(tab.bot)
+            val tabs = sessionTabs
+            updateSessionShelf(sessionShelf.hide(session))
+            if (selection == tab) updateSelection(tabs.close(tab).active?.takeUnless { it == tab } ?: Selection(tab.bot))
+        }
+        if (session.connectorKind.isEmpty() || session.closedAt.isNotEmpty()) {
+            hide()
+        } else launchAction(quiet = true) {
+            val repo = repository ?: return@launchAction
+            val closed = repo.closeConversation(session.id)
+            if (repository !== repo) return@launchAction
+            book = book.copy(sessions = book.sessions.map { if (it.id == session.id) it.copy(closedAt = closed.closedAt) else it })
+            hide()
+            syncAfterWrite(repo)
+        }
+    }
+    fun viewConversation(id: String) {
+        viewedConversation = id
+        pendingConversationView = id.isNotBlank()
+        loadViewedConversation()
+    }
+
+    private fun loadViewedConversation() {
+        if (busy || !pendingConversationView) return
+        val id = viewedConversation
+        pendingConversationView = false
+        if (book.sessions.none { it.id == id }) return
+        launchAction(retryAutomatic = {
+            if (viewedConversation == id) {
+                pendingReadIds += id
+                requestWorkspaceSync(sessionIds = setOf(id))
+            }
+        }) {
+            repository?.let { repo ->
+                // A concurrent Worker cancellation must not leave a stale history snapshot
+                // overwriting the subsequent authoritative workspace refresh.
+                snapshotLock.withLock {
+                    if (repository !== repo) return@withLock
+                    val (messages, drafts) = repo.conversationHistory(id)
+                    if (repository !== repo) return@withLock
+                    book = book.copy(sessions = book.sessions.map { session ->
+                        if (session.id == id) session.copy(messages = messages, draft_attachments = drafts) else session
+                    })
+                    reconcileDrafts(book.sessions)
+                    if (viewedConversation == id) markReadSilently(repo, id)
+                }
+            }
+        }
+    }
+    private suspend fun recordRead(repo: Repository, id: String) {
+        if (repository !== repo) return
+        repo.markRead(id)
+        if (repository === repo) {
+            pendingReadIds.remove(id)
+            book = book.read(id)
+        }
+    }
+
+    private suspend fun markReadSilently(repo: Repository, id: String) {
+        if (!foreground) {
+            pendingReadIds += id
+            return
+        }
+        try { recordRead(repo, id) }
+        catch (e: SessionExpired) { throw e }
+        catch (e: CancellationException) {
+            if (repository === repo) {
+                pendingReadIds += id
+                invalidations.request()
+            }
+            throw e
+        }
+        catch (_: IOException) {
+            if (repository === repo) {
+                pendingReadIds += id
+                invalidations.request()
+            }
+        }
+        catch (_: ApiFailure) { /* A stale/removed session may no longer be marked read. */ }
+    }
+
+    fun markRead(id: String) {
+        val repo = repository ?: return
+        viewModelScope.launch {
+            try { markReadSilently(repo, id) }
+            catch (e: SessionExpired) {
+                if (repository === repo) { resetWorkspace(); error = e }
+            }
+        }
+    }
+    fun resetConversation(id: String, idle: Boolean = false, clearNeeds: Boolean = false) =
+        mutate { resetConversationState(id, if (idle) "idle" else null, if (clearNeeds) false else null) }
+    fun deleteConversation(id: String) = launchAction {
+        repository?.let { repo ->
+            try { repo.deleteConversation(id) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { runCatching { syncWorkspace(repo) }; throw e }
+            clearSessionAttachments(id)
+            memorySaveTracker.clearSession(id)
+            book = book.remove(id)
+            realTextDrafts = realTextDrafts - id
+            textRevisions.remove(id)
+            reconcileSelection()
+            syncWorkspace(repo)
+        }
+    }
+    private fun focusNewChat(bot: String): Boolean {
+        val target = pendingNewChat(bot) ?: beginDraft(bot)?.selection ?: return false
+        selectSession(bot, target.conversation)
+        composerFocusRequest = ComposerFocusRequest(target, ++focusToken)
+        return true
+    }
+    fun addConversation() { focusNewChat(selection.bot) }
+    fun openNewConversation(botId: String) {
+        if (!focusNewChat(botId)) return
+        preservePaiExpansion = false
+        page = Page.Bots
+        chatNavigation++
+    }
+    internal fun openSidebarDraft(botId: String) {
+        if (!focusNewChat(botId)) return
+        preservePaiExpansion = true
+        page = Page.Bots
+        chatNavigation++
+    }
+    fun openChat(botId: String, session: String = "") {
+        preservePaiExpansion = false
+        composerFocusRequest = null
+        if (session.isNotBlank()) selectSession(botId, session) else selectBot(botId)
+        page = Page.Bots
+        chatNavigation++
+    }
+    fun consumeChatNavigation() { chatNavigation = 0; preservePaiExpansion = false }
+    fun openProject(entityId: String, kind: String) {
+        searchMessageTarget = null
+        projectNavigation = entityId to kind
+        page = Page.Projects
+    }
+    fun consumeProjectNavigation() { projectNavigation = null }
+    fun createMember(description: String) {
+        if (repository == null || description.isBlank()) return
+        val ella = workspace.secretary
+        if (ella == null) {
+            error = EllaUnavailable()
+            return
+        }
+        // A delegation is always a fresh conversation, without replacing an
+        // unfinished composer (or its attachments) already belonging to Ella.
+        val draft = NewSessionDraft(SessionDraftKey(draftAccountScope, ella.id, newDraftSessionId()))
+        newSessionDrafts = newSessionDrafts.put(draft)
+        updateSelection(draft.selection)
+        preservePaiExpansion = false
+        composerFocusRequest = null
+        page = Page.Bots
+        chatNavigation++
+        send(NewPaiDelegation.message(description, display.english()), execute = false)
+    }
+    fun confirmProjectRelation(id: String, proposalId: String, choice: String) = mutate { confirmProjectRelation(id, proposalId, choice) }
+    fun answerQuestion(id: String, group: Boolean, input: com.google.gson.JsonObject) = mutate { answerQuestion(id, group, input) }
+    fun submitWorkerDecision(sessionId: String, decision: WorkerDecision, optionId: String, customInput: String = "") {
+        val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.any {
+            it.pendingWorkerDecision && it.question_card?.worker_decision == decision
+        } == true
+        if (!pending) return
+        mutate { submitWorkerDecision(sessionId, decision, optionId, customInput) }
+    }
+    internal suspend fun answerWorkspaceAction(sessionId: String, proposalId: String, choice: String): String? {
+        val repo = repository ?: return workspaceActionErrorText(ApiFailure(401), display.english())
+        if (proposalId.isBlank() || proposalId in workspaceActionsInFlight) return null
+        val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.any {
+            it.pendingWorkspaceAction && it.question_card?.workspace_action?.proposal_id == proposalId
+        } == true
+        if (!pending) return null
+        workspaceActionsInFlight = workspaceActionsInFlight + proposalId
+        return try {
+            repo.answerWorkspaceAction(sessionId, proposalId, choice)
+            if (repository === repo) {
+                syncWorkspace(repo, forceNodes = true, forceProjects = true, requestedSessions = setOf(sessionId))
+                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", proposalId,
+                    json("title" to "已更新", "title_en" to "Updated")))
+            }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (repository !== repo) return null
+            if (e is SessionExpired) {
+                resetWorkspace()
+                return errorText(e)
+            }
+            runCatching { syncWorkspace(repo, requestedSessions = setOf(sessionId)) }
+            if (e is ApiFailure && e.status == 409 && e.body.str("status") == "expired" && repository === repo) {
+                fun expire(sessions: List<Conversation>) = sessions.map { s ->
+                    if (s.id != sessionId) s else s.copy(
+                        messages = s.messages.map { m ->
+                            if (m.question_card?.workspace_action?.proposal_id == proposalId) m.copy(card_status = "expired") else m
+                        }
+                    ).let { updated ->
+                        updated.copy(needsYou = updated.messages.any { it.isPendingCard })
+                    }
+                }
+                book = book.copy(sessions = expire(book.sessions))
+                workspace = workspace.copy(sessions = expire(workspace.sessions))
+            }
+            workspaceActionErrorText(e, display.english())
+        } finally {
+            if (repository === repo) workspaceActionsInFlight = workspaceActionsInFlight - proposalId
+        }
+    }
+    fun cancelCollaboration(id: String) = mutate { cancelCollaboration(id) }
+    fun cancelWorker(workerId: String) {
+        val repo = repository ?: return
+        if (workerId.isBlank() || workerId in cancelingWorkers) return
+        val startedInScene = sceneGeneration
+        // Cancel independently of other requests, including a live chat turn.
+        cancelingWorkers = cancelingWorkers + workerId
+        error = null
+        viewModelScope.launch {
+            try {
+                repo.cancelWorker(workerId)
+                syncWorkspace(repo)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (repository === repo) {
+                    if (e is SessionExpired) {
+                        actionJob?.cancel()
+                        resetWorkspace()
+                    } else {
+                        // The task may have reached a terminal state while the request was in flight.
+                        invalidations.request()
+                    }
+                    if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
+                }
+            } finally {
+                if (repository === repo) cancelingWorkers = cancelingWorkers - workerId
+            }
+        }
+    }
+    fun cancelQuestion(id: String) = mutate { cancelQuestion(id) }
+    fun cancelExecution(id: String) = mutate { cancelExecution(id) }
+    fun confirmExecution(id: String, confirmation: ExecutionConfirmation) = launchAction {
+        val repo = repository ?: return@launchAction
+        val updatedRoute = try { repo.confirmExecution(id, confirmation) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            runCatching { syncWorkspace(repo) }
+            throw e
+        }
+        if (updatedRoute != null) {
+            // The server persists the refreshed question before replying 409.
+            // Show the response immediately even if the snapshot refresh fails.
+            book = book.executionQuestion(id, updatedRoute)
+        }
+        syncWorkspace(repo)
+    }
+    fun deleteNode(id: String) = mutate {
+        val current = workspace.nodes.find { it.node_id == id } ?: throw ApiFailure(404)
+        if (current.isCloud || current.isTemporary)
+            throw ApiFailure(409, json("code" to "CLOUD_NODE_PROTECTED"))
+        if (current.owned != true) throw ApiFailure(403)
+        this.deleteNode(id)
+        if (id == nodeOperations?.localNode) nodeOperations?.registrationRemoved()
+    }
+    fun saveAgent(node: Node, agent: NodeAgent) = mutate { saveAgent(node.node_id, agent) }
+    fun setDefaultWorker(node: Node, engine: String?) = mutate {
+        val current = workspace.nodes.firstOrNull { it.node_id == node.node_id && it.created_at == node.created_at }
+            ?: throw ApiFailure(404)
+        setDefaultWorker(current, engine)
+    }
+    fun renameNode(node: Node, alias: String) = launchAction {
+        val repo = repository ?: return@launchAction
+        val current = workspace.nodes.firstOrNull { it.node_id == node.node_id && it.created_at == node.created_at && it.canRename }
+            ?: throw ApiFailure(404, json("error" to "device not found"))
+        val saved = repo.renameNode(current, alias)
+        snapshotLock.withLock {
+            if (repository !== repo) throw CancellationException("Workspace changed")
+            workspace = workspace.copy(nodes = workspace.nodes.map {
+                if (it.node_id == current.node_id && it.created_at == current.created_at) it.copy(alias = saved) else it
+            })
+        }
+        syncAfterWrite(repo)
+    }
+    fun configureAgent(node: Node, agent: NodeAgent, model: String, thinking: String) = mutate {
+        configureAgent(node, agent, model, thinking)
+    }
+    fun toggleAgent(node: Node, engine: String, enabled: Boolean) = mutate(refreshNodes = true) {
+        val current = workspace.nodes.first { it.node_id == node.node_id }
+        toggleAgent(current, engine, enabled)
+    }
+    fun probeAgents(node: Node) = launchAction {
+        val repo = repository ?: return@launchAction
+        val current = workspace.nodes.first { it.node_id == node.node_id }
+        val probes = repo.probeAgents(current)
+        if (repository !== repo) return@launchAction
+        // Show the response immediately, even when the subsequent workspace refresh fails.
+        fun applyProbes() {
+            workspace = workspace.copy(nodes = workspace.nodes.map {
+                if (it.node_id == current.node_id && it.created_at == current.created_at) it.copy(agent_probes = probes) else it
+            })
+        }
+        snapshotLock.withLock { if (repository === repo) applyProbes() }
+        try { syncAfterWrite(repo, refreshNodes = true) }
+        finally { snapshotLock.withLock { if (repository === repo) applyProbes() } }
+    }
+    fun removeAgent(node: Node, agent: NodeAgent) = mutate { deleteAgent(node.node_id, agent) }
+    private suspend fun applyResetQuota(repo: Repository, node: String, agent: String, quota: AgentQuota?) {
+        if (repository !== repo) throw CancellationException("Workspace changed")
+        if (quota == null) return
+        fun timestamp(value: String?) = value?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() } ?: java.time.Instant.MIN
+        snapshotLock.withLock {
+            if (repository !== repo) throw CancellationException("Workspace changed")
+            workspace = workspace.copy(nodes = workspace.nodes.map { n ->
+                if (n.node_id != node) n else n.copy(agents = n.agents.map { a ->
+                    if (a.id == agent && timestamp(quota.updated_at) >= timestamp(a.quota?.updated_at)) a.copy(quota = quota) else a
+                })
+            })
+        }
+    }
+    suspend fun resetCredits(node: String, agent: String): CodexResetCredits {
+        val repo = repository ?: throw SessionExpired()
+        val result = repo.resetCredits(node, agent)
+        applyResetQuota(repo, node, agent, result.quota)
+        return result
+    }
+    suspend fun consumeResetCredit(node: String, agent: String, creditId: String?, idempotencyKey: String): CodexResetResult {
+        val repo = repository ?: throw SessionExpired()
+        val result = repo.consumeResetCredit(node, agent, creditId, idempotencyKey)
+        applyResetQuota(repo, node, agent, result.quota)
+        if (repository === repo) requestWorkspaceSync(refreshNodes = true)
+        return result
+    }
+    private fun mutate(refreshNodes: Boolean = false, action: suspend Repository.() -> Unit) = launchAction {
+        val repo = repository ?: return@launchAction
+        try { repo.action() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            // Multi-step writes can have partially succeeded; reload without masking original error.
+            runCatching { syncWorkspace(repo) }
+            throw e
+        }
+        syncAfterWrite(repo, refreshNodes)
+    }
+    private suspend fun syncAfterWrite(repo: Repository, refreshNodes: Boolean = false) {
+        try { syncWorkspace(repo, forceNodes = refreshNodes) }
+        catch (e: CancellationException) { throw e }
+        catch (e: SessionExpired) { throw e }
+        catch (e: Exception) {
+            invalidations.request()
+            if (!suppressMobileError(e, foreground, automatic = true)) error = e
+        }
+    }
+    fun saveBot(bot: Bot, baseline: Bot) = mutate {
+        saveBot(bot, baseline)
+    }
+    internal fun editMemberProfile(id: String, name: String? = null, summary: String? = null) {
+        if (workspace.bots.none { it.id == id }) return
+        val draft = memberProfileDraft(id)
+        memberProfileDrafts = memberProfileDrafts + (id to draft.copy(name = name ?: draft.name, summary = summary ?: draft.summary))
+        memberProfileErrors = memberProfileErrors - id
+        scheduleMemberProfileSave(id)
+    }
+    internal fun flushMemberProfile(id: String) {
+        if (id in memberProfileDrafts && id !in memberProfileErrors) scheduleMemberProfileSave(id, immediate = true)
+    }
+    internal fun retryMemberProfile(id: String) {
+        memberProfileErrors = memberProfileErrors - id
+        scheduleMemberProfileSave(id, immediate = true)
+    }
+    private fun scheduleMemberProfileSave(id: String, immediate: Boolean = false) {
+        memberProfileJobs.remove(id)?.cancel()
+        memberProfileJobs[id] = viewModelScope.launch {
+            if (!immediate) delay(550)
+            snapshotFlow { busy }.first { !it }
+            val member = workspace.bots.find { it.id == id } ?: return@launch
+            val draft = memberProfileDraft(id)
+            if (draft.empty || !draft.valid(member)) return@launch
+            val updated = draft.applyTo(member)
+            fun clearSaved() {
+                val remaining = memberProfileDraft(id).afterSaving(draft)
+                memberProfileDrafts = if (remaining.empty) memberProfileDrafts - id else memberProfileDrafts + (id to remaining)
+            }
+            if (updated == member) { clearSaved(); return@launch }
+            launchAction(onFailure = {
+                if (workspace.bots.any { bot -> bot.id == id }) memberProfileErrors = memberProfileErrors + (id to it)
+            }, quiet = true) {
+                val repo = repository ?: return@launchAction
+                repo.saveBot(updated, member)
+                // Apply only the submitted fields; a later edit remains pending.
+                workspace = workspace.copy(bots = workspace.bots.map {
+                    if (it.id == id) draft.applyTo(it) else it
+                })
+                clearSaved()
+                memberProfileErrors = memberProfileErrors - id
+                syncAfterWrite(repo)
+            }
+        }
+    }
+    internal fun changeBotSkills(id: String, baseline: Set<String>, chosen: Set<String>) = mutate {
+        val member = workspace.bots.first { it.id == id }
+        val changes = memberSkillChanges(workspace.userSkills, baseline, chosen)
+        (changes.add - member.skills).forEach { addBotSkill(id, it) }
+        changes.remove.intersect(member.skills).forEach { removeBotSkill(id, it) }
+    }
+    fun removeBotSkill(id: String, skill: String) = mutate { removeBotSkill(id, skill) }
+    fun deleteBot(id: String) = launchAction(quiet = true) {
+        val repo = repository ?: return@launchAction
+        val bot = workspace.bots.first { it.id == id }
+        repo.deleteBotAsync(bot)
+        // Acceptance is not deletion. Only an authoritative snapshot removes the member.
+        if (preview) {
+            syncWorkspace(repo)
+            if (workspace.bots.none { it.id == id })
+                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", id,
+                    json("title" to "已删除「${bot.name}」", "title_en" to "Deleted \"${bot.name}\"")))
+        } else invalidations.request()
+    }
+    internal suspend fun refreshProjectTasks(id: String) {
+        val repo = repository ?: return
+        if (workspace.projects.find { it.id == id }?.hasStructuredTasks(workspace) == true) return
+        try {
+            snapshotLock.withLock {
+                if (repository !== repo) return@withLock
+                val tasks = repo.projectActiveTasks(id)
+                if (repository === repo) workspace = workspace.copy(projects = workspace.projects.map {
+                    if (it.id == id) it.copy(active_tasks = tasks) else it
+                })
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (repository === repo) {
+                if (e is SessionExpired) resetWorkspace() else error = e
+            }
+        }
+    }
+
+    internal suspend fun loadProjectHistoryTasks(projectId: String): List<ProjectTask> {
+        val repo = repository ?: throw ApiFailure(401)
+        return try {
+            val result = repo.projectTasks(projectId, "all")
+            if (repository !== repo) throw CancellationException("Workspace changed")
+            result.tasks.filterNot { it.active }
+        } catch (e: SessionExpired) {
+            if (repository === repo) resetWorkspace()
+            throw e
+        }
+    }
+
+    internal suspend fun saveProjectNodeRelation(projectId: String, nodeId: String, description: String): String? {
+        val repo = repository ?: return projectNodeRelationErrorText(ApiFailure(401), display.english())
+        return try {
+            repo.saveProjectNodeRelation(projectId, nodeId, description)
+            if (repository === repo) {
+                syncWorkspace(repo, forceProjects = true)
+                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", "$projectId:$nodeId",
+                    json("title" to "已更新", "title_en" to "Updated")))
+            }
+            null
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (repository !== repo) return null
+            if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
+            projectNodeRelationErrorText(e, display.english())
+        }
+    }
+
+    internal suspend fun completeProjectTask(taskId: String): String? = runTaskAction(taskId) { repo ->
+        repo.completeTask(taskId)
+        receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId,
+            json("title" to "任务已完成", "title_en" to "Task completed")))
+    }
+
+    internal suspend fun cancelProjectTask(taskId: String): String? = runTaskAction(taskId) { repo ->
+        val result = repo.cancelTask(taskId)
+        val payload = if (result.hasActiveWorkers) json(
+            "title" to "任务已取消；设备仍在执行，如需停止请前往会话或设备取消。",
+            "title_en" to "Task canceled. Device runs continue. Stop them from the chat or device if needed.",
+            "duration_ms" to 5000L
+        ) else json("title" to "任务已取消", "title_en" to "Task canceled")
+        receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId, payload))
+    }
+
+    internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? {
+        val repo = repository ?: return reopenProjectTaskErrorText(ApiFailure(401), display.english())
+        if (taskId.isBlank() || taskId in taskActionsInFlight) return null
+        taskActionsInFlight = taskActionsInFlight + taskId
+        return try {
+            // Serialize the mutation with snapshot reads so an earlier snapshot cannot undo it.
+            snapshotLock.withLock {
+                if (repository !== repo) return@withLock
+                val result = repo.reopenProjectTask(taskId, summary)
+                if (repository !== repo) return@withLock
+                workspace = workspace.withReopenedProjectTask(result.task)
+                projectHistoryRevision++
+                receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId,
+                    json("title" to "任务已重新打开", "title_en" to "Task reopened")))
+                // Reconcile other projections independently of the now-disposed history card.
+                requestWorkspaceSync(refreshProjects = true)
+            }
+            null
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (repository !== repo) return null
+            if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
+            reopenProjectTaskErrorText(e, display.english())
+        } finally {
+            if (repository === repo) taskActionsInFlight = taskActionsInFlight - taskId
+        }
+    }
+
+    internal suspend fun editProjectTask(taskId: String, title: String, summary: String): String? = runTaskAction(taskId) { repo ->
+        repo.updateTask(taskId, title, summary)
+        receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", taskId,
+            json("title" to "已更新", "title_en" to "Updated")))
+    }
+
+    private suspend fun runTaskAction(taskId: String, action: suspend (Repository) -> Unit): String? {
+        val repo = repository ?: return projectTaskErrorText(ApiFailure(401), display.english())
+        if (taskId.isBlank() || taskId in taskActionsInFlight) return null
+        taskActionsInFlight = taskActionsInFlight + taskId
+        return try {
+            action(repo)
+            if (repository === repo) syncWorkspace(repo, forceProjects = true)
+            null
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (repository !== repo) return null
+            if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
+            runCatching { syncWorkspace(repo, forceProjects = true) }
+            projectTaskErrorText(e, display.english())
+        } finally {
+            if (repository === repo) taskActionsInFlight = taskActionsInFlight - taskId
+        }
+    }
+
+    fun saveProject(project: Project) = launchAction {
+        val repo = repository ?: return@launchAction
+        val id = repo.saveProject(project)
+        syncAfterWrite(repo)
+        if (project.id.isBlank()) openProject(id, "project")
+    }
+    fun removeProject(id: String) = mutate { delete("projects", id) }
+    fun saveGroup(group: Group) = launchAction {
+        val repo = repository ?: return@launchAction
+        val id = repo.saveGroup(group)
+        syncAfterWrite(repo)
+        if (group.id.isBlank()) openProject(id, "project_group")
+    }
+    fun removeGroup(id: String) = mutate { delete("project-groups", id) }
+    fun memberRel(kind: String, id: String, botId: String, description: String?) = mutate {
+        memberRel(kind, id, botId, description)
+    }
+    fun memberRels(kind: String, id: String, members: List<ProjectMember>) = mutate {
+        memberRels(kind, id, members)
+    }
+    fun loadRecommendedSkills() {
+        if (busy) return
+        val repo = repository ?: return
+        recommendedLoading = true
+        recommendedSkills = null
+        recommendedError = null
+        launchAction(onFailure = { recommendedError = it }, quiet = true) {
+            try { recommendedSkills = repo.recommendedSkills().map { it.reconcile(workspace.userSkills) } }
+            finally { recommendedLoading = false }
+        }
+    }
+    fun loadRecommendedSkill(id: String) {
+        if (busy) return
+        val repo = repository ?: return
+        recommendedDetailLoading = id
+        recommendedError = null
+        launchAction(onFailure = { recommendedError = it }, quiet = true) {
+            try {
+                val detail = repo.recommendedSkill(id).reconcile(workspace.userSkills)
+                recommendedSkills = recommendedSkills?.map { if (it.id == id) detail else it }
+            } finally { recommendedDetailLoading = null }
+        }
+    }
+    fun installRecommendedSkill(id: String) {
+        if (busy) return
+        val repo = repository ?: return
+        val recommendation = recommendedSkills?.firstOrNull { it.id == id && !it.installed } ?: return
+        recommendedInstalling = id
+        recommendedError = null
+        launchAction(onFailure = { recommendedError = it }, quiet = true) {
+            try {
+                val saved = repo.installRecommendedSkill(id)
+                // The POST returns metadata; the following workspace sync is authoritative.
+                workspace = workspace.copy(skills = workspace.userSkills.filterNot { it.id == saved.id } +
+                    saved.copy(content = saved.content.ifBlank { recommendation.content.orEmpty() }))
+                recommendedSkills = recommendedSkills?.map {
+                    if (it.id == id) it.copy(installed = true, installedSkillId = saved.id) else it
+                }
+                syncAfterWrite(repo)
+            } finally { recommendedInstalling = null }
+        }
+    }
+    suspend fun skillReferenceContent(id: String, path: String): SkillReferenceContent =
+        requireNotNull(repository).skillReferenceContent(id, path)
+
+    fun saveSkill(skill: Skill) = mutate { saveSkill(skill, workspace.skills.find { it.id == skill.id }) }
+    fun requestSkillDelete(id: String) = launchAction {
+        val repo = repository ?: return@launchAction
+        try { repo.deleteSkill(id); syncWorkspace(repo) }
+        catch (e: SkillReferences) { referenceWarning = id to e.names }
+    }
+    fun resolveSkillDelete(confirm: Boolean) {
+        val id = referenceWarning?.first ?: return
+        referenceWarning = null
+        if (confirm) mutate { deleteSkill(id, true) }
+    }
+    fun updateItem(item: WorkItem, status: String, decision: String) = mutate { updateItem(item, status, decision) }
+    fun saveItem(item: WorkItem) = mutate {
+        save("items", item.id, json("title" to item.title, "description" to item.description,
+            "project_id" to item.project_id, "status" to item.status, "decision" to item.decision))
+    }
+    fun drafts(sessionId: String): List<AttachmentDraft> = attachmentDrafts[sessionId].orEmpty()
+    fun hasDrafts(sessionId: String) = drafts(sessionId).isNotEmpty()
+    fun canSendAttachments(sessionId: String) = sessionId !in pendingAttachmentSync && drafts(sessionId).none {
+        it.uploading || it.error != null || it.attachment == null || it.attachment.deleting || it.localId in deletingAttachments
+    }
+    fun canCancelAttachment(localId: String): Boolean {
+        return localId !in deletingAttachments
+    }
+    private fun setDrafts(sessionId: String, entries: List<AttachmentDraft>) {
+        attachmentDrafts = if (entries.isEmpty()) attachmentDrafts - sessionId
+            else attachmentDrafts + (sessionId to entries)
+    }
+    private fun removeDraftReference(attachmentId: String) {
+        val updated = attachmentDrafts.mapValues { (_, values) -> values.filterNot { it.attachment?.id == attachmentId } }.filterValues { it.isNotEmpty() }
+        if (updated != attachmentDrafts) attachmentDrafts = updated
+    }
+    private fun clearSessionAttachments(sessionId: String) {
+        drafts(sessionId).filter { it.uploading }.forEach { cancelledUploads.add(it.localId) }
+        setDrafts(sessionId, emptyList())
+        workspace.account?.let { draftStore.clearSession(gateway.canonical, it.subject, sessionId) }
+    }
+    private fun reconcileDrafts(sessions: List<Conversation>) {
+        val localIds = newSessionDrafts.entries.values.map { it.draftSessionId }.toSet()
+        val existing = sessions.map { it.id }.toSet() + localIds
+        val removed = attachmentDrafts.keys - existing
+        removed.forEach(::clearSessionAttachments)
+        attachmentDrafts = (attachmentDrafts.filterKeys { it in localIds } + sessions.associate { session ->
+            val local = drafts(session.id)
+            val unresolved = local.filter { it.attachment == null }
+            val authoritative = session.draft_attachments.filterNot { it.id in submittedAttachmentIds }.map { attachment ->
+                val prior = local.firstOrNull { it.attachment?.id == attachment.id }
+                AttachmentDraft(prior?.localId ?: attachment.id, attachment.filename, attachment.size_bytes,
+                    attachment, uploading = false)
+            }
+            session.id to (authoritative + unresolved)
+        }).filterValues { it.isNotEmpty() }
+        pendingAttachmentSync = emptySet()
+    }
+    fun ensureAttachmentSession(onReady: () -> Unit) {
+        if (selection.bot.isBlank() || selection.conversation.isBlank()) return
+        attachmentPickerTarget = selection
+        onReady()
+    }
+    fun addAttachments(uris: List<Uri>, botId: String = selection.bot, sessionId: String = selection.conversation) = launchAction {
+        if (uris.isEmpty() || botId.isBlank()) return@launchAction
+        val repo = repository ?: return@launchAction
+        val context = getApplication<Application>()
+        try {
+            val target = Selection(botId, sessionId)
+            val session = target.conversation
+            val localDraft = sessionDraft(target)
+            if (localDraft?.submitting == true || localDraft?.preparingAttachments == true) return@launchAction
+            if (localDraft == null && book.sessions.none { it.id == session && it.botId == botId }) return@launchAction
+            if (localDraft != null) newSessionDrafts = newSessionDrafts.put(localDraft.copy(preparingAttachments = true))
+            val existing = drafts(session)
+            if (existing.size + uris.size > MAX_CHAT_ATTACHMENTS) throw attachmentLimit("CHAT_ATTACHMENT_LIMIT")
+            val incoming = inspectAttachments(context, uris)
+            // Providers may lie about type or size. Read and bound all selected
+            // files before creating the shell, so invalid selections never create it.
+            val prepared = incoming.map { it to readAttachment(context, it.uri) }
+            fun imageBytes() = drafts(session).mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes }
+            if (imageBytes() + prepared.filter { (file, bytes) -> isChatImageMime(file.mime) || isChatImage(bytes) }
+                    .sumOf { (_, bytes) -> bytes.size.toLong() } > MAX_CHAT_IMAGE_BYTES)
+                throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
+            if (repository !== repo) return@launchAction
+            var shell: Conversation? = null
+            if (localDraft != null) {
+                val current = sessionDraft(target) ?: return@launchAction
+                // Mark before sending: even a lost response may have created a hidden shell.
+                newSessionDrafts = newSessionDrafts.put(current.copy(shellCreated = true))
+                // A single launchAction owns preflight and shell creation; retries
+                // reuse the same ID, including after an ambiguous transport failure.
+                shell = repo.createConversation(botId, session)
+                if (repository !== repo || sessionDraft(target) == null) return@launchAction
+            }
+            setDrafts(session, existing + prepared.map { (file, bytes) ->
+                AttachmentDraft(file.localId, file.filename, bytes.size.toLong(), sourceUri = file.uri)
+            })
+            var failed: Exception? = null
+            for ((file, bytes) in prepared) {
+                if (cancelledUploads.remove(file.localId)) continue
+                try {
+                    if (isChatImage(bytes) && imageBytes() + bytes.size > MAX_CHAT_IMAGE_BYTES)
+                        throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
+                    val uploaded = repo.uploadAttachment(botId, session, file.filename, file.mime, bytes, file.localId)
+                    if (repository !== repo) return@launchAction
+                    // Publish the returned ID before issuing any further network request.
+                    val completed = AttachmentDraft(file.localId, uploaded.filename, uploaded.size_bytes, uploaded, uploading = false)
+                    val cancelled = cancelledUploads.remove(file.localId)
+                    // Keep picker order stable as each upload finishes. Moving a
+                    // LazyRow item's key to the end also moves its scroll anchor.
+                    val visible = drafts(session)
+                    setDrafts(session, if (visible.any { it.localId == file.localId })
+                        visible.map { if (it.localId == file.localId) completed else it }
+                        else visible + completed)
+                    if (!cancelled && shell != null && book.sessions.none { it.id == session }) {
+                        val used = shell.copy(draft_attachments = listOf(uploaded))
+                        book = book.copy(sessions = book.sessions + used)
+                        promoteDraft(used)
+                    }
+                    if (cancelled || (uploaded.kind == "image" && imageBytes() > MAX_CHAT_IMAGE_BYTES)) {
+                        repo.deleteAttachment(uploaded.id)
+                        removeDraftReference(uploaded.id)
+                        if (!cancelled) failed = attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (!cancelledUploads.remove(file.localId)) {
+                        // Keep a returned ID visible if cancellation itself failed.
+                        setDrafts(session, drafts(session).map { draft ->
+                            if (draft.localId == file.localId) draft.copy(uploading = false, error = if (draft.attachment == null) errorText(e) else null) else draft
+                        })
+                        failed = e
+                    }
+                }
+            }
+            syncWorkspace(repo)
+            failed?.let { throw it }
+        } finally {
+            sessionDraft(Selection(botId, sessionId))?.let {
+                newSessionDrafts = newSessionDrafts.put(it.copy(preparingAttachments = false))
+            }
+            // This only removes our own temporary camera capture, never a picked user's file.
+            uris.filter { it.authority == context.packageName + ".attachments" &&
+                it.lastPathSegment?.matches(Regex("photo-[A-Za-z0-9_-]+\\.jpg")) == true }.forEach {
+                val file = File(storage.attachments, "camera/${it.lastPathSegment}")
+                val ownUri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".attachments", file)
+                if (it == ownUri) file.delete()
+            }
+        }
+    }
+    fun cancelAttachment(localId: String) {
+        if (!canCancelAttachment(localId)) return
+        val (sessionId, entry) = attachmentDrafts.entries.firstNotNullOfOrNull { (session, entries) ->
+            entries.firstOrNull { it.localId == localId }?.let { session to it }
+        } ?: return
+        if (entry.uploading) {
+            cancelledUploads.add(localId)
+            setDrafts(sessionId, drafts(sessionId).filterNot { it.localId == localId })
+            return
+        }
+        val attachment = entry.attachment
+        if (attachment == null) {
+            setDrafts(sessionId, drafts(sessionId).filterNot { it.localId == localId })
+            return
+        }
+        val repo = repository ?: return
+        if (localId in deletingAttachments) return
+        val startedInScene = sceneGeneration
+        deletingAttachments = deletingAttachments + localId
+        viewModelScope.launch {
+            try {
+                try { repo.deleteAttachment(attachment.id) }
+                catch (e: ApiFailure) { if (e.status != 404) throw e }
+                if (repository === repo) {
+                    removeDraftReference(attachment.id)
+                    if (busy) invalidations.request() else syncWorkspace(repo)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (repository === repo) {
+                    if (busy) invalidations.request() else runCatching { syncWorkspace(repo) }
+                    if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
+                }
+            }
+            finally { deletingAttachments = deletingAttachments - localId }
+        }
+    }
+    private fun attachmentSession(attachment: Attachment): String? =
+        book.sessions.firstOrNull { session -> session.messages.any { message -> message.attachments.any { it.id == attachment.id } } }?.id
+            ?: attachmentDrafts.entries.firstOrNull { (_, entries) -> entries.any { it.attachment?.id == attachment.id } }?.key
+    suspend fun attachmentBytes(attachment: Attachment): ByteArray? {
+        if (attachment.deleting) return null
+        val repo = repository ?: return null
+        val session = attachmentSession(attachment) ?: return null
+        return try {
+            val bytes = repo.attachmentContent(attachment)
+            bytes.takeIf { repository === repo && attachmentSession(attachment) == session && it.size.toLong() == attachment.size_bytes }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+    suspend fun downloadAttachment(attachment: Attachment): File? {
+        val account = workspace.account ?: return null
+        val repo = repository ?: return null
+        val session = attachmentSession(attachment) ?: return null
+        val origin = gateway.canonical
+        val bytes = attachmentBytes(attachment) ?: return null
+        if (repository !== repo || attachmentSession(attachment) != session) return null
+        val file = withContext(Dispatchers.IO) { draftStore.write(origin, account.subject, session, attachment, bytes) }
+        return if (repository === repo && attachmentSession(attachment) == session) file
+            else { file.delete(); null }
+    }
+
+    // Each submission has its own request lifetime. A synchronous first reply may
+    // remain outstanding after the server has accepted multiple later messages.
+    private fun launchChat(target: Selection, accepted: () -> Unit = {}, action: suspend (Repository, String) -> Unit) {
+        val repo = repository ?: return
+        val startedInScene = sceneGeneration
+        val jobKey = UUID.randomUUID().toString()
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val sessionId = target.conversation
+                avatarSends[jobKey]?.let { avatarSends[jobKey] = it.copy(target = Selection(target.bot, sessionId)) }
+                action(repo, sessionId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (repository === repo) {
+                    if (e is SessionExpired) resetWorkspace()
+                    if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
+                }
+            } finally {
+                if (repository === repo) {
+                    chatJobs.remove(jobKey)
+                    avatarSends.remove(jobKey)
+                }
+            }
+        }
+        chatJobs[jobKey] = job
+        avatarSends[jobKey] = AvatarSend(target, android.os.SystemClock.elapsedRealtime())
+        accepted()
+        job.start()
+    }
+
+    private suspend fun refreshChatMutation(repo: Repository, sessionId: String) {
+        pendingSessionIds = pendingSessionIds + sessionId
+        try { syncWorkspace(repo) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { invalidations.request(); throw e }
+    }
+
+    private suspend fun mergeChatReceipt(repo: Repository, reply: JsonObject, firstDraft: NewSessionDraft? = null) = snapshotLock.withLock {
+        if (repository !== repo) return@withLock
+        val message = reply.obj("message")?.let(Message::from) ?: return@withLock
+        val id = reply.str("session_id")
+        // SSE may have delivered a newer state already. Never replace it with a
+        // delayed 202, and never append a second bubble for the same real ID.
+        val projection = reply.obj("session")?.let(Conversation::from)
+        val current = book.sessions.firstOrNull { it.id == id }
+        if (current == null) {
+            if (firstDraft != null && firstDraft.draftSessionId == id && projection?.botId == firstDraft.key.botId &&
+                id !in promotedDraftIds && workspace.bots.any { it.id == projection.botId }) {
+                val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
+                val used = projection.copy(
+                    messages = (projection.messages + message).distinctBy { it.id },
+                    activeTurnId = liveTurn ?: projection.activeTurnId,
+                    status = if (liveTurn != null) "running" else projection.status)
+                book = book.copy(sessions = book.sessions + used)
+                promoteDraft(used)
+                promotedDraftIds.add(id)
+            }
+            return@withLock
+        }
+        promoteDraft(current)
+        if (current.messages.any { it.id == message.id }) return@withLock
+        val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
+        val next = current.copy(
+            messages = current.messages + message,
+            activeTurnId = liveTurn ?: if (projection != null) projection.activeTurnId else current.activeTurnId,
+            status = if (liveTurn != null) "running" else projection?.status ?: current.status,
+            title = projection?.title?.ifBlank { current.title } ?: current.title,
+            lastMessageAt = projection?.lastMessageAt?.ifBlank { current.lastMessageAt } ?: current.lastMessageAt,
+            draft_attachments = current.draft_attachments.filterNot { it.id in message.attachments.map(Attachment::id) })
+        book = book.copy(sessions = book.sessions.map { if (it.id == id) next else it })
+        updateSessionShelf(sessionShelf.reconcile(book.sessions))
+    }
+
+    fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false,
+             accepted: () -> Unit = {}, restoreDraft: () -> Unit = {}) {
+        if (repository == null) return
+        var target = selection
+        var firstDraft = sessionDraft(target)
+        if (firstDraft != null) {
+            if (firstDraft.submitting || firstDraft.preparingAttachments || input.isBlank() ||
+                !canSendAttachments(target.conversation)) return
+            // The backend rejects lazy admission on an existing shell. If a prior
+            // valid picker selection allocated one but no upload succeeded, send
+            // through a fresh ID rather than ever promoting the unused shell.
+            if (firstDraft.shellCreated) {
+                val replacement = firstDraft.copy(draftSessionId = newDraftSessionId(), shellCreated = false)
+                newSessionDrafts = newSessionDrafts.put(replacement)
+                target = replacement.selection
+                updateSelection(target)
+                firstDraft = replacement
+            }
+            val first = (if (firstDraft.text.trim() == input) firstDraft else firstDraft.edit(input))
+                .copy(submitting = true, submittedText = input)
+            newSessionDrafts = newSessionDrafts.put(first)
+            pendingLazyIds.add(first.draftSessionId)
+            launchChat(target) { repo, sessionId ->
+                try {
+                    val reply = repo.chatDelivery(target.bot, input, "", execute, agent,
+                        newSessionId = sessionId, clientMessageId = first.clientMessageId)
+                    if (repository !== repo) return@launchChat
+                    mergeChatReceipt(repo, reply, first)
+                    try { refreshChatMutation(repo, sessionId) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { /* Successful receipt is authoritative. */ }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (e: Exception) {
+                    if (repository !== repo) return@launchChat
+                    try { refreshChatMutation(repo, sessionId) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { /* No authoritative row yet; retain the retry key. */ }
+                    if (book.sessions.any { it.id == sessionId }) return@launchChat
+                    throw e
+                } finally {
+                    if (repository === repo) {
+                        pendingLazyIds.remove(sessionId)
+                        promotedDraftIds.remove(sessionId)
+                        sessionDraft(target)?.let {
+                            newSessionDrafts = newSessionDrafts.put(it.copy(submitting = false))
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if (book.sessions.none { it.id == target.conversation && it.botId == target.bot }) return
+        val submitted = drafts(target.conversation)
+        val attachmentIds = submitted.mapNotNull { it.attachment?.id }
+        if (!canSendAttachments(target.conversation) || target.bot.isBlank() ||
+            (input.isBlank() && attachmentIds.isEmpty())) return
+        val signature = listOf(input, execute.toString(), interrupt.toString(), if (execute) agent?.node.orEmpty() else "") + attachmentIds
+        val intent = sendIntents[target.conversation]?.takeIf { it.signature == signature } ?: SendIntent(newDraftSessionId(), signature)
+        sendIntents[target.conversation] = intent
+        launchChat(target, accepted = {
+            submittedAttachmentIds.addAll(attachmentIds)
+            attachmentIds.forEach(::removeDraftReference)
+            accepted()
+        }) { repo, sessionId ->
+            try {
+                val reply = repo.chatDelivery(target.bot, input, sessionId, execute, agent, attachmentIds, interrupt, clientMessageId = intent.key)
+                if (repository !== repo) return@launchChat
+                mergeChatReceipt(repo, reply)
+                sendIntents.remove(sessionId, intent)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (repository !== repo) return@launchChat
+                val failure = e as? ApiFailure
+                val wasStopped = failure?.status == 409 && failure.body.str("error") == "session was reset or deleted"
+                val legacyBusy = failure?.status == 409 &&
+                    failure.body.str("error") in setOf("session busy", "session is busy")
+                val savedMessageId = failure?.body?.str("message_id").orEmpty()
+                // Unhide unbound attachments on the next authoritative read, not
+                // attachments already accepted and bound to the original message.
+                submittedAttachmentIds.removeAll(attachmentIds.toSet())
+                if (attachmentIds.isNotEmpty()) pendingAttachmentSync = pendingAttachmentSync + sessionId
+                try { refreshChatMutation(repo, sessionId) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { /* No authoritative receipt yet. */ }
+                val messages = book.sessions.firstOrNull { it.id == sessionId }?.messages.orEmpty()
+                val saved = messages.any { message ->
+                    message.role == "user" && message.clientMessageId == intent.key
+                }
+                if (wasStopped || saved || savedMessageId.isNotEmpty()) sendIntents.remove(sessionId, intent)
+                if (wasStopped || saved) return@launchChat
+                if (savedMessageId.isEmpty() && sendIntents[sessionId] == intent) {
+                    restoreDraft()
+                    // Preserve the exact submitted attachment IDs for an uncertain retry.
+                    setDrafts(sessionId, (drafts(sessionId) + submitted).distinctBy { it.localId })
+                }
+                if (legacyBusy || (savedMessageId.isNotBlank() &&
+                        messages.any { it.id == savedMessageId && it.status == "failed" })) return@launchChat
+                throw e
+            }
+            submittedAttachmentIds.removeAll(attachmentIds.toSet())
+            if (attachmentIds.isNotEmpty()) pendingAttachmentSync = pendingAttachmentSync + sessionId
+            try { refreshChatMutation(repo, sessionId) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* A successful receipt already accepted the message. SSE will refresh. */ }
+        }
+    }
+
+    private fun chatControl(sessionId: String, key: String, action: suspend (Repository) -> Unit) {
+        val repo = repository ?: return
+        if (key in chatControlsInFlight) return
+        val startedInScene = sceneGeneration
+        chatControlsInFlight = chatControlsInFlight + key
+        viewModelScope.launch {
+            try {
+                action(repo)
+                refreshChatMutation(repo, sessionId)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (repository === repo) {
+                    if (e is SessionExpired) resetWorkspace()
+                    else {
+                        runCatching { refreshChatMutation(repo, sessionId) }
+                        // A 409 means the queue item was already claimed.
+                        if ((e as? ApiFailure)?.status != 409 &&
+                            !suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
+                    }
+                }
+            } finally {
+                if (repository === repo) chatControlsInFlight = chatControlsInFlight - key
+            }
+        }
+    }
+
+    fun stopChat(sessionId: String, turnId: String) {
+        if (turnId.isBlank()) return
+        chatControl(sessionId, "stop:$turnId") { it.stopChat(sessionId, turnId) }
+    }
+    fun cancelQueuedMessage(sessionId: String, messageId: String) =
+        chatControl(sessionId, messageId) { repo -> repo.cancelQueuedMessage(sessionId, messageId) }
+    fun interruptQueuedMessage(sessionId: String, messageId: String) =
+        chatControl(sessionId, messageId) { repo -> repo.interruptQueuedMessage(sessionId, messageId) }
+
+    fun retryMessage(sessionId: String, messageId: String) = chatControl(sessionId, messageId) { repo ->
+        if (book.sessions.find { it.id == sessionId }?.messages?.any { it.id == messageId && it.canRetryDelivery } == true)
+            repo.retryMessage(sessionId, messageId)
+    }
+    override fun onCleared() {
+        nodeOperations?.close()
+        previewChatEndpoint?.disableLiveChat()
+        stopRealtime()
+        authJob?.cancel()
+        super.onCleared()
+    }
+}

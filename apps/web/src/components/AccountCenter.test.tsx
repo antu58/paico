@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach,beforeEach,describe,expect,it,vi } from "vitest";
+import { AccountCenter } from "./AccountCenter";
+import { AuthRequestError } from "../api/auth";
+import { confirmation, type AccountRequest, type AccountProfile, type PersonalToken } from "../api/account";
+import { CreateDialog } from "./WorkspaceDialogs";
+
+const user={user_id:"test",name:"Taylor",email:"test@example.test"};
+let host:HTMLDivElement,root:Root;
+beforeEach(()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  host=document.createElement("div");document.body.append(host);root=createRoot(host);
+});
+afterEach(()=>{act(()=>root.unmount());host.remove();vi.unstubAllGlobals();expect(document.querySelector("dialog")).toBeNull();});
+const top=()=>[...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1)!;
+const click=async (label:string,container:ParentNode=top())=>{const button=[...container.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===label||b.getAttribute("aria-label")===label)!;expect(button).toBeTruthy();await act(async()=>button.click());};
+const fill=async (input:HTMLInputElement,value:string)=>{await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});};
+const profile:AccountProfile={id:user.user_id,name:user.name,email:user.email,email_verified:true,phone:"+12345678901",phone_verified:true};
+const row=(name:string):PersonalToken=>({id:"pat",name,token_prefix:"prefix",admin_enabled:false,status:"active"});
+
+describe("embedded account center",()=>{
+  it("replays a PAT creation after 428 and reveals the token only once",async()=>{
+    let recent=false,tokens:PersonalToken[]=[];
+    const request=vi.fn(async (path:string,method="GET",body?:object)=>{
+      if(path==="/api/me")return profile;
+      if(path==="/api/me/personal-access-tokens"&&method==="GET")return {personal_access_tokens:tokens};
+      if(path==="/api/me/personal-access-tokens"&&method==="POST"){
+        expect(body).toEqual({name:"CLI",expires_in_days:90});
+        if(!recent)throw new AuthRequestError("reauthentication_required",428,0,"reauthentication_required");
+        tokens=[row("CLI")];return {...tokens[0],token:"one-time-preview"};
+      }
+      if(path==="/api/reauth/verification-codes")return {identifier:"t***@example.test"};
+      if(path==="/api/reauth"){expect(body).toEqual({verification_code:"123456"});recent=true;return {};}
+      throw Error("Unexpected "+path);
+    });
+    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
+    await click("Personal access tokens");
+    await click("Create token");
+    await fill(top().querySelector("input")!,"CLI");
+    await act(async()=>top().querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    expect(top().textContent).toContain("Verify your identity");
+    await fill(top().querySelector("input")!,"123456");
+    await click("Verify and continue");
+    expect(top().textContent).toContain("one-time-preview");
+    await click("Done");
+    expect(top().textContent).not.toContain("one-time-preview");
+    expect(top().textContent).toContain("CLI");
+    expect(request.mock.calls.filter(([p,m])=>p.endsWith("personal-access-tokens")&&m==="POST")).toHaveLength(2);
+  });
+  it("verifies the old contact and target separately, hides unlink once only one verified contact remains",async()=>{
+    const updated=vi.fn();
+    let current={...profile};
+    const request=vi.fn(async(path:string,_method="GET",body?:object)=>{
+      if(path==="/api/me")return current;
+      if(path.endsWith("contact-changes")){expect(body).toEqual({action:"bind",contact_type:"email",verification_contact:"email"});return {id:"change",identifier:"t***@example.test",retry_after:60};}
+      if(path.endsWith("verify-existing")){expect(body).toEqual({verification_code:"111111"});return {};}
+      if(path.endsWith("target-code")){expect(body).toEqual({identifier:"new@example.test"});return {identifier:"n***@example.test",retry_after:60};}
+      if(path.endsWith("confirm")){expect(body).toEqual({verification_code:"222222"});current={...current,email:"new@example.test",phone_verified:false};return current;}
+      throw Error(path);
+    });
+    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
+    await click("更换",top().querySelectorAll(".account-detail-row")[1]);
+    await click("发送验证码");
+    await fill(top().querySelector("input")!,"111111");await click("验证身份");
+    await fill(top().querySelector("input[type=email]")!,"new@example.test");await click("发送验证码");
+    await fill(top().querySelector("input[autocomplete=one-time-code]")!,"222222");await click("确认");
+    expect(top().textContent).toContain("new@example.test");
+    expect(top().textContent).not.toContain("解绑");
+    expect(updated).toHaveBeenCalledWith(current);
+  });
+  it("requires the verified identifier, exact confirmation and deletion verification code",async()=>{
+    const deleted=vi.fn(async()=>{});
+    const request=vi.fn(async(path:string,_method="GET",body?:object)=>{
+      if(path==="/api/me")return profile;
+      if(path.endsWith("verification-codes")){expect(body).toEqual({identifier:user.email,confirmation});return {identifier:"t***@example.test"};}
+      expect(body).toEqual({identifier:user.email,confirmation,verification_code:"123456"});return {};
+    });
+    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={deleted} request={request as AccountRequest}/>));
+    await click("注销账号");
+    const [identifier,phrase]=top().querySelectorAll("input");
+    await fill(identifier,user.email);await fill(phrase,confirmation);
+    await click("发送验证码");
+    await fill(top().querySelectorAll("input")[2],"123456");await click("确认注销");
+    expect(deleted).toHaveBeenCalledOnce();
+  });
+});
+it.each(["zh","en"] as const)("uses a single new-member placeholder (%s)",async lang=>{
+  await act(async()=>root.render(<CreateDialog type="bot" lang={lang} close={()=>{}} create={async()=>true}/>));
+  expect(top().querySelector(".field")).toBeNull();
+  expect(top().querySelector("textarea")?.placeholder).toBe(lang==="zh"?"描述新派派的职责和风格，艾拉会帮你创建。":"Describe the new Pai’s responsibilities and style. Ella will create it for you.");
+});
+
+it("replays a PAT revocation only after validating recent authentication",async()=>{
+  let recent=false,tokens=[row("CLI")];
+  const request=vi.fn(async(path:string,method="GET",body?:object)=>{
+    if(path==="/api/me")return profile;
+    if(path.endsWith("personal-access-tokens")&&method==="GET")return {personal_access_tokens:tokens};
+    if(path.endsWith("/pat")&&method==="DELETE"){
+      if(!recent)throw new AuthRequestError("reauthentication_required",428,0,"reauthentication_required");
+      tokens=[];return {};
+    }
+    if(path.endsWith("verification-codes"))return {identifier:"t***@example.test"};
+    if(path==="/api/reauth"){expect(body).toEqual({verification_code:"123456"});recent=true;return {};}
+    throw Error(path);
+  });
+  await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
+  await click("Personal access tokens");
+  await click("Revoke token CLI");expect(top().textContent).toContain("Apps using this token");
+  await click("Revoke");expect(top().textContent).toContain("Verify your identity");
+  await fill(top().querySelector("input")!,"123456");await click("Verify and continue");
+  expect(top().querySelector(".account-token")).toBeNull();
+  expect(request.mock.calls.filter(([_,m])=>m==="DELETE")).toHaveLength(2);
+});
+
+it.each([true, false])("shows the new operations link only for an Identity admin (admin=%s)", async admin=>{
+  const request=vi.fn(async()=>({...profile, is_admin:admin})) as unknown as AccountRequest;
+  await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} request={request}/>));
+  const entry=top().querySelector<HTMLAnchorElement>(".account-operations-link");
+  if(admin) {
+    expect(entry?.textContent).toContain("运维控制台");
+    expect(new URL(entry!.href).pathname).toBe("/skiff/operations/");
+    expect(entry?.rel).toBe("noopener noreferrer");
+  } else expect(entry).toBeNull();
+});

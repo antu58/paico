@@ -1,0 +1,63 @@
+// Exercise the actual main process and sandboxed preload with synthetic
+// permission outcomes. Never open a real TCC prompt or System Settings.
+const { app } = require("electron");
+const assert = require("node:assert/strict");
+const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth-session-harness.cjs");
+const permissions = require("../dist/folder-permissions");
+const FolderPermissions = permissions.FolderPermissions;
+const profile = process.argv.find(arg => arg.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
+assertIsolatedDesktopUserData(profile);
+const listed = [], probed = [], opened = [];
+permissions.FolderPermissions = class extends FolderPermissions {
+  constructor() {
+    super({
+      platform: "darwin",
+      home: "/fixture",
+      fs: {
+        listVolumes: async path => { listed.push(path); return []; },
+        readDirectory: async path => {
+          probed.push(path);
+          if (path.endsWith("/Documents")) throw Object.assign(Error(), { code: "EPERM" });
+          return [];
+        },
+      },
+      mountTable: async () => "",
+      openExternal: async url => { opened.push(url); },
+    });
+  }
+};
+
+async function check(window) {
+  await assertDesktopUserData({ evaluate: fn => fn({ app }) }, profile);
+  const call = (method, ...args) => window.webContents.executeJavaScript(`window.skiffDesktop.${method}(${args.map(arg => JSON.stringify(arg)).join(",")})`);
+  const initial = await call("folderPermissionsList");
+  assert.deepEqual(listed, ["/Volumes"]);
+  assert.deepEqual(probed, []);
+  assert.equal(initial.supported, true);
+  assert.deepEqual(initial.entries.map(row => row.status), ["unchecked", "unchecked", "unchecked"]);
+  assert.equal((await call("folderPermissionCheck", "desktop")).entries[0].status, "granted");
+  assert.deepEqual(probed, ["/fixture/Desktop"]);
+  assert.deepEqual((await call("folderPermissionsAuthorizeAll")).entries.map(row => row.status), ["granted", "denied", "granted"]);
+  assert.deepEqual(probed, ["/fixture/Desktop", "/fixture/Desktop", "/fixture/Documents", "/fixture/Downloads"]);
+  await assert.rejects(call("folderPermissionCheck", "/etc"), /Unknown folder permission target/);
+  await assert.rejects(call("openSystemPrivacySettings", "https://example.com"), /Invalid system privacy settings target/);
+  await call("openSystemPrivacySettings", "files_and_folders");
+  await call("openSystemPrivacySettings", "full_disk_access");
+  assert.deepEqual(opened, [permissions.systemPrivacyUrl("files_and_folders"), permissions.systemPrivacyUrl("full_disk_access")]);
+
+  // An untrusted document in the same actual window cannot call even list.
+  const before = [listed.length, probed.length, opened.length];
+  await window.loadURL("data:text/html,<title>Untrusted fixture</title>");
+  await assert.rejects(call("folderPermissionsList"), /Untrusted renderer/);
+  await assert.rejects(call("folderPermissionCheck", "desktop"), /Untrusted renderer/);
+  await assert.rejects(call("folderPermissionsAuthorizeAll"), /Untrusted renderer/);
+  await assert.rejects(call("openSystemPrivacySettings", "files_and_folders"), /Untrusted renderer/);
+  assert.deepEqual([listed.length, probed.length, opened.length], before);
+}
+
+app.once("browser-window-created", (_event, window) => {
+  window.webContents.once("did-finish-load", () => {
+    check(window).then(() => app.quit(), error => { console.error(error); app.exit(1); });
+  });
+});
+require("../dist/main");

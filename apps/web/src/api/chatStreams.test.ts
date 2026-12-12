@@ -1,0 +1,64 @@
+import {describe,expect,it} from "vitest";
+import {applyActiveStreams,applyStreamEvent,settleLiveChats,visibleChat,type LiveChats} from "./chatStreams";
+import {previewSeed} from "./seed";
+import {emptySession} from "./sessions";
+import type {WorkspaceEvent} from "./notifications";
+
+const startedAt="2026-12-08T12:00:00Z";
+const piece=(type:string,seq:number,extra:Record<string,unknown>={},turn="turn"):WorkspaceEvent=>({event_id:`${type}-${seq}`,type:`chat.stream.${type}`,user_id:"owner",resource_type:"session",resource_id:"s",occurred_at:startedAt,payload:{session_id:"s",bot_id:"b",turn_id:turn,seq,...extra}});
+const session={...emptySession("s","b"),status:"running" as const,active_turn_id:"turn"};
+const workspace={...previewSeed(),sessions:[session]};
+
+describe("cross-device streamed replies",()=>{
+  it("appends each chunk exactly once, retains prefix on a gap, and repairs from an authenticated snapshot",()=>{
+    let chats:LiveChats=new Map();
+    chats=applyStreamEvent(chats,piece("start",0));
+    chats=applyStreamEvent(chats,piece("delta",1,{delta:"Hello "}));
+    expect(applyStreamEvent(chats,piece("delta",1,{delta:"Hello "}))).toBe(chats);
+    chats=applyStreamEvent(chats,piece("delta",3,{delta:"!"}));
+    expect(visibleChat(chats,session)).toMatchObject({text:"Hello ",gap:true});
+    chats=applyActiveStreams(chats,chats,[{session_id:"s",bot_id:"b",turn_id:"turn",seq:3,text:"Hello world!"}],startedAt);
+    expect(visibleChat(chats,session)).toMatchObject({text:"Hello world!",seq:3,gap:false});
+    chats=applyStreamEvent(chats,piece("delta",4,{delta:" ✓"}));
+    expect(visibleChat(chats,session)?.text).toBe("Hello world! ✓");
+  });
+  it("does not regress a live prefix or prematurely clear an end received during a sync",()=>{
+    const first=applyStreamEvent(new Map(),piece("start",0));
+    const current=applyStreamEvent(first,piece("delta",1,{delta:"partial"}));
+    expect(applyActiveStreams(current,first,[],startedAt)).toBe(current);
+    const stale=applyActiveStreams(current,first,[{session_id:"s",bot_id:"b",turn_id:"turn",seq:0,text:""}],startedAt);
+    expect(stale).toBe(current);
+    const ended=applyStreamEvent(current,piece("end",2,{status:"completed",message_id:"final"}));
+    expect(settleLiveChats(ended,current,workspace)).toBe(ended);
+    expect(visibleChat(ended,session)?.text).toBe("partial");
+    const authoritative={...session,active_turn_id:null,status:"idle" as const,messages:[{message_id:"final",turn_id:"turn",role:"assistant" as const,content:"partial",created_at:startedAt}]};
+    expect(visibleChat(ended,authoritative)).toBeUndefined();
+    const settled=settleLiveChats(ended,ended,{...workspace,sessions:[authoritative]});
+    expect(settled.get("s")).toMatchObject({closed:true,text:""});
+    expect(applyStreamEvent(settled,piece("delta",3,{delta:"stale"}))).toBe(settled);
+  });
+  it("clears an ended turn missed during reconnect, but only after a durable refresh",()=>{
+    const chats=applyActiveStreams(new Map(),new Map(),[{session_id:"s",bot_id:"b",turn_id:"turn",seq:4,text:"prefix"}],startedAt);
+    const missing=applyActiveStreams(chats,chats,[],startedAt);
+    expect(missing.get("s")).toMatchObject({ended:true,text:"prefix"});
+    const settled=settleLiveChats(missing,missing,{...workspace,sessions:[{...session,status:"idle",active_turn_id:null}]});
+    expect(visibleChat(settled,session)).toBeUndefined();
+    const newTurn=applyStreamEvent(settled,piece("start",0,{},"next"));
+    expect(visibleChat(newTurn,{...session,active_turn_id:"next"})).toMatchObject({turn_id:"next",text:""});
+  });
+});
+
+it("fences late old end, start, snapshot and deltas after an interrupt has started another turn",()=>{
+  let chats=applyStreamEvent(new Map(),piece("start",0));
+  chats=applyStreamEvent(chats,piece("delta",1,{delta:"old"}));
+  chats=applyStreamEvent(chats,piece("start",0,{},"next"));
+  chats=applyStreamEvent(chats,piece("delta",1,{delta:"new"},"next"));
+  const later=(event:WorkspaceEvent)=>({...event,occurred_at:"2026-12-08T12:00:05Z"});
+  for(const event of [piece("end",2,{status:"canceled",message_id:"stopped"}),piece("delta",3,{delta:"stale"}),piece("snapshot",4,{text:"stale prefix"}),piece("start",0)]) {
+    expect(applyStreamEvent(chats,later(event))).toBe(chats);
+  }
+  const nextSession={...session,active_turn_id:"next",messages:[{message_id:"stopped",turn_id:"turn",role:"assistant" as const,content:"old",interrupted:true,created_at:startedAt}]};
+  const nextChat=settleLiveChats(chats,chats,{...workspace,sessions:[nextSession]});
+  expect(visibleChat(nextChat,nextSession)).toMatchObject({turn_id:"next",text:"new",seq:1});
+  expect(visibleChat(applyStreamEvent(nextChat,piece("end",2,{status:"canceled"},"next")),nextSession)).toBeUndefined();
+});

@@ -1,0 +1,19 @@
+{
+  "version": 1, "namespace": "skiff",
+  "port": 4222, "monitor_port": 8222, "store_dir": "/data",
+  "max_file_bytes": 1073741824, "max_memory_bytes": 16777216,
+  "admin": {"name": "event-admin", "password_env": "EVENT_ADMIN_PASSWORD"},
+  "streams": [{
+    "name": "SKIFF_EVENTS", "subjects": ["skiff.events.>"],
+    "max_age_seconds": 604800, "max_bytes": 268435456, "max_message_bytes": 65536,
+    "replicas": 1, "duplicate_window_seconds": 120
+  }],
+  "services": [
+    {"name": "skiff-server", "password_env": "EVENT_SERVER_PASSWORD",
+     "publish": ["skiff.events.device.>", "skiff.events.worker.>"], "consume": []},
+    {"name": "skiff-event-router", "password_env": "EVENT_ROUTER_PASSWORD", "publish": [],
+     "consume": [{"name": "skiff-event-router-domain-events", "stream": "SKIFF_EVENTS",
+                  "filter_subject": "skiff.events.>", "ack_wait_seconds": 30,
+                  "max_ack_pending": 128, "max_deliver": 4096, "backoff_seconds": [30, 60, 120, 300]}]}
+  ]
+}

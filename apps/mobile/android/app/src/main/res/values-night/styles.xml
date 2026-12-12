@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Skiff" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#08090A</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

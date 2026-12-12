@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#22294D"/>
+  <g transform="translate(128, 128) scale(0.78) translate(-128, -128)">
+    
+          <!-- 弯月眠灵：利落饱满的暖黄新月剪影 -->
+          <path d="M148 34 C118 68 124 118 158 142 C184 160 212 156 232 144 C224 190 182 224 130 224 C70 224 24 178 24 122 C24 68 68 28 124 28 C134 28 142 30 148 34 Z" fill="#F4D77B"/>
+        
+    
+      <rect x="83.2" y="131.5" width="13.5" height="21.0" rx="6.8" fill="#161926"/>
+      <rect x="123.2" y="131.5" width="13.5" height="21.0" rx="6.8" fill="#161926"/>
+    
+  </g>
+</svg>

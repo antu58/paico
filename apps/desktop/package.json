@@ -1,0 +1,31 @@
+{
+  "name": "@skiff/desktop",
+  "version": "0.1.0",
+  "build_number": 0,
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "dev": "npm run build && node scripts/launch.cjs dev",
+    "start": "npm run build && node scripts/launch.cjs",
+    "pretest": "node -e \"require('electron')\"",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "icons:mac": "node scripts/sync-icons.cjs",
+    "package:mac": "node scripts/package-mac.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "electron": "45.6.0",
+    "typescript": "~5.7.3"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "http-proxy-agent": "7.0.2",
+    "https-proxy-agent": "7.0.6",
+    "socks-proxy-agent": "8.0.5"
+  },
+  "productName": "派派协作",
+  "description": "派派协作（PaiCo）桌面客户端",
+  "author": "Skiff"
+}

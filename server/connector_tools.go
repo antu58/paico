@@ -1,0 +1,91 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/antu58/skiff/server/internal/connector"
+)
+
+// A target is a live member session learned from an authenticated provider
+// message. Applications and model tools never supply provider chat IDs.
+const activeConnectorTarget = `FROM connector_conversations v JOIN bot_sessions s
+ ON (s.user_id,s.bot_id,s.id)=(v.user_id,v.bot_id,v.session_id)
+ WHERE v.user_id=c.user_id AND v.bot_id=c.bot_id AND v.connector_id=c.id
+ AND v.last_activity_at>now()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL`
+
+func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool string, call callContext, i input, token string) {
+	user, bot := call.Actor.UserID, call.Bot
+	if tool == "list_connectors" {
+		collaborationCapability(ctx, a.db, call)
+		jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT c.id,c.name,c.kind,
+   (c.kind='webhook' AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? 'bot.send') AS outbound_webhook,
+   COALESCE((SELECT json_agg(dest) FROM (SELECT v.session_id,s.title,v.chat_type,v.last_activity_at `+activeConnectorTarget+` ORDER BY v.last_activity_at DESC) dest),'[]') AS conversations
+   FROM connectors c WHERE c.user_id=$1 AND c.bot_id=$2 AND c.enabled ORDER BY c.name,c.id`, user, bot)})
+		return
+	}
+	key := safeID(i.str("connector_id"))
+	body := i.str("text")
+	require(body != "" && len([]rune(body)) <= 8000, 400, "text must contain 1–8000 characters")
+	body = a.connectorText(body, token)
+	var delivery connector.Delivery
+	var webhook bool
+	session := i.str("session_id")
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		collaborationCapability(ctx, t, call)
+		var kind, appID string
+		err := t.QueryRowContext(ctx, "SELECT kind,app_id FROM connectors WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND enabled", user, bot, key).Scan(&kind, &appID)
+		require(err != sql.ErrNoRows, 403, "connector access denied")
+		must(err)
+		if kind == "webhook" {
+			webhook = true
+			require(session == "", 400, "webhook target does not take a session")
+			require(exists(ctx, t, `SELECT 1 FROM connectors WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND enabled AND config @> '{"outbound_enabled":true}' AND config->'events' ? 'bot.send'`, user, bot, key), 403, "webhook does not subscribe to bot.send")
+			payload := map[string]any{"event": "bot.send", "connector_id": key, "bot_id": bot, "text": body, "occurred_at": time.Now().UTC()}
+			exec(ctx, t, "INSERT INTO connector_webhook_queue(user_id,connector_id,event,payload) VALUES($1,$2,'bot.send',$3)", user, key, string(mustJSON(payload)))
+			return
+		}
+		safeID(session)
+		err = t.QueryRowContext(ctx, `SELECT v.external_chat_id FROM connectors c
+    JOIN LATERAL (SELECT v.external_chat_id `+activeConnectorTarget+` AND v.session_id=$4) v ON true
+    WHERE c.user_id=$1 AND c.bot_id=$2 AND c.id=$3`, user, bot, key, session).Scan(&delivery.ChatID)
+		require(err != sql.ErrNoRows, 403, "active conversation required")
+		must(err)
+		delivery.AppID, delivery.Text, delivery.DeliveryID = appID, body, id()
+	})
+	if webhook {
+		jsonOut(w, http.StatusAccepted, map[string]string{"status": "queued"})
+		return
+	}
+	require(a.imManager().Send(ctx, user, key, delivery) == nil, 502, "IM delivery failed")
+	// A successful push is activity in this window. A close during remote I/O
+	// can remove the mapping; updating it never reopens or recreates the session.
+	exec(ctx, a.db, "UPDATE connector_conversations SET last_activity_at=clock_timestamp() WHERE user_id=$1 AND bot_id=$2 AND connector_id=$3 AND session_id=$4", user, bot, key, session)
+	jsonOut(w, 200, map[string]string{"status": "sent"})
+}
+
+var connectorURLCredentials = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s/@]+:[^\s/@]+@`)
+
+// Preserve message formatting while removing recognizable secrets and the
+// exact turn capability before releasing text to an external service.
+func (a *app) connectorText(body, token string) string {
+	body = strings.ReplaceAll(redactWebhookText(body, a.runtimeSecret), "\x00", "")
+	if token != "" {
+		body = strings.ReplaceAll(body, token, "[已脱敏]")
+	}
+	for _, env := range os.Environ() {
+		key, value, _ := strings.Cut(env, "=")
+		if len(value) >= 8 && (strings.HasSuffix(key, "_TOKEN") || strings.HasSuffix(key, "_SECRET") || strings.HasSuffix(key, "_KEY") || strings.HasSuffix(key, "_PASSWORD")) {
+			body = strings.ReplaceAll(body, value, "[已脱敏]")
+		}
+	}
+	body = connectorURLCredentials.ReplaceAllString(body, "[已脱敏]@")
+	body = collabCredentialField.ReplaceAllString(body, "${1}[已脱敏]")
+	return collabSecretPattern.ReplaceAllString(body, "[已脱敏]")
+}

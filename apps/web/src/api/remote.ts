@@ -1,0 +1,988 @@
+import { currentLanguage } from "../preferences";
+import { chatID } from "./chatDrafts";
+import { searchParams, type SearchResult } from "./search";
+import { publicWorkspace } from "./publicWorkspace";
+import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
+import { attachmentErrorMessage } from "./attachments";
+import {
+  clearUserAvatarCache,
+  isPngBytes,
+  normalizeUserProfile,
+  readBlobBytes,
+  reconcileUserAvatarCache,
+  USER_AVATAR_MAX_REMOTE_BYTES,
+  validUserAvatarId,
+  validUserAvatarSha256,
+} from "./userAvatar";
+import { sha256 as hashSha256 } from "@noble/hashes/sha256";
+import { bytesToHex } from "@noble/hashes/utils";
+import { authorizedFetch, authIdentity, desktopAuthIdentity, getAuth, getDesktopAuthState, isDesktopAuthRestoring, validAuth, RemoteAuth, gateway, signOut } from "./auth";
+import {
+  type Action,
+  type Attachment,
+  type AttachmentContext,
+  type AvatarAsset,
+  type Bot,
+  type Collaboration,
+  type DeviceType,
+  type Node,
+  type Project,
+  type ProjectActiveTask,
+  type ProjectTask,
+  type TaskProjection,
+  type SendMessage,
+  type SkiffApi,
+  type Workspace,
+  type WorkspaceSyncOptions,
+  type ActiveChatStream,
+  type Skill,
+  type RecommendedSkill,
+  type Session,
+  type Message,
+  type Item,
+  type Settings,
+  type ManagedModelList,
+  type ResetCredits,
+  type ResetCreditResult,
+  type ManagedModel,
+  type AgentCapability,
+  type UserNotification,
+  type UserProfile,
+  type ScheduledTask,
+  type ScheduleLimits,
+  defaultScheduleLimits,
+} from "./models";
+import { desktop, type RunnerState } from "../desktop";
+import { cleanClientError, type RunnerNotice } from "./clientErrors";
+import { recentSessions } from "./sessions";
+import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
+import { subscribeWorkspace } from "./notifications";
+import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
+export class RemoteRequestError extends Error {
+  constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
+}
+type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
+type WorkspaceSnapshot = {
+  profile?: UserProfile;
+  tasks?: TaskProjection["tasks"]; activities?: TaskProjection["activities"];
+  bots?: Row[]; projects?: Row[]; groups?: Row[]; skills?: Row[]; nodes?: Row[]; items?: Row[];
+  collaborations?: Collaboration[];
+  workers?: Row[]; sessions?: Row[]; notifications?: UserNotification[];
+  schedules?: ScheduledTask[]; schedule_limits?: ScheduleLimits;
+  cursor?: string; session_ids?: string[]; resync_required?: boolean;
+};
+const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,worker_ids:m.worker_ids||[],workers:m.workers||[],status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,item_ids:m.item_id?[m.item_id]:m.item_ids||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
+const mapSession = (row: Row): Session => ({session_id:row.id,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.status,active_turn_id:row.active_turn_id,unread_count:row.unread_count,has_unread:row.has_unread,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],worker_ids:row.worker_ids||[],workers:row.workers||[],messages:(row.messages||[]).map(mapMessage)});
+const publicModels = (rows: unknown): ManagedModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
+const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
+// The skill write endpoints may return skill_id while snapshots use id.
+function mapSkill(s: Row): Skill {
+  return {skill_id:s.skill_id || s.id,name:String(s.name),description:String(s.description || ""),version:String(s.version),
+    source_type:s.source_type==="external" || s.source_type==="link" ? "link" : "manual",
+    source_ref:String(s.source_ref || ""),content:String(s.content || ""),builtin:s.builtin===true,
+    recommended_roles:s.recommended_roles||[],tags:s.tags||[],
+    ...(typeof s.recommended_skill_id==="string" || s.recommended_skill_id===null ? {recommended_skill_id:s.recommended_skill_id}:{}),
+    ...(typeof s.reference_count==="number"?{reference_count:s.reference_count}:{}),
+    ...(Array.isArray(s.references)?{references:s.references}:{}),
+  };
+}
+const agentId = (node: string, engine: string) => node + ":" + engine;
+const defaultSettings: Settings = {
+  model: "",
+};
+const blank = (): Workspace => ({
+  account: null,
+  settings: defaultSettings,
+  bots: [],
+  sessions: [],
+  items: [],
+  workers: [],
+  collaborations: [],
+  projects: [],
+  groups:[],
+  avatar_pool:[],
+  skills: [],
+  nodes: [],
+  schedules: [],
+  schedule_limits: defaultScheduleLimits,
+  notifications: [],
+});
+const statusMap: Record<string, Item["status"]> = {
+  "needs-you": "needs-you",
+  done: "completed",
+  canceled: "cancelled",
+  doing: "in-progress",
+  todo: "in-progress",
+  blocked: "needs-you",
+};
+const wireStatus: Record<Item["status"], string> = {
+  "needs-you": "needs-you",
+  "in-progress": "doing",
+  completed: "done",
+  cancelled: "done",
+};
+const diff = <T>(a: T[], b: T[]) =>
+  a.filter((x) => !b.some((y) => JSON.stringify(x) === JSON.stringify(y)));
+export function createRemoteApi(base: string): SkiffApi {
+  const auth = new RemoteAuth(base);
+  let cache = blank(),
+    userId = "",
+    subject = "";
+  type RunnerAttempt = {identity:string;userId:string;status:"pending"|"ready"|"failed";removed?:boolean;nodeId?:string};
+  let runnerAttempt:RunnerAttempt|undefined;
+  let runnerQueue:Promise<unknown>=Promise.resolve();
+  let cacheIdentity="", cursor="";
+  let unfilteredCache=blank();
+  let offlineSinceLastLoad=false;
+  const settingsKey = () => "skiff.remote.settings." + subject;
+  async function request<T = Row>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
+      method,
+      signal,
+      ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile")?{cache:"no-store" as const}:{}),
+      headers: {
+        Accept: "application/json",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (r.status === 401) {
+      throw new RemoteRequestError("登录已过期，请重新登录",401);
+    }
+    if (!r.ok) {
+      const response = await r.json().catch(() => ({}));
+      if (r.status === 503 && path.endsWith("/chat"))
+        throw new RemoteRequestError("云端模型未配置或暂不可用，请联系管理员检查模型配置。",r.status,response.message_id);
+      throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.error || "服务请求失败 (" + r.status + ")",r.status,response.message_id,response.code,response.status);
+    }
+    return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
+  }
+  const path = (part: string) => "/api/v1" + part;
+  const connectorPath = (botId: string, id?: string) =>
+    path("/bots/" + encodeURIComponent(botId) + "/connectors" + (id === undefined ? "" : "/" + encodeURIComponent(id)));
+  const get = (part: string) => request<Row[]>(path(part));
+  const write = (part: string, method: string, body?: unknown) =>
+    request<Row>(path(part), method, body);
+  // Native configuration/start can involve slow subprocess probes. Serialize
+  // it independently of the snapshot queue, and never hold up a workspace read.
+  function queueRunner(work:()=>Promise<void>) {
+    const next=runnerQueue.then(work);
+    const settled=next.catch(()=>{});
+    runnerQueue=settled;
+    return settled;
+  }
+  function notifyRunner(detail:RunnerNotice) {
+    globalThis.window?.dispatchEvent?.(new CustomEvent("skiff:runner-notice",{detail}));
+  }
+  async function readRunnerStatus() {
+    if(!desktop)return null;
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    try{
+      return await Promise.race([
+        Promise.resolve().then(()=>desktop?.runnerStatus()).then(value=>value??null).catch(()=>null),
+        new Promise<null>(resolve=>{timeout=setTimeout(()=>resolve(null),5000);}),
+      ]);
+    }finally{clearTimeout(timeout);}
+  }
+  function initializeRunner(identity:string,uid:string,status:Promise<RunnerState|null>,retry=false) {
+    const bridge=desktop;
+    if(!bridge||!identity||!uid)return Promise.resolve();
+    if(runnerAttempt?.identity===identity&&runnerAttempt.userId===uid&&(!retry||runnerAttempt.status!=="failed"))return Promise.resolve();
+    const attempt:RunnerAttempt={identity,userId:uid,status:"pending"};
+    runnerAttempt=attempt;
+    const current=()=>runnerAttempt===attempt&&authIdentity()===identity;
+    return queueRunner(async()=>{
+      try {
+        if(!current())return;
+        const local=await status;
+        if(!current())return;
+        if(!local?.node_id)throw Error("Local device unavailable");
+        attempt.nodeId=local.node_id;
+        await request("/api/v1/nodes/register-device", "POST", {
+          node_id: local.node_id,
+          name: local.name || bridge.hostname,
+          device_type: "desktop",
+          os_version: local.os_version,
+          supports_agents: true,
+          supports_file_transfer: local.supports_file_transfer ?? true,
+          supports_terminal: local.supports_terminal ?? true,
+          supports_remote_desktop: local.supports_remote_desktop ?? false,
+          mcp_capabilities: [],
+        },AbortSignal.timeout(8000));
+        if(!current())return;
+        const agents=await request<Row[]>(path("/nodes/"+encodeURIComponent(local.node_id)+"/agents"),"GET",undefined,AbortSignal.timeout(8000));
+        if(!current())return;
+        const session=getAuth();
+        if(!session)return;
+        await bridge.configureRunner({
+          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>["pi","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
+        });
+        if(!current())return;
+        const started=await bridge.startRunner();
+        if(!current())return;
+        if(!started.running)throw Error("Local device unavailable");
+        attempt.status="ready";
+        if(retry)notifyRunner({zh:"本机设备已启用",en:"Local device started",failed:false});
+      } catch(e) {
+        if(!current())return;
+        attempt.status="failed";
+        const scanFailed=cleanClientError(e,"en")==="Could not scan local agents. Please try again.";
+        notifyRunner({
+          zh:scanFailed?"无法扫描本机智能体，可在设备中重试。":"本机设备启动失败，可在设备中重试。",
+          en:scanFailed?"Could not scan local agents. Retry in Devices.":"Could not start the local device. Retry in Devices.",
+          failed:true,
+        });
+      }
+    });
+  }
+  function stopLocalRunner() {
+    const bridge=desktop;
+    if(!bridge)return;
+    void queueRunner(async()=>{try{await bridge.stopRunner();}catch{/* Local stop must not block sign-out or workspace rendering. */}});
+  }
+  function resetLocalRunner() {
+    if(runnerAttempt)stopLocalRunner();
+    runnerAttempt=undefined;
+  }
+  let loading: Promise<unknown> = Promise.resolve();
+  function queueLoad(signal?: AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
+    const next = loading.then(()=>loadSnapshot(signal, options));
+    loading = next.catch(() => {});
+    return next;
+  }
+  function load(signal?:AbortSignal): Promise<Workspace> { return queueLoad(signal); }
+  function sync(options: WorkspaceSyncOptions = {}): Promise<Workspace> { return queueLoad(options.signal, options); }
+  async function offlineWorkspace():Promise<Workspace> {
+    offlineSinceLastLoad=true;
+    // If registration was interrupted by the outage, permit a fresh attempt
+    // on the next successful snapshot. The native queue still serializes it
+    // with any outstanding attempt, and the identity guard drops old results.
+    if(runnerAttempt?.status==="pending")runnerAttempt.status="failed";
+    const identity=authIdentity()||desktopAuthIdentity(),authState=getDesktopAuthState(),session=getAuth();
+    const email=authState.email||session?.email||"";
+    const account=identity&&cacheIdentity===identity?cache.account:null;
+    // A local-only shell deliberately does not persist or synthesize any
+    // cloud business data. Never reuse a snapshot from another login.
+    const previous=account?cache:blank();
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    const local=await Promise.race([readRunnerStatus(),new Promise<null>(resolve=>{timeout=setTimeout(()=>resolve(null),150);})]);
+    clearTimeout(timeout);
+    if(getDesktopAuthState().status==="signed_out"&&!getAuth())return blank();
+    if(identity!==(authIdentity()||desktopAuthIdentity()))throw new DOMException("登录身份已切换","AbortError");
+    const localNode:Node|undefined=local?.node_id?{
+      node_id:local.node_id,name:local.name||desktop?.hostname||"本机",
+      type:"device",device_type:"desktop",local:true,owned:true,online:local.running,
+      os_version:local.os_version,supports_agents:true,
+      supports_file_transfer:local.supports_file_transfer,
+      supports_terminal:local.supports_terminal,
+      supports_remote_desktop:local.supports_remote_desktop,
+      agents:(local.agents||[]).map(agent=>({agent_id:agentId(local.node_id!,agent.kind),kind:agent.kind,enabled:agent.enabled})),
+    }:undefined;
+    const nodes=previous.nodes.filter(node=>node.node_id!==localNode?.node_id).map(node=>({...node,online:false}));
+    if(localNode)nodes.unshift({...previous.nodes.find(node=>node.node_id===localNode.node_id),...localNode});
+    return {
+      ...previous,offline:true,
+      account:account??{user_id:"local:"+(authState.loginId||session?.loginId||email),name:authState.name||session?.name||email.split("@")[0]||(currentLanguage()==="zh"?"派派协作":"PaiCo"),email},
+      nodes,
+    };
+  }
+  async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
+    signal?.throwIfAborted();
+    if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false)))return offlineWorkspace();
+    const identity=authIdentity();
+    try{
+      const timeout=desktop?AbortSignal.timeout(8000):undefined;
+      return await loadOnlineSnapshot(signal&&timeout?AbortSignal.any([signal,timeout]):signal||timeout, options);
+    }catch(error){
+      signal?.throwIfAborted();
+      if(authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
+      if(desktop&&(isDesktopAuthRestoring()||getAuth())&&
+          !(error instanceof RemoteRequestError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)))return offlineWorkspace();
+      throw error;
+    }
+  }
+  async function loadOnlineSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions): Promise<Workspace> {
+    signal?.throwIfAborted();
+    const identity=authIdentity();
+    if(cacheIdentity!==identity){resetLocalRunner();void clearUserAvatarCache();cache=blank();unfilteredCache=blank();cursor="";cacheIdentity=identity;}
+    const user = await validAuth();
+    if (!user) {
+      if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
+      void clearUserAvatarCache();
+      userId = "";
+      subject = "";
+      cache = blank(); unfilteredCache=blank(); cursor="";
+      return cache;
+    }
+    let snapshot:WorkspaceSnapshot|undefined, partial=false;
+    // Node refreshes can read local runner state alongside the network. On
+    // unrelated deltas no native IPC is needed.
+    let localStatus=(!options||!cursor||options.domains?.includes("nodes")||offlineSinceLastLoad)?readRunnerStatus():undefined;
+    // The cursor is private to this in-memory account cache. A gap or an old
+    // server can request a fresh snapshot without discarding the visible cache.
+    if (options && cursor && cache.account && userId && subject) {
+      const params=new URLSearchParams({since:cursor});
+      if(options.domains?.length)params.set("domains",[...new Set(options.domains)].join(","));
+      if(options.sessionIds?.length)params.set("session_ids",[...new Set(options.sessionIds)].join(","));
+      try {
+        const delta=await request<WorkspaceSnapshot>("/api/v1/workspace/delta?"+params,"GET",undefined,signal);
+        if(!delta.resync_required && typeof delta.cursor==="string" && delta.cursor){snapshot=delta;partial=true;}
+      }catch(e){
+        // Older deployments don't expose the delta route. Other transient
+        // failures must retry the same cursor instead of fetching repeatedly.
+        if(!(e instanceof RemoteRequestError&&[404,405].includes(e.status)))throw e;
+      }
+    }
+    if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
+    if(!partial||snapshot?.nodes)localStatus??=readRunnerStatus();
+    let usage = cache.nodes.find(n => n.type === "cloud")?.cloud_storage;
+    if(!snapshot){
+      let me: { subject: string; user_id: string; cloud_storage?: Node["cloud_storage"] };
+      try {me=await request("/api/me","GET",undefined,signal);}
+      catch(e){if(!getAuth())return blank();throw e;}
+      if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
+      usage=me.cloud_storage;
+      userId=me.user_id;subject=me.subject;
+      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace","GET",undefined,signal);
+    }
+    const previous=partial?unfilteredCache:blank();
+    const {bots,projects,groups,skills,nodes,items,workers}=snapshot;
+    const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
+    const profile = snapshot.profile !== undefined
+      ? normalizeUserProfile(snapshot.profile, userId)
+      : previous.profile ?? { user_id: userId, avatar_url: null, avatar_sha256: null, avatar_updated_at: null };
+    const avatar_pool=partial||cache.account?.user_id===userId&&cache.avatar_pool.length?cache.avatar_pool:await request<AvatarAsset[]>("/api/v1/bot-avatars","GET",undefined,signal);
+    const local=await Promise.race([localStatus??Promise.resolve(null),Promise.resolve(null)]);
+    const readyAttempt=runnerAttempt?.status==="ready"?runnerAttempt:undefined;
+    const localNodeId=local?.node_id||readyAttempt?.nodeId||previous.nodes.find(n=>n.local)?.node_id;
+    const mappedNodes: Node[] = nodes ? nodes.map((n) => ({
+      node_id: n.node_id as string,
+      name: String(n.name ?? ""),
+      alias: typeof n.alias === "string" ? n.alias : "",
+      ephemeral:Boolean(n.ephemeral),
+      type: (n.node_id === "cloud" ? "cloud" : "device") as "cloud" | "device",
+      online: Boolean(n.online),
+      local: n.node_id===localNodeId,
+      device_type: n.device_type as DeviceType,
+      os_version: typeof n.os_version === "string" && n.os_version.trim() ? n.os_version.trim() : undefined,
+      supports_agents: Boolean(n.supports_agents),
+      supports_file_transfer: Boolean(n.supports_file_transfer),
+      supports_terminal: Boolean(n.supports_terminal),
+      supports_remote_desktop: Boolean(n.supports_remote_desktop),
+      mcp_capabilities: n.mcp_capabilities || [],
+      owned: Boolean(n.owned),
+      cloud_storage: n.node_id === "cloud" || n.device_type === "cloud" ? (partial && typeof n.free_bytes === "number"
+        ? {bot_used_bytes:n.bot_used_bytes, worker_used_bytes:n.worker_used_bytes, free_bytes:n.free_bytes, quota_bytes:n.storage_quota_bytes, used_bytes:n.storage_used_bytes}
+        : usage) : undefined,
+      storage_used_bytes: typeof n.storage_used_bytes === "number" ? n.storage_used_bytes : undefined,
+      storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
+      metrics: n.metrics ?? undefined,
+      default_worker_engine: n.default_worker_engine || null,
+      agent_probes:publicAgentProbes(n.agent_probes),
+      agents: (n.agents || []).map((a: Row) => ({
+        agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,is_builtin:a.is_builtin,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
+      })),
+    })) : previous.nodes;
+    if (nodes && localNodeId) {
+      const existing = mappedNodes.find((n) => n.node_id === localNodeId);
+      if (existing) {
+        existing.local = true;
+        existing.os_version ??= local?.os_version;
+      }
+      // A device removed on another client stays removed until its next
+      // explicit login. Never invent a remote node from local runner status.
+      else if(local?.running!==false&&readyAttempt&&runnerAttempt===readyAttempt&&!readyAttempt.removed){
+        readyAttempt.removed=true;
+        stopLocalRunner();
+      }
+    }
+    const mappedBots:Bot[]=bots?bots.map(b=>({
+      connectors: Array.isArray(b.connectors) ? b.connectors as MemberConnector[] : [],
+      bot_id:b.id,chat_engine:b.chat_engine,chat_model:b.chat_model,chat_thinking:b.chat_thinking,kind:b.kind,project_id:b.project_id,project_relations:b.project_relations||[],last_node_id:b.last_node_id,last_engine:b.last_engine||null,group_id:b.group_id,role_kind:b.role_kind,role_type:b.role_type,is_protected:b.is_protected,deleting_at:b.deleting_at??null,
+      name:b.name,summary:b.summary||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,memory:b.memory,model:b.model,thinking:b.thinking||"off",default_agent_id:b.default_engine&&b.default_node_id?agentId(b.default_node_id,b.default_engine):"",default_node_id:b.default_node_id??null,default_engine:b.default_engine||null,worker_model:b.worker_model??null,worker_thinking:b.worker_thinking??null,skill_ids:b.skill_ids||[],
+    })):previous.bots;
+    const mappedProjects: Project[] = projects?await Promise.all(
+      projects.map(async (p) => ({
+        project_id: p.id,
+        active_tasks: p.active_tasks ?? [],
+        tasks:p.tasks, activities:p.activities, node_relations:p.node_relations,
+        code:p.code,
+        context_note:p.context_note||"",members:p.members||[],
+        created_at:p.created_at,
+        name: p.name,
+        description: p.description,
+        group_id:p.group_id,
+        node_ids: p.node_ids || [],
+        bot_ids: p.bot_ids || [],
+      })),
+    ):previous.projects;
+    const mappedSkills=skills?skills.filter(s=>s.builtin!==true).map(mapSkill):previous.skills;
+    const ordinary:Session[]=(snapshot.sessions||[]).map(mapSession);
+    const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
+    let settings = defaultSettings;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(settingsKey()) || "null");
+      settings = { model: typeof saved?.model === "string" ? saved.model : defaultSettings.model };
+    } catch {
+      /* default */
+    }
+    if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
+    signal?.throwIfAborted();
+    const next:Workspace = {
+      account,
+      profile,
+      avatar_pool,
+      settings,
+      bots: mappedBots,
+      collaborations: snapshot.collaborations ?? previous.collaborations,
+      sessions,
+      projects: mappedProjects,
+      tasks:snapshot.tasks ?? previous.tasks, activities:snapshot.activities ?? previous.activities,
+      groups:groups?groups.map(g=>({group_id:g.id,name:g.name,description:g.description,manager_bot_id:g.manager_bot_id,code:g.code,context_note:g.context_note||"",members:g.members||[],bot_ids:g.bot_ids||[],direct_bot_ids:g.direct_bot_ids||[],project_ids:g.project_ids,created_at:g.created_at,updated_at:g.updated_at})):previous.groups,
+      skills: mappedSkills,
+      nodes: mappedNodes,
+      schedules: snapshot.schedules ?? previous.schedules,
+      schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
+      notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
+      items: items ? items.map((i) => ({
+        item_id: i.id,
+        bot_id:
+          sessions.find((s) =>
+            s.messages.some((m) => m.item_ids?.includes(i.id)),
+          )?.bot_id || "",
+        title: i.title,
+        description: i.description,
+        status: statusMap[i.status] || "in-progress",
+        options: i.status === "needs-you" ? ["确认"] : [],
+        question_card:i.question_card||undefined,
+        comments: [],
+        resolution: i.decision || undefined,
+        project_id: i.project_id,
+      })) : snapshot.sessions ? previous.items.map(i=>({...i,bot_id:sessions.find(s=>s.messages.some(m=>m.item_ids?.includes(i.item_id)))?.bot_id||""})) : previous.items,
+      workers: workers ? workers.map((w) => ({
+        worker_id: w.id,
+        node_id: w.node_id,
+        bot_id: w.bot_id,
+        title: w.task,
+        agent_id: agentId(w.node_id, w.engine),
+        status:
+          w.status === "succeeded"
+            ? "completed"
+            : ["cancelled","canceled"].includes(w.status)
+              ? "canceled"
+              : w.status,
+        progress: w.status === "succeeded" ? 100 : 0,
+        detail: w.status === "failed" && typeof w.log_summary === "string" && w.log_summary.startsWith("runtime unavailable: "+quotaExceededCode)
+          ? quotaErrorMessage(quotaExceededCode) || w.log_summary
+          : w.log_summary || (w.status === "waiting_user" ? "" : w.status),
+        progress_known: w.status === "succeeded",
+        model: w.model??null,
+        thinking: w.thinking??null,
+      })) : previous.workers,
+    };
+    unfilteredCache=next;
+    cache=publicWorkspace(next);
+    cursor=typeof snapshot.cursor==="string"?snapshot.cursor:"";
+    const recovering=offlineSinceLastLoad;
+    offlineSinceLastLoad=false;
+    if(!partial||recovering)void initializeRunner(identity,userId,localStatus??readRunnerStatus(),recovering);
+    return cache;
+  }
+  async function reopenProjectTask(taskId:string,summary?:string):Promise<Workspace> {
+    const identity=authIdentity();
+    // Serialize the write with snapshot reads so an in-flight older snapshot
+    // cannot overwrite the authoritative task response. Later deltas still win.
+    const operation=loading.then(async()=>{
+      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+      const {has_active_workers,...task}=await request<ProjectTask & {has_active_workers:boolean}>(
+        path("/tasks/"+encodeURIComponent(taskId)+"/reopen"),"POST",summary===undefined?{}:{summary});
+      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+      if(cacheIdentity===identity&&unfilteredCache.projects.some(p=>p.project_id===task.project_id)){
+        const insert=(rows:ProjectTask[])=>
+          [task,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
+        unfilteredCache={...unfilteredCache,
+          tasks:insert(unfilteredCache.tasks??unfilteredCache.projects.flatMap(p=>p.tasks||[])),
+          projects:unfilteredCache.projects.map(p=>p.project_id===task.project_id?{
+            ...p,tasks:insert(p.tasks??unfilteredCache.tasks?.filter(t=>t.project_id===p.project_id)??[])
+          }:p)};
+        cache=publicWorkspace(unfilteredCache);
+      }
+      return has_active_workers;
+    });
+    loading=operation.catch(()=>{});
+    const has_active_workers=await operation;
+    let state:Workspace;
+    try{state=await sync({domains:["projects"]});}
+    catch(e){
+      if(identity!==authIdentity()||!cache.account)throw e;
+      // The write succeeded; the next SSE/foreground sync will reconcile any
+      // newer changes. Do not tell the user the committed operation failed.
+      state=cache;
+    }
+    if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+    return {...state,has_active_workers};
+  }
+  async function mutate(a: Action): Promise<Workspace> {
+    let created_id: string | undefined, created_session_id: string | undefined, has_active_workers: boolean | undefined;
+    switch (a.type) {
+      case "account.login":
+        return load();
+      case "account.logout":
+        if (subject) {
+          sessionStorage.removeItem(settingsKey());
+        }
+        await clearUserAvatarCache();
+        await signOut();
+        return load();
+      case "bot.create": { const saved=await write("/bots","POST",{description:a.description});created_id=saved.id;break; }
+      case "project.create": {const saved=await write("/projects","POST",a.data);created_id=saved.id;break;}
+      case "group.create": {const saved=await write("/project-groups","POST",a.data);created_id=saved.id;break;}
+      case "bot.profile": await write("/bots/" + encodeURIComponent(a.bot_id), "PATCH", a.patch); break;
+      case "bot.save": {
+        const b = a.bot,
+          old = cache.bots.find((x) => x.bot_id === b.bot_id);
+        const config = {name:b.name,avatar:b.avatar,summary:b.summary};
+        const saved = await write(
+          "/bots" + (old ? "/" + b.bot_id : ""),
+          old ? "PATCH" : "POST",
+          config,
+        );
+        if (!old) created_id = saved.id;
+        for (const skill of diff(b.skill_ids, old?.skill_ids || []))
+          await write("/bots/" + saved.id + "/skills", "POST", {
+            skill_id: skill,
+          });
+        for (const skill of diff(old?.skill_ids || [], b.skill_ids))
+          await write("/bots/" + saved.id + "/skills/" + skill, "DELETE");
+        break;
+      }
+      case "bot.delete": await write("/bots/" + a.bot_id, "DELETE"); break;
+      case "session.create": {
+        const saved = await request<Row>(
+          `/api/v1/bots/${a.session.bot_id}/sessions`,
+          "POST",
+          { session_id: a.session.session_id },
+        );
+        created_id = saved.session?.id??saved.id;
+        break;
+      }
+      case "session.close":
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/close","POST");
+        break;
+      case "session.read":
+        await request(`/api/v1/sessions/${a.session_id}/read`, "POST");
+        break;
+      case "session.state":
+        await request(
+          `/api/v1/sessions/${a.session_id}/state`,
+          "PATCH",
+          a.patch,
+        );
+        break;
+      case "session.delete":
+        await request(`/api/v1/sessions/${a.session_id}`, "DELETE");
+        break;
+      case "item.update": {
+        const i = a.item;
+        if (i.status === "cancelled")
+          await write("/items/" + i.item_id, "DELETE");
+        else {
+          await write("/items/" + i.item_id, "PATCH", {
+            status: wireStatus[i.status],
+            decision: i.resolution || "",
+          });
+        }
+        break;
+      }
+      case "project.save": {
+        const p=a.project, old=cache.projects.find(x=>x.project_id===p.project_id);
+        if (!old) throw Error("项目不存在");
+        await write("/projects/"+p.project_id,"PATCH",{name:p.name,description:p.description,group_id:p.group_id||null,context_note:p.context_note,link_bot_ids:diff(p.bot_ids,old.bot_ids),unlink_bot_ids:diff(old.bot_ids,p.bot_ids),member_relations:p.members?.filter(m=>p.bot_ids.includes(m.bot_id)&&(old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description)).map(({bot_id,relation_description})=>({bot_id,relation_description}))});
+        break;
+      }
+      case "project.delete":
+        await write("/projects/"+a.project_id,"DELETE");break;
+      case "group.bootstrap": {
+        const result=await write("/project-groups/bootstrap","POST",a.data);created_id=result.group_id;created_session_id=result.session_id;break;
+      }
+      case "workspace.action.answer":
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{proposal_id:a.proposal_id,choice:a.choice});break;
+      case "project.node.relation":
+        await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
+      case "task.reopen": return reopenProjectTask(a.task_id,a.summary);
+      case "task.complete":
+      case "task.cancel": {
+        const result=await write("/tasks/"+encodeURIComponent(a.task_id)+"/"+(a.type==="task.complete"?"complete":"cancel"),"POST",{});
+        has_active_workers=result.has_active_workers===true;break;
+      }
+      case "task.edit":
+        await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",a.patch);break;
+      case "worker.decision":
+        await write("/sessions/"+a.session_id+"/worker-decision","POST",{worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
+      case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{proposal_id:a.proposal_id,choice:a.choice});break;
+      case "group.answer": {
+        const result=await write("/sessions/"+a.session_id+"/group-question","POST",{...a.data,confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
+      }
+      case "group.update":{const old=cache.groups.find(g=>g.group_id===a.group.group_id);if(!old)throw Error("项目组不存在");const nextIds=a.group.direct_bot_ids||[],oldIds=old.direct_bot_ids||[];await write("/project-groups/"+a.group.group_id,"PATCH",{name:a.group.name,description:a.group.description,context_note:a.group.context_note,link_bot_ids:diff(nextIds,oldIds),unlink_bot_ids:diff(oldIds,nextIds),member_relations:a.group.members?.filter(m=>nextIds.includes(m.bot_id)&&old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description).map(({bot_id,relation_description})=>({bot_id,relation_description}))});break;}
+      case "group.delete":await write("/project-groups/"+a.group_id,"DELETE");break;
+      case "execution.confirm":
+        await write("/sessions/"+a.session_id+"/execution","POST",{confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
+      case "session.stop":
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/stop","POST",{turn_id:a.turn_id});break;
+      case "session.queue.cancel":
+      case "session.queue.interrupt": {
+        const queuePath="/sessions/"+encodeURIComponent(a.session_id)+"/queue/"+encodeURIComponent(a.message_id);
+        if(a.type==="session.queue.cancel")await write(queuePath,"DELETE");
+        else await write(queuePath+"/interrupt","POST");
+        break;
+      }
+      case "session.retry":
+        await write("/sessions/"+a.session_id+"/retry","POST",{message_id:a.message_id});break;
+      case "skill.save": {
+        const s = a.skill,
+          old = cache.skills.find((x) => x.skill_id === s.skill_id);
+        const payload: Record<string, string | string[]> = {
+          name: s.name,
+          description: s.description,
+          recommended_roles:s.recommended_roles||[],tags:s.tags||[],
+        };
+        if (s.source_type === "link" && (!old || old.source_type !== "link" || old.source_ref !== s.source_ref))
+          payload.source_ref = s.source_ref;
+        else if (s.source_type === "manual" && (!old || old.source_type !== "manual" || s.content !== old.content))
+          payload.content = s.content;
+        const saved = await write(
+          "/skills" + (old ? "/" + s.skill_id : ""),
+          old ? "PATCH" : "POST",
+          payload,
+        );
+        if (!old) created_id = saved.skill_id || saved.id;
+        break;
+      }
+      case "skill.delete":
+        await write("/skills/" + a.skill_id + "?confirm=true", "DELETE");
+        break;
+      case "node.save": {
+        if (!desktop || !a.node.local) throw Error("只能在桌面端配置本机设备");
+        await desktop.configureRunner({
+          server: gateway,
+          user_id: userId,
+          token: getAuth()!.token,
+          agents: a.node.agents.filter(x=>["codex","claude","agy","zcode","pi"].includes(x.kind)).map((x) => ({
+            kind: x.kind,
+            enabled: x.enabled,
+          })),
+        });
+        break;
+      }
+      case "node.agent.enable": {
+        const node=cache.nodes.find(n=>n.node_id===a.node_id);
+        const existing=node?.agents.find(agent=>agent.kind===a.engine);
+        const path="/nodes/"+encodeURIComponent(a.node_id)+"/agents";
+        if(a.enabled)await write(path,"POST",{engine:a.engine,enabled:true});
+        else if(existing?.record_id)await write(path+"/"+encodeURIComponent(existing.record_id),"PATCH",{enabled:false});
+        await syncLocalAgents(a.node_id);
+        break;
+      }
+      case "node.agent.save": {
+        const agent=a.agent;
+        if (!agent.record_id) throw Error("Agent 不存在");
+        await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+encodeURIComponent(agent.record_id),"PATCH",{model:agent.model||"",thinking:agent.thinking||""});
+        break;
+      }
+      case "node.rename":
+        await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{alias:a.alias});
+        break;
+      case "node.default-worker":
+        await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{default_worker_engine:a.engine});
+        break;
+      case "node.delete":await write("/nodes/"+encodeURIComponent(a.node_id),"DELETE");break;
+      case "node.agent.delete": {
+        const agent=cache.nodes.find(n=>n.node_id===a.node_id)?.agents.find(x=>x.agent_id===a.agent_id);
+        if (!agent?.record_id) throw Error("Agent 不存在");
+        await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+agent.record_id,"DELETE");await syncLocalAgents(a.node_id);break;
+      }
+      case "schedule.toggle":
+        await write("/schedules/"+encodeURIComponent(a.schedule_id),"PATCH",{enabled:a.enabled});break;
+      case "schedule.run":
+        await write("/schedules/"+encodeURIComponent(a.schedule_id)+"/run","POST");break;
+      case "schedule.delete":
+        await write("/schedules/"+encodeURIComponent(a.schedule_id),"DELETE");break;
+      case "settings.save":
+        sessionStorage.setItem(
+          settingsKey(),
+          JSON.stringify({ ...defaultSettings, model: a.settings.model }),
+        );
+        break;
+    }
+    const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")||a.type==="project.node.relation"?["projects"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer"].includes(a.type)?[a.session_id]:undefined});
+    return { ...state, created_id, created_session_id, has_active_workers };
+  }
+  async function syncLocalAgents(nodeId: string) {
+    if (!desktop || !cache.nodes.find(n=>n.node_id===nodeId)?.local) return;
+    const agents=await get("/nodes/"+encodeURIComponent(nodeId)+"/agents");
+    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>["pi","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
+  }
+  return {
+    mode: "remote",
+    auth,
+    load,
+    sync,
+    async search(options, signal) {
+      signal?.throwIfAborted();
+      const identity = authIdentity();
+      const result = await request<SearchResult>(path("/search?" + searchParams(options)), "GET", undefined, signal);
+      signal?.throwIfAborted();
+      if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
+      return result;
+    },
+    reopenProjectTask,
+    async listProjectTasks(id, signal) {
+      return request<TaskProjection>(path("/projects/"+encodeURIComponent(id)+"/tasks?status=all"),"GET",undefined,signal);
+    },
+    async listProjectActiveTasks(id, signal) {
+      const result = await request<{active_tasks: ProjectActiveTask[]}>(path("/projects/" + encodeURIComponent(id) + "/active-tasks"), "GET", undefined, signal);
+      return result.active_tasks;
+    },
+    async activeStreams(signal) {
+      const identity=authIdentity();
+      const result=await request<{streams:ActiveChatStream[]}>(path("/workspace/streams"),"GET",undefined,signal);
+      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+      return result.streams||[];
+    },
+    retryLocalRunner:()=>initializeRunner(authIdentity(),userId,readRunnerStatus(),true),
+    listBotConnectors: async botId => await request<MemberConnector[] | null>(connectorPath(botId)) ?? [],
+    createBotConnector: (botId, input) => request<MemberConnectorResult>(connectorPath(botId), "POST", input),
+    updateBotConnector: (botId, id, patch) => request<MemberConnectorResult>(connectorPath(botId, id), "PATCH", patch),
+    deleteBotConnector: (botId, id) => request<void>(connectorPath(botId, id), "DELETE"),
+    getBotConnectorStatus: (botId, id) => request<MemberConnectorStatus>(connectorPath(botId, id) + "/status"),
+    testBotConnector: (botId, id) => request<ConnectorTestResult>(connectorPath(botId, id) + "/test", "POST"),
+    rotateBotConnectorSecret: (botId, id, secret) => request<MemberConnectorResult>(
+      connectorPath(botId, id) + "/rotate-secret", "POST", secret === undefined ? undefined : {inbound_secret: secret}
+    ),
+    async listRecommendedSkills() {
+      const rows = await request<(RecommendedSkill & {builtin?: boolean})[]>(path("/recommended-skills"));
+      return rows.filter(row=>row.builtin!==true);
+    },
+    async getRecommendedSkill(id) {
+      const row = await request<RecommendedSkill & {builtin?: boolean}>(path("/recommended-skills/" + encodeURIComponent(id)));
+      if (row.builtin===true) throw Error("Recommended skill not found");
+      return row;
+    },
+    async skillReferenceContent(skillId, filePath, signal) {
+      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/skills/" + encodeURIComponent(skillId) + "/references?") + new URLSearchParams({path:filePath}), {method:"GET",headers:{Accept:"application/json"},signal});
+      if (!response.ok) throw Error("Could not read reference file");
+      const contentType = response.headers.get("Content-Type") || "";
+      if (contentType.includes("application/json")) {
+        const data = await response.json() as { content?: string; binary?: boolean };
+        if (data.binary) return null;
+        return typeof data.content === "string" ? data.content : null;
+      }
+      const bytes = await response.arrayBuffer();
+      let content: string;
+      try { content = new TextDecoder("utf-8", {fatal:true}).decode(bytes); }
+      catch { return null; }
+      // A reference may contain arbitrary bytes, including valid UTF-8 control characters.
+      return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(content) ? null : content;
+    },
+    async installRecommendedSkill(id) {
+      const identity = authIdentity();
+      const row = await write("/recommended-skills/" + encodeURIComponent(id) + "/install", "POST");
+      // Drain an older workspace snapshot before updating the edit/delete cache.
+      await loading;
+      if (authIdentity() !== identity) throw new DOMException("登录身份已切换", "AbortError");
+      const skillId = row.skill_id || row.id;
+      const skill = typeof row.content==="string" && row.version!=null && row.name
+        ? mapSkill(row) : (await sync()).skills.find(s=>s.skill_id===skillId);
+      if (authIdentity() !== identity) throw new DOMException("登录身份已切换", "AbortError");
+      if (!skill || skill.builtin || !skill.skill_id) throw Error("Invalid installed skill");
+      unfilteredCache={...unfilteredCache,skills:[...unfilteredCache.skills.filter(s=>s.skill_id!==skill.skill_id),skill]};
+      cache=publicWorkspace(unfilteredCache);
+      return skill;
+    },
+    chatResources: signal => request("/api/v1/chat-resources","GET",undefined,signal),
+    async managedModels(signal) {
+      const catalog=await request<ManagedModelList>("/api/v1/llm/v1/models","GET",undefined,signal);
+      // Consume only the public catalog fields. No upstream credentials or config are retained.
+      return {data:publicModels(catalog.data),default_model:typeof catalog.default_model==="string"?catalog.default_model:undefined,...(typeof catalog.default_thinking==="string"?{default_thinking:catalog.default_thinking}:{})};
+    },
+    async probeNodeAgents(nodeId) {
+      const identity=authIdentity();
+      const result=await request<ProbeNodeAgentsResult>(path("/nodes/"+encodeURIComponent(nodeId)+"/probe-agents"),"POST");
+      if(!Array.isArray(result?.agent_probes))throw Error("Invalid agent scan result");
+      const probes=publicAgentProbes(result.agent_probes);
+      // Drain any older snapshot before caching the scan result. The node's
+      // SSE event will reconcile the rest of the workspace with the server.
+      await loading;
+      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+      if(cacheIdentity===identity){
+        unfilteredCache={...unfilteredCache,nodes:unfilteredCache.nodes.map(node=>node.node_id===nodeId?{...node,agent_probes:probes}:node)};
+        cache=publicWorkspace(unfilteredCache);
+      }
+      return probes;
+    },
+    resetCredits:(node,agent,signal)=>request<ResetCredits>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits"),"GET",undefined,signal),
+    consumeResetCredit:(node,agent,creditId,idempotencyKey)=>request<ResetCreditResult>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits/consume"),"POST",{credit_id:creditId,idempotency_key:idempotencyKey}),
+    subscribe: (userId, signal, onChange, onDisconnect) => subscribeWorkspace(base, userId, signal, onChange, onDisconnect),
+    mutate,
+    async cancelCollaboration(id) {
+      await write("/collaborations/" + encodeURIComponent(id) + "/cancel", "POST");
+    },
+    async cancelWorker(workerId) {
+      await write("/workers/" + encodeURIComponent(workerId) + "/cancel", "POST");
+    },
+    deleteBotAsync: id => request(path("/bots/" + encodeURIComponent(id) + "?async=1"), "DELETE"),
+    retryNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/retry"), "POST"),
+    dismissNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/dismiss"), "POST"),
+    async uploadAttachment(file: File, context: AttachmentContext = {}) {
+      const form = new FormData();
+      if(!context.session_id)throw Error("请先创建会话");
+      form.append("file", file, file.name);
+      if(context.client_upload_id)form.append("client_upload_id",context.client_upload_id);
+      if (context.bot_id) form.append("bot_id", context.bot_id);
+      if (context.session_id) form.append("session_id", context.session_id);
+      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments"), {method: "POST", body: form});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw Error(quotaErrorMessage(data.code) || data.error || (response.status === 413 ? "文件太大，单个文件最多 20 MB。" : "附件上传失败"));
+      return data as Attachment;
+    },
+    async deleteAttachment(id) {
+      await request(path("/attachments/" + encodeURIComponent(id)), "DELETE");
+    },
+    async attachmentContent(id, signal) {
+      // Only construct a first-party URL from the attachment ID. No token in a URL.
+      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments/" + encodeURIComponent(id) + "/content"), {signal});
+      if (!response.ok) throw Error("无法读取附件");
+      return response.blob();
+    },
+    async getProfile(signal) {
+      const identity = authIdentity();
+      const raw = await request<UserProfile>(path("/me/profile"), "GET", undefined, signal);
+      if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
+      const profile = normalizeUserProfile(raw, userId) || {
+        user_id: userId,
+        avatar_url: null,
+        avatar_sha256: null,
+        avatar_updated_at: null,
+      };
+      if (cacheIdentity === identity && unfilteredCache.account) {
+        unfilteredCache = { ...unfilteredCache, profile };
+        cache = publicWorkspace(unfilteredCache);
+      }
+      return profile;
+    },
+    async uploadUserAvatar(file: Blob, contentType?: string) {
+      const identity = authIdentity();
+      const mime = contentType || file.type || "image/png";
+      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/me/avatar"), {
+        method: "PUT",
+        headers: { Accept: "application/json", "Content-Type": mime },
+        body: file,
+      });
+      if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
+      if (response.status === 401) {
+        throw new RemoteRequestError("登录已过期，请重新登录", 401);
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new RemoteRequestError(data.error || "头像上传失败 (" + response.status + ")", response.status, undefined, data.code);
+      }
+      const raw = await response.json() as UserProfile;
+      const profile = normalizeUserProfile(raw, userId) || {
+        user_id: userId,
+        avatar_url: null,
+        avatar_sha256: null,
+        avatar_updated_at: null,
+      };
+      if (cacheIdentity === identity && unfilteredCache.account) {
+        unfilteredCache = { ...unfilteredCache, profile };
+        cache = publicWorkspace(unfilteredCache);
+      }
+      void reconcileUserAvatarCache(profile.user_id, profile.avatar_sha256);
+      return profile;
+    },
+    async deleteUserAvatar() {
+      const identity = authIdentity();
+      const raw = await request<UserProfile>(path("/me/avatar"), "DELETE");
+      if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
+      const profile = normalizeUserProfile(raw, userId) || {
+        user_id: userId,
+        avatar_url: null,
+        avatar_sha256: null,
+        avatar_updated_at: null,
+      };
+      if (cacheIdentity === identity && unfilteredCache.account) {
+        unfilteredCache = { ...unfilteredCache, profile };
+        cache = publicWorkspace(unfilteredCache);
+      }
+      await reconcileUserAvatarCache(profile.user_id, null);
+      return profile;
+    },
+    async readUserAvatar(targetUserId, sha256, signal) {
+      if (!validUserAvatarId(targetUserId) || !validUserAvatarSha256(sha256)) {
+        throw new RemoteRequestError("头像不存在", 404);
+      }
+      const identity = authIdentity();
+      const response = await authorizedFetch(
+        base.replace(/\/$/, "") + path("/users/" + encodeURIComponent(targetUserId) + "/avatar/" + sha256),
+        { method: "GET", signal },
+      );
+      if (identity !== authIdentity()) throw new DOMException("登录身份已切换", "AbortError");
+      if (!response.ok) {
+        throw new RemoteRequestError("无法加载头像", response.status);
+      }
+      const lengthHeader = Number(response.headers.get("content-length"));
+      if (Number.isFinite(lengthHeader) && lengthHeader > USER_AVATAR_MAX_REMOTE_BYTES) {
+        throw new RemoteRequestError("头像体积异常", 413);
+      }
+      const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "";
+      if (contentType && contentType !== "image/png") {
+        throw new RemoteRequestError("头像格式无效", 415);
+      }
+      const blob = await response.blob();
+      const bytes = await readBlobBytes(blob);
+      if (bytes.byteLength === 0 || bytes.byteLength > USER_AVATAR_MAX_REMOTE_BYTES || !isPngBytes(bytes)) {
+        throw new RemoteRequestError("头像内容无效", 502);
+      }
+      if (bytesToHex(hashSha256(bytes)) !== sha256) {
+        throw new RemoteRequestError("头像校验失败", 502);
+      }
+      return new Blob([bytes], { type: "image/png" });
+    },
+    async prepareSession(botId,sessionId) {
+      const row=await request<Row>(path("/bots/"+encodeURIComponent(botId)+"/sessions"),"POST",{session_id:sessionId});
+      return mapSession(row.session??row);
+    },
+    async send(req: SendMessage, onDelta) {
+      const id=req.new_session_id??req.session_id;
+      const botId=req.bot_id??cache.sessions.find(s=>s.session_id===id)?.bot_id;
+      if(!botId)throw Error("会话不存在");
+      const identity=authIdentity();
+      const result=await request<{text?:string;queued?:boolean;session?:Row;message?:Row}>(path("/bots/"+encodeURIComponent(botId)+"/chat"),"POST",{
+        message:req.content,
+        client_message_id:req.client_message_id??=chatID(),
+        ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:req.dispatch||false}),
+        ...(req.delivery==="interrupt"?{delivery:"interrupt"}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
+        ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal);
+      if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
+      if(typeof result.queued==="boolean"&&result.message&&result.session) {
+        const message=mapMessage(result.message),session=mapSession(result.session);
+        // Accept before the next snapshot. The caller can immediately send a
+        // follow-up with the real ID even if the refresh has not finished.
+        req.onAccepted?.(message,session);
+        const merge=loading.then(()=>{
+          if(identity!==authIdentity()||cacheIdentity!==identity)return;
+          unfilteredCache=mergeChatReceipt(unfilteredCache,session,message);
+          cache=publicWorkspace(unfilteredCache);
+        });
+        loading=merge.catch(()=>{});
+      }
+      if(typeof result.text==="string")onDelta(result.text);
+      return sync({sessionIds:[id!]});
+    },
+  };
+}

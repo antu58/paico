@@ -1,0 +1,171 @@
+import { mkdir, lstat, readdir, realpath, symlink, copyFile, chmod, rm, writeFile, rename } from "node:fs/promises";
+import { constants } from "node:fs";
+import { dirname, join, relative, isAbsolute, delimiter, basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, thinkingLevels, agyModelArguments, redactor, recordCodexUsage } from "./cloud-agents.mjs";
+
+export const sessionID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const historyPaths = {
+  codex:[".codex/sessions",".codex/session_index.jsonl",".codex/history.jsonl"],
+  claude:[".claude/projects"],
+  agy:[".gemini/antigravity-cli/sessions",".gemini/antigravity-cli/conversations",".gemini/antigravity-cli/chats",".gemini/tmp"],
+  zcode:[".zcode/sessions"]
+};
+const pathInside=(root,file)=>{const rel=relative(root,file);return rel===""||!isAbsolute(rel)&&rel!==".."&&!rel.startsWith("../")};
+const missing = error=>error.code==="ENOENT";
+
+export async function infoAt(root,rel){
+  let path=root;
+  const parts=rel.split("/");
+  for(let i=0;i<parts.length;i++){
+    path=join(path,parts[i]);
+    const info=await lstat(path).catch(error=>{if(missing(error))return null;throw error});
+    if(!info)return null;
+    if(info.isSymbolicLink()||i<parts.length-1&&!info.isDirectory())throw new Error("Invalid external runtime file");
+    if(i===parts.length-1)return info;
+  }
+}
+// Files under the operator's installation and the worker's session state are
+// copied, not mounted into another tenant. No external symlinks, devices,
+// sockets, or inherited hard links become accessible through the copy.
+export async function copyTree(source,dest,{checkQuota,checkAbort,links=false,maxBytes=512<<20}){
+  const entries=[];
+  let total=0;
+  async function walk(src,dst){
+    checkAbort();
+    if(entries.length>=30000)throw new Error("External runtime file limit exceeded");
+    const info=await lstat(src);
+    if(info.isDirectory()){
+      entries.push({src,dst,info});
+      for(const name of await readdir(src))await walk(join(src,name),join(dst,name));
+    }else if(info.isFile()){
+      total+=info.size;
+      if(total>maxBytes)throw new Error("External runtime size limit exceeded");
+      entries.push({src,dst,info});
+    }else if(links&&info.isSymbolicLink()){
+      const resolved=await realpath(src);
+      if(!pathInside(source,resolved))throw new Error("External installation symlink leaves package");
+      // Rewrite to the corresponding target in the isolated copy.
+      entries.push({dst,info,link:relative(dirname(dst),join(dest,relative(source,resolved)))});
+    }else throw new Error("Invalid external runtime file");
+  }
+  await walk(source,dest);
+  await checkQuota(total);checkAbort();
+  await mkdir(dirname(dest),{recursive:true,mode:0o700});
+  for(const {src,dst,info,link} of entries){
+    checkAbort();
+    if(info.isDirectory())await mkdir(dst,{mode:0o700});
+    else if(info.isSymbolicLink())await symlink(link,dst);
+    else {
+      await copyFile(src,dst,constants.COPYFILE_EXCL);
+      await chmod(dst,info.mode&0o111?0o700:0o600);
+    }
+  }
+}
+export async function copyHistory(engine,source,dest,options){
+  for(const path of historyPaths[engine]){
+    if(!await infoAt(source,path))continue;
+    await copyTree(join(source,path),join(dest,path),{...options,maxBytes:256<<20});
+  }
+}
+function npmPackage(path){
+  const parts=path.split("/");
+  const i=parts.lastIndexOf("node_modules");
+  if(i<0||!parts[i+1])return "";
+  return parts.slice(0,i+(parts[i+1].startsWith("@")?3:2)).join("/");
+}
+export async function stageExecutable(executable,home,options){
+  // The system image is already read-only and contains no tenant data.
+  const system=process.platform==="darwin"?["/usr/bin","/bin","/opt/homebrew/Cellar","/opt/homebrew/bin"]:["/usr/bin","/usr/local/bin","/bin"];
+  if(system.some(dir=>pathInside(dir,executable.resolved)))return executable.resolved;
+  const install=join(home,".skiff-cli");
+  const pkg=npmPackage(executable.resolved);
+  if(pkg){
+    await copyTree(pkg,install,{...options,links:true});
+    return join(install,relative(pkg,executable.resolved));
+  }
+  await mkdir(install,{mode:0o700});
+  const dest=join(install,basename(executable.file));
+  await copyTree(executable.resolved,dest,options);
+  return dest;
+}
+// Native clients discover linked directories but can skip linked SKILL.md
+// files. Only grant directory access after verifying its complete contents.
+export async function mountNativeSkills(engine,home,skills,files){
+  const configDir={codex:".codex",claude:".claude",agy:".gemini"}[engine];
+  const allowed=[];
+  for(const [i,file] of files.entries()){
+    const skill=skills[i];
+    const version=dirname(file);
+    const names=new Set(["SKILL.md",...(skill.references||[]).map(ref=>ref.path)]);
+    if(!configDir){
+      allowed.push(...Array.from(names,name=>join(version,name)));
+      continue;
+    }
+    for(const entry of await readdir(version,{recursive:true,withFileTypes:true})){
+      const name=relative(version,join(entry.parentPath,entry.name));
+      if(entry.isDirectory())continue;
+      if(!entry.isFile()||!names.delete(name))throw new Error("Unexpected Skill cache entry");
+    }
+    if(names.size)throw new Error("Incomplete Skill cache");
+    const nativeDir=join(home,configDir,"skills");
+    await mkdir(nativeDir,{recursive:true,mode:0o700});
+    await symlink(version,join(nativeDir,skill.skill_id),"dir");
+    allowed.push(version);
+  }
+  return allowed;
+}
+export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
+  const {engine}=job,model=job.model||"",thinking=job.thinking||"";
+  if(model&&!validModel(model))throw new Error("Invalid external model");
+  let args=[];
+  switch(engine){
+    case "codex":{
+      args=ref?["exec","resume",ref,"--skip-git-repo-check","--json","-c",'sandbox_mode="workspace-write"']:["exec","--skip-git-repo-check","--sandbox","workspace-write","--json"];
+      if(model)args.push("-m",model);
+      const effort=thinking==="off"?"none":thinking==="max"?"xhigh":["minimal",...thinkingLevels.codex].includes(thinking)?thinking:"";
+      if(effort)args.push("-c","model_reasoning_effort="+JSON.stringify(effort));
+      break;
+    }
+    case "claude":
+      args=["--print","--output-format","stream-json","--verbose","--permission-mode","default"];
+      if(ref)args.push("--resume",ref);
+      if(model)args.push("--model",model);
+      if(thinkingLevels.claude.includes(thinking))args.push("--effort",thinking);
+      break;
+    case "agy": {
+      args=["--output-format","stream-json"];
+      if(ref)args.push("--resume",ref);
+      args.push("--add-dir",workspace);
+      const [raw,effort]=agyModelArguments(model,thinking,agyFamilies);
+      if(raw)args.push("--model",raw);
+      if(effort)args.push("--effort",effort);
+      return [...args,"--print="+prompt];
+    }
+    case "zcode":
+      args=["--print"];
+      if(model)args.push("--model",model);
+      if(thinkingLevels.zcode.includes(thinking))args.push("--thinking",thinking);
+      break;
+  }
+  return [...args,"--",prompt];
+}
+export function sandbox(executable,args,{workspace,home,readOnly,workspaceReadOnly=false}){
+  if(process.platform==="linux"){
+    const helper=fileURLToPath(new URL("./external-sandbox",import.meta.url));
+    return [helper,[workspaceReadOnly?"ro":"rw",workspace,"rw",home,...readOnly.flatMap(path=>["ro",path]),"--",executable,...args]];
+  }
+  if(process.platform==="darwin"){
+    // Local development parity. The production image uses Linux Landlock.
+    const quoted=path=>JSON.stringify(path);
+    const tree=path=>"(subpath "+quoted(path)+")";
+    const exact=path=>"(literal "+quoted(path)+")";
+    const system=["/usr","/bin","/sbin","/System","/Library/Apple","/opt/homebrew","/private/etc","/dev"];
+    const profile=["(version 1)","(deny default)","(allow process*)","(allow sysctl-read)","(allow mach-lookup)","(allow network*)",
+      "(allow file-read* "+[...system,workspace,home,...readOnly].map(tree).join(" ")+")",
+      "(allow file-write* "+(workspaceReadOnly?[home]:[workspace,home]).map(tree).join(" ")+" "+exact("/dev/null")+")",
+      "(allow file-read-metadata)","(allow file-read-data (literal \"/\"))"].join("\n");
+    return ["/usr/bin/sandbox-exec",["-p",profile,executable,...args]];
+  }
+  throw new Error("External CLI isolation unavailable");
+}

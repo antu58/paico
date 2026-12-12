@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#FCE9F0"/>
+  <g transform="translate(128, 128) scale(0.78) translate(-128, -128)">
+    
+          <!-- 长耳兔：左竖耳 + 右微折耳 + 软粉兔脸 -->
+          <rect x="74" y="24" width="38" height="92" rx="19" transform="rotate(-10 93 70)" fill="#F0C0CE"/>
+          <rect x="140" y="34" width="38" height="80" rx="19" transform="rotate(14 159 74)" fill="#F0C0CE"/>
+          <ellipse cx="182" cy="52" rx="28" ry="16" transform="rotate(24 182 52)" fill="#F0C0CE"/>
+          <path d="M42 154 C42 104 76 80 128 80 C180 80 214 104 214 154 C214 198 180 224 128 224 C76 224 42 198 42 154 Z" fill="#F6D0DB"/>
+        
+    
+      <rect x="96.8" y="141.0" width="14.5" height="22.0" rx="7.2" fill="#161926"/>
+      <rect x="144.8" y="141.0" width="14.5" height="22.0" rx="7.2" fill="#161926"/>
+    
+  </g>
+</svg>

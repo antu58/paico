@@ -1,0 +1,86 @@
+package com.skiff.mobile
+
+import android.view.WindowInsets
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class RunningBookmarkUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun lightEnglish() = verify(Appearance.light, Language.en)
+    @Test fun darkChinese() = verify(Appearance.dark, Language.zh)
+
+    private fun verify(appearance: Appearance, language: Language) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assertEquals(EXPECTED_UI_TEST_APP_ID, instrumentation.targetContext.packageName)
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        fun open(id: String, bot: String = "bot-1") {
+            compose.runOnIdle { model.openChat(bot, id) }
+            compose.waitUntil(10_000) { model.viewedConversation == id && !model.busy }
+        }
+        val name = "mobile-ux-${appearance.name}-${language.name}"
+        val bookmark = compose.onNodeWithTag("running-bookmark")
+        val sheet = compose.onNodeWithTag("running-sessions-sheet")
+        val input = compose.onNodeWithTag("composer-input")
+        fun imeVisible() = compose.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        fun shot(scene: String) = captureUxScreenshot("$name-$scene")
+
+        open("s-1")
+        bookmark.assertDoesNotExist()
+        open("s-5", "bot-2")
+        bookmark.assertDoesNotExist()
+        open("s-3")
+        val label = if (language == Language.en) "2 running" else "2 个正在运行中"
+        bookmark.assertIsDisplayed().assertTextContains(label).performClick()
+        sheet.assertIsDisplayed()
+        compose.onNodeWithTag("running-worker-w-running").assertIsDisplayed()
+        compose.onNodeWithTag("running-worker-w-queued").assertIsDisplayed()
+        shot("sheet")
+        open("s-1")
+        sheet.assertDoesNotExist()
+        bookmark.assertDoesNotExist()
+
+        open("s-3")
+        input.performTouchInput { click() }.performTextInput("Check")
+        compose.waitUntil(5_000) { imeVisible() }
+        input.assertIsFocused()
+        shot("keyboard")
+        compose.onNodeWithTag("chat-history").performTouchInput { click(Offset(3f, height * 0.5f)) }
+        compose.waitUntil(5_000) { !imeVisible() }
+        input.assertIsNotFocused().assertTextContains("Check")
+        shot("keyboard-dismissed")
+
+        input.performTouchInput { click() }
+        compose.waitUntil(5_000) { imeVisible() }
+        compose.onNodeWithTag("composer-send").assertIsEnabled().performTouchInput { click() }
+        compose.waitUntil(10_000) {
+            model.book.sessions.single { it.id == "s-3" }.messages.count { it.text == "Check" } == 1
+        }
+        open("s-1")
+        fun event(kind: String, seq: Int, text: String = "") = WorkspaceEvent(
+            seq.toString(), "chat.stream.$kind", "s-1", json("session_id" to "s-1", "bot_id" to "bot-1",
+                "turn_id" to "ux-turn", "seq" to seq, "delta" to text), "session")
+        compose.runOnIdle { model.receiveLiveStream(event("start", 0)) }
+        compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
+        bookmark.assertDoesNotExist()
+        shot("thinking")
+        compose.runOnIdle { model.receiveLiveStream(event("delta", 1, "First token")) }
+        compose.onNodeWithText("First token").assertIsDisplayed()
+        compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
+        shot("first-token")
+    }
+}

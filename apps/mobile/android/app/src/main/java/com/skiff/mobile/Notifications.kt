@@ -1,0 +1,284 @@
+package com.skiff.mobile
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+internal data class SseFrame(val event: String, val id: String?, val data: String)
+
+/** One parser per HTTP response. Comments are heartbeats, not business events. */
+internal class SseFrames {
+    private var event = "message"
+    private var id: String? = null
+    private val data = mutableListOf<String>()
+    private var size = 0
+
+    fun line(raw: String): SseFrame? {
+        val line = raw.removeSuffix("\r")
+        if (line.isEmpty()) {
+            val frame = if (data.isEmpty()) null else SseFrame(event, id, data.joinToString("\n"))
+            event = "message"; id = null; data.clear(); size = 0
+            return frame
+        }
+        if (line.startsWith(":")) return null
+        size += line.length
+        if (size > 1_048_576) throw IOException("Notification frame too large")
+        val field = line.substringBefore(':')
+        val value = line.substringAfter(':', "").removePrefix(" ")
+        when (field) {
+            "event" -> event = value.ifBlank { "message" }
+            "id" -> if ('\u0000' !in value) id = value
+            "data" -> data.add(value)
+        }
+        return null
+    }
+}
+
+internal data class WorkspaceEvent(val id: String, val type: String, val resourceId: String, val payload: JsonObject, val resourceType: String = "")
+
+/** Live text and memory save hints have their own ephemeral reducers; only durable events require REST sync. */
+internal fun WorkspaceEvent?.invalidatesWorkspace() =
+    this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") && type != MEMORY_SAVE_EVENT_TYPE)
+internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
+    type.startsWith("node.") || type == "cloud_storage.updated"
+internal fun WorkspaceEvent?.refreshesProjects() = this == null || resourceType in setOf("project", "task") ||
+    type in setOf("worker.updated", "project.updated", "task.updated")
+internal fun WorkspaceEvent?.refreshesProfile() = this == null || resourceType == "profile" ||
+    type == "profile.updated"
+
+internal data class LiveChatStream(val sessionId: String, val botId: String, val turnId: String, val seq: Int, val text: String) {
+    companion object {
+        fun from(row: JsonObject): LiveChatStream? {
+            val seq = row.str("seq").toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val ids = listOf(row.str("session_id"), row.str("bot_id"), row.str("turn_id"))
+            if (ids.any { it.isEmpty() }) return null
+            return LiveChatStream(ids[0], ids[1], ids[2], seq, row.str("text"))
+        }
+    }
+}
+internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap(), private val retired: List<String> = emptyList()) {
+    data class Entry(val stream: LiveChatStream, val ended: Boolean = false, val pending: Map<Int, String> = emptyMap()) {
+        val needsRecovery get() = pending.isNotEmpty()
+        fun drain(): Entry {
+            var sequence = stream.seq
+            val text = StringBuilder(stream.text)
+            val remaining = pending.filterKeys { it > sequence }.toMutableMap()
+            while (remaining.containsKey(sequence + 1)) text.append(remaining.remove(++sequence))
+            return copy(stream = stream.copy(seq = sequence, text = text.toString()), pending = remaining)
+        }
+    }
+    fun accept(event: WorkspaceEvent): LiveChatStreams {
+        val p = event.payload
+        val session = p.str("session_id").takeIf { it == event.resourceId && it.isNotBlank() } ?: return this
+        val bot = p.str("bot_id").takeIf { it.isNotBlank() } ?: return this
+        val turn = p.str("turn_id").takeIf { it.isNotBlank() && it !in retired } ?: return this
+        val seq = p.str("seq").toIntOrNull()?.takeIf { it >= 0 } ?: return this
+        val current = entries[session]
+        var state = this
+        if (current != null && current.stream.turnId != turn) {
+            if (event.type !in setOf("chat.stream.start", "chat.stream.snapshot")) return this
+            // An interrupt can start the next turn before the old end arrives.
+            // Retire only the previous turn; late chunks and end frames are ignored.
+            state = retire(session)
+        }
+        var next = state.entries[session] ?: Entry(LiveChatStream(session, bot, turn, -1, ""))
+        if (next.ended || next.stream.botId != bot) return this
+        next = when (event.type) {
+            "chat.stream.start" -> if (seq == 0 && next.stream.seq < 0) next.copy(stream = next.stream.copy(seq = seq)) else return this
+            "chat.stream.delta" -> if (seq > next.stream.seq && seq !in next.pending && next.pending.size < 256 && p.has("delta"))
+                next.copy(pending = next.pending + (seq to p.str("delta"))) else return this
+            "chat.stream.snapshot" -> if (seq >= next.stream.seq && p.has("text"))
+                next.copy(stream = next.stream.copy(seq = seq, text = p.str("text"))) else return this
+            "chat.stream.end" -> if (seq >= next.stream.seq) next.copy(ended = true) else return this
+            else -> return this
+        }
+        return state.copy(entries = state.entries + (session to next.drain()))
+    }
+    fun restore(streams: List<LiveChatStream>, previous: Map<String, Entry>): LiveChatStreams {
+        var state = this
+        streams.filterNot { it.turnId in retired }.forEach { stream ->
+            val id = stream.sessionId
+            val current = state.entries[id]
+            if (current != null && current.stream.turnId != stream.turnId) {
+                if (current != previous[id]) return@forEach
+                state = state.retire(id)
+            }
+            val next = state.entries[id] ?: Entry(stream)
+            if (!next.ended && stream.seq >= next.stream.seq)
+                state = state.copy(entries = state.entries + (id to next.copy(stream = stream).drain()))
+        }
+        val active = streams.map { it.sessionId }.toSet()
+        previous.forEach { (id, before) ->
+            if (id !in active && state.entries[id] == before)
+                state = state.copy(entries = state.entries + (id to before.copy(ended = true)))
+        }
+        return state
+    }
+    val activeTurns get() = entries.mapValues { it.value.stream.turnId }
+    val terminalTurns get() = entries.filterValues { it.ended }.mapValues { it.value.stream.turnId }
+    fun reconcile(sessions: List<Conversation>, endedBeforeRequest: Map<String, String>,
+                  checkedTurns: Map<String, String> = emptyMap(), changedSessions: Set<String>? = null): LiveChatStreams {
+        var state = this
+        entries.forEach { (id, entry) ->
+            val turn = entry.stream.turnId
+            val session = sessions.find { it.id == id }
+            val persisted = session?.messages?.any { it.role == "assistant" && it.turnId == turn } == true
+            // The refreshed durable turn also retires a stream if an end
+            // frame was lost (failure, cancellation or deletion).
+            val closed = checkedTurns[id] == turn && (changedSessions == null || id in changedSessions) && session?.activeTurnId != turn
+            if (persisted || closed || (entry.ended && endedBeforeRequest[id] == turn)) state = state.retire(id)
+        }
+        return state
+    }
+    fun retire(id: String): LiveChatStreams {
+        val old = entries[id] ?: return this
+        return copy(entries = entries - id, retired = (retired + old.stream.turnId).takeLast(256))
+    }
+    fun message(session: String): Message? = entries[session]?.stream?.takeIf { it.text.isNotEmpty() }
+        ?.let { Message("assistant", it.text, "stream-${it.turnId}", turnId = it.turnId) }
+}
+
+
+/** IDs identify duplicates; they are not a commit-order cursor. */
+internal class EventCursor(private val userId: String) {
+    private val seen = LinkedHashSet<String>()
+    var lastEventId: String? = null
+        private set
+
+    fun accept(frame: SseFrame): WorkspaceEvent? {
+        val body = runCatching { JsonParser.parseString(frame.data).asJsonObject }.getOrNull() ?: return null
+        val id = body.str("event_id")
+        if (id.isEmpty() || id.any { it !in '0'..'9' } || frame.id != id ||
+            body.str("type") != frame.event || body.str("user_id") != userId || !seen.add(id)) return null
+        if (seen.size > 2048) seen.remove(seen.first())
+        lastEventId = id
+        return WorkspaceEvent(id, frame.event, body.str("resource_id"), body.obj("payload") ?: JsonObject(), body.str("resource_type"))
+    }
+}
+
+/**
+ * OkHttp reads the streaming body off the main thread. Cancelling the flow
+ * cancels its Call, including a blocked read. Auth/Host match the REST gateway.
+ */
+internal class WorkspaceNotifications(
+    private val auth: AuthClient,
+    userId: String,
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false)
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
+) {
+    private val cursor = EventCursor(userId)
+    private fun frames(token: String) = callbackFlow {
+        val request = Request.Builder().url(auth.gateway.transport + "/notifications/stream")
+            .header("Authorization", "Bearer $token").header("Accept", "text/event-stream")
+            .header("Cache-Control", "no-cache").header("X-Skiff-Notification-Features", "chat-stream-v1").apply {
+                auth.gateway.hostHeader?.let { header("Host", it) }
+                cursor.lastEventId?.let { header("Last-Event-ID", it) }
+            }.build()
+        val call = http.newCall(request)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { close(e) }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use {
+                        if (!it.isSuccessful) throw ApiFailure(it.code)
+                        if (it.header("Content-Type")?.substringBefore(';')?.trim() != "text/event-stream")
+                            throw IOException("Invalid notification content type")
+                        val source = it.body?.source() ?: throw IOException("Missing notification response")
+                        val parser = SseFrames()
+                        while (!call.isCanceled() && !source.exhausted()) {
+                            val frame = parser.line(source.readUtf8LineStrict(1_048_576)) ?: continue
+                            if (trySendBlocking(frame).isFailure) break
+                        }
+                    }
+                    close()
+                } catch (e: Exception) { close(e) }
+            }
+        })
+        awaitClose { call.cancel() }
+    }
+
+    /** Null event means re-read both snapshots (ready/resync-required). */
+    suspend fun subscribe(onConnection: (Boolean) -> Unit, onEvent: (WorkspaceEvent?) -> Unit,
+                          onUnauthorized: suspend () -> Unit) {
+        var backoff = 250L
+        var rejected: String? = null
+        var retried = false
+        while (currentCoroutineContext().isActive) {
+            var token: String? = null
+            try {
+                token = rejected?.let { auth.renewRejectedToken(it) } ?: auth.notificationToken()
+                rejected = null
+                frames(token).collect { frame ->
+                    when (frame.event) {
+                        "ready" -> {
+                            val ready = runCatching { JsonParser.parseString(frame.data).asJsonObject }.getOrNull()
+                            if (ready?.str("protocol_version") != "1")
+                                throw IOException("Unsupported notification protocol")
+                            backoff = 250
+                            retried = false
+                            onConnection(true)
+                            onEvent(null)
+                        }
+                        "resync-required" -> { onEvent(null); throw IOException("Notification resync required") }
+                        else -> cursor.accept(frame)?.let(onEvent)
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: SessionExpired) { onUnauthorized(); return }
+            catch (e: ApiFailure) {
+                if (e.status == 401 && token != null && !retried) {
+                    rejected = token
+                    retried = true
+                }
+            } catch (_: Exception) {
+                // Transport loss / heartbeat timeout / EOF: REST remains available.
+            } finally { onConnection(false) }
+            delay((backoff + Random.nextLong(backoff / 5 + 1)).coerceAtMost(15_000))
+            backoff = (backoff * 2).coerceAtMost(15_000)
+        }
+    }
+}
+
+/** Coalesce bursts, but retain an invalidation that arrives while sync is suspended. */
+internal class SnapshotInvalidations {
+    private val pending = Channel<Unit>(Channel.CONFLATED)
+    fun request() { pending.trySend(Unit) }
+
+    suspend fun run(retryMillis: Long,
+                    onError: suspend (Exception) -> Unit, sync: suspend () -> Unit) {
+        var retry = false
+        while (currentCoroutineContext().isActive) {
+            val requested = if (retry) withTimeoutOrNull(retryMillis) { pending.receive() } != null
+                else { pending.receive(); true }
+            if (requested) {
+                delay(100)
+                while (pending.tryReceive().isSuccess) { /* merge waiting events */ }
+            }
+            try {
+                sync()
+                retry = false
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                retry = true
+                onError(e)
+            }
+        }
+    }
+}

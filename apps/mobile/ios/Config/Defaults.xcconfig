@@ -1,0 +1,3 @@
+SKIFF_BUNDLE_ID = com.paico.app
+SKIFF_GATEWAY_ORIGIN = https:/$()/paico.example.com
+#include? "Local.xcconfig"

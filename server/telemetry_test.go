@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func telemetryPtr[T any](v T) *T { return &v }
+
+func TestTelemetryValidation(t *testing.T) {
+	m := &protocol.NodeMetrics{CPUPercent: telemetryPtr(0.0), GPUPercent: telemetryPtr(102.0), DiskUsedBytes: telemetryPtr(uint64(90)), DiskTotalBytes: telemetryPtr(uint64(100)), Scope: "shared"}
+	for _, typ := range []string{"ios", "android", ""} {
+		if cleanMetrics(m, typ) != nil {
+			t.Fatalf("unexpected metrics for %s", typ)
+		}
+	}
+	got := cleanMetrics(m, "desktop")
+	if got == nil || got.CPUPercent == nil || *got.CPUPercent != 0 || got.GPUPercent != nil || got.Scope != "user" {
+		t.Fatalf("invalid cleaned metrics: %+v", got)
+	}
+	if got = cleanMetrics(m, "cloud"); got.Scope != "shared" {
+		t.Fatal("cloud host metrics must be shared")
+	}
+	now := time.Now()
+	q := &protocol.AgentQuota{Windows: []protocol.QuotaWindow{{Name: "missing use"}, {Name: "expired", UsedPercent: telemetryPtr(30.0), ResetsAt: telemetryPtr(now.Add(-time.Hour))}, {Name: "7天窗口", UsedPercent: telemetryPtr(0.0)}}}
+	clean := cleanQuota(q, "user", now)
+	if clean == nil || len(clean.Windows) != 1 || *clean.Windows[0].UsedPercent != 0 {
+		t.Fatalf("invalid cleaned quota: %+v", clean)
+	}
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"device_type":"android","metrics":{"cpu_percent":10},"agents":[{"enabled":true,"quota":{"windows":[{"name":"weekly","used_percent":1}]}}]}`), &row); err != nil {
+		t.Fatal(err)
+	}
+	cleanNodeRow(row)
+	if _, ok := row["metrics"]; ok || strings.Contains(string(row["agents"]), `"quota"`) {
+		t.Fatal("mobile telemetry exposed")
+	}
+}
+
+func TestTelemetryQuotaGroups(t *testing.T) {
+	for _, tc := range []struct {
+		label, group, name, wantGroup, wantName string
+		invalid                                 bool
+	}{
+		{label: "grouped", group: "  Gemini Models  ", name: "7天窗口", wantGroup: "Gemini Models", wantName: "7天窗口"},
+		{label: "legacy weekly", name: "Gemini Models · 7天窗口", wantGroup: "Gemini Models", wantName: "7天窗口"},
+		{label: "legacy five hour", name: "Claude and GPT models · 5小时窗口", wantGroup: "Claude and GPT models", wantName: "5小时窗口"},
+		{label: "explicit group wins", group: "Model group", name: "Custom · Window", wantGroup: "Model group", wantName: "Custom · Window"},
+		{label: "ungrouped", name: "7天窗口", wantName: "7天窗口"},
+		{label: "blank group", group: "  ", name: "5小时窗口", wantName: "5小时窗口"},
+		{label: "128 bytes after trim", group: " " + strings.Repeat("g", 128) + " ", name: "7天窗口", wantGroup: strings.Repeat("g", 128), wantName: "7天窗口"},
+		{label: "129 bytes", group: strings.Repeat("g", 129), name: "7天窗口", invalid: true},
+		{label: "multibyte overflow", group: strings.Repeat("组", 43), name: "7天窗口", invalid: true},
+		{label: "legacy group overflow", name: strings.Repeat("g", 129) + " · 7天窗口", invalid: true},
+		{label: "NUL group", group: "Model\x00group", name: "7天窗口", invalid: true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			q := &protocol.AgentQuota{Windows: []protocol.QuotaWindow{{Group: tc.group, Name: tc.name, UsedPercent: telemetryPtr(20.0)}}}
+			clean := cleanQuota(q, "user", time.Now())
+			if tc.invalid {
+				if clean != nil {
+					t.Fatalf("invalid group retained: %+v", clean)
+				}
+				return
+			}
+			if clean == nil || len(clean.Windows) != 1 || clean.Windows[0].Group != tc.wantGroup || clean.Windows[0].Name != tc.wantName || *clean.Windows[0].UsedPercent != 20 {
+				t.Fatalf("incorrect cleaned quota: %+v", clean)
+			}
+			body, err := json.Marshal(clean.Windows[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row map[string]json.RawMessage
+			if err := json.Unmarshal(body, &row); err != nil {
+				t.Fatal(err)
+			}
+			if _, present := row["group"]; present != (tc.wantGroup != "") {
+				t.Fatalf("incorrect optional group: %s", row["group"])
+			}
+		})
+	}
+}
+
+// Isolated schema with a real WS registration/heartbeat and both dashboard
+// endpoints. Set SKIFF_TEST_DATABASE_URL to a disposable PostgreSQL DB.
+func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
+	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set SKIFF_TEST_DATABASE_URL for PostgreSQL integration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "telemetry_test_" + id()
+	if _, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := u.Query()
+	params.Set("search_path", schema)
+	u.RawQuery = params.Encode()
+	db, err := sql.Open("postgres", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	user, subject := id(), "telemetry-test-user"
+	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
+	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'cloud',$2,'Cloud',true,'cloud'),($1,'device',$2,'Desktop',false,'desktop')`, user, subject)
+	exec(ctx, db, `INSERT INTO node_agents(user_id,node_id,id,engine,name) VALUES($1,'device',$2,'codex','Codex'),($1,'device',$3,'agy','Agy'),($1,'device',$4,'pi','Pi')`, user, id(), id(), id())
+	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
+	connectTestResource(t, a)
+	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
+	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recoverHTTP(http.HandlerFunc(a.nodeSocket)).ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+	}))
+	defer wsServer.Close()
+	connect := func(nid, typ, osVersion string, engines []string, metrics *protocol.NodeMetrics, quotas map[string]*protocol.AgentQuota) *websocket.Conn {
+		t.Helper()
+		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(wsServer.URL, "http", "ws", 1), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		err = ws.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: nid, Name: typ, OSVersion: osVersion, Engines: engines, Capabilities: &protocol.DeviceCapabilities{DeviceType: typ, SupportsAgents: len(engines) > 0, MCPCapabilities: json.RawMessage(`[]`)}, Metrics: metrics, AgentQuotas: quotas})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m protocol.Message
+		if err = ws.ReadJSON(&m); err != nil || m.Type != "registered" {
+			t.Fatalf("registration: %+v %v", m, err)
+		}
+		return ws
+	}
+	now := time.Now().UTC()
+	m := &protocol.NodeMetrics{CPUPercent: telemetryPtr(0.0), DiskUsedBytes: telemetryPtr(uint64(86)), DiskTotalBytes: telemetryPtr(uint64(117)), SampledAt: &now}
+	q := &protocol.AgentQuota{Windows: []protocol.QuotaWindow{{Name: "7天窗口", UsedPercent: telemetryPtr(10.0), ResetsAt: telemetryPtr(now.Add(time.Hour))}}, UpdatedAt: &now}
+	agyQuota := &protocol.AgentQuota{Windows: []protocol.QuotaWindow{{Group: "Gemini Models", Name: "5小时窗口", UsedPercent: telemetryPtr(14.0), ResetsAt: telemetryPtr(now.Add(time.Hour))}}, UpdatedAt: &now}
+	ws := connect("device", "desktop", "Ubuntu 24.04.1 LTS", []string{"codex", "agy"}, m, map[string]*protocol.AgentQuota{"codex": q, "agy": agyQuota})
+	defer ws.Close()
+	mobile := connect("mobile", "ios", "iOS 26.2", nil, m, nil)
+	defer mobile.Close()
+
+	heartbeat := func(metrics *protocol.NodeMetrics, quotas map[string]*protocol.AgentQuota) {
+		t.Helper()
+		if err := ws.WriteJSON(protocol.Message{Type: "heartbeat", Metrics: metrics, AgentQuotas: quotas}); err != nil {
+			t.Fatal(err)
+		}
+		var reply protocol.Message
+		if err := ws.ReadJSON(&reply); err != nil || reply.Type != "heartbeat" {
+			t.Fatalf("heartbeat not acknowledged %+v %v", reply, err)
+		}
+	}
+	m.CPUPercent = telemetryPtr(91.0)
+	q.Windows[0].UsedPercent = telemetryPtr(22.0)
+	heartbeat(m, map[string]*protocol.AgentQuota{"codex": q, "agy": agyQuota, "pi": q})
+	if !exists(ctx, db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND (metrics->>'cpu_percent')::numeric=91`, user) || !exists(ctx, db, `SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='codex' AND (quota->'windows'->0->>'used_percent')::numeric=22`, user) {
+		t.Fatal("heartbeat telemetry was not persisted")
+	}
+	if !exists(ctx, db, `SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='agy' AND quota->'windows'->0->>'group'='Gemini Models' AND quota->'windows'->0->>'name'='5小时窗口'`, user) {
+		t.Fatal("grouped quota not persisted")
+	}
+	if exists(ctx, db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device' AND engine='pi' AND quota IS NOT NULL", user) {
+		t.Fatal("unadvertised agent quota persisted")
+	}
+	read := func(handler http.HandlerFunc) []byte {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/", nil).WithContext(context.WithValue(ctx, contextKey{}, p))
+		w := httptest.NewRecorder()
+		recoverHTTP(handler).ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("API returned %d %s", w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	verify := func(data []byte, cleared bool) {
+		t.Helper()
+		var rows []map[string]json.RawMessage
+		if err := json.Unmarshal(data, &rows); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			var nid string
+			_ = json.Unmarshal(row["node_id"], &nid)
+			switch nid {
+			case "cloud":
+				if string(row["os_version"]) != `""` {
+					t.Fatalf("legacy cloud OS version: %s", row["os_version"])
+				}
+				if len(row["metrics"]) != 0 || len(row["storage_quota_bytes"]) == 0 || string(row["storage_quota_bytes"]) == "null" {
+					t.Fatalf("cloud scope/quota mismatch: %s", row["metrics"])
+				}
+			case "mobile":
+				if string(row["os_version"]) != `"iOS 26.2"` {
+					t.Fatalf("new WS registration OS version: %s", row["os_version"])
+				}
+				if _, ok := row["metrics"]; ok {
+					t.Fatal("mobile metrics exposed")
+				}
+			case "device":
+				if string(row["os_version"]) != `"Ubuntu 24.04.1 LTS"` {
+					t.Fatalf("existing WS registration OS version: %s", row["os_version"])
+				}
+				if cleared {
+					if _, ok := row["metrics"]; ok || strings.Contains(string(row["agents"]), `"quota"`) {
+						t.Fatal("unavailable telemetry was retained")
+					}
+				} else {
+					if !strings.Contains(string(row["metrics"]), `"cpu_percent":91`) || !strings.Contains(string(row["agents"]), `"used_percent":22`) {
+						t.Fatalf("device telemetry absent: %s %s", row["metrics"], row["agents"])
+					}
+					var agents []struct {
+						Engine string               `json:"engine"`
+						Quota  *protocol.AgentQuota `json:"quota"`
+					}
+					if err := json.Unmarshal(row["agents"], &agents); err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, agent := range agents {
+						if agent.Engine == "agy" {
+							found = true
+							if agent.Quota == nil || len(agent.Quota.Windows) != 1 || agent.Quota.Windows[0].Group != "Gemini Models" || agent.Quota.Windows[0].Name != "5小时窗口" {
+								t.Fatalf("grouped quota absent: %+v", agent.Quota)
+							}
+						}
+					}
+					if !found {
+						t.Fatal("agy agent absent")
+					}
+				}
+			}
+		}
+	}
+	verify(read(a.agents), false)
+	// A previously persisted snapshot must also expose normalized fields on read.
+	exec(ctx, db, `UPDATE node_agents SET quota=jsonb_set(quota #- '{windows,0,group}', '{windows,0,name}', '"Gemini Models · 5小时窗口"') WHERE user_id=$1 AND node_id='device' AND engine='agy'`, user)
+	verify(read(a.agents), false)
+	var workspace map[string]json.RawMessage
+	if err := json.Unmarshal(read(a.workspaceSnapshot), &workspace); err != nil {
+		t.Fatal(err)
+	}
+	verify(workspace["nodes"], false)
+	heartbeat(&protocol.NodeMetrics{}, map[string]*protocol.AgentQuota{"codex": nil, "agy": nil})
+	verify(read(a.agents), true)
+	// Wait for the real disconnect transaction before dropping the isolated
+	// schema; closing the client socket alone does not wait for its server handler.
+	ws.Close()
+	mobile.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id IN ('device','mobile') AND online", user) {
+		if time.Now().After(deadline) {
+			t.Fatal("test node disconnect did not settle")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

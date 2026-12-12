@@ -1,0 +1,22 @@
+import { currentLanguage } from "../preferences";
+
+export const quotaExceededCode = "CLOUD_STORAGE_QUOTA_EXCEEDED";
+export const defaultCloudQuotaBytes = 5 * 1024 ** 3;
+
+export function formatStorage(bytes: number): string {
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + " GB";
+  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
+  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return bytes.toFixed(0) + " B";
+}
+
+export function storageTone(used: number, quota: number) {
+  return used >= quota ? "full" : used / quota >= .85 ? "warning" : "normal";
+}
+
+export function quotaErrorMessage(code: unknown, lang = currentLanguage()): string | undefined {
+  if (code !== quotaExceededCode) return;
+  return lang === "en"
+    ? "Cloud storage is full. Free up unused projects or sessions and try again."
+    : "云端空间不足。请清理无用项目或会话后重试。";
+}

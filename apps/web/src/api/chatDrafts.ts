@@ -1,0 +1,146 @@
+import {useReducer, useRef} from "react";
+import {maxLocalFiles, type LocalFileRef, type Session} from "./models";
+import {emptySession} from "./sessions";
+
+export type LocalFileDraft = {
+  files: LocalFileRef[];
+  add: (files: LocalFileRef[]) => boolean | undefined;
+  remove: (path: string) => void;
+  take: () => (ok: boolean) => void;
+};
+type FileSlot = {id: string; files: LocalFileRef[]};
+
+/** Client-chosen IDs are opaque 128-bit lowercase hex, not UUID strings. */
+export function chatID() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+export type ChatDraft = {
+  accountScope: string;
+  botId: string;
+  draftSessionId: string;
+  session: Session;
+  text: string;
+  submitting: boolean;
+  clientMessageId?: string;
+  submittedText?: string;
+  firstSubmittedText?: string;
+  // The server shell is not a history row. Keep it only as a reservation
+  // for uploads (and conventional sends if an upload fails after creation).
+  prepared?: Session;
+  preparing?: Promise<Session>;
+  preparationAttempted?: boolean;
+};
+
+/** Owned by one App instance. Never serialized or included in Workspace. */
+export function useChatDrafts(accountScope: string | undefined) {
+  const registry = useRef(new Map<string,ChatDraft>());
+  // Replacing this map invalidates pending send callbacks even on re-login as the same user.
+  const texts = useRef(new Map<string, string | symbol>());
+  const fileSlots = useRef(new Map<string, FileSlot>());
+  const intents=useRef(new Map<string,{fingerprint:string;key:string}>());
+  const scope = useRef(accountScope);
+  if(scope.current!==accountScope) {
+    registry.current.clear();intents.current.clear();
+    texts.current = new Map();
+    fileSlots.current = new Map();
+    scope.current=accountScope;
+  }
+  const [,changed]=useReducer((n:number)=>n+1,0);
+  // A later delegated send must not take over the member’s existing compose slot.
+  function get(botId:string) { return [...registry.current.values()].find(d=>d.botId===botId); }
+  function byId(id:string) { return registry.current.get(id); }
+  function isCurrent(draft:ChatDraft) { return byId(draft.draftSessionId)===draft && draft.accountScope===scope.current; }
+  function update(draft:ChatDraft, patch:Partial<ChatDraft>) {
+    if(!isCurrent(draft))return;
+    Object.assign(draft,patch);changed();
+  }
+  function remove(draft:ChatDraft, preserveLocalFiles=false) {
+    if(!isCurrent(draft))return;
+    registry.current.delete(draft.draftSessionId);
+    if(!preserveLocalFiles)fileSlots.current.delete(draft.draftSessionId);
+    changed();
+  }
+  return {
+    get,byId,isCurrent,update,remove,
+    sendIntent(id:string,fingerprint:string){
+      const previous=intents.current.get(id);
+      if(previous?.fingerprint===fingerprint)return previous.key;
+      const key=chatID();intents.current.set(id,{fingerprint,key});return key;
+    },
+    finishIntent(id:string,key:string) {
+      if(intents.current.get(id)?.key===key)intents.current.delete(id);
+    },
+    composer(id:string) {
+      const entries=texts.current;
+      const setText=(value:string)=>{
+        if(entries!==texts.current)return;
+        intents.current.delete(id); // Editing starts a new intent, even if the same words are typed again.
+        if(value)entries.set(id,value);else entries.delete(id);
+        changed();
+      };
+      const current=entries.get(id);
+      return {
+        text:typeof current==="string"?current:"", setText,
+        takeText() {
+          const original=entries.get(id);
+          // This marker belongs only to this submission; editing (including deleting
+          // all newly typed text) removes it, so a late failure cannot undo edits.
+          const marker=Symbol();
+          entries.set(id,marker);changed();
+          return (ok:boolean)=>{
+            if(entries!==texts.current||entries.get(id)!==marker)return;
+            if(!ok&&typeof original==="string")entries.set(id,original);else entries.delete(id);
+            changed();
+          };
+        },
+      };
+    },
+    localFiles(id:string):LocalFileDraft {
+      let current=fileSlots.current.get(id);
+      if(!current)fileSlots.current.set(id,current={id,files:[]});
+      const slot=current;
+      const valid=()=>fileSlots.current.get(slot.id)===slot;
+      const add=(files:LocalFileRef[], restore=false)=>{
+        if(!valid())return undefined;
+        if(!files.length)return false;
+        const unique = new Map((restore?[...files,...slot.files]:[...slot.files,...files]).map(file=>[file.path,file]));
+        slot.files=[...unique.values()].slice(0,maxLocalFiles);changed();
+        return unique.size>maxLocalFiles;
+      };
+      return {
+        files:slot.files, add,
+        remove(path) {if(valid()){slot.files=slot.files.filter(f=>f.path!==path);changed();}},
+        take() {
+          if(!valid()||!slot.files.length)return ()=>{};
+          const original=slot.files;
+          slot.files=[];changed();
+          return ok=>{if(!ok)add(original,true);};
+        },
+      };
+    },
+    moveLocalFiles(from:string,to:string) {
+      const slot=fileSlots.current.get(from);
+      if(!slot)return;
+      fileSlots.current.delete(from);slot.id=to;fileSlots.current.set(to,slot);
+    },
+    pruneTexts(ids:Set<string>) {
+      for(const id of texts.current.keys())if(!ids.has(id)){texts.current.delete(id);intents.current.delete(id);}
+      for(const id of fileSlots.current.keys())if(!ids.has(id)&&!registry.current.has(id))fileSlots.current.delete(id);
+    },
+    values:()=>[...registry.current.values()],
+    open(botId:string, fresh=false) {
+      if(!scope.current)return undefined;
+      const existing=get(botId);
+      // Ordinary compose reuses the member's draft. Delegated creation must
+      // start a separate conversation without overwriting any unsent text.
+      if(existing&&!fresh)return existing;
+      const draftSessionId=chatID();
+      const draft:ChatDraft={accountScope:scope.current,botId,draftSessionId,
+        session:emptySession(draftSessionId,botId),text:"",submitting:false};
+      registry.current.set(draftSessionId,draft);changed();return draft;
+    },
+    clearBot(botId:string) {for(const draft of registry.current.values())if(draft.botId===botId)remove(draft);},
+    clear() {texts.current=new Map();fileSlots.current=new Map();registry.current.clear();intents.current.clear();changed();},
+  };
+}

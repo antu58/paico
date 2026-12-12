@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BotView } from "./BotView";
+import { useAttachmentDrafts } from "../api/attachmentDrafts";
+import { createPreviewApi } from "../api/preview";
+import { previewSeed } from "../api/seed";
+import type { Attachment, Workspace } from "../api/models";
+
+let host: HTMLDivElement, root: Root;
+let createUrl: ReturnType<typeof vi.fn>, revokeUrl: ReturnType<typeof vi.fn>;
+beforeEach(()=>{
+  (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
+  sessionStorage.clear();
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  HTMLElement.prototype.scrollTo=()=>{};
+  vi.stubGlobal("matchMedia",vi.fn(()=>({matches:false,addEventListener:()=>{},removeEventListener:()=>{}})));
+  createUrl=vi.fn(()=>"blob:attachment-preview-"+Math.random());revokeUrl=vi.fn();
+  URL.createObjectURL=createUrl;URL.revokeObjectURL=revokeUrl;
+  host=document.createElement("div");document.body.append(host);root=createRoot(host);
+});
+afterEach(()=>{act(()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();expect(document.querySelector("dialog")).toBeNull();});
+
+const scope={user_id:"user-owner",bot_id:"bot-orange",session_id:"session-architecture"};
+const photo=new File(["png"],"shot.png",{type:"image/png"});
+const doc=new File(["text attachment"],"notes.txt",{type:"text/plain"});
+const storageAmount=(state:Workspace)=>state.nodes.find(n=>n.type==="cloud")!.storage_used_bytes;
+const button=(label:string)=>host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+function paste(file:File) {
+  const event=new Event("paste",{bubbles:true,cancelable:true});
+  Object.defineProperty(event,"clipboardData",{value:{items:[{kind:"file",type:file.type,getAsFile:()=>file}],files:[file]}});
+  host.querySelector("textarea")!.dispatchEvent(event);
+}
+function drop(file:File) {
+  const event=new Event("drop",{bubbles:true,cancelable:true});Object.defineProperty(event,"dataTransfer",{value:{files:[file]}});
+  host.querySelector(".composer")!.dispatchEvent(event);
+}
+
+it("opens a multi-file picker, pastes and drops files, cancels drafts, sends only an image, previews in the portal and frees storage on session deletion",async()=>{
+  const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
+  const sendSpy=vi.fn(),notify=vi.fn(),seed=previewSeed();
+  function Harness() {
+    const [state,setState]=useState<Workspace>(seed);
+    const session=state.sessions.find(s=>s.session_id===scope.session_id);
+    const drafts=useAttachmentDrafts(api,state,()=>{void api.load().then(setState);},notify);
+    async function send(content:string,_agent:string,_dispatch?:boolean,_project?:string,attachments:Attachment[]=[]){
+      sendSpy(content,attachments,_dispatch);setState(await api.send({session_id:scope.session_id,content,agent_id:"",attachment_ids:attachments.map(a=>a.id)},()=>{}));drafts.consume(attachments);return true;
+    }
+    return <BotView state={state} bot={seed.bots[0]} session={session} sessions={state.sessions.filter(s=>s.bot_id===scope.bot_id)} selectSession={()=>{}} newSession={()=>{}} closeSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async action=>{setState(await api.mutate(action));return true;}} send={send} chatOperation={async action=>{setState(await api.mutate(action));return true;}} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={notify} openList={()=>{}} openNode={()=>{}} openProject={()=>{}} openGroup={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/>;
+  }
+  await act(async()=>root.render(<Harness/>));
+  const fileInput=host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  expect(fileInput.multiple).toBe(true);
+  const picker=vi.spyOn(fileInput,"click");act(()=>button("添加附件").click());expect(picker).toHaveBeenCalledOnce();
+  Object.defineProperty(fileInput,"files",{value:[doc]});
+  await act(async()=>fileInput.dispatchEvent(new Event("change",{bubbles:true})));
+  expect(host.querySelector(".draft-attachments")?.textContent).toContain("notes.txt");
+  expect(storageAmount(await api.load())).toBe(storageAmount(seed)!+doc.size);
+  await act(async()=>button("移除附件 notes.txt").click());
+  expect(host.querySelector(".draft-attachments")).toBeNull();
+  expect(storageAmount(await api.load())).toBe(storageAmount(seed));
+  await act(async()=>paste(photo));
+  expect(host.querySelector(".draft-attachment img")?.getAttribute("src")).toMatch(/^blob:/);
+  await act(async()=>drop(doc));
+  expect(host.querySelectorAll(".draft-attachment")).toHaveLength(2);
+  await act(async()=>button("移除附件 notes.txt").click());
+  expect(button("发送消息").disabled).toBe(false);
+  await act(async()=>button("发送消息").click());
+  expect(sendSpy).toHaveBeenCalledWith("",[expect.objectContaining({filename:"shot.png",kind:"image"})],false);
+  expect(host.querySelector(".draft-attachments")).toBeNull();
+  const image=host.querySelector<HTMLButtonElement>('.user-message button[aria-label="预览图片 shot.png"]')!;
+  expect(image.querySelector("img")?.getAttribute("src")).toMatch(/^blob:/);
+  act(()=>image.click());
+  const dialog=document.querySelector("dialog")!;
+  expect(dialog.classList.contains("attachment-preview-modal")).toBe(true);
+  expect(dialog.parentElement).toBe(document.body);
+  expect(dialog.querySelector("img")?.getAttribute("src")).toBe(image.querySelector("img")?.getAttribute("src"));
+  expect(dialog.querySelector("[style]")).toBeNull();
+  act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
+  expect(document.querySelector("dialog")).toBeNull();
+  await act(async()=>button("删除会话 架构与技术选型").click());
+  const confirm=document.querySelector("dialog")!;
+  expect(confirm.textContent).toContain("会话附件也将删除，并释放云空间");
+  await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="确认删除")!.click());
+  expect(storageAmount(await api.load())).toBe(storageAmount(seed));
+  expect(host.querySelector(".user-message img")).toBeNull();
+  expect(revokeUrl).toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it("does not leave a draft after quota rejection and shows the concise error",async()=>{
+  vi.spyOn(navigator, "language", "get").mockReturnValue("zh-CN");
+  const seeded=previewSeed();const cloud=seeded.nodes.find(n=>n.type==="cloud")!;cloud.storage_quota_bytes=cloud.storage_used_bytes;
+  const storage=new Map([["skiff.preview.v2",JSON.stringify(seeded)]]);
+  const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);
+  function Harness(){
+    const [notice,setNotice]=useState("");const drafts=useAttachmentDrafts(api,seeded,()=>{},setNotice);
+    return <><button onClick={()=>void drafts.add([doc],scope)}>upload</button><span>{notice}</span><span>{drafts.drafts.length}</span></>;
+  }
+  act(()=>root.render(<Harness/>));await act(async()=>host.querySelector("button")!.click());
+  expect(host.textContent).toContain("云端空间不足");expect(host.textContent).toMatch(/0$/);
+});
+
+it("cancels an in-flight upload by deleting the object once the server returns its ID",async()=>{
+  const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
+  const original=api.uploadAttachment, initial=storageAmount(await api.load());
+  let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
+  api.uploadAttachment=async(...args)=>{await gate;return original(...args);};
+  const deleted=vi.spyOn(api,"deleteAttachment");let pending:Promise<void>|undefined;
+  function Harness(){
+    const [state,setState]=useState<Workspace>(previewSeed());
+    const drafts=useAttachmentDrafts(api,state,()=>{void api.load().then(setState);},()=>{});
+    return <><button onClick={()=>{pending=drafts.add([photo],scope);}}>start</button>{drafts.drafts.map(d=><button key={d.key} disabled={d.removing} onClick={()=>void drafts.remove(d)}>{d.removing?"canceling":"cancel"}</button>)}</>;
+  }
+  act(()=>root.render(<Harness/>));act(()=>host.querySelector("button")!.click());
+  expect(host.textContent).toContain("cancel");act(()=>host.querySelectorAll("button")[1].click());
+  expect(host.textContent).toContain("canceling");
+  await act(async()=>{release();await pending;});
+  expect(deleted).toHaveBeenCalledOnce();expect(storageAmount(await api.load())).toBe(initial);expect(host.querySelectorAll("button")).toHaveLength(1);
+});
+
+it("restores server drafts in a fresh composer without a manual execution mode",async()=>{
+ const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
+ const attachment=await api.uploadAttachment(doc,scope);expect((await api.load()).sessions.find(s=>s.session_id===scope.session_id)?.draft_attachments).toEqual([attachment]);
+ const seed=await api.load();
+ function Harness(){const [state,setState]=useState<Workspace>(seed);const drafts=useAttachmentDrafts(api,state,()=>{void api.load().then(setState);},()=>{}),session=state.sessions.find(s=>s.session_id===scope.session_id);
+ return <BotView state={state} bot={seed.bots[0]} session={session} sessions={state.sessions} selectSession={()=>{}} newSession={()=>{}} closeSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async()=>true} send={async()=>true} chatOperation={async()=>true} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={()=>{}} openList={()=>{}} openNode={()=>{}} openProject={()=>{}} openGroup={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/>;}
+ await act(async()=>root.render(<Harness/>));expect(host.querySelector('.draft-attachments')?.textContent).toContain(doc.name);expect(host.querySelector('.composer button[aria-pressed]')).toBeNull();
+ await act(async()=>button("移除附件 notes.txt").click());expect(host.querySelector('.draft-attachments')).toBeNull();expect(host.querySelector('.composer button[aria-pressed]')).toBeNull();
+});
+
+it("validates files and reserves pending attachment slots before preparing an invisible session",async()=>{
+ const state=previewSeed(),data=new Map([["skiff.preview.v2",JSON.stringify(state)]]);
+ const api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
+ const draftScope={...scope,session_id:"a".repeat(32)},notify=vi.fn();
+ let release!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ const prepare=vi.fn(()=>gate.then(()=>api.prepareSession(draftScope.bot_id,draftScope.session_id)));
+ const upload=vi.spyOn(api,"uploadAttachment");
+ let add!:(files:File[])=>Promise<void>;
+ function Harness(){
+  const [workspace,setState]=useState<Workspace>(state);
+  const drafts=useAttachmentDrafts(api,workspace,()=>void api.load().then(setState),notify);
+  add=files=>drafts.add(files,draftScope,prepare);
+  return <span>{drafts.forScope(draftScope).length}</span>;
+ }
+ await act(async()=>root.render(<Harness/>));
+ const large=new File(["a"],"large.txt");Object.defineProperty(large,"size",{value:21*1024**2});
+ await act(async()=>add([new File([],"empty"),large]));
+ expect(prepare).not.toHaveBeenCalled();expect(upload).not.toHaveBeenCalled();
+ let pending!:Promise<void>;
+ await act(async()=>{pending=add([doc]);});
+ expect(host.textContent).toBe("1");expect(upload).not.toHaveBeenCalled();
+ expect((await api.load()).sessions.some(s=>s.session_id===draftScope.session_id)).toBe(false);
+ await act(async()=>{release();await pending;});
+ expect(upload).toHaveBeenCalledOnce();expect(host.textContent).toBe("1");
+ expect((await api.load()).sessions.find(s=>s.session_id===draftScope.session_id)?.draft_attachments).toHaveLength(1);
+});

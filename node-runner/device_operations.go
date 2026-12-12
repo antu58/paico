@@ -1,0 +1,491 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	pty "github.com/aymanbagabas/go-pty"
+)
+
+func deviceConfig(c *config) error {
+	if c.DeviceType == "" {
+		c.DeviceType = "server"
+	}
+	if c.DeviceType != "server" && c.DeviceType != "desktop" {
+		return errors.New("node-runner device_type must be server or desktop")
+	}
+	if dir := os.Getenv("SKIFF_RECEIVED_DIR"); dir != "" {
+		c.ReceivedDir = dir
+	}
+	if c.ReceivedDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		c.ReceivedDir = filepath.Join(home, "Downloads")
+	}
+	if !filepath.IsAbs(c.ReceivedDir) || filepath.Clean(c.ReceivedDir) != c.ReceivedDir {
+		return errors.New("received_dir must be an absolute clean path")
+	}
+	if addr := os.Getenv("SKIFF_VNC_ADDR"); addr != "" {
+		c.VNCAddr = addr
+	}
+	if c.VNCAddr == "" {
+		c.VNCAddr = "127.0.0.1:5900"
+	}
+	host, port, err := net.SplitHostPort(c.VNCAddr)
+	if err != nil {
+		return errors.New("invalid VNC address")
+	}
+	if strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+		c.VNCAddr = net.JoinHostPort(host, port)
+	}
+	p, err := strconv.Atoi(port)
+	ip := net.ParseIP(host)
+	if err != nil || p < 1 || p > 65535 || ip == nil || !ip.IsLoopback() {
+		return errors.New("VNC address must use a loopback IP and valid port")
+	}
+	if value := os.Getenv("SKIFF_ENABLE_REMOTE_DESKTOP"); value != "" {
+		c.EnableRemoteDesktop, err = strconv.ParseBool(value)
+		if err != nil {
+			return errors.New("invalid SKIFF_ENABLE_REMOTE_DESKTOP")
+		}
+	}
+	if value := os.Getenv("SKIFF_ENABLE_TERMINAL"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return errors.New("invalid SKIFF_ENABLE_TERMINAL")
+		}
+		c.DisableTerminal = !enabled
+	}
+	return nil
+}
+
+func (c config) capabilities() *protocol.DeviceCapabilities {
+	return &protocol.DeviceCapabilities{
+		DeviceType: c.DeviceType, SupportsAgents: true,
+		SupportsFileTransfer: true, SupportsTerminal: !c.DisableTerminal,
+		SupportsRemoteDesktop: c.EnableRemoteDesktop, MCPCapabilities: json.RawMessage("[]"),
+	}
+}
+
+type localSession struct {
+	kind   string
+	cancel context.CancelFunc
+	input  chan protocol.Message
+}
+
+type deviceOperations struct {
+	ctx             context.Context
+	conn            *connection
+	config          config
+	mu              sync.Mutex
+	sessions        map[string]*localSession
+	transfers       map[string]chan protocol.Signal
+	wg              sync.WaitGroup
+	telemetry       *nodeTelemetry
+	codexBusy       bool
+	progressReaders chan struct{}
+	probeReaders    chan struct{}
+}
+
+func newDeviceOperations(ctx context.Context, c config, token string, conn *connection) *deviceOperations {
+	if c.discovery == nil {
+		c.discovery = &agentDiscovery{}
+	}
+	return &deviceOperations{
+		ctx: ctx, conn: conn,
+		config:          c,
+		progressReaders: make(chan struct{}, 16),
+		probeReaders:    make(chan struct{}, 4),
+		sessions:        map[string]*localSession{}, transfers: map[string]chan protocol.Signal{},
+	}
+}
+
+func (d *deviceOperations) handle(m protocol.Message) bool {
+	switch m.Type {
+	case protocol.ProbeAgentsRequest:
+		if validID.MatchString(m.RequestID) {
+			d.handleProbeAgents(m.RequestID)
+		}
+	case protocol.WorkerProgressRead:
+		if validID.MatchString(m.RequestID) && validID.MatchString(m.WorkerID) {
+			// The socket reader never waits for a snapshot or socket write.
+			select {
+			case d.progressReaders <- struct{}{}:
+				d.wg.Go(func() {
+					defer func() { <-d.progressReaders }()
+					snapshot := d.conn.liveProgress.snapshot(m.WorkerID)
+					if d.ctx.Err() == nil {
+						_ = d.conn.send(protocol.Message{Type: protocol.WorkerProgressResult, RequestID: m.RequestID, WorkerID: m.WorkerID, LiveProgress: &snapshot})
+					}
+				})
+			default: // Bounded concurrent reads; the server can fall back.
+			}
+		}
+	case protocol.CodexResetCreditsRead, protocol.CodexResetCreditsConsume:
+		if validID.MatchString(m.RequestID) {
+			d.handleCodexResetCredits(m)
+		}
+	case "transfer_signal":
+		if m.Transfer != nil && m.Signal != nil {
+			d.mu.Lock()
+			queue := d.transfers[m.Transfer.ID]
+			d.mu.Unlock()
+			if queue != nil {
+				select {
+				case queue <- *m.Signal:
+				default:
+				}
+			} else if m.Signal.Type == "offer" && validTransfer(*m.Transfer) {
+				d.startTransfer(*m.Transfer, *m.Signal)
+			}
+		}
+	case "terminal_open", "desktop_open":
+		if validID.MatchString(m.SessionID) {
+			d.startSession(strings.TrimSuffix(m.Type, "_open"), m)
+		}
+	case "terminal_input", "terminal_resize", "terminal_close", "desktop_input", "desktop_close":
+		d.mu.Lock()
+		s := d.sessions[m.SessionID]
+		d.mu.Unlock()
+		if s != nil && strings.HasPrefix(m.Type, s.kind+"_") {
+			if m.Type == s.kind+"_close" {
+				s.cancel()
+			} else {
+				select {
+				case s.input <- m:
+				default:
+					s.cancel()
+				}
+			}
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+const remoteAgentProbeTimeout = 12 * time.Second
+
+func (d *deviceOperations) handleProbeAgents(requestID string) {
+	response := protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: requestID}
+	if d.config.shared != nil {
+		response.Error = protocol.AgentProbeUnavailable
+		_ = d.conn.send(response)
+		return
+	}
+	select {
+	case d.probeReaders <- struct{}{}:
+		d.wg.Go(func() {
+			defer func() { <-d.probeReaders }()
+			ctx, cancel := context.WithTimeout(d.ctx, remoteAgentProbeTimeout)
+			defer cancel()
+			var cache *agyModelsCache
+			if d.telemetry != nil {
+				cache = &d.telemetry.agyModels
+				// Bypass the periodic model TTL for explicit rescans.
+				cache.invalidate()
+			}
+			response.DetectedEngines, response.AgentProbes = reportAgentProbesWithCache(ctx, d.config, false, cache)
+			if d.ctx.Err() != nil {
+				return
+			}
+			if ctx.Err() != nil {
+				response.Error = protocol.AgentProbeTimeout
+				response.DetectedEngines, response.AgentProbes = nil, nil
+			}
+			// Select the freshest completed scan while serializing the
+			// response with heartbeats so an old snapshot cannot follow it.
+			d.conn.mu.Lock()
+			defer d.conn.mu.Unlock()
+			if response.Error == "" {
+				d.config.discovery.applyLatest(&response)
+			}
+			_ = d.conn.sendLocked(response)
+		})
+	default:
+		response.Error = protocol.AgentProbeBusy
+		_ = d.conn.send(response)
+	}
+}
+
+func (d *deviceOperations) handleCodexResetCredits(m protocol.Message) {
+	response := protocol.Message{Type: protocol.CodexResetCreditsResult, RequestID: m.RequestID}
+	d.mu.Lock()
+	if d.codexBusy {
+		d.mu.Unlock()
+		response.Error = "CODEX_RESET_BUSY"
+		_ = d.conn.send(response)
+		return
+	}
+	d.codexBusy = true
+	d.mu.Unlock()
+	d.wg.Go(func() {
+		defer func() { d.mu.Lock(); d.codexBusy = false; d.mu.Unlock() }()
+		var request *protocol.CodexResetCreditRequest
+		if m.Type == protocol.CodexResetCreditsConsume {
+			request = m.ResetCreditRequest
+			if request == nil || request.IdempotencyKey == "" || len(request.IdempotencyKey) > 128 || request.CreditID != nil && len(*request.CreditID) > 512 {
+				response.Error = "CODEX_RESET_UNAVAILABLE"
+				_ = d.conn.send(response)
+				return
+			}
+		}
+		result, err := codexResetCredits(d.ctx, d.config, request)
+		if err != nil {
+			response.Error = errCodexResetUnavailable.Error()
+			if errors.Is(err, errCodexResetTimeout) {
+				response.Error = errCodexResetTimeout.Error()
+			}
+		} else {
+			response.ResetCreditResult = result
+		}
+		if d.telemetry != nil {
+			_ = d.telemetry.publishCodexResult(d.conn, response)
+		} else {
+			_ = d.conn.send(response)
+		}
+	})
+}
+
+func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Signal) {
+	d.mu.Lock()
+	if len(d.transfers) >= 2 {
+		d.mu.Unlock()
+		_ = d.conn.send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: protocol.TransferBusy})
+		return
+	}
+	queue := make(chan protocol.Signal, 128)
+	d.transfers[t.ID] = queue
+	d.mu.Unlock()
+	d.wg.Go(func() {
+		defer func() { d.mu.Lock(); delete(d.transfers, t.ID); d.mu.Unlock() }()
+		notify := func(state, path, reason string) {
+			raw, _ := json.Marshal(map[string]any{"id": t.ID, "file_name": t.FileName, "file_size": t.FileSize, "sha256": t.SHA256, "source_node_id": t.SourceNodeID, "source_name": t.SourceName, "status": state, "saved_path": path, "error_message": reason})
+			fmt.Fprintf(os.Stdout, "SKIFF_TRANSFER_EVENT %s\n", raw)
+		}
+		send := func(m protocol.Message) error {
+			err := d.conn.send(m)
+			if err == nil && m.Type == "transfer_status" && m.Transfer.Status == "completed" {
+				notify("completed", m.Transfer.SavedPath, "")
+			}
+			return err
+		}
+		if err := receiveP2P(d.ctx, d.config.ReceivedDir, t, offer, queue, send); err != nil {
+			log.Printf("file transfer %s interrupted: %v", t.ID, err)
+			reason := transferFailureReason(err)
+			notify("failed", "", reason)
+			if d.ctx.Err() == nil {
+				_ = d.conn.send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: reason})
+			}
+		}
+	})
+}
+
+func (d *deviceOperations) startSession(kind string, m protocol.Message) {
+	c := d.config
+	closeMessage := func(message string) {
+		_ = d.conn.send(protocol.Message{Type: kind + "_close", SessionID: m.SessionID, Error: message})
+	}
+	if (kind == "terminal" && c.DisableTerminal) || (kind == "desktop" && !c.EnableRemoteDesktop) {
+		closeMessage("Device capability disabled locally")
+		return
+	}
+	ctx, cancel := context.WithCancel(d.ctx)
+	s := &localSession{kind: kind, cancel: cancel, input: make(chan protocol.Message, 64)}
+	d.mu.Lock()
+	if _, exists := d.sessions[m.SessionID]; exists || len(d.sessions) >= 4 {
+		d.mu.Unlock()
+		cancel()
+		closeMessage("Device session limit reached")
+		return
+	}
+	d.sessions[m.SessionID] = s
+	d.mu.Unlock()
+	d.wg.Go(func() {
+		defer func() {
+			cancel()
+			d.mu.Lock()
+			delete(d.sessions, m.SessionID)
+			d.mu.Unlock()
+		}()
+		output := func(data []byte) error {
+			return d.conn.send(protocol.Message{Type: kind + "_output", SessionID: m.SessionID, Data: data})
+		}
+		var err error
+		if kind == "terminal" {
+			err = runTerminal(ctx, s.input, m.Rows, m.Cols, output)
+		} else {
+			err = runDesktop(ctx, c.VNCAddr, s.input, output)
+		}
+		message := ""
+		if err != nil && ctx.Err() == nil {
+			message = err.Error()
+		}
+		closeMessage(message)
+	})
+}
+
+func terminalEnvironment() []string {
+	env := []string{"TERM=xterm-256color"}
+	for _, key := range []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "SystemRoot", "ComSpec", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
+func runTerminal(parent context.Context, input <-chan protocol.Message, rows, cols uint16, output func([]byte) error) error {
+	shell := os.Getenv("SHELL")
+	args := []string{"-i"}
+	if runtime.GOOS == "windows" {
+		shell, args = os.Getenv("ComSpec"), nil
+	}
+	if shell == "" {
+		if runtime.GOOS == "windows" {
+			shell = "cmd.exe"
+		} else {
+			shell = "/bin/sh"
+		}
+	}
+	executable, err := exec.LookPath(shell)
+	if err != nil {
+		return errors.New("local user shell unavailable")
+	}
+	term, err := pty.New()
+	if err != nil {
+		return err
+	}
+	var closeOnce sync.Once
+	closePTY := func() { closeOnce.Do(func() { _ = term.Close() }) }
+	defer closePTY()
+	if rows == 0 || cols == 0 {
+		rows, cols = 24, 80
+	}
+	if err = term.Resize(int(cols), int(rows)); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	cmd := term.CommandContext(ctx, executable, args...)
+	cmd.Env = terminalEnvironment()
+	cmd.Dir, _ = os.UserHomeDir()
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	// The shell owns the slave descriptor now. Closing our copy lets shell exit
+	// propagate to the reader without waiting for another network frame.
+	if unix, ok := term.(pty.UnixPty); ok {
+		_ = unix.Slave().Close()
+	}
+	processDone := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(processDone) }()
+	stop := context.AfterFunc(ctx, closePTY)
+	defer stop()
+	inputDone := make(chan struct{})
+	go func() {
+		defer close(inputDone)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-input:
+				switch m.Type {
+				case "terminal_input":
+					if _, err := term.Write(m.Data); err != nil {
+						cancel()
+						return
+					}
+				case "terminal_resize":
+					if m.Cols > 0 && m.Rows > 0 {
+						_ = term.Resize(int(m.Cols), int(m.Rows))
+					}
+				}
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		closePTY()
+		<-inputDone
+		<-processDone
+	}()
+	buffer := make([]byte, 32<<10)
+	for {
+		n, err := term.Read(buffer)
+		if n > 0 {
+			if err := output(buffer[:n]); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			return nil // EOF/EIO is normal when the shell or connection closes.
+		}
+	}
+}
+
+func runDesktop(parent context.Context, address string, input <-chan protocol.Message, output func([]byte) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return errors.New("VNC unavailable. Enable Screen Sharing in macOS System Settings or start the local VNC server.")
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m := <-input:
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if _, err := conn.Write(m.Data); err != nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		conn.Close()
+		<-done
+	}()
+	buffer := make([]byte, 32<<10)
+	for {
+		n, err := conn.Read(buffer)
+		if n > 0 {
+			if err := output(buffer[:n]); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}

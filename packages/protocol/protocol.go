@@ -1,0 +1,465 @@
+// Package protocol defines the shared device transport. A job references immutable
+// skill snapshots; the node verifies content hashes before using them.
+package protocol
+
+import (
+	"encoding/json"
+	"io/fs"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// LLMModelList is the public, credential-free managed model catalogue. The
+// default_model extension identifies the server's configured default.
+type LLMModelList struct {
+	Object          string     `json:"object"`
+	Data            []LLMModel `json:"data"`
+	DefaultModel    string     `json:"default_model"`
+	DefaultThinking string     `json:"default_thinking,omitempty"`
+}
+
+type LLMModel struct {
+	ID                      string   `json:"id"`
+	Object                  string   `json:"object"`
+	OwnedBy                 string   `json:"owned_by"`
+	Created                 int64    `json:"created"`
+	Name                    string   `json:"name"`
+	ContextWindow           int      `json:"context_window,omitempty"`
+	MaxTokens               int      `json:"max_tokens,omitempty"`
+	Reasoning               bool     `json:"reasoning"`
+	Input                   []string `json:"input,omitempty"`
+	IsDefault               bool     `json:"is_default,omitempty"`
+	SupportedThinkingLevels []string `json:"supported_thinking_levels,omitempty"`
+	DefaultThinking         string   `json:"default_thinking,omitempty"`
+}
+
+// NodeMetrics describes a sampled partition and machine, not a user's cloud
+// storage quota. Pointers distinguish a measured zero from missing data.
+type NodeMetrics struct {
+	CPUPercent       *float64   `json:"cpu_percent,omitempty"`
+	GPUPercent       *float64   `json:"gpu_percent,omitempty"`
+	GPUName          string     `json:"gpu_name,omitempty"`
+	GPUMemoryUsedMB  *uint64    `json:"gpu_memory_used_mb,omitempty"`
+	GPUMemoryTotalMB *uint64    `json:"gpu_memory_total_mb,omitempty"`
+	DiskUsedBytes    *uint64    `json:"disk_used_bytes,omitempty"`
+	DiskTotalBytes   *uint64    `json:"disk_total_bytes,omitempty"`
+	MemoryUsedBytes  *uint64    `json:"memory_used_bytes,omitempty"`
+	MemoryTotalBytes *uint64    `json:"memory_total_bytes,omitempty"`
+	Scope            string     `json:"scope,omitempty"`
+	SampledAt        *time.Time `json:"sampled_at,omitempty"`
+}
+
+type QuotaWindow struct {
+	Name        string     `json:"name"`
+	Group       string     `json:"group,omitempty"`
+	UsedPercent *float64   `json:"used_percent"`
+	ResetsAt    *time.Time `json:"resets_at,omitempty"`
+}
+
+type AgentQuota struct {
+	Scope     string        `json:"scope,omitempty"`
+	Label     string        `json:"label,omitempty"`
+	Windows   []QuotaWindow `json:"windows,omitempty"`
+	Summary   string        `json:"summary,omitempty"`
+	UpdatedAt *time.Time    `json:"updated_at,omitempty"`
+}
+
+// Codex reset credits are opaque, account-local identifiers. No account
+// credentials or app-server diagnostics are carried over the node transport.
+const (
+	CodexResetCreditsRead    = "codex_reset_credits_read"
+	CodexResetCreditsConsume = "codex_reset_credits_consume"
+	CodexResetCreditsResult  = "codex_reset_credits_result"
+)
+
+// A probe request carries only RequestID. The result echoes that ID and
+// carries DetectedEngines and AgentProbes (or Error on failure).
+const (
+	ProbeAgentsRequest    = "probe_agents_request"
+	ProbeAgentsResult     = "probe_agents_result"
+	AgentProbeBusy        = "AGENT_PROBE_BUSY"
+	AgentProbeTimeout     = "AGENT_PROBE_TIMEOUT"
+	AgentProbeUnavailable = "AGENT_PROBE_UNAVAILABLE"
+)
+
+type CodexResetCredit struct {
+	ID          string  `json:"id"`
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+	Status      string  `json:"status"`
+	ResetType   string  `json:"reset_type"`
+	GrantedAt   int64   `json:"granted_at"`
+	ExpiresAt   *int64  `json:"expires_at"`
+}
+
+type CodexResetCredits struct {
+	AvailableCount int                `json:"available_count"`
+	Credits        []CodexResetCredit `json:"credits"`
+}
+
+type CodexResetCreditRequest struct {
+	CreditID       *string `json:"credit_id"`
+	IdempotencyKey string  `json:"idempotency_key"`
+}
+
+type CodexResetCreditResult struct {
+	*CodexResetCredits
+	Outcome string      `json:"outcome,omitempty"`
+	Quota   *AgentQuota `json:"quota,omitempty"`
+}
+
+// DeviceCapabilities are advertised by the physical device itself.
+type DeviceCapabilities struct {
+	DeviceType            string          `json:"device_type"`
+	SupportsAgents        bool            `json:"supports_agents"`
+	SupportsFileTransfer  bool            `json:"supports_file_transfer"`
+	SupportsTerminal      bool            `json:"supports_terminal"`
+	SupportsRemoteDesktop bool            `json:"supports_remote_desktop"`
+	MCPCapabilities       json.RawMessage `json:"mcp_capabilities"`
+}
+
+type Transfer struct {
+	BytesTransferred *int64 `json:"bytes_transferred,omitempty"`
+	SourceNodeID     string `json:"source_node_id,omitempty"`
+	SourceName       string `json:"source_name,omitempty"`
+	TargetNodeID     string `json:"target_node_id,omitempty"`
+	ID               string `json:"id"`
+	FileName         string `json:"file_name"`
+	FileSize         int64  `json:"file_size"`
+	SHA256           string `json:"sha256"`
+	Status           string `json:"status,omitempty"`
+	SavedPath        string `json:"saved_path,omitempty"`
+}
+
+// Signal contains only WebRTC handshake data; file bytes travel on the peer data channel.
+type Signal struct {
+	Type      string          `json:"type"`
+	SDP       string          `json:"sdp,omitempty"`
+	Candidate json.RawMessage `json:"candidate,omitempty"`
+}
+
+const (
+	TransferFailure           = "点对点直连失败，请检查双方网络环境后重试"
+	TransferPermissionFailure = "目标设备没有写入接收目录的权限，请检查系统文件夹权限或在设置中更改接收目录"
+	TransferStorageFull       = "目标设备磁盘空间不足，请释放空间后重试"
+	TransferFilesystemFailure = "目标设备接收目录不可写或文件系统异常，请检查接收目录和磁盘"
+	TransferChecksumFailure   = "文件大小或 SHA-256 校验失败"
+	TransferDataFailure       = "文件数据不完整或格式异常，请重新发送"
+	TransferFilenameFailure   = "无法为接收文件选取可用文件名，请清理接收目录后重试"
+	TransferBusy              = "节点正在处理其他文件"
+)
+
+var DefaultSTUN = []string{"stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"}
+
+type Skill struct {
+	ID          string           `json:"skill_id"`
+	Version     int              `json:"version"`
+	Hash        string           `json:"content_hash"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	References  []SkillReference `json:"references,omitempty"`
+}
+
+type SkillReference struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	Hash string `json:"content_hash"`
+}
+
+// ValidSkillReferencePath accepts only portable relative package paths.
+// In particular a reference cannot replace the skill body or metadata.
+func ValidSkillReferencePath(p string) bool {
+	if !fs.ValidPath(p) || p == "." || len(p) > 512 || strings.ContainsAny(p, "\\:\x00\r\n") || strings.EqualFold(p, "SKILL.md") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if strings.HasPrefix(part, ".") || len(part) > 255 || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || strings.ContainsAny(part, `<>"|?*`) {
+			return false
+		}
+		// Windows devices remain reserved even with an extension.
+		base := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
+		switch base {
+		case "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+			return false
+		}
+	}
+	return true
+}
+
+type WorkerOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Style string `json:"style,omitempty"`
+}
+type WorkerQuestionPayload struct {
+	SessionRef       string         `json:"session_ref,omitempty"`
+	QuestionID       string         `json:"question_id,omitempty"`
+	Kind             string         `json:"kind"`
+	NodeID           string         `json:"node_id,omitempty"`
+	NodeName         string         `json:"node_name,omitempty"`
+	Title            string         `json:"title"`
+	Summary          string         `json:"summary"`
+	Guide            string         `json:"guide,omitempty"`
+	BlockedPath      string         `json:"blocked_path,omitempty"`
+	Options          []WorkerOption `json:"options"`
+	AllowCustomInput bool           `json:"allow_custom_input,omitempty"`
+}
+type WorkerDecisionPayload struct {
+	QuestionTitle   string `json:"question_title,omitempty"`
+	QuestionSummary string `json:"question_summary,omitempty"`
+	QuestionID      string `json:"question_id"`
+	OptionID        string `json:"option_id"`
+	OptionLabel     string `json:"option_label,omitempty"`
+	CustomInput     string `json:"custom_input,omitempty"`
+}
+type Job struct {
+	TaskID        string                  `json:"task_id,omitempty"`
+	SessionRef    string                  `json:"session_ref,omitempty"`
+	ID            string                  `json:"worker_id"`
+	UserID        string                  `json:"user_id"`
+	BotID         string                  `json:"bot_id"`
+	ProjectID     string                  `json:"project_id"`
+	NodeID        string                  `json:"node_id"`
+	Engine        string                  `json:"engine"`
+	Path          string                  `json:"local_path"`
+	Task          string                  `json:"task"`
+	Model         string                  `json:"model,omitempty"`
+	Thinking      string                  `json:"thinking,omitempty"`
+	Skills        []Skill                 `json:"skills"`
+	ResumeHistory []WorkerDecisionPayload `json:"resume_history,omitempty"`
+}
+
+const (
+	WorkerRunning         = "worker_running"
+	WorkerQuestion        = "worker_question"
+	WorkerResume          = "worker_resume"
+	WorkerCancel          = "worker_cancel"
+	WorkerCommandAck      = "worker_command_ack"
+	WorkerReconcile       = "worker_reconcile"
+	WorkerReconcileResult = "worker_reconcile_result"
+	WorkerResult          = "worker_result"
+	WorkerProgressRead    = "worker_progress_read"
+	WorkerProgressResult  = "worker_progress_result"
+	MaxWorkerSummaryBytes = 8 << 10
+)
+
+// WorkerLiveProgress is an ephemeral, read-only observation of a worker on
+// its assigned node. It is not a lifecycle update or a terminal result.
+const (
+	MaxWorkerLiveProgressBytes = 4 << 10
+	MaxWorkerProgressTailBytes = 2 << 10
+	MaxWorkerProgressEvents    = 12
+)
+
+type WorkerProgressEvent struct {
+	At      time.Time `json:"at"`
+	Type    string    `json:"type"`
+	Summary string    `json:"summary"`
+}
+
+type WorkerLiveProgress struct {
+	WorkerID        string                `json:"worker_id"`
+	Phase           string                `json:"phase"`
+	QueuePosition   int                   `json:"queue_position,omitempty"`
+	Engine          string                `json:"engine,omitempty"`
+	StartedAt       *time.Time            `json:"started_at,omitempty"`
+	ElapsedSeconds  int64                 `json:"elapsed_seconds"`
+	LastActivityAt  *time.Time            `json:"last_activity_at,omitempty"`
+	IdleSeconds     int64                 `json:"idle_seconds"`
+	CurrentActivity string                `json:"current_activity,omitempty"`
+	RecentEvents    []WorkerProgressEvent `json:"recent_events"`
+	OutputTail      string                `json:"output_tail,omitempty"`
+}
+
+func ValidWorkerProgressPhase(phase string) bool {
+	switch phase {
+	case "queued", "skills", "launch", "running", "waiting_user", "finishing", "not_found":
+		return true
+	}
+	return false
+}
+
+// BoundProgressText keeps the first or last complete UTF-8 runes within
+// the byte budget. It also drops NUL and normalizes invalid input.
+func BoundProgressText(s string, limit int, tail bool) string {
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", ""))
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	if tail {
+		start := len(s) - limit
+		for start < len(s) && !utf8.RuneStart(s[start]) {
+			start++
+		}
+		return strings.Clone(s[start:])
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return strings.Clone(s[:end])
+}
+
+// BoundWorkerLiveProgress budgets the serialized JSON too: escaping controls
+// and HTML characters can otherwise make a byte-limited text much larger.
+func BoundWorkerLiveProgress(p WorkerLiveProgress) WorkerLiveProgress {
+	p.WorkerID = BoundProgressText(p.WorkerID, 64, false)
+	p.Engine = BoundProgressText(p.Engine, 32, false)
+	p.CurrentActivity = BoundProgressText(p.CurrentActivity, 320, false)
+	p.OutputTail = BoundProgressText(p.OutputTail, MaxWorkerProgressTailBytes, true)
+	events := p.RecentEvents
+	if len(events) > MaxWorkerProgressEvents {
+		events = events[len(events)-MaxWorkerProgressEvents:]
+	}
+	p.RecentEvents = make([]WorkerProgressEvent, len(events))
+	for i, event := range events {
+		event.Type = BoundProgressText(event.Type, 16, false)
+		event.Summary = BoundProgressText(event.Summary, 160, false)
+		p.RecentEvents[i] = event
+	}
+	for {
+		b, err := json.Marshal(p)
+		// Leave room for the RPC envelope, too.
+		if err == nil && len(b) <= MaxWorkerLiveProgressBytes-256 {
+			return p
+		}
+		if len(p.RecentEvents) > 1 {
+			p.RecentEvents = p.RecentEvents[1:]
+			continue
+		}
+		if len(p.OutputTail) > 0 {
+			p.OutputTail = BoundProgressText(p.OutputTail, len(p.OutputTail)/2, true)
+			continue
+		}
+		if len(p.CurrentActivity) > 0 {
+			p.CurrentActivity = BoundProgressText(p.CurrentActivity, len(p.CurrentActivity)/2, false)
+			continue
+		}
+		// Invalid timestamps from an untrusted peer must not escape.
+		return WorkerLiveProgress{WorkerID: p.WorkerID, Phase: "not_found", RecentEvents: []WorkerProgressEvent{}}
+	}
+}
+
+type WorkerReconcileItem struct {
+	WorkerID   string `json:"worker_id"`
+	CommandID  string `json:"command_id,omitempty"`
+	DecisionID string `json:"decision_id,omitempty"`
+	Status     string `json:"status,omitempty"`
+}
+
+// BoundWorkerSummary keeps terminal summaries small, valid UTF-8 and PostgreSQL-safe.
+func BoundWorkerSummary(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", ""))
+	if len(s) <= MaxWorkerSummaryBytes {
+		return s
+	}
+	end := MaxWorkerSummaryBytes - len("…")
+	for !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "…"
+}
+
+// AgentModelCapability is the public model and thinking selector metadata.
+type AgentModelCapability struct {
+	ID                      string   `json:"id"`
+	Name                    string   `json:"name"`
+	IsDefault               bool     `json:"is_default,omitempty"`
+	SupportedThinkingLevels []string `json:"supported_thinking_levels,omitempty"`
+	DefaultThinking         string   `json:"default_thinking,omitempty"`
+}
+
+var agentModelID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:/+@-]{0,199}$`)
+
+// Model identifiers are metadata and CLI arguments, never filesystem paths.
+func ValidAgentModelID(id string) bool {
+	return agentModelID.MatchString(id) && !strings.Contains(id, "..") && !strings.Contains(id, "://") && !(len(id) > 2 && id[1:3] == ":/")
+}
+
+// Keep a full five-engine snapshot below the node WebSocket message limit.
+const MaxAgentModelCapabilities = 40
+
+func AgentThinkingLevels(engine string) []string {
+	switch engine {
+	case "codex":
+		return []string{"low", "medium", "high", "xhigh"}
+	case "claude", "zcode":
+		return []string{"off", "low", "medium", "high", "max"}
+	case "agy":
+		return []string{"low", "medium", "high", "xhigh", "max"}
+	case "pi":
+		return []string{"off", "minimal", "low", "medium", "high", "xhigh"}
+	default:
+		return nil
+	}
+}
+
+// AgentProbeStatus describes local installation and login/model readiness
+// without transmitting executable paths, arguments or credentials.
+type AgentProbeStatus struct {
+	Engine          string                 `json:"engine"`
+	Found           bool                   `json:"found"`
+	Runnable        bool                   `json:"runnable"`
+	Reason          string                 `json:"reason,omitempty"`
+	Available       bool                   `json:"available"`
+	Status          string                 `json:"status,omitempty"`
+	Version         string                 `json:"version,omitempty"`
+	Models          []AgentModelCapability `json:"models,omitempty"`
+	DefaultModel    string                 `json:"default_model,omitempty"`
+	DefaultThinking string                 `json:"default_thinking,omitempty"`
+}
+
+type Message struct {
+	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
+	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
+	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
+	WorkerProgress              bool                `json:"worker_progress,omitempty"`
+	RemoveWorkspace             bool                `json:"remove_workspace,omitempty"`
+	Path                        string              `json:"path,omitempty"`
+	CommandID                   string              `json:"command_id,omitempty"`
+	DecisionID                  string              `json:"decision_id,omitempty"`
+	SessionRef                  string              `json:"session_ref,omitempty"`
+	ConnectionID                string              `json:"connection_id,omitempty"`
+	Type                        string              `json:"type"`
+	UserID                      string              `json:"user_id,omitempty"`
+	NodeID                      string              `json:"node_id,omitempty"`
+	Name                        string              `json:"name,omitempty"`
+	OSVersion                   string              `json:"os_version,omitempty"`
+	Engines                     []string            `json:"engines,omitempty"`
+	AllowedRepos                *[]string           `json:"allowed_repos,omitempty"`
+	// Distinct from configured, enabled execution adapters.
+	DetectedEngines *[]string              `json:"detected_engines,omitempty"`
+	AgentProbes     *[]AgentProbeStatus    `json:"agent_probes,omitempty"`
+	Question        *WorkerQuestionPayload `json:"question,omitempty"`
+	Decision        *WorkerDecisionPayload `json:"decision,omitempty"`
+	WorkerID        string                 `json:"worker_id,omitempty"`
+	Status          string                 `json:"status,omitempty"`
+	// Log carries only the terminal result summary; ignored on other frames.
+	Log string `json:"log,omitempty"`
+	// nil means no active-set capability; a pointer to an empty slice means idle.
+	ActiveWorkerIDs *[]string             `json:"active_worker_ids,omitempty"`
+	Reconcile       []WorkerReconcileItem `json:"reconcile,omitempty"`
+	Job             *Job                  `json:"job,omitempty"`
+	SkillID         string                `json:"skill_id,omitempty"`
+	Version         int                   `json:"version,omitempty"`
+	Capabilities    *DeviceCapabilities   `json:"capabilities,omitempty"`
+	Metrics         *NodeMetrics          `json:"metrics,omitempty"`
+	// Keyed by advertised engine. A null value clears a previously available
+	// snapshot; an absent key leaves it unchanged until the next probe.
+	AgentQuotas        map[string]*AgentQuota   `json:"agent_quotas,omitempty"`
+	RequestID          string                   `json:"request_id,omitempty"`
+	ResetCreditRequest *CodexResetCreditRequest `json:"reset_credit_request,omitempty"`
+	ResetCreditResult  *CodexResetCreditResult  `json:"reset_credit_result,omitempty"`
+	Transfer           *Transfer                `json:"transfer,omitempty"`
+	Signal             *Signal                  `json:"signal,omitempty"`
+	SessionID          string                   `json:"session_id,omitempty"`
+	Data               []byte                   `json:"data,omitempty"`
+	Rows               uint16                   `json:"rows,omitempty"`
+	Cols               uint16                   `json:"cols,omitempty"`
+	Error              string                   `json:"error,omitempty"`
+}

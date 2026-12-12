@@ -1,0 +1,89 @@
+package com.skiff.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ManageAgentsUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun chineseLight() = verify(Language.zh, Appearance.light)
+    @Test fun englishDark() = verify(Language.en, Appearance.dark)
+
+    private fun verify(language: Language, theme: Appearance) {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        fun t(zh: String, en: String) = if (language == Language.en) en else zh
+        fun tag(value: String) = compose.onNodeWithTag(value)
+        fun ready(predicate: () -> Boolean = { true }) =
+            compose.waitUntil(10_000) { !model.busy && predicate() }
+        fun shot(scene: String) {
+            compose.waitForIdle()
+            captureUxScreenshot("manage-agents-${language.name}-${theme.name}-$scene")
+        }
+        fun select(id: String) = tag("node-row-$id").performScrollTo().performClick()
+        fun back() {
+            if (compose.onAllNodesWithContentDescription(t("返回", "Back")).fetchSemanticsNodes().isNotEmpty())
+                compose.onNodeWithContentDescription(t("返回", "Back")).performClick()
+        }
+        fun open() = tag("manage-agents").performScrollTo().assertIsDisplayed().performClick()
+        fun done() = compose.onNodeWithText(t("完成", "Done")).performClick()
+        fun mac() = model.workspace.nodes.first { it.node_id == "demo-mac" }
+
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(theme) }
+        compose.enterPreviewIfSignedOut(model)
+        ready { model.preview }
+        compose.runOnIdle { model.page = Page.Nodes }
+
+        select("cloud")
+        tag("manage-agents").assertDoesNotExist()
+        back()
+        select("demo-ios")
+        tag("manage-agents").assertDoesNotExist()
+        back()
+        select("demo-mac")
+        tag("manage-agents").performScrollTo().assertIsDisplayed()
+        shot("node")
+        open()
+        assertEquals(3, compose.onAllNodesWithText(t("已安装 · 可用", "Installed · Available")).fetchSemanticsNodes().size)
+        compose.onNodeWithText(t("请先在本机登录", "Sign in on this device first")).assertIsDisplayed()
+        compose.onNodeWithText(t("未安装", "Not installed")).assertIsDisplayed()
+        tag("agent-switch-claude").assertIsOff().assertIsNotEnabled()
+        tag("agent-switch-zcode").assertIsOff().assertIsNotEnabled()
+        val codex = tag("agent-switch-codex")
+        codex.assertIsOn().assertIsEnabled()
+        shot("online")
+        val rescan = compose.onNodeWithText(t("重新扫描", "Rescan"))
+        rescan.assertIsEnabled().performClick()
+        ready { mac().agent_probes.size == externalAgents.size }
+        codex.assertIsOn()
+        codex.performClick()
+        ready { mac().externalAgent("codex")?.enabled == false }
+        codex.assertIsOff().assertIsEnabled()
+        done()
+        tag("agent-card-codex").assertDoesNotExist()
+        open()
+        codex.assertIsOff().performClick()
+        ready { mac().externalAgent("codex")?.enabled == true }
+        codex.assertIsOn()
+        done()
+        tag("agent-card-codex").performScrollTo().assertIsDisplayed()
+        back()
+
+        select("demo-linux")
+        open()
+        compose.onNodeWithText(t("设备离线，无法扫描或启用智能体。", "Device offline. Rescan and enabling are unavailable.")).assertIsDisplayed()
+        compose.onNodeWithText(t("已安装 · 可用", "Installed · Available")).assertIsDisplayed()
+        tag("agent-switch-codex").assertIsOff().assertIsNotEnabled()
+        rescan.assertIsNotEnabled()
+        shot("offline")
+        done()
+    }
+}

@@ -1,0 +1,59 @@
+import {describe,it,expect} from "vitest";
+import {emptySession} from "./sessions";
+
+import {previewSeed} from "./seed";
+import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt} from "./workspaceSync";
+describe("SSE snapshot reconciliation",()=>{
+ it("keeps the original React state on equivalent ready/heartbeat snapshots",()=>{const state=previewSeed();expect(reconcileWorkspace(state,structuredClone(state))).toBe(state);expect(sameSnapshot({a:1,b:2},{b:2,a:1})).toBe(true);});
+ it("updates actual device and session changes while a reply is active",()=>{const previous=previewSeed(),next=structuredClone(previous),session=previous.sessions[0];next.nodes[1].online=false;next.sessions[0].title="server title";const updated=reconcileWorkspace(previous,next);expect(updated).not.toBe(previous);expect(updated.nodes[1].online).toBe(false);expect(updated.sessions[0]).toEqual({...session,title:"server title"});});
+ it("keeps a server-side close while the local chat is still streaming", () => {
+  const previous = previewSeed(), session = previous.sessions[0], next = structuredClone(previous);
+  next.sessions[0].closed_at = "2026-12-09T10:00:00Z";
+  const updated = reconcileWorkspace(previous,next).sessions[0];
+  expect(updated.closed_at).toBe(next.sessions[0].closed_at);
+  expect(updated.messages).toEqual(session.messages);
+ });
+ it("accepts the server's engine lock and current summary while streaming",()=>{
+  const previous=previewSeed(),session=previous.sessions[1],next=structuredClone(previous);
+  next.sessions[1].chat_engine="agy";
+  next.sessions[1].title="server title";
+  const updated=reconcileWorkspace(previous,next);
+  expect(updated.sessions[1]).toEqual({...session,chat_engine:"agy",title:"server title"});
+  expect(updated.sessions[1].messages).toEqual(session.messages);
+ });
+});
+
+it("merges durable user rows and collaboration cards once even before the sending response returns", () => {
+ const state = previewSeed(), origin = state.sessions[1], next = structuredClone(state);
+ const card = {message_id:"collab-card",role:"assistant" as const,created_at:"2026-12-08T00:00:01Z",content:"",
+   question_card:{kind:"bot-collaboration",collaboration:{id:"order",kind:"ask" as const,status:"running" as const,
+     title:"Review",from_bot_id:origin.bot_id,to_bot_id:"receiver",origin_session_id:origin.session_id,target_session_id:"target"}}};
+ const posted = {message_id:"local-user",role:"user" as const,content:"Progress?",created_at:"2026-12-08T00:00:00Z"};
+ next.sessions[1].messages.push(posted, card);
+ const updated = reconcileWorkspace(state,next);
+ expect(updated.sessions[1].messages.filter(m => m.message_id === posted.message_id)).toHaveLength(1);
+ expect(updated.sessions[1].messages.at(-1)).toEqual(card);
+ next.sessions[1].messages.at(-1)!.question_card!.collaboration!.status = "waiting_user";
+ next.sessions[1].needs_you = true;
+ const synced = reconcileWorkspace(updated,next);
+ expect(synced.sessions[1].needs_you).toBe(true);
+ expect(synced.sessions[1].messages.filter(m => m.message_id === card.message_id)).toHaveLength(1);
+ expect(synced.sessions[1].messages.at(-1)?.question_card?.collaboration?.status).toBe("waiting_user");
+});
+
+it("merges an absent targeted row as a deletion, without dropping other conversations",()=>{
+ const state=previewSeed(),[first,...rest]=state.sessions;
+ expect(mergeSessionDelta(state.sessions,undefined,[first.session_id])).toEqual(rest);
+ expect(mergeSessionDelta(state.sessions,[],[first.session_id])).toEqual(rest);
+ expect(mergeSessionDelta(state.sessions,undefined,undefined)).toBe(state.sessions);
+});
+
+it("promotes a first receipt once and never overwrites a later durable snapshot",()=>{
+ const state=previewSeed(),session=emptySession("a".repeat(32),state.bots[0].bot_id);
+ const message={message_id:"first",role:"user" as const,content:"Hello",created_at:session.updated_at};
+ const promoted=mergeChatReceipt(state,session,message);
+ expect(promoted.sessions.find(row=>row.session_id===session.session_id)?.messages).toEqual([message]);
+ expect(mergeChatReceipt(promoted,session,message)).toBe(promoted);
+ const latest={...promoted,sessions:promoted.sessions.map(s=>s.session_id===session.session_id?{...s,messages:[message,{...message,message_id:"next"}]}:s)};
+ expect(mergeChatReceipt(latest,session,message)).toBe(latest);
+});

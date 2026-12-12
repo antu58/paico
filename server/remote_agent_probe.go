@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/lib/pq"
+)
+
+const agentProbeTimeout = 15 * time.Second
+
+type agentProbePending struct {
+	ctx      context.Context
+	replies  chan protocol.Message
+	received bool
+}
+
+func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
+	require(validNode.MatchString(node), 404, "device not found")
+	require(node != "cloud", 403, "AGENT_PROBE_FORBIDDEN: 云电脑不支持远程扫描")
+	var owner, generation, deviceType string
+	var online, supported bool
+	err := a.db.QueryRowContext(ctx, `SELECT owner_subject,COALESCE(connection_id,''),device_type,online,supports_agents
+		FROM agent_nodes WHERE user_id=$1 AND id=$2`, p.UserID, node).Scan(&owner, &generation, &deviceType, &online, &supported)
+	require(!errors.Is(err, sql.ErrNoRows), 404, "device not found")
+	must(err)
+	require(owner == p.Subject, 403, "device owner mismatch")
+	require(supported && (deviceType == "desktop" || deviceType == "server"), 409, "AGENT_PROBE_UNAVAILABLE: 该设备不支持 Agent")
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, node)]
+	a.nodesMu.Unlock()
+	require(online && n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "AGENT_PROBE_OFFLINE: 设备离线")
+	require(n.probeAgentsSupported, 409, "AGENT_PROBE_UNSUPPORTED: 设备当前版本暂不支持远程扫描")
+
+	ctx, cancel := context.WithTimeout(ctx, agentProbeTimeout)
+	defer cancel()
+	request := protocol.Message{Type: protocol.ProbeAgentsRequest, RequestID: id()}
+	pending := &agentProbePending{ctx: ctx, replies: make(chan protocol.Message, 1)}
+	n.sessionMu.Lock()
+	connected := !n.disconnected
+	busy := len(n.probePending) >= 4 || n.probeSending >= 4
+	if connected && !busy {
+		if n.probePending == nil {
+			n.probePending = make(map[string]*agentProbePending)
+		}
+		n.probePending[request.RequestID] = pending
+		n.probeSending++
+	}
+	n.sessionMu.Unlock()
+	require(connected, 409, "AGENT_PROBE_OFFLINE: 设备连接已断开")
+	require(!busy, 409, "AGENT_PROBE_BUSY: 正在扫描，请稍后重试")
+	defer func() {
+		n.sessionMu.Lock()
+		delete(n.probePending, request.RequestID)
+		n.sessionMu.Unlock()
+	}()
+
+	// Bound the entire RPC, including time spent waiting for the socket
+	// writer. Expired queued requests never reach the device.
+	sent := make(chan error, 1)
+	go func() {
+		defer func() { n.sessionMu.Lock(); n.probeSending--; n.sessionMu.Unlock() }()
+		// The connection becomes visible at registration commit, but the
+		// runner must receive its registered acknowledgement first.
+		select {
+		case <-n.registrationDone:
+		case <-ctx.Done():
+			sent <- ctx.Err()
+			return
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			sent <- err
+			return
+		}
+		_ = n.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		sent <- n.ws.WriteJSON(request)
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+		case err := <-sent:
+			if ctx.Err() != nil {
+				fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+			}
+			require(err == nil, 409, "AGENT_PROBE_OFFLINE: 设备连接已断开")
+			sent = nil
+		case m, ok := <-pending.replies:
+			require(ctx.Err() == nil, 504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+			require(ok, 409, "AGENT_PROBE_OFFLINE: 设备连接已断开")
+			switch m.Error {
+			case protocol.AgentProbeBusy:
+				fail(409, "AGENT_PROBE_BUSY: 正在扫描，请稍后重试")
+			case protocol.AgentProbeTimeout:
+				fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+			case "AGENT_PROBE_OFFLINE":
+				fail(409, "AGENT_PROBE_OFFLINE: 设备连接已变更")
+			case "":
+			default:
+				fail(502, "AGENT_PROBE_UNAVAILABLE: 未能获取设备扫描结果")
+			}
+			require(m.AgentProbes != nil, 502, "AGENT_PROBE_UNAVAILABLE: 设备返回无效扫描结果")
+			jsonOut(w, 200, map[string]any{"node_id": node, "agent_probes": *m.AgentProbes})
+			return
+		}
+	}
+}
+
+// Consume the matched result in socket order, before a later heartbeat can
+// supersede it. An unsolicited, duplicate or expired reply cannot write
+// telemetry, and a reconnect cannot change the new generation's state.
+func (a *app) forwardAgentProbeResult(p actor, node string, n *nodeConn, m protocol.Message) {
+	n.sessionMu.Lock()
+	pending := n.probePending[m.RequestID]
+	if pending == nil || pending.received || pending.ctx.Err() != nil {
+		n.sessionMu.Unlock()
+		return
+	}
+	pending.received = true
+	n.sessionMu.Unlock()
+	if m.Error == "" {
+		detected, valid := detectedEngines(m.DetectedEngines)
+		probes, clean := nodeAgentProbes(m.AgentProbes, detected, nil)
+		if !valid || !clean || m.DetectedEngines == nil || m.AgentProbes == nil {
+			m.Error = protocol.AgentProbeUnavailable
+		} else {
+			m.Error = a.storeAgentProbeResult(pending.ctx, p, node, n, probes)
+			if m.Error == "" {
+				m.AgentProbes = &probes
+			}
+		}
+	} else if m.Error != protocol.AgentProbeBusy && m.Error != protocol.AgentProbeTimeout {
+		// Never trust arbitrary node-supplied strings as API error codes.
+		m.Error = protocol.AgentProbeUnavailable
+	}
+	n.sessionMu.Lock()
+	defer n.sessionMu.Unlock()
+	if n.probePending[m.RequestID] == pending && pending.ctx.Err() == nil {
+		pending.replies <- m
+	}
+}
+
+func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n *nodeConn, probes []protocol.AgentProbeStatus) (errorCode string) {
+	// The waiting HTTP request can expire while the DB transaction is
+	// waiting for the account lock. Cancellation rolls it back; it must
+	// not terminate the live device socket.
+	defer func() {
+		if v := recover(); v != nil {
+			if ctx.Err() != nil {
+				errorCode = protocol.AgentProbeTimeout
+			} else {
+				// Do not expose a database diagnostic or terminate the
+				// socket for a failed optional telemetry update.
+				log.Printf("agent probe persistence failed: %T", v)
+				errorCode = protocol.AgentProbeUnavailable
+			}
+		}
+	}()
+	a.nodesMu.Lock()
+	next := probeReadyEngines(n.engines, probes, false)
+	a.nodesMu.Unlock()
+	updated := false
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET detected_engines=$4,agent_probes=$5::jsonb
+			WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online AND supports_agents
+			AND id<>'cloud' AND device_type IN ('desktop','server') AND owner_subject=$6
+			AND connection_expires_at>now()
+			AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$6)`,
+			p.UserID, node, n.generation, pq.Array(foundProbeEngines(probes)), probeJSON(probes), p.Subject)
+		must(err)
+		count, err := res.RowsAffected()
+		must(err)
+		if count != 1 {
+			return
+		}
+		refreshExternalAgentReadiness(ctx, t, p.UserID, node, next)
+		notifyDeviceJoined(ctx, t, p.UserID, node)
+		updated = true
+	})
+	if !updated {
+		return "AGENT_PROBE_OFFLINE"
+	}
+	a.nodesMu.Lock()
+	n.engines = next
+	a.nodesMu.Unlock()
+	return ""
+}

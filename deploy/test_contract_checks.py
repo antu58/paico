@@ -1,0 +1,91 @@
+import unittest
+
+from contract_checks import verify_chat_queue_contract
+
+
+class ChatQueueContractTest(unittest.TestCase):
+    def setUp(self):
+        oauth = {"alternatives": [{"requirements": [
+            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
+        ]}]}
+        operations = [
+            ("POST", "/api/v1/bots/{id}/chat", "plainChat"),
+            ("POST", "/api/v1/sessions/{id}/stop", "stopChatSession"),
+            ("DELETE", "/api/v1/sessions/{id}/queue/{messageId}", "cancelQueuedMessage"),
+            ("POST", "/api/v1/sessions/{id}/queue/{messageId}/interrupt", "interruptWithQueuedMessage"),
+        ]
+        self.route = {
+            "path_prefix": "/api",
+            "upstreams": ["http://skiff-server:8080"],
+            "operations": [dict(method=method, path_template=path, operation_id=op, security=oauth)
+                           for method, path, op in operations],
+        }
+        self.contract = {"business_routes": [self.route]}
+
+    def test_accepts_authenticated_core_operations(self):
+        verify_chat_queue_contract(self.contract)
+
+    def test_rejects_missing_operation(self):
+        self.route["operations"].pop()
+        with self.assertRaises(SystemExit):
+            verify_chat_queue_contract(self.contract)
+
+    def test_rejects_public_operation(self):
+        self.route["operations"][1]["security"] = {"alternatives": [{"requirements": []}]}
+        with self.assertRaises(SystemExit):
+            verify_chat_queue_contract(self.contract)
+
+    def test_rejects_wrong_upstream(self):
+        self.route["upstreams"] = ["http://skiff-bot-runtime:8090"]
+        with self.assertRaises(SystemExit):
+            verify_chat_queue_contract(self.contract)
+
+
+class SearchContractTest(unittest.TestCase):
+    def test_search_requires_exact_oauth_operation(self):
+        from contract_checks import verify_search_contract
+        oauth = {"alternatives": [{"requirements": [
+            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
+        ]}]}
+        operation = dict(method="GET", path_template="/api/v1/search",
+                         operation_id="searchWorkspace", security=oauth)
+        route = dict(path_prefix="/api", upstreams=["http://skiff-server:8080"],
+                     operations=[operation])
+        contract = dict(business_routes=[route])
+        verify_search_contract(contract)
+        for key, wrong in [("method", "POST"), ("path_template", "/api/search"),
+                           ("operation_id", "search"), ("security", {"alternatives": [{"requirements": []}]})]:
+            original = operation[key]
+            operation[key] = wrong
+            with self.assertRaises(SystemExit):
+                verify_search_contract(contract)
+            operation[key] = original
+        route["operations"].append(dict(operation, security={"alternatives": [{"requirements": []}]}))
+        with self.assertRaises(SystemExit):
+            verify_search_contract(contract)
+        route["operations"].pop()
+        route["upstreams"] = ["http://skiff-bot-runtime:8090"]
+        with self.assertRaises(SystemExit):
+            verify_search_contract(contract)
+
+
+class BrowserSessionGatewayTest(unittest.TestCase):
+    def test_browser_session_uses_identity_cookie_auth(self):
+        from contract_checks import verify_browser_session_gateway
+        host = "skiff.example.test"
+        route = {"service": "identity", "hosts": [host], "path_prefix": "/oauth2",
+                 "upstreams": ["http://identity-provider:18081"], "auth_mode": "disabled"}
+        gateway = {"system_routes": [dict(route, path_prefix="/"), route]}
+        verify_browser_session_gateway(gateway, host)
+        for key, wrong in [("upstreams", ["http://skiff-server:8080"]),
+                           ("auth_mode", "required"), ("strip_prefix", True),
+                           ("hosts", ["other.example.test"])]:
+            original = route.copy()
+            route[key] = wrong
+            with self.assertRaises(SystemExit):
+                verify_browser_session_gateway(gateway, host)
+            route.clear()
+            route.update(original)
+        gateway["system_routes"].append(dict(route, path_prefix="/oauth2/browser-session", service="skiff"))
+        with self.assertRaises(SystemExit):
+            verify_browser_session_gateway(gateway, host)

@@ -1,0 +1,27 @@
+import type { Session } from "../api/models";
+
+/** One compact status indicator, ordered by activity, attention and unread state. */
+export function SessionStatusRing({ session, lang = "zh" }: {
+  session: Pick<Session, "status" | "needs_you" | "has_unread" | "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id">;
+  lang?: "zh" | "en";
+}) {
+  const status = session.collaboration_needs_you ? "attention"
+    : session.collaboration_unread ? "complete-unread"
+    : (session.active_turn_id || session.status === "running" || session.background_running) ? "running"
+    : session.needs_you ? "attention"
+    : session.has_unread ? "complete-unread"
+    : "complete-read";
+  const labels = {
+    running: { zh: "进行中", en: "Running" },
+    attention: { zh: "需要你", en: "Needs you" },
+    "complete-unread": { zh: "完成（未读）", en: "Completed (unread)" },
+    "complete-read": { zh: "已完成", en: "Completed" },
+  };
+  const label = labels[status][lang];
+  return (
+    <svg className={`session-status-ring ${status}`} data-status={status} width="15" height="15" viewBox="0 0 16 16" role="img" aria-label={label}>
+      <title>{label}</title>
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.7" pathLength="100" strokeDasharray={status === "running" ? "68 32" : status === "attention" ? "75 25" : undefined} strokeLinecap="round" transform="rotate(-90 8 8)" />
+    </svg>
+  );
+}

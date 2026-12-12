@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  
+          <!-- 森灵芽：头顶舒展双嫩叶 + 圆润森绿团 -->
+          <rect x="122" y="54" width="12" height="42" rx="6" fill="#52B582"/>
+          <ellipse cx="94" cy="54" rx="34" ry="18" transform="rotate(-18 94 54)" fill="#8CE07A"/>
+          <ellipse cx="162" cy="54" rx="34" ry="18" transform="rotate(18 162 54)" fill="#7AD486"/>
+          <path d="M36 156 C34 108 72 80 128 80 C184 80 222 108 220 156 C218 198 182 222 128 222 C74 222 38 198 36 156 Z" fill="#6ACBA6"/>
+        
+  
+      <rect x="96.8" y="141.0" width="14.5" height="22.0" rx="7.2" fill="#161926"/>
+      <rect x="144.8" y="141.0" width="14.5" height="22.0" rx="7.2" fill="#161926"/>
+    
+</svg>

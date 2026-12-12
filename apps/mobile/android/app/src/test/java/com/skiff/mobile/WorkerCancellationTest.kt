@@ -1,0 +1,99 @@
+package com.skiff.mobile
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class WorkerCancellationTest {
+    @Test fun exactPostRequestAndSessionConvergenceAcrossActiveWorkers() = runBlocking {
+        val preview = PreviewEndpoint(true)
+        val requests = mutableListOf<Triple<String, String, JsonObject?>>()
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                requests.add(Triple(path, method, body))
+                return preview.request(path, method, body)
+            }
+        }
+        val repo = Repository(endpoint, "preview")
+        val initial = repo.load()
+        val sessionId = "s-3"
+        val session = initial.sessions.single { it.id == sessionId }
+        assertEquals("running", session.status)
+        assertEquals(setOf("queued", "running"), session.workers.map { it.status }.toSet())
+        val card = session.messages.single { it.id == "m-3-worker" }
+        assertTrue(card.isWorkerOnly)
+        assertTrue(card.copy(text = " \n ").isWorkerOnly)
+        assertTrue(card.copy(workers = emptyList()).isWorkerOnly)
+        assertFalse(card.copy(text = "Legacy task explanation").isWorkerOnly)
+        assertFalse(card.copy(interrupted = true).isWorkerOnly)
+        assertTrue(session.messages.last().text.isNotBlank())
+        assertTrue(session.messages.last().linkedWorkerIds.isEmpty())
+        for ((id, remainingStatus) in listOf("w-queued" to "running", "w-running" to "idle")) {
+            repo.cancelWorker(id)
+            assertEquals(Triple("/api/v1/workers/$id/cancel", "POST", null), requests.last())
+            val snapshot = repo.load()
+            val refreshed = snapshot.sessions.single { it.id == sessionId }
+            assertEquals("canceled", snapshot.workers.single { it.id == id }.status)
+            assertEquals("canceled", refreshed.workers.single { it.id == id }.status)
+            assertEquals("canceled", refreshed.messages.single { it.id == "m-3-worker" }.workers.single { it.id == id }.status)
+            assertEquals(refreshed.messages, repo.conversationMessages(sessionId))
+            assertEquals(remainingStatus, refreshed.status)
+            assertFalse(refreshed.needsYou)
+            assertEquals(initial.sessions.filterNot { it.id == sessionId }, snapshot.sessions.filterNot { it.id == sessionId })
+        }
+        val settled = repo.load().sessions.single { it.id == sessionId }
+        assertTrue(settled.workers.all { !it.active })
+        repo.deleteConversation(sessionId)
+        assertFalse(repo.load().sessions.any { it.id == sessionId })
+    }
+
+    @Test fun waitingWorkerCancellationSettlesOnlyItsOwnPendingDecision() = runBlocking {
+        val repo = Repository(PreviewEndpoint(false), "preview")
+        val initial = repo.load()
+        for (kind in listOf("permission", "decision")) {
+            val session = initial.sessions.single { it.id == "s-worker-$kind" }
+            val question = session.messages.single().question_card!!.worker_decision!!
+            assertEquals("waiting_user", session.workers.single().status)
+            assertTrue(session.needsYou)
+            repo.cancelWorker(question.worker_id)
+            val snapshot = repo.load()
+            val settled = snapshot.sessions.single { it.id == session.id }
+            assertEquals("canceled", snapshot.workers.single { it.id == question.worker_id }.status)
+            assertEquals("canceled", settled.workers.single().status)
+            assertEquals("canceled", settled.messages.single().card_status)
+            assertFalse(settled.messages.single().pendingWorkerDecision)
+            assertEquals("idle", settled.status)
+            assertFalse(settled.needsYou)
+            assertEquals(settled.messages, repo.conversationMessages(session.id))
+            assertEquals(409, (runCatching { repo.submitWorkerDecision(session.id, question, "cancel") }.exceptionOrNull() as ApiFailure).status)
+            if (kind == "permission") {
+                assertEquals(initial.sessions.single { it.id == "s-worker-decision" },
+                    snapshot.sessions.single { it.id == "s-worker-decision" })
+            }
+        }
+    }
+
+    @Test fun unknownOrTerminalWorkerDoesNotMutatePreview() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true), "preview")
+        val initial = repo.load()
+        assertEquals(404, (runCatching { repo.cancelWorker("missing") }.exceptionOrNull() as ApiFailure).status)
+        assertEquals(409, (runCatching { repo.cancelWorker("w-1") }.exceptionOrNull() as ApiFailure).status)
+        val after = repo.load()
+        assertEquals(initial.workers, after.workers)
+        assertEquals(initial.sessions, after.sessions)
+    }
+
+    @Test fun workerIdIsEncodedAsAnIndividualPathSegment() = runBlocking {
+        val endpoint = object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                assertEquals("/api/v1/workers/a%2Fb%20c%3F/cancel", path)
+                assertEquals("POST", method)
+                assertNull(body)
+                return JsonObject()
+            }
+        }
+        Repository(endpoint, "preview").cancelWorker("a/b c?")
+    }
+}

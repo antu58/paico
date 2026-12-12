@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#4E8F6B"/>
+  <g transform="translate(128, 128) scale(0.78) translate(-128, -128)">
+    
+          <!-- 大熊猫：深炭灰圆耳 + 清透瓷白圆润脸（在 #e2e5ea 亮底与 #23252a 暗底皆清晰分明） -->
+          <circle cx="58" cy="74" r="34" fill="#2A303E"/>
+          <circle cx="198" cy="74" r="34" fill="#2A303E"/>
+          <path d="M32 148 C30 94 70 64 128 64 C186 64 226 94 224 148 C222 196 184 220 128 220 C72 220 34 196 32 148 Z" fill="#F7F9FC"/>
+        
+    
+      <rect x="94.5" y="128.5" width="15.0" height="23.0" rx="7.5" fill="#161926"/>
+      <rect x="146.5" y="128.5" width="15.0" height="23.0" rx="7.5" fill="#161926"/>
+    
+  </g>
+</svg>

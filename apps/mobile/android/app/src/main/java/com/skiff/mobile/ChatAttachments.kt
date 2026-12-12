@@ -1,0 +1,298 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.skiff.mobile
+
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val attachmentAuthoritySuffix = ".attachments"
+
+@Composable
+internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var cameraPath by rememberSaveable { mutableStateOf("") }
+    var cameraUri by rememberSaveable { mutableStateOf("") }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)) { uris ->
+        val target = model.attachmentPickerTarget
+        model.attachmentPickerTarget = null
+        if (uris.isNotEmpty() && target != null) model.addAttachments(uris, target.bot, target.conversation)
+    }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = model.attachmentPickerTarget
+        model.attachmentPickerTarget = null
+        if (uris.isNotEmpty() && target != null) model.addAttachments(uris, target.bot, target.conversation)
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val file = cameraPath
+        val uri = cameraUri
+        cameraPath = ""; cameraUri = ""
+        val target = model.attachmentPickerTarget
+        model.attachmentPickerTarget = null
+        if (success && uri.isNotBlank() && target != null) model.addAttachments(listOf(Uri.parse(uri)), target.bot, target.conversation)
+        else if (file.isNotBlank()) File(file).delete()
+    }
+
+    Box {
+        LinearIconAction(
+            glyph = "+",
+            description = model.t("添加附件", "Add attachments"),
+            onClick = {
+                model.ensureAttachmentSession {
+                    menu = true
+                }
+            },
+            enabled = enabled,
+            modifier = Modifier.size(40.dp)
+        )
+        LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            LinearDropdownItem(text = model.t("相册", "Photo library"), onClick = {
+                menu = false
+                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            })
+            LinearDropdownItem(text = model.t("拍照", "Take photo"), onClick = {
+                menu = false
+                runCatching {
+                    val folder = File(model.storage.attachments, "camera").apply { mkdirs() }
+                    val file = File.createTempFile("photo-", ".jpg", folder)
+                    cameraPath = file.absolutePath
+                    val uri = FileProvider.getUriForFile(context, context.packageName + attachmentAuthoritySuffix, file)
+                    cameraUri = uri.toString()
+                    camera.launch(uri)
+                }.onFailure {
+                    if (cameraPath.isNotBlank()) File(cameraPath).delete()
+                    cameraPath = ""; cameraUri = ""
+                    Toast.makeText(context, model.t("无法打开相机", "Camera unavailable"), Toast.LENGTH_SHORT).show()
+                }
+            })
+            LinearDropdownItem(text = model.t("文件", "Files"), onClick = {
+                menu = false
+                runCatching { files.launch(arrayOf("*/*")) }.onFailure {
+                    Toast.makeText(context, model.t("无法打开文件选择器", "File picker unavailable"), Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+    }
+}
+
+@Composable
+internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: List<AttachmentDraft>) {
+    if (drafts.isEmpty()) return
+    LazyRow(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(drafts, key = { it.localId }) { draft ->
+            Surface(shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp) {
+                Row(
+                    Modifier.widthIn(min = 148.dp, max = 188.dp).padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val image = draft.attachment?.takeIf { it.kind == "image" && !it.deleting }
+                    Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
+                        if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize(), false)
+                        else if (draft.sourceUri != null && draft.uploading) LocalDraftImage(draft.sourceUri, Modifier.fillMaxSize())
+                        else if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+                        else Text("▤", color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(draft.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
+                        Text(
+                            when {
+                                draft.error != null -> draft.error
+                                draft.attachment?.deleting == true -> model.t("删除未完成，可重试", "Deletion incomplete; retry")
+                                draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + cloudStorageBytes(draft.sizeBytes) else ""
+                                else -> cloudStorageBytes(draft.sizeBytes)
+                            },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (draft.error != null) linear.danger else linear.secondary
+                        )
+                    }
+                    LinearIconAction(
+                        glyph = "×",
+                        description = model.t("移除附件 ", "Remove attachment ") + draft.filename,
+                        onClick = { model.cancelAttachment(draft.localId) },
+                        enabled = model.canCancelAttachment(draft.localId),
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Decode bounded-size bitmap data; untrusted image dimensions cannot allocate a full-size thumbnail. */
+private fun bitmapSample(width: Int, height: Int, maxPixels: Int): Int {
+    var sample = 1
+    while (maxOf(width, height) / sample > maxPixels && sample < (1 shl 28)) sample *= 2
+    return sample
+}
+
+@Composable
+private fun LocalDraftImage(uri: Uri, modifier: Modifier) {
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver = context.contentResolver
+                if (resolver.getType(uri)?.substringBefore(';') !in setOf("image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"))
+                    return@runCatching null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                val options = BitmapFactory.Options().apply { inSampleSize = bitmapSample(bounds.outWidth, bounds.outHeight, 240) }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
+            }.getOrNull()
+        }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            ?: CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+    }
+}
+
+private fun decodeAttachmentBitmap(bytes: ByteArray, maxPixels: Int): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val config = BitmapFactory.Options().apply { inSampleSize = bitmapSample(bounds.outWidth, bounds.outHeight, maxPixels) }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, config)?.asImageBitmap()
+}
+
+@Composable
+private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Attachment, modifier: Modifier, large: Boolean) {
+    var failed by remember(attachment.id, large) { mutableStateOf(false) }
+    val bitmap by produceState<ImageBitmap?>(null, model.workspace.account?.user_id, sessionId, attachment.id, large) {
+        value = null
+        failed = false
+        try {
+            val bytes = model.attachmentBytes(attachment)
+            value = bytes?.let { withContext(Dispatchers.IO) { decodeAttachmentBitmap(it, if (large) 2560 else 480) } }
+            failed = value == null
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val decoded = bitmap
+        if (decoded != null) Image(
+            decoded, contentDescription = attachment.filename, modifier = Modifier.fillMaxSize(),
+            contentScale = if (large) ContentScale.Fit else ContentScale.Crop
+        )
+        else if (failed) Text(
+            if (large) model.t("无法加载图片", "Unable to load image") else "▧",
+            color = linear.secondary, style = MaterialTheme.typography.bodySmall
+        )
+        else CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+    }
+}
+
+@Composable
+internal fun MessageAttachments(model: AppModel, sessionId: String, attachments: List<Attachment>) {
+    if (attachments.isEmpty()) return
+    var selected by remember(sessionId) { mutableStateOf<Attachment?>(null) }
+    val context = LocalContext.current
+    val coroutine = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        attachments.forEach { attachment ->
+            if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
+                Surface(
+                    shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp,
+                    modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth().height(152.dp)
+                        .clickable { selected = attachment }
+                        .semantics { contentDescription = model.t("预览图片 ", "Preview image ") + attachment.filename }
+                ) {
+                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize(), false)
+                }
+            } else {
+                var downloading by remember(attachment.id) { mutableStateOf(false) }
+                Surface(
+                    shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp,
+                    modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().clickable(enabled = !downloading) {
+                        coroutine.launch {
+                            downloading = true
+                            try {
+                                val file = model.downloadAttachment(attachment) ?: error("missing attachment")
+                                val uri = FileProvider.getUriForFile(context, context.packageName + attachmentAuthoritySuffix, file)
+                                val mime = attachment.mime_type.substringBefore(';').trim().lowercase().let {
+                                    if (it in setOf("text/html", "application/xhtml+xml", "image/svg+xml")) "application/octet-stream"
+                                    else it.ifBlank { "application/octet-stream" }
+                                }
+                                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    clipData = ClipData.newRawUri(attachment.filename, uri)
+                                }
+                                context.startActivity(Intent.createChooser(intent, model.t("打开文件", "Open file")))
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { Toast.makeText(context, model.t("无法下载或打开文件", "Unable to download or open file"), Toast.LENGTH_SHORT).show() }
+                            finally { downloading = false }
+                        }
+                    }.semantics { contentDescription = model.t("下载并打开 ", "Download and open ") + attachment.filename }
+                ) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (downloading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+                        else Text("▤", color = linear.secondary)
+                        Column(Modifier.weight(1f)) {
+                            Text(attachment.filename, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
+                            Text(cloudStorageBytes(attachment.size_bytes), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text("↓", color = linear.secondary)
+                    }
+                }
+            }
+        }
+    }
+    selected?.let { attachment ->
+        KeyboardDismissDialog(onDismissRequest = { selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder,
+                shadowElevation = if (linear.dark) 16.dp else 10.dp, tonalElevation = 0.dp,
+                modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = 660.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            attachment.filename, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        LinearIconAction("×", model.t("关闭图片", "Close image")) { selected = null }
+                    }
+                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxWidth().weight(1f, fill = true), true)
+                    Text(cloudStorageBytes(attachment.size_bytes), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}

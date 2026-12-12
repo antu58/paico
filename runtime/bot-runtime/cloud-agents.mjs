@@ -1,0 +1,495 @@
+import { spawn } from "node:child_process";
+import { access, lstat, open, readdir, realpath, mkdir, writeFile, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { probeManagedQuota } from "./managed-quota.mjs";
+
+export const engines = ["codex","claude","agy","zcode"];
+export const engineKeys = {
+  codex:["OPENAI_API_KEY"],claude:["ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN"],
+  agy:["GEMINI_API_KEY","GOOGLE_API_KEY"],zcode:["ZCODE_API_KEY"]
+};
+const proxyKeys = ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy"];
+export const configFiles = {
+  codex:[".codex/auth.json",".codex/config.toml",".codex/models_cache.json"],
+  claude:[".claude/.credentials.json",".claude/settings.json",".claude.json"],
+  agy:[".gemini/antigravity-cli/antigravity-oauth-token",".gemini/oauth_creds.json",".gemini/credentials.json",".gemini/settings.json",".gemini/antigravity-cli/settings.json"],
+  zcode:[".zcode/auth.json",".zcode/config.json",".zcode/settings.json",".config/zcode/config.json"]
+};
+export const thinkingLevels = {codex:["low","medium","high","xhigh"],claude:["off","low","medium","high","max"],agy:["low","medium","high","xhigh","max"],zcode:["off","low","medium","high","max"]};
+export const validModel = id=>typeof id==="string"&&/^[A-Za-z0-9_][A-Za-z0-9_.:/+@-]{0,199}$/.test(id)&&!id.includes("..")&&!id.includes("://")&&!/^.:\//.test(id);
+const object = value=>value&&typeof value==="object"&&!Array.isArray(value)?value:{};
+const json = value=>{try{return JSON.parse(value)}catch{return null}};
+const field = (obj,key)=>typeof obj?.[key]==="string"?obj[key].trim():"";
+const digest = value=>createHash("sha256").update(value).digest("hex");
+const directory = async path=>{try{return (await lstat(path)).isDirectory()&&!((await lstat(path)).isSymbolicLink())}catch{return false}};
+
+export async function agentLocation(env=process.env) {
+  const dir=env.CLOUD_AGENTS_DIR||"";
+  const candidate=dir&&join(dir,"home");
+  const home=candidate&&await directory(candidate)?candidate:env.CLOUD_AGENTS_HOME||env.HOME||"/tmp";
+  const paths=[...(dir?[join(dir,"bin"),join(dir,"home",".local","bin"),join(dir,"home",".npm-global","bin")]:[]),...(env.PATH||"").split(delimiter)].filter(isAbsolute);
+  return {dir,home:await realpath(home).catch(()=>home),paths:[...new Set(paths)]};
+}
+export async function resolveAgent(engine,location) {
+  if(!engines.includes(engine))return null;
+  for(const base of location.paths){
+    const file=join(base,engine);
+    try{
+      const resolved=await realpath(file);
+      if(!(await lstat(resolved)).isFile())continue;
+      await access(resolved,constants.X_OK);
+      return {file,resolved};
+    }catch{}
+  }
+  return null;
+}
+export function agentEnv(engine,home,path,env=process.env) {
+  const result={HOME:home,PATH:path,LANG:"C.UTF-8",LC_ALL:"C.UTF-8",TERM:"dumb",NO_COLOR:"1"};
+  for(const key of engineKeys[engine])if(env[key])result[key]=env[key];
+  for(const key of proxyKeys){
+    const value=env[key];
+    if(typeof value==="string"&&value.length>0&&!/[\0\r\n]/.test(value))result[key]=value;
+  }
+  return result;
+}
+// Metadata and credentials are bounded, regular files, never followed through
+// symlinks (including parent components).
+export async function readAgentFile(home,relative,max=2<<20) {
+  let file=home;
+  try{
+    const parts=relative.split("/");
+    for(let i=0;i<parts.length;i++){
+      file=join(file,parts[i]);
+      const info=await lstat(file);
+      if(i<parts.length-1?!info.isDirectory():!info.isFile()||info.size>max)return "";
+    }
+    const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    try{
+      const info=await handle.stat();
+      if(!info.isFile()||info.size>max)return "";
+      const buf=Buffer.alloc(info.size);
+      const {bytesRead}=await handle.read(buf,0,buf.length,0);
+      return buf.subarray(0,bytesRead).toString("utf8");
+    }finally{await handle.close()}
+  }catch{return ""}
+}
+const authKeys = /^(access.?token|refresh.?token|id.?token|api.?key|token|key|access|password|secret|auth|authorization|.*_api_key|.*_auth_token)$/i;
+function authValues(value,values,depth=0) {
+  if(depth>20||!value||typeof value!=="object")return;
+  for(const [key,v] of Object.entries(value)){
+    if(authKeys.test(key)&&typeof v==="string"&&v.trim())values.add(v.trim());
+    else if(typeof v==="object")authValues(v,values,depth+1);
+  }
+}
+function hasAuth(value) {const values=new Set();authValues(value,values);return values.size>0}
+const decodeCredential = value=>{try{return decodeURIComponent(value)}catch{return value}};
+function proxySecrets(value,secrets){
+  if(typeof value!=="string"||!value)return;
+  let url;try{url=new URL(value)}catch{return}
+  if(!url.username&&!url.password)return;
+  const user=decodeCredential(url.username),password=decodeCredential(url.password);
+  // Cover full URLs as well as raw/decoded credentials printed separately
+  // by CLI libraries. Keep proxy hosts without credentials visible.
+  for(const item of [value,url.password,password,url.username+":"+url.password,user+":"+password,...(!url.password?[url.username,user]:[])])
+    if(item)secrets.add(item);
+}
+export async function agentConfiguration(engine,location,env=process.env) {
+  const files=new Map(),secrets=new Set();
+  for(const name of configFiles[engine]){
+    const body=await readAgentFile(location.home,name);
+    if(!body)continue;
+    files.set(name,body);
+    const decoded=json(body);
+    if(decoded!==null)authValues(decoded,secrets);
+    else if(name.endsWith(".toml")){
+      for(const line of body.split("\n")){
+        const m=line.match(/^\s*([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]+)"|'([^']+)')/);
+        if(m&&authKeys.test(m[1]))secrets.add(m[2]||m[3]);
+      }
+    }
+    if(name.endsWith("oauth-token")){
+      const token=agyToken(body);
+      if(typeof token==="string"&&token)secrets.add(token);
+    }
+  }
+  for(const name of engineKeys[engine])if(env[name])secrets.add(env[name]);
+  for(const name of proxyKeys)proxySecrets(env[name],secrets);
+  // Service secrets are never passed through, but also redact them if echoed
+  // by a prompt or a malicious CLI.
+  for(const [name,value] of Object.entries(env))
+    if(/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|SKIFF_CALLBACK_URL|^FILE_)/i.test(name)&&value)secrets.add(value);
+  return {files,secrets};
+}
+export function redactor(secrets=[],paths=[]) {
+  const literals=[...new Set(secrets)].filter(v=>typeof v==="string"&&v.length>0).sort((a,b)=>b.length-a.length);
+  const locations=[...new Set(paths)].filter(v=>typeof v==="string"&&v.length>1).sort((a,b)=>b.length-a.length);
+  return (value,{preserveProjectPaths=false,preserveEngineeringText=false}={})=>{
+    let text=String(value??"").replaceAll("\0","");
+    for(const item of literals)text=text.replaceAll(item,"[redacted]");
+    for(const path of locations){
+      const pattern=path.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+      text=text.replace(new RegExp(pattern+"(?:[/\\\\][^\\s\"'`<>),;]*)?","g"),"[redacted-path]");
+    }
+    // Personal memory tools use exact runtime protection. Ordinary
+    // engineering descriptions and user paths are not credential guesses.
+    if(preserveEngineeringText)return text;
+    // Also cover credentialed URLs not present in the configuration.
+    text=text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s"<>?#]+@/gi,"$1[redacted]@");
+    text=text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,"[redacted]")
+      .replace(/(?:authorization\s*[:=]\s*(?:bearer|basic|oauth)\s+|(?:bearer|oauth)\s+|(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|oauth[ _-]?token|token|password|passwd|secret|BOT_RUNTIME_SECRET|PI_RUNTIME_SECRET|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)/gi,"[redacted]")
+      .replace(/(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[A-Za-z0-9_.-]{12,})/g,"[redacted]");
+    // Only a trusted owner project context_note may opt out of generic
+    // filesystem masking. Known private runtime paths and secrets above
+    // remain redacted even for that field.
+    if(preserveProjectPaths)return text;
+    return text
+      // Remove absolute filesystem paths, not provider/model IDs or URLs.
+      .replace(/file:\/\/\/[^\s"'`<>),;]+/gi,"[redacted-path]")
+      .replace(/(^|[\s"'=`:(\[])(?:\/(?!\/)[^\s"'`<>),;\]]+|[A-Za-z]:[\\/][^\s"'<>),;\]]+)/g,"$1[redacted-path]");
+  };
+}
+function agyToken(raw) {
+  raw=raw.trim();
+  if(!raw)return false;
+  const decoded=json(raw);
+  if(decoded!==null)return typeof decoded==="string"?decoded.trim():hasAuth(decoded);
+  return !/^[{["]/.test(raw)&&!/[\s\p{Cc}]/u.test(raw)?raw:false;
+}
+const loginError = text=>/not logged in|not authenticated|please log in|login required|unauthorized|sign in required/i.test(text);
+async function probeCommand(engine,executable,location,args,clean,env) {
+  return new Promise(resolve=>{
+    let child;
+    try{
+      child=spawn(executable,args,{cwd:location.home,env:agentEnv(engine,location.home,location.paths.join(delimiter),env),detached:true,stdio:["ignore","pipe","pipe"]});
+    }catch{
+      resolve({ok:false,output:"",login:false});return;
+    }
+    let failed=false,stdout="",stderr="";
+    const kill=()=>{if(child.pid)try{process.kill(-child.pid,"SIGKILL")}catch{}};
+    const timer=setTimeout(()=>{failed=true;kill()},args[0]==="--version"?2000:8000);
+    const collect=(chunk,prior)=>{
+      if(prior.length+chunk.length>128<<10){failed=true;kill();return prior}
+      return prior+chunk;
+    };
+    child.stdout.setEncoding("utf8").on("data",chunk=>stdout=collect(chunk,stdout));
+    child.stderr.setEncoding("utf8").on("data",chunk=>stderr=collect(chunk,stderr));
+    child.on("error",()=>{failed=true});
+    child.once("close",code=>{
+      clearTimeout(timer);kill();
+      const login=args[0]==="models"&&loginError(stdout+"\n"+stderr);
+      const ok=!failed&&code===0&&!login;
+      // Never surface raw diagnostics; sanitize stdout before parsing or caching.
+      resolve({ok,output:login?"not logged in":ok?clean(stdout):"",login});
+    });
+  });
+}
+function toml(raw) {
+  const result={};
+  for(const line of (raw||"").split("\n")){
+    if(line.trim().startsWith("["))break;
+    const m=line.match(/^\s*(model|model_reasoning_effort)\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$/);
+    if(m)result[m[1]]=m[2]||m[3];
+  }
+  return result;
+}
+const agyOrchestrator=id=>/^gemini-pro-orchestrator(?:-|$)/i.test(id);
+function agyVariant(id) {
+  const match=!agyOrchestrator(id)&&id.match(/-(low|medium|high|xhigh|max)$/i);
+  const family=match?id.slice(0,-match[0].length):id;
+  return match&&validModel(family)?[family,match[1].toLowerCase()]:[id,""];
+}
+function agyFamilies(models) {
+  const families=new Map();
+  for(const [id,name] of models){
+    const [family,level]=agyVariant(id);
+    const cleanName=level?(name===id?family:name.replace(/\s*\(default\)\s*$/i,"").replace(/\s*\((low|medium|high|xhigh|max)\)\s*$/i,"").trim()||family):name;
+    if(!families.has(family))families.set(family,{name:cleanName,raw:new Map(),plain:false});
+    const item=families.get(family);
+    if(level){
+      if(!item.raw.has(level))item.raw.set(level,id);
+      if(item.name===family)item.name=cleanName;
+    }else{item.plain=true;item.name=cleanName}
+  }
+  return families;
+}
+function agyCapabilities(d,model,preferred) {
+  const [defaultFamily,defaultLevel]=agyVariant(model);
+  const families=agyFamilies(d.models);
+  const ids=[...families.keys()];
+  if(ids.length>40){
+    ids.length=40;
+    if(defaultFamily&&!ids.includes(defaultFamily))ids[39]=defaultFamily;
+  }
+  const models=ids.sort().map(id=>{
+    const {name,raw,plain}=families.get(id),is_default=id===defaultFamily;
+    const supported=agyOrchestrator(id)?[]:thinkingLevels.agy.filter(level=>plain||raw.has(level));
+    const candidates=[is_default?defaultLevel:"",preferred,"medium","high",...supported];
+    return {id,name,is_default,supported_thinking_levels:supported,default_thinking:candidates.find(level=>supported.includes(level))||""};
+  });
+  return {default_model:defaultFamily,default_thinking:models.find(m=>m.is_default)?.default_thinking??preferred,models};
+}
+export function agyModelArguments(model,thinking,families) {
+  if(agyOrchestrator(model))return [model,""];
+  const [family,suffix]=agyVariant(model);
+  const item=families?.get(family);
+  const effort=thinkingLevels.agy.includes(thinking)?thinking:!thinking&&!suffix&&!item?.plain?item?.defaultThinking||"":"";
+  if(suffix){
+    const target=effort&&effort!==suffix&&item?.raw.get(effort);
+    return target?[target,effort]:[model,suffix];
+  }
+  return [item?.raw.get(effort)||model,effort];
+}
+export function cachedAgyFamilies(executable,location,files,env) {
+  return agyCache?.key===agyCacheKey(executable,location,files,env)?agyCache.families:undefined;
+}
+function discovery(clean,limit=40) {
+  const models=new Map();
+  let defaultModel="",defaultThinking="";
+  const add=(id,name)=>{
+    if(!validModel(id)||clean(id)!==id||models.size>=limit&&!models.has(id))return;
+    const display=typeof name==="string"&&name.length<=128&&!/[\/\\\p{Cc}]/u.test(name)&&!/\[redacted(?:-path)?\]/.test(name)&&clean(name)===name?name:id;
+    models.set(id,display||id);
+  };
+  return {models,add,get defaultModel(){return defaultModel},set defaultModel(v){defaultModel=v},get defaultThinking(){return defaultThinking},set defaultThinking(v){defaultThinking=v},
+    rows(rows){
+      if(!Array.isArray(rows))return;
+      for(const row of rows){
+        if(typeof row==="string")add(row);
+        else if(row&&typeof row==="object"){
+          const id=field(row,"id")||field(row,"slug")||field(row,"model");
+          add(id,field(row,"name"));
+          if(!defaultModel&&(row.is_default===true||row.default===true))defaultModel=id;
+        }
+      }
+    }};
+}
+let agyCache=null, snapshotCache=null, inFlight=null;
+const agyCacheKey=(executable,location,files,env)=>digest(JSON.stringify([executable,location.home,...configFiles.agy.slice(0,3).map(name=>digest(files.get(name)||"")),...[...engineKeys.agy,...proxyKeys].map(name=>digest(env[name]||""))]));
+async function agyModels(executable,location,files,rescan,clean,env) {
+  const key=agyCacheKey(executable,location,files,env);
+  if(!rescan&&agyCache?.key===key&&Date.now()-agyCache.at<300000)return agyCache.value;
+  const value=await probeCommand("agy",executable,location,["models"],clean,env);
+  agyCache={key,at:Date.now(),value};
+  return value;
+}
+const hasEnv = (engine,env)=>engineKeys[engine].some(key=>!!env[key]?.trim());
+async function probe(engine,location,rescan,configuration,allSecrets,env) {
+  const p={engine,found:false,runnable:false,available:false,status:"not_installed",version:"",default_model:"",default_thinking:"",models:[]};
+  const executable=await resolveAgent(engine,location);
+  if(!executable)return {p};
+  p.found=true;p.status="unavailable";
+  const {files}=configuration;
+  const clean=redactor(allSecrets,[location.dir,location.home,executable.file,executable.resolved]);
+  // Reserve the public 40-model limit for families, not effort variants.
+  const modelLimit=engine==="agy"?240:40;
+  const d=discovery(clean,modelLimit), cfg=name=>object(json(files.get(name)));
+  let rawAgyFamilies;
+  const version=probeCommand(engine,executable.file,location,["--version"],clean,env);
+  let ready=hasEnv(engine,env);
+  if(engine==="codex"){
+    ready||=Object.keys(cfg(".codex/auth.json")).length>0;
+    const c=toml(files.get(".codex/config.toml"));
+    d.defaultModel=c.model||"";d.defaultThinking=c.model_reasoning_effort||"";
+    d.rows(cfg(".codex/models_cache.json").models);
+  }else if(engine==="claude"){
+    const login=cfg(".claude.json");
+    ready||=hasAuth(cfg(".claude/.credentials.json"))||hasAuth(login)||!!field(login.oauthAccount,"accountUuid");
+    const c=cfg(".claude/settings.json");
+    d.defaultModel=field(c,"model")||"sonnet";d.defaultThinking=field(c,"effortLevel");
+    d.rows(["sonnet","opus","haiku"]);
+  }else if(engine==="agy"){
+    ready||=!!agyToken(files.get(configFiles.agy[0])||"")||hasAuth(cfg(configFiles.agy[1]))||hasAuth(cfg(configFiles.agy[2]));
+    const result=await agyModels(executable.file,location,files,rescan,clean,env);
+    if(result.login)ready=false;
+    const data=json(result.output);
+    if(data!==null){
+      d.rows(Array.isArray(data)?data:data.models);
+      d.defaultModel=field(data,"default_model")||d.defaultModel;d.defaultThinking=field(data,"default_thinking");
+    }else for(const line of result.output.split("\n")){
+      const [id,name=""]=line.trim().split("\t").map(v=>v.trim());
+      if(/^(gemini|claude|gpt)-/.test(id)){
+        d.add(id,name);
+        if(/\(default\)$/i.test(name)&&!d.defaultModel)d.defaultModel=id;
+      }
+    }
+    rawAgyFamilies=agyFamilies(d.models);
+    for(const name of configFiles.agy.slice(3)){
+      const c=cfg(name);
+      d.defaultModel=field(c,"model")||field(c.model,"name")||field(c,"defaultModel")||d.defaultModel;
+      d.defaultThinking=["effort","thinking","thinkingLevel","defaultThinkingLevel","reasoningEffort"].map(k=>field(c,k)).find(Boolean)||field(c.model,"effort")||d.defaultThinking;
+    }
+    ready||=d.models.size>0;
+  }else{
+    const c=configFiles.zcode.slice(1).map(cfg).find(v=>Object.keys(v).length)||{};
+    ready||=hasAuth(cfg(".zcode/auth.json"))||hasAuth(c);
+    d.defaultModel=field(c,"model");d.defaultThinking=field(c,"thinking");d.rows(c.models);
+  }
+  const v=await version;
+  const number=v.output.match(/\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b/)?.[0]||"";
+  if(number.length<=64&&clean(number)===number)p.version=number;
+  if(ready&&v.ok){p.available=p.runnable=true;p.status="available"}
+  let model=validModel(d.defaultModel)&&clean(d.defaultModel)===d.defaultModel?d.defaultModel:"";
+  if(model&&!d.models.has(model)){
+    const family=engine==="agy"?agyVariant(model)[0]:model;
+    // Do not invent a raw variant when settings reference a known family.
+    // Preserve the suffix for default-level selection if it is supported.
+    if(!(engine==="agy"&&rawAgyFamilies.has(family))){
+      if(d.models.size===modelLimit)d.models.delete([...d.models.keys()].at(-1));
+      d.add(model);
+    }
+  }
+  model ||= [...d.models.keys()][0]||"";
+  const levels=thinkingLevels[engine],preferred=levels.includes(d.defaultThinking)?d.defaultThinking:"medium";
+  if(engine==="agy"){
+    Object.assign(p,agyCapabilities(d,model,preferred));
+    for(const cap of p.models){
+      const family=rawAgyFamilies.get(cap.id);
+      if(family)family.defaultThinking=cap.default_thinking;
+    }
+    agyCache.families=rawAgyFamilies;
+  }else {
+    p.default_model=model;p.default_thinking=preferred;
+    p.models=[...d.models.keys()].sort().map(id=>({id,name:id,is_default:id===model,supported_thinking_levels:levels,default_thinking:preferred}));
+  }
+  return {p,executable,clean};
+}
+const percent = v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100;
+const windowName = n=>n%1440===0?n/1440+"天窗口":n%60===0?n/60+"小时窗口":n+"分钟窗口";
+export function parseCodexRateLimit(line,now=Date.now()) {
+  if(!line.includes('"rate_limits"'))return null;
+  const event=json(line),at=Date.parse(event?.timestamp);
+  if(event?.type!=="event_msg"||event.payload?.type!=="token_count"||!event.payload.rate_limits||!Number.isFinite(at)||at>now+60000)return null;
+  const windows=[];
+  for(const w of [event.payload.rate_limits.primary,event.payload.rate_limits.secondary]){
+    if(!w||!percent(w.used_percent)||!Number.isSafeInteger(w.window_minutes)||w.window_minutes<=0)continue;
+    const reset=Number(w.resets_at)*1000;
+    if(reset>0?reset<=now||reset>8640000000000000:at+w.window_minutes*60000<=now)continue;
+    windows.push({name:windowName(w.window_minutes),used_percent:w.used_percent,...(reset>0?{resets_at:new Date(reset).toISOString()}:{})});
+  }
+  return {at,quota:windows.length?{scope:"shared",updated_at:new Date(at).toISOString(),windows}:null};
+}
+async function latestCodexQuotaEvent(home,now) {
+  const files=[],stack=[join(home,".codex","sessions")];
+  let entries=0;
+  if(!await directory(join(home,".codex")))return null;
+  while(stack.length&&entries<20000){
+    const dir=stack.pop();
+    if(!await directory(dir))continue;
+    for(const entry of await readdir(dir,{withFileTypes:true}).catch(()=>[])){
+      if(++entries>20000)break;
+      const path=join(dir,entry.name);
+      if(entry.isDirectory())stack.push(path);
+      else if(entry.isFile()&&entry.name.endsWith(".jsonl")){
+        const info=await lstat(path).catch(()=>null);
+        if(info?.isFile())files.push({path,size:info.size,mtime:info.mtimeMs});
+      }
+    }
+  }
+  files.sort((a,b)=>b.mtime-a.mtime);
+  let best=null,budget=16<<20;
+  for(const {path,size,mtime} of files){
+    if(budget<=0||best&&mtime<best.at)break;
+    const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK).catch(()=>null);
+    if(!handle)continue;
+    try{
+      const info=await handle.stat();
+      if(!info.isFile()||info.size!==size)continue;
+      const n=Math.min(size,budget,4<<20),buf=Buffer.alloc(n);
+      budget-=n;
+      const {bytesRead}=await handle.read(buf,0,n,size-n);
+      if(bytesRead!==n)continue;
+      const lines=buf.toString("utf8").split("\n");
+      if(size>n)lines.shift();
+      for(let i=lines.length-1;i>=0;i--){
+        const found=parseCodexRateLimit(lines[i],now);
+        if(found){if(!best||found.at>best.at)best=found;break}
+      }
+    }finally{await handle.close()}
+  }
+  return best;
+}
+// Workers never merge their isolated transcripts or refreshed credentials
+// into the shared login HOME. Publish only the validated rate-limit event
+// fields, so real cloud executions contribute to the shared usage snapshot.
+let codexUsageTail=Promise.resolve();
+export async function recordCodexUsage(workerHome,location) {
+  const event=await latestCodexQuotaEvent(workerHome,Date.now());
+  if(!event||!location.dir||await realpath(join(location.dir,"home")).catch(()=>null)!==location.home)return;
+  const persist=async()=>{
+    let dir=location.home;
+    for(const name of [".codex","sessions"]){
+      dir=join(dir,name);
+      await mkdir(dir,{mode:0o700}).catch(error=>{if(error.code!=="EEXIST")throw error});
+      if(!await directory(dir))throw new Error("Invalid Codex quota metadata directory");
+    }
+    const target=join(dir,".skiff-cloud-quota.jsonl");
+    const prior=parseCodexRateLimit(await readAgentFile(location.home,".codex/sessions/.skiff-cloud-quota.jsonl"),Date.now());
+    if(prior&&prior.at>event.at)return;
+    const limits={};
+    for(const [i,w] of (event.quota?.windows||[]).entries()){
+      const m=w.name.match(/^(\d+)(天|小时|分钟)窗口$/);
+      if(!m)continue;
+      limits[i===0?"primary":"secondary"]={used_percent:w.used_percent,window_minutes:Number(m[1])*({"天":1440,"小时":60,"分钟":1}[m[2]]),...(w.resets_at?{resets_at:Date.parse(w.resets_at)/1000}:{})};
+    }
+    const body=JSON.stringify({timestamp:new Date(event.at).toISOString(),type:"event_msg",payload:{type:"token_count",rate_limits:limits}})+"\n";
+    const temp=join(dir,".skiff-quota-"+randomUUID());
+    try{await writeFile(temp,body,{flag:"wx",mode:0o600});await rename(temp,target)}
+    finally{await rm(temp,{force:true})}
+  };
+  const task=codexUsageTail.then(persist);
+  codexUsageTail=task.catch(()=>{});
+  await task;
+}
+export function parseAgyQuota(output,now=Date.now(),clean=redactor()) {
+  const windows=[],seen=new Set();
+  for(const line of output.split("\n")){
+    const [group,label,remaining,reset,...rest]=line.trim().split("\t").map(v=>v.trim());
+    if(rest.length||!group||group.length>128||/[\/\\\p{Cc}]/u.test(group)||/\[redacted(?:-path)?\]/.test(group)||clean(group)!==group)continue;
+    const name=label==="Weekly Limit Remaining"?"7天窗口":label==="Five Hour Limit Remaining"?"5小时窗口":"";
+    if(!name||!/^\d+(?:\.\d+)?%$/.test(remaining||"")||!/^\d{4}-\d\d-\d\dT/.test(reset||""))continue;
+    const value=Number(remaining.slice(0,-1)),at=Date.parse(reset);
+    if(!percent(value)||!Number.isFinite(at)||at>0&&at<=now)continue;
+    const key=group+"\0"+name;
+    if(seen.has(key))continue;
+    seen.add(key);
+    windows.push({group,name,used_percent:100-value,...(at>0?{resets_at:new Date(at).toISOString()}:{})});
+  }
+  return windows.length?{scope:"shared",updated_at:new Date(now).toISOString(),windows}:null;
+}
+async function scan(rescan) {
+  const env={...process.env};
+  const location=await agentLocation(env);
+  const configurations=await Promise.all(engines.map(engine=>agentConfiguration(engine,location,env)));
+  const allSecrets=new Set(configurations.flatMap(c=>[...c.secrets]));
+  const managedQuota=probeManagedQuota(rescan,env);
+  const results=await Promise.all(engines.map((engine,i)=>probe(engine,location,rescan,configurations[i],allSecrets,env)));
+  const quotas={},now=Date.now();
+  const codex=results[0],agy=results[2];
+  if(codex.p.found){
+    const value=(await latestCodexQuotaEvent(location.home,now))?.quota;
+    if(value)quotas.codex=value;
+  }
+  if(agy.p.available){
+    const usage=await probeCommand("agy",agy.executable.file,location,["usage"],agy.clean,env);
+    const value=parseAgyQuota(usage.output,Date.now(),agy.clean);
+    if(value)quotas.agy=value;
+  }
+  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p),quotas,managed_quota:[await managedQuota]};
+}
+export async function probeCloudAgents(rescan=false) {
+  // Serialize refreshes, including explicit rescan, to avoid spawning a
+  // storm of CLI processes when multiple requests arrive together.
+  if(rescan!==true&&snapshotCache&&Date.now()-snapshotCache.at<60000)return snapshotCache.value;
+  if(inFlight){
+    await inFlight.catch(()=>{});
+    return probeCloudAgents(rescan);
+  }
+  inFlight=scan(rescan);
+  try{
+    const value=await inFlight;
+    snapshotCache={at:Date.now(),value};
+    return value;
+  }finally{inFlight=null}
+}

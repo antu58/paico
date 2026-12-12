@@ -1,0 +1,661 @@
+name: skiff-dev
+
+x-identity: &identity
+  image: ${IDENTITY_IMAGE:-ghcr.io/hoewo/identity-provider@sha256:a80016226bd3793edaccaa99f91c767af251586ad15f6cbaf3643a3e27289750}
+  mem_limit: 192m
+  env_file: ["${SKIFF_SECRETS_DIR:?}/notify-channels.env"]
+  environment: &identity-env
+    IDENTITY_ENV: production
+    IDENTITY_KEY_ID: skiff-dev-signing-key-1
+    IDENTITY_ADDR: :18081
+    IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+    IDENTITY_LOGIN_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/login
+    IDENTITY_DEFAULT_LOGIN_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/login
+    IDENTITY_ACCOUNT_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/account/
+    IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS: ${SKIFF_PUBLIC_ORIGIN:?}/skiff/operations/
+    IDENTITY_ACCOUNT_FRONTEND_CLIENT_ID: identity-account-frontend
+    IDENTITY_PROJECT_NAME: 派派协作 · PaiCo
+    IDENTITY_SELF_LOGIN_ENABLED: "true"
+    IDENTITY_AUTO_REGISTRATION_ENABLED: "false"
+    IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER: ${IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER:?}
+    IDENTITY_BOOTSTRAP_ADMIN_NAME: 派派协作管理员
+    IDENTITY_BOOTSTRAP_PUBLIC_CLIENTS_FILE: /etc/skiff/public-clients.json
+    IDENTITY_BOOTSTRAP_CONFIDENTIAL_CLIENTS_FILE: /etc/skiff/confidential-clients.json
+    IDENTITY_SIGNING_KEY_ENCRYPTION_KEY: ${IDENTITY_KEY:?run up.sh}
+    IDENTITY_PROVIDER_SECRET_ENCRYPTION_KEY: ${PROVIDER_KEY:?run up.sh}
+    IDENTITY_TRUSTED_PROXY_CIDRS: 172.31.57.10/32,172.31.57.13/32
+    IDENTITY_REDIS_KEY_PREFIX: skiff-dev-identity
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    POSTGRES_DB: identity
+    POSTGRES_USER: identity
+    POSTGRES_PASSWORD: ${IDENTITY_DB_PASSWORD:?run up.sh}
+    POSTGRES_SSLMODE: disable
+    REDIS_ADDR: redis:6379
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?run up.sh}
+    REDIS_TLS_ENABLED: "false"
+    GATEWAY_RESOURCE_SECRET: ${GATEWAY_RESOURCE_SECRET:?run up.sh}
+    FILE_SEED_CLIENT_SECRET: ${FILE_SEED_CLIENT_SECRET:?run up.sh}
+    USER_AVATAR_DIRECTORY_CLIENT_SECRET: ${USER_AVATAR_DIRECTORY_CLIENT_SECRET:?run render.py}
+    FILE_INTROSPECTION_CLIENT_SECRET: ${FILE_INTROSPECTION_CLIENT_SECRET:?run up.sh}
+    RELEASE_FILE_CLIENT_SECRET: ${RELEASE_FILE_CLIENT_SECRET:?run render.py}
+    RELEASE_FILE_INTROSPECTION_SECRET: ${RELEASE_FILE_INTROSPECTION_SECRET:?run render.py}
+  networks: [backend]
+
+x-identity-web: &identity-web
+  restart: unless-stopped
+  image: skiff-dev-identity-web:local
+  mem_limit: 128m
+  environment:
+    WEB_GATEWAY_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}
+    WEB_PUSH_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}/push
+    WEB_RELEASE_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}/release
+    WEB_IDENTITY_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}
+    WEB_ACCOUNT_PUBLIC_URL: ${SKIFF_PUBLIC_ORIGIN:?}/account/
+    WEB_OPERATIONS_PUBLIC_URL: ${SKIFF_PUBLIC_ORIGIN:?}/skiff/operations/
+    WEB_PROJECT_NAME: 派派协作 · PaiCo
+  networks: [backend]
+
+services:
+  event-broker:
+    extends: {file: ../events/compose.yml, service: event-broker}
+  event-init:
+    extends: {file: ../events/compose.yml, service: event-init}
+  edge-nginx:
+    restart: unless-stopped
+    image: nginx:1.27.2-alpine
+    mem_limit: 128m
+    ports: ["443:443", "8443:8443"]
+    volumes:
+      - ${SKIFF_SECRETS_DIR:?}/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${SKIFF_SECRETS_DIR:?}/tls:/etc/nginx/tls:ro
+    networks:
+      backend: {ipv4_address: 172.31.57.11}
+    depends_on:
+      gateway: {condition: service_healthy}
+      release-gateway: {condition: service_healthy}
+      skiff-web: {condition: service_healthy}
+      identity-login: {condition: service_healthy}
+      identity-account: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8081/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  identity-login:
+    <<: *identity-web
+    build:
+      context: ${SKIFF_IDENTITY_WEB_CONTEXT:-${NETWORK_BASE_DIR:?}}
+      dockerfile: skiff-identity-web.Dockerfile
+      args:
+        SKIFF_PUBLIC_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}
+        WEB_PUSH_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}/push
+        WEB_RELEASE_ORIGIN: ${SKIFF_PUBLIC_ORIGIN:?}/release
+  identity-account:
+    <<: *identity-web
+  skiff-web:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/dev/web.Dockerfile
+    mem_limit: 64m
+    networks: [backend]
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1/skiff/]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  postgres:
+    restart: unless-stopped
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bootstrap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run up.sh}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?run up.sh}
+      SKIFF_DB_PASSWORD: ${SKIFF_DB_PASSWORD:?run up.sh}
+    mem_limit: 640m
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../local/init-db.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U bootstrap"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    restart: unless-stopped
+    mem_limit: 192m
+    image: redis:7.4.10-alpine
+    command: [redis-server, --appendonly, "yes", --requirepass, "${REDIS_PASSWORD:?run up.sh}"]
+    volumes: [redis-data:/data]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, redis-cli, -a, "${REDIS_PASSWORD}", ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  identity-migrate:
+    <<: *identity
+    entrypoint: [/usr/local/bin/identity-migrate]
+    command: [up]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  identity-bootstrap:
+    <<: *identity
+    entrypoint: [/usr/local/bin/identity-bootstrap]
+    command: [up]
+    volumes:
+      - ${SKIFF_SECRETS_DIR:?}/public-clients.json:/etc/skiff/public-clients.json:ro
+      - ${SKIFF_SECRETS_DIR:?}/confidential-clients.json:/etc/skiff/confidential-clients.json:ro
+    depends_on:
+      identity-migrate: {condition: service_completed_successfully}
+  identity-provider:
+    restart: unless-stopped
+    <<: *identity
+    depends_on:
+      identity-bootstrap: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:18081/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  gateway:
+    restart: unless-stopped
+    mem_limit: 192m
+    image: ${GATEWAY_IMAGE:-ghcr.io/hoewo/gateway@sha256:97ac814d6edc073936efea6ec429efdc05e259ed66b203a2c3729493ec795941}
+    command: [-config, /etc/skiff/gateway.json]
+    environment:
+      GATEWAY_ENV: development
+      GATEWAY_REDIS_ADDR: redis:6379
+      GATEWAY_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      GATEWAY_REDIS_KEY_PREFIX: skiff-dev-gateway
+      GATEWAY_RESOURCE_SECRET: ${GATEWAY_RESOURCE_SECRET}
+    volumes:
+      - ${SKIFF_SECRETS_DIR:?}/../generated/gateway.json:/etc/skiff/gateway.json:ro
+      - ${SKIFF_SECRETS_DIR:?}/../generated/runtime-contract.json:/etc/skiff/runtime-contract.json:ro
+    networks:
+      backend: {ipv4_address: 172.31.57.10}
+    depends_on:
+      identity-provider: {condition: service_healthy}
+      skiff-server: {condition: service_healthy}
+      skiff-notification: {condition: service_healthy}
+      skiff-resource: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:8080/__gateway/readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  skiff-server:
+    restart: unless-stopped
+    image: skiff-dev-server:local
+    mem_limit: 512m
+    build: &server-build
+      context: ../..
+      dockerfile: server/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    environment:
+      EVENT_NATS_URL: nats://event-broker:4222
+      EVENT_NATS_USER: skiff-server
+      EVENT_NATS_PASSWORD: ${EVENT_SERVER_PASSWORD:?}
+      EVENT_ROUTER_NATS_USER: skiff-event-router
+      EVENT_ROUTER_NATS_PASSWORD: ${EVENT_ROUTER_PASSWORD:?}
+      DEVICE_EVENT_COOLDOWN: ${DEVICE_EVENT_COOLDOWN:-5m}
+      PUSH_SERVICE_URL: http://push-service:18311
+      RELEASE_SERVICE_URL: ${RELEASE_SERVICE_URL-http://release-service:18321}
+      RELEASE_GATEWAY_IP: 172.31.57.13
+      RELEASE_FILE_SERVICE_IP: 172.31.57.15
+      RELEASE_FILE_AUTH_TOKEN: ${RELEASE_FILE_AUTH_TOKEN:?run render.py}
+      DATABASE_URL: postgres://skiff:${SKIFF_DB_PASSWORD}@postgres:5432/skiff?sslmode=disable
+      IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      GATEWAY_IP: 172.31.57.10
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      RESOURCE_SERVICE_URL: http://skiff-resource:8080
+      RESOURCE_SERVICE_SECRET: ${RESOURCE_SERVICE_SECRET:?run render.py}
+      BOT_WORKSPACES_DIR: /data/bot-workspaces
+      CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
+      MEMORY_UPKEEP_ENABLED: ${MEMORY_UPKEEP_ENABLED:-true}
+      MEMORY_UPKEEP_CHECK_INTERVAL: ${MEMORY_UPKEEP_CHECK_INTERVAL:-${MEMORY_UPKEEP_INTERVAL:-15m}}
+      MEMORY_UPKEEP_TIMEZONE: ${MEMORY_UPKEEP_TIMEZONE:-Asia/Shanghai}
+      MEMORY_UPKEEP_HOUR: ${MEMORY_UPKEEP_HOUR:-3}
+      MEMORY_UPKEEP_COOLDOWN: ${MEMORY_UPKEEP_COOLDOWN:-6h}
+      MEMORY_UPKEEP_PRESSURE_RATIO: ${MEMORY_UPKEEP_PRESSURE_RATIO:-0.85}
+      BOT_RUNTIME_URL: http://skiff-bot-runtime:8090
+      NO_PROXY: skiff-server,skiff-resource,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
+      no_proxy: skiff-server,skiff-resource,skiff-bot-runtime,skiff-cloud-node,release-service,release-gateway,release-file-service,identity-provider,127.0.0.1,localhost,::1
+      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:-${PI_RUNTIME_SECRET:?run render.py}}
+      CONNECTOR_ENCRYPTION_KEY: ${CONNECTOR_ENCRYPTION_KEY:?run up.sh}
+      FILE_CONTROL_URL: http://file-service:18301
+      FILE_DATA_URL: http://file-service:18302
+      FILE_IDENTITY_URL: http://identity-provider:18081
+      IDENTITY_INTERNAL_URL: http://identity-provider:18081
+      FILE_SEED_CLIENT_SECRET: ${FILE_SEED_CLIENT_SECRET}
+      USER_AVATAR_DIRECTORY_CLIENT_SECRET: ${USER_AVATAR_DIRECTORY_CLIENT_SECRET:?run render.py}
+      FILE_AUTH_TOKEN: ${FILE_AUTH_TOKEN}
+    volumes:
+      - bot-workspaces:/data/bot-workspaces
+    networks:
+      backend: {ipv4_address: "172.31.57.12"}
+      runtime: {}
+    depends_on:
+      event-init: {condition: service_completed_successfully}
+      skiff-resource: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      identity-provider: {condition: service_healthy}
+      file-service: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  skiff-migrate:
+    build: *server-build
+    image: skiff-dev-server:local
+    command: [migrate]
+    environment:
+      DATABASE_URL: postgres://skiff:${SKIFF_DB_PASSWORD}@postgres:5432/skiff?sslmode=disable
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  skiff-resource:
+    restart: unless-stopped
+    image: skiff-dev-resource:local
+    build:
+      context: ../..
+      dockerfile: resource/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    env_file: ["${SKIFF_SECRETS_DIR:?}/pi-llm.env"]
+    environment:
+      DATABASE_URL: postgres://skiff:${SKIFF_DB_PASSWORD}@postgres:5432/skiff?sslmode=disable
+      IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      GATEWAY_IP: 172.31.57.10
+      PI_MODELS_FILE: /etc/skiff/pi-models.json
+      IDENTITY_INTERNAL_URL: http://identity-provider:18081
+      SKIFF_DEFAULT_CLOUD_QUOTA_BYTES: ${SKIFF_DEFAULT_CLOUD_QUOTA_BYTES:-5368709120}
+      RESOURCE_DEFAULT_DAILY_TOKEN_LIMIT: ${RESOURCE_DEFAULT_DAILY_TOKEN_LIMIT:-}
+      RESOURCE_DEFAULT_MONTHLY_TOKEN_LIMIT: ${RESOURCE_DEFAULT_MONTHLY_TOKEN_LIMIT:-}
+      CORE_SERVICE_URL: http://skiff-server:8080
+      RESOURCE_SERVICE_SECRET: ${RESOURCE_SERVICE_SECRET:?run render.py}
+      RESOURCE_ENCRYPTION_KEY: ${RESOURCE_ENCRYPTION_KEY:?run render.py}
+      RESOURCE_LEGACY_ENCRYPTION_KEY: ${RESOURCE_LEGACY_ENCRYPTION_KEY:-}
+    volumes:
+      - ${SKIFF_SECRETS_DIR:?}/pi-models.json:/etc/skiff/pi-models.json:ro
+    networks: [backend, runtime]
+    depends_on:
+      skiff-migrate: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  # Separate role and database, also provisioned on existing PostgreSQL volumes.
+  push-db-init:
+    image: postgres:16-alpine
+    entrypoint: [/bin/sh, /opt/skiff/init-push-db.sh]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run render.py}
+      PUSH_DB_PASSWORD: ${PUSH_DB_PASSWORD:?run render.py}
+    volumes:
+      - ../local/init-push-db.sh:/opt/skiff/init-push-db.sh:ro
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  push-service:
+    restart: unless-stopped
+    image: ${PUSH_SERVICE_IMAGE:-skiff-dev-push-service:local}
+    build: &push-build
+      context: ${NETWORK_BASE_DIR:?}/push-platform
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    mem_limit: 128m
+    user: "10001:10001"
+    environment:
+      PUSH_DATABASE_URL: postgres://push:${PUSH_DB_PASSWORD}@postgres:5432/push?sslmode=disable
+      PUSH_AUTO_MIGRATE: "false"
+      PUSH_MASTER_KEY: ${PUSH_MASTER_KEY:?run render.py}
+      PUSH_SERVICE_TOKENS: ${PUSH_SKIFF_SERVICE_TOKEN:?run render.py}=skiff
+      PUSH_TRUSTED_GATEWAY_CIDRS: 172.31.57.10/32,172.31.57.12/32
+      PUSH_IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      PUSH_ALLOWED_ORIGINS: ${SKIFF_PUBLIC_ORIGIN:?}
+    networks: [backend]
+    depends_on:
+      push-app-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:18311/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  push-migrate:
+    image: ${PUSH_SERVICE_IMAGE:-skiff-dev-push-service:local}
+    build: *push-build
+    command: [migrate, up]
+    environment:
+      PUSH_DATABASE_URL: postgres://push:${PUSH_DB_PASSWORD}@postgres:5432/push?sslmode=disable
+    networks: [backend]
+    depends_on:
+      push-db-init: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  push-app-init:
+    image: postgres:16-alpine
+    entrypoint: [/bin/sh, /opt/skiff/init-push-app.sh]
+    environment:
+      PGPASSWORD: ${PUSH_DB_PASSWORD:?run render.py}
+    volumes:
+      - ../local/init-push-app.sh:/opt/skiff/init-push-app.sh:ro
+    networks: [backend]
+    depends_on:
+      push-migrate: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  skiff-notification:
+    restart: unless-stopped
+    image: skiff-dev-server:local
+    mem_limit: 128m
+    entrypoint: ["/usr/local/bin/skiff-notification"]
+    environment:
+      PUSH_SERVICE_URL: ${PUSH_SERVICE_URL-http://push-service:18311}
+      PUSH_APP_ID: skiff
+      PUSH_SERVICE_TOKEN: ${PUSH_SKIFF_SERVICE_TOKEN:?run render.py}
+      DATABASE_URL: postgres://skiff:${SKIFF_DB_PASSWORD}@postgres:5432/skiff?sslmode=disable
+      IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      GATEWAY_IP: 172.31.57.10
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [backend]
+    depends_on:
+      skiff-server: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  skiff-bot-runtime:
+    restart: unless-stopped
+    build:
+      context: ../../runtime/bot-runtime
+    env_file: ["${SKIFF_SECRETS_DIR:?}/pi-proxy.env"]
+    environment:
+      BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:-${PI_RUNTIME_SECRET:?run render.py}}
+      SKIFF_CALLBACK_URL: http://skiff-server:8080
+      BOT_WORKSPACES_DIR: /data/bot-workspaces
+      CLOUD_AGENTS_DIR: /data/cloud-agents
+      PI_IDLE_SECONDS: ${PI_IDLE_SECONDS:-120}
+      SKIFF_BAILIAN_QUOTA_PLAN: ${SKIFF_BAILIAN_QUOTA_PLAN:-}
+      SKIFF_BAILIAN_QUOTA_CLI: ${SKIFF_BAILIAN_QUOTA_CLI:-}
+      SKIFF_BAILIAN_QUOTA_HOME: ${SKIFF_BAILIAN_QUOTA_HOME:-}
+      SKIFF_BAILIAN_QUOTA_PROFILE: ${SKIFF_BAILIAN_QUOTA_PROFILE:-}
+    volumes:
+      - bot-workspaces:/data/bot-workspaces
+      - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents
+      - ${SKIFF_SECRETS_DIR:?}/../bailian-quota/cli:/opt/skiff-bailian-quota/cli:ro
+      - ${SKIFF_SECRETS_DIR:?}/../bailian-quota/home:/var/lib/skiff-bailian-quota
+    networks: [runtime]
+    healthcheck:
+      test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8090/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1024m
+    cpus: 2
+    pids_limit: 256
+
+  skiff-cloud-node:
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: node-runner/Dockerfile
+    env_file: ["${SKIFF_SECRETS_DIR:?}/pi-proxy.env"]
+    environment:
+      CORE_SERVICE_URL: http://skiff-server:8080
+      RESOURCE_SERVICE_URL: http://skiff-resource:8080
+      CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
+      WORKER_WORKSPACES_DIR: /data/worker-workspaces
+    volumes:
+      - worker-workspaces:/data/worker-workspaces
+      - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents:ro
+    networks: [runtime]
+    depends_on:
+      skiff-server: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "require('node:http').get('http://127.0.0.1:8091/healthz', r=>{r.resume();process.exitCode=r.statusCode===200?0:1}).on('error',()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1024m
+    pids_limit: 256
+
+  file-service:
+    restart: unless-stopped
+    mem_limit: 256m
+    image: ${FILE_SERVICE_IMAGE:-ghcr.io/hoewo/network-base-file-service:file-platform-v0.1.0}
+    environment:
+      FILE_STORAGE_ROOT: /var/lib/file-platform/files
+      FILE_IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      FILE_IDENTITY_INTROSPECTION_URL: http://identity-provider:18081/oauth2/introspect
+      FILE_INTROSPECTION_CLIENT_ID: skiff-file-resource-server
+      FILE_INTROSPECTION_CLIENT_SECRET: ${FILE_INTROSPECTION_CLIENT_SECRET}
+      FILE_WORKLOAD_RESOURCE: ${SKIFF_PUBLIC_ORIGIN:?}/api/files
+      ORGANIZATION_INTERNAL_URL: http://skiff-server:8080
+      ORG_INTERNAL_TOKEN: ${FILE_AUTH_TOKEN}
+      FILE_DATA_PUBLIC_BASE_URL: http://file-service:18302
+    volumes:
+      - file-data:/var/lib/file-platform/files
+    networks: [backend]
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:18301/health/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  # The release-only Gateway keeps the existing shared 22 MiB request limit intact.
+  release-gateway:
+    restart: unless-stopped
+    image: ${GATEWAY_IMAGE:-ghcr.io/hoewo/gateway@sha256:97ac814d6edc073936efea6ec429efdc05e259ed66b203a2c3729493ec795941}
+    mem_limit: 192m
+    command: [-config, /etc/skiff/release-gateway.json]
+    environment:
+      GATEWAY_ENV: development
+      GATEWAY_REDIS_ADDR: redis:6379
+      GATEWAY_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      GATEWAY_REDIS_KEY_PREFIX: skiff-dev-release-gateway
+      GATEWAY_RESOURCE_SECRET: ${GATEWAY_RESOURCE_SECRET}
+      NO_PROXY: release-gateway,release-service,release-file-service,identity-provider,skiff-server,postgres,redis,127.0.0.1,localhost,::1
+      no_proxy: release-gateway,release-service,release-file-service,identity-provider,skiff-server,postgres,redis,127.0.0.1,localhost,::1
+    volumes:
+      - ${SKIFF_SECRETS_DIR:?}/../generated/release-gateway.json:/etc/skiff/release-gateway.json:ro
+    networks:
+      backend: {ipv4_address: "172.31.57.13"}
+    depends_on:
+      identity-provider: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      skiff-server: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8080/__gateway/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  release-db-init:
+    image: postgres:16-alpine
+    entrypoint: [/bin/sh, /opt/skiff/init-release-db.sh]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run render.py}
+      RELEASE_DB_PASSWORD: ${RELEASE_DB_PASSWORD:?run render.py}
+    volumes:
+      - ../local/init-release-db.sh:/opt/skiff/init-release-db.sh:ro
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  release-migrate:
+    image: ${RELEASE_SERVICE_IMAGE:-skiff-dev-release-service:local}
+    build: &release-build
+      context: ${NETWORK_BASE_DIR:?}/release-platform
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    command: [migrate, up]
+    environment:
+      RELEASE_DATABASE_URL: postgres://release:${RELEASE_DB_PASSWORD}@postgres:5432/release?sslmode=disable
+    networks: [backend]
+    depends_on:
+      release-db-init: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  release-app-init:
+    image: postgres:16-alpine
+    entrypoint: [/bin/sh, /opt/skiff/init-release-app.sh]
+    environment:
+      PGPASSWORD: ${RELEASE_DB_PASSWORD:?run render.py}
+    volumes:
+      - ../local/init-release-app.sh:/opt/skiff/init-release-app.sh:ro
+    networks: [backend]
+    depends_on:
+      release-migrate: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  release-service:
+    restart: unless-stopped
+    image: ${RELEASE_SERVICE_IMAGE:-skiff-dev-release-service:local}
+    build: *release-build
+    mem_limit: 256m
+    user: "10001:10001"
+    environment:
+      RELEASE_DATABASE_URL: postgres://release:${RELEASE_DB_PASSWORD}@postgres:5432/release?sslmode=disable
+      RELEASE_AUTO_MIGRATE: "false"
+      RELEASE_SERVICE_TOKENS: ${RELEASE_SKIFF_SERVICE_TOKEN:?run render.py}=skiff
+      RELEASE_TRUSTED_GATEWAY_CIDRS: 172.31.57.13/32,172.31.57.12/32
+      RELEASE_IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      RELEASE_ALLOWED_ORIGINS: ${SKIFF_PUBLIC_ORIGIN:?}
+      RELEASE_PUBLIC_BASE_URL: ${SKIFF_PUBLIC_ORIGIN:?}/release
+      RELEASE_MAX_ARTIFACT_BYTES: "1073741824"
+      RELEASE_LOCAL_STORAGE_DIR: /var/lib/release-platform
+      RELEASE_FILE_CONTROL_URL: http://release-file-service:18301
+      RELEASE_FILE_DATA_URL: http://release-file-service:18302
+      RELEASE_FILE_IDENTITY_URL: http://identity-provider:18081
+      RELEASE_FILE_CLIENT_ID: skiff-release-platform
+      RELEASE_FILE_CLIENT_SECRET: ${RELEASE_FILE_CLIENT_SECRET:?run render.py}
+      RELEASE_FILE_WORKLOAD_RESOURCE: ${SKIFF_PUBLIC_ORIGIN:?}/api/release-files
+      RELEASE_FILE_WORKLOAD_SCOPE: file.seed
+      NO_PROXY: release-gateway,release-service,release-file-service,identity-provider,skiff-server,postgres,redis,127.0.0.1,localhost,::1
+      no_proxy: release-gateway,release-service,release-file-service,identity-provider,skiff-server,postgres,redis,127.0.0.1,localhost,::1
+    volumes:
+      - release-staging:/var/lib/release-platform
+    networks:
+      backend: {ipv4_address: "172.31.57.14"}
+    depends_on:
+      release-app-init: {condition: service_completed_successfully}
+      release-file-service: {condition: service_healthy}
+      identity-provider: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:18321/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  # File Platform authorizes permissions per workload, not namespace; isolate
+  # public release artifacts by physical store AND OAuth audience, so the
+  # shared private avatar/attachment File Platform remains unchanged.
+  release-file-service:
+    restart: unless-stopped
+    image: ${FILE_SERVICE_IMAGE:-ghcr.io/hoewo/network-base-file-service:file-platform-v0.1.0}
+    mem_limit: 256m
+    environment:
+      FILE_STORAGE_ROOT: /var/lib/file-platform/files
+      FILE_IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
+      FILE_IDENTITY_INTROSPECTION_URL: http://identity-provider:18081/oauth2/introspect
+      FILE_INTROSPECTION_CLIENT_ID: skiff-release-file-resource-server
+      FILE_INTROSPECTION_CLIENT_SECRET: ${RELEASE_FILE_INTROSPECTION_SECRET:?run render.py}
+      FILE_WORKLOAD_RESOURCE: ${SKIFF_PUBLIC_ORIGIN:?}/api/release-files
+      FILE_INTERNAL_SERVICE_NAME: release-file-service
+      ORGANIZATION_INTERNAL_URL: http://skiff-server:8080/internal/release-file
+      ORG_INTERNAL_TOKEN: ${RELEASE_FILE_AUTH_TOKEN:?run render.py}
+      FILE_DATA_PUBLIC_BASE_URL: http://release-file-service:18302
+      NO_PROXY: release-gateway,release-service,release-file-service,identity-provider,skiff-server,postgres,redis,127.0.0.1,localhost,::1
+      no_proxy: release-gateway,release-service,release-file-service,identity-provider,skiff-server,postgres,redis,127.0.0.1,localhost,::1
+    volumes:
+      - release-file-data:/var/lib/file-platform/files
+    networks:
+      backend: {ipv4_address: "172.31.57.15"}
+    depends_on:
+      identity-provider: {condition: service_healthy}
+      skiff-server: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:18301/health/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  backend:
+    ipam:
+      config: [{subnet: 172.31.57.0/24, ip_range: 172.31.57.128/25}]
+  runtime:
+
+volumes:
+  event-data:
+  event-config:
+  postgres-data:
+  redis-data:
+  bot-workspaces:
+  worker-workspaces:
+  file-data:
+  release-file-data:
+  release-staging:

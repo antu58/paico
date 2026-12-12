@@ -1,0 +1,25 @@
+# `packages/protocol/` — 共享协议与契约定义
+
+存放 `server/`、`node-runner/`、`runtime/bot-runtime/` 与 `apps/web/` 共享的消息信封、节点注册、派工指令、Skill 缓存校验、流式事件与错误码契约定义。
+
+## Worker 节点消息
+
+| 类型 | 载荷 |
+| --- | --- |
+| `worker_running` | `worker_id`，已启动；续跑携带 `command_id` 与 `decision_id` |
+| `heartbeat` | `active_worker_ids?: string[]`；每 15 秒发送当前活跃 ID 集合，`[]` 表示空闲，省略表示未声明活跃集 |
+| `worker_result` | `worker_id`、`status`（`succeeded` / `failed` / `canceled`）、`log`（终态摘要，最多 8 KiB UTF-8） |
+
+Worker 执行输出仅供节点本地提取最终答复，工具调用和过程日志不进入节点消息流。
+
+`worker_question` 可附带 `session_ref`（执行器会话引用）；`worker_resume` 携带 Job、原问题 ID 和用户决定，可保留原问题标题与摘要。`cancel` 是每张有效卡片的独立动作，不要求模型在 options 中声明；服务端可使用 WorkerOptionAllowed 校验。
+
+`worker_command_ack` 确认持久接单，重连后使用 `worker_reconcile` 与 `worker_reconcile_result` 对账未开工指令，避免重复执行。云电脑与本地执行器共用该协议。
+
+## Agent 按需探测
+
+支持的非云节点在 `register` 中附加 `probe_agents_supported: true`（旧端省略）。Core 可在当前节点连接发送 `probe_agents_request`，仅携带 32 位小写十六进制 `request_id`。节点异步回传同 ID 的 `probe_agents_result`，成功载荷为现有 `detected_engines` 和 `agent_probes`（空列表明确表示无结果）；失败则仅带 `error`（`AGENT_PROBE_BUSY`、`AGENT_PROBE_TIMEOUT`、`AGENT_PROBE_UNAVAILABLE`）。不得下发待执行命令或路径，也不回传本机安装路径、参数、凭据。未声明能力的旧节点继续通过注册与心跳上报。
+
+## Codex 重置卡
+
+Core 通过当前节点连接发送 `codex_reset_credits_read` 或 `codex_reset_credits_consume`，用 `request_id` 匹配 `codex_reset_credits_result`。兑换请求的 `reset_credit_request` 包含可空 `credit_id` 和 `idempotency_key`；结果的 `reset_credit_result` 包含卡片摘要、兑换结果及可选额度快照。摘要 `available_count` 为可用张数，`credits:null` 表示仅知道张数。兑换结果为 `reset`、`nothingToReset`、`noCredit`、`alreadyRedeemed`。凭据、账户标识和 CLI 诊断不进入协议。

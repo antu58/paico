@@ -1,0 +1,36 @@
+* { box-sizing: border-box; }
+:root {
+  color-scheme: light;
+  --canvas: #FFFFFF;
+  --navigation: #F7F8F9;
+  --panel: #F0F1F4;
+  --ink: #111318;
+  --secondary: #5E6470;
+  --hairline: #E4E6EB;
+  --accent: #5E6AD2;
+  --focus: #5e69d180;
+}
+:root.dark {
+  color-scheme: dark;
+  --canvas: #08090A;
+  --navigation: #0F1011;
+  --panel: #141517;
+  --ink: #F7F8F8;
+  --secondary: #8A8F98;
+  --hairline: #23252A;
+}
+html, body { margin: 0; height: 100vh; font: 14px/1.5 system-ui, sans-serif; background: var(--canvas); color: var(--ink); overflow: hidden; }
+/* AndroidView may initially measure at zero height before the dialog is laid
+   out. Viewport units and fixed insets keep the RFB canvas sized after resize. */
+body { position: fixed; inset: 0; display: flex; flex-direction: column; }
+#status { padding: 8px 12px; color: var(--secondary); background: var(--navigation); border-bottom: 1px solid var(--hairline); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+#screen { flex: 1; min-height: 0; min-width: 0; background: var(--canvas); position: relative; overflow: hidden; }
+#credentials { padding: 12px; border-top: 1px solid var(--hairline); background: var(--navigation); }
+label { display: block; margin-bottom: 8px; color: var(--secondary); }
+input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--hairline); border-radius: 8px; color: var(--ink); background: var(--navigation); font: 500 14px/1.2 system-ui, sans-serif; }
+#submit { background: var(--accent); color: white; border-color: var(--accent); }
+#submit:active { background: #5E69D1; }
+.demo { height: 100%; display: grid; place-content: center; gap: 12px; text-align: center; padding: 16px; }
+.demo p { margin: 0; color: var(--secondary); }

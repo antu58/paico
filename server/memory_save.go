@@ -1,0 +1,354 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"log"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/antu58/skiff/server/eventbus"
+	"github.com/lib/pq"
+)
+
+type memorySavePoint struct {
+	SaveID, SourceMessageID, Status        string
+	Attempts                               int
+	SessionID, TurnID, Action, Note, Topic string
+	OwnerExcerpt, AssistantExcerpt         string
+	WorkerReceipt, RequiresSuccess         bool
+	WorkerStatus                           string
+	DispatchOwnerExcerpt, DeviceExcerpt    string
+}
+
+type memorySaveEvidence struct {
+	Owner           string `json:"owner"`
+	Assistant       string `json:"assistant,omitempty"`
+	DispatchOwner   string `json:"dispatch_owner,omitempty"`
+	Device          string `json:"untrusted_device_excerpt,omitempty"`
+	WorkerReceipt   bool   `json:"worker_receipt,omitempty"`
+	WorkerStatus    string `json:"worker_status,omitempty"`
+	RequiresSuccess bool   `json:"requires_success,omitempty"`
+}
+
+// Only the dispatching owner's words set this condition. Neither a later chat
+// message nor an untrusted device summary can authorize a failed receipt.
+var receiptSuccessCondition = regexp.MustCompile(`(?i)(?:成功|完成|(?:核验|验证|校验|验收|检查)通过)(?:的?回执)?\s*(?:之?后|时|才能?|[，,]\s*再)|(?:收到|取得|拿到)成功回执|\b(?:after|upon|on) (?:a )?(?:success(?:ful(?: completion| receipt)?)?|completion)\b|\b(?:if|once|when) (?:it|(?:the )?(?:worker|task)) succeeds\b`)
+
+func (p memorySavePoint) receiptAllowed() bool {
+	if !p.WorkerReceipt || p.WorkerStatus == "succeeded" {
+		return true
+	}
+	return !p.RequiresSuccess && (p.WorkerStatus == "failed" || p.WorkerStatus == "canceled")
+}
+
+// Admission and authorization share the account lock and commit. A replay
+// returns the original outcome without replacing its evidence or resetting it.
+func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memorySavePoint) {
+	evidence := memorySaveEvidence{
+		Owner: p.OwnerExcerpt, Assistant: p.AssistantExcerpt, DispatchOwner: p.DispatchOwnerExcerpt,
+		Device: p.DeviceExcerpt, WorkerReceipt: p.WorkerReceipt, WorkerStatus: p.WorkerStatus, RequiresSuccess: p.RequiresSuccess,
+	}
+	status, summary := "queued", ""
+	if !p.receiptAllowed() {
+		status, summary = "insufficient_evidence", "设备任务未满足主人指定的保存条件"
+	}
+	note := strings.TrimRight(strings.Join(strings.Fields(p.Note), " "), " 。.！!；;")
+	key := digest(string(mustJSON([]string{note, p.Topic})))
+	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_save_requests
+		(id,user_id,bot_id,session_id,turn_id,source_message_id,action,note,topic,dedupe_key,evidence_json,status,result_summary)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		ON CONFLICT (user_id,bot_id,source_message_id,action,dedupe_key)
+		DO UPDATE SET dedupe_key=excluded.dedupe_key RETURNING id,status`,
+		id(), user, bot, p.SessionID, p.TurnID, p.SourceMessageID, p.Action, p.Note, p.Topic, key, string(mustJSON(evidence)), status, summary).Scan(&p.SaveID, &p.Status))
+}
+
+type memorySaveResult struct {
+	points []memorySavePoint
+	// A rejected edit needs a retry even if the model then returns text.
+	attempted sync.Map
+}
+
+// Never infer attribution from the edit text, ordering or model's reply.
+func (r *memorySaveResult) bind(i input) memorySavePoint {
+	if r == nil || len(r.points) == 0 {
+		return memorySavePoint{}
+	}
+	var saveID string
+	scheduleString(i, "save_id", &saveID)
+	delete(i, "save_id")
+	for _, p := range r.points {
+		if p.SaveID == saveID || len(r.points) == 1 && saveID == "" {
+			r.attempted.Store(p.SaveID, true)
+			return p
+		}
+	}
+	r.attempted.Store("", true)
+	fail(400, "请指定本批次对应要点的 save_id")
+	return memorySavePoint{}
+}
+
+// The request, the memory event and the file handoff share one commit. A
+// failed model invocation can only requeue items still marked processing.
+func (p memorySavePoint) finish(ctx context.Context, t *sql.Tx, status, summary string) {
+	if p.SaveID == "" {
+		return
+	}
+	res, err := t.ExecContext(ctx, `UPDATE bot_memory_save_requests SET status=$3,result_summary=$4,lease_until=NULL,updated_at=clock_timestamp()
+		WHERE id=$1 AND attempts=$2 AND status='processing' AND lease_until>clock_timestamp()`, p.SaveID, p.Attempts, status, summary)
+	must(err)
+	n, err := res.RowsAffected()
+	must(err)
+	require(n == 1, 409, "保存请求已完成或租约已过期")
+}
+
+// Called only under the exclusive Core startup lock. Live workers rely on
+// lease expiry instead and cannot reset another consumer's requests.
+func (a *app) recoverMemorySaves(ctx context.Context) {
+	tx(ctx, a.db, func(t *sql.Tx) {
+		exec(ctx, t, `UPDATE bot_memory_save_requests SET status='queued',next_retry_at=clock_timestamp(),lease_until=NULL,updated_at=clock_timestamp()
+			WHERE status='processing'`)
+		// The last edit may have committed just before a crash. Clear that
+		// turn's remaining lease too, preserving idle nightly cooldowns.
+		exec(ctx, t, "DELETE FROM bot_memory_upkeep_leases WHERE turn_id<>''")
+	})
+}
+
+type memorySaveKey struct{ user, bot string }
+
+type memorySaveQueue struct {
+	once  sync.Once
+	ready chan struct{}
+}
+
+func (q *memorySaveQueue) signals() chan struct{} {
+	q.once.Do(func() { q.ready = make(chan struct{}, 1) })
+	return q.ready
+}
+
+func (q *memorySaveQueue) wake() { signalWebhook(q.signals()) }
+
+func (a *app) startMemorySaves(parent context.Context) func() {
+	ctx, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	wake := a.memorySaves.signals()
+	ticker := time.NewTicker(time.Second)
+	for range 4 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				case <-wake:
+					// Coalesce successive tool calls. Admission never waits here.
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
+				for ctx.Err() == nil && a.runMemorySaveBatch(ctx) {
+				}
+			}
+		}()
+	}
+	a.memorySaves.wake()
+	return func() { cancel(); ticker.Stop(); workers.Wait() }
+}
+
+// Only a member's first unfinished row can lead a batch. SKIP LOCKED
+// distributes work among members without jumping over a lease or backoff.
+func (a *app) claimMemorySaves(ctx context.Context) (key memorySaveKey, points []memorySavePoint) {
+	tx(ctx, a.db, func(t *sql.Tx) {
+		err := t.QueryRowContext(ctx, `SELECT user_id,bot_id FROM bot_memory_save_requests r
+			WHERE r.status IN ('queued','processing') AND coalesce(r.lease_until,r.next_retry_at)<=now()
+			AND NOT EXISTS (SELECT 1 FROM bot_memory_save_requests p WHERE (p.user_id,p.bot_id)=(r.user_id,r.bot_id)
+				AND p.status IN ('queued','processing') AND (p.created_at,p.id)<(r.created_at,r.id))
+			ORDER BY coalesce(r.lease_until,r.next_retry_at),r.created_at,r.id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&key.user, &key.bot)
+		if err == sql.ErrNoRows {
+			return
+		}
+		must(err)
+		rows, err := t.QueryContext(ctx, `SELECT id,session_id,turn_id,action,note,topic,evidence_json,attempts+1,coalesce(lease_until,next_retry_at)<=now()
+			FROM bot_memory_save_requests WHERE user_id=$1 AND bot_id=$2 AND status IN ('queued','processing')
+			ORDER BY created_at,id LIMIT 8 FOR UPDATE`, key.user, key.bot)
+		must(err)
+		defer rows.Close()
+		for rows.Next() {
+			var p memorySavePoint
+			var raw []byte
+			var due bool
+			must(rows.Scan(&p.SaveID, &p.SessionID, &p.TurnID, &p.Action, &p.Note, &p.Topic, &raw, &p.Attempts, &due))
+			if !due {
+				break
+			}
+			var e memorySaveEvidence
+			must(json.Unmarshal(raw, &e))
+			p.OwnerExcerpt, p.AssistantExcerpt, p.DispatchOwnerExcerpt, p.DeviceExcerpt, p.WorkerReceipt = e.Owner, e.Assistant, e.DispatchOwner, e.Device, e.WorkerReceipt
+			p.WorkerStatus, p.RequiresSuccess = e.WorkerStatus, e.RequiresSuccess
+			points = append(points, p)
+		}
+		must(rows.Err())
+		must(rows.Close())
+		if len(points) == 0 {
+			return
+		}
+		n := memorySaveBatchSize(points, memorySaveBudget)
+		if n == 0 {
+			// Legacy receipts without a trusted terminal status cannot grant a write.
+			exec(ctx, t, `UPDATE bot_memory_save_requests SET status='insufficient_evidence',lease_until=NULL,
+				result_summary='缺少可核实的主人原话或设备终态',updated_at=clock_timestamp() WHERE id=$1`, points[0].SaveID)
+			points = nil
+			return
+		}
+		points = points[:n]
+		var ids []string
+		for _, p := range points {
+			ids = append(ids, p.SaveID)
+		}
+		exec(ctx, t, `UPDATE bot_memory_save_requests SET status='processing',attempts=attempts+1,
+			lease_until=clock_timestamp()+interval '11 minutes',updated_at=clock_timestamp() WHERE id=ANY($1)`, pq.Array(ids))
+	})
+	return
+}
+
+func memorySaveSessions(points []memorySavePoint) map[string]bool {
+	sessions := make(map[string]bool)
+	for _, point := range points {
+		sessions[point.SessionID] = true
+	}
+	return sessions
+}
+
+func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, session, status string, count int, summary string) {
+	if a.liveBus == nil {
+		return
+	}
+	payload := map[string]any{"bot_id": key.bot, "session_id": session, "status": status, "changed": status == "saved"}
+	if count > 0 {
+		payload["count"] = count
+		payload["summary"] = summary
+	}
+	raw, _ := json.Marshal(payload)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "memory.save.status", UserID: key.user,
+		ResourceType: "session", ResourceID: session, OccurredAt: time.Now().UTC(), Payload: raw})
+}
+
+func (a *app) tryMemorySaveClaim(ctx context.Context, key memorySaveKey, c upkeepConfig, points []memorySavePoint) (attempt upkeepAttempt, claim upkeepClaim) {
+	defer func() {
+		if v := recover(); v != nil && ctx.Err() == nil {
+			log.Printf("member memory save skipped: %T", v)
+		}
+	}()
+	return a.claimMemoryUpkeep(ctx, c, key.user, key.bot, points)
+}
+
+func (a *app) tryMemorySaveModel(ctx context.Context, c upkeepConfig, attempt upkeepAttempt) (success bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			success = false
+			if ctx.Err() == nil {
+				log.Printf("member memory save failed: %T", v)
+			}
+		}
+	}()
+	return a.executeMemoryUpkeep(ctx, c, attempt)
+}
+
+func (a *app) runMemorySaveBatch(parent context.Context) (worked bool) {
+	started := time.Now()
+	defer func() {
+		if v := recover(); v != nil && parent.Err() == nil {
+			log.Printf("memory save queue: %T", v)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
+	defer cancel()
+	acquire, release := context.WithTimeout(ctx, 10*time.Second)
+	defer release()
+	key, points := a.claimMemorySaves(acquire)
+	if key.user == "" {
+		return false
+	}
+	a.memorySaves.wake()
+	if len(points) == 0 {
+		return true
+	}
+	c := memoryUpkeepConfig()
+	attempt, claim := a.tryMemorySaveClaim(acquire, key, c, points)
+	release()
+	success := false
+	if claim == upkeepClaimed {
+		for session := range memorySaveSessions(points) {
+			a.publishMemorySaveStatus(ctx, key, session, "saving", 0, "")
+		}
+		success = a.tryMemorySaveModel(ctx, c, attempt)
+	}
+	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	a.settleMemorySaves(finish, key, points, attempt.call.MemorySaveResult, success, claim == upkeepBusy || parent.Err() != nil, claim == upkeepClaimed, started)
+	return true
+}
+
+const maxMemorySaveAttempts = 4
+
+func (a *app) settleMemorySaves(ctx context.Context, key memorySaveKey, points []memorySavePoint, result *memorySaveResult, success, deferBatch, announced bool, started time.Time) {
+	saved := make(map[string][]string)
+	tx(ctx, a.db, func(t *sql.Tx) {
+		for _, p := range points {
+			status, summary := "queued", ""
+			delay, attempts := 1<<min(p.Attempts-1, 6), p.Attempts
+			if deferBatch {
+				delay, attempts = 1, p.Attempts-1
+			} else if success {
+				_, tried := result.attempted.Load(p.SaveID)
+				_, unbound := result.attempted.Load("")
+				if !tried && !unbound {
+					status, summary = "insufficient_evidence", "未核实为长期记忆"
+				}
+			}
+			if status == "queued" && attempts >= maxMemorySaveAttempts {
+				status, summary = "failed", "后台整理失败，已达到重试上限"
+			}
+			updated, err := t.ExecContext(ctx, `UPDATE bot_memory_save_requests SET status=$3,result_summary=$4,attempts=$5,lease_until=NULL,
+				next_retry_at=now()+$6*interval '1 second',updated_at=clock_timestamp()
+				WHERE id=$1 AND attempts=$2 AND status='processing'`, p.SaveID, p.Attempts, status, summary, attempts, delay)
+			must(err)
+			n, err := updated.RowsAffected()
+			must(err)
+			if n == 1 && !deferBatch && (status == "queued" || status == "failed") {
+				category := "model_failed"
+				if success {
+					category = "edit_rejected"
+				}
+				log.Printf("event=memory_save status=%s class=%s request_id=%s session_id=%s attempt=%d elapsed_ms=%d", status, category, p.SaveID, p.SessionID, attempts, time.Since(started).Milliseconds())
+			}
+			var committed string
+			err = t.QueryRowContext(ctx, `SELECT result_summary FROM bot_memory_save_requests WHERE id=$1 AND attempts=$2 AND status='saved'`, p.SaveID, p.Attempts).Scan(&committed)
+			if err == nil {
+				saved[p.SessionID] = append(saved[p.SessionID], committed)
+			} else if err != sql.ErrNoRows {
+				must(err)
+			}
+		}
+	})
+	if !announced {
+		return
+	}
+	for session := range memorySaveSessions(points) {
+		summaries := saved[session]
+		status := "idle"
+		if len(summaries) > 0 {
+			status = "saved"
+		}
+		a.publishMemorySaveStatus(ctx, key, session, status, len(summaries), textPreview(strings.Join(summaries, "；"), 300))
+	}
+}

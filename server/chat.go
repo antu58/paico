@@ -1,0 +1,484 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+func (a *app) runtimeRequest(ctx context.Context, path string, payload any, streams ...*liveChatStream) (json.RawMessage, error) {
+	if a.runtimeURL == "" {
+		return nil, fmt.Errorf("runtime not configured")
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(a.runtimeURL, "/")+path, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.runtimeSecret)
+	req.Header.Set("Content-Type", "application/json")
+	var stream *liveChatStream
+	if len(streams) > 0 {
+		stream = streams[0]
+	}
+	if stream != nil {
+		req.Header.Set("Accept", "application/x-ndjson")
+	}
+	client := &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if e, ok := err.(interface{ Timeout() bool }); ok && e.Timeout() {
+			return nil, modelTimeout
+		}
+		return nil, runtimeUnavailable
+	}
+	defer resp.Body.Close()
+	status := resp.StatusCode
+	var body []byte
+	if stream != nil && status == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-ndjson") {
+		status, body, err = readRuntimeChatStream(resp.Body, stream)
+	} else {
+		// A runtime deployed before this feature still returns authoritative
+		// JSON. No fabricated intermediate text is emitted.
+		body, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		if status == http.StatusRequestEntityTooLarge {
+			var detail struct {
+				Code string `json:"code"`
+				cloudStorage
+			}
+			if json.Unmarshal(body, &detail) == nil && detail.Code == quotaExceededCode {
+				return nil, quotaExceeded{detail.cloudStorage}
+			}
+		}
+		return nil, runtimeFailure(status, body)
+	}
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("invalid runtime response")
+	}
+	return body, nil
+}
+
+// The internal runtime may emit one NDJSON object per real Pi text update.
+// A final frame is mandatory; partial content must never become a persisted
+// reply if the runtime connection ends unexpectedly.
+func readRuntimeChatStream(r io.Reader, stream *liveChatStream) (int, []byte, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 16<<10), chatStreamMax+4096)
+	for scanner.Scan() {
+		var frame struct {
+			Type   string          `json:"type"`
+			Delta  string          `json:"delta"`
+			Text   string          `json:"text"`
+			Status int             `json:"status"`
+			Body   json.RawMessage `json:"body"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &frame); err != nil {
+			return 0, nil, fmt.Errorf("invalid runtime stream record")
+		}
+		switch frame.Type {
+		case "delta":
+			stream.append(frame.Delta, false)
+		case "snapshot":
+			stream.append(frame.Text, true)
+		case "result":
+			if json.Valid(frame.Body) && len(frame.Body) <= chatStreamMax {
+				return http.StatusOK, frame.Body, nil
+			}
+			return 0, nil, fmt.Errorf("invalid runtime result record")
+		case "error":
+			if frame.Status >= 400 && frame.Status <= 599 && json.Valid(frame.Body) {
+				return frame.Status, frame.Body, nil
+			}
+			return 0, nil, fmt.Errorf("invalid runtime error record")
+		default:
+			return 0, nil, fmt.Errorf("unexpected runtime stream record")
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, nil, err
+	}
+	return 0, nil, fmt.Errorf("runtime stream ended without a result")
+}
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return strings.ToValidUTF8(s[:n], "�")
+	}
+	return s
+}
+func (a *app) chat(w http.ResponseWriter, r *http.Request) {
+	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
+	i := readInput(w, r)
+	permission := "read_only"
+	if a.owner(ctx, a.db, p) {
+		permission = "full"
+	}
+	result, err := a.chatRun(ctx, p, bot, i.raw("message"), permission, i.str("project_id"))
+	if err != nil {
+		if quota, ok := err.(quotaExceeded); ok {
+			quotaErrorResponse(w, quota)
+			return
+		}
+		if denial, ok := err.(resourceDenial); ok {
+			jsonOut(w, denial.status, denial.body)
+			return
+		}
+		jsonOut(w, 503, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, 200, result)
+}
+
+// These facts only prune MCP discovery. They are not callback permissions.
+func runtimeToolHints(ctx context.Context, t *sql.Tx, payload map[string]any, user, bot, session, turn string) {
+	var connectors, received bool
+	must(t.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM connectors WHERE user_id=$1 AND bot_id=$2 AND enabled),
+		EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND to_bot_id=$2 AND status IN `+collaborationActive+`) OR
+		EXISTS(SELECT FROM bot_collaboration_turns q JOIN bot_collaborations c ON (c.user_id,c.id)=(q.user_id,q.collaboration_id)
+			WHERE q.user_id=$1 AND c.to_bot_id=$2 AND q.session_id=$3 AND q.turn_id=$4 AND q.kind='request')`,
+		user, bot, session, turn).Scan(&connectors, &received))
+	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
+}
+
+func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, project string, external ...bool) (json.RawMessage, error) {
+	require(len(message) > 0 && len(message) <= 32<<10, 400, "invalid message")
+	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
+	a.checkQuota(ctx, a.db, p.UserID, int64(len(message)))
+	if project != "" {
+		safeID(project)
+		require(a.projectAccess(ctx, a.db, p, project, bot), 403, "user and Pai project access required")
+	}
+	if permission == "read_only" {
+		require(project != "", 403, "read-only chat must specify shared project")
+	}
+	var name, persona string
+	must(a.db.QueryRowContext(ctx, "SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&name, &persona))
+	target, err := a.currentCloudChatTarget()
+	if err != nil {
+		return nil, err
+	}
+	key := p.Subject + "|" + permission + "|" + project
+	if target.Engine != "pi" {
+		key += "|" + target.Engine
+	}
+	token := id() + id()
+	expiry := time.Now().Add(10 * time.Minute)
+	if p.Expires.Before(expiry) {
+		expiry = p.Expires
+	}
+	call := callContext{Actor: p, Bot: bot, Permission: permission, Project: project, SourceMessageID: id(), Until: expiry, External: len(external) > 0 && external[0]}
+	call.RootOrigin = call.origin()
+	call.WorkspaceWriteMode = call.workspaceMode()
+	a.callsMu.Lock()
+	a.calls[token] = call
+	a.callsMu.Unlock()
+	defer func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() }()
+	skills := json.RawMessage("[]")
+	if permission == "full" && a.owner(ctx, a.db, p) {
+		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both')`, p.UserID, bot)
+	}
+	payload := map[string]any{"user_id": p.UserID, "bot_id": bot, "name": name, "persona": persona, "engine": target.Engine, "model": target.Model, "thinking": target.Thinking, "message": message, "token": token, "permission": permission, "session_key": digest(key), "skills": skills}
+	payload["root_origin"], payload["workspace_write_mode"] = call.origin(), call.workspaceMode()
+	payload["external"], payload["project_id"] = call.External, call.Project
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		a.projectMemoryView(ctx, t, call, payload)
+		currentName, summary, soul, _ := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
+		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
+		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
+		runtimeToolHints(ctx, t, payload, p.UserID, bot, "", "")
+	})
+	if target.Engine != "pi" {
+		return a.runtimeRequest(ctx, "/chat", payload)
+	}
+	return a.piRequest(ctx, "/chat", payload, p, "bot_chat")
+}
+func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
+	token, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	require(hasBearer && len(token) == 64, 401, "invalid callback capability")
+	a.callsMu.Lock()
+	call, ok := a.calls[token]
+	a.callsMu.Unlock()
+	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
+	p, ctx, bot := call.Actor, r.Context(), call.Bot
+	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access revoked")
+	if call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" {
+		require(exists(ctx, a.db, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`, p.UserID, call.Session, bot, call.Turn), 403, "conversation access expired")
+	}
+	if call.Project != "" {
+		require(a.projectAccess(ctx, a.db, p, call.Project, bot), 403, "project access revoked")
+	}
+	i := readInput(w, r)
+	tool := r.PathValue("tool")
+	switch tool {
+	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task":
+		name := tool
+		if name == "route_to_active_task_session" {
+			name = "forward_to_session"
+		}
+		if name == "run_on_node" {
+			name = "dispatch_worker"
+		}
+		ctx = withToolIntent(ctx, call, name, r.Header.Get("X-Skiff-Tool-Operation"), i)
+	}
+	a.authorizeWorkspaceWrite(ctx, call, tool)
+	if workspaceWriteTool(tool) {
+		ctx = context.WithValue(ctx, workspaceCallContextKey{}, call)
+	}
+	if call.Permission == "memory_upkeep" {
+		if tool == "update_session_title" {
+			a.updateUpkeepSessionTitle(ctx, call, i)
+			jsonOut(w, 200, map[string]string{"status": "updated"})
+			return
+		}
+		require(isMemoryTool(tool), 403, "后台整理仅可使用个人记忆工具")
+	}
+	if call.IM {
+		a.authorizeIMTool(ctx, call, tool)
+		ctx = context.WithValue(ctx, imDispatchContextKey{}, call)
+	}
+	if call.Collaboration {
+		collaborationCapability(ctx, a.db, call)
+		// A lost response after a mutation must never replay its business
+		// action. Fence before entering a potentially side-effecting tool.
+		if !readOnlyCollaborationTool(tool) {
+			exec(ctx, a.db, `UPDATE session_messages m SET queue_input=queue_input||'{"effect_attempted":true}'::jsonb
+				FROM bot_collaboration_turns q WHERE q.id=m.id AND q.kind='request' AND q.session_id=$1 AND q.turn_id=$2 AND q.user_id=$3 AND NOT m.queue_input ? 'effect_attempted'`, call.Session, call.Turn, p.UserID)
+		}
+	}
+	if call.Webhook.ID != "" {
+		a.authorizeWebhookTool(ctx, call, tool)
+		ctx = context.WithValue(ctx, webhookTurnContextKey{}, call.Webhook)
+		if tool == "webhook_needs_attention" {
+			exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'", call.Webhook.DeliveryID)
+			w.WriteHeader(204)
+			return
+		}
+	}
+	if isMemoryTool(tool) {
+		a.memoryTool(w, r, call, tool, token, i)
+		return
+	}
+	if a.eventSubscriptionTool(ctx, w, call, tool, i) {
+		return
+	}
+	if a.workspaceConfigTool(ctx, w, call, tool, i) {
+		return
+	}
+	switch tool {
+	case "create_pai":
+		jsonOut(w, http.StatusCreated, a.createPaiTool(ctx, call, i))
+		return
+	case "search_workspace":
+		jsonOut(w, 200, a.searchWorkspaceTool(ctx, call, i))
+		return
+	case "route_to_active_task_session", "forward_to_session":
+		jsonOut(w, http.StatusAccepted, a.routeToActiveTaskSession(ctx, call, i, token))
+		return
+	case "list_project_tasks":
+		jsonOut(w, 200, a.listTasksTool(ctx, call, i))
+		return
+	case "create_project_task":
+		jsonOut(w, 201, a.createTaskTool(ctx, call, i))
+		return
+	case "update_project_task":
+		jsonOut(w, 200, a.updateTaskTool(ctx, call, i))
+		return
+	case "list_project_active_tasks":
+		jsonOut(w, 200, a.listProjectActiveTasksTool(ctx, call, i))
+		return
+	case "list_connectors", "send_connector_message":
+		a.connectorTool(ctx, w, tool, call, i, token)
+		return
+	case "cancel_worker":
+		key := safeID(i.str("worker_id"))
+		jsonOut(w, 200, a.cancelMemberWorker(ctx, call.Actor, key, &call))
+		return
+	case "collaboration_turn_valid":
+		require(call.Collaboration, 403, "collaboration turn required")
+		collaborationCapability(ctx, a.db, call)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case "send_to_bot", "list_collaborations", "cancel_collaboration", "reply_collaboration", "update_collaboration_progress", "list_workers", "inspect_worker_progress":
+		a.collaborationTool(w, ctx, tool, call, i)
+		return
+	}
+	if tool == "list_recommended_skills" {
+		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), call.Permission == "read_only"))
+		return
+	}
+	if tool == "install_recommended_skill" {
+		require(!call.External && (call.Permission == "plain_chat" || call.Permission == "full") && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner workbench conversation required")
+		key, slug := i.str("recommended_skill_id"), i.str("slug")
+		require((key != "") != (slug != ""), 400, "provide recommended_skill_id or slug")
+		if key != "" {
+			safeID(key)
+		}
+		defer a.quotaWriteLock(ctx, p.UserID)()
+		var mount string // Legacy clients may still send their own ID.
+		scheduleString(i, "bot_id", &mount)
+		require(mount == "" || mount == bot, 403, "只能给自己挂载技能")
+		if scheduleBool(i, "mount_self", false) {
+			mount = bot
+		}
+		result, status := a.copyRecommended(ctx, p, key, slug, i, mount)
+		jsonOut(w, status, result)
+		return
+	}
+	if tool == "run_on_node" {
+		tool = "dispatch_worker"
+	}
+	if tool == "schedule_turn_valid" {
+		require(call.Scheduled && a.owner(ctx, a.db, p) && exists(ctx, a.db, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.status='running' AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL`, p.UserID, call.Session, bot, call.Turn), 409, "scheduled turn ended")
+		w.WriteHeader(204)
+		return
+	}
+	if call.Permission == "read_only" {
+		require(call.Project != "", 403, "read-only chat must specify shared project")
+		switch r.PathValue("tool") {
+		case "lookup_bots":
+			jsonOut(w, 200, a.lookupBoundProjectBots(ctx, a.db, p, bot, call.Project, i.str("query"), i.str("role")))
+		case "lookup_projects", "list_projects":
+			jsonOut(w, 200, a.lookupBoundProject(ctx, a.db, p, call.Project, i.str("query"), i.str("code")))
+		case "lookup_nodes", "list_agents":
+			fail(403, "read-only context cannot query execution nodes")
+		case "list_schedules":
+			// Project-scoped external conversations cannot read personal task
+			// instructions: schedules have no shared project scope.
+			jsonOut(w, 200, map[string]any{"schedules": []any{}, "limits": a.scheduler().config.scheduleLimits})
+		case "list_skills":
+			jsonOut(w, 200, []any{})
+		default:
+			fail(403, "只读项目会话不能修改项目、派派或派发任务，请前往个人工作台操作")
+		}
+		return
+	}
+	if call.Permission == "lookup_only" || call.Permission == "plain_chat" {
+		allowed := tool == "lookup_bots" || tool == "lookup_nodes"
+		if call.Permission == "plain_chat" {
+			switch tool {
+			case "list_skills", "lookup_projects", "update_self_profile", "create_project", "update_project", "propose_project_relation",
+				"list_schedules", "create_schedule", "update_schedule", "delete_schedule":
+				allowed = true
+			case "dispatch_worker":
+				allowed = call.Project == "" && a.owner(ctx, a.db, p)
+			}
+		}
+		require(allowed, 403, "tool not permitted in this conversation")
+	}
+	switch tool {
+	case "list_schedules", "create_schedule", "update_schedule", "delete_schedule":
+		require(call.Permission == "plain_chat" && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner workbench conversation required")
+		switch tool {
+		case "list_schedules":
+			scheduleFields(i, "executor_bot_id", "include_completed")
+			var executor string
+			scheduleString(i, "executor_bot_id", &executor)
+			if executor != "" {
+				safeID(executor)
+			}
+			jsonOut(w, 200, map[string]any{"schedules": schedulesFor(ctx, a.db, p.UserID, executor, scheduleBool(i, "include_completed", false)), "limits": a.scheduler().config.scheduleLimits})
+		case "create_schedule":
+			jsonOut(w, 201, a.createSchedule(ctx, p, bot, i))
+		case "update_schedule":
+			key := safeID(i.str("schedule_id"))
+			delete(i, "schedule_id")
+			jsonOut(w, 200, a.updateSchedule(ctx, p, key, i))
+		case "delete_schedule":
+			scheduleFields(i, "schedule_id")
+			a.deleteSchedule(ctx, p, safeID(i.str("schedule_id")))
+			jsonOut(w, 200, map[string]string{"status": "deleted"})
+		}
+	case "propose_project_relation":
+		jsonOut(w, 200, a.proposeProjectRelation(ctx, call, i))
+	case "lookup_projects", "create_project", "update_project", "update_self_profile":
+		require((call.Permission == "full" || call.Permission == "plain_chat") && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner conversation required")
+		// Inference never owns the account writer. Acquire it only for
+		// the tool's filesystem transaction, never for read-only inspection.
+		if tool != "lookup_projects" {
+			defer a.quotaWriteLock(ctx, p.UserID)()
+		}
+		switch tool {
+		case "lookup_projects":
+			activityBot := ""
+			if externalTaskOrigin(call) {
+				activityBot = bot
+			}
+			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), activityBot))
+		case "create_project":
+			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
+		case "update_project":
+			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
+		case "update_self_profile":
+			jsonOut(w, 200, a.updateSelfProfile(ctx, p, bot, i))
+		}
+	case "lookup_bots":
+		jsonOut(w, 200, a.lookupBots(ctx, a.db, p, bot, i.str("query"), i.str("role"), i.str("scope")))
+	case "lookup_nodes":
+		project := i.str("project_id")
+		if project == "" {
+			project = call.Project
+		}
+		if project != "" {
+			require(a.projectAccess(ctx, a.db, p, safeID(project), "") && (call.Project == "" || call.Project == project), 403, "project access denied")
+		}
+		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, project, i.yes("online_only")))
+	case "list_projects":
+		jsonOut(w, 200, many(ctx, a.db, projectSelect+` AND ($2='' OR x.id=$2) AND EXISTS(SELECT 1 FROM bots b WHERE b.user_id=x.user_id AND b.id=$3 AND (b.kind='secretary' OR EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(x.user_id,x.id,b.id)) OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(x.user_id,x.group_id,b.id))))`, p.UserID, call.Project, bot))
+	case "list_skills":
+		if call.Permission == "read_only" {
+			jsonOut(w, 200, []any{})
+			return
+		}
+		require(a.owner(ctx, a.db, p), 403, "skill access denied")
+		jsonOut(w, 200, many(ctx, a.db, skillSelect+" AND EXISTS(SELECT 1 FROM bot_skills bs WHERE bs.user_id=s.user_id AND bs.skill_id=s.id AND bs.bot_id=$2)"+skillSearch("$3"), p.UserID, bot, i.str("query")))
+	case "list_agents":
+		jsonOut(w, 200, a.agentList(ctx, p, bot))
+	case "dispatch_worker":
+		if call.Permission == "plain_chat" {
+			require(call.Session != "" && call.Turn != "", 403, "active owner conversation required")
+			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.origin())
+			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{call.Session, call.Turn}))
+		} else {
+			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project))
+		}
+	case "update_item":
+		require(call.Permission == "full", 403, "read-only context cannot update item")
+		key := safeID(i.str("item_id"))
+		status := i.str("status")
+		require(status != "", 400, "status required")
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			var project sql.NullString
+			must(t.QueryRowContext(ctx, "SELECT project_id FROM items WHERE user_id=$1 AND id=$2 AND bot_id=''", p.UserID, key).Scan(&project))
+			if project.Valid {
+				require(a.projectAccess(ctx, t, p, project.String, bot) && (call.Project == "" || call.Project == project.String), 403, "project access denied")
+			} else {
+				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")
+			}
+			changed(ctx, t, "UPDATE items SET status=$3,decision=CASE WHEN $4='' THEN decision ELSE $4 END WHERE user_id=$1 AND id=$2", p.UserID, key, status, i.raw("decision"))
+			a.syncItemSession(ctx, t, p, key, bot)
+
+		})
+		jsonOut(w, 200, one(ctx, a.db, "SELECT * FROM items WHERE user_id=$1 AND id=$2", p.UserID, key))
+	default:
+		fail(404, "unknown tool")
+	}
+}

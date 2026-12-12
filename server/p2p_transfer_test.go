@@ -1,0 +1,518 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/skiff/server/notification"
+	"github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
+)
+
+// Real server REST + WS, real PostgreSQL schema, actual Go receiver process.
+func TestP2PTransferEndToEnd(t *testing.T) {
+	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set SKIFF_TEST_DATABASE_URL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	schema := "p2p_test_" + id()
+	if _, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("postgres", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	user, subject := id(), "p2p-fixture"
+	bus := &eventbus.Memory{}
+	a := &app{db: db, root: root, nodes: map[string]*nodeConn{}, liveBus: bus}
+	connectTestResource(t, a)
+	execDB := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execDB("INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
+	execDB("INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_file_transfer) VALUES($1,'offline',$2,'Offline','desktop',true)", user, subject)
+	person := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
+	mux := http.NewServeMux()
+	for _, rt := range a.routes() {
+		if strings.HasPrefix(rt.Path, "/api/v1/transfers") || rt.Op == "nodeSocket" || rt.Op == "renewNodeConnection" || strings.HasPrefix(rt.Path, "/api/v1/notifications") {
+			mux.HandleFunc(rt.Method+" "+rt.Path, rt.Handler)
+		}
+	}
+	server := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-p2p-token" && r.Header.Get("Authorization") != "Bearer test-p2p-rotated" {
+			w.WriteHeader(401)
+			return
+		}
+		actor := person
+		if r.URL.Path == "/ws/node" && r.Header.Get("Authorization") == "Bearer test-p2p-token" {
+			actor.Expires = time.Now().Add(4 * time.Second)
+		}
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, actor)))
+	})))
+	defer server.Close()
+	// Exercise the actual independent SSE service, including committed outbox
+	// notifications and ephemeral progress/Toast events.
+	streamCtx, closeStream := context.WithCancel(ctx)
+	defer closeStream()
+	hub := &notification.Hub{}
+	go hub.Run(streamCtx, bus)
+	go eventbus.RunOutbox(streamCtx, db, bus)
+	for !hub.Ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("SSE hub not ready")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	notificationServer := httptest.NewServer(notification.Service{Hub: hub, Authenticate: func(*http.Request) (string, time.Time, bool) { return user, time.Now().Add(2 * time.Minute), true }, MaxLifetime: 2 * time.Minute}.Handler())
+	defer notificationServer.Close()
+	req, _ := http.NewRequestWithContext(streamCtx, "GET", notificationServer.URL+"/notifications/stream", nil)
+	stream, err := notificationServer.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	if stream.StatusCode != 200 {
+		t.Fatalf("SSE status: %d", stream.StatusCode)
+	}
+	events := make(chan eventbus.Event, 512)
+	go func() {
+		defer close(events)
+		reader := bufio.NewScanner(stream.Body)
+		reader.Buffer(make([]byte, 4096), 128<<10)
+		for reader.Scan() {
+			if !strings.HasPrefix(reader.Text(), "data: ") {
+				continue
+			}
+			var e eventbus.Event
+			if json.Unmarshal([]byte(strings.TrimPrefix(reader.Text(), "data: ")), &e) == nil && e.Type != "" {
+				select {
+				case events <- e:
+				case <-streamCtx.Done():
+					return
+				}
+			}
+		}
+	}()
+	awaitEvents := func(key string, check func(eventbus.Event, map[string]any) bool) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case e, ok := <-events:
+				if !ok {
+					t.Fatal("SSE closed")
+				}
+				if e.ResourceID != key {
+					continue
+				}
+				var data map[string]any
+				if json.Unmarshal(e.Payload, &data) == nil && check(e, data) {
+					return
+				}
+			case <-timeout:
+				t.Fatalf("SSE missing event for %s", key)
+			}
+		}
+	}
+	callAPI := func(method, path string, body any, want int, result any) {
+		t.Helper()
+		var data []byte
+		if body != nil {
+			data, _ = json.Marshal(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, server.URL+path, bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer test-p2p-token")
+		req.Header.Set("Content-Type", "application/json")
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			var v any
+			json.NewDecoder(res.Body).Decode(&v)
+			t.Fatalf("%s %s = %d want %d: %v", method, path, res.StatusCode, want, v)
+		}
+		if result != nil {
+			if err = json.NewDecoder(res.Body).Decode(result); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call := func(method, path string, body any, want int, result any) {
+		t.Helper()
+		callAPI(method, "/api/v1/transfers"+path, body, want, result)
+	}
+	payload := bytes.Repeat([]byte("P2P fixture bytes\x00\xff"), 180000)
+	metadata := map[string]any{"target_node_id": "offline", "file_name": "fixture.bin", "file_size": len(payload), "sha256": digest(string(payload))}
+	var rejected map[string]any
+	call("POST", "", metadata, 409, &rejected)
+	if rejected["code"] != "NODE_OFFLINE" {
+		t.Fatalf("offline: %v", rejected)
+	}
+	tmp := t.TempDir()
+	binary := filepath.Join(tmp, "node-runner")
+	build := osexec.CommandContext(ctx, "go", "build", "-race", "-o", binary, "../node-runner")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build runner: %v %s", err, output)
+	}
+	received := filepath.Join(tmp, "Downloads")
+	configPath := filepath.Join(tmp, "runner.json")
+	configData, _ := json.Marshal(map[string]any{"server": server.URL, "user_id": user, "node_id": "receiver", "name": "Receiver", "device_type": "desktop", "state_dir": filepath.Join(tmp, "state"), "received_dir": received, "engines": map[string]any{}, "allowed_repos": []string{}})
+	if err = os.WriteFile(configPath, configData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := osexec.CommandContext(ctx, binary, "-config", configPath)
+	// Stub every auto-detected CLI: never access the host account or real
+	// agent authentication profiles while running this actual binary.
+	fakeHome := filepath.Join(tmp, "home")
+	fakeBin := filepath.Join(fakeHome, "bin")
+	if err := os.MkdirAll(fakeBin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, engine := range []string{"codex", "claude", "pi", "agy", "zcode"} {
+		if err := os.WriteFile(filepath.Join(fakeBin, engine), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd.Env = []string{"HOME=" + fakeHome, "PATH=" + fakeBin + ":/usr/bin:/bin", "SKIFF_TOKEN=test-p2p-token", "SKIFF_STUN_URLS=", "SKIFF_RECEIVED_DIR=" + received}
+	logFile, err := os.Create(filepath.Join(tmp, "runner.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		if err := cmd.Wait(); err != nil {
+			b, _ := os.ReadFile(logFile.Name())
+			t.Logf("runner exit: %v %s", err, b)
+		}
+	}()
+	for !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='receiver' AND online", user) {
+		select {
+		case <-ctx.Done():
+			t.Fatal("runner not online")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	var generation string
+	must(db.QueryRowContext(ctx, "SELECT connection_id FROM agent_nodes WHERE user_id=$1 AND id='receiver'", user).Scan(&generation))
+	if _, err = stdin.Write([]byte(`{"token":"test-p2p-rotated"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	for !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='receiver' AND connection_id=$2 AND connection_expires_at>now()+interval '30 seconds'", user, generation) {
+		select {
+		case <-ctx.Done():
+			t.Fatal("hot token renewal failed")
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	metadata["target_node_id"] = "receiver"
+	before := a.cloudStorage(ctx, db, user).UsedBytes
+	send := func(useMDNS bool) protocol.Transfer {
+		t.Helper()
+		var transfer protocol.Transfer
+		call("POST", "", metadata, 201, &transfer)
+		settings := webrtc.SettingEngine{}
+		settings.SetIncludeLoopbackCandidate(true)
+		if useMDNS {
+			settings.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryAndGather)
+		}
+		pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pc.Close()
+		ch, err := pc.CreateDataChannel("skiff-file", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened := make(chan struct{})
+		ch.OnOpen(func() { close(opened) })
+		candidates := make(chan protocol.Signal, 128)
+		pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+			if c != nil {
+				raw, _ := json.Marshal(c.ToJSON())
+				candidates <- protocol.Signal{Type: "ice_candidate", Candidate: raw}
+			}
+		})
+		offer, err := pc.CreateOffer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = pc.SetLocalDescription(offer); err != nil {
+			t.Fatal(err)
+		}
+		path := "/" + transfer.ID
+		call("POST", path+"/signals", protocol.Signal{Type: "offer", SDP: offer.SDP}, 204, nil)
+		// Safari sends an end-of-gathering sentinel and may send candidates
+		// with unsupported extensions. Neither should kill the transfer.
+		call("POST", path+"/signals", protocol.Signal{Type: "ice_candidate", Candidate: json.RawMessage(`{"candidate":""}`)}, 204, nil)
+		call("POST", path+"/signals", protocol.Signal{Type: "ice_candidate", Candidate: json.RawMessage(`{"candidate":"candidate:broken"}`)}, 204, nil)
+		call("POST", path+"/signals", protocol.Signal{Type: "ice_candidate", Candidate: json.RawMessage(`{"candidate":"candidate:1 1 udp 1 127.0.0.1 9999 typ relay"}`)}, 400, nil)
+		after := int64(0)
+		pending := []webrtc.ICECandidateInit{}
+		deadline := time.Now().Add(30 * time.Second)
+		mdnsSent := false
+	negotiation:
+		for time.Now().Before(deadline) {
+			select {
+			case <-opened:
+				break negotiation
+			case c := <-candidates:
+				mdnsSent = mdnsSent || bytes.Contains(c.Candidate, []byte(".local"))
+				call("POST", path+"/signals", c, 204, nil)
+			case <-time.After(50 * time.Millisecond):
+				var messages []struct {
+					Seq    int64
+					Signal protocol.Signal
+				}
+				call("GET", fmt.Sprintf("%s/signals?after=%d", path, after), nil, 200, &messages)
+				for _, m := range messages {
+					after = m.Seq
+					switch m.Signal.Type {
+					case "answer":
+						if err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.Signal.SDP}); err != nil {
+							t.Fatal(err)
+						}
+						for _, c := range pending {
+							if err = pc.AddICECandidate(c); err != nil {
+								t.Fatal(err)
+							}
+						}
+						pending = nil
+					case "ice_candidate":
+						var c webrtc.ICECandidateInit
+						json.Unmarshal(m.Signal.Candidate, &c)
+						if pc.RemoteDescription() == nil {
+							pending = append(pending, c)
+						} else if err = pc.AddICECandidate(c); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+		}
+		if useMDNS && !mdnsSent {
+			t.Fatal("mDNS protected candidate not exercised")
+		}
+		if ch.ReadyState() != webrtc.DataChannelStateOpen {
+			t.Fatal("real ICE handshake timed out")
+		}
+		meta, _ := json.Marshal(map[string]any{"type": "metadata", "file_name": transfer.FileName, "file_size": transfer.FileSize, "sha256": transfer.SHA256})
+		if err = ch.SendText(string(meta)); err != nil {
+			t.Fatal(err)
+		}
+		for offset := 0; offset < len(payload); offset += 64 << 10 {
+			for ch.BufferedAmount() > 512<<10 {
+				if time.Now().After(deadline) {
+					t.Fatal("backpressure timeout")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err = ch.Send(payload[offset:min(offset+(64<<10), len(payload))]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = ch.SendText(`{"type":"end"}`); err != nil {
+			t.Fatal(err)
+		}
+		for time.Now().Before(deadline) {
+			call("GET", path, nil, 200, &transfer)
+			if transfer.Status == "completed" {
+				if transfer.BytesTransferred == nil || *transfer.BytesTransferred != transfer.FileSize {
+					t.Fatal("completion did not report 100%")
+				}
+				progress, complete := false, false
+				awaitEvents(transfer.ID, func(e eventbus.Event, p map[string]any) bool {
+					if e.Type == "transfer.updated" {
+						for _, field := range []string{"id", "source_node_id", "target_node_id", "source_name", "target_name", "file_name", "file_size", "status", "bytes_transferred", "saved_path", "error_message", "created_at", "updated_at"} {
+							if _, ok := p[field]; !ok {
+								t.Fatalf("transfer payload missing %s", field)
+							}
+						}
+						if p["status"] == "transferring" {
+							if n, ok := p["bytes_transferred"].(float64); ok && n > 0 && n < float64(transfer.FileSize) {
+								progress = true
+							}
+						} else if p["status"] == "completed" && p["bytes_transferred"] == float64(transfer.FileSize) {
+							complete = true
+						}
+					}
+					if e.Type == "toast" {
+						if !progress || !complete || p["kind"] != "transfer.completed" || p["target_name"] != "Receiver" || p["saved_path"] != transfer.SavedPath || p["title"] != "已发送「"+transfer.FileName+"」到 Receiver" {
+							t.Fatalf("wrong Toast/progress: %v progress=%v completed=%v", p, progress, complete)
+						}
+						return true
+					}
+					return false
+				})
+				return transfer
+			}
+			if transfer.Status == "failed" {
+				t.Fatalf("receiver failed: %+v", transfer)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("completion timed out")
+		return transfer
+	}
+	first := send(false)
+	second := send(true)
+	if first.SavedPath != filepath.Join(received, "fixture.bin") || second.SavedPath != filepath.Join(received, "fixture (1).bin") {
+		t.Fatalf("collision: %s %s", first.SavedPath, second.SavedPath)
+	}
+	for _, path := range []string{first.SavedPath, second.SavedPath} {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("contents differ: %s %v", path, err)
+		}
+	}
+	if after := a.cloudStorage(ctx, db, user).UsedBytes; after != before {
+		t.Fatalf("cloud usage delta = %d", after-before)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("server files: %v %v", entries, err)
+	}
+	var failure protocol.Transfer
+	call("POST", "", metadata, 201, &failure)
+	// A valid SDP offer with no viable ICE candidates cannot connect.
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	_, _ = pc.CreateDataChannel("skiff-file", nil)
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/"+failure.ID+"/signals", protocol.Signal{Type: "offer", SDP: offer.SDP}, 204, nil)
+	deadline := time.Now().Add(32 * time.Second)
+	failed := false
+	for time.Now().Before(deadline) {
+		var record struct {
+			Status string
+			Error  string `json:"error_message"`
+		}
+		call("GET", "/"+failure.ID, nil, 200, &record)
+		if record.Status == "failed" {
+			if record.Error != protocol.TransferFailure {
+				t.Fatalf("wrong failure: %+v", record)
+			}
+			if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='receiver' AND online AND connection_id=$2", user, generation) {
+				t.Fatal("runner did not stay on the same connection after original token expiry")
+			}
+			t.Logf("Pion ↔ node-runner: %d bytes twice, SHA-256 and collision verified; cloud +0; ICE timeout failed", len(payload))
+			failed = true
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !failed {
+		t.Fatal("ICE timeout did not fail")
+	}
+	assertFailure := func(transfer protocol.Transfer, reason string) {
+		t.Helper()
+		awaitEvents(transfer.ID, func(e eventbus.Event, p map[string]any) bool {
+			if e.Type != "notification.created" {
+				return false
+			}
+			if p["kind"] != "transfer.failed" || p["resource_type"] != "transfer" || p["resource_id"] != transfer.ID || p["resource_name"] != transfer.FileName || p["message"] != reason || p["error_code"] != "TRANSFER_FAILED" || p["retry_action"] != "" || p["message_en"] == "" {
+				t.Fatalf("notification: %v", p)
+			}
+			return true
+		})
+		if !exists(ctx, db, "SELECT 1 FROM user_notifications WHERE user_id=$1 AND resource_id=$2 AND kind='transfer.failed' AND status='pending' AND retry_payload='{}'", user, transfer.ID) {
+			t.Fatal("notification not persisted")
+		}
+		callAPI("POST", "/api/v1/notifications/"+transfer.ID+"/retry", nil, 400, nil)
+		callAPI("POST", "/api/v1/notifications/"+transfer.ID+"/dismiss", nil, 200, nil)
+		if !exists(ctx, db, "SELECT 1 FROM user_notifications WHERE user_id=$1 AND resource_id=$2 AND status='dismissed'", user, transfer.ID) {
+			t.Fatal("notification not dismissed")
+		}
+	}
+	assertFailure(failure, protocol.TransferFailure)
+	var clientFailure, emptyBodyFailure, canceled, timeout, disconnected protocol.Transfer
+	call("POST", "", metadata, 201, &clientFailure)
+	call("POST", "/"+clientFailure.ID+"/fail", map[string]any{"reason": protocol.TransferPermissionFailure}, 200, nil)
+	assertFailure(clientFailure, protocol.TransferPermissionFailure)
+	call("POST", "", metadata, 201, &emptyBodyFailure)
+	call("POST", "/"+emptyBodyFailure.ID+"/fail", nil, 200, nil)
+	assertFailure(emptyBodyFailure, protocol.TransferFailure)
+
+	call("POST", "", metadata, 201, &canceled)
+	var canceledRecord transferEntry
+	call("POST", "/"+canceled.ID+"/fail", map[string]any{"canceled": true}, 200, &canceledRecord)
+	if canceledRecord.ErrorMessage != "已取消传输" || canceledRecord.Status != "failed" {
+		t.Fatalf("user canceled: %+v", canceledRecord)
+	}
+	awaitEvents(canceled.ID, func(e eventbus.Event, p map[string]any) bool {
+		if e.Type == "notification.created" {
+			t.Fatal("canceled transfer created SSE notice")
+		}
+		return e.Type == "transfer.updated" && p["status"] == "failed" && p["error_message"] == "已取消传输"
+	})
+	if exists(ctx, db, "SELECT 1 FROM user_notifications WHERE user_id=$1 AND resource_id=$2", user, canceled.ID) {
+		t.Fatal("user cancellation created notification")
+	}
+	call("POST", "", metadata, 201, &timeout)
+	a.cleanTransfers(time.Now().Add(46 * time.Second))
+	assertFailure(timeout, protocol.TransferFailure)
+	call("POST", "", metadata, 201, &disconnected)
+	a.failNodeTransfers(user, "receiver")
+	assertFailure(disconnected, protocol.TransferFailure)
+}

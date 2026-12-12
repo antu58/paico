@@ -1,0 +1,495 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.skiff.mobile
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+internal data class ConversationBackgroundWork(
+    val workers: List<SessionWorker>,
+    val collaborations: List<BotCollaboration>
+) {
+    val size get() = workers.size + collaborations.size
+    fun isEmpty() = size == 0
+    fun isNotEmpty() = !isEmpty()
+}
+
+internal fun Conversation.backgroundWork(workspace: Workspace): ConversationBackgroundWork {
+    val authoritative = workspace.workers.associateBy { it.id }
+    val rows = workerRows(authoritative).filterTo(mutableMapOf()) { (id, _) ->
+        authoritative[id]?.session_id.let { it == null || it == this.id }
+    }
+    workspace.workers.filter { it.session_id == id }.forEach { worker ->
+        rows.putIfAbsent(worker.id, SessionWorker(worker.id, worker.status, worker.log_summary))
+    }
+    return ConversationBackgroundWork(
+        rows.values.filter { it.canCancel }.sortedBy { it.id },
+        workspace.collaborations.filter {
+            it.origin_session_id == id && it.expect_reply && (it.status == "queued" || it.status == "running")
+        }
+    )
+}
+
+internal fun Conversation.attentionMessages(workspace: Workspace): List<Message> {
+    val collaborations = workspace.collaborations.associateBy { it.id }
+    val items = workspace.items.associateBy { it.id }
+    return messages.filter { message ->
+        val card = message.question_card?.collaboration
+        when {
+            card != null -> (collaborations[card.id] ?: card).let { it.expect_reply && it.status == "waiting_user" }
+            message.pendingWorkspaceAction || message.pendingWorkerDecision || pendingConfirmation(message) -> true
+            else -> items[message.item_id]?.let { pendingItem(message, it) } == true
+        }
+    }
+}
+
+@Composable
+internal fun ChatComposer(
+    model: AppModel, conversation: Conversation, input: String, update: (String) -> Unit,
+    drafts: List<AttachmentDraft>, focusCard: (String) -> Unit, send: (Boolean) -> Unit
+) {
+    val workspace = model.workspace
+    val running = remember(conversation, workspace.collaborations, workspace.workers) {
+        conversation.backgroundWork(workspace)
+    }
+    val attention = remember(conversation, workspace.collaborations, workspace.items) {
+        conversation.attentionMessages(workspace)
+    }
+    val memoryHint = model.memorySaveHintFor(conversation.id)
+    var showAttention by remember(conversation.id, model.pushNavigationVersion) { mutableStateOf(false) }
+    var showRunning by remember(conversation.id, model.pushNavigationVersion) { mutableStateOf(false) }
+    val activeTurn = conversation.activeTurnId?.takeIf { it.isNotBlank() }
+    val hasContent = input.isNotBlank() || drafts.any { it.attachment != null }
+    val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
+    val submitting = draft?.submitting == true
+    val preparing = draft?.preparingAttachments == true
+    val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
+    if (draft != null) LaunchedEffect(draft.key.accountScope) { model.loadManagedModels(quiet = true) }
+    val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
+    val target = Selection(conversation.botId, conversation.id)
+    val interactions = remember(target) { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val focusRequester = remember(target) { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val request = model.composerFocusRequest?.takeIf { it.target == target }
+    LaunchedEffect(target, request?.token) {
+        if (request != null) {
+            // Wait until the input is attached, especially when opening from the phone list.
+            withFrameNanos { }
+            if (model.composerFocusRequest == request && model.selection == target) {
+                if (!submitting && focusRequester.requestFocus()) keyboard?.show()
+                model.consumeComposerFocus(request)
+            }
+        }
+    }
+
+    Box(
+        Modifier.fillMaxWidth().background(linear.canvas).testTag("chat-composer")
+            .padding(horizontal = 14.dp, vertical = 10.dp).imePadding(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier.widthIn(max = 756.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (attention.isNotEmpty() || running.isNotEmpty() || memoryHint != null) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (attention.isNotEmpty()) {
+                        val tint = linear.danger
+                        ActivityPill(
+                            model.t("${attention.size} 项需要你", if (attention.size == 1) "1 needs you" else "${attention.size} need you"),
+                            "attention-bookmark", linear.dangerSurface, tint.copy(alpha = 0.34f), tint,
+                            onClick = { showAttention = true }
+                        ) {
+                            Canvas(Modifier.size(13.dp)) {
+                                drawArc(tint, -90f, 285f, false, style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
+                            }
+                        }
+                    }
+                    if (running.isNotEmpty()) {
+                        ActivityPill(
+                            model.t("${running.size} 个正在运行中", "${running.size} running"),
+                            "running-bookmark", linear.runningBookmarkSurface, linear.runningBookmarkBorder, linear.runningBookmarkInk,
+                            onClick = { showRunning = true }
+                        ) {
+                            SidebarStatusGlyph(model, SessionRingState.Running, Modifier.size(13.dp))
+                        }
+                    }
+                    if (memoryHint != null) {
+                        MemorySaveHintPill(model, memoryHint)
+                    }
+                }
+            }
+            Surface(
+                Modifier.fillMaxWidth().testTag("composer-frame"),
+                shape = LinearTokens.lg,
+                color = linear.panel,
+                border = BorderStroke(
+                    if (focused) 1.5.dp else 1.dp,
+                    if (focused) LinearTokens.accentPressed else linear.border
+                ),
+                tonalElevation = 0.dp
+            ) {
+                Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DraftAttachmentStrip(model, conversation.id, drafts)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
+                        key(target) {
+                            BasicTextField(
+                                value = input, onValueChange = update, readOnly = submitting,
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                                    .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
+                                maxLines = 5,
+                                interactionSource = interactions,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = linear.ink),
+                                cursorBrush = SolidColor(LinearTokens.accent),
+                                decorationBox = { field ->
+                                    Box(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 2.dp), contentAlignment = Alignment.CenterStart) {
+                                        if (input.isBlank()) {
+                                            Text(
+                                                model.t("输入消息", "Message"),
+                                                color = linear.weak,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                        field()
+                                    }
+                                }
+                            )
+                        }
+                        if (activeTurn != null) {
+                            IconButton(
+                                onClick = { model.stopChat(conversation.id, activeTurn) },
+                                enabled = stopEnabled,
+                                modifier = Modifier.size(40.dp).testTag("composer-stop")
+                                    .semantics { contentDescription = model.t("停止生成", "Stop") }
+                            ) {
+                                Box(
+                                    Modifier.size(32.dp).clip(CircleShape)
+                                        .background(linear.composerStopBg.copy(alpha = if (stopEnabled) 1f else 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val tint = linear.composerStopFg.copy(alpha = if (stopEnabled) 1f else 0.55f)
+                                    Box(Modifier.size(11.dp).clip(RoundedCornerShape(2.5.dp)).background(tint))
+                                }
+                            }
+                        }
+                        if (activeTurn == null || hasContent) {
+                            IconButton(
+                                onClick = { send(false) },
+                                enabled = canSend,
+                                modifier = Modifier.size(40.dp).testTag("composer-send")
+                                    .semantics { contentDescription = model.t("发送", "Send") }
+                            ) {
+                                val tint = if (canSend) linear.composerSendFg else linear.composerSendDisabledFg
+                                Box(
+                                    Modifier.size(32.dp).clip(CircleShape)
+                                        .background(
+                                            if (canSend) linear.composerSendBg
+                                            else linear.composerSendDisabledBg
+                                        )
+                                        // Draw in the circle's own layer so a theme
+                                        // switch cannot leave the child glyph undrawn.
+                                        .drawBehind {
+                                            val iconSize = 16.dp.toPx()
+                                            val x = size.width / 2
+                                            val top = size.height / 2 - iconSize * 0.28f
+                                            val bottom = size.height / 2 + iconSize * 0.28f
+                                            val stroke = 1.65.dp.toPx()
+                                            drawLine(tint, Offset(x, bottom), Offset(x, top), stroke, StrokeCap.Round)
+                                            drawLine(tint, Offset(x, top), Offset(x - iconSize * 0.26f, size.height / 2), stroke, StrokeCap.Round)
+                                            drawLine(tint, Offset(x, top), Offset(x + iconSize * 0.26f, size.height / 2), stroke, StrokeCap.Round)
+                                        }
+                                        .testTag("composer-send-circle")
+                                )
+                            }
+                        }
+                    }
+                    if (activeTurn != null && hasContent) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(end = 4.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LinearTextButton(
+                                onClick = { send(true) }, enabled = canSend,
+                                modifier = Modifier.testTag("composer-interrupt"),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = linear.link, disabledContentColor = linear.weak)
+                            ) {
+                                Text(model.t("打断并发送", "Interrupt"), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAttention && attention.isNotEmpty()) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttention = false },
+            containerColor = linear.floating,
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(model.t("待处理项", "Needs your attention"), style = MaterialTheme.typography.titleLarge)
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 400.dp).testTag("attention-sheet"),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(attention, key = { it.id }) { message ->
+                        val c = message.question_card?.collaboration
+                        val title = when {
+                            c != null -> c.title
+                            message.question_card?.workspace_action != null ->
+                                model.t("工作台配置确认", "Workspace configuration confirmation")
+                            else -> message.question_card?.worker_decision?.title
+                                ?: message.question_card?.title?.takeIf { it.isNotBlank() }
+                                ?: model.workspace.items.firstOrNull { it.id == message.item_id }?.title
+                                ?: message.execution_route?.message ?: message.text
+                        }
+                        Surface(
+                            onClick = {
+                                showAttention = false
+                                if (c != null) model.openChat(c.to_bot_id, c.target_session_id) else focusCard(message.id)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("attention-${message.id}"),
+                            shape = LinearTokens.md, color = linear.panel, border = linearBorder, tonalElevation = 0.dp
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(linear.danger))
+                                Text(title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                LinearChevronRight(color = linear.secondary, size = 14.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(attention.isEmpty()) { if (attention.isEmpty()) showAttention = false }
+
+    if (showRunning && running.isNotEmpty()) {
+        ModalBottomSheet(
+            onDismissRequest = { showRunning = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = linear.floating,
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("running-sessions-sheet"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(model.t("正在运行中", "Running"), style = MaterialTheme.typography.titleLarge)
+                LazyColumn(
+                    Modifier.heightIn(max = 420.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(running.workers, key = { "worker-${it.id}" }) { worker ->
+                        Box(Modifier.fillMaxWidth().testTag("running-worker-${worker.id}")) {
+                            WorkerProgressCard(model, worker)
+                        }
+                    }
+                    items(running.collaborations, key = { "collaboration-${it.id}" }) { collaboration ->
+                        Surface(
+                            onClick = {
+                                showRunning = false
+                                model.openChat(collaboration.to_bot_id, collaboration.target_session_id)
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("running-collaboration-${collaboration.id}"),
+                            color = linear.panel, shape = LinearTokens.md, border = linearBorder, tonalElevation = 0.dp
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                SidebarStatusGlyph(model, SessionRingState.Running)
+                                Text(collaboration.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+                                LinearChevronRight(color = linear.secondary, size = 14.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(running.isEmpty()) { if (running.isEmpty()) showRunning = false }
+}
+
+@Composable
+private fun ActivityPill(
+    label: String, tag: String, surface: Color, border: Color, ink: Color,
+    onClick: () -> Unit, icon: @Composable () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = surface,
+        border = BorderStroke(1.dp, border),
+        shadowElevation = 2.dp,
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            Modifier.testTag(tag).clickable(onClick = onClick)
+                .heightIn(min = 28.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            icon()
+            Text(label, color = ink, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
+    val english = model.display.english()
+    AnimatedContent(
+        targetState = hint,
+        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+        contentKey = { it.phase },
+        label = "Memory save hint"
+    ) { current ->
+        val saved = current.phase == MemorySavePhase.Saved
+        val surface = if (saved) linear.successSurface else linear.panel
+        val borderColor = if (saved) linear.success.copy(alpha = if (linear.dark) 0.34f else 0.28f) else linear.border
+        val ink = if (saved) linear.muted else linear.secondary
+        val iconColor = if (saved) linear.success else linear.secondary
+        val trackColor = linear.secondary.copy(alpha = if (linear.dark) 0.24f else 0.20f)
+        val rotation = if (!saved) {
+            val transition = rememberInfiniteTransition(label = "memory save ring")
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+                label = "memory save rotation"
+            )
+        } else null
+
+        Surface(
+            shape = CircleShape,
+            color = surface,
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            modifier = Modifier
+                .testTag("memory-save-hint")
+                .semantics(mergeDescendants = true) {
+                    contentDescription = current.accessibilityLabel(english)
+                    liveRegion = LiveRegionMode.Polite
+                }
+        ) {
+            Row(
+                Modifier
+                    .testTag("memory-save-hint-${current.phase.name.lowercase()}")
+                    .heightIn(min = 28.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Canvas(Modifier.size(12.dp)) {
+                    if (saved) {
+                        val s = size.minDimension / 12f
+                        val check = Path().apply {
+                            moveTo(2.4f * s, 6.3f * s)
+                            lineTo(5.0f * s, 8.9f * s)
+                            lineTo(9.8f * s, 3.5f * s)
+                        }
+                        drawPath(
+                            check,
+                            color = iconColor,
+                            style = Stroke(width = 1.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    } else {
+                        val stroke = 1.45.dp.toPx()
+                        val inset = stroke / 2f
+                        val diameter = size.minDimension - stroke
+                        drawCircle(trackColor, radius = diameter / 2f, style = Stroke(stroke))
+                        drawArc(
+                            color = iconColor,
+                            startAngle = -90f + (rotation?.value ?: 0f),
+                            sweepAngle = 235f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = Size(diameter, diameter),
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                Text(
+                    current.label(english),
+                    color = ink,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

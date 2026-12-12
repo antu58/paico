@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#F5ECE0"/>
+  <g transform="translate(128, 128) scale(0.78) translate(-128, -128)">
+    
+          <!-- 仙人掌团：可爱双臂 + 头顶珊瑚花苞 -->
+          <circle cx="128" cy="48" r="22" fill="#F28B95"/>
+          <!-- 左臂 -->
+          <path d="M58 148 H44 C30 148 22 138 22 124 V102 C22 88 32 78 44 78 C56 78 66 88 66 102 V120 H76 Z" fill="#63C79B"/>
+          <!-- 右臂 -->
+          <path d="M198 148 H212 C226 148 234 138 234 124 V102 C234 88 224 78 212 78 C200 78 190 88 190 102 V120 H180 Z" fill="#63C79B"/>
+          <!-- 主躯干 -->
+          <rect x="64" y="54" width="128" height="172" rx="64" fill="#7AD4AA"/>
+        
+    
+      <rect x="99.0" y="135.0" width="14.0" height="22.0" rx="7.0" fill="#161926"/>
+      <rect x="143.0" y="135.0" width="14.0" height="22.0" rx="7.0" fill="#161926"/>
+    
+  </g>
+</svg>

@@ -1,0 +1,108 @@
+package main
+
+import (
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	"github.com/antu58/skiff/packages/protocol"
+)
+
+// One cache per device connection. Only paths resolved from trusted local
+// configuration or standard CLI names on PATH enter this cache. No network
+// queries or child processes run under its mutex.
+type agentDiscovery struct {
+	mu    sync.Mutex
+	paths map[string]engine
+	seq   uint64
+
+	// Keep the newest completed probe for heartbeats too; a slow background
+	// scan must not overwrite a newer explicit scan.
+	reportSeq uint64
+	detected  *[]string
+	probes    *[]protocol.AgentProbeStatus
+}
+
+func (d *agentDiscovery) scan(c config) (map[string]engine, uint64) {
+	configured := configuredAgents(c)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	resolved := make(map[string]engine, len(externalEngines))
+	for _, name := range externalEngines {
+		if _, explicit := configured[name]; c.shared != nil && !explicit {
+			continue
+		}
+		if e, ok := resolveEngine(configured, name); ok {
+			resolved[name] = e
+		}
+	}
+	// Replace the entire cache, including removals. The returned map is
+	// immutable; dispatch updates its own cached entries separately.
+	d.paths = make(map[string]engine, len(resolved))
+	for name, e := range resolved {
+		d.paths[name] = e
+	}
+	d.seq++
+	return resolved, d.seq
+}
+
+func (d *agentDiscovery) publish(seq uint64, detected *[]string, probes *[]protocol.AgentProbeStatus) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if seq >= d.reportSeq {
+		d.reportSeq, d.detected, d.probes = seq, detected, probes
+	}
+}
+
+func (d *agentDiscovery) applyLatest(m *protocol.Message) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.probes != nil {
+		m.DetectedEngines, m.AgentProbes = d.detected, d.probes
+	}
+}
+
+func (d *agentDiscovery) resolveExternal(name string) (engine, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e, found := d.paths[name]; found {
+		if path, err := exec.LookPath(e.Executable); err == nil && filepath.IsAbs(path) {
+			return e, true
+		}
+	}
+	// Installations and removals may happen between background scans. A
+	// missing or no-longer-executable cache entry gets a fresh local lookup.
+	e, ok := resolveEngine(nil, name)
+	if d.paths == nil {
+		d.paths = make(map[string]engine)
+	}
+	if ok {
+		d.paths[name] = e
+	} else {
+		delete(d.paths, name)
+	}
+	return e, ok
+}
+
+// Dispatch is authorized by the server. Preserve explicit local adapter
+// settings, but no longer require a local enable-list entry for external
+// desktop/server engines. Managed Pi and shared cloud tenants still require
+// explicit configuration.
+func resolveExecutionEngine(c config, name string) (engine, bool) {
+	name = protocol.CanonicalEngine(name)
+	if !slices.Contains(externalEngines, name) {
+		return engine{}, false
+	}
+	configured := configuredAgents(c)
+	if _, explicit := configured[name]; explicit {
+		return resolveEngine(configured, name)
+	}
+	if c.shared != nil || name == "pi" {
+		return engine{}, false
+	}
+	if c.discovery != nil {
+		return c.discovery.resolveExternal(name)
+	}
+	return resolveEngine(nil, name)
+}

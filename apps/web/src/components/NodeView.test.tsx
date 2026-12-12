@@ -1,0 +1,506 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot,type Root} from "react-dom/client";
+import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
+import {AgentConfigDialog, ProbeAgentsDialog} from "./NodeView";
+import {ResetCardsDialog} from "./ResetCardsDialog";
+import {ExecutionQuestion} from "./BotView";
+import {previewAgentProbes, thinkingLabel} from "../api/agentModels";
+import type {Agent} from "../api/models";
+import type {DesktopBridge} from "../desktop";
+import {api} from "../api";
+
+const bridge=vi.hoisted(()=>({desktop:undefined as DesktopBridge|undefined}));
+vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
+
+let host:HTMLDivElement, root:Root;
+beforeEach(()=>{
+  bridge.desktop=undefined;
+  (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  host=document.createElement("div");
+  document.body.append(host);
+  root=createRoot(host);
+});
+afterEach(()=>{
+  act(()=>root.unmount());
+  host.remove();
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+const change=(select:HTMLSelectElement,value:string)=>act(()=>{
+  select.value=value;
+  select.dispatchEvent(new Event("change",{bubbles:true}));
+});
+const builtin:Agent={agent_id:"default",kind:"builtin_pi",enabled:true,is_builtin:true,name:"默认 Agent",auth_status:"authenticated",ready:true};
+
+describe("Agent model and thinking configuration",()=>{
+  it("uses safe managed-model choices in a root Portal and never renders credential or identity controls",async()=>{
+    const loadModels=vi.fn(async()=>({data:[{id:"fixture/light",supported_thinking_levels:["off","low"],default_thinking:"low"},{id:"fixture/high",supported_thinking_levels:["medium","high","xhigh"],default_thinking:"medium"}],default_model:"fixture/light"}));
+    const save=vi.fn(async()=>true),close=vi.fn();
+    await act(async()=>root.render(<AgentConfigDialog agent={builtin} lang="zh" loadModels={loadModels} save={save} close={close}/>));
+    const dialog=document.querySelector("dialog")!;
+    expect(dialog.parentElement).toBe(document.body);
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelectorAll("input")).toHaveLength(0);
+    const selects=dialog.querySelectorAll("select");
+    expect(selects).toHaveLength(2);
+    expect(Array.from(selects[0].options).map(o=>o.value)).toEqual(["fixture/light","fixture/high"]);
+    expect(selects[0].options[0].textContent).toContain("fixture/light");
+    expect(dialog.querySelector("[style]")).toBeNull();
+    expect(selects[1].value).toBe("low");
+    expect([...selects[1].options].map(o=>o.textContent)).toEqual(["关闭","低"]);
+    change(selects[0],"fixture/high");
+    expect(selects[1].value).toBe("medium");
+    expect([...selects[1].options].map(o=>o.textContent)).toEqual(["中","高","极高"]);
+    change(selects[1],"high");
+    await act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    expect(save).toHaveBeenCalledWith({...builtin,model:"fixture/high",thinking:"high"});
+    expect(close).toHaveBeenCalledOnce();
+  });
+  it("does not save unspecified defaults when the catalog is unavailable",async()=>{
+    const save=vi.fn(async()=>true);
+    await act(async()=>root.render(<AgentConfigDialog agent={builtin} lang="en" loadModels={async()=>{throw Error("unavailable")}} save={save} close={()=>{}}/>));
+    const dialog=document.querySelector("dialog")!;
+    expect(dialog.textContent).toContain("Model catalog unavailable");
+    expect(dialog.textContent).not.toContain("Server default");
+    expect(dialog.querySelector("button[aria-label=Close]")).not.toBeNull();
+    await act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("uses the remote probe catalog for external agents without fetching the managed list",async()=>{
+    const loadModels=vi.fn(),save=vi.fn(async()=>true);
+    const external:Agent={agent_id:"external",name:"Codex",kind:"codex",enabled:true,model:"external/model",thinking:"medium"};
+    await act(async()=>root.render(<AgentConfigDialog agent={external} lang="en" probe={{engine:"codex",found:true,runnable:true,default_model:"external/model",models:[{id:"external/model",supported_thinking_levels:["medium","xhigh"],default_thinking:"medium"},{id:"external/fast",supported_thinking_levels:["off"],default_thinking:"off"}]}} loadModels={loadModels} save={save} close={()=>{}}/>));
+    const dialog=document.querySelector("dialog")!;
+    expect(loadModels).not.toHaveBeenCalled();
+    const [model,thinking]=dialog.querySelectorAll("select");
+    expect(model.value).toBe("external/model");
+    expect([...thinking.options].map(o=>o.textContent)).toEqual(["Medium","Extra High"]);
+    expect(dialog.querySelector("input")).toBeNull();
+    change(model,"external/fast");
+    expect(thinking.disabled).toBe(true);
+    expect(thinking.value).toBe("off");
+    await act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    expect(save).toHaveBeenCalledWith({...external,model:"external/fast",thinking:"off"});
+  });
+  it("rechecks the selected node after its configuration changes",async()=>{
+    const submit=vi.fn(async()=>true);
+    await act(async()=>root.render(<ExecutionQuestion route={{status:"agent_unavailable",node_id:"desktop",node_name:"Desktop",engine:"builtin_pi",message:"Unavailable",candidates:[{engine:"codex",name:"Codex"}]}} disabled={false} openNode={()=>{}} submit={submit} cancel={async()=>true}/>));
+    const confirm=host.querySelector<HTMLButtonElement>("button.primary")!;
+    expect(host.querySelector("select")).toBeNull();
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.textContent).toContain("重新检查并提交");
+    await act(async()=>confirm.click());
+    expect(submit).toHaveBeenCalledWith("desktop",undefined);
+  });
+});
+
+it("renders only real device capabilities and independent agent cards in the required order",async()=>{
+ const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const online=seed.nodes.find(n=>n.device_type==="desktop")!;
+ await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
+ expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
+ expect(host.textContent).toContain("macOS 15.4");
+ expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体"]);
+ expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
+ expect(host.querySelector(".device-delete")).toBeNull();
+ expect(host.querySelector(".node-title-row .toggle")).toBeNull();
+ expect(host.querySelector(".section-heading .node-add-agent")?.getAttribute("aria-label")).toBe("管理智能体");
+ const cards=[...host.querySelectorAll(".agent-compact-row")];
+ expect(cards).toHaveLength(online.agents.length);
+ expect(cards.every(card=>!card.querySelector(".agent-icon svg")&&card.querySelector(".agent-card-header > .agent-more"))).toBe(true);
+ expect(cards[0].querySelector(".agent-name-line .agent-default-pill")?.textContent).toBe("默认执行");
+ expect(cards[0].querySelector(".agent-quota-line")).toBeNull();
+ expect(cards[1].querySelector(".agent-model-line")?.textContent).toBe("gpt-6.2-sol · 极高");
+ expect([...cards[1].querySelectorAll(".quota-window-label")].map(x=>x.textContent)).toEqual(["5h","7d"]);
+ expect([...cards[1].querySelectorAll(".quota-percent")].map(x=>x.textContent)).toEqual(["78%","46%"]);
+ expect(cards[1].querySelector(".quota-track + .quota-percent + .quota-reset")?.textContent).toContain("后重置");
+ expect(cards[1].querySelector(".quota-group-title")).toBeNull();
+ expect([...cards[2].querySelectorAll(".quota-group-title")].map(x=>x.textContent)).toEqual(["Gemini Models","Claude and GPT models"]);
+ expect([...cards[2].querySelectorAll(".quota-window-label")].map(x=>x.textContent)).toEqual(["7d","5h","7d","5h"]);
+ expect([...cards[2].querySelectorAll(".quota-percent")].map(x=>x.textContent)).toEqual(["89%","96%","100%","100%"]);
+ expect(cards[2].querySelectorAll(".quota-reset")).toHaveLength(3);
+ expect(host.textContent).not.toContain("默认 Worker Agent");expect(host.textContent).not.toContain("文件传输记录");expect(host.textContent).not.toContain("即将支持");expect(host.querySelectorAll(".agent-more")).toHaveLength(online.agents.length);
+ await act(async()=>root.render(<NodeView node={seed.nodes.find(n=>n.device_type==="browser")!} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
+ expect(host.textContent).toContain("设备在线");expect(host.textContent).not.toContain("设备能力");expect(host.textContent).not.toContain("删除设备");
+ expect(host.querySelector(".node-title-row .node-more,.node-add-agent,.node-title-row .toggle")).toBeNull();
+});
+
+it("keeps Codex's click menu stable after selecting it as default, including touch-sized layouts",async()=>{
+ const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed"),{reduceWorkspace}=await import("../api/preview");
+ let state=previewSeed();
+ const nodeId=state.nodes.find(n=>n.device_type==="desktop")!.node_id;
+ const draw=()=>root.render(<NodeView node={state.nodes.find(n=>n.node_id===nodeId)!} state={state} lang="en" mobile mutate={mutate} openList={()=>{}}/>);
+ const mutate=vi.fn<import("./BotView").Mutate>(async action=>{state=reduceWorkspace(state,action);draw();return true;});
+ vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
+ try{
+  await act(async()=>draw());
+  const more=host.querySelector<HTMLButtonElement>('button[aria-label="Codex · More"]')!;
+  const buttons=()=>[...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")];
+  act(()=>more.dispatchEvent(new MouseEvent("mouseover",{bubbles:true})));
+  expect(more.getAttribute("aria-expanded")).toBe("false");
+  act(()=>more.click());
+  expect(buttons().map(b=>b.textContent)).toEqual(["Model","Reset cards","Set as default","Delete"]);
+  await act(async()=>buttons().find(b=>b.textContent==="Set as default")!.click());
+  expect(more.parentElement?.querySelector(".agent-default-pill")?.textContent).toBe("Default");
+  expect(more.getAttribute("aria-expanded")).toBe("false");
+  for(let i=0;i<2;i++){
+   act(()=>more.click());
+   expect(buttons().map(b=>b.textContent)).toEqual(["Model","Reset cards","Delete"]);
+   act(()=>more.click());expect(buttons()).toHaveLength(0);
+  }
+ }finally{vi.unstubAllGlobals();}
+});
+
+describe("Codex reset cards",()=>{
+ const card={id:"card-1",title:null,description:"Fixture card",status:"available" as const,reset_type:"codexRateLimits" as const,granted_at:1700000000,expires_at:null};
+ const quota={updated_at:"2026-12-09T12:00:00Z",windows:[{name:"5小时窗口",used_percent:0}]};
+ const dialog=()=>document.querySelector("dialog")!;
+ const button=(label:string)=>[...dialog().querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
+ afterEach(()=>vi.restoreAllMocks());
+ it("loads automatically, shows a centered empty state and supports retry",async()=>{
+  let resolve!:(value:import("../api/models").ResetCredits)=>void;
+  const read=vi.spyOn(api,"resetCredits").mockReturnValueOnce(new Promise(r=>{resolve=r;})).mockRejectedValueOnce(Error("CODEX_RESET_OFFLINE")).mockResolvedValue({available_count:0,credits:[]});
+  await act(async()=>root.render(<ResetCardsDialog nodeId="desktop" agentId="codex" lang="zh" close={()=>{}} onQuota={()=>{}}/>));
+  expect(dialog().textContent).toContain("正在加载");
+  await act(async()=>resolve({available_count:0,credits:null}));
+  expect(dialog().textContent).toContain("暂无可用重置卡");
+  await act(async()=>root.render(<ResetCardsDialog key="retry" nodeId="desktop" agentId="codex" lang="en" close={()=>{}} onQuota={()=>{}}/>));
+  expect(dialog().textContent).toContain("The device is offline");
+  await act(async()=>button("Retry").click());
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(dialog().textContent).toContain("No reset cards available");
+ });
+ for(const [outcome,message] of [
+  ["reset","已使用重置卡，Codex 额度已重置"],["nothingToReset","当前额度暂无需重置"],["noCredit","暂无可用重置卡"],["alreadyRedeemed","该重置卡已使用"],
+ ] as const)it("maps "+outcome+" and refreshes cards without duplicate requests",async()=>{
+  vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:[card]});
+  const consume=vi.spyOn(api,"consumeResetCredit").mockResolvedValue({outcome,available_count:0,credits:[],quota});
+  const onQuota=vi.fn();
+  await act(async()=>root.render(<ResetCardsDialog nodeId="desktop" agentId="codex" lang="zh" close={()=>{}} onQuota={onQuota}/>));
+  expect(dialog().textContent).toContain("Codex 额度重置卡");
+  expect(dialog().textContent).toContain("Fixture card");
+  const use=button("使用");
+  await act(async()=>{use.click();use.click();});
+  expect(consume).toHaveBeenCalledTimes(1);
+  expect(consume).toHaveBeenCalledWith("desktop","codex","card-1",expect.stringMatching(/^[a-f0-9-]{36}$/));
+  expect(dialog().textContent).toContain(message);
+  expect(onQuota).toHaveBeenCalledWith(quota);
+  expect(button("使用")).toBeUndefined();
+ });
+ it("uses a null identifier for count-only replies and reuses the attempt key on failed submission",async()=>{
+  vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:null});
+  const consume=vi.spyOn(api,"consumeResetCredit").mockRejectedValueOnce(Error("CODEX_RESET_TIMEOUT")).mockResolvedValue({outcome:"reset",available_count:0,credits:null});
+  await act(async()=>root.render(<ResetCardsDialog nodeId="desktop" agentId="codex" lang="en" close={()=>{}} onQuota={()=>{}}/>));
+  await act(async()=>button("Use reset card").click());
+  expect(dialog().textContent).toContain("Codex did not respond in time");
+  await act(async()=>button("Use reset card").click());
+  expect(consume.mock.calls[0]).toEqual(consume.mock.calls[1]);
+  expect(consume.mock.calls[0][2]).toBeNull();
+ });
+});
+
+it("shows a single grouped quota tooltip on hover or tap and retains the ungrouped list in both languages",async()=>{
+ const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const seed=previewSeed(),node=seed.nodes.find(n=>n.device_type==="desktop")!;
+ // Mix legacy and structured windows to exercise the same grouping in the card and tooltip.
+ const agy=node.agents.find(a=>a.kind==="agy")!;
+ const first=agy.quota!.windows![0];first.name=first.group+" · "+first.name;delete first.group;
+ vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
+ const hover=(target:Element)=>act(()=>{
+  const event=new MouseEvent("pointerover",{bubbles:true});
+  Object.defineProperty(event,"pointerType",{value:"mouse"});target.dispatchEvent(event);
+ });
+ const tooltip=()=>document.querySelector('[role="tooltip"]');
+ try{
+  for(const lang of ["zh","en"] as const){
+   await act(async()=>root.render(<NodeView node={node} state={seed} lang={lang} mutate={async()=>true} openList={()=>{}}/>));
+   const cards=host.querySelectorAll(".agent-compact-row");
+   hover(cards[2].querySelector(".quota-group-title")!);
+   const grouped=tooltip()!;
+   expect(grouped.parentElement).toBe(document.body);
+   expect([...grouped.querySelectorAll(".quota-tooltip-title")].map(el=>el.textContent)).toEqual(["Gemini Models","Claude and GPT models"]);
+   const rows=(index:number)=>[...grouped.querySelectorAll(".quota-tooltip-group")[index].children].slice(1).map(el=>el.textContent);
+   expect(rows(0)).toEqual(lang==="zh"?[expect.stringMatching(/^7天剩余 89% · .*后重置$/),expect.stringMatching(/^5小时剩余 96% · .*后重置$/)]:[expect.stringMatching(/^7-day window: 89% remaining · Resets in /),expect.stringMatching(/^5-hour window: 96% remaining · Resets in /)]);
+   expect(rows(1)[1]).toBe(lang==="zh"?"5小时剩余 100%":"5-hour window: 100% remaining");
+   act(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+   expect(tooltip()).toBeNull();
+   act(()=>cards[1].querySelector<HTMLButtonElement>(".quota-window")!.click());
+   expect(tooltip()!.querySelectorAll(".quota-tooltip-title")).toHaveLength(0);
+   expect(tooltip()!.querySelector(".quota-tooltip-group")!.children).toHaveLength(2);
+   expect(tooltip()!.textContent).toContain(lang==="zh"?"7天剩余 46%":"7-day window: 46% remaining");
+   act(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+   expect(tooltip()).toBeNull();
+  }
+ }finally{vi.unstubAllGlobals();}
+});
+
+it("uses only the platform-opened cloud agents, configures their own probe models and changes the default without management or deletion",async()=>{
+ const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed"),{reduceWorkspace}=await import("../api/preview");
+ let state=previewSeed();
+ const cloud=state.nodes.find(n=>n.type==="cloud")!;
+ // A legacy cloud pi record may not carry the is_builtin flag.
+ cloud.agents[0].is_builtin=undefined;
+ cloud.agents.push(
+  {agent_id:"cloud-codex",kind:"codex",enabled:true,ready:true},
+  {agent_id:"cloud-hidden",kind:"claude",enabled:false,ready:true},
+  {agent_id:"cloud-not-ready",kind:"zcode",enabled:true,ready:false},
+ );
+ cloud.agent_probes=[...cloud.agent_probes!,previewAgentProbes.find(p=>p.engine==="codex")!];
+ const draw=()=>root.render(<NodeView node={state.nodes.find(n=>n.node_id===cloud.node_id)!} state={state} lang="en" mutate={mutate} openList={()=>{}}/>);
+ const mutate=vi.fn<import("./BotView").Mutate>(async action=>{state=reduceWorkspace(state,action);draw();return true;});
+ const card=(name:string)=>[...host.querySelectorAll(".agent-compact-row")].find(c=>c.querySelector(".agent-name")?.textContent===name)!;
+ const openMenu=async(name:string)=>{
+  await act(async()=>card(name).querySelector<HTMLButtonElement>(".agent-more")!.click());
+  return [...document.querySelectorAll<HTMLButtonElement>(".agent-menu button")];
+ };
+ const names=()=>[...host.querySelectorAll(".agent-name")].map(n=>n.textContent);
+ const loadModels=vi.spyOn(api,"managedModels");
+ vi.stubGlobal("ResizeObserver",class{observe(){} disconnect(){}});
+ try{
+  await act(async()=>draw());
+  expect(names()).toEqual(["Default","Agy","Codex"]);
+  expect(host.querySelector(".node-add-agent")).toBeNull();
+  expect(card("Default").querySelector(".agent-default-pill")).not.toBeNull();
+  expect(card("Agy").querySelector(".agent-model-line")?.textContent).toBe("agy/standard · Medium");
+  expect(card("Codex").querySelector(".agent-model-line")?.textContent).toBe("codex/standard · Medium");
+  expect(card("Agy").querySelector(".quota-scope-label")?.textContent).toBe("Shared quota");
+  expect([...card("Agy").querySelectorAll(".quota-group-title")].map(e=>e.textContent)).toEqual(["Gemini Models","Claude and GPT models"]);
+  expect([...card("Agy").querySelectorAll(".quota-percent")].map(e=>e.textContent)).toEqual(["89%","96%","100%","100%"]);
+  await act(async()=>card("Agy").querySelector<HTMLButtonElement>(".quota-window")!.click());
+  const tooltip=document.querySelector('[role="tooltip"]')!;
+  expect(tooltip.textContent).toContain("Shared quota");
+  expect(tooltip.textContent).toContain("7-day window: 89% remaining");
+  act(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+  const [configure,setDefault]=await openMenu("Agy");
+  expect([configure.textContent,setDefault.textContent]).toEqual(["Model","Set as default"]);
+  expect(document.querySelectorAll(".agent-menu button")).toHaveLength(2);
+  const managedLoads=loadModels.mock.calls.length;
+  await act(async()=>configure.click());
+  const dialog=document.querySelector("dialog")!;
+  const [model,thinking]=dialog.querySelectorAll("select");
+  expect([...model.options].map(o=>o.value)).toEqual(["agy/standard","agy/fast"]);
+  expect([...thinking.options].map(o=>o.value)).toEqual(["low","medium","high","xhigh"]);
+  expect(loadModels).toHaveBeenCalledTimes(managedLoads);
+  change(thinking,"high");
+  await act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  expect(card("Agy").querySelector(".agent-model-line")?.textContent).toBe("agy/standard · High");
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({type:"node.agent.save",node_id:cloud.node_id,agent:expect.objectContaining({kind:"agy",model:"agy/standard",thinking:"high"})}));
+  const agyMenu=await openMenu("Agy");
+  await act(async()=>agyMenu[1].click());
+  expect(mutate).toHaveBeenLastCalledWith({type:"node.default-worker",node_id:cloud.node_id,engine:"agy"});
+  expect(card("Agy").querySelector(".agent-default-pill")).not.toBeNull();
+  expect(card("Default").querySelector(".agent-default-pill")).toBeNull();
+  expect((await openMenu("Agy")).map(b=>b.textContent)).toEqual(["Model"]);
+  act(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+  const builtinMenu=await openMenu("Default");
+  await act(async()=>builtinMenu[1].click());
+  expect(mutate).toHaveBeenLastCalledWith({type:"node.default-worker",node_id:cloud.node_id,engine:null});
+  expect(card("Default").querySelector(".agent-default-pill")).not.toBeNull();
+  // When only the built-in has visibility, no meaningless default badge or menu action remains.
+  state.nodes=state.nodes.map(n=>n.node_id===cloud.node_id?{...n,agents:n.agents.map(a=>a.kind==="pi"?a:{...a,enabled:false})}:n);
+  await act(async()=>draw());
+  expect(names()).toEqual(["Default"]);
+  expect(host.querySelector(".agent-default-pill")).toBeNull();
+  expect((await openMenu("Default")).map(b=>b.textContent)).toEqual(["Model"]);
+ }finally{loadModels.mockRestore();vi.unstubAllGlobals();}
+});
+
+it("reconfigures an actual remote-mode local runner after a stop cleared its native configuration",async()=>{
+ const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const seed=previewSeed(),node={...seed.nodes.find(n=>n.device_type==="desktop")!,local:true,online:false};
+ let running=false,configured=false;
+ const status=()=>({running,configured,node_id:node.node_id});
+ const calls:string[]=[];
+ const startRunner=vi.fn(async()=>{calls.push("start");if(configured)running=true;return status();});
+ bridge.desktop={isDesktop:true,runnerStatus:async()=>status(),startRunner,probeLocalAgents:async()=>previewAgentProbes} as unknown as DesktopBridge;
+ const mutate=vi.fn(async()=>{calls.push("configure");configured=true;return true;});
+ const notice=vi.fn(),mode=api.mode;api.mode="remote";
+ try{
+  await act(async()=>root.render(<NodeView node={node} state={seed} lang="en" mutate={mutate} onNotice={notice} openList={()=>{}}/>));
+  const toggle=host.querySelector<HTMLButtonElement>('.node-title-row [role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async()=>toggle.click());
+  expect(calls).toEqual(["configure","start"]);
+  expect(mutate).toHaveBeenCalledWith({type:"node.save",node},expect.any(Function));
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(notice).toHaveBeenCalledWith("Local device started");
+ }finally{api.mode=mode;}
+});
+
+it("does not expose historical allowed directories on desktop or server nodes",async()=>{
+ const {NodeView}=await import("./NodeView");const {previewSeed}=await import("../api/seed");const seed=previewSeed();
+ const local=seed.nodes.find(n=>n.device_type==="desktop")!,remote={...seed.nodes.find(n=>n.device_type==="server")!,allowed_repos:["/srv/repos"]};
+ const render=(node:typeof local)=>act(async()=>root.render(<NodeView node={node} state={seed} lang="en" mutate={async()=>true} openList={()=>{}}/>));
+ for(const node of [local,remote]){
+  await render(node);expect(host.querySelector(".work-directory-list")).toBeNull();
+  expect(host.textContent).not.toContain("Working directories");expect(host.textContent).not.toContain("Manage in Settings");
+  expect(host.textContent).not.toContain("/srv/repos");expect(host.textContent).not.toContain("/Users/demo/Desktop");
+ }
+});
+
+it("hides a disabled external agent in details but retains its management switch",async()=>{
+ const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+ const {reduceWorkspace}=await import("../api/preview");
+ let state=previewSeed();
+ const device=state.nodes.find(n=>n.device_type==="desktop")!;
+ const nodeId=device.node_id;
+ device.agents.find(a=>a.is_builtin)!.enabled=false;
+ const draw=()=>root.render(<NodeView node={state.nodes.find(n=>n.node_id===nodeId)!} state={state} lang="en" mutate={mutate} openList={()=>{}}/>);
+ const mutate:import("./BotView").Mutate=async action=>{state=reduceWorkspace(state,action);draw();return true;};
+ await act(async()=>draw());
+ const names=()=>[...host.querySelectorAll(".agent-compact-row .agent-name")].map(n=>n.textContent);
+ expect(names()).toContain("Codex");
+ await act(async()=>host.querySelector<HTMLButtonElement>('.section-heading button[aria-label="Manage agents"]')!.click());
+ const switchForCodex=()=>document.querySelector<HTMLButtonElement>('[role=switch][aria-label=Codex]')!;
+ expect(switchForCodex().getAttribute("aria-checked")).toBe("true");
+ await act(async()=>switchForCodex().click());
+ expect(names()).not.toContain("Codex");
+ expect(names()).toContain("Default");
+ expect(switchForCodex().getAttribute("aria-checked")).toBe("false");
+ await act(async()=>switchForCodex().click());
+ expect(names()).toContain("Codex");
+ expect(switchForCodex().getAttribute("aria-checked")).toBe("true");
+});
+
+it("offers ready alternative devices directly on an offline card and supports cancellation without an engine override",async()=>{
+  const submit=vi.fn(async()=>true),cancel=vi.fn(async()=>true);
+  const {previewSeed}=await import("../api/seed");
+  const renamed={...previewSeed().nodes.find(n=>n.type==="cloud")!,node_id:"cloud",alias:"构建机"};
+  await act(async()=>root.render(<ExecutionQuestion nodes={[renamed]} route={{status:"node_offline",node_id:"offline",node_name:"Offline",message:"离线",options:[{id:"cloud",name:"云电脑",online:true,engines:["pi"]}]}} disabled={false} openNode={()=>{}} submit={submit} cancel={cancel}/>));
+  expect(host.textContent).toContain("构建机");
+  expect(host.textContent).not.toContain("云电脑");
+  act(()=>host.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>("button.primary")!.click());expect(submit).toHaveBeenCalledWith("cloud",undefined);
+  await act(async()=>Array.from(host.querySelectorAll("button")).find(b=>b.textContent==="取消")!.click());expect(cancel).toHaveBeenCalledOnce();
+});
+
+it("manages supported external agents as switches with no paths and opposite footer actions",async()=>{
+  const {previewSeed}=await import("../api/seed");
+  const node=previewSeed().nodes.find(n=>n.device_type==="desktop")!;
+  const save=vi.fn(async()=>true);
+  await act(async()=>root.render(<ProbeAgentsDialog node={node} lang="zh" localScan close={()=>{}} scan={async()=>previewAgentProbes.map(p=>({...p,path:"/private/bin/secret"}))} save={save}/>));
+  const dialog=document.querySelector("dialog")!;
+  expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(5);
+  expect(dialog.textContent).not.toContain("/private");
+  expect(dialog.textContent).toContain("可用");expect(dialog.textContent).toContain("需登录");expect(dialog.textContent).toContain("未安装");
+  const codex=dialog.querySelector<HTMLButtonElement>('[role=switch][aria-label=Codex]')!;
+  expect(codex.getAttribute("aria-checked")).toBe("true");
+  await act(async()=>codex.click());expect(save).toHaveBeenCalledWith("codex",false);
+  await act(async()=>codex.click());expect(save).toHaveBeenCalledWith("codex",true);
+  expect(dialog.querySelector<HTMLButtonElement>('[role=switch][aria-label="Claude Code"]')?.disabled).toBe(true);
+  expect([...dialog.querySelectorAll(".modal-footer button")].map(b=>b.textContent)).toEqual(["重新扫描","完成"]);
+});
+it("shows the fast local scan without waiting for online models, then merges enrichment",async()=>{
+  const {previewSeed}=await import("../api/seed");
+  const node=previewSeed().nodes.find(n=>n.device_type==="desktop")!;
+  node.agent_probes=[];
+  const local={engine:"agy",found:true,runnable:true,available:true,version:"1.0-local",models:[{id:"cached/model"}]} as const;
+  let finish!:(rows:import("../api/models").AgentCapability[])=>void;
+  const scan=vi.fn((options?:{localOnly?:boolean})=>options?.localOnly
+    ? Promise.resolve([{...local,models:[...local.models]}]) : new Promise<import("../api/models").AgentCapability[]>(resolve=>{finish=resolve;}));
+  await act(async()=>root.render(<ProbeAgentsDialog node={node} lang="en" localScan close={()=>{}} scan={scan} save={async()=>true}/>));
+  const dialog=document.querySelector("dialog")!;
+  expect(scan.mock.calls).toEqual([[{localOnly:true}],[{localOnly:false}]]);
+  const row=[...dialog.querySelectorAll(".manage-agent-row")].find(row=>row.querySelector("strong")?.textContent==="Agy")!;
+  expect(row.textContent).toContain("1.0-local");
+  expect(row.querySelector(".manage-agent-models")?.getAttribute("title")).toBe("cached/model");
+  expect(row.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(false);
+  await act(async()=>finish([{...local,version:"2.0-online",models:[{id:"online/model"},{id:"online/fast"}]}]));
+  expect(row.textContent).toContain("2.0-online");
+  expect(row.querySelector(".manage-agent-models")?.getAttribute("title")).toBe("online/model · online/fast");
+});
+it("keeps a usable local list after online scan rejects; rescans both phases",async()=>{
+  const {previewSeed}=await import("../api/seed");
+  const node=previewSeed().nodes.find(n=>n.device_type==="desktop")!;
+  const local={engine:"codex",found:true,runnable:true,available:true,version:"local-ready",models:[{id:"local/model"}]} as const;
+  const scan=vi.fn(async(options?:{localOnly?:boolean})=>{
+    if(!options?.localOnly)throw Error("Error invoking remote method 'skiff:probe-agents': Error: network unavailable");
+    return [{...local,models:[...local.models]}];
+  });
+  await act(async()=>root.render(<ProbeAgentsDialog node={node} lang="zh" localScan close={()=>{}} scan={scan} save={async()=>true}/>));
+  const dialog=document.querySelector("dialog")!;
+  const rescan=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="重新扫描")!;
+  expect(rescan.disabled).toBe(false);
+  expect(dialog.textContent).toContain("local-ready");
+  expect(dialog.textContent).not.toContain("Error invoking remote method");
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  await act(async()=>rescan.click());
+  expect(scan.mock.calls).toEqual([[{localOnly:true}],[{localOnly:false}],[{localOnly:true}],[{localOnly:false}]]);
+  expect(dialog.textContent).toContain("local-ready");
+  expect(dialog.querySelector(".manage-agent-models")?.getAttribute("title")).toBe("local/model");
+});
+it.each(["desktop","server"] as const)("manages an online %s device from a browser without native IPC",async deviceType=>{
+  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+  const state=previewSeed();
+  const node={...state.nodes.find(n=>n.device_type===deviceType)!,online:true,owned:true,agents:[],agent_probes:previewAgentProbes.map(p=>({...p,version:p.available?"last-reported":p.version}))};
+  const scan=vi.spyOn(api,"probeNodeAgents").mockResolvedValue(previewAgentProbes.map(p=>({...p,version:p.available?"fresh-scan":p.version})));
+  const mutate=vi.fn(async()=>true),mode=api.mode;api.mode="remote";
+  try{
+    await act(async()=>root.render(<NodeView node={node} state={state} lang="en" mobile={deviceType==="server"} mutate={mutate} openList={()=>{}}/>));
+    await act(async()=>host.querySelector<HTMLButtonElement>('.node-add-agent[aria-label="Manage agents"]')!.click());
+    const dialog=document.querySelector("dialog")!;
+    expect(dialog.querySelectorAll(".manage-agent-row")).toHaveLength(5);
+    expect(dialog.textContent).toContain("last-reported");expect(dialog.textContent).toContain("Available");expect(dialog.textContent).toContain("Sign in required");expect(dialog.textContent).toContain("Not installed");
+    expect(scan).not.toHaveBeenCalled();
+    const rescan=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Rescan")!;
+    await act(async()=>rescan.click());
+    expect(scan).toHaveBeenCalledExactlyOnceWith(node.node_id);
+    expect(dialog.textContent).toContain("fresh-scan");expect(dialog.textContent).not.toContain("last-reported");
+    const toggle=dialog.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Codex"]')!;
+    expect(toggle.disabled).toBe(false);expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async()=>toggle.click());expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:true});
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  }finally{api.mode=mode;scan.mockRestore();}
+});
+it("uses native scanning only for the actual local desktop, never another computer",async()=>{
+  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+  const state=previewSeed(),local=state.nodes.find(n=>n.device_type==="desktop")!,other={...local,node_id:"other-desktop"};
+  const nativeScan=vi.fn(async()=>previewAgentProbes);
+  bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:local.node_id,running:true}),probeLocalAgents:nativeScan} as unknown as DesktopBridge;
+  const scan=vi.spyOn(api,"probeNodeAgents").mockResolvedValue(previewAgentProbes),mode=api.mode;api.mode="remote";
+  const draw=(node:typeof local)=>root.render(<NodeView key={node.node_id} node={node} state={state} lang="en" mutate={async()=>true} openList={()=>{}}/>);
+  try{
+    await act(async()=>draw(local));
+    await act(async()=>host.querySelector<HTMLButtonElement>(".node-add-agent")!.click());
+    expect(nativeScan.mock.calls).toEqual([[{localOnly:true}],[{localOnly:false}]]);expect(scan).not.toHaveBeenCalled();
+    await act(async()=>draw(other));
+    await act(async()=>host.querySelector<HTMLButtonElement>(".node-add-agent")!.click());
+    const rescan=[...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(b=>b.textContent==="Rescan")!;
+    await act(async()=>rescan.click());expect(scan).toHaveBeenCalledExactlyOnceWith(other.node_id);expect(nativeScan).toHaveBeenCalledTimes(2);
+  }finally{scan.mockRestore();api.mode=mode;}
+});
+it("keeps the offline device's saved scan visible and only allows turning off registered agents",async()=>{
+  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+  const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="server")!;
+  const scan=vi.spyOn(api,"probeNodeAgents"),mutate=vi.fn(async()=>true);
+  try{
+    await act(async()=>root.render(<NodeView node={node} state={state} lang="zh" mutate={mutate} openList={()=>{}}/>));
+    await act(async()=>host.querySelector<HTMLButtonElement>('.node-add-agent')!.click());
+    const dialog=document.querySelector("dialog")!;
+    expect(dialog.textContent).toContain("设备离线，上线后可重新扫描或启用。");
+    expect(dialog.textContent).toContain("1.0.0");
+    const rescan=[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="重新扫描")!;
+    const agy=dialog.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Agy"]')!;
+    const codex=dialog.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Codex"]')!;
+    expect(rescan.disabled).toBe(true);expect(agy.disabled).toBe(true);expect(codex.disabled).toBe(false);
+    await act(async()=>{rescan.click();agy.click();});expect(scan).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();
+    await act(async()=>codex.click());expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",node_id:node.node_id,engine:"codex",enabled:false});
+    expect(codex.disabled).toBe(true);
+  }finally{scan.mockRestore();}
+});
+it("does not manage cloud, ephemeral, unowned or unsupported devices",async()=>{
+  const {NodeView}=await import("./NodeView"),{previewSeed}=await import("../api/seed");
+  const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="desktop")!;
+  for(const target of [state.nodes.find(n=>n.type==="cloud")!,{...node,owned:false},{...node,ephemeral:true},{...node,supports_agents:false}]){
+    await act(async()=>root.render(<NodeView key={target.node_id} node={target} state={state} lang="en" mutate={async()=>true} openList={()=>{}}/>));
+    expect(host.querySelector(".node-add-agent")).toBeNull();
+  }
+});
+it("localizes each supported thinking level in both languages",()=>{
+  const levels=["off","minimal","low","medium","high","xhigh","max"];
+  expect(levels.map(v=>thinkingLabel(v,"zh"))).toEqual(["关闭","极低","低","中","高","极高","最大"]);
+  expect(levels.map(v=>thinkingLabel(v,"en"))).toEqual(["Off","Minimal","Low","Medium","High","Extra High","Max"]);
+});

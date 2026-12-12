@@ -1,0 +1,74 @@
+---
+type: Deployment
+title: "本机后端 MVP 部署与验收"
+description: "`skiff-local` 服务组成、启动方式与全链路验收脚本。"
+tags: [Docker, 后端, 联调, 验收]
+status: draft
+sources:
+  - id: deploy
+    resource: "https://github.com/antu58/skiff/tree/main/deploy/local"
+    title: "skiff-local Compose 编排与验收脚本"
+  - id: avatars
+    resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、deploy/local/verify.py"
+    title: "头像构建、初始化及本机验收"
+  - id: beta-smoke
+    resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
+    title: "正式网关核心链路定向验收"
+generated:
+  by: "codex/gpt-6.2"
+  at: "2026-12-11T02:13:14+08:00"
+---
+
+# 本机服务栈（`skiff-local`）
+
+派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈（共 14 个常驻容器）：[^deploy]
+
+- **接入与认证**：`edge-nginx`（唯一入口 `http://127.0.0.1:28130`）、`gateway`（认证路由）、`identity-web`（账号及运维台）、`identity-provider`（OIDC 邮箱验证码登录，`IDENTITY_AUTO_REGISTRATION_ENABLED=false`）、`mailbox`（本机测试收件箱 `http://127.0.0.1:28135`）。
+- **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，Pi 和外部 CLI）、`skiff-cloud-node`（与电脑同构的共享云节点执行器）、`skiff-resource`（模型与配额）。
+- **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
+
+派派工作区与云节点任务工作区分别挂载 `bot-workspaces` 与 `worker-workspaces`，资源服务只读计量。派派运行时与云节点读取 `pi-proxy.env`，内部服务和回环地址均绕过代理。云节点回环 `/healthz` 在 Core 鉴权与用户列表刷新成功后返回 200，刷新失败或超时转为未就绪。[^deploy]
+
+# 账号开通与云端空间
+
+管理员执行 `python3 deploy/local/register_user.py user@skiff.test --name "User"`，脚本通过 `identity-account-frontend` 登录引导管理员 `admin@skiff.test` 并调用 `POST /admin/users`，重复开户为幂等成功。用户登录使用 `login.py <email> --output <token-file>`；验收脚本先预注册测试账号。默认每用户 5 GiB 云空间，可用 `SKIFF_DEFAULT_CLOUD_QUOTA_BYTES` 指定新用户默认字节数。[^deploy]
+
+# 标准验收命令
+
+本机 Core 使用仓库根目录的 `server/Dockerfile` 编译并嵌入头像种子及逻辑 ID 映射。资产校验覆盖权威包 48 张 PNG、清单、映射与 shader，服务端 24 张 PNG，以及 iOS、Android 对应资源副本；服务端种子目录仅含规范 PNG。启动健康检查等待 24 张头像永久保留与派派引用回填完成。[^avatars]
+
+```bash
+# 1. 头像资产一致性校验及服务端单元测试（含并发竞态检测）
+node packages/flat-avatars/verify-assets.mjs
+go test -race ./...
+
+# 2. 启动本机环境并检查网关就绪
+./deploy/local/up.sh
+curl -fsS http://127.0.0.1:28130/__gateway/readyz
+
+# 3. 运行全链路端到端验收脚本
+python3 deploy/local/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员开户、合并计量及配额拦截（隔离测试用户）
+python3 deploy/local/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
+python3 deploy/local/verify_sessions.py      # 4 级会话排序、已读/状态复位与防卡死
+python3 deploy/local/verify_pi.py            # 云端 Pi RPC 确定性回归
+python3 deploy/local/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
+python3 deploy/local/verify_notifications.py # 跨客户端实时 SSE 推送、用户隔离与节点硬删重登
+python3 deploy/local/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
+```
+
+API 验收可执行 `python3 deploy/local/verify_all.py` 共享本机管理员会话；Pi fixture 使用独立测试栈的模型目录。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖云节点空间、登录提示与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
+
+用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与项目模型.md#用户资料与自定义头像)。[^deploy]
+
+会话附件验收使用独立测试栈：`verify_attachment_rpc.py` 实测 Docker Pi 多模态、跨轮及进程重启后的历史；`verify_attachments.py` 检查真实文件服务永久保留、鉴权、配额与对象删除；`verify_attachments_browser.py`（真实 Chrome 与 remote Web bundle）验证深浅主题、附件交互及跨端 SSE 云空间。测试配置与运行步骤见服务端 README。
+
+前台消息排队、精确停止、附件取消与重启续跑采用独立测试环境；网关契约由本机 `render.py` 生成，校验聊天、停止、取消排队及队列立即打断四个操作的 Core 上游与 `skiff.access` 鉴权。接口见 [前台会话排队与打断](../services/前台会话排队与打断.md)。[^deploy]
+
+公测记忆与任务操控生命线通过 [scripts/beta-lifeline-smoke.mjs](../../../scripts/beta-lifeline-smoke.mjs) 调用正式网关 REST/SSE；隔离账号、专用设备、参数和验收条件见 [脚本说明](../../../scripts/README.md)。[^beta-smoke]
+
+本机推送服务使用独立 push 角色、数据库和持久加密密钥；`/skiff/operations/#push-panel` 配证书，与 [dev 部署](dev服务器部署与统一登录.md) 使用相同推送接口和安全边界。[^deploy]
+
+[^deploy]: `deploy/local/render.py`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`deploy/local/verify*.py`、`deploy/local/register_user.py`。
+[^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`deploy/local/verify.py`。
+
+[^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。

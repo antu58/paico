@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
+	files, err := migrations.ReadDir("migrations")
+	must(err)
+	if len(files) != 1 || files[0].Name() != "001_initial.sql" {
+		t.Fatalf("expected exactly one baseline migration, got %v", files)
+	}
+	body, err := migrations.ReadFile("migrations/001_initial.sql")
+	must(err)
+	db := connectorTestDB(t)
+	ctx := context.Background()
+	must(migrate(db))
+
+	var count int
+	must(db.QueryRow("SELECT count(*) FROM platform_cloud_agents WHERE NOT enabled AND engine IN ('codex','claude','agy','zcode')").Scan(&count))
+	if count != 4 {
+		t.Fatalf("cloud agent seed count %d", count)
+	}
+	var generation string
+	must(db.QueryRow("SELECT generation::text FROM workspace_sync_meta WHERE singleton").Scan(&generation))
+	exec(ctx, db, "UPDATE platform_cloud_agents SET enabled=true WHERE engine='agy'")
+
+	user, bot, session, message := id(), id(), id(), id()
+	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$1)", user)
+	exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'fixture','fixture','fixture.png')", user, bot)
+	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,chat_engine,external_session_id) VALUES($1,$2,$3,'agy','native-ref')", session, user, bot)
+	exec(ctx, db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','transcript')", message, session)
+	must(migrate(db))
+	must(migrate(db))
+	must(db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count))
+	if count != 1 || !exists(ctx, db, "SELECT 1 FROM schema_migrations WHERE version='001_initial.sql' AND checksum=$1", digest(string(body))) {
+		t.Fatal("baseline ledger/checksum mismatch")
+	}
+	if !exists(ctx, db, "SELECT 1 FROM platform_cloud_agents WHERE engine='agy' AND enabled") ||
+		!exists(ctx, db, "SELECT 1 FROM workspace_sync_meta WHERE singleton AND generation::text=$1", generation) ||
+		!exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.chat_engine='agy' AND s.external_session_id='native-ref' AND m.content='transcript'", session) {
+		t.Fatal("restart reset workspace generation, agent settings or session history")
+	}
+	exec(ctx, db, "UPDATE bot_sessions SET title='after restart' WHERE id=$1", session)
+	exec(ctx, db, "UPDATE session_messages SET content='updated' WHERE id=$1", message)
+	if !exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE user_id=$1 AND resource_id=$2 AND resource_type='session'", user, session) ||
+		!exists(ctx, db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND payload->>'operation'='update'", user, message) ||
+		!exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE user_id=$1 AND resource_id=$2 AND session_id=$3", user, message, session) {
+		t.Fatal("baseline missed session or message invalidation")
+	}
+}
+
+func TestWorkspaceDeltaCommittedLocalProjections(t *testing.T) {
+	db := connectorTestDB(t)
+	must(migrate(db))
+	ctx := context.Background()
+	a := &app{db: db, root: t.TempDir()}
+	connectTestResource(t, a)
+	newOwner := func() (actor, string, string, string) {
+		p := actor{UserID: id(), Subject: id(), Expires: time.Now().Add(time.Hour)}
+		bot, first, second := id(), id(), id()
+		exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
+		exec(ctx, db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'test','fixture','fixture.png')", p.UserID, bot)
+		dir := filepath.Join(a.root, p.UserID, "bots", bot)
+		must(os.MkdirAll(dir, 0700))
+		must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), nil, 0600))
+		exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$3,$4,'one'),($2,$3,$4,'two')", first, second, p.UserID, bot)
+		return p, bot, first, second
+	}
+	p, _, first, second := newOwner()
+	other, _, foreign, _ := newOwner()
+	call := func(p actor, handler http.HandlerFunc, path string) map[string]json.RawMessage {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil).WithContext(context.WithValue(ctx, contextKey{}, p))
+		w := httptest.NewRecorder()
+		recoverHTTP(handler).ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		var out map[string]json.RawMessage
+		must(json.Unmarshal(w.Body.Bytes(), &out))
+		return out
+	}
+	cursor := func(body map[string]json.RawMessage) string {
+		t.Helper()
+		var result string
+		if err := json.Unmarshal(body["cursor"], &result); err != nil || result == "" {
+			t.Fatalf("missing cursor: %s", body["cursor"])
+		}
+		return result
+	}
+	delta := func(p actor, since, extra string) map[string]json.RawMessage {
+		return call(p, a.workspaceDelta, "/api/v1/workspace/delta?since="+url.QueryEscape(since)+extra)
+	}
+	sessions := func(body map[string]json.RawMessage, wantIDs, wantRows []string) {
+		t.Helper()
+		var ids []string
+		must(json.Unmarshal(body["session_ids"], &ids))
+		if !reflect.DeepEqual(ids, wantIDs) {
+			t.Fatalf("session IDs %v want %v", ids, wantIDs)
+		}
+		var rows []struct {
+			ID string `json:"id"`
+		}
+		must(json.Unmarshal(body["sessions"], &rows))
+		gotRows := make([]string, 0, len(rows))
+		for _, row := range rows {
+			gotRows = append(gotRows, row.ID)
+		}
+		if !reflect.DeepEqual(gotRows, wantRows) {
+			t.Fatalf("session rows %v want %v", gotRows, wantRows)
+		}
+	}
+	assertOnly := func(body map[string]json.RawMessage, fields ...string) {
+		t.Helper()
+		wanted := map[string]bool{"cursor": true, "resync_required": true}
+		for _, field := range fields {
+			wanted[field] = true
+		}
+		if len(body) != len(wanted) || string(body["resync_required"]) != "false" {
+			t.Fatalf("partial fields: %v", body)
+		}
+		for key := range wanted {
+			if body[key] == nil {
+				t.Fatalf("missing %s", key)
+			}
+		}
+	}
+	full := call(p, a.workspaceSnapshot, "/api/v1/workspace")
+	base := cursor(full)
+	assertOnly(delta(p, base, ""))
+	if _, err := db.ExecContext(ctx, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('chat.stream.delta',$1,'session',$2,'{}')`, p.UserID, first); err == nil {
+		t.Fatal("temporary stream was accepted by the durable outbox")
+	}
+
+	// Two transactions allocate outbox IDs in one order and commit in the
+	// opposite order. An ID watermark would miss the late transaction forever.
+	late, err := db.BeginTx(ctx, nil)
+	must(err)
+	defer late.Rollback()
+	exec(ctx, late, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','late')", id(), first)
+	exec(ctx, db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','early')", id(), second)
+	early := delta(p, base, "")
+	assertOnly(early, "sessions", "session_ids")
+	sessions(early, []string{second}, []string{second})
+	must(late.Commit())
+	// Outbox acknowledgement must not erase catch-up evidence.
+	exec(ctx, db, "DELETE FROM event_outbox")
+	recovered := delta(p, cursor(early), "")
+	assertOnly(recovered, "sessions", "session_ids")
+	sessions(recovered, []string{first}, []string{first})
+	if !strings.Contains(string(recovered["sessions"]), `"content":"late"`) && !strings.Contains(string(recovered["sessions"]), `"content": "late"`) {
+		t.Fatal("late message missing")
+	}
+	base = cursor(recovered)
+	// Message-only edits must also be journaled, even if nothing touches
+	// bot_sessions (e.g. status changes, card resolution, content repair).
+	exec(ctx, db, "UPDATE session_messages SET content='edited' WHERE session_id=$1", first)
+	edited := delta(p, base, "")
+	assertOnly(edited, "sessions", "session_ids")
+	sessions(edited, []string{first}, []string{first})
+	if !strings.Contains(string(edited["sessions"]), "edited") {
+		t.Fatal("message-only change missing")
+	}
+	base = cursor(edited)
+
+	// Rollback and other users' changes produce no local business data.
+	rollback, err := db.BeginTx(ctx, nil)
+	must(err)
+	exec(ctx, rollback, "UPDATE bot_sessions SET title='never' WHERE id=$1", first)
+	must(rollback.Rollback())
+	exec(ctx, db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','private')", id(), foreign)
+	isolated := delta(p, base, "")
+	assertOnly(isolated)
+	if res := delta(other, base, ""); string(res["resync_required"]) != "true" {
+		t.Fatal("foreign cursor accepted")
+	}
+	forced := delta(p, cursor(isolated), "&session_ids="+foreign)
+	assertOnly(forced, "sessions", "session_ids")
+	sessions(forced, []string{foreign}, []string{})
+
+	// Ephemeral invalidations and regular node changes both stay in the node domain.
+	nodeOnly := delta(p, cursor(forced), "&domains=nodes")
+	assertOnly(nodeOnly, "nodes")
+	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,device_type) VALUES($1,'device',$2,'phone',true,'ios')", p.UserID, p.Subject)
+	nodeChanged := delta(p, cursor(nodeOnly), "")
+	assertOnly(nodeChanged, "nodes")
+	if !strings.Contains(string(nodeChanged["nodes"]), "device") {
+		t.Fatal("node not projected")
+	}
+	// Unrelated durable changes share one request while retaining other
+	// domains, especially conversation histories, on the client.
+	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES
+		('worker.updated',$1,'worker',$2,'{}'),('schedule.updated',$1,'schedule',$2,'{}'),('connector.updated',$1,'connector',$2,'{}'),('notification.updated',$1,'notification',$2,'{}')`, p.UserID, id())
+	modules := delta(p, cursor(nodeChanged), "")
+	assertOnly(modules, "bots", "workers", "schedules", "schedule_limits", "connectors", "notifications")
+	// Projects, groups, member labels and connector binding validity share
+	// a projection dependency; a project rename must keep all four aligned.
+	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('project.updated',$1,'project',$2,'{}')`, p.UserID, id())
+	relations := delta(p, cursor(modules), "")
+	assertOnly(relations, "bots", "projects", "groups", "connectors", "tasks", "activities")
+	// A toast is ephemeral feedback, not replayable workspace state.
+	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('toast',$1,'bot',$2,'{}')`, p.UserID, id())
+	toast := delta(p, cursor(relations), "")
+	assertOnly(toast)
+
+	// A removed session is represented by its ID and an empty authoritative list.
+	exec(ctx, db, "DELETE FROM bot_sessions WHERE id=$1", first)
+	deleted := delta(p, cursor(toast), "")
+	assertOnly(deleted, "sessions", "session_ids")
+	sessions(deleted, []string{first}, []string{})
+	base = cursor(deleted)
+
+	stale, ok := decodeWorkspaceCursor(base, workspaceCursorAt(ctx, db, p.UserID))
+	if !ok {
+		t.Fatal("current cursor failed authentication")
+	}
+	stale.IssuedAt -= int64(workspaceCursorTTL / time.Second)
+	decoded, err := base64.RawURLEncoding.DecodeString(base)
+	must(err)
+	decoded[0] ^= 1
+	forged := base64.RawURLEncoding.EncodeToString(decoded)
+	for _, invalid := range []string{"", "bad", stale.encode(), forged} {
+		if body := delta(p, invalid, ""); len(body) != 1 || string(body["resync_required"]) != "true" {
+			t.Fatalf("invalid cursor did not require resync: %v", body)
+		}
+	}
+	// Oversized catch-up returns an explicit bounded fallback rather than a partial result.
+	exec(ctx, db, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'session.updated',$1,'session',$2,'{}'::jsonb FROM generate_series(1,$3)`, p.UserID, second, workspaceDeltaLimit+1)
+	if body := delta(p, base, ""); len(body) != 1 || string(body["resync_required"]) != "true" {
+		t.Fatal("unbounded delta returned")
+	}
+	base = cursor(call(p, a.workspaceSnapshot, "/api/v1/workspace"))
+	// Restoring/rebuilding a generation has the same explicit fallback.
+	exec(ctx, db, "UPDATE workspace_sync_meta SET generation=gen_random_uuid()")
+	if body := delta(p, base, ""); string(body["resync_required"]) != "true" {
+		t.Fatal("old generation accepted")
+	}
+}
+
+func TestWorkspaceChangePruningPreservesLateCommits(t *testing.T) {
+	db := connectorTestDB(t)
+	must(migrate(db))
+	ctx := context.Background()
+	user := id()
+	insert := `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`
+	exec(ctx, db, insert, user, "old")
+	late, err := db.BeginTx(ctx, nil)
+	must(err)
+	defer late.Rollback()
+	exec(ctx, late, insert, user, "late")
+	// Checkpoint saw old, but cannot see the uncommitted late row. Simulate
+	// passage of 30 minutes without sleeping and take a fresh valid cursor.
+	exec(ctx, db, `UPDATE workspace_sync_meta SET checkpoint=pg_current_snapshot(),checkpoint_at=clock_timestamp()-interval '31 minutes'`)
+	prior := workspaceCursorAt(ctx, db, user)
+	must(late.Commit())
+	must(pruneWorkspaceChanges(ctx, db))
+	if exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE resource_id='old'") || !exists(ctx, db, "SELECT 1 FROM workspace_change_log WHERE resource_id='late'") {
+		t.Fatal("pruning lost or retained the wrong changes")
+	}
+	selection := newWorkspaceSelection()
+	tx(ctx, db, func(t *sql.Tx) {
+		if !readWorkspaceChanges(ctx, t, prior, workspaceCursorAt(ctx, t, user), &selection) || !selection.domains["nodes"] {
+			panic("late commit was not visible in delta")
+		}
+	})
+}

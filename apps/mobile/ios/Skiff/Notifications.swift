@@ -1,0 +1,544 @@
+import Foundation
+import SwiftUI
+
+struct SSEFrame: Equatable {
+    var event: String
+    var id: String?
+    var data: String
+}
+
+/// Incremental UTF-8 SSE parser. Blank lines dispatch frames; comments (including
+/// the gateway's keepalive) and incomplete frames never invalidate application state.
+struct SSEParser {
+    private var line = Data()
+    private var event = ""
+    private var id: String?
+    private var data: [String] = []
+    private var frameSize = 0
+    private var afterCR = false
+    private var firstLine = true
+    private let limit = 1 << 20
+
+    mutating func push(_ byte: UInt8) throws -> SSEFrame? {
+        if afterCR {
+            afterCR = false
+            if byte == 10 { return nil }
+        }
+        if byte != 10 && byte != 13 {
+            line.append(byte)
+            guard line.count + frameSize <= limit else { throw SkiffError.invalidResponse }
+            return nil
+        }
+        afterCR = byte == 13
+        var value = String(decoding: line, as: UTF8.self)
+        line.removeAll(keepingCapacity: true)
+        if firstLine {
+            firstLine = false
+            if value.first == "\u{FEFF}" { value.removeFirst() }
+        }
+        if value.isEmpty {
+            let frame = data.isEmpty ? nil : SSEFrame(event: event.isEmpty ? "message" : event, id: id, data: data.joined(separator: "\n"))
+            event = ""; id = nil; data = []; frameSize = 0
+            return frame
+        }
+        guard !value.hasPrefix(":") else { return nil }
+        let fields = value.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        var content = fields.count == 2 ? String(fields[1]) : ""
+        if content.hasPrefix(" ") { content.removeFirst() }
+        frameSize += value.utf8.count
+        guard frameSize <= limit else { throw SkiffError.invalidResponse }
+        switch fields[0] {
+        case "event": event = content
+        case "id": if !content.contains("\0") { id = content }
+        case "data": data.append(content)
+        default: break
+        }
+        return nil
+    }
+}
+
+struct UserNotification: Codable, Equatable, Identifiable {
+    var id: String
+    var kind: String
+    var title: String
+    var title_en: String
+    var message: String
+    var message_en: String
+    var error_code: String
+    var resource_type: String
+    var resource_id: String
+    var resource_name: String
+    var retry_action: String
+    var retry_payload: [String: String]
+    var status: String
+    var attempts: Int
+    var created_at: String
+    var updated_at: String
+    var resolved_at: String?
+    var pending: Bool { status == "pending" }
+    var canRetry: Bool { !retry_action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    func displayTitle(chinese: Bool) -> String { chinese ? title : title_en }
+    func displayMessage(chinese: Bool) -> String { chinese ? message : message_en }
+
+    static func preview(resourceID: String = "preview-member", name: String = "Developer") -> Self {
+        .init(id: "preview-failure", kind: "bot.delete", title: "删除派派「\(name)」失败",
+              title_en: "Could not delete Pai \(name)", message: "仍有任务正在执行，请等待完成后重试。",
+              message_en: "Tasks are still running. Wait for them to finish before retrying.",
+              error_code: "ACTIVE_WORKERS_EXIST", resource_type: "bot", resource_id: resourceID,
+              resource_name: name, retry_action: "bot.delete", retry_payload: ["bot_id": resourceID, "bot_name": name],
+              status: "pending", attempts: 1, created_at: Conversation.now(), updated_at: Conversation.now())
+    }
+}
+
+struct OperationToast: Codable, Hashable {
+    var kind: String
+    var title: String
+    var title_en: String
+    var message: String
+    var message_en: String
+    var resource_type: String
+    var resource_id: String
+    var resource_name: String
+    var resolved_notification_id: String?
+    var transfer_id: String? = nil
+    var duration_ms: Int? = nil
+    var displayDurationMs: Int { max(1500, duration_ms ?? 2800) }
+    var completedTransferID: String? {
+        guard kind == "transfer.completed" else { return nil }
+        let id = transfer_id ?? resource_id
+        return id.isEmpty ? nil : id
+    }
+    func displayTitle(chinese: Bool) -> String { chinese ? title : title_en }
+}
+
+struct NotificationPage: Decodable {
+    var notifications: [UserNotification]
+    var pending_count: Int
+}
+
+struct AcceptedOperation: Decodable {
+    var status: String
+    var bot_id: String?
+    var bot_name: String?
+    var notification_id: String?
+}
+
+struct WorkspaceEvent: Decodable, Equatable {
+    struct Payload: Decodable, Equatable {
+        var operation: String?
+        var source_node_id: String?
+        var target_node_id: String?
+        var notification: UserNotification?
+        var toast: OperationToast?
+        var session_id: String?
+        var bot_id: String?
+        var turn_id: String?
+        var seq: Int?
+        var delta: String?
+        var text: String?
+        var status: String?
+        var message_id: String?
+        var changed: Bool?
+        var count: Int?
+        var summary: String?
+
+        enum CodingKeys: String, CodingKey { case operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, summary }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            operation = try c.decodeIfPresent(String.self, forKey: .operation)
+            source_node_id = try c.decodeIfPresent(String.self, forKey: .source_node_id)
+            target_node_id = try c.decodeIfPresent(String.self, forKey: .target_node_id)
+            session_id = try? c.decodeIfPresent(String.self, forKey: .session_id)
+            bot_id = try? c.decodeIfPresent(String.self, forKey: .bot_id)
+            turn_id = try? c.decodeIfPresent(String.self, forKey: .turn_id)
+            seq = try? c.decodeIfPresent(Int.self, forKey: .seq)
+            delta = try? c.decodeIfPresent(String.self, forKey: .delta)
+            text = try? c.decodeIfPresent(String.self, forKey: .text)
+            status = try? c.decodeIfPresent(String.self, forKey: .status)
+            message_id = try? c.decodeIfPresent(String.self, forKey: .message_id)
+            changed = try? c.decodeIfPresent(Bool.self, forKey: .changed)
+            count = try? c.decodeIfPresent(Int.self, forKey: .count)
+            summary = try? c.decodeIfPresent(String.self, forKey: .summary)
+            if c.contains(.kind) {
+                if c.contains(.status) { notification = try? UserNotification(from: decoder) }
+                else { toast = try? OperationToast(from: decoder) }
+            }
+        }
+    }
+    var event_id: String
+    var type: String
+    var user_id: String
+    var resource_type: String
+    var resource_id: String
+    var occurred_at: String
+    var payload: Payload
+    var refreshesProjects: Bool {
+        resource_type == "project" || resource_type == "task" || ["worker.updated", "project.updated", "task.updated"].contains(type)
+    }
+    var refreshesProfile: Bool {
+        resource_type == "profile" || type == "profile.updated"
+    }
+}
+
+/// Ephemeral per-session memory save hint driven solely by transient SSE
+/// `memory.save.status` events. Never persisted or mirrored to notifications.
+enum MemorySaveHint: Equatable {
+    case saving
+    case saved(summary: String?)
+
+    var isSaving: Bool {
+        if case .saving = self { return true }
+        return false
+    }
+
+    var summary: String? {
+        if case .saved(let summary) = self { return summary }
+        return nil
+    }
+}
+
+// Transient text never enters the workspace/draft cache. The reducer retains
+// gaps until an authoritative active-prefix snapshot can fill them.
+struct LiveChatStream: Decodable, Equatable {
+    var session_id: String
+    var bot_id: String
+    var turn_id: String
+    var seq: Int
+    var text: String
+}
+struct LiveChatStreams: Equatable {
+    struct Entry: Equatable {
+        var stream: LiveChatStream
+        var ended = false
+        var pending: [Int: String] = [:]
+        var needsRecovery: Bool { !pending.isEmpty }
+    }
+    private(set) var entries: [String: Entry] = [:]
+    private var retired: [String] = []
+
+    mutating func event(_ event: WorkspaceEvent) -> Bool {
+        let p = event.payload
+        guard event.type.hasPrefix("chat.stream."), let session = p.session_id, session == event.resource_id,
+              let bot = p.bot_id, let turn = p.turn_id, let seq = p.seq, seq >= 0,
+              !session.isEmpty, !bot.isEmpty, !turn.isEmpty, !retired.contains(turn) else { return false }
+        var entry = entries[session]
+        if let current = entry, current.stream.turn_id != turn {
+            // A delayed old event cannot take ownership of a newer stream.
+            // A replacement start may arrive before the interrupted turn's end.
+            // Foreign deltas/ends cannot replace the current turn.
+            guard event.type == "chat.stream.start" || (event.type == "chat.stream.snapshot" && current.ended) else { return false }
+            retire(session)
+            entry = nil
+        }
+        var next = entry ?? Entry(stream: .init(session_id: session, bot_id: bot, turn_id: turn, seq: -1, text: ""))
+        guard next.stream.bot_id == bot, !next.ended else { return false }
+        switch event.type {
+        case "chat.stream.start":
+            guard seq == 0, next.stream.seq < 0 else { return false }
+            next.stream.seq = seq
+        case "chat.stream.delta":
+            guard let delta = p.delta, seq > next.stream.seq else { return false }
+            if next.pending[seq] == nil, next.pending.count < 256 { next.pending[seq] = delta }
+        case "chat.stream.snapshot":
+            guard let text = p.text, seq >= next.stream.seq else { return false }
+            next.stream.seq = seq; next.stream.text = text
+        case "chat.stream.end":
+            guard seq >= next.stream.seq else { return false }
+            next.ended = true
+        default: return false
+        }
+        drain(&next)
+        let changed = entries[session] != next
+        entries[session] = next
+        return changed
+    }
+
+    private func drain(_ entry: inout Entry) {
+        entry.pending = entry.pending.filter { $0.key > entry.stream.seq }
+        while let delta = entry.pending.removeValue(forKey: entry.stream.seq + 1) {
+            entry.stream.text += delta
+            entry.stream.seq += 1
+        }
+    }
+
+    mutating func restore(_ streams: [LiveChatStream], previous: [String: Entry]) {
+        let active = Set(streams.map(\.session_id))
+        for stream in streams where stream.seq >= 0 && !retired.contains(stream.turn_id) {
+            let id = stream.session_id
+            var entry = entries[id]
+            if let current = entry, current.stream.turn_id != stream.turn_id {
+                guard current == previous[id] else { continue }
+                retire(id); entry = nil
+            }
+            var next = entry ?? Entry(stream: stream)
+            guard !next.ended else { continue }
+            if stream.seq >= next.stream.seq { next.stream = stream; drain(&next) }
+            entries[id] = next
+        }
+        // Do not clear visible text until its durable session has been fetched.
+        for (id, before) in previous where !active.contains(id) && entries[id] == before {
+            entries[id]?.ended = true
+        }
+    }
+
+    mutating func reconcile(_ sessions: [Conversation], endedBeforeRequest: [String: String] = [:],
+                            checkedTurns: [String: String] = [:], changedSessions: Set<String>? = nil) {
+        for (id, entry) in entries {
+            let turn = entry.stream.turn_id
+            let session = sessions.first { $0.id == id }
+            let persisted = session?.messages.contains { !$0.user && $0.turn_id == turn } == true
+            // A durable session whose active turn is gone also fences a
+            // missed end frame. Only use this check for turns observed before
+            // the request and sessions actually refreshed by it.
+            let turnClosed = checkedTurns[id] == turn && (changedSessions == nil || changedSessions?.contains(id) == true) &&
+                session?.active_turn_id != turn
+            if persisted || turnClosed || (entry.ended && endedBeforeRequest[id] == turn) {
+                retire(id)
+            }
+        }
+    }
+
+    func isFinished(_ session: String, turn: String) -> Bool {
+        retired.contains(turn) || (entries[session]?.stream.turn_id == turn && entries[session]?.ended == true)
+    }
+
+    mutating func retire(_ session: String, turn: String? = nil) {
+        if let turn {
+            if entries[session]?.stream.turn_id == turn { entries.removeValue(forKey: session) }
+            if !retired.contains(turn) { retired.append(turn) }
+        } else {
+            guard let old = entries.removeValue(forKey: session) else { return }
+            if !retired.contains(old.stream.turn_id) { retired.append(old.stream.turn_id) }
+        }
+        if retired.count > 256 { retired.removeFirst(retired.count - 256) }
+    }
+    func message(for session: String) -> ChatMessage? {
+        guard let stream = entries[session]?.stream, !stream.text.isEmpty else { return nil }
+        var message = ChatMessage(id: "stream-" + stream.turn_id, user: false, content: stream.text)
+        message.turn_id = stream.turn_id
+        return message
+    }
+    var activeTurns: [String: String] { entries.mapValues { $0.stream.turn_id } }
+    var terminalTurns: [String: String] {
+        entries.filter { $0.value.ended }.mapValues { $0.stream.turn_id }
+    }
+}
+
+enum NotificationSignal {
+    case ready, changed(WorkspaceEvent), disconnected, expired
+}
+
+struct NotificationStream {
+    let gateway: Gateway
+    let transport: URLSession?
+
+    func request(token: String, lastEventID: String?) -> URLRequest {
+        var request = URLRequest(url: URL(string: gateway.origin + "/notifications/stream")!)
+        request.timeoutInterval = 40
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("chat-stream-v1", forHTTPHeaderField: "X-Skiff-Notification-Features")
+        request.setValue(gateway.origin, forHTTPHeaderField: "Origin")
+        if let lastEventID { request.setValue(lastEventID, forHTTPHeaderField: "Last-Event-ID") }
+        return request
+    }
+
+    /// Runs outside the main actor, and owns the long-response session. The
+    /// request timeout is an idle-data timeout (keepalive resets it); the
+    /// resource timeout is only a long safety bound; idle detection, server
+    /// token expiry and EOF—not a periodic snapshot timer—trigger reconnect.
+    func run(token: String, userID: String, expiresAt: Date, lastEventID initialEventID: String? = nil, auth: AuthService? = nil,
+             signal: @escaping @MainActor (NotificationSignal) async -> Void) async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 40
+        configuration.timeoutIntervalForResource = 7 * 24 * 60 * 60
+        let client = transport ?? URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+        defer { if transport == nil { client.invalidateAndCancel() } }
+        var delay = 0.25
+        var lastEventID = initialEventID
+        var order = initialEventID.map { [$0] } ?? []
+        var seen = Set(order)
+        var rejected: String?
+        var retried = false
+        while !Task.isCancelled {
+            if auth == nil, expiresAt <= .now { await signal(.expired); return }
+            do {
+                let current = try await auth?.validSession(rejectedToken: rejected).token ?? token
+                rejected = nil
+                let (bytes, response) = try await client.bytes(for: request(token: current, lastEventID: lastEventID))
+                defer { bytes.task.cancel() }
+                guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+                if http.statusCode == 401 {
+                    if auth == nil { if !Task.isCancelled { await signal(.expired) }; return }
+                    if !retried { rejected = current; retried = true; continue }
+                    throw SkiffError.http(401, "Unauthorized")
+                }
+                guard http.statusCode == 200, http.mimeType == "text/event-stream" else { throw SkiffError.invalidResponse }
+                retried = false
+                var parser = SSEParser()
+                var ready = false
+                try await withTaskCancellationHandler {
+                    for try await byte in bytes {
+                        try Task.checkCancellation()
+                        guard let frame = try parser.push(byte) else { continue }
+                        if frame.event == "ready" {
+                            struct Ready: Decodable { var protocol_version: Int; var requires_snapshot: Bool }
+                            guard let payload = try? JSONDecoder().decode(Ready.self, from: Data(frame.data.utf8)),
+                                  payload.protocol_version == 1, payload.requires_snapshot else { throw SkiffError.invalidResponse }
+                            ready = true; delay = 0.25
+                            await signal(.ready) // Pub/Sub has no replay, even with Last-Event-ID.
+                        } else if frame.event == "resync-required" {
+                            await signal(.ready)
+                            break
+                        } else if ready, let event = try? JSONDecoder().decode(WorkspaceEvent.self, from: Data(frame.data.utf8)),
+                                  event.type == frame.event, event.user_id == userID,
+                                  let id = frame.id, id == event.event_id,
+                                  !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
+                                  seen.insert(id).inserted {
+                            lastEventID = id // Arrival order, not a numeric high-water mark.
+                            order.append(id)
+                            if order.count > 2048 { seen.remove(order.removeFirst()) }
+                            await signal(.changed(event))
+                        }
+                    }
+                } onCancel: {
+                    bytes.task.cancel()
+                }
+            } catch SkiffError.expired {
+                if !Task.isCancelled { await signal(.expired) }
+                return
+            } catch {
+                // EOF, timeout, service restarts, and network outages all reconnect.
+            }
+            guard !Task.isCancelled else { return }
+            await signal(.disconnected)
+            do { try await Task.sleep(for: .seconds(min(15, delay + Double.random(in: 0...delay * 0.2)))) }
+            catch { return }
+            delay = min(15, delay * 2)
+        }
+    }
+}
+
+
+struct NotificationBell: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    var railStyle: Bool = false
+
+    var body: some View {
+        Button { state.showsNotificationCenter = true } label: {
+            NavigationIcon.notifications.image(size: railStyle ? 20 : 19)
+                .foregroundStyle(SkiffTheme.muted)
+                .overlay(alignment: .topTrailing) {
+                    if state.hasPendingNotifications {
+                        Circle()
+                            .fill(SkiffTheme.unread)
+                            .frame(width: 7, height: 7)
+                            .overlay { Circle().strokeBorder(railStyle ? SkiffTheme.sidebar : SkiffTheme.canvas, lineWidth: 1) }
+                            .offset(x: 2, y: -2)
+                    }
+                }
+                .frame(width: railStyle ? 44 : 34, height: railStyle ? 40 : 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.text("通知中心", "Notifications"))
+        .accessibilityValue(state.hasPendingNotifications ? p.text("有待处理通知", "Pending notifications") : "")
+        .accessibilityIdentifier("skiff-notification-bell")
+    }
+}
+
+struct NotificationCenterSheet: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffSheetHeader(title: p.text("通知中心", "Notifications"), trailing: {
+                Button(p.text("完成", "Done")) { dismiss() }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.accentText)
+            })
+
+            if state.pendingNotifications.isEmpty {
+                SkiffEmptyState(title: p.text("暂无待处理通知", "No pending notifications"), symbol: "bell")
+                    .accessibilityIdentifier("skiff-notifications-empty")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(state.pendingNotifications) { notice in
+                            SkiffCard {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(notice.displayTitle(chinese: p.chinese))
+                                        .font(.system(size: 14.5, weight: .semibold))
+                                        .foregroundStyle(SkiffTheme.ink)
+                                    Text(notice.displayMessage(chinese: p.chinese))
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(SkiffTheme.muted)
+                                    Text(Conversation.parseDate(notice.updated_at), format: .dateTime.month().day().hour().minute())
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(SkiffTheme.weak)
+                                    HStack(spacing: 8) {
+                                        if notice.canRetry {
+                                            SkiffPrimaryButton(title: p.text("重试", "Retry"),
+                                                               busy: state.pendingNotificationActions.contains(notice.id),
+                                                               compact: true) {
+                                                Task { await state.retryNotification(notice) }
+                                            }
+                                            .accessibilityIdentifier("skiff-notification-retry-" + notice.id)
+                                        }
+                                        SkiffSecondaryButton(title: p.text("忽略", "Dismiss"), compact: true, fill: SkiffTheme.canvas) {
+                                            Task { await state.dismissNotification(notice) }
+                                        }
+                                        .accessibilityIdentifier("skiff-notification-dismiss-" + notice.id)
+                                    }
+                                    .padding(.top, 2)
+                                    .disabled(state.busy || state.pendingNotificationActions.contains(notice.id))
+                                }
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .task { await state.refreshNotifications() }
+        .alert(p.text("提示", "Notice"), isPresented: Binding(
+            get: { state.error != nil }, set: { if !$0 { state.error = nil } }
+        )) {
+            Button(p.text("知道了", "OK"), role: .cancel) { state.error = nil }
+        } message: {
+            if let error = state.error { Text(p.message(error)) }
+        }
+        .overlay(alignment: .top) { OperationToastView() }
+    }
+}
+
+struct OperationToastView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    var body: some View {
+        Group {
+            if let toast = state.currentOperationToast {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(SkiffTheme.success)
+                    Text(toast.displayTitle(chinese: p.chinese))
+                        .foregroundStyle(SkiffTheme.ink)
+                }
+                .font(.system(size: 13.5, weight: .medium))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .skiffFloating(radius: 999)
+                .padding(.top, 8)
+                .accessibilityIdentifier("skiff-operation-toast")
+                .transition(.opacity)
+                .id(toast)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: state.currentOperationToast)
+        .allowsHitTesting(false)
+    }
+}

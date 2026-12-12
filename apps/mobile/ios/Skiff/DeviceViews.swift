@@ -1,0 +1,1621 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
+import OSLog
+
+extension Workspace {
+    @MainActor func nodesByName(_ p: Preferences) -> [Node] {
+        func label(_ node: Node) -> String { node.localizedDisplayName(chinese: p.chinese) }
+        return visibleNodes.sorted {
+            let order = label($0).compare(label($1), options: [.caseInsensitive, .numeric], locale: p.locale)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+}
+
+extension Node {
+    @MainActor func storageUsageLabel(_ p: Preferences) -> String? {
+        guard isCloud else { return nil }
+        var parts: [String] = []
+        func format(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .binary).locale(p.locale)) }
+        if let used = storage_used_bytes, used >= 0 {
+            parts.append(p.text("已用 \(format(used))", "\(format(used)) used"))
+        }
+        if let quota = storage_quota_bytes, quota >= 0 {
+            parts.append(p.text("上限 \(format(quota))", "\(format(quota)) limit"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " / ")
+    }
+    @MainActor func capabilityLabels(_ p: Preferences) -> String {
+        var values: [String] = []
+        if supports_file_transfer == true { values.append(p.text("文件", "Files")) }
+        if supports_terminal == true { values.append(p.text("终端", "Terminal")) }
+        if supports_remote_desktop == true { values.append(p.text("桌面", "Desktop")) }
+        if supports_agents == true || !engines.isEmpty { values.append(p.text("智能体", "Agents")) }
+        return values.joined(separator: " · ")
+    }
+}
+
+struct PersonalCloudStorage: View {
+    @EnvironmentObject private var p: Preferences
+    let node: Node
+    let usage: String
+    var compact = false
+    private var label: String {
+        if compact, let used = node.storage_used_bytes, let quota = node.storage_quota_bytes {
+            let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
+            return p.text("个人空间", "Personal space") + " · " + used.formatted(format) + " / " + quota.formatted(format)
+        }
+        return p.text("个人空间", "Personal space") + " · " + usage
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(SkiffTheme.muted)
+                .lineLimit(compact ? 1 : nil)
+                .minimumScaleFactor(compact ? 0.8 : 1)
+            if let fraction = node.personalStorageFraction {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(SkiffTheme.line)
+                        Capsule()
+                            .fill(fraction >= 1 ? SkiffTheme.danger : fraction >= 0.85 ? SkiffTheme.amber : SkiffTheme.accent)
+                            .frame(width: max(0, min(1, fraction)) * geometry.size.width)
+                    }
+                }
+                .frame(height: 5)
+                .accessibilityLabel(p.text("个人云空间", "Personal cloud storage"))
+            }
+        }
+    }
+}
+
+struct StorageBreakdown: View {
+    @EnvironmentObject private var p: Preferences
+    let usage: CloudUsage
+    private let colors = [SkiffTheme.accent, Color(red: 80/255, green: 142/255, blue: 132/255), SkiffTheme.lineStrong]
+    var body: some View {
+        let labels = [p.text("派派", "Pais"), p.text("任务", "Tasks"), p.text("闲置", "Free")]
+        let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    ForEach(Array(usage.widths(geometry.size.width).enumerated()), id: \.offset) { i, width in
+                        colors[i].frame(width: width)
+                    }
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 6)
+            .accessibilityHidden(true)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { legend(labels, format) }
+                VStack(alignment: .leading, spacing: 5) { legend(labels, format) }
+            }
+            .font(.system(size: 12))
+            .monospacedDigit()
+            .foregroundStyle(SkiffTheme.muted)
+
+            if usage.used_bytes >= usage.quota_bytes {
+                Text(p.text("空间已满", "Storage full")).foregroundStyle(SkiffTheme.danger).font(.system(size: 12))
+            } else if Double(usage.used_bytes) >= Double(usage.quota_bytes) * 0.85 {
+                Text(p.text("空间即将用尽", "Nearly full")).foregroundStyle(SkiffTheme.amber).font(.system(size: 12))
+            }
+        }
+    }
+    @ViewBuilder private func legend(_ labels: [String], _ format: ByteCountFormatStyle) -> some View {
+        ForEach(labels.indices, id: \.self) { i in
+            HStack(spacing: 5) {
+                Circle().fill(colors[i]).frame(width: 7, height: 7)
+                Text(labels[i] + " " + usage.amounts[i].formatted(format))
+                    .accessibilityIdentifier("skiff-storage-category-\(i)")
+            }.fixedSize()
+        }
+        Text(p.text("共 ", "Total ") + usage.quota_bytes.formatted(format)).fixedSize()
+    }
+}
+
+struct NodeListRow: View {
+    @EnvironmentObject private var p: Preferences
+    let node: Node
+    var body: some View {
+        if node.visible {
+            HStack(spacing: 9) {
+                Image(systemName: node.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 20)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+                Text(node.localizedDisplayName(chinese: p.chinese))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                Circle()
+                    .fill(node.online ? SkiffTheme.success : SkiffTheme.weak)
+                    .frame(width: 7, height: 7)
+                    .fixedSize()
+                    .layoutPriority(1)
+                    .accessibilityLabel(node.online ? p.text("在线", "Online") : p.text("离线", "Offline"))
+            }
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
+struct NodeAgentRow: View {
+    @EnvironmentObject private var p: Preferences
+    let agent: NodeAgent
+    var online = true
+    var cloud = false
+    var selectedDefault = false
+    var onEdit: (() -> Void)? = nil
+    var onSelectDefault: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
+    var onResetCards: (() -> Void)? = nil
+    var resetCardsDisabled = false
+
+    var body: some View {
+        let builtin = agent.builtIn(onCloud: cloud)
+        let info = [agent.model ?? "", p.thinking(agent.thinking ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
+        let windows = online ? agent.remainingQuotaWindows() : []
+        let groups = RemainingQuotaGroup.grouped(windows)
+        let sharedQuota = agent.quota?.scope == "shared"
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(builtin ? p.text("默认", "Default") : agent.name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .accessibilityIdentifier("skiff-agent-name-" + agent.id)
+                if !info.isEmpty {
+                    Text(info)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
+                        .accessibilityIdentifier("skiff-agent-model-" + agent.id)
+                }
+                if selectedDefault {
+                    badge(p.text("默认执行", "Default"), color: SkiffTheme.accentText)
+                        .accessibilityIdentifier("skiff-agent-default-" + agent.id)
+                }
+                if !agent.enabled {
+                    badge(p.text("已关闭", "Off"))
+                } else if agent.auth_status == "unauthenticated" {
+                    badge(p.text("未登录", "Not signed in"))
+                } else if !agent.ready {
+                    badge(p.text("未就绪", "Not ready"))
+                }
+                Spacer(minLength: 0)
+                if let onEdit {
+                    Menu {
+                        Button(p.text("模型设置", "Model"), action: onEdit)
+                        if let onResetCards {
+                            Button(p.text("重置卡", "Reset cards"), action: onResetCards).disabled(resetCardsDisabled)
+                        }
+                        if let onSelectDefault { Button(p.text("设为默认", "Set as default"), action: onSelectDefault) }
+                        if let onDelete {
+                            Divider()
+                            Button(p.text("删除", "Delete"), role: .destructive, action: onDelete)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 36, height: 36, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .layoutPriority(3)
+                    .accessibilityLabel(p.text("更多", "More"))
+                    .accessibilityIdentifier("skiff-agent-menu-" + agent.id)
+                }
+            }
+            if !groups.isEmpty {
+                VStack(alignment: .leading, spacing: 11) {
+                    if sharedQuota {
+                        Text(p.text("共享额度", "Shared quota"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .accessibilityIdentifier("skiff-agent-shared-quota-" + agent.id)
+                    }
+                    ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let title = group.title {
+                                Text(title)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(SkiffTheme.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .accessibilityIdentifier("skiff-agent-quota-group-\(agent.id)-\(groupIndex)")
+                            }
+                            ForEach(Array(group.windows.enumerated()), id: \.offset) { index, window in
+                                let offset = groups.prefix(groupIndex).reduce(0) { $0 + $1.windows.count } + index
+                                NodeQuotaRow(window: window, groups: groups, sharedQuota: sharedQuota,
+                                             identifier: "skiff-agent-quota-\(agent.id)-\(offset)")
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .padding(.bottom, windows.isEmpty ? 0 : 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .linearPanel(SkiffTheme.card, radius: 12)
+    }
+
+    private func badge(_ title: String, color: Color = SkiffTheme.muted) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
+    }
+}
+
+private struct NodeQuotaRow: View {
+    @EnvironmentObject private var p: Preferences
+    @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 28
+    @ScaledMetric(relativeTo: .caption) private var percentageWidth: CGFloat = 42
+    @State private var showingDetails = false
+    let window: RemainingQuotaWindow
+    let groups: [RemainingQuotaGroup]
+    let sharedQuota: Bool
+    let identifier: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                Text(window.label).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                Text(window.label).lineLimit(1).truncationMode(.tail)
+            }
+            .font(.system(size: 12))
+            .monospacedDigit()
+            .foregroundStyle(SkiffTheme.muted)
+            .frame(width: labelWidth, height: 16, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 2) {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(SkiffTheme.line)
+                        Capsule().fill(window.warning ? SkiffTheme.amber : SkiffTheme.success)
+                            .frame(width: geometry.size.width * window.remaining / 100)
+                    }
+                }
+                .frame(height: 5)
+                .frame(height: 16)
+                .accessibilityHidden(true)
+                if let reset = window.resetText(chinese: p.chinese) {
+                    Text(reset)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(window.percentage)
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(window.warning ? SkiffTheme.amber : SkiffTheme.ink)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: percentageWidth, height: 16, alignment: .trailing)
+                .accessibilityLabel(p.text("剩余 " + window.percentage, window.percentage + " left"))
+                .accessibilityIdentifier(identifier + "-percentage")
+        }
+        .contentShape(Rectangle())
+        .onLongPressGesture { showingDetails = true }
+        .accessibilityAction(named: Text(p.text("用量详情", "Usage details"))) { showingDetails = true }
+        .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                if sharedQuota {
+                    Text(p.text("共享额度", "Shared quota"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .accessibilityIdentifier("skiff-agent-quota-popover-shared")
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let title = group.title {
+                            Text(title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(SkiffTheme.muted)
+                                .accessibilityIdentifier("skiff-agent-quota-popover-group-\(index)")
+                        }
+                        ForEach(Array(group.descriptions(chinese: p.chinese).enumerated()), id: \.offset) { row, description in
+                            Text(description)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(SkiffTheme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("skiff-agent-quota-popover-\(index)-\(row)")
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(idealWidth: 256, maxWidth: 290, alignment: .leading)
+            .background(SkiffTheme.floatingBg)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+struct NodeDetail: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    var node: Node
+    var showsBackButton = true
+    @State private var terminal = false
+    @State private var desktop = false
+    @State private var editingAgent: NodeAgent?
+    @State private var resetCardsAgent: NodeAgent?
+    @State private var managingAgents = false
+    @State private var managedCatalog: ManagedModelList?
+    @State private var deletingAgent: NodeAgent?
+    @State private var confirmDeletion = false
+    @State private var renaming = false
+    @State private var importing = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let node = state.workspace.nodes.first(where: { $0.id == self.node.id && $0.visible }) {
+            detail(node)
+        } else {
+            VStack(spacing: 0) {
+                if showsBackButton {
+                    SkiffTopBar(leading: {
+                        SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
+                            .accessibilityIdentifier("skiff-nav-back")
+                    })
+                }
+                SkiffEmptyState(title: p.text("该设备已离线", "Device unavailable"), symbol: "desktopcomputer")
+            }
+            .background(SkiffTheme.canvas.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .skiffNavigationChrome()
+        }
+    }
+
+    private func detail(_ node: Node) -> some View {
+        VStack(spacing: 0) {
+            SkiffTopBar(showsDivider: showsBackButton, leading: {
+                if showsBackButton {
+                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
+                        .accessibilityIdentifier("skiff-nav-back")
+                }
+                Text(node.localizedDisplayName(chinese: p.chinese))
+                    .font(.system(size: showsBackButton ? 16 : 18, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("skiff-node-detail-title")
+            }, trailing: {
+                HStack(spacing: 4) {
+                    if !node.isBrowser {
+                        NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
+                                       importFile: { importing = true }, openTerminal: { terminal = true },
+                                       openDesktop: { desktop = true }, rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
+                    }
+                }
+            })
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Device information section
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkiffSectionHeader(p.text("设备信息", "Device information"))
+                        SkiffGroupedCard {
+                            if node.isCloud {
+                                if let usage = state.workspace.account?.cloud_storage {
+                                    StorageBreakdown(usage: usage)
+                                        .padding(14)
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(node.online ? SkiffTheme.success : SkiffTheme.weak)
+                                            .frame(width: 7, height: 7)
+                                        Text(node.online ? p.text("设备在线", "Device online") : p.text("设备离线", "Device offline"))
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundStyle(node.online ? SkiffTheme.ink : SkiffTheme.muted)
+                                        Spacer(minLength: 8)
+                                        if let version = node.osVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
+                                            Text(version)
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(SkiffTheme.muted)
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+                                                .accessibilityIdentifier("skiff-node-os-version")
+                                        }
+                                    }
+                                    if let load = node.hardwareLoad(chinese: p.chinese) {
+                                        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 9) {
+                                            ForEach(Array(load.parts.enumerated()), id: \.offset) { _, part in
+                                                Text(part.text)
+                                                    .font(.system(size: 13))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(part.high ? SkiffTheme.amber : SkiffTheme.ink)
+                                                    .lineLimit(1)
+                                                    .minimumScaleFactor(0.75)
+                                                    .accessibilityLabel(part.text + (part.detail.map { " (\($0))" } ?? ""))
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(14)
+                            }
+                            if node.hasDistinctAlias {
+                                SkiffHairlineDivider()
+                                SkiffLabeledValueRow(label: p.text("原名称", "Original name"), value: node.name)
+                                    .accessibilityIdentifier("skiff-node-original-name")
+                            }
+                            NodeTransferStatus(controller: state.transfers, nodeID: node.id, localID: state.localNodeID)
+                        }
+                    }
+
+                    // Agents section
+                    if node.supportsAgents {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SkiffSectionHeader(p.text("智能体", "Agents")) {
+                                if node.canManageExternalAgents {
+                                    Button { managingAgents = true } label: {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(SkiffTheme.muted)
+                                            .frame(width: 24, height: 24)
+                                            .background(SkiffTheme.card, in: Circle())
+                                            .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
+                                            .frame(width: 36, height: 34, alignment: .trailing)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(p.text("管理智能体", "Manage agents"))
+                                    .accessibilityIdentifier("skiff-manage-agents")
+                                    .padding(.trailing, 12)
+                                }
+                            }
+
+                            VStack(spacing: 10) {
+                                ForEach(node.visibleAgents) { agent in
+                                    let builtin = agent.builtIn(onCloud: node.isCloud)
+                                    let selected = node.default_worker_engine == agent.engine || (node.default_worker_engine == nil && builtin)
+                                    NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online, cloud: node.isCloud,
+                                                 selectedDefault: selected && node.visibleAgents.count > 1,
+                                                 onEdit: { editingAgent = agent },
+                                                 onSelectDefault: node.visibleAgents.count > 1 && !selected && agent.enabled ? {
+                                                     Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: builtin ? nil : agent.engine) }
+                                                 } : nil,
+                                                 onDelete: (builtin || node.isCloud) ? nil : { deletingAgent = agent },
+                                                 onResetCards: agent.engine == "codex" ? { resetCardsAgent = agent } : nil,
+                                                 resetCardsDisabled: !state.preview && (!node.online || node.owned == false || !agent.enabled || !agent.ready || agent.auth_status == "unauthenticated"))
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .skiffNavigationChrome()
+        .fileImporter(isPresented: $importing, allowedContentTypes: node.id == state.localNodeID ? [.folder] : [.item]) { result in
+            do {
+                let url = try result.get()
+                if node.id == state.localNodeID { state.transfers.chooseFolder(url) }
+                else { state.transfers.send(url, target: node.id, targetName: node.localizedDisplayName(chinese: p.chinese)) }
+            } catch { state.error = error }
+        }
+        .navigationDestination(isPresented: $terminal) { TerminalView(node: node) }
+        .sheet(isPresented: $renaming) {
+            NodeRenameSheet(node: node)
+                .presentationDetents([.height(240)])
+        }
+        .sheet(item: $editingAgent) { agent in NodeAgentEditor(nodeID: node.id, agent: agent) }
+        .sheet(item: $resetCardsAgent) { agent in
+            CodexResetCardsView(nodeID: node.id, agentID: agent.id)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $managingAgents) { ManageAgentsView(nodeID: node.id).presentationDetents([.large]) }
+        .task(id: node.id) {
+            if node.registeredAgents.contains(where: { $0.builtIn(onCloud: node.isCloud) }) {
+                managedCatalog = try? await state.loadManagedModels()
+            }
+        }
+        .navigationDestination(isPresented: $desktop) { RemoteDesktopView(node: node) }
+        .confirmationDialog(p.text("删除设备？", "Delete this device?"), isPresented: $confirmDeletion, titleVisibility: .visible) {
+            Button(p.text("确认删除", "Delete"), role: .destructive) { Task { if await state.deleteNode(node) { dismiss() } } }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(p.text("将删除设备「\(node.localizedDisplayName(chinese: p.chinese))」及其智能体，不影响设备上的本地文件。", "This removes \(node.localizedDisplayName(chinese: p.chinese)) and its agents, without deleting local files."))
+        }
+        .confirmationDialog(p.text("删除智能体？", "Delete agent?"), isPresented: Binding(get: { deletingAgent != nil }, set: { if !$0 { deletingAgent = nil } }), titleVisibility: .visible) {
+            if let agent = deletingAgent {
+                Button(p.text("删除", "Delete"), role: .destructive) { Task { _ = await state.deleteAgent(nodeID: node.id, agent: agent) } }
+            }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        }
+    }
+
+    private func effectiveAgent(_ agent: NodeAgent, node: Node) -> NodeAgent {
+        let catalog = agent.builtIn(onCloud: node.isCloud) ? managedCatalog : node.probe(agent.engine)?.catalog
+        var result = catalog?.resolve(agent) ?? agent
+        if let probe = node.agent_probes?.first(where: { $0.engine == agent.engine }), !probe.runnable {
+            result.ready = false
+        }
+        return result
+    }
+}
+
+struct CodexResetCardsView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let nodeID: String
+    let agentID: String
+    @State private var data: CodexResetCredits?
+    @State private var loading = true
+    @State private var using: String?
+    @State private var issue: String?
+    @State private var notice: CodexResetOutcome?
+    @State private var attempts: [String: String] = [:]
+    @State private var revision = 0
+    private var empty: Bool {
+        !loading && data?.available_count == 0 && (data?.credits ?? []).allSatisfy { !$0.available }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffSheetHeader(title: p.text("重置卡", "Reset cards"), leading: {
+                Button(p.text("关闭", "Close")) { dismiss() }
+                    .font(.system(size: 14))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .disabled(using != nil)
+            })
+
+            if empty && notice == nil && issue == nil {
+                SkiffEmptyState(title: p.text("暂无可用重置卡", "No reset cards available"), symbol: "ticket")
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let notice, notice != .noCredit || !empty {
+                            Text(notice.message(p))
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(SkiffTheme.success)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .linearPanel(SkiffTheme.successBg, radius: 10, border: SkiffTheme.success.opacity(0.3))
+                                .accessibilityIdentifier("reset-cards-notice")
+                        }
+                        if let issue {
+                            SkiffCard {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text(issue).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
+                                    SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { revision += 1 }
+                                        .disabled(using != nil)
+                                }
+                            }
+                        }
+                        if loading {
+                            HStack(spacing: 10) {
+                                Spacer()
+                                ProgressView().tint(SkiffTheme.muted)
+                                Text(p.text("正在加载…", "Loading…")).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
+                                Spacer()
+                            }
+                            .padding(.vertical, 32)
+                        } else if let data, !empty {
+                            let cards = (data.credits ?? []).filter(\.available)
+                            VStack(alignment: .leading, spacing: 8) {
+                                SkiffSectionHeader(p.text("\(data.available_count) 张可用", "\(data.available_count) available"))
+                                SkiffGroupedCard {
+                                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                                        if index > 0 { SkiffHairlineDivider() }
+                                        HStack(spacing: 12) {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(card.title.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("Codex 额度重置卡", "Codex quota reset card"))
+                                                    .font(.system(size: 14, weight: .semibold))
+                                                    .foregroundStyle(SkiffTheme.ink)
+                                                if let description = card.description, !description.isEmpty {
+                                                    Text(description).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
+                                                }
+                                                if card.granted_at > 0 {
+                                                    Text(p.text("发放", "Granted") + " · " + date(card.granted_at))
+                                                        .font(.system(size: 12)).foregroundStyle(SkiffTheme.weak)
+                                                }
+                                                if let expires = card.expires_at {
+                                                    Text(p.text("过期", "Expires") + " · " + date(expires))
+                                                        .font(.system(size: 12)).foregroundStyle(SkiffTheme.weak)
+                                                }
+                                            }
+                                            Spacer(minLength: 8)
+                                            SkiffPrimaryButton(title: using == card.id ? p.text("使用中…", "Using…") : p.text("使用", "Use"),
+                                                               busy: using == card.id, compact: true) {
+                                                redeem(card.id)
+                                            }
+                                            .disabled(using != nil)
+                                        }
+                                        .padding(14)
+                                    }
+                                    if cards.isEmpty {
+                                        SkiffPrimaryButton(title: using == "" ? p.text("使用中…", "Using…") : p.text("使用重置卡", "Use reset card"),
+                                                           busy: using == "", fullWidth: true) {
+                                            redeem(nil)
+                                        }
+                                        .disabled(using != nil)
+                                        .padding(14)
+                                    }
+                                }
+                            }
+                        } else if empty {
+                            Text(p.text("暂无可用重置卡", "No reset cards available"))
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(SkiffTheme.muted)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 24)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .interactiveDismissDisabled(using != nil)
+        .task(id: revision) { await load() }
+    }
+
+    private func date(_ seconds: Int64) -> String {
+        Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(.dateTime.year().month().day().locale(Locale(identifier: p.chinese ? "zh_CN" : "en_US")))
+    }
+    private func load() async {
+        loading = true; issue = nil
+        defer { loading = false }
+        do { data = try await state.resetCredits(nodeID: nodeID, agentID: agentID) }
+        catch { if !Task.isCancelled { issue = p.message(error) } }
+    }
+    private func redeem(_ id: String?) {
+        guard using == nil else { return }
+        let key = id ?? "", attempt = attempts[key] ?? UUID().uuidString
+        attempts[key] = attempt
+        using = key; issue = nil; notice = nil
+        Task {
+            defer { using = nil }
+            do {
+                let result = try await state.consumeResetCredit(nodeID: nodeID, agentID: agentID, creditID: id, idempotencyKey: attempt)
+                attempts[key] = nil
+                notice = result.outcome
+                if let summary = result.summary { data = summary }
+                else { data = nil; await load() }
+            } catch { issue = p.message(error) }
+        }
+    }
+}
+
+private struct NodeRenameSheet: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let node: Node
+    @State private var alias: String
+    @State private var issue: String?
+    @State private var saving = false
+    @FocusState private var focused: Bool
+
+    init(node: Node) {
+        self.node = node
+        _alias = State(initialValue: node.alias ?? "")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffSheetHeader(title: p.text("修改设备名称", "Rename device"), leading: {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+                    .font(.system(size: 14))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .disabled(saving)
+            }, trailing: {
+                Button(p.text("保存", "Save")) {
+                    Task { await save() }
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(SkiffTheme.accentText)
+                .disabled(saving || state.busy)
+                .accessibilityIdentifier("skiff-node-alias-save")
+            })
+
+            VStack(alignment: .leading, spacing: 10) {
+                SkiffInputFrame(focused: focused) {
+                    TextField(node.name, text: $alias,
+                              prompt: Text(node.name).foregroundStyle(SkiffTheme.weak))
+                        .font(.system(size: 15))
+                        .foregroundStyle(SkiffTheme.ink)
+                        .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focused)
+                        .accessibilityIdentifier("skiff-node-alias-input")
+                }
+                if let issue {
+                    Text(issue)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(SkiffTheme.danger)
+                        .accessibilityIdentifier("skiff-node-alias-error")
+                }
+            }
+            .padding(18)
+            Spacer(minLength: 0)
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .interactiveDismissDisabled(saving)
+        .onAppear { focused = true }
+    }
+
+    private func save() async {
+        saving = true
+        issue = nil
+        defer { saving = false }
+        if await state.renameNode(nodeID: node.id, alias: alias) {
+            dismiss()
+        } else if let error = state.error {
+            issue = p.message(error)
+            state.error = nil
+        }
+    }
+}
+
+private struct NodeDetailMenu: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @ObservedObject var controller: DeviceTransferController
+    let node: Node
+    let localID: String
+    let importFile: () -> Void
+    let openTerminal: () -> Void
+    let openDesktop: () -> Void
+    let rename: () -> Void
+    let confirmDeletion: () -> Void
+
+    var body: some View {
+        Menu {
+            if node.canTransfer {
+                if node.id == localID {
+                    Menu {
+                        Button(p.text("选择文件夹", "Choose folder"), action: importFile)
+                        if controller.folder != nil {
+                            Button(p.text("恢复默认目录", "Use default folder")) { controller.clearFolder() }
+                        }
+                    } label: {
+                        Label(p.text("接收文件夹", "Receive folder"), systemImage: "folder")
+                    }
+                } else {
+                    Button(action: importFile) { Label(p.text("发送文件", "Send file"), systemImage: "arrow.up.doc") }
+                        .disabled((!controller.connected && !state.preview) || controller.working)
+                }
+            }
+            if node.canTerminal {
+                Button(action: openTerminal) { Label(p.text("开启终端", "Open terminal"), systemImage: "terminal") }
+            }
+            if node.canDesktop {
+                Button(action: openDesktop) { Label(p.text("远程桌面", "Remote desktop"), systemImage: "display") }
+            }
+            Button(action: rename) { Label(p.text("修改设备名称", "Rename device"), systemImage: "pencil") }
+                .accessibilityIdentifier("skiff-node-rename")
+            if !node.isCloud && !node.isBrowser {
+                Divider()
+                Button(role: .destructive, action: confirmDeletion) {
+                    Label(p.text("删除设备", "Delete device"), systemImage: "trash")
+                }
+                .disabled(state.busy || state.nodeDeletionProtection(node.id) != nil)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(SkiffTheme.muted)
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(p.text("更多", "More"))
+        .accessibilityIdentifier("skiff-node-more")
+        .onChange(of: controller.issue != nil) { _, changed in
+            if changed { state.error = controller.issue; controller.issue = nil }
+        }
+    }
+}
+
+private struct NodeTransferStatus: View {
+    @ObservedObject var controller: DeviceTransferController
+    let nodeID: String
+    let localID: String
+
+    var body: some View {
+        let activeRows = controller.records.filter { $0.active && ($0.source_node_id == nodeID || $0.target_node_id == nodeID) }
+        let failedRows = controller.failures.filter { $0.record.source_node_id == nodeID || $0.record.target_node_id == nodeID }
+        ForEach(activeRows) { row in
+            SkiffHairlineDivider()
+            TransferProgressRow(record: row, incoming: row.target_node_id == localID) { controller.cancel(row.id) }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        }
+        ForEach(failedRows) { failure in
+            SkiffHairlineDivider()
+            TransferFailureRow(failure: failure) { controller.dismissFailure(failure.id) }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        }
+    }
+}
+
+struct TransferProgressRow: View {
+    @EnvironmentObject private var p: Preferences
+    let record: FileTransfer
+    let incoming: Bool
+    let cancel: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(record.file_name, systemImage: incoming ? "arrow.down.doc" : "arrow.up.doc")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+                if record.status == "connecting" {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(p.text("正在建立直连…", "Connecting directly…"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(SkiffTheme.muted)
+                    }
+                } else {
+                    let percent = record.progress.formatted(.percent.precision(.fractionLength(0)))
+                    let sent = ByteCountFormatter.string(fromByteCount: record.bytes_transferred ?? 0, countStyle: .file)
+                    let total = ByteCountFormatter.string(fromByteCount: record.file_size, countStyle: .file)
+                    ProgressView(value: record.progress) {
+                        Text(p.text("传输中 \(percent)（\(sent)/\(total)）", "Transferring \(percent) (\(sent) / \(total))"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .monospacedDigit()
+                    }
+                    .tint(SkiffTheme.accent)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: cancel) { Image(systemName: "xmark.circle").foregroundStyle(SkiffTheme.muted) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(p.text("取消", "Cancel"))
+                .frame(minWidth: 36, minHeight: 36)
+        }
+        .accessibilityIdentifier("skiff-transfer-" + record.id)
+    }
+}
+
+struct TransferFailureRow: View {
+    @EnvironmentObject private var p: Preferences
+    let failure: TransferFailure
+    let dismiss: () -> Void
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                Label(failure.record.file_name, systemImage: "exclamationmark.circle")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(SkiffTheme.danger)
+                Text(p.text("传输失败", "Transfer failed")).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.ink)
+                Text(p.message(failure.error)).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+            }
+            Spacer(minLength: 0)
+            Button(action: dismiss) { Image(systemName: "xmark.circle").foregroundStyle(SkiffTheme.muted) }
+                .buttonStyle(.plain)
+                .frame(minWidth: 36, minHeight: 36)
+                .accessibilityLabel(p.text("关闭", "Dismiss"))
+                .accessibilityIdentifier("skiff-transfer-dismiss-" + failure.id)
+        }
+    }
+}
+
+struct TransferToastView: View {
+    @EnvironmentObject private var p: Preferences
+    @ObservedObject var controller: DeviceTransferController
+    var body: some View {
+        if let toast = controller.toast {
+            HStack(spacing: 9) {
+                Image(systemName: toast.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(toast.success ? SkiffTheme.success : SkiffTheme.danger)
+                if toast.outgoing, let peer = toast.peerName, !peer.isEmpty {
+                    Text(p.text("已发送「\(toast.name)」到 \(peer)", "Sent \(toast.name) to \(peer)"))
+                        .font(.system(size: 13.5, weight: .medium))
+                } else {
+                    Text(toast.outgoing ? p.text("已发送「\(toast.name)」", "Sent \(toast.name)") : p.text("已接收「\(toast.name)」", "Received \(toast.name)"))
+                        .font(.system(size: 13.5, weight: .medium))
+                }
+            }
+            .foregroundStyle(SkiffTheme.ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .skiffFloating(radius: 10)
+            .padding(.top, 12)
+            .padding(.horizontal)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("skiff-transfer-toast")
+        }
+    }
+}
+
+struct ManageAgentsView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let nodeID: String
+    @State private var working = false
+    @State private var scanning = false
+    @State private var issue: String?
+    private var node: Node? { state.workspace.nodes.first { $0.id == nodeID } }
+
+    private func status(_ engine: String) -> String {
+        switch node?.availability(engine) ?? .notInstalled {
+        case .available: p.text("已安装 · 可用", "Installed · Available")
+        case .unavailable: p.text("请先在本机登录", "Sign in on this device first")
+        case .notInstalled: p.text("未安装", "Not installed")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffSheetHeader(title: p.text("管理智能体", "Manage agents"), leading: {
+                Button(scanning ? p.text("扫描中…", "Scanning…") : p.text("重新扫描", "Rescan")) {
+                    update(scan: true) { await state.probeAgents(nodeID: nodeID) }
+                }
+                    .font(.system(size: 14))
+                    .foregroundStyle(node?.online == true && !state.busy && !working ? SkiffTheme.ink : SkiffTheme.weak)
+                    .disabled(state.busy || working || node?.online != true || node?.canManageExternalAgents != true)
+                    .accessibilityIdentifier("skiff-rescan-agents")
+            }, trailing: {
+                Button(p.text("完成", "Done")) { dismiss() }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.accentText)
+                    .disabled(state.busy || working)
+            })
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if node?.online != true {
+                        Text(p.text("设备离线，无法扫描或启用智能体。", "Device offline. Rescan and enabling are unavailable."))
+                            .font(.system(size: 13))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .accessibilityIdentifier("skiff-agents-offline")
+                    }
+                    SkiffGroupedCard {
+                        ForEach(Array(AgentProbe.supportedEngines.enumerated()), id: \.element) { index, engine in
+                            if index > 0 { SkiffHairlineDivider() }
+                            let builtin = node?.builtinAgent(engine)
+                            let enabled = (builtin ?? node?.externalAgent(engine))?.enabled ?? false
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(AgentProbe.label(engine) + (builtin == nil ? "" : p.text(" · 内置", " · Built-in")))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(SkiffTheme.ink)
+                                    Text(status(engine))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(SkiffTheme.muted)
+                                }
+                                Spacer(minLength: 8)
+                                Toggle(AgentProbe.label(engine), isOn: Binding(get: { enabled }, set: { value in
+                                    update { await state.setAgentEnabled(nodeID: nodeID, engine: engine, enabled: value) }
+                                }))
+                                .labelsHidden()
+                                .disabled(state.busy || working || node?.canSetExternalAgent(engine, enabled: !enabled) != true)
+                                .accessibilityIdentifier("skiff-agent-toggle-" + engine)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 52)
+                        }
+                    }
+                    if let issue {
+                        Text(issue)
+                            .font(.system(size: 13))
+                            .foregroundStyle(SkiffTheme.danger)
+                            .accessibilityIdentifier("skiff-agents-error")
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .interactiveDismissDisabled(state.busy || working)
+    }
+
+    private func update(scan: Bool = false, _ operation: @escaping () async -> Bool) {
+        guard !working && !state.busy else { return }
+        working = true; scanning = scan; issue = nil
+        Task {
+            defer { working = false; scanning = false }
+            if !(await operation()) {
+                issue = state.error.map(p.message) ?? p.text("更新失败，请重试。", "Update failed. Try again.")
+                state.error = nil
+            }
+        }
+    }
+}
+
+struct NodeAgentEditor: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let nodeID: String
+    @State var agent: NodeAgent
+    @State private var catalog: ManagedModelList?
+    @State private var catalogFailed = false
+    private var node: Node? { state.workspace.nodes.first { $0.id == nodeID } }
+    private var builtin: Bool { agent.builtIn(onCloud: node?.isCloud == true) }
+    private var selected: ManagedModelList.Model? { catalog?.data.first { $0.id == agent.model } }
+    private var model: Binding<String> {
+        Binding(get: { agent.model ?? "" }, set: { value in
+            agent.model = value
+            if let item = catalog?.data.first(where: { $0.id == value }) {
+                agent.thinking = item.resolvedThinking(agent.thinking, fallback: catalog?.default_thinking)
+            }
+        })
+    }
+    private var thinking: Binding<String> { Binding(get: { agent.thinking ?? "" }, set: { agent.thinking = $0 }) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffSheetHeader(title: p.modelThinkingTitle, leading: {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+                    .font(.system(size: 14))
+                    .foregroundStyle(SkiffTheme.muted)
+            }, trailing: {
+                Button(p.text("保存", "Save")) {
+                    Task { if await state.saveAgent(nodeID: nodeID, agent: agent) { dismiss() } }
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle((state.busy || selected == nil) ? SkiffTheme.weak : SkiffTheme.accentText)
+                .disabled(state.busy || selected == nil)
+            })
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let catalog, !catalog.data.isEmpty {
+                        SkiffGroupedCard {
+                            Menu {
+                                Picker(p.text("模型", "Model"), selection: model) {
+                                    if let model = agent.model, !model.isEmpty, selected == nil {
+                                        Text(model + " · " + p.text("暂不可用", "Unavailable")).tag(model)
+                                    }
+                                    ForEach(catalog.data) { item in Text(item.id).tag(item.id) }
+                                }
+                            } label: {
+                                SkiffSurfaceRow(title: p.text("模型", "Model"), trailing: {
+                                    HStack(spacing: 6) {
+                                        Text(agent.model ?? "")
+                                            .font(.system(size: 13.5))
+                                            .foregroundStyle(SkiffTheme.muted)
+                                            .lineLimit(1)
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(SkiffTheme.weak)
+                                    }
+                                })
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("skiff-agent-model")
+
+                            if let selected, !selected.levels.isEmpty {
+                                SkiffHairlineDivider()
+                                Menu {
+                                    Picker(p.text("思考", "Thinking"), selection: thinking) {
+                                        ForEach(selected.levels, id: \.self) { Text(p.thinking($0)).tag($0) }
+                                    }
+                                } label: {
+                                    SkiffSurfaceRow(title: p.text("思考", "Thinking"), trailing: {
+                                        HStack(spacing: 6) {
+                                            Text(p.thinking(agent.thinking ?? ""))
+                                                .font(.system(size: 13.5))
+                                                .foregroundStyle(SkiffTheme.muted)
+                                            Image(systemName: "chevron.up.chevron.down")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(SkiffTheme.weak)
+                                        }
+                                    })
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("skiff-agent-thinking")
+                            }
+                        }
+                    } else if catalogFailed || catalog != nil {
+                        SkiffCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(p.text("模型列表暂不可用", "Model list unavailable"))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(SkiffTheme.muted)
+                                SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) {
+                                    Task {
+                                        if !builtin { await state.refresh() }
+                                        await loadCatalog()
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        HStack {
+                            Spacer()
+                            ProgressView().tint(SkiffTheme.muted)
+                            Spacer()
+                        }
+                        .padding(.vertical, 32)
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .task { await loadCatalog() }
+    }
+
+    private func loadCatalog() async {
+        catalogFailed = false
+        do {
+            if builtin { catalog = try await state.loadManagedModels() }
+            else { catalog = node?.probe(agent.engine)?.catalog ?? .init(data: []) }
+            if let catalog { agent = catalog.resolve(agent) }
+        } catch { if !Task.isCancelled { catalogFailed = true } }
+    }
+}
+
+struct TerminalFrame: Codable, Equatable {
+    var type: String
+    var data: String? = nil
+    var rows: Int? = nil
+    var cols: Int? = nil
+    var error: String? = nil
+    static func input(_ text: String) -> TerminalFrame { .init(type: "terminal_input", data: Data(text.utf8).base64EncodedString()) }
+    static var resize: TerminalFrame { .init(type: "terminal_resize", rows: 24, cols: 80) }
+    var output: Data? { type == "terminal_output" ? data.flatMap { Data(base64Encoded: $0) } : nil }
+    func message() throws -> URLSessionWebSocketTask.Message {
+        .string(String(decoding: try JSONEncoder().encode(self), as: UTF8.self))
+    }
+    static func decode(_ message: URLSessionWebSocketTask.Message) throws -> TerminalFrame {
+        switch message {
+        case .string(let text): return try JSONDecoder().decode(Self.self, from: Data(text.utf8))
+        default: throw SkiffError.invalidResponse
+        }
+    }
+}
+
+@MainActor
+private final class TerminalSession: ObservableObject {
+    @Published var output = ""
+    @Published var connected = false
+    @Published var failure: Error?
+    private var socket: URLSessionWebSocketTask?
+    private var session: URLSession?
+    private var task: Task<Void, Never>?
+    private var generation = 0
+    private var preview = false
+    private var pendingUTF8 = Data()
+    func start(state: AppState, node: Node) {
+        stop()
+        output = ""; failure = nil; pendingUTF8 = Data()
+        generation += 1
+        let current = generation
+        preview = state.preview
+        if preview {
+            connected = true
+            output = state.preferences.text("离线终端预览\n", "Offline terminal preview\n") + "$ "
+            return
+        }
+        task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await state.sessionURL(node: node, kind: "terminal")
+                guard current == self.generation, !Task.isCancelled else { return }
+                let session = HTTPClient(gateway: state.gateway).transport
+                let ws = session.webSocketTask(with: url)
+                self.session = session; self.socket = ws
+                ws.resume()
+                try await ws.send(TerminalFrame.resize.message())
+                guard current == self.generation else { return }
+                self.connected = true
+                while !Task.isCancelled {
+                    let frame = try TerminalFrame.decode(await ws.receive())
+                    guard self.generation == current else { return }
+                    if let data = frame.output { self.append(data) }
+                    if frame.type == "terminal_close" {
+                        if let error = frame.error, !error.isEmpty { self.output += "\n" + error }
+                        self.stop(); return
+                    }
+                }
+            } catch {
+                guard self.generation == current, !Task.isCancelled else { return }
+                self.failure = error; self.stop()
+            }
+        }
+    }
+    private func append(_ bytes: Data) {
+        pendingUTF8.append(bytes)
+        var text: String?
+        for tail in 0...min(3, pendingUTF8.count) {
+            if let decoded = String(data: pendingUTF8.dropLast(tail), encoding: .utf8) {
+                text = decoded; pendingUTF8 = Data(pendingUTF8.suffix(tail)); break
+            }
+        }
+        if text == nil { text = String(decoding: pendingUTF8, as: UTF8.self); pendingUTF8.removeAll() }
+        let clean = text!.replacingOccurrences(of: #"\x1B\[[0-?]*[ -/]*[@-~]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        output += clean
+        if output.count > 100_000 { output = String(output.suffix(100_000)) }
+    }
+    func send(_ text: String) async {
+        guard connected else { return }
+        if preview { output += text == "\u{3}" ? "^C\n$ " : text + "$ "; return }
+        let current = generation
+        do { try await socket?.send(TerminalFrame.input(text).message()) }
+        catch { if generation == current { failure = error; stop() } }
+    }
+    func stop() {
+        generation += 1
+        task?.cancel(); task = nil
+        socket?.cancel(with: .normalClosure, reason: nil); socket = nil
+        session?.invalidateAndCancel(); session = nil
+        connected = false
+    }
+}
+
+struct TerminalView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var connection = TerminalSession()
+    @State private var command = ""
+    @FocusState private var commandFocused: Bool
+    let node: Node
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffTopBar(leading: {
+                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { connection.stop(); dismiss() }
+                    .accessibilityIdentifier("skiff-nav-back")
+                Text(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("终端", "Terminal"))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+            }, trailing: {
+                HStack(spacing: 8) {
+                    Button(p.text("断开", "Disconnect")) { connection.stop(); dismiss() }
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(SkiffTheme.danger)
+                    Menu {
+                        if !connection.connected { Button(p.text("连接", "Connect")) { connection.start(state: state, node: node) } }
+                        Button(p.text("清屏", "Clear")) { connection.output = "" }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 32, height: 32)
+                    }
+                    .accessibilityLabel(p.text("更多", "More"))
+                }
+            })
+
+            HStack(spacing: 8) {
+                Circle().fill(connection.connected ? SkiffTheme.success : SkiffTheme.weak).frame(width: 6, height: 6)
+                Text(connection.connected ? p.text("已连接", "Connected") : p.text("未连接", "Disconnected"))
+                    .foregroundStyle(SkiffTheme.muted)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .font(.system(size: 12, weight: .medium))
+            .background(SkiffTheme.sidebar)
+            SkiffHairlineDivider()
+
+            if let failure = connection.failure {
+                Text(p.message(failure)).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.danger).padding(.horizontal, 14).padding(.vertical, 6)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(connection.output)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(SkiffTheme.terminalInk)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .background(SkiffTheme.terminal)
+                .onChange(of: connection.output) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+            }
+
+            SkiffHairlineDivider()
+            HStack(spacing: 8) {
+                SkiffSecondaryButton(title: "Ctrl+C", compact: true) {
+                    Task { await connection.send("\u{3}") }
+                }
+                .disabled(!connection.connected)
+                SkiffInputFrame(focused: commandFocused, minHeight: 38, fill: SkiffTheme.input) {
+                    TextField(p.text("输入命令", "Command"), text: $command,
+                              prompt: Text(p.text("输入命令", "Command")).foregroundStyle(SkiffTheme.weak))
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(SkiffTheme.ink)
+                        .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($commandFocused)
+                        .onSubmit(send)
+                        .disabled(!connection.connected)
+                }
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 34, height: 34)
+                        .background(SkiffTheme.accent, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(p.text("发送", "Send"))
+                .disabled(!connection.connected)
+            }
+            .padding(10)
+            .background(SkiffTheme.sidebar)
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .skiffNavigationChrome()
+        .onAppear { connection.start(state: state, node: node) }
+        .onDisappear { connection.stop() }
+        .onChange(of: phase) { _, value in if value == .background { connection.stop() } }
+    }
+    private func send() {
+        let value = command; command = ""
+        Task { await connection.send(value + "\r") }
+    }
+}
+
+@MainActor
+final class DesktopSession: ObservableObject {
+    @Published var connected = false
+    @Published var finished = false
+    @Published var needsCredentials = false
+    @Published var needsUsername = false
+    weak var webView: WKWebView?
+    var connectTask: Task<Void, Never>?
+    var closed = false
+    func disconnect() {
+        closed = true
+        connectTask?.cancel(); connectTask = nil
+        webView?.evaluateJavaScript("window.skiffDisconnect?.()")
+        connected = false
+    }
+    func credentials(user: String, password: String) {
+        needsCredentials = false
+        Task {
+            _ = try? await webView?.callAsyncJavaScript("window.skiffCredentials(username, password)",
+                                                       arguments: ["username": user, "password": password],
+                                                       in: nil, contentWorld: .page)
+        }
+    }
+}
+
+struct DesktopWebView: UIViewRepresentable {
+    private static let logger = Logger(subsystem: "app.skiff", category: "remote-desktop")
+    let state: AppState
+    let node: Node
+    @ObservedObject var controller: DesktopSession
+    func makeCoordinator() -> Coordinator { Coordinator(state: state, node: node, controller: controller) }
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(context.coordinator, name: "skiff")
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.scrollView.isScrollEnabled = false
+        view.isOpaque = true; view.backgroundColor = .black
+        controller.webView = view
+        guard let url = Bundle.main.url(forResource: "novnc", withExtension: "js", subdirectory: "Desktop"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else {
+            Self.logger.error("Remote desktop resources or gateway configuration unavailable")
+            controller.finished = true; return view
+        }
+        let gateway = state.gateway
+        let connect = gateway.origin.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://")
+        let markup = """
+        <!doctype html><html><head>
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src \(connect)">
+        <style>html,body,#screen{width:100%;height:100%;margin:0;background:#262626;overflow:hidden;touch-action:none}</style>
+        </head><body><div id="screen"></div><script type="module">
+        \(source)
+        const send = (type, details = {}) => window.webkit.messageHandlers.skiff.postMessage({type,...details});
+        let rfb;
+        window.skiffConnect = address => {
+            try {
+                rfb = new window.SkiffRFB(document.getElementById("screen"), address, {shared:true, wsProtocols:["binary"]});
+                rfb.scaleViewport = true;
+                rfb.resizeSession = false;
+                rfb.addEventListener("connect", () => send("connected"));
+                rfb.addEventListener("disconnect", () => send("disconnected"));
+                rfb.addEventListener("securityfailure", () => send("failure"));
+                rfb.addEventListener("credentialsrequired", e => send("credentials", {username:e.detail.types.includes("username")}));
+            } catch (_) { send("failure"); }
+        };
+        window.skiffCredentials = (username,password) => rfb?.sendCredentials({username,password});
+        window.skiffDisconnect = () => { rfb?.disconnect(); rfb = null; };
+        send("ready");
+        </script></body></html>
+        """
+        view.loadHTMLString(markup, baseURL: URL(string: gateway.origin))
+        return view
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.evaluateJavaScript("window.skiffDisconnect?.()")
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "skiff")
+        uiView.stopLoading()
+    }
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let state: AppState
+        let node: Node
+        weak var controller: DesktopSession?
+        private var initialNavigation = true
+        init(state: AppState, node: Node, controller: DesktopSession) {
+            self.state = state; self.node = node; self.controller = controller
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if initialNavigation && navigationAction.navigationType == .other {
+                initialNavigation = false; decisionHandler(.allow)
+            } else { decisionHandler(.cancel) }
+        }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
+                  let kind = body["type"] as? String, let controller, !controller.closed else { return }
+            switch kind {
+            case "ready":
+                guard controller.connectTask == nil else { return }
+                controller.connectTask = Task {
+                    do {
+                        let url = try await state.sessionURL(node: node, kind: "desktop")
+                        guard !controller.closed, !Task.isCancelled else { return }
+                        _ = try await controller.webView?.callAsyncJavaScript("window.skiffConnect(address)",
+                            arguments: ["address": url.absoluteString], in: nil, contentWorld: .page)
+                    } catch {
+                        DesktopWebView.logger.error("Remote desktop connection failed: \(String(describing: error), privacy: .private)")
+                        if !controller.closed { controller.finished = true }
+                    }
+                }
+            case "connected": controller.connected = true
+            case "disconnected", "failure": controller.connected = false; controller.finished = true
+            case "credentials":
+                controller.needsUsername = body["username"] as? Bool ?? false
+                controller.needsCredentials = true
+            default: break
+            }
+        }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            DesktopWebView.logger.error("Remote desktop navigation failed: \(String(describing: error), privacy: .private)")
+            controller?.finished = true
+        }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            DesktopWebView.logger.error("Remote desktop initial navigation failed: \(String(describing: error), privacy: .private)")
+            controller?.finished = true
+        }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { controller?.finished = true; controller?.connected = false }
+    }
+}
+
+struct RemoteDesktopView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var controller = DesktopSession()
+    @State private var username = ""
+    @State private var password = ""
+    @State private var previewOpened = false
+    let node: Node
+    var body: some View {
+        VStack(spacing: 0) {
+            SkiffTopBar(leading: {
+                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { controller.disconnect(); dismiss() }
+                    .accessibilityIdentifier("skiff-nav-back")
+                Text(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("远程桌面", "Remote desktop"))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+            }, trailing: {
+                Button(p.text("断开", "Disconnect")) { controller.disconnect(); dismiss() }
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(SkiffTheme.danger)
+            })
+
+            if state.preview {
+                VStack(spacing: 16) {
+                    Image(systemName: "desktopcomputer").font(.system(size: 40, weight: .light)).foregroundStyle(SkiffTheme.muted)
+                    Text(p.text("模拟桌面", "Simulated desktop")).font(.system(size: 16, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
+                    Button {
+                        previewOpened.toggle()
+                    } label: {
+                        Label(p.text("打开演示文件夹", "Open demo folder"), systemImage: "folder.fill")
+                    }
+                    .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
+                    if previewOpened {
+                        Label("PaiCo-demo.txt", systemImage: "doc.text")
+                            .font(.system(size: 13.5))
+                            .padding(12)
+                            .linearPanel(SkiffTheme.card, radius: 10)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(SkiffTheme.canvas)
+            } else {
+                HStack(spacing: 8) {
+                    Circle().fill(controller.connected ? SkiffTheme.success : SkiffTheme.weak).frame(width: 6, height: 6)
+                    Text(controller.connected ? p.text("已连接", "Connected")
+                         : controller.finished ? p.text("已断开", "Disconnected") : p.text("正在连接…", "Connecting…"))
+                    Spacer()
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SkiffTheme.muted)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(SkiffTheme.sidebar)
+                SkiffHairlineDivider()
+                ZStack {
+                    DesktopWebView(state: state, node: node, controller: controller)
+                    if !controller.connected && !controller.finished {
+                        ProgressView().tint(.white)
+                    }
+                    if controller.finished {
+                        SkiffEmptyState(title: p.text("远程桌面已断开", "Remote desktop disconnected"),
+                                        symbol: "display.trianglebadge.exclamationmark")
+                            .background(SkiffTheme.canvas)
+                    }
+                }
+            }
+        }
+        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .skiffNavigationChrome()
+        .alert(p.text("VNC 凭据", "VNC credentials"), isPresented: $controller.needsCredentials) {
+            if controller.needsUsername { TextField(p.text("用户名", "Username"), text: $username) }
+            SecureField(p.text("密码", "Password"), text: $password)
+            Button(p.text("连接", "Connect")) {
+                controller.credentials(user: username, password: password); username = ""; password = ""
+            }
+            Button(p.text("取消", "Cancel"), role: .cancel) { password = ""; controller.disconnect(); dismiss() }
+        }
+        .onDisappear { controller.disconnect() }
+        .onChange(of: phase) { _, value in if value == .background { controller.disconnect(); dismiss() } }
+        .task {
+            guard !state.preview else { return }
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled && !controller.connected && !controller.needsCredentials {
+                controller.disconnect(); controller.finished = true
+            }
+        }
+    }
+}

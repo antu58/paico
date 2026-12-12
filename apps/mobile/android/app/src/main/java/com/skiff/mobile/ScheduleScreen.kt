@@ -1,0 +1,187 @@
+package com.skiff.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
+    val snapshot = model.workspace.scheduleSnapshot
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingDelete = snapshot.schedules.firstOrNull { it.id == pendingDeleteId }
+    fun resolveDeletion(confirmed: Boolean) {
+        val id = confirmedScheduleDeletion(pendingDeleteId, confirmed, model.workspace.schedules)
+        pendingDeleteId = null
+        id?.let(model::deleteSchedule)
+    }
+    LaunchedEffect(pendingDeleteId, pendingDelete) {
+        if (pendingDeleteId != null && pendingDelete == null) pendingDeleteId = null
+    }
+    ReportDetailVisibility(!wide)
+    Column(Modifier.fillMaxSize().background(linear.canvas).testTag("schedule-screen")) {
+        if (wide) {
+            Row(
+                Modifier.fillMaxWidth().height(52.dp)
+                    .padding(horizontal = 24.dp)
+                    .testTag("page-top-bar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(pageTitle(model, Page.Schedules), style = MaterialTheme.typography.headlineSmall, color = linear.ink)
+                Text(
+                    "${snapshot.activeCount} / ${snapshot.limits.max_active}",
+                    modifier = Modifier.testTag("schedule-active-count").semantics {
+                        contentDescription = model.t("活跃任务", "Active tasks")
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = linear.secondary
+                )
+            }
+            HorizontalDivider(color = linear.border)
+        } else {
+            PageTopBar(
+                model, pageTitle(model, Page.Schedules), back = { model.page = Page.Me },
+                bell = false,
+                actions = {
+                    Text(
+                        "${snapshot.activeCount} / ${snapshot.limits.max_active}",
+                        modifier = Modifier.padding(end = 10.dp).testTag("schedule-active-count").semantics {
+                            contentDescription = model.t("活跃任务", "Active tasks")
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = linear.secondary
+                    )
+                }
+            )
+        }
+        if (snapshot.schedules.isEmpty()) {
+            EmptyState(scheduleEmptyText(model.display.english()), Modifier.weight(1f).testTag("schedule-empty"))
+        } else {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                LazyColumn(
+                    Modifier.widthIn(max = 920.dp).fillMaxWidth().testTag("schedule-list"),
+                    contentPadding = PaddingValues(horizontal = if (wide) 24.dp else 14.dp, vertical = if (wide) 20.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(snapshot.schedules, key = { it.id }) { task ->
+                        ScheduleCard(model, task, wide) { pendingDeleteId = task.id }
+                    }
+                }
+            }
+        }
+    }
+    if (pendingDelete != null) {
+        LinearDialog(
+            onDismissRequest = { resolveDeletion(false) },
+            modifier = Modifier.testTag("schedule-delete-dialog"),
+            title = { Text(model.t("删除定时任务？", "Delete scheduled task?")) },
+            text = { Text(model.t("删除后将不再自动执行此任务。", "This task will no longer run automatically.")) },
+            confirmButton = {
+                LinearDangerButton(
+                    onClick = { resolveDeletion(true) }, enabled = !model.busy,
+                    modifier = Modifier.testTag("schedule-delete-confirm")
+                ) { Text(model.t("删除", "Delete")) }
+            },
+            dismissButton = {
+                LinearTextButton(
+                    onClick = { resolveDeletion(false) },
+                    modifier = Modifier.testTag("schedule-delete-cancel")
+                ) { Text(model.t("取消", "Cancel")) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ScheduleCard(model: AppModel, task: ScheduledTask, wide: Boolean, requestDelete: () -> Unit) {
+    val english = model.display.english()
+    Surface(
+        shape = LinearTokens.lg, border = linearBorder, color = linear.panel, tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth().testTag("schedule-card-${task.id}")
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(task.content, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
+                if (wide) ScheduleStatusLabel(model, task)
+                if (task.canToggle) {
+                    LinearSwitch(
+                        checked = task.enabled,
+                        onCheckedChange = { model.toggleSchedule(task.id, it) },
+                        enabled = !model.busy,
+                        modifier = Modifier.testTag("schedule-switch-${task.id}").semantics {
+                            contentDescription = model.t("启用定时任务", "Enable schedule")
+                        }
+                    )
+                }
+            }
+            if (!wide) ScheduleStatusLabel(model, task)
+            Text(
+                task.frequencyText(english) + if (task.schedule_kind in setOf("cron", "once")) " · ${task.timezone}" else "",
+                style = MaterialTheme.typography.bodySmall, color = linear.ink
+            )
+            val nextRun = scheduleTime(task.next_run_at, task.timezone, english)
+            Text(
+                if (nextRun != null) model.t("下次执行 · $nextRun", "Next run · $nextRun") + if (task.schedule_kind == "interval") " · ${task.timezone}" else ""
+                else model.t("下次执行 · —", "Next run · —"),
+                style = MaterialTheme.typography.labelSmall, color = linear.secondary
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(model.t("执行 · ", "Executor · ") + model.memberName(task.executor_bot_id, task.executor_bot_name), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                Text(model.t("创建 · ", "Creator · ") + model.memberName(task.creator_bot_id.orEmpty(), task.creator_bot_name), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+            }
+            if (task.displayStatus == ScheduleStatus.Paused && task.last_error.isNotBlank()) {
+                Text(model.t("最近失败 · ", "Last failure · ") + task.last_error, color = linear.danger, style = MaterialTheme.typography.labelSmall)
+            }
+            HorizontalDivider(color = linear.border)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                val padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                LinearTextButton(
+                    onClick = { model.runSchedule(task.id) }, enabled = !model.busy && task.canRun,
+                    modifier = Modifier.testTag("schedule-run-${task.id}"), contentPadding = padding
+                ) { Text(model.t("立即执行一次", "Run once"), style = MaterialTheme.typography.labelMedium) }
+                if (!task.session_id.isNullOrBlank()) {
+                    LinearTextButton(
+                        onClick = { model.openScheduleConversation(task) }, enabled = !model.busy,
+                        modifier = Modifier.testTag("schedule-chat-${task.id}"), contentPadding = padding
+                    ) { Text(model.t("查看会话", "View chat"), style = MaterialTheme.typography.labelMedium) }
+                }
+                LinearTextButton(
+                    onClick = requestDelete, enabled = !model.busy,
+                    modifier = Modifier.testTag("schedule-delete-${task.id}"), contentPadding = padding,
+                    colors = ButtonDefaults.textButtonColors(contentColor = linear.danger, disabledContentColor = linear.weak)
+                ) { Text(model.t("删除", "Delete"), style = MaterialTheme.typography.labelMedium) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleStatusLabel(model: AppModel, task: ScheduledTask) {
+    when (task.displayStatus) {
+        ScheduleStatus.Running -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CircularProgressIndicator(Modifier.size(12.dp), color = linear.running, strokeWidth = 2.dp)
+            Text(model.t("运行中", "Running"), style = MaterialTheme.typography.labelSmall, color = linear.running)
+        }
+        ScheduleStatus.Active -> LinearStatus(model.t("已启用", "Enabled"), linear.success, dot = true)
+        ScheduleStatus.Paused -> LinearStatus(model.t("已暂停", "Paused"), linear.secondary, dot = true)
+        ScheduleStatus.Completed -> LinearStatus(model.t("已完成", "Completed"), linear.secondary, dot = true)
+    }
+}

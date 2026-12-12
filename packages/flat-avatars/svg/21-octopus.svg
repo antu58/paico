@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  
+          <!-- 章鱼：四枚对称圆润触角 + 葡萄紫饱满头冠 -->
+          <rect x="34" y="148" width="38" height="68" rx="19" transform="rotate(16 53 182)" fill="#7E65E6"/>
+          <rect x="82" y="158" width="38" height="66" rx="19" transform="rotate(5 101 191)" fill="#7E65E6"/>
+          <rect x="136" y="158" width="38" height="66" rx="19" transform="rotate(-5 155 191)" fill="#7E65E6"/>
+          <rect x="184" y="148" width="38" height="68" rx="19" transform="rotate(-16 203 182)" fill="#7E65E6"/>
+          <path d="M40 124 C40 62 76 32 128 32 C180 32 216 62 216 124 C216 168 182 192 128 192 C74 192 40 168 40 124 Z" fill="#9A82F6"/>
+        
+  
+      <rect x="96.8" y="107.0" width="14.5" height="22.0" rx="7.2" fill="#FFFFFF"/>
+      <rect x="144.8" y="107.0" width="14.5" height="22.0" rx="7.2" fill="#FFFFFF"/>
+    
+</svg>

@@ -1,0 +1,58 @@
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
+/skiff.local.json
+/apps/mobile/ios/Config/Local.xcconfig
+/deploy/dev/nginx.extra.conf
+
+# Node / Web / Electron
+node_modules/
+dist/
+build/
+out/
+.next/
+.vite/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Go
+bin/
+coverage.out
+*.test
+
+# Mobile (reserved)
+apps/mobile/.dart_tool/
+apps/mobile/build/
+apps/mobile/ios/Pods/
+apps/mobile/android/.gradle/
+
+# Local runtime & caches
+.cache/
+.local/
+__pycache__/
+*.pyc
+tmp/
+*.sqlite
+*.db
+
+# Dev deployment private run directory (normally outside source checkout)
+/deploy/dev/secrets/

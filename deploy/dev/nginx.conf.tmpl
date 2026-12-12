@@ -1,0 +1,93 @@
+worker_processes auto;
+events { worker_connections 1024; }
+http {
+    # OIDC callbacks carry one-time authorization codes in query parameters.
+    log_format skiff_safe '$remote_addr :$server_port host=$http_host $request_method $uri $status $body_bytes_sent';
+    access_log /var/log/nginx/access.log skiff_safe;
+    map $http_upgrade $connection_upgrade { default upgrade; "" close; }
+    # Both TLS listeners can sit behind NAT. Redirect to the public authority
+    # only when the request's Host differs (no redirect loop on standard 443).
+    map $http_host $skiff_wrong_port {
+        default 1;
+        @PUBLIC_AUTHORITY@ 0;
+    }
+    map "$skiff_wrong_port:$uri" $skiff_public_redirect {
+        default "";
+        "1:/" https://@PUBLIC_AUTHORITY@/skiff/;
+        ~^1:/ https://@PUBLIC_AUTHORITY@$request_uri;
+    }
+    upstream gateway { server gateway:8080; }
+    upstream release_gateway { server release-gateway:8080; }
+    upstream login_web { server identity-login:8080; }
+    upstream account_web { server identity-account:8080; }
+    upstream skiff_web { server skiff-web:80; }
+    server { listen 127.0.0.1:8081; location = /healthz { return 200 "ok"; } }
+    server {
+        listen 443 ssl;
+        listen 8443 ssl;
+        server_name @HOST@;
+        absolute_redirect off;
+        port_in_redirect off;
+        if ($host != @HOST@) { return 404; }
+        if ($skiff_public_redirect) { return 302 $skiff_public_redirect; }
+        ssl_certificate /etc/nginx/tls/fullchain.pem;
+        ssl_certificate_key /etc/nginx/tls/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        client_max_body_size 100m;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port @PUBLIC_PORT@;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        location = / { return 302 /skiff/; }
+        location = /skiff { return 308 /skiff/; }
+        location /skiff/ { proxy_pass http://skiff_web; }
+        # GET /login is the shared UI, POST /login is the identity API.
+        location = /login {
+            error_page 418 = @identity_login_api;
+            if ($request_method = POST) { return 418; }
+            return 308 /login/$is_args$args;
+        }
+        location @identity_login_api { proxy_pass http://gateway; }
+        location = /login/codes { proxy_pass http://gateway; }
+        location /login/ { proxy_pass http://login_web; }
+        location = /account { return 308 /account/$is_args$args; }
+        location /account/ { proxy_pass http://account_web; }
+        location = /skiff/operations { return 308 /skiff/operations/$is_args$args; }
+        location /skiff/operations/ { proxy_pass http://account_web; }
+        location = /operations { return 308 /skiff/operations/$is_args$args; }
+        location /operations/ { return 308 /skiff$request_uri; }
+        # Release uploads are the only requests with the larger body budget.
+        location /release/v1/admin/ {
+            proxy_pass http://release_gateway;
+            client_max_body_size 1025m;
+            client_body_timeout 3600s;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_send_timeout 3600s;
+            proxy_read_timeout 3600s;
+        }
+        location /release/v1/public/ {
+            proxy_pass http://release_gateway;
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+        }
+        location /release/ { proxy_pass http://release_gateway; }
+        location /oauth2 { proxy_pass http://gateway; }
+        location /api/v1/llm/v1/ {
+            proxy_pass http://gateway;
+            proxy_buffering off;
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+        }
+        location / { proxy_pass http://gateway; }
+    }
+    @EXTRA_SERVER_BLOCKS@
+}

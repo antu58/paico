@@ -1,0 +1,12 @@
+FROM node:24-alpine AS web
+WORKDIR /app/apps/web
+COPY apps/web/package.json apps/web/package-lock.json ./
+RUN npm ci
+COPY apps/web/ ./
+COPY packages/soft-avatars/ /app/packages/soft-avatars/
+COPY packages/flat-avatars/ /app/packages/flat-avatars/
+ENV VITE_MODE=remote VITE_BASE_PATH=/skiff/ VITE_API_BASE=/ VITE_OIDC_CLIENT_ID=skiff-client
+RUN npm run build
+FROM nginx:1.27.2-alpine
+COPY --from=web /app/apps/web/dist /usr/share/nginx/html/skiff
+COPY deploy/dev/web-nginx.conf /etc/nginx/conf.d/default.conf

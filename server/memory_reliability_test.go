@@ -1,0 +1,221 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const privateHome = "虚构地址海棠路85号"
+const privateQuote = "虚构内部报价30451"
+
+func seedPrivateMemory(a *app, user, bot string) {
+	dir := filepath.Join(a.root, user, "bots", bot)
+	must(os.MkdirAll(filepath.Join(dir, "memory"), 0700))
+	must(os.WriteFile(filepath.Join(dir, "memory", "archive-2026-12.md"), []byte(privateQuote), 0600))
+	must(os.WriteFile(filepath.Join(dir, "memory", "notes.md"), []byte(privateHome), 0600))
+	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Memory\n- 2026-12-12 "+privateHome+" (详见 memory/notes.md)\n"+strings.Repeat("- 2026-12-11 保留在热层\n", 151)+"- 2026-12-10 超出热层\n"), 0600))
+}
+func assertExternalMemory(t *testing.T, a *app, payload map[string]any) {
+	t.Helper()
+	body := string(mustJSON(payload))
+	if payload["memory"] != "" || payload["memory_audience"] != "external" || payload["external_session_id"] != nil || strings.Contains(body, privateHome) || strings.Contains(body, privateQuote) {
+		t.Error("external payload includes private memory or history")
+	}
+	for _, c := range []struct{ name, args string }{{"list_memory_topics", "{}"}, {"read_memory_topic", `{"topic":"notes"}`}, {"read_memory_topic", `{"topic":"archive-2026-12"}`}} {
+		req := httptest.NewRequest("POST", "/internal/tools/"+c.name, strings.NewReader(c.args))
+		req.Header.Set("Authorization", "Bearer "+payload["token"].(string))
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, req)
+		if w.Code != 403 || strings.Contains(w.Body.String(), privateHome) || strings.Contains(w.Body.String(), privateQuote) {
+			t.Errorf("%s exposed memory or returned %d", c.name, w.Code)
+		}
+	}
+}
+func TestExternalIMMemoryBoundary(t *testing.T) {
+	for _, kind := range []string{"group", "p2p"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newIMFixture(t)
+			configureModelFixture(t, f.a, "http://127.0.0.1:1/v1", "fixture")
+			seedPrivateMemory(f.a, f.p.UserID, f.bot)
+			_, session := f.submit(f.external("feishu", kind), "公开问题")
+			exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, privateHome)
+			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				must(json.NewDecoder(r.Body).Decode(&payload))
+				assertExternalMemory(t, f.a, payload)
+				jsonOut(w, 200, map[string]string{"text": "公开回答"})
+			}))
+			defer runtime.Close()
+			f.a.runtimeURL = runtime.URL
+			if !f.a.imDispatcher().workModel(f.ctx) || !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='reply' AND reply_text='公开回答'", session) {
+				t.Fatal("IM turn not completed")
+			}
+		})
+	}
+}
+
+func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	a, p, bot := f.a, f.p, f.bots[0]
+	seedPrivateMemory(a, p.UserID, bot)
+	configureModelFixture(t, a, "http://127.0.0.1:1/v1", "fixture")
+	token := personalUpkeepToken(f, f.origin)
+	for _, cap := range []string{f.sender, token} {
+		for topic, want := range map[string]string{"notes": privateHome, "archive-2026-12": privateQuote} {
+			if got := f.tool(cap, "read_memory_topic", map[string]any{"topic": topic}, 200); got["content"] != want {
+				t.Fatal("private view unavailable", got)
+			}
+		}
+	}
+	exec(f.ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','前一轮')", id(), f.origin)
+	f.tool(token, "remember_fact", map[string]any{"topic": "notes", "fact": privateHome, "detail": "更新主题正文"}, 200)
+	views := make(chan map[string]any, 2)
+	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		must(json.NewDecoder(r.Body).Decode(&payload))
+		views <- payload
+		jsonOut(w, 200, map[string]string{"text": "已知悉"})
+	}))
+	defer runtime.Close()
+	a.runtimeURL = runtime.URL
+	_, err := a.chatRun(f.ctx, p, bot, "兼容入口", "full", "")
+	must(err)
+	target, err := a.currentCloudChatTarget()
+	must(err)
+	reply, err := a.invokePlainChatModel(f.ctx, p, bot, f.origin, f.turn, mid, "A", "", "普通入口", target, "", nil, false)
+	must(err)
+	compat, normal := <-views, <-views
+	memory := normal["memory"].(string)
+	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || strings.Count(memory, "保留在热层") > 149 || len(memory) > memoryHotIndexBytes {
+		t.Fatal("inconsistent hot view")
+	}
+	if reply.memorySeen == 0 || !strings.Contains(normal["message"].(string), "更新主题 memory/notes.md") {
+		t.Fatal("missing same-session topic notification", normal["message"])
+	}
+	check := func(want int64) {
+		t.Helper()
+		if !exists(f.ctx, a.db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND memory_seen_seq=$2", f.origin, want) {
+			t.Fatal("unexpected memory cursor", want)
+		}
+	}
+	check(0)
+	exec(f.ctx, a.db, `CREATE FUNCTION reject_cursor() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure after reply'; END $$;
+ CREATE CONSTRAINT TRIGGER reject_cursor AFTER UPDATE ON bot_sessions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.memory_seen_seq > OLD.memory_seen_seq) EXECUTE FUNCTION reject_cursor()`)
+	finish := func() bool {
+		return a.finishForegroundReply(p, f.origin, f.turn, foregroundReplyID(f.origin, f.turn), reply, true)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected rejected transaction")
+			}
+		}()
+		finish()
+	}()
+	check(0)
+	if exists(f.ctx, a.db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND turn_id=$2", f.origin, f.turn) {
+		t.Fatal("reply committed without memory cursor")
+	}
+	exec(f.ctx, a.db, "DROP TRIGGER reject_cursor ON bot_sessions")
+	if !finish() {
+		t.Fatal("reply lost")
+	}
+	check(reply.memorySeen)
+}
+
+func TestMemoryPublicationAndMissingPointer(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	must(err)
+	defer root.Close()
+	core := memoryFile{body: "# Memory\n", exists: true}
+	must(writeMemoryFile(root, "MEMORY.md", core))
+	m := memoryEdit{core: core, idx: parsePersonalIndex(core.body), date: "2026-12-12"}
+	m.remember("新的内容", "notes", "正文", false)
+	publish := func(want ...string) {
+		t.Helper()
+		orderMemoryChanges(m.changes)
+		if len(want) != len(m.changes) {
+			t.Fatal(m.changes)
+		}
+		for i, c := range m.changes {
+			if c.name != want[i] {
+				t.Fatalf("step %d got %s", i, c.name)
+			}
+			must(writeMemoryFile(root, c.name, c.next))
+			index := parsePersonalIndex(loadMemoryFile(root, "MEMORY.md", 0).body)
+			if strings.Contains(projectHotMemory(root, index), "主题暂不可用") {
+				t.Fatal("dangling pointer after", c.name)
+			}
+		}
+	}
+	publish("memory/notes.md", "MEMORY.md")
+	core = loadMemoryFile(root, "MEMORY.md", 0)
+	dir := topicDirectory(root, false)
+	defer dir.Close()
+	m = memoryEdit{core: core, idx: parsePersonalIndex(core.body), topics: dir, date: "2026-12-12", safeArchiveText: func(s string) string { return s }}
+	m.forget("", "", "notes", "archive", false)
+	publish("memory/archive-2026-12.md", "MEMORY.md", "memory/notes.md")
+	if !strings.Contains(projectHotMemory(root, m.idx), "主题暂不可用") {
+		t.Fatal("missing topic not detected")
+	}
+}
+func TestMemoryCommitAcknowledgementLost(t *testing.T) {
+	f, _, _ := personalFixture(t)
+	for _, commit := range []bool{true, false} {
+		restored := false
+		func() {
+			defer func() {
+				if (recover() == nil) != commit {
+					t.Fatal("incorrect commit status")
+				}
+			}()
+			runTransaction(f.ctx, f.a.db, func(tx *sql.Tx) {
+				userLock(f.ctx, tx, f.p.UserID)
+				onTransactionRollback(tx, func() { restored = true })
+				f.a.recordMemoryEvent(f.ctx, tx, f.p.UserID, f.bots[0], f.origin, "upkeep", "提交确认")
+			}, func(tx *sql.Tx) error {
+				if commit {
+					must(tx.Commit())
+				} else {
+					must(tx.Rollback())
+				}
+				return errors.New("lost connection")
+			})
+		}()
+		if restored == commit {
+			t.Fatal("incorrect file rollback", commit)
+		}
+	}
+}
+func TestDaylightPersonalBaseline(t *testing.T) {
+	f, dir, _ := personalFixture(t)
+	path := filepath.Join(dir, "MEMORY.md")
+	initial := "# Memory\n- 2026-12-01 周五发布\n"
+	must(os.WriteFile(path, []byte(initial), 0600))
+	token := personalUpkeepToken(f, f.origin)
+	must(os.WriteFile(path, []byte(replaceNodePreference(initial, "desk", "pi")), 0600))
+	f.tool(token, "forget_fact", map[string]any{"fact": "周五", "replacement": "误改"}, 200)
+	if !strings.Contains(memoryContents(t, path), "周五发布") {
+		t.Fatal("partial text unexpectedly changed")
+	}
+	f.tool(token, "forget_fact", map[string]any{"fact": "周五发布", "replacement": "周六发布"}, 200)
+	updated := memoryContents(t, path)
+	if !strings.Contains(updated, "周六发布") || !strings.Contains(updated, "desk") {
+		t.Fatal(updated)
+	}
+	must(os.WriteFile(path, []byte(updated+"\n- 2026-12-02 主人补充\n"), 0600))
+	f.tool(token, "forget_fact", map[string]any{"fact": "周六发布"}, 409)
+	f.tool(token, "remember_fact", map[string]any{"fact": "新追加"}, 200)
+	f.tool(token, "demote_fact", map[string]any{"fact": "周六发布", "topic": "notes"}, 409)
+	final := memoryContents(t, path)
+	if !strings.Contains(final, "主人补充") || !strings.Contains(final, "新追加") {
+		t.Fatal(final)
+	}
+}

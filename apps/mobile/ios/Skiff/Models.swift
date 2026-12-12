@@ -1,0 +1,1842 @@
+import Foundation
+
+struct Account: Codable, Equatable {
+    var subject: String
+    var user_id: String
+    var cloud_storage: CloudUsage? = nil
+    var llm_usage: LLMUsage? = nil
+    var name: String? = nil
+    var email: String? = nil
+}
+struct UserProfile: Codable, Equatable {
+    var user_id: String
+    var avatar_url: String? = nil
+    var avatar_sha256: String? = nil
+    var avatar_updated_at: String? = nil
+
+    var hasCustomAvatar: Bool {
+        guard UserAvatarCache.validUserID(user_id),
+              let sha = avatar_sha256, UserAvatarCache.validSHA256(sha),
+              let url = avatar_url, UserAvatarCache.validAvatarPath(url, userID: user_id, sha256: sha)
+        else { return false }
+        return true
+    }
+}
+struct CloudUsage: Codable, Equatable {
+    var quota_bytes: Int64
+    var bot_used_bytes: Int64
+    var worker_used_bytes: Int64
+    var used_bytes: Int64
+    var free_bytes: Int64
+    var amounts: [Int64] { [bot_used_bytes, worker_used_bytes, free_bytes] }
+    func widths(_ width: CGFloat) -> [CGFloat] {
+        let total = amounts.reduce(0.0) { $0 + Double(max(0, $1)) }
+        let count = CGFloat(amounts.filter { $0 > 0 }.count)
+        guard count > 0, total > 0 else { return [0, 0, 0] }
+        let minimum = min(3, width / count)
+        return amounts.map { $0 > 0 ? minimum + (width - minimum * count) * CGFloat($0) / total : 0 }
+    }
+}
+struct ChatResources: Codable, Equatable { var agents: [AgentProbe] }
+struct LLMUsage: Codable, Equatable {
+    var today_tokens: Int64
+    var month_tokens: Int64
+    var daily_token_limit: Int64?
+    var monthly_token_limit: Int64?
+    var enabled: Bool
+}
+struct ManagedModelList: Codable, Equatable {
+    struct Model: Codable, Identifiable, Equatable {
+        var id: String
+        var name: String? = nil
+        var is_default: Bool? = nil
+        var supported_thinking_levels: [String]? = nil
+        var default_thinking: String? = nil
+        var levels: [String] { (supported_thinking_levels ?? []).filter { NodeAgent.thinkingLevels.contains($0) && !$0.isEmpty } }
+        func resolvedThinking(_ previous: String?, fallback: String? = nil) -> String {
+            if let previous, levels.contains(previous) { return previous }
+            if let default_thinking, levels.contains(default_thinking) { return default_thinking }
+            if let fallback, levels.contains(fallback) { return fallback }
+            return levels.first ?? ""
+        }
+    }
+    var data: [Model]
+    var default_model: String?
+    var default_thinking: String? = nil
+    var effectiveDefault: Model? { data.first { $0.id == default_model } ?? data.first { $0.is_default == true } ?? data.first }
+    func resolve(_ agent: NodeAgent) -> NodeAgent {
+        var updated = agent
+        let configured = agent.model?.isEmpty == false ? agent.model : nil
+        let selected = configured == nil ? effectiveDefault : data.first { $0.id == configured }
+        guard let selected else { return updated }
+        updated.model = selected.id
+        updated.thinking = selected.resolvedThinking(agent.thinking, fallback: default_thinking)
+        return updated
+    }
+    func contains(_ model: String) -> Bool { model.isEmpty || data.contains { $0.id == model } }
+}
+enum NewPaiDelegation {
+    static let chinesePrefix = "请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n"
+    static let englishPrefix = "Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\n"
+
+    static func message(_ description: String, chinese: Bool) -> String {
+        (chinese ? chinesePrefix : englishPrefix) + description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func description(in message: String) -> String? {
+        guard let prefix = [chinesePrefix, englishPrefix].first(where: { message.hasPrefix($0) }) else { return nil }
+        let value = String(message.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+struct Bot: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var name = ""
+    var persona = ""
+    var model = ""
+    var thinking = ""
+    var default_node_id: String? = nil
+    var default_engine = ""
+    var kind: String? = nil
+    var project_id: String? = nil
+    var group_id: String? = nil
+    var role_kind: String? = nil
+    var role_type: String? = nil
+    var is_protected: Bool? = nil
+    var avatar: String? = nil
+    var avatar_file_id: String? = nil
+    var avatar_filename: String? = nil
+    var softAvatarID: String { SoftAvatarCatalog.shared.normalize(avatar, ella: protected) }
+    var memory: String? = nil
+    var skill_ids: [String]? = nil
+    var last_node_id: String? = nil
+    var last_engine: String? = nil
+    var worker_model: String? = nil
+    var worker_thinking: String? = nil
+    var summary: String? = nil
+    var project_relations: [ProjectRelation]? = nil
+    var deleting_at: String? = nil
+    var connectors: [Connector]? = nil
+    var chat_engine: String? = nil
+    var chat_model: String? = nil
+    var chat_thinking: String? = nil
+    var protected: Bool { kind == "secretary" }
+    var isDefaultElla: Bool { protected && ["艾拉", "小秘书", "Ella", "Secretary"].contains(name) }
+    func displayName(chinese: Bool) -> String {
+        if isDefaultElla { return chinese ? "艾拉" : "Ella" }
+        return name
+    }
+    func avatarFallbackName(chinese: Bool) -> String {
+        isDefaultElla ? (chinese ? "小秘书" : "Secretary") : name
+    }
+    var fields: [String: Any] {
+        var result: [String: Any] = ["name": name, "summary": summary ?? ""]
+        if let avatar { result["avatar"] = avatar }
+        return result
+    }
+    enum ProfileValidation: Equatable {
+        case emptyName, longName, longSummary
+    }
+    var profileValidation: ProfileValidation? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .emptyName }
+        if name.count > 60 { return .longName }
+        if (summary ?? "").count > 120 { return .longSummary }
+        return nil
+    }
+    func profileChanges(from baseline: Bot) -> [String: Any] {
+        var result: [String: Any] = [:]
+        if name != baseline.name { result["name"] = name }
+        if (summary ?? "") != (baseline.summary ?? "") { result["summary"] = summary ?? "" }
+        if avatar != baseline.avatar { result["avatar"] = avatar as Any? ?? NSNull() }
+        return result
+    }
+    mutating func absorbProfile(_ latest: Bot, baseline: Bot) {
+        let editedName = name != baseline.name
+        let editedSummary = (summary ?? "") != (baseline.summary ?? "")
+        let editedAvatar = avatar != baseline.avatar
+        let draft = self
+        self = latest
+        if editedName { name = draft.name }
+        if editedSummary { summary = draft.summary }
+        if editedAvatar { avatar = draft.avatar; avatar_file_id = draft.avatar_file_id; avatar_filename = draft.avatar_filename }
+    }
+    var agent: AgentChoice { .init(node: default_node_id ?? "cloud", engine: default_engine) }
+}
+enum WebhookAdapter: String, Codable, CaseIterable, Identifiable {
+    case standard, github, gitlab, sentry, linear, pagerduty, stripe
+    var id: String { rawValue }
+}
+
+enum WebhookPermission: String, Codable, CaseIterable, Identifiable {
+    case analyzeOnly = "analyze_only"
+    case autoDispatch = "auto_dispatch"
+    var id: String { rawValue }
+}
+
+enum WebhookSessionMode: String, Codable, CaseIterable, Identifiable {
+    case reuse
+    case newEach = "new_each"
+    var id: String { rawValue }
+}
+
+struct BotWebhookDelivery: Codable, Equatable, Identifiable {
+    var id: String
+    var event_key: String
+    var session_id: String? = nil
+    var status: String
+    var signature_valid: Bool
+    var is_sample: Bool
+    var payload_preview: String
+    var error_message: String
+    var callback_status: String?
+    var created_at: String
+    var completed_at: String? = nil
+}
+
+struct SkillReference: Codable, Identifiable, Equatable {
+    var path: String
+    var size: Int64? = nil
+    var hash: String? = nil
+    var id: String { path }
+    enum CodingKeys: String, CodingKey { case path, size; case hash = "content_hash" }
+}
+
+func parseSkillTags(_ raw: String) -> [String] {
+    var seen = Set<String>()
+    return raw.components(separatedBy: CharacterSet(charactersIn: ",，"))
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty && seen.insert($0).inserted }
+}
+
+struct Skill: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var name = ""
+    var description = ""
+    var scope = "both"
+    var version = 1
+    var source_ref = ""
+    var source_type = "manual"
+    var builtin: Bool? = nil
+    var content: String? = nil
+    var referenceCount: Int? = nil
+    var references: [SkillReference]? = nil
+    var recommendedSkillID: String? = nil
+    var tags: [String] = []
+    var isPersonal: Bool { builtin != true }
+
+    func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || ([name, description] + tags).contains { $0.localizedCaseInsensitiveContains(term) }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, scope, version, source_ref, source_type, builtin, content, references, tags
+        case referenceCount = "reference_count"
+        case recommendedSkillID = "recommended_skill_id"
+    }
+}
+
+extension Skill {
+    // Keep the memberwise initializer while decoding old snapshots without tags.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        description = try values.decode(String.self, forKey: .description)
+        scope = try values.decode(String.self, forKey: .scope)
+        version = try values.decode(Int.self, forKey: .version)
+        source_ref = try values.decode(String.self, forKey: .source_ref)
+        source_type = try values.decode(String.self, forKey: .source_type)
+        builtin = try values.decodeIfPresent(Bool.self, forKey: .builtin)
+        content = try values.decodeIfPresent(String.self, forKey: .content)
+        references = try values.decodeIfPresent([SkillReference].self, forKey: .references)
+        referenceCount = try values.decodeIfPresent(Int.self, forKey: .referenceCount)
+        recommendedSkillID = try values.decodeIfPresent(String.self, forKey: .recommendedSkillID)
+        tags = try values.decodeIfPresent([String].self, forKey: .tags) ?? []
+    }
+}
+
+struct RecommendedSkill: Codable, Identifiable, Equatable {
+    var id: String
+    var slug: String
+    var name: String
+    var description: String
+    var scope: String
+    var tags: [String]?
+    var recommendedRoles: [String]?
+    var contentHash: String?
+    var referenceCount: Int?
+    var references: [SkillReference]?
+    var content: String?
+    var installed: Bool
+    var installedSkillId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, slug, name, description, scope, tags, references, content, installed
+        case recommendedRoles = "recommended_roles"
+        case contentHash = "content_hash"
+        case referenceCount = "reference_count"
+        case installedSkillId = "installed_skill_id"
+    }
+
+    var fileCount: Int { referenceCount ?? references?.count ?? 0 }
+    func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || ([name, slug, description] + (tags ?? [])).contains { $0.localizedCaseInsensitiveContains(term) }
+    }
+
+    static func preview(chinese: Bool) -> [Self] {
+        func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        let entries: [(String, String, String, [String])] = [
+            ("skiff-design", t("派派协作设计规范", "PaiCo design system"), t("设计清晰、紧凑的跨端界面。", "Design clear, compact interfaces across platforms."), ["界面", "设计"]),
+            ("okf-generate", t("知识文档生成", "Knowledge documentation"), t("创建并维护结构化知识文档。", "Create and maintain structured knowledge documents."), ["文档", "知识库"]),
+            ("okf-consume", t("知识文档检索", "Knowledge retrieval"), t("查阅知识文档并核对来源。", "Search knowledge documents and verify sources."), ["知识库", "检索"]),
+            ("okf-audit", t("知识文档审计", "Documentation audit"), t("核对知识文档与代码的一致性。", "Check documentation against the implementation."), ["文档", "审查"]),
+            ("ui-auto-test", t("界面自动化测试", "UI automation testing"), t("验证跨端交互与真实界面渲染。", "Verify interactions and native rendering across platforms."), ["测试", "界面"]),
+            ("flow-closure-audit", t("业务流程闭环审计", "Business flow audit"), t("检查端到端流程是否完整。", "Check that end-to-end business flows are complete."), ["流程", "验收"])
+        ]
+        return entries.map { slug, title, description, tags in
+            .init(id: slug, slug: slug, name: slug, description: description, scope: "both",
+                  tags: tags, recommendedRoles: [], contentHash: nil, referenceCount: 1,
+                  references: [.init(path: "references/guide.md")],
+                  content: "# \(title)\n\n\(description)", installed: false, installedSkillId: nil)
+        }
+    }
+}
+
+struct MemberSkillSelection: Equatable {
+    private(set) var original: Set<String>
+    private(set) var selected: Set<String>
+    private var available: Set<String>
+
+    init(skills: [Skill], mounted: Set<String>) {
+        available = Set(skills.filter(\.isPersonal).map(\.id))
+        original = mounted.intersection(available)
+        selected = original
+    }
+    var additions: Set<String> { selected.subtracting(original) }
+    var removals: Set<String> { original.subtracting(selected) }
+    mutating func toggle(_ id: String) {
+        guard available.contains(id) else { return }
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+    }
+    mutating func reconcile(skills: [Skill], mounted: Set<String>) {
+        let added = additions, removed = removals
+        available = Set(skills.filter(\.isPersonal).map(\.id))
+        original = mounted.intersection(available)
+        selected = original.union(added.intersection(available)).subtracting(removed)
+    }
+    static func filtered(_ skills: [Skill], query: String) -> [Skill] {
+        skills.filter { $0.isPersonal && $0.matches(query) }
+    }
+}
+struct NamedRef: Codable, Identifiable, Equatable { var id: String; var name: String }
+struct Node: Codable, Identifiable, Equatable {
+    var node_id: String; var name: String; var online: Bool; var engines: [String]
+    var alias: String? = nil
+    var device_type: String? = nil
+    var osVersion: String? = nil
+    var supports_agents: Bool? = nil
+    var supports_file_transfer: Bool? = nil
+    var supports_terminal: Bool? = nil
+    var supports_remote_desktop: Bool? = nil
+    var owned: Bool? = nil
+    var last_seen: String? = nil
+    var created_at: String? = nil
+    var agents: [NodeAgent]? = nil
+    var storage_used_bytes: Int64? = nil
+    var storage_quota_bytes: Int64? = nil
+    var kind: String? = nil
+    var metrics: NodeMetrics? = nil
+    var default_worker_engine: String? = nil
+    var ephemeral: Bool? = nil
+    var agent_probes: [AgentProbe]? = nil
+    enum CodingKeys: String, CodingKey {
+        case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
+        case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
+        case storage_used_bytes, storage_quota_bytes, kind, metrics, default_worker_engine, ephemeral, agent_probes
+        case osVersion = "os_version"
+    }
+    var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
+    func localizedDisplayName(chinese: Bool) -> String {
+        if trimmedAlias.isEmpty && isCloud && name == "云电脑" && !chinese { return "Cloud Computer" }
+        return displayName
+    }
+    var hasDistinctAlias: Bool { !trimmedAlias.isEmpty && trimmedAlias != name }
+    static func normalizedAlias(_ value: String) throws -> String {
+        let alias = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard alias.unicodeScalars.count <= 60,
+              !value.unicodeScalars.contains(where: {
+                  [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+              }) else { throw SkiffError.invalidNodeAlias }
+        return alias
+    }
+    var isBrowser: Bool { type == "browser" || ephemeral == true }
+    var isOwnedPersistentDevice: Bool { !isBrowser && !node_id.hasPrefix("browser-") && (owned == true || (owned == nil && !isCloud)) }
+    var visible: Bool { !isBrowser || online }
+    var registeredAgents: [NodeAgent] { agents ?? [] }
+    var visibleAgents: [NodeAgent] { registeredAgents.filter { $0.builtIn(onCloud: isCloud) || $0.enabled } }
+    func probe(_ engine: String) -> AgentProbe? { agent_probes?.first { $0.engine == engine } }
+    func availability(_ engine: String) -> AgentProbe.Availability { probe(engine)?.availability ?? .notInstalled }
+    var supportsAgents: Bool { !isBrowser && ["cloud", "desktop", "server"].contains(type) && (supports_agents ?? true) }
+    var canManageExternalAgents: Bool { supportsAgents && !isCloud && owned != false }
+    func externalAgent(_ engine: String) -> NodeAgent? {
+        registeredAgents.first { $0.engine == engine && !$0.builtIn(onCloud: isCloud) }
+    }
+    func builtinAgent(_ engine: String) -> NodeAgent? {
+        registeredAgents.first { $0.engine == engine && $0.builtIn(onCloud: isCloud) }
+    }
+    func canSetExternalAgent(_ engine: String, enabled: Bool) -> Bool {
+        guard canManageExternalAgents, AgentProbe.supportedEngines.contains(engine), builtinAgent(engine) == nil else { return false }
+        if enabled { return online && availability(engine) == .available }
+        return externalAgent(engine).map { $0.enabled && !$0.id.isEmpty } ?? false
+    }
+    var defaultWorkerCandidates: [NodeAgent] { registeredAgents.filter { $0.enabled && !$0.builtIn(onCloud: isCloud) } }
+    var isCloud: Bool { kind == "cloud" || device_type == "cloud" || node_id == "cloud" }
+    // MCP capability objects are reserved by the backend; this release does not invoke them.
+    var type: String { device_type ?? (isCloud ? "cloud" : "server") }
+    var symbol: String {
+        switch type {
+        case "cloud": "cloud"
+        case "desktop": "desktopcomputer"
+        case "ios": "ipad.and.iphone"
+        case "android": "iphone"
+        case "browser": "globe"
+        default: "server.rack"
+        }
+    }
+    var canTransfer: Bool { !isBrowser && online && owned == true && supports_file_transfer == true }
+    var canTerminal: Bool { !isBrowser && online && owned == true && supports_terminal == true }
+    var canDesktop: Bool { !isBrowser && online && owned == true && supports_remote_desktop == true }
+    var id: String { node_id }
+}
+enum NodeDeletionProtection: Equatable {
+    case cloud, busy, missing, browser
+    @MainActor func message(_ p: Preferences) -> String {
+        switch self {
+        case .browser: p.text("浏览器临时设备不可删除。", "Temporary browser devices cannot be deleted.")
+        case .cloud: p.text("云电脑受保护，不可删除。", "The cloud computer is protected and cannot be deleted.")
+        case .busy: p.text("设备有活动任务或未完成的文件传输，完成后才能删除。", "This device has active tasks or unfinished file transfers. Wait for them to finish before deleting.")
+        case .missing: p.text("该设备已不存在。", "This device no longer exists.")
+        }
+    }
+}
+struct AgentChoice: Hashable, Identifiable {
+    var node: String; var engine: String
+    var id: String { node + ":" + engine }
+}
+struct AgentProbe: Codable, Equatable {
+    var engine: String; var found: Bool; var runnable: Bool; var reason: String?
+    var available: Bool? = nil
+    var status: String? = nil
+    var version: String? = nil
+    var models: [ManagedModelList.Model]? = nil
+    var default_model: String? = nil
+    var default_thinking: String? = nil
+    enum Availability: Equatable { case available, unavailable, notInstalled }
+    var availability: Availability {
+        if status == "not_installed" || (!found && status == nil) { return .notInstalled }
+        if status == "unavailable" { return .unavailable }
+        if status == "available" { return .available }
+        return (available ?? runnable) ? .available : .unavailable
+    }
+    var catalog: ManagedModelList { .init(data: models ?? [], default_model: default_model, default_thinking: default_thinking) }
+    static let supportedEngines = ["codex", "claude", "agy", "pi", "zcode"]
+    static func label(_ engine: String) -> String {
+        switch engine {
+        case "codex": "Codex"
+        case "claude": "Claude Code"
+        case "agy": "Agy"
+        case "pi": "Pi"
+        case "zcode": "ZCode"
+        default: engine
+        }
+    }
+    static func preview(_ engine: String, found: Bool, available: Bool) -> Self {
+        .init(engine: engine, found: found, runnable: available, reason: nil, available: available,
+              status: found ? (available ? "available" : "unavailable") : "not_installed",
+              models: available ? [.init(id: engine + "-standard", is_default: true, supported_thinking_levels: ["off", "low", "medium"], default_thinking: "medium"),
+                                   .init(id: engine + "-reasoning", supported_thinking_levels: ["high", "xhigh", "max"], default_thinking: "high")] : nil,
+              default_model: available ? engine + "-standard" : nil, default_thinking: available ? "medium" : nil)
+    }
+}
+struct NodeAgent: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var engine = "codex"
+    var name = ""
+    var command = ""
+    var enabled = true
+    var is_builtin = false
+    var auth_status = "not_required"
+    var ready = false
+    var reason: String? = nil
+    var quota: AgentQuota? = nil
+    var model: String? = nil
+    var thinking: String? = nil
+    func builtIn(onCloud: Bool = false) -> Bool { is_builtin || engine == "builtin_pi" || (onCloud && engine == "pi") }
+    var modelFields: [String: Any] { ["model": (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines), "thinking": thinking ?? ""] }
+    var fields: [String: Any] {
+        var result = modelFields
+        result["engine"] = engine; result["name"] = name; result["command"] = command; result["enabled"] = enabled
+        return result
+    }
+    static let thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    static func thinkingLabel(_ value: String, chinese: Bool) -> String {
+        switch value {
+        case "off": chinese ? "关闭" : "Off"
+        case "minimal": chinese ? "极低" : "Minimal"
+        case "low": chinese ? "低" : "Low"
+        case "medium": chinese ? "中" : "Medium"
+        case "high": chinese ? "高" : "High"
+        case "xhigh": chinese ? "极高" : "Extra High"
+        case "max": chinese ? "最大" : "Max"
+        default: ""
+        }
+    }
+    @MainActor func managedStatus(online: Bool, _ p: Preferences) -> String {
+        p.text("默认 Agent", "Default Agent") + " · " + p.text("云端托管模型", "Cloud-managed model") + " · " +
+            (!online ? p.text("离线", "Offline") : ready ? p.text("已就绪", "Ready") : p.text("暂不可用", "Unavailable"))
+    }
+    static let externalEngines = ["pi", "codex", "claude", "custom", "agy", "zcode"]
+}
+
+// Optional snapshots from the node runner. Missing values are distinct from
+// measured zeroes; the display layer validates each measurement independently.
+struct NodeMetrics: Codable, Equatable {
+    var cpu_percent: Double?
+    var gpu_percent: Double?
+    var gpu_name: String?
+    var gpu_memory_used_mb: Double?
+    var gpu_memory_total_mb: Double?
+    var disk_used_bytes: Double?
+    var disk_total_bytes: Double?
+    var memory_used_bytes: Double?
+    var memory_total_bytes: Double?
+    var scope: String?
+    var sampled_at: String?
+}
+
+struct AgentQuota: Codable, Equatable {
+    var scope: String?
+    var label: String?
+    var windows: [QuotaWindow]?
+    var summary: String?
+    var updated_at: String?
+}
+
+struct CodexResetCredit: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String?
+    var description: String?
+    var status: String
+    var reset_type: String
+    var granted_at: Int64
+    var expires_at: Int64?
+    var available: Bool {
+        status == "available" && (expires_at.map { TimeInterval($0) > Date().timeIntervalSince1970 } ?? true)
+    }
+}
+struct CodexResetCredits: Codable, Equatable {
+    var available_count: Int
+    var credits: [CodexResetCredit]?
+    var quota: AgentQuota?
+}
+enum CodexResetOutcome: String, Codable {
+    case reset, nothingToReset, noCredit, alreadyRedeemed
+    @MainActor func message(_ p: Preferences) -> String {
+        switch self {
+        case .reset: p.text("已使用重置卡，Codex 额度已重置", "Reset card used. Codex quota has been reset.")
+        case .nothingToReset: p.text("当前额度暂无需重置", "Current quota does not need resetting.")
+        case .noCredit: p.text("暂无可用重置卡", "No reset cards available")
+        case .alreadyRedeemed: p.text("该重置卡已使用", "This reset card has already been used.")
+        }
+    }
+}
+struct CodexResetResult: Codable, Equatable {
+    var outcome: CodexResetOutcome
+    var available_count: Int?
+    var credits: [CodexResetCredit]?
+    var quota: AgentQuota?
+    var summary: CodexResetCredits? {
+        available_count.map { CodexResetCredits(available_count: $0, credits: credits, quota: quota) }
+    }
+}
+
+struct QuotaWindow: Codable, Equatable {
+    var name: String?
+    var group: String?
+    var used_percent: Double?
+    var resets_at: String?
+
+    init(name: String? = nil, group: String? = nil, used_percent: Double? = nil, resets_at: String? = nil) {
+        self.name = name
+        self.group = group?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.used_percent = used_percent
+        self.resets_at = resets_at
+        if self.group?.isEmpty == true { self.group = nil }
+        // Old snapshots encoded the model group in the window name.
+        if self.group == nil, let name, let separator = name.range(of: " · ", options: .backwards) {
+            let prefix = name[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = name[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty && !suffix.isEmpty {
+                self.group = prefix
+                self.name = suffix
+            }
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try values.decodeIfPresent(String.self, forKey: .name),
+                  group: try values.decodeIfPresent(String.self, forKey: .group),
+                  used_percent: try values.decodeIfPresent(Double.self, forKey: .used_percent),
+                  resets_at: try values.decodeIfPresent(String.self, forKey: .resets_at))
+    }
+}
+
+struct HardwarePart: Equatable {
+    var text: String
+    var high = false
+    var detail: String? = nil
+}
+
+struct NodeHardware: Equatable {
+    var sharedLabel: String?
+    var parts: [HardwarePart]
+}
+
+private func validTelemetryPercent(_ value: Double?) -> Double? {
+    guard let value, value.isFinite, (0...100).contains(value) else { return nil }
+    return value
+}
+
+extension Node {
+    func hardwareLoad(chinese: Bool, compact: Bool = false) -> NodeHardware? {
+        // Explicit mobile device types always win, even over a stale cloud
+        // kind or a mistakenly supplied metrics snapshot.
+        guard online, !isCloud, !isBrowser, device_type == "desktop" || device_type == "server",
+              let metrics else { return nil }
+        var parts: [HardwarePart] = []
+        if let cpu = validTelemetryPercent(metrics.cpu_percent) {
+            parts.append(.init(text: "CPU \(Int(cpu.rounded()))%", high: cpu >= 85))
+        }
+        func gb(_ bytes: Double) -> String {
+            let value = bytes / 1_073_741_824
+            return value < 1 ? String(format: "%.1f", value) : String(format: "%.0f", value.rounded())
+        }
+        func occupied(_ used: Double, _ total: Double) -> String {
+            compact ? "\(Int((100 * used / total).rounded()))%" : "\(gb(used))/\(gb(total)) GB"
+        }
+        if let used = metrics.memory_used_bytes, let total = metrics.memory_total_bytes,
+           used.isFinite, total.isFinite, used >= 0, total > 0, used <= total {
+            parts.append(.init(text: "\(chinese ? "内存" : "RAM") \(occupied(used, total))", high: used / total >= 0.9))
+        }
+        if let gpu = validTelemetryPercent(metrics.gpu_percent), let name = metrics.gpu_name, !name.isEmpty {
+            parts.append(.init(text: "GPU \(Int(gpu.rounded()))%", high: gpu >= 85, detail: metrics.gpu_name))
+        }
+        if let used = metrics.disk_used_bytes, let total = metrics.disk_total_bytes,
+           used.isFinite, total.isFinite, used >= 0, total > 0, used <= total {
+            parts.append(.init(text: "\(chinese ? "硬盘" : "Disk") \(occupied(used, total))", high: used / total >= 0.9))
+        }
+        guard !parts.isEmpty else { return nil }
+        return .init(sharedLabel: isCloud || metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)
+    }
+
+    /// Personal cloud capacity is independent of the host's partition metrics.
+    var personalStorageFraction: Double? {
+        guard isCloud, let used = storage_used_bytes, let quota = storage_quota_bytes,
+              used >= 0, quota > 0 else { return nil }
+        return min(1, Double(used) / Double(quota))
+    }
+}
+
+struct RemainingQuotaWindow: Equatable {
+    let name: String
+    let group: String?
+    let label: String
+    let duration: String?
+    let unit: String?
+    let remaining: Double
+    let reset: Date?
+
+    var percentage: String { "\(Int(remaining.rounded()))%" }
+    var warning: Bool { remaining <= 15 }
+
+    init?(window: QuotaWindow, now: Date) {
+        guard let name = window.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+              let used = window.used_percent, used.isFinite else { return nil }
+        self.name = name
+        remaining = min(100, max(0, 100 - used))
+        if let value = window.resets_at {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let fractional = iso.date(from: value)
+            iso.formatOptions = [.withInternetDateTime]
+            guard let reset = fractional ?? iso.date(from: value), reset > now else { return nil }
+            self.reset = reset
+        } else { reset = nil }
+        group = window.group
+        let windowName = name
+        let pattern = #"^([0-9]+)\s*[- ]?\s*(分钟|小时|天|周|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)(?:\s*(?:窗口|window))?$"#
+        if let match = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+            .firstMatch(in: windowName, range: NSRange(windowName.startIndex..., in: windowName)),
+           let numberRange = Range(match.range(at: 1), in: windowName),
+           let unitRange = Range(match.range(at: 2), in: windowName) {
+            let number = String(windowName[numberRange])
+            let rawUnit = windowName[unitRange].lowercased()
+            let shortUnit: String
+            switch rawUnit {
+            case "分钟", "m", "min", "mins", "minute", "minutes": shortUnit = "m"
+            case "小时", "h", "hr", "hrs", "hour", "hours": shortUnit = "h"
+            case "天", "d", "day", "days": shortUnit = "d"
+            default: shortUnit = "w"
+            }
+            duration = number
+            unit = shortUnit
+            label = number + shortUnit
+        } else {
+            duration = nil; unit = nil; label = windowName
+        }
+    }
+
+    func resetText(chinese: Bool, now: Date = .now) -> String? {
+        guard let reset else { return nil }
+        let minutes = max(1, Int(ceil(reset.timeIntervalSince(now) / 60)))
+        let days = minutes / 1440
+        let hours = minutes % 1440 / 60
+        let remainder = minutes % 60
+        let parts: [String]
+        if days > 0 {
+            parts = [chinese ? "\(days)天" : "\(days)d"] + (hours > 0 ? [chinese ? "\(hours)小时" : "\(hours)h"] : [])
+        } else if hours > 0 {
+            parts = [chinese ? "\(hours)小时" : "\(hours)h"] + (remainder > 0 ? [chinese ? "\(remainder)分钟" : "\(remainder)m"] : [])
+        } else {
+            parts = [chinese ? "\(remainder)分钟" : "\(remainder)m"]
+        }
+        return chinese ? parts.joined() + "后重置" : "Resets in " + parts.joined(separator: " ")
+    }
+
+    func description(chinese: Bool, now: Date = .now, includeGroup: Bool = true) -> String {
+        let fullName: String
+        if let duration, let unit {
+            let units = chinese ? ["m": "分钟", "h": "小时", "d": "天", "w": "周"] : ["m": "minute", "h": "hour", "d": "day", "w": "week"]
+            fullName = duration + (chinese ? "" : "-") + (units[unit] ?? unit)
+        } else { fullName = label }
+        let windowName = duration == nil ? fullName : fullName + (chinese ? "窗口" : " window")
+        let usage = chinese ? "\(windowName)剩余 \(percentage)" : "\(windowName): \(percentage) left"
+        return [includeGroup ? group : nil, usage, resetText(chinese: chinese, now: now)].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+struct RemainingQuotaGroup: Equatable {
+    let title: String?
+    var windows: [RemainingQuotaWindow]
+
+    /// Preserve first appearance of each group and the order of its windows.
+    static func grouped(_ windows: [RemainingQuotaWindow]) -> [Self] {
+        var groups: [Self] = []
+        for window in windows {
+            if let index = groups.firstIndex(where: { $0.title == window.group }) {
+                groups[index].windows.append(window)
+            } else {
+                groups.append(.init(title: window.group, windows: [window]))
+            }
+        }
+        return groups
+    }
+
+    func descriptions(chinese: Bool, now: Date = .now) -> [String] {
+        windows.map { $0.description(chinese: chinese, now: now, includeGroup: false) }
+    }
+}
+
+extension NodeAgent {
+    func remainingQuotaWindows(now: Date = .now) -> [RemainingQuotaWindow] {
+        guard enabled else { return [] }
+        return (quota?.windows ?? []).compactMap { RemainingQuotaWindow(window: $0, now: now) }
+    }
+}
+struct ProjectRelation: Codable, Identifiable, Equatable {
+    var entity_id: String; var kind: String; var project_id: String?; var group_id: String?
+    var code: String; var name: String; var relation_description: String; var updated_at: String?
+    var id: String { entity_id }
+}
+struct MemberRelation: Codable, Identifiable, Equatable {
+    var bot_id: String; var name: String?; var summary: String?; var relation_description: String; var updated_at: String?; var direct: Bool?
+    var id: String { bot_id }
+    var fields: [String: String] { ["bot_id": bot_id, "relation_description": relation_description] }
+}
+struct GroupRecord: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString; var name = ""; var description = ""
+    var manager_bot_id: String? = nil
+    var project_ids: [String]? = nil
+    var code: String? = nil
+    var context_note: String? = nil
+    var created_at: String? = nil
+    var bot_ids: [String]? = nil
+    var direct_bot_ids: [String]? = nil
+    var updated_at: String? = nil
+    var members: [MemberRelation]? = nil
+}
+struct Project: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var name = ""
+    var description = ""
+    var group_id: String?
+    var node_ids: [String] = []
+    var bot_ids: [String] = []
+    var code: String? = nil
+    var context_note: String? = nil
+    var created_at: String? = nil
+    var members: [MemberRelation]? = nil
+    var active_tasks: [ProjectActiveTask]? = nil
+    var tasks: [ProjectTask]? = nil
+    var activities: [ProjectActivity]? = nil
+    var node_relations: [ProjectNodeRelation]? = nil
+}
+
+struct ProjectNodeRelation: Codable, Identifiable, Equatable {
+    var project_id: String
+    var node_id: String
+    var node_name: String
+    var relation_description: String
+    var id: String { node_id }
+
+    static func isValidPurpose(_ raw: String) -> Bool {
+        let scalars = raw.unicodeScalars
+        guard scalars.count <= 200 else { return false }
+        return !scalars.contains { scalar in
+            [.control, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
+        }
+    }
+}
+
+struct ProjectActivity: Codable, Identifiable, Equatable {
+    var id: String
+    var activity_type: String
+    var status: String
+    var summary: String = ""
+    var project_id: String? = nil
+    var task_id: String? = nil
+    var bot_id: String? = nil
+    var session_id: String? = nil
+    var node_id: String? = nil
+    var node_name: String? = nil
+    var node_alias: String? = nil
+    var target_bot_id: String? = nil
+    var target_bot_name: String? = nil
+    var updated_at: String = ""
+
+    var uniqueKey: String { activity_type + ":" + id }
+    var isActive: Bool { ["queued", "running", "waiting_user", "needs-you"].contains(status) }
+
+    init(id: String, activity_type: String, status: String, summary: String = "",
+         project_id: String? = nil, task_id: String? = nil, bot_id: String? = nil, session_id: String? = nil,
+         node_id: String? = nil, node_name: String? = nil, node_alias: String? = nil,
+         target_bot_id: String? = nil, target_bot_name: String? = nil, updated_at: String = "") {
+        self.id = id; self.activity_type = activity_type; self.status = status; self.summary = summary
+        self.project_id = project_id; self.task_id = task_id; self.bot_id = bot_id; self.session_id = session_id
+        self.node_id = node_id; self.node_name = node_name; self.node_alias = node_alias
+        self.target_bot_id = target_bot_id; self.target_bot_name = target_bot_name; self.updated_at = updated_at
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        activity_type = try c.decode(String.self, forKey: .activity_type)
+        status = try c.decode(String.self, forKey: .status)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        project_id = try c.decodeIfPresent(String.self, forKey: .project_id)
+        task_id = try c.decodeIfPresent(String.self, forKey: .task_id)
+        bot_id = try c.decodeIfPresent(String.self, forKey: .bot_id)
+        session_id = try c.decodeIfPresent(String.self, forKey: .session_id)
+        node_id = try c.decodeIfPresent(String.self, forKey: .node_id)
+        node_name = try c.decodeIfPresent(String.self, forKey: .node_name)
+        node_alias = try c.decodeIfPresent(String.self, forKey: .node_alias)
+        target_bot_id = try c.decodeIfPresent(String.self, forKey: .target_bot_id)
+        target_bot_name = try c.decodeIfPresent(String.self, forKey: .target_bot_name)
+        updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at) ?? ""
+    }
+}
+
+struct ProjectTask: Codable, Identifiable, Equatable {
+    var id: String
+    var project_id: String
+    var project_code: String? = nil
+    var project_name: String? = nil
+    var bot_id: String? = nil
+    var bot_name: String? = nil
+    var session_id: String? = nil
+    var session_title: String? = nil
+    var title: String
+    var description: String = ""
+    var summary: String = ""
+    var status: String
+    var created_at: String = ""
+    var updated_at: String = ""
+    var closed_at: String? = nil
+    var activities: [ProjectActivity] = []
+
+    var isActive: Bool { status != "done" && status != "canceled" }
+    var displaySummary: String { !summary.isEmpty ? summary : description }
+
+    init(id: String, project_id: String, project_code: String? = nil, project_name: String? = nil,
+         bot_id: String? = nil, bot_name: String? = nil, session_id: String? = nil, session_title: String? = nil,
+         title: String, description: String = "", summary: String = "", status: String,
+         created_at: String = "", updated_at: String = "", closed_at: String? = nil, activities: [ProjectActivity] = []) {
+        self.id = id; self.project_id = project_id; self.project_code = project_code; self.project_name = project_name
+        self.bot_id = bot_id; self.bot_name = bot_name; self.session_id = session_id; self.session_title = session_title
+        self.title = title; self.description = description; self.summary = summary; self.status = status
+        self.created_at = created_at; self.updated_at = updated_at; self.closed_at = closed_at; self.activities = activities
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        project_id = try c.decode(String.self, forKey: .project_id)
+        project_code = try c.decodeIfPresent(String.self, forKey: .project_code)
+        project_name = try c.decodeIfPresent(String.self, forKey: .project_name)
+        bot_id = try c.decodeIfPresent(String.self, forKey: .bot_id)
+        bot_name = try c.decodeIfPresent(String.self, forKey: .bot_name)
+        session_id = try c.decodeIfPresent(String.self, forKey: .session_id)
+        session_title = try c.decodeIfPresent(String.self, forKey: .session_title)
+        title = try c.decode(String.self, forKey: .title)
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        status = try c.decode(String.self, forKey: .status)
+        created_at = try c.decodeIfPresent(String.self, forKey: .created_at) ?? ""
+        updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at) ?? ""
+        closed_at = try c.decodeIfPresent(String.self, forKey: .closed_at)
+        activities = try c.decodeIfPresent([ProjectActivity].self, forKey: .activities) ?? []
+    }
+}
+
+struct TaskProjection: Codable, Equatable {
+    var tasks: [ProjectTask]
+    var activities: [ProjectActivity]
+}
+
+struct TaskMutationResult: Codable, Equatable {
+    var id: String? = nil
+    var status: String? = nil
+    var has_active_workers: Bool? = nil
+}
+
+struct TaskReopenResult: Decodable {
+    let task: ProjectTask
+    let has_active_workers: Bool
+
+    private enum CodingKeys: String, CodingKey { case has_active_workers }
+
+    init(from decoder: Decoder) throws {
+        task = try ProjectTask(from: decoder)
+        has_active_workers = try decoder.container(keyedBy: CodingKeys.self).decode(Bool.self, forKey: .has_active_workers)
+    }
+}
+
+struct WorkspaceAction: Codable, Equatable {
+    var proposal_id: String
+    var action: String
+    var target_id: String
+    var affected_members: [String]? = nil
+}
+
+struct ProjectActiveTask: Codable, Identifiable, Equatable {
+    var worker_id: String
+    var bot_id: String
+    var bot_name: String
+    var node_name: String
+    var session_id: String?
+    var title: String
+    var description: String
+    var status: String
+    var node_id: String? = nil
+    var id: String { worker_id }
+}
+
+struct AvatarAsset: Codable, Identifiable, Equatable {
+    var id: String; var file_id: String; var filename: String; var protected: Bool
+    var exclusive_to: String? = nil
+}
+struct QuestionOption: Codable, Identifiable, Equatable {
+    var id: String; var label: String; var recommended: Bool?; var reason: String?; var online: Bool?; var agent_count: Int?
+}
+struct QuestionField: Codable, Identifiable, Equatable {
+    var id: String; var label: String; var mode: String; var options: [QuestionOption]; var `default`: [String]?; var custom_input: Bool?
+}
+struct QuestionSelections: Codable, Equatable {
+    var name: String?; var description: String?; var bot_templates: [String]?; var custom_bots: String?; var node_ids: [String]?; var project_ids: [String]?
+}
+struct RelationProposal: Codable, Equatable {
+    var proposal_id: String; var action: String; var code: String?; var existing_name: String?
+    var name: String?; var description: String?; var context_note: String?; var relation_description: String
+}
+struct WorkerDecision: Codable, Equatable {
+    struct Option: Codable, Identifiable, Equatable {
+        var id: String; var label: String; var style: String? = nil
+
+        // Match the worker-decision cancellation contract, not the localized label.
+        var isCancellation: Bool {
+            let key = id.lowercased()
+            return key == "cancel" || key == "reject" ||
+                (style == "danger" && ["cancel", "reject", "deny"].contains { key.contains($0) })
+        }
+    }
+    var worker_id: String; var question_id: String; var kind: String
+    var node_id: String? = nil; var node_name: String? = nil
+    var title: String; var summary: String
+    var guide: String? = nil; var blocked_path: String? = nil
+    var options: [Option]; var allow_custom_input: Bool? = nil
+    var isPermission: Bool { kind == "permission" }
+    func optionsIncludingCancellation(cancelLabel: String) -> [Option] {
+        if options.contains(where: \.isCancellation) { return options }
+        return options + [.init(id: "cancel", label: cancelLabel, style: "danger")]
+    }
+}
+struct BotCollaboration: Codable, Identifiable, Equatable {
+    var id: String
+    var kind: String
+    var from_bot_id: String
+    var to_bot_id: String
+    var origin_session_id: String
+    var target_session_id: String
+    var title: String
+    var status: String
+    var progress_note: String?
+    var result_summary: String?
+    var error_message: String?
+    var expect_reply: Bool? = nil
+    var expectsReply: Bool { expect_reply != false }
+    func affectsSession(_ id: String) -> Bool { target_session_id == id || (origin_session_id == id && expectsReply) }
+    var executing: Bool { status == "queued" || status == "running" }
+    var active: Bool { executing || status == "waiting_user" }
+    var summary: String? {
+        (active ? [progress_note] : [result_summary, error_message, progress_note]).compactMap { $0 }.first { !$0.isEmpty }
+    }
+}
+struct ConversationBackgroundWork {
+    var workers: [SessionWorker] = []
+    var collaborations: [BotCollaboration] = []
+    var count: Int { workers.count + collaborations.count }
+    var isEmpty: Bool { count == 0 }
+}
+
+extension Conversation {
+    func backgroundWork(workspaceWorkers: [Worker], collaborations: [BotCollaboration]) -> ConversationBackgroundWork {
+        // Embedded rows cover snapshots without a workspace row; a workspace row
+        // wins for both ownership and status so stale cards cannot count twice.
+        var rows: [String: SessionWorker] = [:]
+        for worker in messages.flatMap({ $0.workers ?? [] }) { rows[worker.id] = worker }
+        for worker in workers ?? [] { rows[worker.id] = worker }
+        let linkedIDs = Set((worker_ids ?? []) + messages.flatMap { $0.worker_ids ?? [] })
+        for worker in workspaceWorkers {
+            if worker.session_id == id || (worker.session_id == nil && (rows[worker.id] != nil || linkedIDs.contains(worker.id))) {
+                rows[worker.id] = SessionWorker(id: worker.id, status: worker.status,
+                    summary: worker.log_summary.isEmpty ? rows[worker.id]?.summary : worker.log_summary, error: nil, updated_at: nil)
+            } else {
+                rows.removeValue(forKey: worker.id)
+            }
+        }
+        return ConversationBackgroundWork(
+            workers: rows.values.filter(\.executing).sorted { $0.id < $1.id },
+            collaborations: collaborations.filter { $0.origin_session_id == id && $0.expectsReply && $0.executing }
+        )
+    }
+}
+struct QuestionCard: Codable, Equatable {
+    var kind: String; var title: String; var name: String; var description: String
+    var fields: [QuestionField]; var selections: QuestionSelections?
+    var collaboration: BotCollaboration? = nil
+    var relation: RelationProposal? = nil
+    var worker_decision: WorkerDecision? = nil
+    var workspace_action: WorkspaceAction? = nil
+
+    init(kind: String, title: String, name: String, description: String, fields: [QuestionField],
+         selections: QuestionSelections?, relation: RelationProposal? = nil, worker_decision: WorkerDecision? = nil,
+         workspace_action: WorkspaceAction? = nil) {
+        self.kind = kind; self.title = title; self.name = name; self.description = description
+        self.fields = fields; self.selections = selections; self.relation = relation
+        self.worker_decision = worker_decision; self.workspace_action = workspace_action
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(String.self, forKey: .kind)
+        workspace_action = try c.decodeIfPresent(WorkspaceAction.self, forKey: .workspace_action)
+        worker_decision = try c.decodeIfPresent(WorkerDecision.self, forKey: .worker_decision)
+        collaboration = try c.decodeIfPresent(BotCollaboration.self, forKey: .collaboration)
+        if workspace_action != nil || kind == "worker-decision" || kind == "bot-collaboration" {
+            title = try c.decodeIfPresent(String.self, forKey: .title) ?? worker_decision?.title ?? ""
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            description = try c.decodeIfPresent(String.self, forKey: .description) ?? worker_decision?.summary ?? ""
+            fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
+        } else {
+            title = try c.decode(String.self, forKey: .title)
+            name = try c.decode(String.self, forKey: .name)
+            description = try c.decode(String.self, forKey: .description)
+            fields = try c.decode([QuestionField].self, forKey: .fields)
+        }
+        selections = try c.decodeIfPresent(QuestionSelections.self, forKey: .selections)
+        relation = try c.decodeIfPresent(RelationProposal.self, forKey: .relation)
+    }
+}
+struct ExecutionRoute: Codable, Equatable {
+    struct Option: Codable, Identifiable, Equatable { var id: String; var name: String; var online: Bool; var engines: [String]; var recommended: Bool? = nil }
+    struct Candidate: Codable, Identifiable, Equatable { var engine: String; var name: String; var id: String { engine } }
+    var status: String; var node_id: String?; var node_name: String?; var engine: String?; var message: String; var options: [Option]?
+    var model: String? = nil
+    var thinking: String? = nil
+    var candidates: [Candidate]? = nil
+    var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
+}
+struct Item: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var title = ""
+    var description = ""
+    var status = "todo"
+    var decision = ""
+    var project_id: String?
+    var session_id: String?
+}
+struct Worker: Codable, Identifiable, Equatable {
+    var id: String; var bot_id: String; var task: String; var status: String
+    var node_id: String; var engine: String; var log_summary: String
+    var session_id: String? = nil
+    var model: String? = nil
+    var thinking: String? = nil
+    var active: Bool { SessionWorker.isActive(status) }
+}
+struct SessionWorker: Codable, Identifiable, Equatable {
+    var id: String; var status: String; var summary: String?; var error: String?; var updated_at: String?
+    static func isActive(_ status: String) -> Bool { ["queued", "running", "waiting_user"].contains(status) }
+    var active: Bool { Self.isActive(status) }
+    var executing: Bool { status == "queued" || status == "running" }
+}
+enum ConnectorKind: String, Codable, CaseIterable, Identifiable {
+    case feishu, wechat, webhook
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .feishu: "paperplane"
+        case .wechat: "bubble.left.and.bubble.right"
+        case .webhook: "link"
+        }
+    }
+    @MainActor func label(_ p: Preferences) -> String {
+        switch self {
+        case .feishu: p.text("飞书", "Feishu")
+        case .wechat: p.text("企业微信", "WeCom")
+        case .webhook: p.text("自定义 Webhook", "Custom Webhook")
+        }
+    }
+}
+
+struct ConnectorConfig: Codable, Equatable {
+    var app_id: String?
+    var bot_id: String?
+    var allowed_senders: [String]?
+    var has_app_secret: Bool?
+    var has_secret: Bool?
+    var inbound_enabled: Bool?
+    var outbound_enabled: Bool?
+    var adapter: String?
+    var permission: String?
+    var session_mode: String?
+    var rate_limit_per_hour: Int?
+    var inbound_url: String?
+    var inbound_secret_hint: String?
+    var target_url: String?
+    var http_method: String?
+    var signing_header: String?
+    var has_outbound_secret: Bool?
+    var reply_callback: Bool?
+    var events: [String]?
+}
+
+struct Connector: Codable, Identifiable, Equatable {
+    var id: String
+    var bot_id: String
+    var kind: ConnectorKind
+    var name: String
+    var enabled: Bool
+    var configured: Bool
+    var status: String
+    var config: ConnectorConfig
+    var deliveries: [BotWebhookDelivery]?
+    var last_tested_at: String?
+    var last_test_ok: Bool?
+    var last_test_error: String?
+}
+
+// The write response can carry a credential. Ordinary workspace records cannot.
+struct ConnectorWriteResponse: Decodable {
+    let connector: Connector
+    let secret: String?
+    private enum CodingKeys: String, CodingKey { case inbound_secret }
+    init(from decoder: Decoder) throws {
+        connector = try Connector(from: decoder)
+        secret = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .inbound_secret)
+    }
+    init(_ connector: Connector, secret: String? = nil) { self.connector = connector; self.secret = secret }
+}
+
+struct ConnectorDraft {
+    let kind: ConnectorKind
+    var name: String
+    var enabled: Bool
+    var account: String
+    var secret = ""
+    var hasSecret: Bool
+    var senders: String
+    var inbound: Bool
+    var outbound: Bool
+    var adapter: WebhookAdapter
+    var permission: WebhookPermission
+    var mode: WebhookSessionMode
+    var rate: String
+    var target: String
+    var method: String
+    var header: String
+    var outboundSecret = ""
+    var clearSecret = false
+    var reply: Bool
+    var events: Set<String>
+    static let eventKeys = ["worker.completed", "worker.failed", "schedule.failed", "bot.send"]
+    init(_ kind: ConnectorKind, source: Connector? = nil) {
+        self.kind = kind
+        let config = source?.config ?? .init()
+        name = source?.name ?? ""
+        enabled = source?.enabled ?? true
+        account = (kind == .feishu ? config.app_id : config.bot_id) ?? ""
+        hasSecret = (kind == .feishu ? config.has_app_secret : config.has_secret) ?? false
+        senders = (config.allowed_senders ?? []).joined(separator: ", ")
+        inbound = config.inbound_enabled ?? true
+        outbound = config.outbound_enabled ?? false
+        adapter = WebhookAdapter(rawValue: config.adapter ?? "") ?? .standard
+        permission = WebhookPermission(rawValue: config.permission ?? "") ?? .analyzeOnly
+        mode = WebhookSessionMode(rawValue: config.session_mode ?? "") ?? .reuse
+        rate = String(config.rate_limit_per_hour ?? 60)
+        target = config.target_url ?? ""
+        method = config.http_method == "PUT" ? "PUT" : "POST"
+        header = config.signing_header.flatMap { $0.isEmpty ? nil : $0 } ?? "X-Skiff-Signature-256"
+        reply = config.reply_callback ?? false
+        events = Set(config.events ?? [])
+    }
+    private func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var valid: Bool {
+        guard !trimmed(name).isEmpty, trimmed(name).count <= 120 else { return false }
+        if kind != .webhook { return !trimmed(account).isEmpty && (hasSecret || !trimmed(secret).isEmpty) }
+        guard inbound || outbound, !inbound || (1...300).contains(Int(rate) ?? 0) else { return false }
+        guard outbound else { return true }
+        guard let url = URLComponents(string: trimmed(target)), url.scheme?.lowercased() == "https",
+              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return false }
+        let reservedHeaders = ["host", "content-type", "content-length", "transfer-encoding", "connection", "trailer", "upgrade", "te", "proxy-authorization", "proxy-authenticate"]
+        return !reservedHeaders.contains(trimmed(header).lowercased()) && trimmed(header).range(of: #"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"#, options: .regularExpression) != nil
+    }
+
+    private var configuration: [String: AnyHashable] {
+        if kind != .webhook {
+            var seen = Set<String>()
+            let ids = senders.components(separatedBy: CharacterSet(charactersIn: ",，").union(.newlines)).map(trimmed).filter { !$0.isEmpty && seen.insert($0).inserted }
+            var fields: [String: AnyHashable] = [kind == .feishu ? "app_id" : "bot_id": trimmed(account), "allowed_senders": ids]
+            if !secret.isEmpty { fields[kind == .feishu ? "app_secret" : "secret"] = secret }
+            return fields
+        }
+        var fields: [String: AnyHashable] = ["inbound_enabled": inbound, "outbound_enabled": outbound, "reply_callback": inbound && outbound && reply]
+        if inbound {
+            fields["adapter"] = adapter.rawValue
+            fields["permission"] = permission.rawValue
+            fields["session_mode"] = mode.rawValue
+            fields["rate_limit_per_hour"] = Int(rate)
+        }
+        if outbound {
+            fields["target_url"] = trimmed(target)
+            fields["http_method"] = method
+            fields["signing_header"] = trimmed(header)
+            fields["events"] = Self.eventKeys.filter(events.contains)
+            if clearSecret || !outboundSecret.isEmpty { fields["outbound_secret"] = clearSecret ? "" : outboundSecret }
+        }
+        return fields
+    }
+    func matchesCreated(_ row: Connector) -> Bool {
+        guard row.kind == kind, row.name == trimmed(name), row.enabled == enabled else { return false }
+        var expected = self
+        expected.secret = ""
+        expected.outboundSecret = ""
+        expected.clearSecret = false
+        return expected.configuration == ConnectorDraft(kind, source: row).configuration
+    }
+    func fields(from baseline: Connector?) -> [String: Any] {
+        let original = baseline.map { ConnectorDraft(kind, source: $0) }
+        var result = [String: Any]()
+        if baseline == nil { result["kind"] = kind.rawValue }
+        if trimmed(name) != baseline?.name { result["name"] = trimmed(name) }
+        if enabled != baseline?.enabled { result["enabled"] = enabled }
+        let previous = original?.configuration ?? [:]
+        let changes = configuration.filter { previous[$0.key] != $0.value }.mapValues(\.base)
+        if !changes.isEmpty { result["config"] = changes }
+        return result
+    }
+}
+
+struct ConnectorTestResult: Codable, Equatable {
+    var ok: Bool
+    var status: String
+    var http_status: Int?
+    var message: String
+    var tested_at: String
+}
+struct ConnectorStatus: Codable { var enabled: Bool; var configured: Bool; var status: String; var last_test_ok: Bool?; var last_tested_at: String?; var last_test_error: String? }
+struct Attachment: Codable, Identifiable, Equatable {
+    var id: String; var filename: String; var mime_type: String; var size_bytes: Int64
+    var kind: String; var content_url: String
+    var deleting: Bool? = nil
+    var isImage: Bool { kind == "image" }
+    var sizeLabel: String { ByteCountFormatter.string(fromByteCount: size_bytes, countStyle: .file) }
+}
+struct ChatResponse: Codable {
+    var text: String?; var session_id: String; var question_card: QuestionCard?; var execution_route: ExecutionRoute?
+    var attachments: [Attachment]? = nil
+    var messages: [ChatMessage]? = nil
+    var message_id: String? = nil
+    var queued: Bool? = nil
+    var session: Conversation? = nil
+    var message: ChatMessage? = nil
+}
+struct SessionCreationResponse: Decodable {
+    let session: Conversation
+    private enum CodingKeys: String, CodingKey { case session }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let row = try container.decodeIfPresent(Conversation.self, forKey: .session) { session = row }
+        else { session = try Conversation(from: decoder) }
+    }
+}
+struct StopChatResponse: Decodable {
+    var session: Conversation
+    var stopped_turn_id: String
+    var interrupted_message_id: String
+    var canceled_queued: Int
+}
+struct MessageSource: Codable, Equatable {
+    var kind: String
+    var channel: String?
+    var bot_name: String?
+
+    @MainActor func label(_ p: Preferences) -> String? {
+        switch kind {
+        case "collaboration":
+            return p.text("来自 ", "From ") + (bot_name.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("其他派派", "another Pai"))
+        case "forward":
+            switch channel {
+            case "feishu": return p.text("来自飞书", "From Feishu")
+            case "wechat": return p.text("来自企业微信", "From WeCom")
+            case "webhook": return p.text("来自 Webhook", "From Webhook")
+            case "session": return p.text("来自其他会话", "From another chat")
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+}
+
+struct EngineSwitch: Codable, Equatable {
+    var from_engine: String
+    var to_engine: String
+    var to_model: String
+    func label(chinese: Bool) -> String {
+        let from = AgentProbe.label(from_engine), to = AgentProbe.label(to_engine)
+        return chinese ? "已从 \(from) 切换为 \(to)" : "Switched from \(from) to \(to)"
+    }
+}
+struct ChatMessage: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var client_message_id: String? = nil
+    var role: String
+    var engine_switch: EngineSwitch? = nil
+    var content: String
+    var created_at: String? = nil
+    var turn_id: String? = nil
+    var reply_to_message_id: String? = nil
+    var question_card: QuestionCard? = nil
+    var execution_route: ExecutionRoute? = nil
+    var created_project_id: String? = nil
+    var created_group_id: String? = nil
+    var item_id: String? = nil
+    var attachments: [Attachment]? = nil
+    var worker_ids: [String]? = nil
+    var workers: [SessionWorker]? = nil
+    var card_status: String? = nil
+    var status: String? = nil
+    var error: String? = nil
+    var interrupted: Bool? = nil
+    var source: MessageSource? = nil
+    private var userManaged: Bool { user && source?.kind != "collaboration" }
+    var allowsQueuedActions: Bool { userManaged && status == "queued" }
+    var allowsRetry: Bool { userManaged && status == "failed" }
+    var settledCardStatus: String? { card_status == "pending" ? nil : card_status }
+    var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
+    var workspaceAction: WorkspaceAction? { question_card?.workspace_action }
+    var workerDecision: WorkerDecision? { question_card?.workspace_action == nil && question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
+    var user: Bool { role == "user" }
+    var system: Bool { role == "system" }
+    init(id: String = UUID().uuidString, user: Bool, content: String) {
+        self.id = id; role = user ? "user" : "assistant"; self.content = content
+    }
+}
+struct AttentionEntry: Identifiable {
+    let id: String
+    let title: String
+    var target: BotCollaboration?
+}
+struct Conversation: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var bot_id: String
+    var title: String = ""
+    var status = "idle"
+    var deleting_at: String?
+    var active_turn_id: String?
+    var source_bot_id: String?
+    var collaboration_id: String?
+    var connector_id: String?
+    var external_chat_id: String?
+    var connector_kind: ConnectorKind?
+    var closed_at: String?
+    var foregroundBusy: Bool { !(active_turn_id ?? "").isEmpty }
+    var unread_count = 0
+    var has_unread = false
+    var needs_you = false
+    var last_read_at: String?
+    var last_message_at: String?
+    var last_message_preview: String?
+    var chatEngine: String? = nil
+    var chat_model: String? = nil
+    var chat_thinking: String? = nil
+    var created_at: String?
+    var updated_at: String?
+    var messages: [ChatMessage] = []
+    var worker_ids: [String]? = nil
+    var workers: [SessionWorker]? = nil
+    var draft_attachments: [Attachment]? = nil
+    // Each confirmation endpoint owns its latest card. Decisions on different
+    // workers and independent confirmation kinds can coexist in one chat.
+    var pendingStandardCards: [ChatMessage] {
+        var seen = Set<String>()
+        return messages.reversed().filter { message in
+            guard message.workspaceAction == nil else { return false }
+            let kind = message.execution_route != nil ? "execution" : message.question_card?.kind
+            guard let kind, kind != "bot-collaboration", kind != "worker-decision",
+                  seen.insert(kind).inserted else { return false }
+            return message.pendingCard
+        }.reversed()
+    }
+    var pendingStandardCard: ChatMessage? { pendingStandardCards.last }
+    var pendingWorkspaceActions: [ChatMessage] { messages.filter { $0.workspaceAction != nil && $0.pendingCard } }
+    var pendingWorkerDecisions: [ChatMessage] { messages.filter { $0.workerDecision != nil && $0.pendingCard } }
+    var pendingCard: ChatMessage? {
+        let standard = Set(pendingStandardCards.map(\.id))
+        return messages.last {
+            standard.contains($0.id) || ($0.workerDecision != nil && $0.pendingCard) || ($0.workspaceAction != nil && $0.pendingCard)
+        }
+    }
+    func attentionEntries(collaborations: [BotCollaboration], items: [Item] = [], chinese: Bool = true) -> [AttentionEntry] {
+        let standard = Set(pendingStandardCards.map(\.id))
+        var entries: [AttentionEntry] = []
+        var listed = Set<String>()
+        for message in messages {
+            if let embedded = message.question_card?.collaboration {
+                let c = collaborations.first { $0.id == embedded.id } ?? embedded
+                if c.expectsReply, c.status == "waiting_user", listed.insert(c.id).inserted {
+                    entries.append(.init(id: c.id, title: c.title, target: c))
+                }
+            } else if message.workspaceAction != nil && message.pendingCard {
+                entries.append(.init(id: message.id, title: chinese ? "工作台配置确认" : "Workspace configuration confirmation"))
+            } else if standard.contains(message.id) || (message.workerDecision != nil && message.pendingCard) {
+                entries.append(.init(id: message.id, title: message.workerDecision?.title ?? message.question_card?.title ?? message.execution_route?.message ?? message.content))
+            } else if let item = items.first(where: { $0.id == message.item_id && ["needs-you","blocked"].contains($0.status) }) {
+                entries.append(.init(id: message.id, title: item.title))
+            }
+        }
+        for c in collaborations where c.origin_session_id == id && c.expectsReply && c.status == "waiting_user" && listed.insert(c.id).inserted {
+            entries.append(.init(id: c.id, title: c.title, target: c))
+        }
+        return entries
+    }
+    var activeWorkers: Bool {
+        (workers ?? []).contains(where: \.active) || messages.contains { ($0.workers ?? []).contains(where: \.active) }
+    }
+    var executingWorkers: Bool {
+        (workers ?? []).contains(where: \.executing) || messages.contains { ($0.workers ?? []).contains(where: \.executing) }
+    }
+    var canReset: Bool {
+        // The service can spend up to ten minutes on a plain model turn.
+        // Retry keeps the original message date, but refreshes updated_at.
+        let lastActivity = max(lastMessageDate, Self.parseDate(updated_at))
+        let awaitingReply = foregroundBusy || messages.contains { $0.status == "sending" } ||
+            (realMessages.last?.user == true && realMessages.last?.status != "failed")
+        return status == "running" && !activeWorkers && pendingCard == nil &&
+            (!awaitingReply || Date.now.timeIntervalSince(lastActivity) > 11 * 60)
+    }
+    @MainActor func channelLabel(_ p: Preferences) -> String? {
+        guard let kind = connector_kind else { return nil }
+        let label = kind == .webhook ? "Webhook" : kind.label(p)
+        return closed_at == nil ? label : label + " · " + p.text("已关闭", "Closed")
+    }
+    var botID: String { bot_id }
+    var realMessages: [ChatMessage] { messages.filter { !$0.system } }
+    var hasHistory: Bool {
+        !realMessages.isEmpty || !(last_message_preview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+    func displayTitle(chinese: Bool) -> String {
+        title.isEmpty || title == "新会话" || title == "New conversation" ? (chinese ? "新会话" : "New conversation") : title
+    }
+    var unread: Bool { has_unread || unread_count > 0 }
+    var requiresCloseConfirmation: Bool { unread || needs_you || status == "running" }
+    var requiresDeleteConfirmation: Bool { requiresCloseConfirmation || !(draft_attachments ?? []).isEmpty || messages.contains { !($0.attachments ?? []).isEmpty } }
+    var priority: Int { unread ? 0 : needs_you ? 1 : status == "running" ? 2 : 3 }
+    init(id: String = UUID().uuidString, botID: String, title: String = "", status: String = "idle",
+         unread: Int = 0, needsYou: Bool = false, lastMessageAt: String? = nil) {
+        self.id = id; bot_id = botID; self.title = title; self.status = status
+        unread_count = unread; has_unread = unread > 0; needs_you = needsYou; last_message_at = lastMessageAt
+        created_at = Self.now(); updated_at = created_at
+    }
+    enum CodingKeys: String, CodingKey {
+        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, source_bot_id, collaboration_id, unread_count, has_unread, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, worker_ids, workers, draft_attachments
+        case chat_model, chat_thinking
+        case chatEngine = "chat_engine"
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        bot_id = try c.decode(String.self, forKey: .bot_id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "idle"
+        connector_id = try c.decodeIfPresent(String.self, forKey: .connector_id)
+        external_chat_id = try c.decodeIfPresent(String.self, forKey: .external_chat_id)
+        connector_kind = try c.decodeIfPresent(ConnectorKind.self, forKey: .connector_kind)
+        closed_at = try c.decodeIfPresent(String.self, forKey: .closed_at)
+        deleting_at = try c.decodeIfPresent(String.self, forKey: .deleting_at)
+        active_turn_id = try c.decodeIfPresent(String.self, forKey: .active_turn_id)
+        source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
+        collaboration_id = try c.decodeIfPresent(String.self, forKey: .collaboration_id)
+        unread_count = try c.decodeIfPresent(Int.self, forKey: .unread_count) ?? 0
+        has_unread = try c.decodeIfPresent(Bool.self, forKey: .has_unread) ?? false
+        needs_you = try c.decodeIfPresent(Bool.self, forKey: .needs_you) ?? false
+        last_read_at = try c.decodeIfPresent(String.self, forKey: .last_read_at)
+        last_message_at = try c.decodeIfPresent(String.self, forKey: .last_message_at)
+        last_message_preview = try c.decodeIfPresent(String.self, forKey: .last_message_preview)
+        chat_model = try c.decodeIfPresent(String.self, forKey: .chat_model)
+        chat_thinking = try c.decodeIfPresent(String.self, forKey: .chat_thinking)
+        chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)
+        created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
+        updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at)
+        messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        worker_ids = try c.decodeIfPresent([String].self, forKey: .worker_ids)
+        workers = try c.decodeIfPresent([SessionWorker].self, forKey: .workers)
+        draft_attachments = try c.decodeIfPresent([Attachment].self, forKey: .draft_attachments)
+    }
+    static func now() -> String {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: Date())
+    }
+    var lastMessageDate: Date {
+        Self.parseDate(last_message_at ?? updated_at ?? created_at)
+    }
+    static func parseDate(_ raw: String?) -> Date {
+        guard let value = raw else { return .distantPast }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = f.date(from: value) { return date }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: value) ?? .distantPast
+    }
+    static func ordered(_ list: [Self]) -> [Self] {
+        list.sorted {
+            if $0.priority != $1.priority { return $0.priority < $1.priority }
+            if $0.lastMessageDate != $1.lastMessageDate { return $0.lastMessageDate > $1.lastMessageDate }
+            return $0.id < $1.id
+        }
+    }
+    static func shortlist(_ list: [Self], now: Date = .now, including visible: Set<String> = []) -> [Self] {
+        var seen = Set<String>()
+        return ordered(list).filter { seen.insert($0.id).inserted && (visible.contains($0.id) || $0.priority < 3 || now.timeIntervalSince($0.lastMessageDate) <= 24 * 3600) }
+    }
+    static func nextExpiration(_ list: [Self], now: Date = .now) -> Date? {
+        list.filter { $0.priority == 3 }.map { $0.lastMessageDate.addingTimeInterval(24 * 3600 + 0.001) }.filter { $0 > now }.min()
+    }
+    static func defaultConversation(_ list: [Self], now: Date = .now) -> Self? {
+        shortlist(list, now: now).first
+    }
+    mutating func resetState(status: String? = nil, needsYou: Bool? = nil) {
+        if let status { self.status = status }
+        if let needsYou { needs_you = needsYou }
+    }
+    func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] {
+        // Replies can be committed after subsequent user messages were
+        // queued. Keep each turn's reply with its actual user message,
+        // not the next user's message in commit order.
+        let messages = messages.filter { !$0.system || $0.engine_switch == nil }
+        let users = Set(messages.filter(\.user).map(\.id))
+        let replies = messages.reduce(into: [String: [ChatMessage]]()) { result, row in
+            guard !row.user, row.turn_id != nil, let owner = row.reply_to_message_id, users.contains(owner) else { return }
+            result[owner, default: []].append(row)
+        }
+        let linked = Set(replies.values.flatMap { $0.map(\.id) })
+        var rows: [ChatMessage] = []
+        var pendingLive = live
+        if let live, messages.contains(where: { !$0.user && $0.turn_id == live.turn_id }) { pendingLive = nil }
+        for message in messages where !linked.contains(message.id) {
+            rows.append(message)
+            if let paired = replies[message.id] { rows.append(contentsOf: paired) }
+            if message.user, let streaming = pendingLive, streaming.turn_id == message.turn_id {
+                rows.append(streaming); pendingLive = nil
+            }
+        }
+        if let streaming = pendingLive {
+            let position = rows.firstIndex { $0.status == "queued" } ?? rows.endIndex
+            rows.insert(streaming, at: position)
+        }
+        return rows
+    }
+
+    mutating func markRead() { has_unread = false; unread_count = 0; last_read_at = Self.now() }
+    mutating func receive(_ text: String, isVisible: Bool) {
+        receive(.init(user: false, content: text), preview: text, isVisible: isVisible)
+    }
+    mutating func receive(_ message: ChatMessage, preview: String, isVisible: Bool) {
+        messages.append(message)
+        status = executingWorkers ? "running" : "idle"
+        last_message_at = Self.now(); last_message_preview = preview
+        if isVisible { markRead() } else { has_unread = true; unread_count += 1 }
+    }
+}
+struct ItemsPage<T: Decodable>: Decodable {
+    var items: [T]
+    var draft_attachments: [Attachment]? = nil
+}
+struct BotDetails: Equatable {
+    var memory = ""
+    var skills: Set<String> = []
+}
+struct ScheduleLimits: Codable, Equatable {
+    var max_active = 20
+    var min_interval_hours = 12
+}
+
+struct ScheduledTask: Codable, Equatable, Identifiable {
+    var id: String
+    var user_id: String
+    var creator_bot_id: String?
+    var creator_bot_name: String
+    var executor_bot_id: String
+    var executor_bot_name: String
+    var session_id: String?
+    var schedule_kind: String
+    var cron_expr = ""
+    var interval_seconds: Int64 = 0
+    var timezone = "Asia/Shanghai"
+    var run_at: String?
+    var content: String
+    var enabled = true
+    var status = "active"
+    var next_run_at: String?
+    var last_run_at: String?
+    var last_run_status = ""
+    var last_error = ""
+    var consecutive_failures = 0
+    var running_at: String?
+    var created_at = Conversation.now()
+    var updated_at = Conversation.now()
+
+    var running: Bool { running_at != nil }
+    var completed: Bool { schedule_kind == "once" && status == "completed" }
+    var active: Bool { enabled && status == "active" }
+    var conversationID: String? { session_id.flatMap { $0.isEmpty ? nil : $0 } }
+
+    // Preview fixtures contain a fixed daily cron and an interval. Keep their
+    // next-run values consistent with the displayed frequency when toggled.
+    func previewNextRun(from now: Date = .now) -> String {
+        let iso = ISO8601DateFormatter()
+        if schedule_kind == "cron" {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: timezone) ?? .gmt
+            if let next = calendar.nextDate(after: now, matching: DateComponents(hour: 9, minute: 0, second: 0), matchingPolicy: .nextTime) {
+                return iso.string(from: next)
+            }
+        }
+        return iso.string(from: now.addingTimeInterval(Double(max(interval_seconds, 43200))))
+    }
+
+    static func preview(chinese: Bool) -> [Self] {
+        func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        let iso = ISO8601DateFormatter()
+        let previous = iso.string(from: .now.addingTimeInterval(-86400))
+        var active = Self(id: "preview-schedule-active", user_id: "preview",
+                          creator_bot_id: "preview-bot", creator_bot_name: t("艾拉", "Ella"),
+                          executor_bot_id: "preview-manager", executor_bot_name: t("项目助手", "Project assistant"),
+                          session_id: "preview-schedule-session", schedule_kind: "cron", cron_expr: "0 9 * * *",
+                          content: t("整理项目进度并汇报", "Summarize project progress"))
+        active.next_run_at = active.previewNextRun()
+        return [
+            active,
+            .init(id: "preview-schedule-paused", user_id: "preview",
+                  creator_bot_id: "preview-bot", creator_bot_name: t("艾拉", "Ella"),
+                  executor_bot_id: "preview-independent-manager", executor_bot_name: t("客户研究", "Customer research"),
+                  schedule_kind: "interval", interval_seconds: 43200,
+                  content: t("汇总客户反馈", "Summarize customer feedback"), enabled: false, status: "paused",
+                  last_run_at: previous, last_run_status: "failed",
+                  last_error: t("模型暂不可用", "Model unavailable"), consecutive_failures: 3),
+            .init(id: "preview-schedule-completed", user_id: "preview",
+                  creator_bot_id: "preview-bot", creator_bot_name: t("艾拉", "Ella"),
+                  executor_bot_id: "preview-member", executor_bot_name: t("开发助手", "Developer"),
+                  schedule_kind: "once", run_at: previous, content: t("核对发布清单", "Review release checklist"),
+                  enabled: false, status: "completed", last_run_at: previous, last_run_status: "succeeded")
+        ]
+    }
+}
+
+struct Workspace: Equatable {
+    var account: Account?
+    var profile: UserProfile?
+    var cursor: String?
+    // nil: authoritative session collection; empty: no session changes.
+    var sessionChanges: Set<String>?
+    var bots: [Bot] = []
+    var items: [Item] = []
+    var projects: [Project] = []
+    var tasks: [ProjectTask]? = nil
+    var activities: [ProjectActivity]? = nil
+    // Loaded on demand; shared by all project cards and the detail page.
+    var projectTaskHistory: [String: [ProjectTask]] = [:]
+    var groups: [GroupRecord] = []
+    var skills: [Skill] = []
+    var nodes: [Node] = []
+    var workers: [Worker] = []
+    var collaborations: [BotCollaboration] = []
+    var sessions: [Conversation] = []
+    var notifications: [UserNotification] = []
+    var schedules: [ScheduledTask] = []
+    var scheduleLimits = ScheduleLimits()
+    var activeScheduleCount: Int { schedules.filter(\.active).count }
+    var botDetails: [String: BotDetails] = [:]
+    var skillContent: [String: String] = [:]
+    var needsYou: Int { items.filter { $0.status == "needs-you" }.count }
+    // Legacy snapshots may still contain platform-only skills and their mounts.
+    // Strip both before exposing workspace data anywhere in the user interface.
+    mutating func hideSystemSkills() {
+        skills.removeAll { !$0.isPersonal }
+        let visible = Set(skills.map(\.id))
+        skillContent = skillContent.filter { visible.contains($0.key) }
+        for i in bots.indices {
+            bots[i].skill_ids = bots[i].skill_ids?.filter { visible.contains($0) }
+        }
+        for id in Array(botDetails.keys) {
+            botDetails[id]?.skills.formIntersection(visible)
+        }
+    }
+
+    func references(to skill: String) -> [NamedRef] {
+        bots.filter { botDetails[$0.id]?.skills.contains(skill) == true }.map { .init(id: $0.id, name: $0.name) }
+    }
+    var projectNodes: [Node] { nodes.filter { !$0.isBrowser } }
+    func isProjectNodeAllowed(_ id: String) -> Bool { !id.hasPrefix("browser-") && !nodes.contains { $0.id == id && $0.isBrowser } }
+    var visibleNodes: [Node] { nodes.filter(\.visible) }
+    func hasStructuredTasks(for project: Project) -> Bool {
+        project.tasks != nil || project.activities != nil || tasks != nil || activities != nil
+    }
+    func activeTasks(for project: Project) -> [ProjectTask] {
+        let source = project.tasks ?? tasks ?? []
+        return source.filter { $0.project_id == project.id && $0.isActive }
+    }
+    func independentActivities(for project: Project) -> [ProjectActivity] {
+        if let direct = project.activities { return direct }
+        return (activities ?? []).filter { $0.project_id == project.id && ($0.task_id ?? "").isEmpty }
+    }
+    func availablePurposeNodes(for project: Project) -> [Node] {
+        let existing = Set((project.node_relations ?? []).map(\.node_id))
+        return nodes.filter { $0.isOwnedPersistentDevice && !existing.contains($0.id) }
+    }
+    var agentChoices: [AgentChoice] {
+        projectNodes.flatMap { node in
+            Set(node.engines + node.registeredAgents.filter(\.enabled).map(\.engine)).sorted().map { AgentChoice(node: node.id, engine: $0) }
+        }
+    }
+    var secretary: Bot? { bots.first { ($0.is_protected == true || $0.kind == "secretary") && $0.deleting_at == nil } }
+    func bots(in project: String) -> [Bot] {
+        let ids = projects.first { $0.id == project }?.bot_ids ?? []
+        return bots.filter { ids.contains($0.id) }.sorted { $0.name < $1.name }
+    }
+    func agents(for bot: Bot) -> [AgentChoice] { agentChoices }
+    var orderedMembers: [Bot] {
+        bots.sorted {
+            if $0.protected != $1.protected { return $0.protected }
+            return ($0.name, $0.id) < ($1.name, $1.id)
+        }
+    }
+    static func preview(chinese: Bool) -> Workspace {
+        func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        var w = Workspace()
+        w.account = .init(subject: "preview", user_id: "preview", llm_usage: .init(today_tokens: 12800, month_tokens: 256000, daily_token_limit: 100000, monthly_token_limit: 1000000, enabled: true), name: t("离线预览", "Offline preview"), email: "preview@example.test")
+        w.profile = UserProfile(user_id: "preview")
+        let bot = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", is_protected: true, avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
+        w.bots = [bot,
+                  Bot(id: "preview-manager", name: t("项目助手", "Project assistant"), kind: "project", avatar: "mascot:starling", summary: t("协调交付与进度", "Coordinate delivery and progress")),
+                  Bot(id: "preview-member", name: t("开发助手", "Developer"), kind: "project", avatar: "mascot:cat", summary: t("实现需求与维护代码", "Implement features and maintain code")),
+                  Bot(id: "preview-independent-manager", name: t("客户研究", "Customer research"), kind: "project", avatar: "mascot:sproutling", summary: t("整理客户反馈", "Organize customer feedback"))]
+        let gib: Double = 1_073_741_824
+        w.account?.cloud_storage = CloudUsage(quota_bytes: 5 * Int64(gib), bot_used_bytes: 120_000_000,
+            worker_used_bytes: 392_000_000, used_bytes: 512_000_000, free_bytes: 5 * Int64(gib) - 512_000_000)
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        let codexQuota = AgentQuota(scope: "user", label: "Pro",
+                                    windows: [.init(name: "5小时窗口", used_percent: 38, resets_at: iso.string(from: now.addingTimeInterval(2 * 3600 + 15 * 60))),
+                                              .init(name: "7天窗口", used_percent: 89, resets_at: iso.string(from: now.addingTimeInterval(4 * 86400 + 17 * 3600)))],
+                                    updated_at: iso.string(from: now))
+        let agyQuota = AgentQuota(scope: "user", windows: [
+            .init(name: "7天窗口", group: "Gemini Models", used_percent: 11, resets_at: iso.string(from: now.addingTimeInterval(6 * 86400 + 8 * 3600))),
+            .init(name: "5小时窗口", group: "Gemini Models", used_percent: 4, resets_at: iso.string(from: now.addingTimeInterval(3 * 3600 + 25 * 60))),
+            .init(name: "7天窗口", group: "Claude and GPT models", used_percent: 0, resets_at: iso.string(from: now.addingTimeInterval(6 * 86400 + 6 * 3600))),
+            .init(name: "5小时窗口", group: "Claude and GPT models", used_percent: 0)
+        ], updated_at: iso.string(from: now))
+        var sharedAgyQuota = agyQuota
+        sharedAgyQuota.scope = "shared"
+        w.nodes = [.init(node_id: "cloud", name: "云电脑", online: true, engines: ["pi", "agy"],
+                         agents: [.init(id: "cloud-pi", engine: "pi", name: "Pi", is_builtin: true, auth_status: "not_required", ready: true),
+                                  .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],
+                         storage_used_bytes: 512_000_000, storage_quota_bytes: 5 * Int64(gib), kind: "cloud",
+                         metrics: .init(cpu_percent: 23, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib, scope: "shared", sampled_at: iso.string(from: now)),
+                         agent_probes: [.preview("agy", found: true, available: true)]),
+                   .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
+                         alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
+                         agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
+                                  .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
+                                  .init(id: "preview-claude", engine: "claude", name: "Claude", ready: true),
+                                  .init(id: "preview-default", engine: "pi", name: t("默认 Agent", "Default Agent"), is_builtin: true, auth_status: "unauthenticated")],
+                         metrics: .init(cpu_percent: 87, disk_used_bytes: 186 * gib, disk_total_bytes: 256 * gib, memory_used_bytes: 18 * gib, memory_total_bytes: 32 * gib, scope: "user", sampled_at: iso.string(from: now)),
+                         default_worker_engine: "codex",
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: true), .preview("agy", found: true, available: true), .preview("pi", found: true, available: false), .preview("zcode", found: false, available: false)]),
+                   .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],
+                         device_type: "ios", osVersion: "iOS 18.4", supports_file_transfer: true, owned: true),
+                   .init(node_id: "preview-android", name: "Android — Long-name portable development device", online: false, engines: [], device_type: "android", osVersion: "Android 15", supports_file_transfer: true, owned: true),
+                   .init(node_id: "preview-server", name: "Linux", online: false, engines: ["codex"], device_type: "server", osVersion: "Ubuntu 24.04 LTS", supports_agents: true, supports_terminal: true, owned: true,
+                         metrics: .init(cpu_percent: 18, gpu_percent: 91, gpu_name: "NVIDIA", disk_used_bytes: 470 * gib, disk_total_bytes: 512 * gib, scope: "user"),
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: false)]),
+                   .init(node_id: "preview-browser", name: "Safari", online: true, engines: [], device_type: "browser", osVersion: "iPadOS · Safari", ephemeral: true)]
+        w.groups = [.init(id: "preview-group", name: t("个人工作", "Personal work"), project_ids: ["preview-project"], code: "PG-001", context_note: "# Shared notes", created_at: Conversation.now(), bot_ids: ["preview-manager", "preview-member"])]
+        w.projects = [.init(id: "preview-project", name: t("产品计划", "Product roadmap"), description: t("协作推进产品计划", "Collaborate on the product roadmap"), group_id: "preview-group", bot_ids: ["preview-manager", "preview-member"], code: "P-001", context_note: "# Roadmap", created_at: Conversation.now(), members: [.init(bot_id: "preview-manager", relation_description: t("跟踪进度", "Track progress")), .init(bot_id: "preview-member", relation_description: t("实现需求", "Implement features"))])]
+        w.projects.append(.init(id: "preview-independent", name: t("客户反馈", "Customer feedback"), description: t("整理客户反馈与后续行动。", "Collect and organize customer feedback."), bot_ids: ["preview-independent-manager"], code: "P-002", created_at: Conversation.now(), members: [.init(bot_id: "preview-independent-manager", relation_description: "")]))
+        w.skills = [.init(id: "preview-skill", name: t("会议纪要", "Meeting notes"), description: t("整理行动事项", "Summarize action items"), tags: ["会议", "协作"])]
+        w.skillContent["preview-skill"] = "# Meeting notes\n- Decisions\n- Action items"
+        w.botDetails[bot.id] = .init(memory: "# MEMORY\n", skills: ["preview-skill"])
+        w.schedules = ScheduledTask.preview(chinese: chinese)
+        w.items = [.init(id: "preview-item", title: t("确认下一步计划", "Confirm next steps"), description: t("查看并确认行动事项。", "Review the action items."), status: "needs-you", project_id: "preview-project")]
+        return w
+    }
+}
+
+extension Array where Element: Identifiable {
+    mutating func upsert(_ element: Element) {
+        if let index = firstIndex(where: { $0.id == element.id }) { self[index] = element } else { append(element) }
+    }
+}

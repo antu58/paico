@@ -1,0 +1,29 @@
+# One eventctl identity for deployment, two separate identities for Core.
+x-runtime: &runtime
+  networks: [backend]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  event-broker:
+    <<: *runtime
+    image: nats:2.12.12-alpine
+    restart: unless-stopped
+    command: [-c, /config/nats.conf]
+    volumes: ["event-config:/config:ro", "event-data:/data"]
+    healthcheck: {test: [CMD, wget, -qO-, 'http://127.0.0.1:8222/healthz'], interval: 2s, timeout: 3s, retries: 30}
+  event-init:
+    <<: *runtime
+    image: ${COMPOSE_PROJECT_NAME}-eventctl:local
+    build:
+      context: ../events
+      dockerfile: eventctl.Dockerfile
+      additional_contexts:
+        tools: ${NETWORK_BASE_DIR:?}/event-platform/tools
+    command: [apply, --manifest, /manifest.json]
+    environment:
+      NATS_ADMIN_URL: nats://event-admin:${EVENT_ADMIN_PASSWORD:?}@event-broker:4222
+    volumes: ["../events/skiff-events.json:/manifest.json:ro"]
+    depends_on:
+      event-broker: {condition: service_healthy}

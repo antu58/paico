@@ -1,0 +1,12 @@
+# One-off override for eventctl render. The normal apply container receives
+# only the admin credential and read-only manifest; neither sees the data volume.
+services:
+  event-init:
+    user: '0:0'
+    entrypoint: [/bin/sh, -ec]
+    command: ['eventctl render --manifest /manifest.json --output /config/nats.conf.new && mv -f /config/nats.conf.new /config/nats.conf']
+    environment:
+      EVENT_ADMIN_PASSWORD: ${EVENT_ADMIN_PASSWORD:?run render.py}
+      EVENT_SERVER_PASSWORD: ${EVENT_SERVER_PASSWORD:?run render.py}
+      EVENT_ROUTER_PASSWORD: ${EVENT_ROUTER_PASSWORD:?run render.py}
+    volumes: ["event-config:/config"]

@@ -1,0 +1,9624 @@
+import XCTest
+import UserNotifications
+import SwiftUI
+import Combine
+import CryptoKit
+import ImageIO
+@testable import Skiff
+
+private final class MemoryStore: SessionStore {
+    var session: AuthSession?
+    func read() throws -> AuthSession? { session }
+    func write(_ value: AuthSession) throws { session = value }
+    func clear() throws { session = nil }
+}
+
+
+// Automation inspects a stable, invisible accessibility marker before entering
+// the post-login flow. Only a blank isolated session may trigger sign-in/setup.
+enum AuthAcceptance {
+    @MainActor static func detectAuthState(in app: XCUIApplication) -> AuthScreenState? {
+        AuthScreenState.detectAuthState { identifier in
+            app.descendants(matching: .any).matching(identifier: identifier).firstMatch.exists
+        }
+    }
+
+    @MainActor static func preparePostLogin(in app: XCUIApplication, isolatedSignIn: () throws -> Void) throws {
+        guard SkiffStorage.mode(environment: app.launchEnvironment, arguments: app.launchArguments) != .production else {
+            throw SkiffError.invalidInput
+        }
+        let signedIn = app.descendants(matching: .any).matching(identifier: AuthScreenState.signedIn.isolatedAccessibilityIdentifier).firstMatch
+        let signedOut = app.descendants(matching: .any).matching(identifier: AuthScreenState.signedOut.isolatedAccessibilityIdentifier).firstMatch
+        if detectAuthState(in: app) == nil || detectAuthState(in: app) == .loading {
+            if !signedIn.waitForExistence(timeout: 8) { _ = signedOut.waitForExistence(timeout: 8) }
+        }
+        switch detectAuthState(in: app) {
+        case .signedIn where signedIn.exists: return
+        case .signedOut where signedOut.exists:
+            try isolatedSignIn()
+            guard signedIn.waitForExistence(timeout: 8) else { throw SkiffError.expired }
+        default: throw SkiffError.invalidResponse
+        }
+    }
+
+    @MainActor static func preparePostLogin(_ app: AppState, isolatedSignIn: () async throws -> Void) async throws {
+        guard app.storage.isIsolated else { throw SkiffError.invalidInput }
+        if app.authScreenState == .loading { await app.restore() }
+        let detected = AuthScreenState.detectAuthState { $0 == app.authScreenState.identifier(isIsolated: app.storage.isIsolated) }
+        switch detected {
+        case .signedIn: return
+        case .signedOut:
+            try await isolatedSignIn()
+            guard app.signedIn else { throw SkiffError.expired }
+        default: throw SkiffError.invalidResponse
+        }
+    }
+    @MainActor static func preparePreview(_ app: AppState) async throws {
+        try await preparePostLogin(app) { await app.startPreview() }
+    }
+}
+private actor AvatarFetchProbe {
+    private(set) var requests = 0
+    func fetch(_ repository: Repository, fileID: String, filename: String) async throws -> Data {
+        requests += 1
+        return try await repository.avatarBytes(fileID: fileID, filename: filename)
+    }
+}
+@MainActor
+private final class WorkbenchSizeFixture: ObservableObject {
+    @Published var size: UserInterfaceSizeClass = .regular
+}
+private struct WorkbenchSizeHost: View {
+    @ObservedObject var fixture: WorkbenchSizeFixture
+    var body: some View {
+        Workbench(initialArea: .skills).environment(\.horizontalSizeClass, fixture.size)
+    }
+}
+private struct NativeSheetSnapshotHost<Content: View, Sheet: View>: View {
+    let content: Content
+    let sheet: Sheet
+    @State private var presented = false
+    var body: some View {
+        content.sheet(isPresented: $presented) { sheet }
+            .task {
+                do { try await Task.sleep(for: .milliseconds(100)); presented = true } catch {}
+            }
+    }
+}
+private final class MockProtocol: URLProtocol {
+    static var respond: ((URLRequest) throws -> (Int, Data))?
+    static var responseHeaders: [String: String] = [:]
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            let (status, data) = try Self.respond!(request)
+            let type = request.url?.path == "/notifications/stream" ? "text/event-stream; charset=utf-8" : "application/json"
+            let headers = ["Content-Type": type].merging(Self.responseHeaders) { _, value in value }
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockProtocol.self]
+        return URLSession(configuration: config)
+    }
+    static func json(_ value: Any) -> Data { try! JSONSerialization.data(withJSONObject: value) }
+}
+private func query(_ value: String) -> [String: String] {
+    var c = URLComponents(); c.percentEncodedQuery = value
+    return Dictionary(uniqueKeysWithValues: (c.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+}
+private func body(_ request: URLRequest) -> Data {
+    if let data = request.httpBody { return data }
+    guard let stream = request.httpBodyStream else { return Data() }
+    stream.open(); defer { stream.close() }
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    var data = Data()
+    while stream.hasBytesAvailable {
+        let count = stream.read(&buffer, maxLength: buffer.count)
+        if count <= 0 { break }
+        data.append(contentsOf: buffer.prefix(count))
+    }
+    return data
+}
+
+final class ChatTimelineFollowTests: XCTestCase {
+    func testKeyboardResizeAndStreamingGrowWithoutUnpinningBottom() {
+        var follow = ChatTimelineFollow()
+        XCTAssertFalse(follow.update(layout(viewport: 680, height: 160, bottom: 160)), "Short history stays at the top")
+        XCTAssertFalse(follow.update(layout(viewport: 680, height: 2_000, bottom: 680)))
+        XCTAssertTrue(follow.update(layout(viewport: 390, height: 2_000, bottom: 680)))
+        XCTAssertTrue(follow.update(layout(viewport: 390, height: 2_100, bottom: 780)))
+        XCTAssertTrue(follow.follows)
+        XCTAssertFalse(follow.update(layout(viewport: 390, height: 2_100, bottom: 390)))
+        XCTAssertFalse(follow.shouldScroll)
+    }
+
+    func testBrowsingAndSearchStayStillUntilUserReturnsToBottom() {
+        var follow = ChatTimelineFollow()
+        _ = follow.update(layout(viewport: 500, height: 1_800, bottom: 500))
+        follow.beginUserScroll()
+        XCTAssertFalse(follow.update(layout(viewport: 500, height: 1_800, bottom: 900)))
+        follow.endUserScroll()
+        XCTAssertFalse(follow.follows)
+        XCTAssertFalse(follow.update(layout(viewport: 340, height: 2_100, bottom: 1_200)))
+        XCTAssertFalse(follow.update(layout(viewport: 520, height: 2_100, bottom: 550)), "Reflow does not restore follow")
+        follow.beginUserScroll()
+        _ = follow.update(layout(viewport: 520, height: 2_100, bottom: 575))
+        XCTAssertFalse(follow.shouldScroll, "Do not fight a drag even inside the bottom threshold")
+        follow.endUserScroll()
+        XCTAssertTrue(follow.follows)
+        XCTAssertTrue(follow.update(layout(viewport: 520, height: 2_300, bottom: 775)))
+        follow.pause()
+        XCTAssertFalse(follow.update(layout(viewport: 520, height: 2_300, bottom: 500)), "Search positioning isn't a user drag")
+        follow.resume()
+        XCTAssertTrue(follow.update(layout(viewport: 520, height: 2_400, bottom: 600)))
+    }
+
+    func testLegacyMomentumCanRestoreFollowButResizeCannot() {
+        var follow = ChatTimelineFollow()
+        _ = follow.update(layout(viewport: 500, height: 1_800, bottom: 650))
+        follow.beginUserScroll()
+        follow.endUserScroll(legacyMomentum: true)
+        XCTAssertFalse(follow.update(layout(viewport: 620, height: 1_800, bottom: 650)))
+        XCTAssertFalse(follow.follows)
+        XCTAssertFalse(follow.update(layout(viewport: 620, height: 1_800, bottom: 630)))
+        XCTAssertTrue(follow.follows)
+    }
+
+    private func layout(viewport: CGFloat, height: CGFloat, bottom: CGFloat) -> ChatTimelineLayout {
+        .init(viewportHeight: viewport, contentHeight: height, bottomY: bottom)
+    }
+}
+
+final class MobileExperienceTests: XCTestCase {
+    @MainActor func testNotificationClickCompletesOnMainAndRoutesAfterRestoreAndBusy() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let subject = "push-test"
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: subject)
+        let lock = NSLock()
+        var failHistory = false
+        let members = ["first", "second"].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
+        let sessions = [["id": "a", "bot_id": "first"], ["id": "b", "bot_id": "first"], ["id": "c", "bot_id": "second"]]
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json(["cursor": "same", "bots": members, "items": [], "projects": [], "groups": [],
+                    "skills": [], "workers": [], "connectors": [], "sessions": sessions,
+                    "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
+            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
+            case "/api/v1/bots/first/sessions": return (200, MockProtocol.json(["items": Array(sessions.prefix(2))]))
+            case "/api/v1/bots/second/sessions": return (200, MockProtocol.json(["items": [sessions[2]]]))
+            case "/api/v1/sessions/c/messages" where lock.withLock({ failHistory }):
+                throw URLError(.networkConnectionLost)
+            case "/api/v1/sessions/a/messages", "/api/v1/sessions/b/messages", "/api/v1/sessions/c/messages":
+                return (200, MockProtocol.json(["items": []]))
+            default: return (200, MockProtocol.json([]))
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: p, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        let center = UNUserNotificationCenter.current()
+        let previous = center.delegate
+        let delegate = SkiffNotificationDelegate()
+        defer { center.delegate = previous }
+        let click = expectation(description: "Notification completion on main before auth restore")
+        let linkA = "skiff://bot/first/session/a"
+        DispatchQueue.global().async {
+            delegate.completeNotificationClick(userInfo: ["data": ["deep_link": linkA]],
+                                               actionIdentifier: UNNotificationDefaultActionIdentifier) {
+                XCTAssertTrue(Thread.isMainThread)
+                click.fulfill()
+            }
+        }
+        await fulfillment(of: [click], timeout: 2)
+        await delegate.attach(app)
+        XCTAssertNil(app.navigationRequest)
+        await app.restore()
+        let a = Destination(id: "first", conversation: "a")
+        func waitFor(_ destination: Destination) async throws {
+            for _ in 0..<50 where app.navigationRequest != destination {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertEqual(app.navigationRequest, destination)
+        }
+        try await waitFor(a)
+        await app.activateConversation("a")
+        let b = Destination(id: "first", conversation: "b")
+        _ = await app.perform {
+            await app.navigatePush("skiff://bot/first/session/b")
+            XCTAssertEqual(app.navigationRequest, a, "A busy workspace leaves the visible destination untouched")
+        }
+        try await waitFor(b)
+        await app.activateConversation("b")
+        XCTAssertEqual(app.activeConversation, "b")
+
+        await app.setSceneActive(false)
+        lock.withLock { failHistory = true }
+        await app.navigatePush("skiff://bot/second/session/c")
+        XCTAssertEqual(app.navigationRequest, b)
+        await app.setSceneActive(true)
+        try await waitFor(Destination(id: "second", conversation: "c"))
+        XCTAssertEqual(SkiffPushLink.payloadURL(["deepLink": linkA]), linkA)
+        XCTAssertEqual(SkiffPushLink.payloadURL(["deep_link": linkA]), linkA)
+        XCTAssertNil(app.error)
+        await app.setSceneActive(false)
+    }
+    func testBackgroundWorkBelongsToOneConversation() {
+        var session = Conversation(id: "current", botID: "pai", title: "Current", status: "running")
+        session.active_turn_id = "front-turn"
+        let stale = SessionWorker(id: "done", status: "queued", summary: nil, error: nil, updated_at: nil)
+        let foreign = SessionWorker(id: "foreign", status: "running", summary: nil, error: nil, updated_at: nil)
+        session.workers = [stale, foreign]
+        func worker(_ id: String, _ state: String, _ sessionID: String) -> Worker {
+            .init(id: id, bot_id: "pai", task: "", status: state, node_id: "", engine: "", log_summary: "", session_id: sessionID)
+        }
+        func collaboration(_ id: String, _ origin: String, _ status: String, _ reply: Bool? = nil) -> BotCollaboration {
+            .init(id: id, kind: "", from_bot_id: "pai", to_bot_id: "other", origin_session_id: origin,
+                  target_session_id: origin == session.id ? "target" : session.id, title: "", status: status,
+                  progress_note: nil, result_summary: nil, error_message: nil, expect_reply: reply)
+        }
+        let work = session.backgroundWork(workspaceWorkers: [
+            worker("device", "running", session.id), worker("done", "completed", session.id),
+            worker("foreign", "running", "another-chat"), worker("needs-user", "waiting_user", session.id)
+        ], collaborations: [
+            collaboration("ask", session.id, "queued"), collaboration("one-way", session.id, "running", false),
+            collaboration("review", session.id, "waiting_user", true), collaboration("incoming", "another-chat", "running")
+        ])
+        XCTAssertEqual(work.workers.map(\.id), ["device"])
+        XCTAssertEqual(work.collaborations.map(\.id), ["ask"])
+        XCTAssertEqual(work.count, 2)
+        session.workers = nil
+        XCTAssertTrue(session.backgroundWork(workspaceWorkers: [], collaborations: []).isEmpty, "The foreground turn does not count")
+        XCTAssertEqual([0, 0.46, 0.91, 1.36].map(ChatThinking.dots), [1, 2, 3, 1])
+    }
+
+    @MainActor func testOnlyForegroundGetAndSessionReadReplayOnce() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        defer { MockProtocol.respond = nil }
+        for (path, method, foreground, failure, expected) in [
+            ("/api/v1/workspace", "GET", true, URLError.networkConnectionLost, 2),
+            ("/api/v1/sessions/s/read", "POST", true, .cannotConnectToHost, 2),
+            ("/api/v1/workspace", "GET", false, .networkConnectionLost, 1),
+            ("/api/v1/workspace", "GET", true, .cancelled, 1),
+            ("/api/v1/bots/b/chat", "POST", true, .networkConnectionLost, 1)
+        ] {
+            let lock = NSLock()
+            var attempts = 0
+            MockProtocol.respond = { _ in
+                let attempt = lock.withLock { attempts += 1; return attempts }
+                if attempt == 1 { throw URLError(failure) }
+                return (200, Data())
+            }
+            let client = HTTPClient(gateway: gateway, transport: MockProtocol.session(), isForeground: { foreground })
+            do {
+                _ = try await client.request(path, method: method)
+                XCTAssertEqual(expected, 2)
+            } catch {
+                XCTAssertEqual(expected, 1)
+            }
+            XCTAssertEqual(lock.withLock { attempts }, expected)
+        }
+    }
+
+    @MainActor func testSceneFailuresAreSilentAndReadRecovers() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let subject = "mobile-test"
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: subject)
+        let lock = NSLock()
+        var readAttempts = 0
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/workspace":
+                let member = ["id": "b", "name": "Pai", "persona": "", "model": "", "thinking": "", "default_engine": ""]
+                return (200, MockProtocol.json(["cursor": "same", "bots": [member], "items": [], "projects": [], "groups": [],
+                    "skills": [], "workers": [], "connectors": [], "sessions": [["id": "s", "bot_id": "b", "unread_count": 1]],
+                    "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
+            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
+            case "/api/v1/sessions/s/read":
+                let attempt = lock.withLock { readAttempts += 1; return readAttempts }
+                if attempt == 1 { throw URLError(.timedOut) } // Not retried at HTTP level.
+                return (200, Data())
+            case "/notifications/stream": return (200, Data())
+            default: return (200, MockProtocol.json([]))
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: p, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        XCTAssertTrue(try XCTUnwrap(app.chatConversation("s")).unread)
+        _ = await app.perform { throw URLError(.networkConnectionLost) }
+        XCTAssertNil(app.error)
+        await app.markConversationRead("s")
+        XCTAssertEqual(lock.withLock { readAttempts }, 0)
+        await app.setSceneActive(true)
+        for _ in 0..<50 where app.chatConversation("s")?.unread == true {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(lock.withLock { readAttempts }, 2)
+        XCTAssertFalse(try XCTUnwrap(app.chatConversation("s")).unread)
+        XCTAssertNil(app.error)
+        _ = await app.perform { throw CancellationError() }
+        XCTAssertNil(app.error)
+        _ = await app.perform { throw URLError(.cancelled) }
+        XCTAssertNil(app.error)
+        _ = await app.perform { throw URLError(.networkConnectionLost) }
+        XCTAssertNotNil(app.error, "A foreground write failure still reaches the user")
+        await app.setSceneActive(false)
+    }
+}
+
+final class SkiffTests: XCTestCase {
+    @MainActor func testRequestUsesCurrentLanguagePreference() async throws {
+        let prefs = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let client = HTTPClient(gateway: try Gateway(), transport: MockProtocol.session(),
+                                acceptLanguage: { prefs.acceptLanguage })
+        defer { MockProtocol.respond = nil }
+        for (choice, expected) in [(Language.en, "en-US"), (.zh, "zh-CN"), (.system, Locale.autoupdatingCurrent.identifier(.bcp47))] {
+            prefs.language = choice
+            MockProtocol.respond = { request in
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Language"), expected)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Skiff-Client"), "ios")
+                return (200, Data())
+            }
+            _ = try await client.request("/api/me")
+        }
+    }
+
+    @MainActor func testUnusedDraftMemoryTabsAndCleanup() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first { app.conversations(for: $0.id).isEmpty && !$0.protected })
+        let original = app.conversations
+        let id = try XCTUnwrap(app.newChat(bot.id))
+        XCTAssertNotNil(id.range(of: "^[0-9a-f]{32}$", options: .regularExpression))
+        app.setDraftText("secret memory only", sessionID: id)
+        XCTAssertEqual(app.newChat(bot.id), id)
+        XCTAssertNil(app.draftFocusRequest, "Creating a draft alone must not raise the keyboard")
+        app.requestDraftFocus(id)
+        let firstFocus = try XCTUnwrap(app.draftFocusRequest)
+        XCTAssertFalse(app.consumeDraftFocus(firstFocus, selected: "history"))
+        XCTAssertEqual(app.draftFocusRequest, firstFocus)
+        app.requestDraftFocus(id)
+        let repeatedFocus = try XCTUnwrap(app.draftFocusRequest)
+        XCTAssertEqual(repeatedFocus.targetDraftID, id)
+        XCTAssertGreaterThan(repeatedFocus.token, firstFocus.token)
+        XCTAssertFalse(app.consumeDraftFocus(firstFocus, selected: id))
+        XCTAssertTrue(app.consumeDraftFocus(repeatedFocus, selected: id))
+        XCTAssertFalse(app.consumeDraftFocus(repeatedFocus, selected: id))
+        XCTAssertNil(app.draftFocusRequest)
+        XCTAssertEqual(app.conversations, original)
+        XCTAssertTrue(app.sidebarConversations(for: bot.id).isEmpty)
+        XCTAssertTrue(app.conversations(for: bot.id).isEmpty)
+        XCTAssertNil(app.unsentMessages[id])
+        XCTAssertFalse(storage.defaults.dictionaryRepresentation().description.contains("secret memory only"))
+        let search = try await app.searchWorkspace(.init(query: "secret memory only", botID: bot.id))
+        XCTAssertEqual(search.total, 0)
+        XCTAssertTrue(BotChat.showsComposer(for: app.chatConversation(id)))
+        let draft = SessionTab(botID: bot.id, sessionID: id)
+        let history = try XCTUnwrap(original.first)
+        let real = SessionTab(botID: history.botID, sessionID: history.id)
+        var tabs = SessionTabs()
+        tabs.open(draft, temporary: true)
+        XCTAssertEqual(tabs.entries, [draft])
+        tabs.open(real)
+        XCTAssertFalse(tabs.entries.contains(draft))
+        XCTAssertEqual(app.draftText(for: id), "secret memory only")
+        tabs.open(draft, temporary: true)
+        app.requestDraftFocus(id)
+        XCTAssertTrue(tabs.close(draft, in: app))
+        XCTAssertNil(app.draftFocusRequest)
+        XCTAssertNil(app.newChatDraft(for: id))
+        XCTAssertNil(tabs.active)
+        let next = try XCTUnwrap(app.newChat(bot.id))
+        XCTAssertNotEqual(next, id)
+        XCTAssertEqual(app.draftText(for: next), "")
+        let deleted = await app.deleteBot(bot)
+        XCTAssertTrue(deleted)
+        XCTAssertNil(app.newChatDraft(for: next))
+        _ = app.newChat(history.botID)
+        await app.signOut()
+        XCTAssertTrue(app.newChatDrafts.isEmpty)
+    }
+
+    @MainActor func testMemberReturnPrefersOwnedDraftWithoutReplacingExplicitHistory() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let history = try XCTUnwrap(app.conversations.first)
+        let other = try XCTUnwrap(app.workspace.bots.first { $0.id != history.botID })
+        let entry = Destination(id: history.botID, conversation: nil)
+        app.setDraftText("  history\ntext  ", sessionID: history.id)
+        let draft = try XCTUnwrap(app.newChat(history.botID))
+        app.setDraftText("  new\ntext  ", sessionID: draft)
+        let second = try XCTUnwrap(app.newChat(other.id))
+        XCTAssertNotEqual(second, draft)
+        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, draft)
+        XCTAssertEqual(Destination(id: history.botID, conversation: history.id).resolvingDraft(in: app)?.conversation, history.id)
+        let historyTab = SessionTab(botID: history.botID, sessionID: history.id)
+        let draftTab = SessionTab(botID: history.botID, sessionID: draft)
+        var tabs = SessionTabs()
+        tabs.select(botID: history.botID, visible: [historyTab, draftTab])
+        tabs.open(draftTab, temporary: true)
+        tabs.open(historyTab)
+        XCTAssertEqual(tabs.entries, [historyTab, draftTab])
+        XCTAssertEqual(tabs.active, historyTab)
+        XCTAssertEqual(app.newChat(history.botID, focus: true), draft)
+        XCTAssertEqual(app.draftFocusRequest?.targetDraftID, draft)
+        XCTAssertEqual(app.draftText(for: draft), "  new\ntext  ")
+        XCTAssertEqual(app.draftText(for: history.id), "  history\ntext  ")
+        app.discardNewChat(draft)
+        XCTAssertNil(app.pendingNewChat(history.botID))
+        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, history.id)
+        XCTAssertEqual(app.pendingNewChat(other.id), second)
+        await app.signOut()
+        XCTAssertEqual(app.draftText(for: history.id), "")
+        XCTAssertNil(app.pendingNewChat(other.id))
+    }
+
+    @MainActor func testUnusedDraftWireAdmissionRetryAndEarlyStream() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let account = "draft-account"
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
+        let lock = NSLock()
+        let reached = expectation(description: "Second draft reached server before response")
+        let release = DispatchSemaphore(value: 0)
+        var requests: [[String: Any]] = []
+        var rows: [String: [String: Any]] = [:]
+        let member = ["id": "b", "name": "Bot", "persona": "", "model": "", "thinking": "", "default_engine": ""]
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json(["cursor": "same", "bots": [member], "items": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/workspace/delta":
+                let ids = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "session_ids" })?.value }?.components(separatedBy: ",") ?? []
+                return (200, MockProtocol.json(["cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
+            case "/api/v1/bots/b/chat":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                let count = lock.withLock { requests.append(fields); return requests.count }
+                let initial = fields["new_session_id"] as? String
+                let id = try XCTUnwrap(initial ?? fields["session_id"] as? String)
+                if initial != nil {
+                    XCTAssertNil(fields["session_id"])
+                    XCTAssertNotNil(id.range(of: "^[0-9a-f]{32}$", options: .regularExpression))
+                    let client = try XCTUnwrap(fields["client_message_id"] as? String)
+                    XCTAssertTrue(!client.isEmpty && client.utf8.count <= 128)
+                } else { XCTAssertNotNil(fields["client_message_id"] as? String) }
+                if count == 1 { return (409, MockProtocol.json(["error": "SESSION_ENGINE_UNAVAILABLE"])) }
+                if count == 5 { return (502, Data()) }
+                let msg: [String: Any] = ["id": "m\(count)", "role": "user", "content": fields["message"]!, "status": "queued"]
+                var row: [String: Any] = ["id": id, "bot_id": "b", "status": "running", "active_turn_id": "turn", "updated_at": Conversation.now()]
+                lock.withLock {
+                    row["messages"] = ((rows[id]?["messages"] as? [[String: Any]]) ?? []) + [msg]
+                    rows[id] = row
+                }
+                if count == 4 { reached.fulfill(); _ = release.wait(timeout: .now() + 10) }
+                return (202, MockProtocol.json(["session_id": id, "message_id": msg["id"]!, "queued": true, "session": row, "message": msg]))
+            default: XCTFail("Unexpected request \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil; release.signal() }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let id = try XCTUnwrap(app.newChat(bot.id))
+        app.setDraftText("First", sessionID: id)
+        XCTAssertTrue(app.conversations.isEmpty)
+        XCTAssertTrue(lock.withLock { requests.isEmpty })
+        let rejected = await app.send(bot: bot, conversation: id, message: "First", dispatch: false, agent: nil)
+        XCTAssertFalse(rejected)
+        XCTAssertEqual(app.draftText(for: id), "First")
+        XCTAssertEqual(app.newChat(bot.id), id)
+        let accepted = await app.send(bot: bot, conversation: id, message: "First", dispatch: false, agent: nil)
+        XCTAssertTrue(accepted)
+        XCTAssertNil(app.newChatDraft(for: id))
+        XCTAssertEqual(lock.withLock { requests[0]["client_message_id"] as? String }, lock.withLock { requests[1]["client_message_id"] as? String })
+        let second = await app.send(bot: bot, conversation: id, message: "Second", dispatch: false, agent: nil)
+        XCTAssertTrue(second)
+        XCTAssertEqual(lock.withLock { requests[2]["session_id"] as? String }, id)
+        XCTAssertNil(lock.withLock { requests[2]["new_session_id"] })
+        let newID = try XCTUnwrap(app.newChat(bot.id))
+        let owner = UUID()
+        await app.activateConversation(newID, owner: owner)
+        let submitting = Task { await app.send(bot: bot, conversation: newID, message: "Early SSE", dispatch: false, agent: nil) }
+        await fulfillment(of: [reached], timeout: 5)
+        XCTAssertEqual(app.newChat(bot.id), newID)
+        XCTAssertTrue(app.newChatDraft(for: newID)?.submitting == true)
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "1", "type": "chat.stream.start", "user_id": account, "resource_type": "session", "resource_id": newID,
+            "occurred_at": Conversation.now(), "payload": ["session_id": newID, "bot_id": bot.id, "turn_id": "turn", "seq": 0]
+        ]))
+        await app.receiveWorkspaceEvent(event)
+        XCTAssertNil(app.newChatDraft(for: newID))
+        XCTAssertEqual(app.activeConversation, newID)
+        let another = try XCTUnwrap(app.newChat(bot.id))
+        let newerOwner = UUID()
+        await app.activateConversation(another, owner: newerOwner)
+        app.leaveConversation(newID, owner: owner)
+        release.signal()
+        let result = await submitting.value
+        XCTAssertTrue(result)
+        XCTAssertEqual(app.activeConversation, another)
+        XCTAssertEqual(app.conversations.filter { $0.id == newID }.count, 1)
+        app.setDraftText("identical", sessionID: id)
+        let unavailable = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
+        XCTAssertFalse(unavailable)
+        XCTAssertEqual(app.draftText(for: id), "identical")
+        let replay = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
+        XCTAssertTrue(replay)
+        app.setDraftText("identical", sessionID: id)
+        let independent = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
+        XCTAssertTrue(independent)
+        let keys = lock.withLock { requests.suffix(3).compactMap { $0["client_message_id"] as? String } }
+        XCTAssertEqual(keys.count,3)
+        XCTAssertEqual(keys.first,keys.dropFirst().first)
+        XCTAssertNotEqual(keys.first,keys.last)
+    }
+
+    @MainActor func testUnusedDraftAttachmentShellSingleFlightAndDeltaRemoval() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let account = "attachment-account"
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
+        let lock = NSLock()
+        let reached = expectation(description: "Shell create started")
+        let release = DispatchSemaphore(value: 0)
+        var createCount = 0, uploadCount = 0
+        var sessionID = ""
+        var remoteAttachments: [[String: Any]] = []
+        var remoteMessages: [[String: Any]] = []
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json(["cursor": "same", "bots": [["id":"b","name":"Bot","persona":"","model":"","thinking":"","default_engine":""]], "items": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id":localID,"name":"Device","online":true,"engines":[]]]]))
+            case "/api/v1/bots/b/sessions":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                let id = try XCTUnwrap(fields["session_id"] as? String)
+                lock.withLock { createCount += 1; sessionID = id }
+                reached.fulfill(); _ = release.wait(timeout: .now() + 10)
+                return (201, MockProtocol.json(["id": id, "bot_id": "b"]))
+            case "/api/v1/attachments":
+                let count = lock.withLock { uploadCount += 1; return uploadCount }
+                XCTAssertTrue(String(decoding: body(request), as: UTF8.self).contains(lock.withLock { sessionID }))
+                let attachment: [String: Any] = ["id":"a\(count)","filename":"test.txt","mime_type":"text/plain","size_bytes":4,"kind":"file","content_url":"/api/v1/attachments/a\(count)/content"]
+                lock.withLock { remoteAttachments.append(attachment) }
+                return (201, MockProtocol.json(attachment))
+            case "/api/v1/attachments/a1", "/api/v1/attachments/a2":
+                let id = request.url?.lastPathComponent
+                lock.withLock { remoteAttachments.removeAll { $0["id"] as? String == id } }
+                return (204, Data())
+            case "/api/v1/bots/b/chat":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(fields["session_id"] as? String, lock.withLock { sessionID })
+                XCTAssertNil(fields["new_session_id"])
+                XCTAssertNotNil(fields["client_message_id"] as? String)
+                XCTAssertEqual(fields["attachment_ids"] as? [String], ["a3"])
+                let message: [String: Any] = ["id": "m1", "role": "user", "content": "", "status": "queued", "attachments": lock.withLock { remoteAttachments }]
+                let id = lock.withLock { remoteAttachments.removeAll(); remoteMessages = [message]; return sessionID }
+                return (202, MockProtocol.json(["session_id": id, "message_id": "m1", "queued": true, "session": ["id": id, "bot_id": "b"], "message": message]))
+            case "/api/v1/workspace/delta":
+                return lock.withLock {
+                    let rows: [[String: Any]] = remoteAttachments.isEmpty && remoteMessages.isEmpty ? [] :
+                        [["id": sessionID, "bot_id": "b", "draft_attachments": remoteAttachments, "messages": remoteMessages]]
+                    return (200, MockProtocol.json(["cursor":"same","session_ids":[sessionID],"sessions":rows]))
+                }
+            default: XCTFail("Unexpected request \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil; release.signal() }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let id = try XCTUnwrap(app.newChat(bot.id))
+        await app.activateConversation(id)
+        let input = AppState.UploadInput(bytes: Data("test".utf8), filename: "test.txt", mime: "text/plain")
+        await app.uploadAttachments([], botID: bot.id, sessionID: id)
+        await app.uploadAttachments(Array(repeating: input, count: 6), botID: bot.id, sessionID: id)
+        XCTAssertEqual(lock.withLock { createCount }, 0)
+        let first = Task { await app.uploadAttachments([input], botID: bot.id, sessionID: id) }
+        await fulfillment(of: [reached], timeout: 5)
+        let second = Task { await app.uploadAttachments([input], botID: bot.id, sessionID: id) }
+        for _ in 0..<50 where app.drafts(for: id).count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(app.drafts(for: id).count, 2)
+        XCTAssertTrue(app.conversations.isEmpty)
+        release.signal()
+        await first.value; await second.value
+        XCTAssertEqual(lock.withLock { createCount }, 1)
+        XCTAssertEqual(lock.withLock { uploadCount }, 2)
+        XCTAssertNil(app.newChatDraft(for: id))
+        XCTAssertEqual(app.conversations.map(\.id), [id])
+        app.setDraftText("Keep this", sessionID: id)
+        XCTAssertEqual(app.newChat(bot.id, focus: true), id, "Uploading is not a send")
+        app.leaveConversation(id)
+        for slot in app.drafts(for: id) { await app.cancelAttachment(slot, sessionID: id) }
+        XCTAssertTrue(app.conversations.isEmpty)
+        XCTAssertTrue(app.sidebarConversations(for: bot.id).isEmpty)
+        XCTAssertEqual(app.newChat(bot.id), id)
+        XCTAssertEqual(app.draftText(for: id), "Keep this")
+        XCTAssertNil(app.unsentMessages[id])
+        await app.uploadAttachments([input], botID: bot.id, sessionID: id)
+        XCTAssertEqual(lock.withLock { createCount }, 1)
+        XCTAssertEqual(lock.withLock { uploadCount }, 3)
+        let sent = await app.send(bot: bot, conversation: id, message: "", dispatch: false, agent: nil, attachmentIDs: ["a3"])
+        XCTAssertTrue(sent)
+        XCTAssertNil(app.newChatDraft(for: id))
+        XCTAssertTrue(app.conversations.first?.realMessages.contains { $0.id == "m1" } == true)
+        XCTAssertNil(app.pendingNewChat(bot.id))
+    }
+    func testLocalizedBrandDisplayNameInAppBundle() throws {
+        let app = Bundle.main
+        let data = try Data(contentsOf: app.bundleURL.appendingPathComponent("Info.plist"))
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertEqual(plist["CFBundleDisplayName"] as? String, "PaiCo")
+        XCTAssertEqual(plist["CFBundleName"] as? String, "Skiff")
+        XCTAssertEqual(plist["CFBundleExecutable"] as? String, "Skiff")
+        XCTAssertEqual(app.bundleIdentifier, plist["CFBundleIdentifier"] as? String)
+        for (localization, expected) in [("zh-Hans", "派派协作"), ("en", "PaiCo")] {
+            let url = try XCTUnwrap(app.url(forResource: "InfoPlist", withExtension: "strings",
+                                            subdirectory: nil, localization: localization))
+            XCTAssertEqual(url.deletingLastPathComponent().lastPathComponent, localization + ".lproj")
+            let strings = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url),
+                                                                                format: nil) as? [String: String])
+            XCTAssertEqual(strings["CFBundleDisplayName"], expected)
+            let localizedBundle = try XCTUnwrap(Bundle(url: url.deletingLastPathComponent()))
+            XCTAssertEqual(localizedBundle.localizedString(forKey: "CFBundleDisplayName", value: nil, table: "InfoPlist"), expected)
+        }
+    }
+
+    @MainActor func testBrandAndPaiBusinessCopyInBothLanguages() throws {
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let source = MessageSource(kind: "collaboration", channel: nil, bot_name: nil)
+        let notification = UserNotification.preview(name: "QA")
+        for chinese in [true, false] {
+            p.language = chinese ? .zh : .en
+            XCTAssertEqual(p.message(SkiffError.http(403, "forbidden")),
+                           chinese ? "当前账号或派派没有访问权限。" : "This account or Pai does not have access.")
+            XCTAssertEqual(p.message(SkiffError.skillReferenced([])),
+                           chinese ? "技能仍被派派使用，请核对引用后确认。" : "The skill is still used by Pais. Review references and confirm.")
+            XCTAssertEqual(source.label(p), chinese ? "来自 其他派派" : "From another Pai")
+            XCTAssertEqual(notification.displayTitle(chinese: chinese),
+                           chinese ? "删除派派「QA」失败" : "Could not delete Pai QA")
+            let recommendation = try XCTUnwrap(RecommendedSkill.preview(chinese: chinese).first { $0.id == "skiff-design" })
+            XCTAssertEqual(recommendation.name, "skiff-design")
+            XCTAssertTrue(recommendation.content?.hasPrefix(chinese ? "# 派派协作设计规范" : "# PaiCo design system") == true)
+        }
+    }
+
+    @MainActor func testCodexResetCardsWireAndPreviewRefresh() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let repo = Repository(auth: auth)
+        let base = "/api/v1/nodes/test-node/agents/codex-agent/reset-credits"
+        MockProtocol.respond = { request in
+            switch (request.httpMethod, request.url?.path) {
+            case ("GET", base):
+                return (200, MockProtocol.json(["available_count": 1, "credits": NSNull()]))
+            case ("POST", base + "/consume"):
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertTrue(payload["credit_id"] is NSNull)
+                XCTAssertEqual(payload["idempotency_key"] as? String, "fixture-key")
+                return (200, MockProtocol.json(["outcome": "reset", "available_count": 0, "credits": [], "quota": [
+                    "scope": "user", "windows": [["name": "5小时窗口", "used_percent": 0]]
+                ]]))
+            default: XCTFail("Unexpected route"); return (404, Data())
+            }
+        }
+        let read = try await repo.resetCredits(node: "test-node", agent: "codex-agent")
+        XCTAssertEqual(read.available_count, 1)
+        XCTAssertNil(read.credits)
+        let redeemed = try await repo.consumeResetCredit(node: "test-node", agent: "codex-agent", creditID: nil, idempotencyKey: "fixture-key")
+        XCTAssertEqual(redeemed.outcome, .reset)
+        XCTAssertEqual(redeemed.summary?.available_count, 0)
+        XCTAssertEqual(redeemed.quota?.windows?.first?.used_percent, 0)
+        for raw in ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"] {
+            let response = try JSONDecoder().decode(CodexResetResult.self, from: MockProtocol.json(["outcome": raw]))
+            XCTAssertEqual(response.outcome.rawValue, raw)
+            XCTAssertNil(response.summary)
+        }
+        let app = AppState(preferences: Preferences(), store: MemoryStore(), storage: .init(mode: .isolatedFresh))
+        await app.startPreview()
+        let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+        let agent = try XCTUnwrap(node.registeredAgents.first { $0.engine == "codex" })
+        let cards = try await app.resetCredits(nodeID: node.id, agentID: agent.id)
+        XCTAssertEqual(cards.available_count, 2)
+        let card = try XCTUnwrap(cards.credits?.first)
+        let use = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: card.id, idempotencyKey: "one")
+        XCTAssertEqual(use.outcome, .reset)
+        XCTAssertEqual(use.available_count, 1)
+        let refreshed = try XCTUnwrap(app.workspace.nodes.first { $0.id == node.id }?.registeredAgents.first { $0.id == agent.id })
+        XCTAssertTrue(refreshed.quota?.windows?.allSatisfy { $0.used_percent == 0 } == true)
+        let duplicate = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: card.id, idempotencyKey: "one")
+        XCTAssertEqual(duplicate, use)
+        let already = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: card.id, idempotencyKey: "two")
+        XCTAssertEqual(already.outcome, .alreadyRedeemed)
+        let nothing = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: nil, idempotencyKey: "three")
+        XCTAssertEqual(nothing.outcome, .nothingToReset)
+        let noCard = try await app.consumeResetCredit(nodeID: node.id, agentID: agent.id, creditID: "missing", idempotencyKey: "four")
+        XCTAssertEqual(noCard.outcome, .noCredit)
+    }
+    @MainActor func testMemberConnectorWritesDoNotLeakCredentialsAndPreserveHistory() async throws {
+        let app = AppState(preferences: Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults), store: MemoryStore())
+        await app.startPreview()
+        let owner = try XCTUnwrap(app.workspace.secretary)
+        for kind in ConnectorKind.allCases {
+            var draft = ConnectorDraft(kind)
+            draft.name = "Release"
+            draft.account = "bot123"
+            draft.secret = "test-only-password"
+            draft.senders = "first, second\nthird"
+            let created = try await app.saveMemberConnector(owner.id, draft: draft, baseline: nil)
+            let row = created.connector
+            XCTAssertEqual(row.bot_id, owner.id)
+            XCTAssertTrue(app.memberConnectors(owner.id).contains(row))
+            XCTAssertFalse(app.memberConnectors("preview-member").contains(row))
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(row), as: UTF8.self).contains(draft.secret))
+            if kind == .webhook {
+                XCTAssertNotNil(created.secret)
+                var edit = ConnectorDraft(kind, source: row)
+                edit.inbound = false
+                XCTAssertFalse(edit.valid)
+                edit.outbound = true
+                XCTAssertFalse(edit.valid)
+                edit.target = "https://example.test/events"
+                edit.events = ["bot.send"]
+                edit.outboundSecret = "outbound-test"
+                let outbound = try await app.saveMemberConnector(owner.id, draft: edit, baseline: row)
+                XCTAssertEqual(outbound.connector.config.events, ["bot.send"])
+                XCTAssertEqual(outbound.connector.config.has_outbound_secret, true)
+                var both = ConnectorDraft(kind, source: outbound.connector)
+                both.clearSecret = true
+                both.inbound = true
+                both.reply = true
+                let updated = try await app.saveMemberConnector(owner.id, draft: both, baseline: outbound.connector).connector
+                XCTAssertEqual(updated.config.reply_callback, true)
+                XCTAssertEqual(updated.config.has_outbound_secret, false)
+                let rotated = try await app.rotateConnectorSecret(updated, proposed: "provider-secret")
+                XCTAssertEqual(rotated.secret, "provider-secret")
+                XCTAssertEqual(rotated.connector.config.inbound_url, row.config.inbound_url)
+            } else {
+                XCTAssertNil(created.secret)
+                XCTAssertEqual(row.config.allowed_senders, ["first", "second", "third"])
+                func receive(_ message: String) throws -> String {
+                    try XCTUnwrap(app.receivePreviewIM(botID: owner.id, connectorID: row.id, externalChat: "release",
+                                                       senderID: "second", text: message))
+                }
+                XCTAssertNil(app.receivePreviewIM(botID: owner.id, connectorID: row.id, externalChat: "release", senderID: "other", text: "Denied"))
+                let first = try receive("Start")
+                XCTAssertEqual(try receive("Follow up"), first)
+                app.revealConversation(first)
+                let previous = try XCTUnwrap(app.conversations.first { $0.id == first })
+                let closed = await app.closeConnectorConversation(previous)
+                XCTAssertTrue(closed)
+                XCTAssertFalse(app.sidebarConversations(for: owner.id).contains { $0.id == first })
+                let next = try receive("New window")
+                XCTAssertNotEqual(next, first)
+                XCTAssertEqual(app.conversations.first { $0.id == first }?.messages.map(\.content), ["Start", "Follow up"])
+                XCTAssertNotNil(app.conversations.first { $0.id == first }?.closed_at)
+                XCTAssertNil(app.conversations.first { $0.id == next }?.closed_at)
+                XCTAssertTrue(ConnectorDraft(kind, source: row).fields(from: row).isEmpty)
+                var renamed = ConnectorDraft(kind, source: row)
+                renamed.name = "New name"
+                XCTAssertEqual(renamed.fields(from: row) as? [String: String], ["name": "New name"])
+            }
+            let latest = try XCTUnwrap(app.memberConnectors(owner.id).first { $0.id == row.id })
+            try await app.testMemberConnector(latest)
+            XCTAssertEqual(app.memberConnectors(owner.id).first { $0.id == row.id }?.last_test_ok, true)
+            try await app.setConnectorEnabled(latest, enabled: false)
+            XCTAssertEqual(app.memberConnectors(owner.id).first { $0.id == row.id }?.enabled, false)
+            try await app.deleteMemberConnector(row)
+            XCTAssertFalse(app.memberConnectors(owner.id).contains { $0.id == row.id })
+        }
+    }
+
+    @MainActor func testMemberConnectorHTTPPathsAndIdempotentClose() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let key = "connector-contract"
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: key)
+        let owner = Bot(id: "member", name: "Owner")
+        let row = Connector(id: "hook", bot_id: owner.id, kind: .webhook, name: "Release", enabled: true,
+                            configured: true, status: "configured", config: .init(inbound_enabled: true, outbound_enabled: false))
+        let wire = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any])
+        var paths = [String]()
+        var lostCreate = false
+        let lock = NSLock()
+        MockProtocol.respond = { req in
+            let path = req.url!.path
+            if path.contains("/connectors") || path.hasSuffix("/close") { lock.withLock { paths.append((req.httpMethod ?? "") + " " + path) } }
+            let base = "/api/v1/bots/member/connectors"
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let bot = try JSONSerialization.jsonObject(with: JSONEncoder().encode(owner))
+                var payload: [String: Any] = ["bots": [bot], "nodes": [["node_id": localID, "name":"Phone", "online":true, "engines":[]]],
+                                               "sessions": [["bot_id":"member","id":"s","connector_kind":"webhook","title":"History"]]]
+                for key in ["projects","groups","items","skills","workers","connectors"] { payload[key] = [] }
+                return (200, MockProtocol.json(payload))
+            case base where req.httpMethod == "GET": return (200, MockProtocol.json([wire]))
+            case base:
+                if lock.withLock({ lostCreate }) { return (503, Data()) }
+                let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: body(req)) as? [String: Any])
+                XCTAssertEqual((fields["config"] as? [String: Any])?["inbound_enabled"] as? Bool, true)
+                return (201, MockProtocol.json(wire.merging(["inbound_secret":"one-time"]) { _, new in new }))
+            case base + "/hook" where req.httpMethod == "DELETE": return (204, Data())
+            case base + "/hook": return (200, MockProtocol.json(wire.merging(["enabled":false]) { _, new in new }))
+            case base + "/hook/test": return (200, MockProtocol.json(["ok":true,"message":"ok","status":"connected","tested_at":Conversation.now()]))
+            case base + "/hook/status": return (200, MockProtocol.json(["enabled":true,"configured":true,"status":"connected","last_test_ok":true,"last_tested_at":Conversation.now()]))
+            case base + "/hook/rotate-secret":
+                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(req)) as? [String:String], ["inbound_secret":"provider-secret"])
+                return (200, MockProtocol.json(wire.merging(["inbound_secret":"provider-secret"]) { _, new in new }))
+            case "/api/v1/sessions/s/close": return (200, MockProtocol.json(["id":"s","bot_id":"member","connector_kind":"webhook","closed_at":"2026-12-01T12:00:00Z"]))
+            default: XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false)
+        await app.restore()
+        try await app.loadConnectors(owner.id)
+        XCTAssertEqual(app.memberConnectors(owner.id).map(\.id), [row.id])
+        var draft = ConnectorDraft(.webhook)
+        draft.name = row.name
+        let response = try await app.saveMemberConnector(owner.id, draft: draft, baseline: nil)
+        XCTAssertEqual(response.secret, "one-time")
+        try await app.setConnectorEnabled(row, enabled: false)
+        try await app.testMemberConnector(row)
+        _ = try await app.rotateConnectorSecret(row, proposed: "provider-secret")
+        let session = try XCTUnwrap(app.conversations.first)
+        let closed = await app.closeConnectorConversation(session)
+        XCTAssertTrue(closed)
+        let history = try XCTUnwrap(app.conversations.first)
+        XCTAssertEqual(history.title, "History")
+        XCTAssertNotNil(history.closed_at)
+        let again = await app.closeConnectorConversation(history)
+        XCTAssertTrue(again)
+        try await app.deleteMemberConnector(row)
+        XCTAssertEqual(lock.withLock { paths.filter { $0.hasSuffix("/close") }.count }, 1)
+        XCTAssertEqual(lock.withLock { paths.count }, 8)
+        lock.withLock { lostCreate = true }
+        let recovered = try await app.saveMemberConnector(owner.id, draft: draft, baseline: nil)
+        XCTAssertEqual(recovered.connector.id, row.id)
+        XCTAssertTrue(app.memberConnectors(owner.id).contains(row))
+    }
+
+    @MainActor func testConnectorEventRefreshesOwningMember() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: "fixture")
+        let lock = NSLock()
+        var status = "connecting"
+        var snapshots = 0
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"account"]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data":[]]))
+            case "/api/v1/workspace":
+                let current = lock.withLock { snapshots += 1; return status }
+                var bot = Bot(id:"member", name:"Owner")
+                bot.connectors = [Connector(id:"im", bot_id:bot.id, kind:.wechat, name:"Release", enabled:true, configured:true,
+                                            status:current, config:.init(bot_id:"account", has_secret:true))]
+                var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
+                                               "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
+                for key in ["items","projects","groups","skills","workers","sessions","connectors"] { snapshot[key] = [] }
+                return (200, MockProtocol.json(snapshot))
+            default: XCTFail("Unexpected request: " + (request.url?.path ?? "")); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences:prefs, gateway:try Gateway(Gateway.local, clientID:Gateway.localClientID), store:store,
+                           transport:MockProtocol.session(), notificationTransport:MockProtocol.session(), storage:storage)
+        await app.restore()
+        XCTAssertEqual(app.memberConnectors("member").first?.status, "connecting")
+        lock.withLock { status = "connected" }
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id":"im-update","type":"connector.updated","user_id":"account","resource_type":"connector","resource_id":"im",
+            "occurred_at":Conversation.now(),"payload":["operation":"update"]
+        ]))
+        await app.receiveWorkspaceEvent(event)
+        for _ in 0..<60 where app.memberConnectors("member").first?.status != "connected" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.memberConnectors("member").first?.status, "connected")
+        XCTAssertEqual(lock.withLock { snapshots }, 2)
+        await app.setSceneActive(false)
+    }
+
+    func testLegacyAllowedReposIsIgnored() throws {
+        var fields: [String: Any] = ["node_id": "desktop", "name": "Mac", "online": true, "engines": [], "device_type": "desktop"]
+        func decode() throws -> Node { try JSONDecoder().decode(Node.self, from: MockProtocol.json(fields)) }
+        let baseline = try decode()
+        for legacy: Any in [NSNull(), [], ["/work/one", "/work/two"], ["old": true]] {
+            fields["allowed_repos"] = legacy
+            XCTAssertEqual(try decode(), baseline)
+        }
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decode())) as? [String: Any]
+        XCTAssertNil(encoded?["allowed_repos"])
+    }
+
+    func testWorkerDecisionDecodingAndIndependentPendingCards() throws {
+        let permission: [String: Any] = ["worker_id": "worker", "question_id": "first", "kind": "permission", "node_id": "mac", "node_name": "Mac", "title": "Access needed", "summary": "Review", "guide": "Check access", "blocked_path": "/work/report", "options": [["id": "allow", "label": "Continue", "style": "primary"], ["id": "cancel", "label": "Cancel", "style": "danger"]], "allow_custom_input": true]
+        let decision: [String: Any] = ["worker_id": "another-worker", "question_id": "second", "kind": "decision", "title": "Choose", "summary": "Which format?", "options": [["id": "pdf", "label": "PDF", "style": "secondary"], ["id": "other", "label": "Other"]]]
+        func message(_ id: String, _ payload: [String: Any], status: String? = nil) throws -> ChatMessage {
+            var raw: [String: Any] = ["id": id, "role": "assistant", "content": "", "question_card": ["kind": "worker-decision", "worker_decision": payload]]
+            if let status { raw["card_status"] = status }
+            return try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(raw))
+        }
+        let first = try message("m1", permission)
+        let second = try message("m2", decision)
+        XCTAssertEqual(first.question_card?.title, "Access needed")
+        XCTAssertEqual(first.workerDecision?.blocked_path, "/work/report")
+        XCTAssertEqual(first.workerDecision?.guide, "Check access")
+        XCTAssertEqual(first.workerDecision?.node_name, "Mac")
+        XCTAssertEqual(first.workerDecision?.options.map(\.style), ["primary", "danger"])
+        XCTAssertEqual(first.workerDecision?.allow_custom_input, true)
+        XCTAssertEqual(second.workerDecision?.kind, "decision")
+        XCTAssertNil(second.workerDecision?.node_id)
+        XCTAssertNil(second.workerDecision?.allow_custom_input)
+        XCTAssertNil(second.workerDecision?.options.last?.style)
+        let existing = try XCTUnwrap(first.workerDecision)
+        XCTAssertEqual(existing.optionsIncludingCancellation(cancelLabel: "Cancel task"), existing.options)
+        var fallback = try XCTUnwrap(second.workerDecision)
+        let supplied = fallback.options
+        XCTAssertEqual(fallback.optionsIncludingCancellation(cancelLabel: "取消任务"),
+                       supplied + [.init(id: "cancel", label: "取消任务", style: "danger")])
+        XCTAssertEqual(fallback.options, supplied, "Fallback is a client action, not a mutation of the server card")
+        for option in [WorkerDecision.Option(id: "reject", label: "Stop"),
+                       .init(id: "CANCEL", label: "Stop"),
+                       .init(id: "deny_access", label: "Stop", style: "danger")] {
+            fallback.options = supplied + [option]
+            XCTAssertEqual(fallback.optionsIncludingCancellation(cancelLabel: "Cancel task"), fallback.options)
+        }
+        fallback.options = supplied + [.init(id: "overwrite", label: "Overwrite", style: "danger")]
+        XCTAssertEqual(fallback.optionsIncludingCancellation(cancelLabel: "Cancel task").last?.id, "cancel")
+        var session = Conversation(botID: "bot")
+        var expired = decision
+        expired["question_id"] = "third"
+        session.messages = [first, second, try message("m3", expired, status: "expired")]
+        XCTAssertEqual(session.pendingWorkerDecisions.map(\.id), ["m1", "m2"])
+        XCTAssertEqual(session.pendingCard?.id, "m2")
+        session.messages[1].card_status = "confirmed"
+        XCTAssertEqual(session.pendingCard?.id, "m1")
+        session.messages[0].card_status = "canceled"
+        XCTAssertNil(session.pendingCard)
+        let worker = try JSONDecoder().decode(SessionWorker.self, from: MockProtocol.json(["id": "worker", "status": "waiting_user"]))
+        XCTAssertTrue(worker.active)
+        session.workers = [worker]
+        XCTAssertTrue(session.activeWorkers)
+        XCTAssertFalse(session.executingWorkers)
+    }
+
+    @MainActor func testTransferFailureAPIPayloadAndCandidateTolerance() async throws {
+        XCTAssertEqual(DirectICE.defaults, ["stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"])
+        XCTAssertFalse(TransferPeer.accepts(""))
+        XCTAssertFalse(TransferPeer.accepts("   "))
+        XCTAssertFalse(TransferPeer.accepts("candidate:1 typ relay"))
+        let malformed = try JSONDecoder().decode(TransferSignal.self, from: MockProtocol.json(["type": "ice_candidate", "candidate": ["candidate": 1]]))
+        XCTAssertNil(malformed.candidate)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let auth = AuthService(gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        var requests: [[String: Any]] = []
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/transfers/fixture/fail")
+            XCTAssertEqual(request.httpMethod, "POST")
+            requests.append(try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any]))
+            return (200, Data())
+        }
+        let api = DeviceAPI(repository: Repository(auth: auth))
+        try await api.fail("fixture", reason: TransferError.handshakeTimeout.localizedDescription, canceled: false)
+        try await api.fail("fixture", canceled: true)
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests[0]["canceled"] as? Bool, false)
+        XCTAssertEqual(requests[0]["reason"] as? String, "Direct connection timed out.")
+        XCTAssertEqual(requests[1]["canceled"] as? Bool, true)
+        XCTAssertNil(requests[1]["reason"])
+    }
+
+    @MainActor func testTransferStagesCancelFailureAndToastDeduplication() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let controller = app.transfers
+        let file = storage.temporaryDirectory.appendingPathComponent("report.pdf")
+        func event(_ id: String) throws -> WorkspaceEvent {
+            let payload: [String: Any] = ["kind": "transfer.completed", "transfer_id": id,
+                "title": "发送完成", "title_en": "Sent report.pdf", "message": "", "message_en": "",
+                "resource_type": "transfer", "resource_id": "different-resource", "resource_name": "report.pdf"]
+            return try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": UUID().uuidString, "type": "toast", "user_id": "preview",
+                "resource_type": "transfer", "resource_id": id, "occurred_at": Conversation.now(), "payload": payload]))
+        }
+        controller.send(file, target: "preview-mac", targetName: "Mac Studio")
+        try await Task.sleep(for: .milliseconds(100))
+        let connecting = try XCTUnwrap(controller.records.first)
+        XCTAssertEqual(connecting.status, "connecting")
+        try await Task.sleep(for: .milliseconds(270))
+        XCTAssertEqual(controller.records.first?.status, "transferring")
+        XCTAssertEqual(controller.records.first?.progress, 0.5)
+        controller.cancel(connecting.id)
+        for _ in 0..<20 where controller.working { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(controller.records.isEmpty)
+        XCTAssertTrue(controller.failures.isEmpty)
+        XCTAssertNil(controller.toast)
+
+        controller.send(file, target: "preview-mac", targetName: "Mac Studio")
+        try await Task.sleep(for: .milliseconds(100))
+        let first = try XCTUnwrap(controller.records.first)
+        for _ in 0..<30 where controller.working { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.toast?.peerName, "Mac Studio")
+        app.applyNotificationEvent(try event(first.id))
+        XCTAssertTrue(app.operationToasts.isEmpty, "Local acknowledgement already displayed this transfer")
+        let priorToast = controller.toast?.id
+
+        controller.send(file, target: "preview-mac", targetName: "Mac Studio")
+        try await Task.sleep(for: .milliseconds(100))
+        let second = try XCTUnwrap(controller.records.first)
+        app.applyNotificationEvent(try event(second.id))
+        app.applyNotificationEvent(try event(second.id))
+        for _ in 0..<30 where controller.working { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.operationToasts.count, 1)
+        XCTAssertEqual(controller.toast?.id, priorToast, "SSE completion must not be presented a second time locally")
+
+        let disconnected = DeviceTransferController(storage: storage)
+        disconnected.configure(api: nil, nodeID: "fixture", preview: false)
+        disconnected.send(file, target: "preview-mac")
+        for _ in 0..<20 where disconnected.working { try await Task.sleep(for: .milliseconds(50)) }
+        let failure = try XCTUnwrap(disconnected.failures.first)
+        XCTAssertEqual(failure.record.target_node_id, "preview-mac")
+        XCTAssertEqual(failure.error.localizedDescription, TransferError.connectionFailed.localizedDescription)
+        disconnected.dismissFailure(failure.id)
+        XCTAssertTrue(disconnected.failures.isEmpty)
+        await app.signOut()
+    }
+
+    @MainActor func testTransferRowsNativeScreensBothAppearances() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        window.frame = scene.coordinateSpace.bounds
+        let connecting = FileTransfer(id: "connecting", target_node_id: "Mac", file_name: "report.pdf", file_size: 12_000_000)
+        let transferring = FileTransfer(id: "transferring", target_node_id: "Mac", file_name: "slides.key", file_size: 12_000_000, status: "transferring", bytes_transferred: 6_000_000)
+        let failure = TransferFailure(record: .init(id: "failed", target_node_id: "Mac", file_name: "archive.zip"), error: TransferError.handshakeTimeout)
+        for language in [Language.en, .zh] {
+            p.language = language
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let root = NavigationStack {
+                    Form {
+                        Section(p.text("文件传输", "File transfer")) {
+                            TransferProgressRow(record: connecting, incoming: false, cancel: {})
+                            TransferProgressRow(record: transferring, incoming: false, cancel: {})
+                            TransferFailureRow(failure: failure, dismiss: {})
+                        }
+                    }.navigationTitle("Mac Studio").navigationBarTitleDisplayMode(.inline)
+                }.environmentObject(p).environment(\.locale, p.locale).tint(LinearStyle.accent)
+                let host = UIHostingController(rootView: root)
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(300))
+                host.view.layoutIfNeeded()
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Native P2P transfer states - \(language.rawValue) - \(style == .dark ? "Dark" : "Light")"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+    }
+
+    @MainActor func testNotificationWithoutRetryAndTabletNavigationContract() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        var notice = UserNotification.preview()
+        notice.kind = "transfer.failed"; notice.resource_type = "transfer"; notice.retry_action = ""
+        let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(notice))
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "transfer-failure", "type": "notification.created", "user_id": "preview",
+            "resource_type": "transfer", "resource_id": notice.id, "occurred_at": Conversation.now(), "payload": raw]))
+        app.applyNotificationEvent(event)
+        XCTAssertFalse(notice.canRetry)
+        XCTAssertTrue(app.hasPendingNotifications)
+        await app.retryNotification(notice)
+        XCTAssertEqual(app.pendingNotifications, [notice])
+        await app.dismissNotification(notice)
+        XCTAssertFalse(app.hasPendingNotifications)
+        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertFalse(Area.tabletAreas.contains(.me))
+        XCTAssertFalse(Area.tabletAreas.contains(.search))
+        XCTAssertEqual(TabletUserMenu.Destination.settings.id, "settings")
+        await app.signOut()
+    }
+
+    func testScheduleFrequencyInBothLanguages() throws {
+        var task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        XCTAssertEqual(task.frequency(chinese: true), "每天 09:00 · Asia/Shanghai")
+        XCTAssertEqual(task.frequency(chinese: false), "Daily at 09:00 · Asia/Shanghai")
+        task.cron_expr = "30 8 * * 1-5"
+        XCTAssertEqual(task.frequency(chinese: true), "每个工作日 08:30 · Asia/Shanghai")
+        XCTAssertEqual(task.frequency(chinese: false), "Weekdays at 08:30 · Asia/Shanghai")
+        task.cron_expr = "0 0,12 * * *"
+        XCTAssertTrue(task.frequency(chinese: false).contains("00:00, 12:00"))
+        task.cron_expr = "15 10 1 * *"
+        XCTAssertTrue(task.frequency(chinese: true).contains("每月 1 日"))
+        XCTAssertTrue(task.frequency(chinese: false).contains("Monthly on day 1"))
+        task.cron_expr = "15 10 */2 * 1"
+        XCTAssertTrue(task.frequency(chinese: true).contains("且为星期一"))
+        XCTAssertTrue(task.frequency(chinese: false).contains("and Monday"))
+        task.schedule_kind = "interval"
+        task.interval_seconds = 43200
+        XCTAssertEqual(task.frequency(chinese: true), "每 12 小时")
+        XCTAssertEqual(task.frequency(chinese: false), "Every 12 hours")
+        task.interval_seconds = 90000
+        XCTAssertEqual(task.frequency(chinese: true), "每 1 天 1 小时")
+        XCTAssertEqual(task.frequency(chinese: false), "Every 1 day 1 hour")
+        task.schedule_kind = "once"
+        task.run_at = "2026-12-07T01:30:00.123Z"
+        XCTAssertTrue(task.frequency(chinese: true).contains("9:30"))
+        XCTAssertTrue(task.frequency(chinese: false).contains("9:30"))
+        XCTAssertTrue(task.frequency(chinese: true).hasPrefix("单次"))
+        XCTAssertTrue(task.frequency(chinese: false).hasPrefix("Once"))
+        XCTAssertNil(task.dateLabel(nil, chinese: true))
+        XCTAssertNil(task.dateLabel("invalid", chinese: false))
+    }
+
+    @MainActor func testSchedulePreviewManagementAndDedicatedConversation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let active = try XCTUnwrap(app.workspace.schedules.first(where: \.active))
+        let paused = try XCTUnwrap(app.workspace.schedules.first(where: { $0.status == "paused" }))
+        let completed = try XCTUnwrap(app.workspace.schedules.first(where: \.completed))
+        XCTAssertEqual(app.workspace.activeScheduleCount, 1)
+        XCTAssertNotEqual(active.creator_bot_id, active.executor_bot_id)
+        XCTAssertFalse(paused.last_error.isEmpty)
+        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertTrue(Area.tabletAreas.contains(.schedules))
+        let stop = await app.setScheduleEnabled(active.id, enabled: false)
+        XCTAssertTrue(stop)
+        XCTAssertEqual(app.workspace.activeScheduleCount, 0)
+        XCTAssertNil(app.workspace.schedules.first { $0.id == active.id }?.next_run_at)
+        let resume = await app.setScheduleEnabled(paused.id, enabled: true)
+        XCTAssertTrue(resume)
+        XCTAssertEqual(app.workspace.activeScheduleCount, 1)
+        XCTAssertEqual(app.workspace.schedules.first { $0.id == paused.id }?.last_error, "")
+        let resumeCompleted = await app.setScheduleEnabled(completed.id, enabled: true)
+        XCTAssertFalse(resumeCompleted)
+        app.openScheduleConversation(active.id)
+        XCTAssertEqual(app.navigationRequest, Destination(id: active.executor_bot_id, conversation: active.session_id))
+        XCTAssertTrue(app.sidebarConversations(for: active.executor_bot_id).contains { $0.id == active.session_id })
+        let run = await app.runSchedule(active.id)
+        XCTAssertTrue(run)
+        XCTAssertEqual(app.currentOperationToast?.kind, "schedule.run")
+        XCTAssertTrue(app.workspace.schedules.first { $0.id == active.id }?.running == true)
+        let repeatRun = await app.runSchedule(active.id)
+        XCTAssertFalse(repeatRun)
+        try await Task.sleep(for: .seconds(2.2))
+        XCTAssertEqual(app.workspace.schedules.first { $0.id == active.id }?.last_run_status, "succeeded")
+        let delete = await app.deleteSchedule(active.id)
+        XCTAssertTrue(delete)
+        XCTAssertFalse(app.workspace.schedules.contains { $0.id == active.id })
+        XCTAssertTrue(app.conversations.contains { $0.id == active.session_id })
+    }
+
+    @MainActor func testScheduleRESTManagementContract() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let vault = MemoryStore()
+        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
+        let task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        let sessionID = try XCTUnwrap(task.session_id)
+        let chat = Conversation(id: sessionID, botID: task.executor_bot_id)
+        var requested: [String] = []
+        func raw<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let path = request.url!.path
+            switch (request.httpMethod!, path) {
+            case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
+            case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
+            case ("GET", "/api/v1/llm/v1/models"): return (200, MockProtocol.json(["data": []]))
+            case ("GET", "/api/v1/workspace"):
+                var snapshot: [String: Any] = [
+                    "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": []]],
+                    "bots": try raw([Bot(id: task.executor_bot_id, name: task.executor_bot_name)]),
+                    "sessions": try raw([chat]), "schedules": try raw([task]),
+                    "schedule_limits": ["max_active": 7, "min_interval_hours": 12]
+                ]
+                for key in ["items", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
+                return (200, MockProtocol.json(snapshot))
+            case ("PATCH", "/api/v1/schedules/" + task.id):
+                let data = try JSONSerialization.jsonObject(with: body(request)) as? [String: Bool]
+                XCTAssertEqual(data, ["enabled": false])
+                var paused = task; paused.enabled = false; paused.status = "paused"; paused.next_run_at = nil
+                requested.append("patch")
+                return (200, try JSONEncoder().encode(paused))
+            case ("POST", "/api/v1/schedules/" + task.id + "/run"):
+                requested.append("run")
+                return (202, MockProtocol.json(["status": "accepted", "schedule_id": task.id]))
+            case ("DELETE", "/api/v1/schedules/" + task.id):
+                requested.append("delete")
+                return (204, Data())
+            default: XCTFail("Unexpected request: \(request.httpMethod!) \(path)"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: gateway, store: vault, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        XCTAssertEqual(app.workspace.schedules, [task])
+        XCTAssertEqual(app.workspace.scheduleLimits.max_active, 7)
+        app.openScheduleConversation(task.id)
+        XCTAssertEqual(app.navigationRequest, Destination(id: task.executor_bot_id, conversation: sessionID))
+        let pause = await app.setScheduleEnabled(task.id, enabled: false)
+        XCTAssertTrue(pause)
+        XCTAssertEqual(app.workspace.activeScheduleCount, 0)
+        let run = await app.runSchedule(task.id)
+        XCTAssertTrue(run)
+        XCTAssertEqual(app.currentOperationToast?.kind, "schedule.run")
+        let deleted = await app.deleteSchedule(task.id)
+        XCTAssertTrue(deleted)
+        XCTAssertTrue(app.workspace.schedules.isEmpty)
+        XCTAssertEqual(app.conversations.map(\.id), [sessionID])
+        XCTAssertEqual(requested, ["patch", "run", "delete"])
+    }
+
+    @MainActor func testScheduleEventIndependentlyInvalidatesWorkspaceWithoutPolling() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let vault = MemoryStore()
+        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let nodeID = DeviceIdentity.id(installation: preferences.installationID, origin: gateway.origin, subject: "fixture")
+        let task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        var updated = task; updated.running_at = Conversation.now()
+        let lock = NSLock()
+        var schedules: [ScheduledTask] = [task]
+        var snapshotCount = 0
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data()) // No ready/reconnect snapshot can mask the domain event.
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                var payload: [String: Any] = ["nodes": [["node_id": nodeID, "name": "Local", "online": true, "engines": []]]]
+                for key in ["bots", "items", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
+                let current = lock.withLock { snapshotCount += 1; return schedules }
+                payload["schedules"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(current))
+                return (200, MockProtocol.json(payload))
+            default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: preferences, gateway: gateway, store: vault, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        XCTAssertEqual(app.workspace.schedules, [task])
+        XCTAssertEqual(lock.withLock { snapshotCount }, 1)
+        lock.withLock { schedules = [updated] }
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(app.workspace.schedules, [task], "Idle workbench must not poll for schedule changes")
+        func event(_ id: String, _ operation: String) throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": id, "type": "schedule.updated", "user_id": "account", "resource_type": "schedule",
+                "resource_id": task.id, "occurred_at": Conversation.now(), "payload": ["operation": operation]
+            ]))
+        }
+        await app.receiveWorkspaceEvent(try event("1", "update"))
+        for _ in 0..<60 where app.workspace.schedules != [updated] { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.workspace.schedules, [updated])
+        XCTAssertEqual(lock.withLock { snapshotCount }, 2)
+        lock.withLock { schedules = [] }
+        await app.receiveWorkspaceEvent(try event("2", "delete"))
+        for _ in 0..<60 where !app.workspace.schedules.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(app.workspace.schedules.isEmpty)
+        XCTAssertEqual(lock.withLock { snapshotCount }, 3)
+        await app.setSceneActive(false)
+    }
+
+    @MainActor func testBrandIconFollowsColorScheme() {
+        XCTAssertEqual(SkiffMark.imageName(for: .light), "BrandIconLight")
+        XCTAssertEqual(SkiffMark.imageName(for: .dark), "BrandIconDark")
+    }
+
+    @MainActor func testAppIconAssetsAndBundleMetadata() throws {
+        let appID = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        XCTAssertEqual(Bundle(for: SkiffTests.self).bundleIdentifier, appID + ".tests")
+        let data = try Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("Info.plist"))
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            let icons = try XCTUnwrap(plist[key] as? [String: Any])
+            XCTAssertTrue((icons["CFBundleAlternateIcons"] as? [String: Any] ?? [:]).isEmpty, key)
+            let primary = try XCTUnwrap(icons["CFBundlePrimaryIcon"] as? [String: Any])
+            XCTAssertEqual(primary["CFBundleIconName"] as? String, "AppIcon")
+            XCTAssertFalse(try XCTUnwrap(primary["CFBundleIconFiles"] as? [String]).isEmpty)
+        }
+        XCTAssertNil(UIImage(named: "BrandIconIndigo"))
+        func assertIconDimensions(_ image: CGImage, name: String) {
+            XCTAssertEqual(image.width, 1024, name)
+            XCTAssertEqual(image.height, 1024, name)
+            XCTAssertEqual(image.bitsPerComponent, 8, name)
+            XCTAssertEqual(image.colorSpace?.model, .rgb, name)
+        }
+        // Asset catalogs may store an opaque RGB source in a four-byte pixel
+        // format. Check decoded alpha values rather than relying on that layout.
+        func rgbaPixels(_ image: CGImage) throws -> [UInt8] {
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            try pixels.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress,
+                    width: image.width, height: image.height, bitsPerComponent: 8,
+                    bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            return pixels
+        }
+        // UIImage cannot load launcher-only renditions. The test bundle copies
+        // the real AppIcon archive verbatim so the test can inspect its PNGs and slots.
+        let testBundle = Bundle(for: SkiffTests.self)
+        let primaryContentsURL = try XCTUnwrap(testBundle.url(forResource: "Contents", withExtension: "json", subdirectory: "AppIcon.appiconset"))
+        let primaryJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: primaryContentsURL)) as? [String: Any])
+        let primaryImages = try XCTUnwrap(primaryJSON["images"] as? [[String: Any]])
+        XCTAssertEqual(primaryImages.count, 2, "AppIcon.appiconset must declare light default and iOS 18+ dark slots")
+        let defaultSlot = try XCTUnwrap(primaryImages.first { $0["appearances"] == nil })
+        XCTAssertEqual(defaultSlot["filename"] as? String, "AppIcon.png")
+        XCTAssertEqual(defaultSlot["platform"] as? String, "ios")
+        XCTAssertEqual(defaultSlot["size"] as? String, "1024x1024")
+        let darkSlot = try XCTUnwrap(primaryImages.first { entry in
+            guard let appearances = entry["appearances"] as? [[String: String]] else { return false }
+            return appearances.contains { $0["appearance"] == "luminosity" && $0["value"] == "dark" }
+        })
+        XCTAssertEqual(darkSlot["filename"] as? String, "AppIconDark.png")
+        XCTAssertEqual(darkSlot["platform"] as? String, "ios")
+        XCTAssertEqual(darkSlot["size"] as? String, "1024x1024")
+
+        for resource in ["AppIcon", "AppIconDark"] {
+            let label = "AppIcon/\(resource)"
+            let url = try XCTUnwrap(testBundle.url(forResource: resource, withExtension: "png", subdirectory: "AppIcon.appiconset"), label)
+            let data = try Data(contentsOf: url)
+            XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10], label)
+            XCTAssertEqual(Array(data.dropFirst(12).prefix(4)), Array("IHDR".utf8), label)
+            XCTAssertEqual(Array(data.dropFirst(24).prefix(2)), [8, 2], "\(label) must be 8-bit RGB")
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            assertIconDimensions(image, name: label)
+            XCTAssertTrue([CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo),
+                          "\(label) must have no alpha channel")
+            let pixels = try rgbaPixels(image)
+            let light = resource == "AppIcon"
+            XCTAssertTrue(pixels.prefix(3).allSatisfy { light ? $0 > 220 : $0 < 60 }, label)
+            XCTAssertTrue(stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 255 },
+                          "\(label) must be fully opaque")
+        }
+
+        for name in ["BrandIconLight", "BrandIconDark"] {
+            let image = try XCTUnwrap(UIImage(named: name)?.cgImage, name)
+            assertIconDimensions(image, name: name)
+            XCTAssertTrue([CGImageAlphaInfo.first, .last, .premultipliedFirst, .premultipliedLast].contains(image.alphaInfo),
+                          "\(name) must have an alpha channel")
+            let pixels = try rgbaPixels(image)
+            let corners = [0, image.width - 1, (image.height - 1) * image.width, image.width * image.height - 1]
+            for corner in corners {
+                XCTAssertEqual(pixels[corner * 4 + 3], 0, "\(name) must have transparent corners")
+            }
+            let center = image.height / 2 * image.width + image.width / 2
+            XCTAssertEqual(pixels[center * 4 + 3], 255, "\(name) must have an opaque center")
+        }
+    }
+
+    func testBundleIdentifiersAndStorageNamespace() throws {
+        let appID = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        XCTAssertFalse(appID.isEmpty)
+        XCTAssertEqual(Bundle(for: SkiffTests.self).bundleIdentifier, appID + ".tests")
+        XCTAssertEqual(SkiffStorage.productionKeychainService, appID)
+        XCTAssertEqual(SkiffStorage.testNamespace, appID + ".uitests")
+        let persistent = SkiffStorage(mode: .isolatedPersistent)
+        XCTAssertEqual(persistent.namespace, appID + ".uitests")
+        XCTAssertEqual((persistent.makeSessionStore() as? KeychainStore)?.service, appID + ".uitests")
+    }
+
+    @MainActor func testHostedAppNeverUsesProductionStorage() async throws {
+        let storage = SkiffStorage.current
+        XCTAssertEqual(storage.mode, .isolatedFresh, "XCTest must isolate the actual app host before SkiffApp.init")
+        let namespace = try XCTUnwrap(storage.namespace)
+        XCTAssertTrue(namespace.hasPrefix(SkiffStorage.testNamespace + "."))
+        XCTAssertNotEqual(namespace, SkiffStorage.productionKeychainService)
+        XCTAssertEqual(KeychainStore(service: SkiffStorage.productionKeychainService).service, namespace)
+        XCTAssertTrue(storage.makeSessionStore() is EphemeralSessionStore)
+        XCTAssertEqual(SkiffStorage(mode: .production).mode, .isolatedFresh)
+        XCTAssertEqual(SkiffStorage.mode(environment: ["XCTestConfigurationFilePath": "/fixture"], arguments: []), .isolatedFresh)
+        XCTAssertEqual(SkiffStorage.mode(environment: ["XCTestSessionIdentifier": "fixture"], arguments: ["--ui-testing"]), .isolatedFresh)
+        XCTAssertEqual(SkiffStorage.mode(environment: [:], arguments: ["--preview"]), .isolatedFresh)
+        XCTAssertEqual(SkiffStorage.mode(environment: [:], arguments: ["--ui-testing-fresh"]), .isolatedFresh)
+        XCTAssertEqual(SkiffStorage.mode(environment: [:], arguments: ["--ui-testing"]), .isolatedPersistent)
+        XCTAssertEqual(SkiffStorage.mode(environment: [:], arguments: []), .production)
+
+        // Use the identical dependency factory invoked by SkiffApp.init.
+        let (p, app) = SkiffApp.makeDependencies()
+        XCTAssertTrue(p.defaults === storage.defaults)
+        XCTAssertTrue(app.transfers.defaults === storage.defaults)
+        XCTAssertEqual(app.storage.namespace, namespace)
+        let avatarDirectory = await app.avatarCache.directory
+        XCTAssertEqual(avatarDirectory, storage.cachesDirectory.appendingPathComponent("SkiffBotAvatars", isDirectory: true))
+        let disk = TransferDisk(scope: "isolation-fixture")
+        XCTAssertEqual(disk.archive, storage.documentsDirectory)
+        XCTAssertTrue(disk.root.path.hasPrefix(storage.temporaryDirectory.path + "/"))
+        for directory in [storage.documentsDirectory, storage.cachesDirectory, storage.applicationSupportDirectory, storage.temporaryDirectory] {
+            XCTAssertTrue(directory.path.contains("/SkiffAutomation/" + namespace + "/"))
+        }
+        XCTAssertEqual(app.authScreenState, .loading)
+        await app.restore()
+        XCTAssertEqual(app.authScreenState, .signedOut)
+        let marker = "host-isolation-marker-" + UUID().uuidString
+        p.defaults.set("isolated", forKey: marker)
+        defer { p.defaults.removeObject(forKey: marker) }
+        XCTAssertEqual(storage.defaults.persistentDomain(forName: namespace)?[marker] as? String, "isolated")
+        await app.startPreview()
+        XCTAssertEqual(app.authScreenState, .signedIn)
+        await app.signOut()
+        XCTAssertEqual(app.authScreenState, .signedOut)
+    }
+
+    @MainActor func testAcceptanceReusesDedicatedLoginAndFreshTestsDoNotClearIt() async throws {
+        let testID = UUID().uuidString
+        let persistent = SkiffStorage(mode: .isolatedPersistent, testID: "reuse-" + testID)
+        let fresh = SkiffStorage(mode: .isolatedFresh, testID: "fresh-" + testID)
+        let persistentNamespace = try XCTUnwrap(persistent.namespace)
+        let freshNamespace = try XCTUnwrap(fresh.namespace)
+        XCTAssertNotEqual(persistentNamespace, freshNamespace)
+        XCTAssertNotEqual(persistent.cachesDirectory, fresh.cachesDirectory)
+        let store = persistent.makeSessionStore()
+        defer {
+            try? store.clear()
+            persistent.defaults.removePersistentDomain(forName: persistentNamespace)
+            fresh.defaults.removePersistentDomain(forName: freshNamespace)
+        }
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let session = AuthSession(token: "isolated-fixture-token", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin, clientID: gateway.clientID)
+        try store.write(session)
+        let originalPreferences = Preferences(defaults: persistent.defaults)
+        originalPreferences.language = .en
+        let reopened = SkiffStorage(mode: .isolatedPersistent, testID: "reuse-" + testID)
+        let prefs = Preferences(defaults: reopened.defaults)
+        XCTAssertEqual(prefs.installationID, originalPreferences.installationID)
+        XCTAssertEqual(prefs.language, .en)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let lock = NSLock()
+        var loginRequests = 0
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            if path.hasPrefix("/login") || path.hasPrefix("/oauth2") {
+                lock.withLock { loginRequests += 1 }
+                XCTFail("A valid session must not request another verification code")
+                return (400, Data())
+            }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "fixture"]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Isolated device", "online": true, "engines": []]]]
+                for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            default: XCTFail("Unexpected path: \(path)"); return (500, Data())
+            }
+        }
+        let resumed = AppState(preferences: prefs, gateway: gateway, transport: MockProtocol.session(), storage: reopened)
+        await resumed.setSceneActive(false)
+        var signInAttempts = 0
+        try await AuthAcceptance.preparePostLogin(resumed) { signInAttempts += 1 }
+        XCTAssertEqual(resumed.authScreenState, .signedIn)
+        XCTAssertEqual(resumed.session, session)
+        XCTAssertEqual(signInAttempts, 0)
+        XCTAssertEqual(lock.withLock { loginRequests }, 0)
+        XCTAssertEqual(AuthScreenState.detectAuthState { $0 == "skiff-auth-state-signed-in" }, .signedIn)
+        XCTAssertEqual(AuthScreenState.detectAuthState { $0 == "skiff-auth-state-signed-out" }, .signedOut)
+        XCTAssertEqual(AuthScreenState.detectAuthState { $0 == "skiff-auth-state-loading" }, .loading)
+        XCTAssertEqual(AuthScreenState.detectAuthState { $0 == "skiff-auth-state-signed-in-isolated" }, .signedIn)
+        XCTAssertEqual(AuthScreenState.detectAuthState { $0 == "skiff-auth-state-signed-out-isolated" }, .signedOut)
+        XCTAssertNotEqual(AuthScreenState.signedIn.identifier(isIsolated: true), AuthScreenState.signedIn.identifier(isIsolated: false))
+        XCTAssertNil(AuthScreenState.detectAuthState { _ in true })
+        XCTAssertNil(AuthScreenState.detectAuthState { _ in false })
+
+        let freshPreferences = Preferences(defaults: fresh.defaults)
+        let blank = AppState(preferences: freshPreferences, gateway: gateway, transport: MockProtocol.session(), storage: fresh)
+        await blank.restore()
+        XCTAssertEqual(blank.authScreenState, .signedOut)
+        try await AuthAcceptance.preparePostLogin(blank) {
+            signInAttempts += 1
+            await blank.startPreview()
+        }
+        XCTAssertEqual(signInAttempts, 1)
+        XCTAssertEqual(blank.authScreenState, .signedIn)
+        await blank.signOut()
+        XCTAssertEqual(blank.authScreenState, .signedOut)
+        // Fresh logout must not alter even the independent persistent automation account.
+        XCTAssertEqual(try reopened.makeSessionStore().read(), session)
+        XCTAssertEqual(Preferences(defaults: reopened.defaults).language, .en)
+        XCTAssertEqual(lock.withLock { loginRequests }, 0)
+    }
+
+    @MainActor func testIdentityLoginErrorMessagesAndHTTPDetails() async throws {
+        let defaults = UserDefaults(suiteName: "skiff.login.errors." + UUID().uuidString)!
+        let p = Preferences(defaults: defaults)
+        let client = HTTPClient(gateway: try Gateway(Gateway.local), transport: MockProtocol.session())
+        let account = ("账号未开通或已停用，请检查登录信息或联系管理员。", "This account is inactive. Check your sign-in details or contact your administrator.")
+        let identifier = ("请检查邮箱地址或手机号。", "Check your email address or phone number.")
+        let verification = ("验证码错误或已过期，请核对后重试或重新获取。", "Verification code is invalid or expired. Check it or request a new code.")
+        let challenge = ("登录验证已失效，请重新发送验证码。", "Sign-in session expired. Please request a new verification code.")
+        let rate = ("发送过于频繁，请稍后再试。", "Too many requests. Please try again later.")
+        let retry = ("发送过于频繁，请 90 秒后再试。", "Too many requests. Try again in 90s.")
+        let delivery = ("验证码发送失败，请稍后重试。", "Could not send the verification code. Please try again later.")
+        let network = ("网络连接失败或服务暂不可用，请检查网络后稍后重试。", "Network error or service unavailable. Check your connection and try again.")
+        let fallback = ("登录失败，请检查登录信息或重新发送验证码。", "Sign-in failed. Check your sign-in details or request a new code.")
+        func check(_ error: Error, _ expected: (String, String), file: StaticString = #filePath, line: UInt = #line) {
+            p.language = .zh; XCTAssertEqual(p.message(error), expected.0, file: file, line: line)
+            p.language = .en; XCTAssertEqual(p.message(error), expected.1, file: file, line: line)
+        }
+        let scenarios: [(Int, [String: String], String?, (String, String))] = [
+            (400, ["error": "identifier must be a valid email address or phone number"], nil, identifier),
+            (400, ["error": "identifier is required"], nil, identifier),
+            (400, ["error": "invalid_grant", "error_description": "user not found or disabled", "code": "business_error"], nil, account),
+            (401, ["error": "account disabled"], nil, account),
+            (403, ["error_description": "account not active"], nil, account),
+            (400, ["code": "not registered"], nil, account),
+            (400, ["error": "not enabled"], nil, account),
+            (403, ["error": "registration disabled"], nil, account),
+            (403, ["code": "registration_disabled"], nil, account),
+            (400, ["error": "auto_registration"], nil, account),
+            (401, ["error": "access_denied"], nil, account),
+            (400, ["error": "invalid_grant", "error_description": "invalid verification code", "code": "business_error"], nil, verification),
+            (400, ["error": "invalid_grant"], nil, verification),
+            (400, ["error": "verification code does not match"], nil, verification),
+            (400, ["error_description": "verification code expired"], nil, verification),
+            (400, ["code": "invalid_verification_code"], nil, verification),
+            (400, ["error": "invalid login challenge"], nil, challenge),
+            (409, ["error": "login_context_expired"], nil, challenge),
+            (429, ["error": "rate limit"], "90", retry),
+            (429, [:], nil, rate),
+            (429, [:], "invalid", rate),
+            (400, ["error": "too soon"], nil, rate),
+            (400, ["error": "rate limit"], nil, rate),
+            (400, ["error": "too many requests"], nil, rate),
+            (502, ["error_description": "delivery failed"], nil, delivery),
+            (500, [:], nil, network),
+            (503, [:], nil, network),
+            (400, ["error": "server_error"], nil, network),
+            (400, ["error": "temporarily unavailable"], nil, network),
+            (400, ["error_description": "persist verification code"], nil, network),
+            (400, ["error": "unknown error"], nil, fallback)
+        ]
+        defer { MockProtocol.responseHeaders = [:] }
+        for (status, fields, header, expected) in scenarios {
+            MockProtocol.responseHeaders = header.map { ["Retry-After": $0] } ?? [:]
+            MockProtocol.respond = { _ in (status, MockProtocol.json(fields)) }
+            do {
+                _ = try await client.request("/login", method: "POST")
+                XCTFail("Expected HTTP \(status)")
+            } catch SkiffError.http(let actualStatus, let payload) {
+                XCTAssertEqual(actualStatus, status)
+                let details = try XCTUnwrap(IdentityHTTPFailure.decode(payload))
+                XCTAssertEqual(details.error, fields["error"])
+                XCTAssertEqual(details.error_description, fields["error_description"])
+                XCTAssertEqual(details.code, fields["code"])
+                XCTAssertEqual(details.retryAfter, header.flatMap { Int($0) })
+                check(SkiffError.http(actualStatus, payload), expected)
+            } catch { XCTFail("Expected compatible HTTP error, got \(error)") }
+        }
+        check(SkiffError.noChallenge, challenge)
+        check(SkiffError.invalidCallback, challenge)
+        check(URLError(.notConnectedToInternet), network)
+        check(SkiffError.http(400, "unknown"), fallback)
+        check(SkiffError.http(400, "invalid_grant"), verification)
+    }
+
+    @MainActor func testLoginRetryAfterAndAcceptedChallenge() async throws {
+        let p = Preferences(defaults: UserDefaults(suiteName: "skiff.login.retry." + UUID().uuidString)!)
+        let app = AppState(preferences: p, store: MemoryStore(), transport: MockProtocol.session())
+        let address = "fixture@example.test"
+        var sendStatus = 429
+        MockProtocol.responseHeaders = ["Retry-After": "125"]
+        defer { MockProtocol.responseHeaders = [:] }
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/oauth2/authorize": return (200, MockProtocol.json(["login_challenge": "challenge"]))
+            case "/login/codes": return sendStatus == 429 ? (429, MockProtocol.json(["error": "too soon"])) : (200, MockProtocol.json(["status": "accepted"]))
+            case "/login": return (429, MockProtocol.json(["error": "rate limit"]))
+            default: XCTFail("Unexpected request"); return (500, Data())
+            }
+        }
+        await app.sendCode(address)
+        XCTAssertEqual(app.loginRetryAfter, 125)
+        XCTAssertEqual(app.challengeIdentifier, "")
+        sendStatus = 200
+        await app.sendCode(address)
+        XCTAssertNil(app.loginRetryAfter)
+        XCTAssertNil(app.error)
+        XCTAssertEqual(app.challengeIdentifier, address)
+        await app.login(identifier: address, code: "123456")
+        XCTAssertEqual(app.loginRetryAfter, 125)
+        XCTAssertNotNil(app.error)
+    }
+
+    @MainActor func testAcceptedLoginFooterNativeScreens() async throws {
+        let key = "skiff.login.screens." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), transport: MockProtocol.session())
+        let address = "fixture@example.test"
+        MockProtocol.respond = { request in
+            if request.url?.path == "/oauth2/authorize" {
+                return (200, MockProtocol.json(["login_challenge": "challenge"]))
+            }
+            XCTAssertEqual(request.url?.path, "/login/codes")
+            return (200, MockProtocol.json(["status": "accepted"]))
+        }
+        await app.sendCode(address)
+        XCTAssertEqual(app.challengeIdentifier, address)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for language in [Language.zh, .en] {
+            p.language = language
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                window.rootViewController = UIHostingController(rootView: LoginView(initialAddress: address)
+                    .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                    .tint(LinearStyle.accent))
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(400))
+                window.layoutIfNeeded()
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Accepted login - \(language.rawValue) - \(style == .dark ? "Dark" : "Light")"
+                attachment.lifetime = .keepAlways; add(attachment)
+            }
+        }
+    }
+
+    func testPhoneNumbersMatchIdentityIdentifierContract() throws {
+        let uk = try XCTUnwrap(PhoneRegion.all.first { $0.id == "GB" })
+        let italy = try XCTUnwrap(PhoneRegion.all.first { $0.id == "IT" })
+        let hongKong = try XCTUnwrap(PhoneRegion.all.first { $0.id == "HK" })
+        XCTAssertEqual(PhoneRegion.china.identifier(for: "138 0000 0000"), "13800000000")
+        XCTAssertEqual(uk.identifier(for: "+86 (138) 0000-0000"), "13800000000")
+        XCTAssertEqual(uk.identifier(for: "07700 900123"), "+447700900123")
+        XCTAssertEqual(PhoneRegion.china.identifier(for: "+44 (7700) 900123"), "+447700900123")
+        XCTAssertEqual(italy.identifier(for: "06 1234 5678"), "+390612345678")
+        XCTAssertEqual(hongKong.identifier(for: "5123 4567"), "+85251234567")
+        XCTAssertNil(PhoneRegion.china.identifier(for: "01234567890"))
+        XCTAssertNil(PhoneRegion.china.identifier(for: "13800000000 ext 4"))
+        XCTAssertNil(uk.identifier(for: "090"))
+        XCTAssertNil(uk.identifier(for: "1234567890123456"))
+    }
+
+    func testPhoneLoginUsesIdentityChallengeAndRejectsIncorrectCode() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        let region = try XCTUnwrap(PhoneRegion.all.first { $0.id == "GB" })
+        let number = try XCTUnwrap(region.identifier(for: "07700 900123"))
+        var state = ""
+        var challenge = ""
+        var tokenExchanges = 0
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/oauth2/authorize":
+                let params = query(request.url?.query ?? "")
+                state = params["state"] ?? ""
+                challenge = params["code_challenge"] ?? ""
+                XCTAssertEqual(params["code_challenge_method"], "S256")
+                return (200, MockProtocol.json(["login_challenge": "phone-challenge"]))
+            case "/login/codes", "/login":
+                let fields = try JSONSerialization.jsonObject(with: body(request)) as? [String: String]
+                XCTAssertEqual(fields?["identifier"], "+447700900123")
+                XCTAssertEqual(fields?["login_challenge"], "phone-challenge")
+                if request.url?.path == "/login/codes" { return (200, MockProtocol.json(["status": "accepted"])) }
+                guard fields?["verification_code"] == "123456" else {
+                    return (400, MockProtocol.json(["error": "invalid verification code"]))
+                }
+                return (200, MockProtocol.json(["redirect_uri": gateway.redirect,
+                                               "response_parameters": ["state": state, "code": "phone-authorization"]]))
+            case "/oauth2/token":
+                tokenExchanges += 1
+                let params = query(String(decoding: body(request), as: UTF8.self))
+                XCTAssertEqual(params["code"], "phone-authorization")
+                let verifier = try XCTUnwrap(params["code_verifier"])
+                XCTAssertEqual(PKCE(verifier: verifier, state: "", nonce: "").challenge, challenge)
+                return (200, MockProtocol.json(["access_token": "mock-phone-token", "expires_in": 3600]))
+            default:
+                XCTFail("Unexpected local fixture request")
+                return (500, Data())
+            }
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        try await auth.sendCode(number)
+        do {
+            _ = try await auth.login(identifier: number, code: "000000")
+            XCTFail("Incorrect code was accepted")
+        } catch SkiffError.http(let status, let payload) {
+            XCTAssertEqual(status, 400)
+            XCTAssertEqual(IdentityHTTPFailure.decode(payload)?.error, "invalid verification code")
+        }
+        XCTAssertNil(store.session)
+        XCTAssertEqual(tokenExchanges, 0)
+        let session = try await auth.login(identifier: number, code: "123456")
+        XCTAssertEqual(store.session, session)
+        XCTAssertEqual(tokenExchanges, 1)
+    }
+
+    @MainActor func testMemberRowTogglesIndependentlyAndOpensFreshChatWithoutVisibleHistory() async throws {
+        let now = Date()
+        let first = Conversation(id: "first", botID: "one")
+        let second = Conversation(id: "second", botID: "two")
+        let history = Conversation(id: "historic", botID: "three", lastMessageAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(-25 * 3600)))
+        var rows = MemberConversationExpansion()
+        XCTAssertTrue(rows.isExpanded("one"))
+        XCTAssertTrue(rows.isExpanded("two"))
+        XCTAssertEqual(rows.indicator("one", visibleSessions: [first]), .expanded)
+        XCTAssertNil(rows.collapsedCount("one", visibleSessions: [first]))
+        XCTAssertEqual(rows.indicator("two", visibleSessions: [second]), .expanded)
+        XCTAssertEqual(rows.indicator("empty", visibleSessions: []), .newChat)
+        XCTAssertNil(rows.collapsedCount("empty", visibleSessions: []))
+        XCTAssertEqual(rows.entries("one", visibleSessions: [first, second]), [.conversation(first), .conversation(second)])
+        XCTAssertNil(rows.tap("one", visibleSessions: [first]))
+        XCTAssertFalse(rows.isExpanded("one"))
+        XCTAssertEqual(rows.indicator("one", visibleSessions: [first]), .collapsed)
+        XCTAssertEqual(rows.collapsedCount("one", visibleSessions: [first, second]), 2)
+        XCTAssertNil(rows.collapsedCount("one", visibleSessions: []))
+        XCTAssertNil(rows.collapsedCount("two", visibleSessions: [second]))
+        XCTAssertEqual(rows.indicator("one", visibleSessions: []), .newChat)
+        XCTAssertEqual(rows.indicator("two", visibleSessions: [second]), .expanded)
+        XCTAssertTrue(rows.entries("one", visibleSessions: [first]).isEmpty)
+        XCTAssertTrue(rows.isExpanded("two"))
+        XCTAssertNil(rows.tap("two", visibleSessions: [second]))
+        XCTAssertFalse(rows.isExpanded("two"))
+        XCTAssertNil(rows.tap("one", visibleSessions: [first]))
+        XCTAssertNil(rows.tap("two", visibleSessions: [second]))
+        XCTAssertTrue(rows.isExpanded("one"))
+        XCTAssertTrue(rows.isExpanded("two"))
+        XCTAssertNil(rows.collapsedCount("one", visibleSessions: [first]))
+        XCTAssertNil(rows.collapsedCount("two", visibleSessions: [second]))
+        let short = Conversation.shortlist([history], now: now)
+        XCTAssertTrue(short.isEmpty)
+        XCTAssertEqual(rows.indicator("three", visibleSessions: short), .newChat)
+        XCTAssertTrue(rows.entries("three", visibleSessions: short).isEmpty)
+        let destination = rows.tap("three", visibleSessions: short)
+        XCTAssertEqual(destination, Destination(id: "three", conversation: nil, startNewSession: true))
+        XCTAssertNil(destination?.initialSession(in: [history]))
+        // Even if a recent conversation arrives before the navigation completes, do not select it.
+        XCTAssertNil(destination?.initialSession(in: [history, Conversation(id: "newly-synced", botID: "three")]))
+        XCTAssertEqual(Destination(id: "three", conversation: history.id).initialSession(in: [history]), history.id)
+        XCTAssertEqual(rows.tap("empty", visibleSessions: []), Destination(id: "empty", conversation: nil, startNewSession: true))
+        XCTAssertTrue(rows.isExpanded("one"))
+        XCTAssertTrue(rows.isExpanded("two"))
+
+        let p = Preferences(defaults: UserDefaults(suiteName: "skiff.member.open." + UUID().uuidString)!)
+        let app = AppState(preferences: p, store: MemoryStore())
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let previous = app.conversations(for: bot.id)
+        let newChat = Destination(id: bot.id, conversation: nil, startNewSession: true)
+        let created = await newChat.creatingSessionIfNeeded(in: app)
+        let result = try XCTUnwrap(created)
+        let sessionID = try XCTUnwrap(result.conversation)
+        XCTAssertNotEqual(sessionID, previous.first?.id)
+        XCTAssertEqual(app.conversations(for: bot.id).count, previous.count)
+        XCTAssertEqual(app.newChat(bot.id), sessionID)
+        XCTAssertEqual(result.initialSession(in: app.conversations(for: bot.id)), sessionID)
+        XCTAssertFalse(result.startNewSession)
+    }
+    @MainActor func testCollaborationDeltaAndBackgroundFollowup() async throws {
+        let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let app = AppState(preferences: preferences)
+        await app.startPreview(includeCollaborations: true)
+        let origin = try XCTUnwrap(app.conversations.first { $0.id == "collab-origin" })
+        let target = try XCTUnwrap(app.conversations.first { $0.id == "target-waiting_user" })
+        XCTAssertEqual(Set(origin.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).collaborations.map(\.id)), ["running"])
+        XCTAssertNil(origin.pendingCard)
+        XCTAssertFalse(origin.foregroundBusy)
+        XCTAssertEqual(origin.attentionEntries(collaborations: app.workspace.collaborations).first?.target?.target_session_id, target.id)
+        XCTAssertEqual(target.attentionEntries(collaborations: app.workspace.collaborations).map(\.id), ["delivery-question"])
+        let bot = try XCTUnwrap(app.workspace.bots.first { $0.id == target.bot_id })
+        let sent = await app.send(bot: bot, conversation: target.id, message: "Progress?", dispatch: false, agent: nil)
+        XCTAssertTrue(sent)
+        XCTAssertEqual(app.conversations.first { $0.id == target.id }?.pendingCard?.id, "delivery-question")
+        var updated = try XCTUnwrap(app.workspace.collaborations.first { $0.status == "running" })
+        updated.status = "completed"; updated.result_summary = "All checks passed"
+        let payload = try JSONEncoder().encode([updated])
+        let delta = try JSONSerialization.data(withJSONObject: ["cursor":"2","collaborations":JSONSerialization.jsonObject(with: payload)])
+        let merged = try JSONDecoder().decode(Repository.Snapshot.self, from: delta).applying(to: app.workspace)
+        XCTAssertEqual(merged.collaborations.map(\.summary), ["All checks passed"])
+        XCTAssertEqual(merged.sessionChanges, [])
+        XCTAssertEqual(merged.sessions, app.workspace.sessions)
+    }
+    @MainActor func testSendsAreBoundToSessionAndKeepLaterDrafts() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let subject = UUID().uuidString
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: subject)
+        let started = expectation(description: "First session reached chat endpoint")
+        let release = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var submitted: [String: String] = [:]
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let member = ["id": "b","name": "Bot","persona": "","model": "","thinking": "","default_engine": ""]
+                let sessions = ["s", "second"].map { ["id": $0,"bot_id": "b"] }
+                return (200, MockProtocol.json(["cursor": "same","bots": [member],"items": [],"projects": [],"groups": [],"skills": [],
+                                               "workers": [],"connectors": [],"sessions": sessions,
+                                               "nodes": [["node_id":localID,"name":"Device","online":true,"engines":[]]]]))
+            case "/api/v1/bots/b/chat":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                let id = try XCTUnwrap(fields["session_id"] as? String)
+                let message = try XCTUnwrap(fields["message"] as? String)
+                XCTAssertEqual(fields["delivery"] as? String, "queue")
+                lock.withLock { submitted[message] = id }
+                if message == "First" { started.fulfill(); _ = release.wait(timeout: .now() + 5) }
+                if message == "Queued followup" {
+                    return (202, MockProtocol.json(["session_id": id, "message_id": "queued", "queued": true,
+                        "session": ["id": id, "bot_id": "b", "active_turn_id": "remote", "status": "running"],
+                        "message": ["id": "queued", "role": "user", "content": message, "status": "queued"]]))
+                }
+                return (200, MockProtocol.json(["session_id": id, "text": "Reply"]))
+            case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
+            default: XCTFail("Unexpected request " + (request.url?.path ?? "")); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        app.setDraftText("First", sessionID: "s")
+        let first = Task { await app.send(bot: bot, conversation: "s", message: "First", dispatch: false, agent: nil) }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertFalse(app.busy)
+        XCTAssertNil(app.unsentMessages["s"], "Composer text must clear immediately when sending starts")
+        XCTAssertFalse(app.turnIsActive(in: try XCTUnwrap(app.conversations.first { $0.id == "s" })), "Only an observed active_turn_id identifies a model turn")
+        XCTAssertFalse(app.turnIsActive(in: try XCTUnwrap(app.conversations.first { $0.id == "second" })))
+        app.setDraftText("Edited while sending", sessionID: "s")
+        app.setDraftText("Second", sessionID: "second")
+        let next = Task { await app.send(bot: bot, conversation: "s", message: "Queued followup", dispatch: false, agent: nil) }
+        let other = Task { await app.send(bot: bot, conversation: "second", message: "Second", dispatch: false, agent: nil) }
+        await Task.yield()
+        release.signal()
+        let firstSent = await first.value
+        let otherSent = await other.value
+        let nextSent = await next.value
+        XCTAssertTrue(firstSent && otherSent && nextSent)
+        XCTAssertEqual(lock.withLock { submitted }, ["First":"s","Queued followup":"s","Second":"second"])
+        XCTAssertTrue(app.conversations.first { $0.id == "s" }?.messages.contains { $0.id == "queued" && $0.status == "queued" } == true)
+        XCTAssertEqual(app.unsentMessages["s"], "Edited while sending")
+        XCTAssertNil(app.unsentMessages["second"])
+        let s = try XCTUnwrap(app.conversations.first { $0.id == "s" })
+        func event(_ kind: String, seq: Int) throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": String(seq), "type": "chat.stream." + kind, "user_id": subject, "resource_type": "session",
+                "resource_id": "s", "occurred_at": Conversation.now(), "payload": ["session_id": "s","bot_id": "b","turn_id": "remote","seq": seq]
+            ]))
+        }
+        await app.receiveWorkspaceEvent(try event("start", seq: 0))
+        XCTAssertTrue(app.turnIsActive(in: s))
+        await app.receiveWorkspaceEvent(try event("end", seq: 1))
+        XCTAssertFalse(app.turnIsActive(in: s))
+    }
+
+    @MainActor func testCancelCollaborationUsesDeltaAndPreservesOriginalCard() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let subject = UUID().uuidString
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: subject)
+        let collaboration = ["id": "job", "kind": "ask", "from_bot_id": "a", "to_bot_id": "b",
+                             "origin_session_id": "origin", "target_session_id": "target", "title": "Review", "status": "running"]
+        let card: [String: Any] = ["kind": "bot-collaboration", "collaboration": collaboration]
+        let message: [String: Any] = ["id": "original-card", "role": "assistant", "content": "", "question_card": card]
+        let members = ["a", "b"].map { ["id": $0, "name": $0, "persona": "", "model": "", "thinking": "", "default_engine": ""] }
+        var fullReads = 0
+        var calls: [String] = []
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                fullReads += 1
+                let sessions: [[String: Any]] = [["id": "origin","bot_id": "a","messages": [message]],
+                                                  ["id": "target","bot_id": "b","source_bot_id": "a","collaboration_id": "job"],
+                                                  ["id": "worker-wait","bot_id": "a","status": "running","needs_you": true,
+                                                   "workers": [["id": "waiting-worker","status": "waiting_user"]]]]
+                return (200, MockProtocol.json(["cursor": "before","bots": members,"sessions": sessions,"collaborations": [collaboration],
+                                                "items": [],"projects": [],"groups": [],"skills": [],"workers": [],"connectors": [],
+                                                "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/collaborations/job/cancel":
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+                calls.append("cancel")
+                return (200, MockProtocol.json(["status": "canceled"]))
+            case "/api/v1/workspace/delta":
+                XCTAssertEqual(request.url?.query, "since=before")
+                calls.append("delta")
+                return (200, MockProtocol.json(["cursor": "after","collaborations": [collaboration.merging(["status": "canceled"]) { _, new in new }]]))
+            default: XCTFail("Unexpected request " + (request.url?.path ?? "")); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let started = try XCTUnwrap(app.workspace.collaborations.first)
+        XCTAssertEqual(app.chatConversation("origin")?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).collaborations.map(\.id), [started.id])
+        await app.cancelCollaboration(started)
+        XCTAssertEqual(app.workspace.collaborations.first?.status, "canceled")
+        XCTAssertEqual(app.chatConversation("origin")?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
+        XCTAssertEqual(app.conversations.first { $0.id == "origin" }?.messages.first?.id, "original-card")
+        XCTAssertEqual(fullReads, 1)
+        XCTAssertEqual(calls, ["cancel", "delta"])
+    }
+
+    func testIndependentAttentionCardsKeepTheirMessageIDs() {
+        var conversation = Conversation(id: "origin", botID: "bot")
+        func card(_ kind: String, _ id: String) -> ChatMessage {
+            var message = ChatMessage(id: id, user: false, content: "")
+            message.question_card = QuestionCard(kind: kind, title: kind, name: "", description: "", fields: [], selections: nil)
+            return message
+        }
+        var route = ChatMessage(id: "route", user: false, content: "Select a device")
+        route.execution_route = .init(status: "ready", message: "Select a device")
+        let item = Item(id: "action", title: "Review", status: "needs-you")
+        var linked = ChatMessage(id: "linked", user: false, content: "Review")
+        linked.item_id = item.id
+        conversation.messages = [card("project-relation","replaced"), route, card("group-bootstrap","group"),
+                                 card("project-relation","project"), linked, ChatMessage(user: true, content: "Progress?")]
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [item]).map(\.id), ["route","group","project","linked"])
+        conversation.messages[3].card_status = "confirmed"
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [item]).map(\.id), ["route","group","linked"])
+    }
+
+    @MainActor func testWorkerFollowupAndReceiptInOriginalConversation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        let created = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(created)
+        let sent = await app.send(bot: bot, conversation: id, message: "Review the release notes", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        XCTAssertTrue(sent)
+        let started = await app.confirmExecution(sessionID: id, nodeID: "cloud")
+        XCTAssertTrue(started)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(app.conversations.first { $0.id == id }?.workers?.first?.status, "running")
+        let question = "Which section are you reviewing?"
+        let pendingReply = Task { await app.send(bot: bot, conversation: id, message: question, dispatch: false, agent: nil) }
+        // Preview replies now stream asynchronously. Inspect the task while the
+        // follow-up is still running rather than waiting for both to finish.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(app.chatConversation(id)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).workers.count, 1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = UIHostingController(rootView: NavigationStack { BotChat(bot: bot, requestedSession: id) }
+            .environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
+        window.makeKeyAndVisible()
+        func capture(_ name: String) {
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        capture("Worker follow-up")
+        let asked = await pendingReply.value
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .seconds(2))
+        let final = try XCTUnwrap(app.conversations.first { $0.id == id })
+        XCTAssertTrue(final.messages.contains { $0.user && $0.content == question })
+        let receipt = try XCTUnwrap(final.messages.compactMap { $0.workers?.first }.first)
+        XCTAssertEqual(receipt.status, "succeeded")
+        XCTAssertFalse((receipt.summary ?? "").isEmpty)
+        XCTAssertEqual(app.chatConversation(id)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
+        capture("Worker receipt")
+    }
+
+    @MainActor func testSessionStatusRingFourStatesAndPriority() {
+        let running = SessionRingState(status: "running", needsYou: false, unread: false)
+        XCTAssertEqual(running, .running)
+        XCTAssertEqual(running.color, SkiffTheme.statusRunning)
+        XCTAssertEqual(running.trimEnd, 0.72)
+        for needsYou in [false, true] {
+            for unread in [false, true] {
+                XCTAssertEqual(SessionRingState(status: "running", needsYou: needsYou, unread: unread), needsYou ? .needsYou : running)
+            }
+        }
+
+        let attention = SessionRingState(status: "idle", needsYou: true, unread: false)
+        XCTAssertEqual(attention, .needsYou)
+        XCTAssertEqual(attention.color, SkiffTheme.statusAttention)
+        XCTAssertEqual(attention.trimEnd, 0.75)
+        for status in ["idle", "done", "completed", "succeeded"] {
+            XCTAssertEqual(SessionRingState(status: status, needsYou: true, unread: true), attention)
+            XCTAssertEqual(SessionRingState(status: status, needsYou: true, unread: false), attention)
+            let unread = SessionRingState(status: status, needsYou: false, unread: true)
+            XCTAssertEqual(unread, .completedUnread)
+            XCTAssertEqual(unread.color, SkiffTheme.statusComplete)
+            XCTAssertEqual(unread.trimEnd, 1)
+            let read = SessionRingState(status: status, needsYou: false, unread: false)
+            XCTAssertEqual(read, .completedRead)
+            XCTAssertEqual(read.color, SkiffTheme.statusCompleteRead.opacity(0.65))
+            XCTAssertEqual(read.trimEnd, 1)
+        }
+
+        var conversation = Conversation(botID: "member")
+        XCTAssertEqual(SessionStatusRing(conversation: conversation).status, .completedRead, "A new empty conversation is read")
+        conversation.has_unread = true
+        XCTAssertEqual(SessionStatusRing(conversation: conversation).status, .completedUnread)
+        conversation.has_unread = false
+        conversation.unread_count = 1
+        XCTAssertEqual(SessionStatusRing(conversation: conversation).status, .completedUnread, "Either unread field is sufficient")
+        conversation.markRead()
+        XCTAssertEqual(SessionStatusRing(conversation: conversation).status, .completedRead)
+    }
+
+    @MainActor func testSidebarSessionStatusUsesVisibleShortlist() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview(includeCollaborations: true)
+        let origin = try XCTUnwrap(app.conversations.first { $0.id == "collab-origin" })
+        let statuses = app.workspace.collaborations
+        var row = origin
+        row.status = "idle"
+        row.needs_you = false
+        row.unread_count = 0
+        row.has_unread = false
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: statuses), .needsYou)
+        let target = try XCTUnwrap(app.conversations.first { $0.id == "target-waiting_user" })
+        var targetWithoutProjection = target
+        targetWithoutProjection.needs_you = false
+        XCTAssertEqual(SidebarSessionStatus.resolve(targetWithoutProjection, collaborations: statuses), .needsYou)
+        let running = statuses.filter(\.executing)
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: running), .running)
+        var oneWay = try XCTUnwrap(statuses.first { $0.status == "waiting_user" })
+        XCTAssertTrue(try JSONDecoder().decode(BotCollaboration.self, from: JSONEncoder().encode(oneWay)).expectsReply)
+        oneWay.expect_reply = false
+        let decoded = try JSONDecoder().decode(BotCollaboration.self, from: JSONEncoder().encode(oneWay))
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: [decoded]), .completedRead)
+        XCTAssertEqual(SidebarSessionStatus.resolve(targetWithoutProjection, collaborations: [decoded]), .needsYou)
+        XCTAssertFalse(row.attentionEntries(collaborations: [decoded]).contains { $0.target?.id == decoded.id })
+        row.active_turn_id = "turn"
+        row.has_unread = true
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: []), .running)
+        row.active_turn_id = nil
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: []), .completedUnread)
+        row.markRead()
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: []), .completedRead)
+        // Parent rows expose only expansion/navigation, even with high priority shortcuts.
+        var expansion = MemberConversationExpansion()
+        let list = app.sidebarConversations(for: origin.botID)
+        let p = app.preferences
+        p.language = .en
+        XCTAssertEqual(expansion.indicator(origin.botID, visibleSessions: list).accessibilityValue(p), "Expanded")
+        XCTAssertNil(expansion.tap(origin.botID, visibleSessions: list))
+        XCTAssertEqual(expansion.indicator(origin.botID, visibleSessions: list).accessibilityValue(p), "Collapsed")
+        XCTAssertTrue(expansion.entries(origin.botID, visibleSessions: list).isEmpty)
+        p.language = .zh
+        XCTAssertEqual(expansion.indicator(origin.botID, visibleSessions: list).accessibilityValue(p), "已折叠")
+        XCTAssertNil(expansion.tap(origin.botID, visibleSessions: list))
+        XCTAssertEqual(expansion.indicator(origin.botID, visibleSessions: list).accessibilityValue(p), "已展开")
+
+        let bot = try XCTUnwrap(app.workspace.bots.first { app.sidebarConversations(for: $0.id).isEmpty })
+        let draft = try XCTUnwrap(app.newChat(bot.id))
+        XCTAssertNotNil(app.newChatDraft(for: draft))
+        XCTAssertTrue(app.sidebarConversations(for: bot.id).isEmpty)
+        let originList = app.sidebarConversations(for: origin.botID)
+        XCTAssertTrue(originList.contains { $0.id == origin.id })
+        XCTAssertTrue(app.collapseConversation(origin.id, confirmed: true))
+        XCTAssertFalse(app.sidebarConversations(for: origin.botID).contains { $0.id == origin.id })
+    }
+
+    @MainActor func testSessionStatusRingAccessibilityInBothLanguages() {
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let labels: [(SessionRingState, String, String)] = [
+            (.running, "进行中", "Running"),
+            (.needsYou, "需要你", "Needs you"),
+            (.completedUnread, "已完成，未读", "Completed, unread"),
+            (.completedRead, "已完成，已读", "Completed, read"),
+        ]
+        for (state, zh, en) in labels {
+            p.language = .zh
+            XCTAssertEqual(state.accessibilityLabel(p), zh)
+            p.language = .en
+            XCTAssertEqual(state.accessibilityLabel(p), en)
+        }
+    }
+
+    @MainActor func testRunningConversationStatusDoesNotCreateComposerWork() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let first = try XCTUnwrap(app.workspace.bots.first)
+        let second = try XCTUnwrap(app.workspace.bots.last)
+        let a = await app.newConversation(first.id)
+        let b = await app.newConversation(second.id)
+        let firstID = try XCTUnwrap(a)
+        let secondID = try XCTUnwrap(b)
+        let input = AppState.UploadInput(bytes: Data("fixture".utf8), filename: "fixture.txt", mime: "text/plain")
+        await app.uploadAttachments([input], botID: first.id, sessionID: firstID)
+        await app.uploadAttachments([input], botID: second.id, sessionID: secondID)
+        let firstRunning = await app.resetConversationState(firstID, status: "running")
+        let secondRunning = await app.resetConversationState(secondID, status: "running")
+        XCTAssertTrue(firstRunning && secondRunning)
+        XCTAssertEqual(app.chatConversation(firstID)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
+        XCTAssertEqual(app.chatConversation(secondID)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
+        let firstIdle = await app.resetConversationState(firstID, status: "idle")
+        let secondIdle = await app.resetConversationState(secondID, status: "idle")
+        XCTAssertTrue(firstIdle && secondIdle)
+        XCTAssertEqual(app.chatConversation(firstID)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
+        XCTAssertEqual(app.chatConversation(secondID)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).count, 0)
+    }
+
+    @MainActor func testNotificationSnapshotEventsActionsAndAsyncDeleteContract() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let vault = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
+        let notice = UserNotification.preview(resourceID: "member", name: "Member")
+        func raw<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        var dismissed = notice; dismissed.status = "dismissed"
+        var requested: [String] = []
+        MockProtocol.respond = { request in
+            let path = request.url!.path
+            let method = request.httpMethod!
+            let nodes: [[String: Any]] = [["node_id": localID, "name": "Local", "online": true, "engines": []]]
+            switch (method, path) {
+            case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
+            case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
+            case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
+            case ("GET", "/api/v1/llm/v1/models"): return (200, MockProtocol.json(["data": []]))
+            case ("GET", "/api/v1/workspace"):
+                var payload: [String: Any] = ["bots": try raw([Bot(id: "member", name: "Member")]), "nodes": nodes, "notifications": try raw([notice])]
+                for name in ["items", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case ("GET", "/api/v1/notifications"):
+                XCTAssertEqual(request.url?.query, "status=pending")
+                requested.append("list")
+                return (200, MockProtocol.json(["notifications": try raw([notice]), "pending_count": 1]))
+            case ("POST", "/api/v1/notifications/preview-failure/retry"):
+                requested.append("retry")
+                return (202, MockProtocol.json(["status": "accepted", "notification_id": notice.id]))
+            case ("POST", "/api/v1/notifications/preview-failure/dismiss"):
+                requested.append("dismiss")
+                return (200, try JSONEncoder().encode(dismissed))
+            case ("DELETE", "/api/v1/bots/member"):
+                XCTAssertEqual(request.url?.query, "async=1")
+                requested.append("delete")
+                return (202, MockProtocol.json(["status": "accepted", "bot_id": "member", "bot_name": "Member"]))
+            default: XCTFail("Unexpected request: \(method) \(path)"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: gateway, store: vault, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        XCTAssertEqual(app.pendingNotifications, [notice])
+        XCTAssertTrue(app.hasPendingNotifications)
+        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        await app.refreshNotifications()
+        await app.retryNotification(notice)
+        XCTAssertEqual(app.pendingNotificationActions, [notice.id])
+        XCTAssertTrue(app.deletingBotIDs.contains("member"))
+        func event<T: Encodable>(_ type: String, _ payload: T) throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": UUID().uuidString, "type": type, "user_id": "account",
+                "resource_type": type == "toast" ? "bot" : "notification",
+                "resource_id": notice.id, "occurred_at": Conversation.now(), "payload": try raw(payload)
+            ]))
+        }
+        var failed = notice; failed.attempts = 2
+        app.applyNotificationEvent(try event("notification.updated", failed))
+        XCTAssertEqual(app.pendingNotifications.first?.attempts, 2)
+        XCTAssertTrue(app.pendingNotificationActions.isEmpty)
+        XCTAssertTrue(app.deletingBotIDs.isEmpty)
+        await app.dismissNotification(failed)
+        XCTAssertFalse(app.hasPendingNotifications)
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let accepted = await app.deleteBot(bot)
+        XCTAssertTrue(accepted)
+        XCTAssertTrue(app.deletingBotIDs.contains("member"))
+        XCTAssertTrue(app.workspace.bots.contains(bot), "Acceptance is not completion")
+        app.applyNotificationEvent(try event("notification.created", notice))
+        XCTAssertTrue(app.hasPendingNotifications)
+        XCTAssertTrue(app.deletingBotIDs.isEmpty)
+        let toast = OperationToast(kind: "bot.delete", title: "已删除", title_en: "Deleted", message: "完成", message_en: "Done", resource_type: "bot", resource_id: "member", resource_name: "Member", resolved_notification_id: notice.id)
+        app.applyNotificationEvent(try event("toast", toast))
+        XCTAssertFalse(app.hasPendingNotifications)
+        XCTAssertTrue(app.workspace.bots.isEmpty)
+        XCTAssertEqual(app.currentOperationToast, toast)
+        var next = toast; next.title_en = "Another operation"; next.resource_id = "other"
+        app.applyNotificationEvent(try event("toast", next))
+        XCTAssertEqual(app.operationToasts, [toast, next])
+        try await Task.sleep(for: .milliseconds(3000))
+        XCTAssertEqual(app.currentOperationToast, next)
+        try await Task.sleep(for: .milliseconds(2800))
+        XCTAssertNil(app.currentOperationToast)
+        XCTAssertEqual(requested, ["list", "retry", "dismiss", "delete"])
+    }
+
+    func testTabletTabsOnlyCurrentMemberAndAdjacentClose() {
+        let first = SessionTab(botID: "one", sessionID: "a")
+        let second = SessionTab(botID: "two", sessionID: "b")
+        let third = SessionTab(botID: "one", sessionID: "c")
+        let fourth = SessionTab(botID: "two", sessionID: "d")
+        var tabs = SessionTabs()
+        tabs.select(botID: "one", visible: [first, third])
+        XCTAssertEqual(tabs.entries, [first, third])
+        tabs.open(first); tabs.open(third); tabs.open(first)
+        XCTAssertEqual(tabs.entries, [first, third])
+        tabs.close(first)
+        XCTAssertEqual(tabs.active, third)
+        tabs.select(botID: "two", visible: [second, fourth])
+        XCTAssertEqual(tabs.entries, [second, fourth])
+        XCTAssertNil(tabs.active)
+        tabs.open(second); tabs.retain([first, fourth])
+        XCTAssertEqual(tabs.entries, [fourth])
+        XCTAssertEqual(tabs.active, fourth)
+        tabs.close(fourth)
+        XCTAssertTrue(tabs.entries.isEmpty)
+        XCTAssertNil(tabs.active)
+    }
+
+    @MainActor func testEmptyGuideComposerRequiresConcreteConversation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        XCTAssertFalse(BotChat.showsComposer(for: nil))
+        let created = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(created)
+        let session = try XCTUnwrap(app.chatConversation(id))
+        XCTAssertTrue(session.messages.isEmpty)
+        XCTAssertTrue(BotChat.showsComposer(for: session), "An activated local draft can receive a message")
+        var tabs = SessionTabs()
+        let tab = SessionTab(botID: bot.id, sessionID: id)
+        tabs.open(tab, temporary: true)
+        XCTAssertTrue(tabs.close(tab, in: app))
+        XCTAssertNil(tabs.active)
+        XCTAssertFalse(BotChat.showsComposer(for: tabs.active.flatMap { active in app.conversations.first { $0.id == active.sessionID } }))
+        XCTAssertEqual(tabs.lastBotID, bot.id, "The guide can create another chat for the same member")
+    }
+
+    @MainActor func testTabCloseRequiresConfirmationForEachProtectedState() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .zh
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let ordinary = try XCTUnwrap(app.newChat(bot.id))
+        let ordinarySent = await app.send(bot: bot, conversation: ordinary, message: "Read response", dispatch: false, agent: nil)
+        XCTAssertTrue(ordinarySent)
+        await app.markConversationRead(ordinary)
+        let unread = try XCTUnwrap(app.newChat(bot.id))
+        let sent = await app.send(bot: bot, conversation: unread, message: "Unread response", dispatch: false, agent: nil)
+        XCTAssertTrue(sent)
+        let running = try XCTUnwrap(app.newChat(bot.id))
+        let runningSent = await app.send(bot: bot, conversation: running, message: "Running fixture", dispatch: false, agent: nil)
+        XCTAssertTrue(runningSent)
+        await app.markConversationRead(running)
+        let attention = try XCTUnwrap(app.newChat(bot.id))
+        XCTAssertNotEqual(running, attention)
+        let attentionSent = await app.send(bot: bot, conversation: attention, message: "Attention fixture", dispatch: false, agent: nil)
+        XCTAssertTrue(attentionSent)
+        await app.markConversationRead(attention)
+        let resetRunning = await app.resetConversationState(running, status: "running")
+        let setAttention = await app.resetConversationState(attention, needsYou: true)
+        XCTAssertTrue(resetRunning && setAttention)
+        var tabs = SessionTabs()
+        let ordinaryTab = SessionTab(botID: bot.id, sessionID: ordinary)
+        tabs.open(ordinaryTab)
+        for (id, zh, en) in [(unread, "未读", "Unread"), (running, "进行中", "Running"), (attention, "需要你", "Needs you")] {
+            let tab = SessionTab(botID: bot.id, sessionID: id)
+            tabs.open(tab)
+            tabs.open(ordinaryTab)
+            let session = try XCTUnwrap(app.conversations.first { $0.id == id })
+            XCTAssertTrue(session.requiresCloseConfirmation)
+            p.language = .zh
+            XCTAssertTrue(app.closeConfirmationMessage(session).contains(zh))
+            XCTAssertTrue(app.closeConfirmationMessage(session).contains("左侧列表收起"))
+            XCTAssertTrue(app.closeConfirmationMessage(session).contains("历史会话"))
+            p.language = .en
+            XCTAssertTrue(app.closeConfirmationMessage(session).contains(en))
+            XCTAssertFalse(tabs.close(tab, in: app), "A protected tab must wait for explicit confirmation")
+            XCTAssertTrue(tabs.entries.contains(tab))
+            XCTAssertTrue(app.sidebarConversations(for: bot.id).contains { $0.id == id })
+            XCTAssertTrue(tabs.close(tab, in: app, confirmed: true))
+            XCTAssertEqual(tabs.active, ordinaryTab)
+            XCTAssertFalse(app.sidebarConversations(for: bot.id).contains { $0.id == id })
+            XCTAssertTrue(app.conversations(for: bot.id).contains { $0.id == id })
+        }
+        XCTAssertTrue(tabs.close(ordinaryTab, in: app))
+        XCTAssertNil(tabs.active)
+    }
+
+    @MainActor func testClosedTabIsMemoryOnlyAndHistoryOrActivityRestoresSidebar() async throws {
+        let storage = SkiffStorage(mode: .isolatedPersistent, testID: "collapsed-" + UUID().uuidString)
+        let domain = try XCTUnwrap(storage.namespace)
+        defer { storage.defaults.removePersistentDomain(forName: domain) }
+        let p = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
+        let oldDate = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-48 * 3600))
+        var sessions = [
+            Conversation(id: "ordinary", botID: "member"),
+            Conversation(id: "reply", botID: "member"),
+            Conversation(id: "unread", botID: "member"),
+            Conversation(id: "status", botID: "member", status: "running", lastMessageAt: oldDate),
+            Conversation(id: "attention", botID: "member"),
+            Conversation(id: "flag", botID: "member")
+        ]
+        let readBegan = expectation(description: "The visible chat already started acknowledging read")
+        MockProtocol.respond = { request in
+            let nodes: [[String: Any]] = [["node_id": localID, "name": "Local", "online": true, "engines": []]]
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/nodes": return (200, MockProtocol.json(nodes))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (200, Data())
+            case "/api/v1/sessions/unread/messages": return (200, MockProtocol.json(["items": []]))
+            case "/api/v1/sessions/unread/read":
+                readBegan.fulfill()
+                Thread.sleep(forTimeInterval: 0.2)
+                sessions[2].markRead()
+                return (204, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+                let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sessions))
+                var payload: [String: Any] = ["bots": [member], "nodes": nodes, "sessions": raw]
+                for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            default: XCTFail("Closing a tab must not issue a server mutation: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        XCTAssertEqual(app.sidebarConversations(for: "member").count, sessions.count)
+        var tabs = SessionTabs()
+        let ordinary = SessionTab(botID: "member", sessionID: "ordinary")
+        for session in sessions { tabs.open(SessionTab(botID: session.botID, sessionID: session.id)) }
+        tabs.open(ordinary)
+        XCTAssertTrue(tabs.close(ordinary, in: app))
+        XCTAssertEqual(tabs.active?.sessionID, "reply")
+        for tab in tabs.entries { XCTAssertTrue(tabs.close(tab, in: app, confirmed: true)) }
+        XCTAssertTrue(app.sidebarConversations(for: "member").isEmpty)
+        XCTAssertEqual(app.conversations(for: "member").count, sessions.count)
+        await app.refresh()
+        XCTAssertTrue(app.sidebarConversations(for: "member").isEmpty, "An identical snapshot must not restore a closed session")
+
+        let restored = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway,
+                                store: store, transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        await restored.setSceneActive(false)
+        await restored.restore()
+        XCTAssertEqual(restored.sidebarConversations(for: "member").count, sessions.count)
+        XCTAssertFalse(storage.defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("chat.collapsed.") })
+        for session in sessions { XCTAssertTrue(restored.collapseConversation(session.id, confirmed: true)) }
+        XCTAssertEqual(restored.conversations(for: "member").count, sessions.count)
+        restored.revealConversation("ordinary")
+        XCTAssertEqual(restored.sidebarConversations(for: "member").map(\.id), ["ordinary"])
+        XCTAssertTrue(restored.collapseConversation("ordinary"))
+
+        // Each field alone must restore visibility, even if a running conversation
+        // finishes without changing the last message time.
+        sessions[1].last_message_at = Conversation.now()
+        sessions[2].unread_count += 1
+        sessions[3].status = "idle"
+        sessions[4].needs_you = true
+        sessions[5].has_unread = true
+        await restored.refresh()
+        XCTAssertEqual(Set(restored.sidebarConversations(for: "member").map(\.id)), ["reply", "unread", "status", "attention", "flag"])
+        XCTAssertEqual(restored.conversations(for: "member").count, sessions.count)
+        XCTAssertFalse(restored.sidebarConversations(for: "member", now: .now.addingTimeInterval(25 * 3600)).contains { $0.id == "status" })
+        XCTAssertTrue(restored.sidebarConversations(for: "member", openSessions: ["status"]).contains { $0.id == "status" })
+        await restored.setSceneActive(true)
+        let activation = Task { await restored.activateConversation("unread") }
+        await fulfillment(of: [readBegan], timeout: 2)
+        XCTAssertTrue(restored.collapseConversation("unread", confirmed: true))
+        await activation.value
+        await restored.setSceneActive(false)
+        XCTAssertFalse(restored.sidebarConversations(for: "member").contains { $0.id == "unread" }, "A delayed read acknowledgement is not new activity")
+        await restored.refresh()
+        XCTAssertFalse(restored.sidebarConversations(for: "member").contains { $0.id == "unread" })
+        let reopened = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway,
+                                store: store, transport: MockProtocol.session(), storage: storage)
+        await reopened.setSceneActive(false)
+        await reopened.restore()
+        XCTAssertFalse(reopened.sidebarConversations(for: "member").contains { $0.id == "status" }, "The temporary old history tab is not persisted")
+        XCTAssertTrue(reopened.sidebarConversations(for: "member").contains { $0.id == "ordinary" })
+    }
+
+    @MainActor func testHistoryDeletionConfirmationExplainsEachStatusAndDraft() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        for (session, zh, en) in [
+            (Conversation(botID: bot.id, unread: 1), "未读", "Unread"),
+            (Conversation(botID: bot.id, status: "running"), "进行中", "Running"),
+            (Conversation(botID: bot.id, needsYou: true), "需要你", "Needs you")
+        ] {
+            XCTAssertTrue(app.requiresDeleteConfirmation(session))
+            p.language = .zh
+            XCTAssertTrue(app.deleteConfirmationMessage(session).contains(zh))
+            p.language = .en
+            XCTAssertTrue(app.deleteConfirmationMessage(session).contains(en))
+        }
+        let created = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(created)
+        let clean = try XCTUnwrap(app.chatConversation(id))
+        XCTAssertFalse(app.requiresDeleteConfirmation(clean))
+        app.setDraftText("Unsent draft", sessionID: id)
+        XCTAssertTrue(app.requiresDeleteConfirmation(clean))
+        p.language = .zh
+        XCTAssertTrue(app.deleteConfirmationMessage(clean).contains("含草稿"))
+        await app.uploadAttachments([.init(bytes: Data("draft".utf8), filename: "draft.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
+        XCTAssertTrue(app.requiresDeleteConfirmation(clean))
+        XCTAssertTrue(app.deleteConfirmationMessage(clean).contains("含附件"))
+        XCTAssertTrue(app.deleteConfirmationMessage(clean).contains("含草稿"))
+        p.language = .en
+        XCTAssertTrue(app.deleteConfirmationMessage(clean).contains("Has attachments"))
+        XCTAssertTrue(app.deleteConfirmationMessage(clean).contains("Has draft text"))
+        XCTAssertTrue(app.deleteConfirmationMessage(clean).contains("permanently deleted"))
+        await app.requestConversationDeletion(clean)
+        XCTAssertEqual(app.conversationToDelete?.id, id)
+        XCTAssertTrue(app.conversations(for: bot.id).contains { $0.id == id })
+    }
+
+    @MainActor func testMemberProfileExplicitSaveAndValidation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        var draft = bot
+        draft.name = "New name"
+        XCTAssertEqual(app.workspace.bots.first?.name, bot.name)
+        let renamed = await app.saveBotProfile(draft, baseline: bot)
+        XCTAssertTrue(renamed)
+        XCTAssertEqual(app.workspace.bots.first?.name, draft.name)
+        let current = try XCTUnwrap(app.workspace.bots.first)
+        draft = current
+        draft.name = " "
+        let empty = await app.saveBotProfile(draft, baseline: current)
+        XCTAssertFalse(empty)
+        draft.name = String(repeating: "a", count: 61)
+        let longName = await app.saveBotProfile(draft, baseline: current)
+        XCTAssertFalse(longName)
+        draft = current
+        draft.summary = String(repeating: "a", count: 121)
+        let longSummary = await app.saveBotProfile(draft, baseline: current)
+        XCTAssertFalse(longSummary)
+        XCTAssertEqual(app.avatarPool.count, 25)
+        let avatar = try XCTUnwrap(app.avatarPool.first { $0.id != current.softAvatarID })
+        let bytes = await app.avatarData(fileID: avatar.file_id, filename: avatar.filename)
+        XCTAssertNotNil(bytes.flatMap(UIImage.init(data:)))
+        draft = current
+        draft.avatar = avatar.id; draft.avatar_file_id = avatar.file_id; draft.avatar_filename = avatar.filename
+        let avatarSaved = await app.saveBotProfile(draft, baseline: current)
+        XCTAssertTrue(avatarSaved)
+        XCTAssertEqual(app.workspace.bots.first?.avatar_filename, avatar.filename)
+        XCTAssertEqual(app.workspace.bots.first?.summary, current.summary)
+    }
+
+    @MainActor func testSkillPickerHidesBuiltinAndAllowsRemovingEveryPersonalSkill() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let secretary = try XCTUnwrap(app.workspace.secretary)
+        let hidden = Skill(id: "internal", name: "project-bootstrap", description: "Create projects", builtin: true)
+        let first = Skill(id: "first", name: "project-bootstrap", description: "Research independently")
+        let second = Skill(id: "second", name: "Review", description: "Research findings")
+        let third = Skill(id: "third", name: "Release notes", description: "Summarize changes")
+        for skill in [first, second, third] {
+            let saved = await app.saveSkill(skill, content: "# Skill", source: "")
+            XCTAssertTrue(saved)
+        }
+        let rejected = await app.saveSkill(hidden, content: "# Internal", source: "")
+        XCTAssertFalse(rejected)
+        let seeded = await app.setBotSkills(botID: secretary.id, adding: [first.id], removing: [])
+        XCTAssertTrue(seeded)
+        let mounted = app.workspace.botDetails[secretary.id]?.skills ?? []
+        let skills = app.workspace.skills + [hidden]
+        var picker = MemberSkillSelection(skills: skills, mounted: mounted.union([hidden.id]))
+        XCTAssertFalse(picker.selected.contains(hidden.id))
+        XCTAssertTrue(picker.selected.contains(first.id))
+        XCTAssertEqual(MemberSkillSelection.filtered([hidden, first, second, third], query: " research ").map(\.id), [first.id, second.id])
+        XCTAssertEqual(MemberSkillSelection.filtered([hidden, first, second, third], query: "").map(\.id), [first.id, second.id, third.id])
+        picker.toggle(hidden.id)
+        XCTAssertFalse(picker.selected.contains(hidden.id))
+        picker.toggle(first.id); picker.toggle(second.id); picker.toggle(third.id)
+        XCTAssertEqual(picker.additions, [second.id, third.id])
+        XCTAssertEqual(picker.removals, [first.id])
+        let changed = await app.setBotSkills(botID: secretary.id, adding: picker.additions, removing: picker.removals)
+        XCTAssertTrue(changed)
+        XCTAssertEqual(app.workspace.botDetails[secretary.id]?.skills, mounted.union(picker.additions).subtracting(picker.removals))
+    }
+
+    func testRecommendedSkillSourceIDWireCompatibility() throws {
+        var json: [String: Any] = ["id": "copy", "name": "Renamed", "description": "", "scope": "both",
+                                   "version": 1, "source_ref": "", "source_type": "recommended"]
+        XCTAssertNil(try JSONDecoder().decode(Skill.self, from: MockProtocol.json(json)).recommendedSkillID)
+        json["recommended_skill_id"] = "immutable-recommendation"
+        let skill = try JSONDecoder().decode(Skill.self, from: MockProtocol.json(json))
+        XCTAssertEqual(skill.recommendedSkillID, "immutable-recommendation")
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(skill)) as? [String: Any])
+        XCTAssertEqual(encoded["recommended_skill_id"] as? String, skill.recommendedSkillID)
+    }
+
+    func testSkillTagsParsingWireAndSearch() throws {
+        XCTAssertEqual(parseSkillTags("  UI,  文档，界面 , UI， ，\n搜索\n,文档"), ["UI", "文档", "界面", "搜索"])
+        XCTAssertEqual(parseSkillTags(" ， , \n"), [])
+        var json: [String: Any] = [
+            "id": "skill", "name": "Design", "description": "Review notes", "scope": "both",
+            "version": 1, "source_ref": "", "source_type": "manual"
+        ]
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(Skill.self, from: MockProtocol.json(json)).tags, [])
+        json["tags"] = NSNull()
+        XCTAssertEqual(try decoder.decode(Skill.self, from: MockProtocol.json(json)).tags, [])
+        json["tags"] = ["界面", "Knowledge"]
+        let skill = try decoder.decode(Skill.self, from: MockProtocol.json(json))
+        XCTAssertEqual(skill.tags, ["界面", "Knowledge"])
+        XCTAssertEqual(try decoder.decode(Skill.self, from: JSONEncoder().encode(skill)), skill)
+        XCTAssertTrue(skill.matches(" DESIGN "))
+        XCTAssertTrue(skill.matches("notes"))
+        XCTAssertTrue(skill.matches("界面"))
+        XCTAssertTrue(skill.matches("kNoWlEdGe"))
+        XCTAssertFalse(skill.matches("unrelated"))
+        XCTAssertEqual(MemberSkillSelection.filtered([skill, Skill(name: "Other"), Skill(builtin: true, tags: ["Knowledge"])], query: "knowledge"), [skill])
+        let recommended = RecommendedSkill.preview(chinese: true)
+        XCTAssertEqual(recommended.map { $0.tags ?? [] }, [["界面", "设计"], ["文档", "知识库"], ["知识库", "检索"], ["文档", "审查"], ["测试", "界面"], ["流程", "验收"]])
+        XCTAssertEqual(recommended.map(\.tags), RecommendedSkill.preview(chinese: false).map(\.tags))
+        XCTAssertEqual(recommended.filter { $0.matches("界面") }.map(\.slug), ["skiff-design", "ui-auto-test"])
+        XCTAssertEqual(NativeMarkdown.blocks("> **Note**\n> Use `code`"), [.quote("**Note**\nUse `code`")])
+    }
+
+    @MainActor func testSkillDetailDefaultsToReadingAndEditingIsSelectionScoped() {
+        var presentation = SkillDetailPresentation()
+        XCTAssertFalse(presentation.isEditing("one"))
+        presentation.edit("one")
+        XCTAssertTrue(presentation.isEditing("one"))
+        XCTAssertFalse(presentation.isEditing("two"))
+        presentation.browse()
+        XCTAssertFalse(presentation.isEditing("one"))
+        let draft = SkillEditorDraft(skill: Skill(tags: ["设计", "UI"]), content: "# Skill")
+        XCTAssertEqual(draft.tags, "设计, UI")
+    }
+
+    @MainActor func testSkillDetailNativeReaderScreens() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previousWindow?.makeKeyAndVisible() }
+        for language in [Language.zh, .en] {
+            preferences.language = language
+            var skill = try XCTUnwrap(app.workspace.skills.first)
+            skill.name = preferences.text("协作设计指南", "Collaborative design guide")
+            skill.description = preferences.text("在不同设备上保持清晰一致的交互。", "Keep interactions clear and consistent across devices.")
+            skill.tags = ["界面", "设计", "协作", "可访问性", "Documentation", "Accessibility", "深浅主题"]
+            skill.references = [.init(path: "references/guide.md")]
+            let content = preferences.text(
+                "# 阅读规范\n\n以 **实际需求** 为准，使用 `SKILL.md` 记录约定。\n\n## 核对流程\n- 对齐主题\n- 检查布局\n\n> 保留必要的说明。\n\n```swift\nlet theme = \"dark\"\n```",
+                "# Guidelines\n\nUse **real requirements** and record decisions in `SKILL.md`.\n\n## Review\n- Align themes\n- Check layout\n\n> Keep only necessary notes.\n\n```swift\nlet theme = \"dark\"\n```"
+            )
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let host = UIHostingController(rootView: NavigationStack {
+                    SkillDetailView(skill: skill, content: content)
+                }.environmentObject(preferences).environmentObject(app)
+                    .environment(\.locale, preferences.locale).tint(LinearStyle.accent))
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .milliseconds(300))
+                host.view.layoutIfNeeded()
+                XCTAssertGreaterThan(host.view.bounds.width, 0)
+                XCTAssertGreaterThan(host.view.bounds.height, 0)
+                let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Skill reader - \(language.rawValue) - \(style == .dark ? "dark" : "light")"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+    }
+
+    @MainActor func testRecommendedSkillsRESTCopyDeleteAndReinstall() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: gateway.origin, subject: "fixture")
+        let hidden = Skill(id: "hidden", name: "project-bootstrap", builtin: true, content: "# Internal")
+        let ref = SkillReference(path: "references/guide + 中文.md", size: 5, hash: "hash")
+        let manual = Skill(id: "manual", name: "Design", content: "# Unrelated")
+        var personal: Skill?
+        var serverInstalled = false
+        var copies = 0
+        var calls = [String]()
+        var referenceJSON = true
+        var referenceOffline = false
+        func raw<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        func catalog(detail: Bool) -> RecommendedSkill {
+            .init(id: "rec-1", slug: "skiff-design", name: "Design", description: "Design apps",
+                  scope: "both", tags: ["design"], recommendedRoles: ["design"], contentHash: "abc", referenceCount: 1,
+                  references: [ref], content: detail ? "# Design" : nil, installed: serverInstalled, installedSkillId: serverInstalled ? personal?.id : nil)
+        }
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let nodes: [[String: Any]] = [["node_id": localID, "name": "Local", "online": true, "engines": []]]
+            let path = request.url!.path
+            switch (request.httpMethod!, path) {
+            case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
+            case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
+            case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
+            case ("GET", "/api/v1/llm/v1/models"): return (200, MockProtocol.json(["data": []]))
+            case ("GET", "/api/v1/workspace"):
+                let bot = Bot(id: "secretary", name: "Secretary", kind: "secretary", is_protected: true, skill_ids: [hidden.id])
+                var payload: [String: Any] = ["bots": try raw([bot]), "nodes": nodes, "skills": try raw([hidden, manual] + [personal].compactMap { $0 })]
+                for key in ["projects", "groups", "items", "workers", "sessions", "connectors"] { payload[key] = [] }
+                return (200, MockProtocol.json(payload))
+            case ("GET", "/api/v1/recommended-skills"):
+                calls.append("list")
+                return (200, try JSONEncoder().encode([catalog(detail: false)]))
+            case ("GET", "/api/v1/recommended-skills/rec-1"):
+                calls.append("detail")
+                return (200, try JSONEncoder().encode(catalog(detail: true)))
+            case ("POST", "/api/v1/recommended-skills/rec-1/install"):
+                calls.append("install")
+                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], [:])
+                copies += 1
+                let skill = Skill(id: "copy-\(copies)", name: "Design", source_ref: "recommended:skiff-design", source_type: "recommended", builtin: false,
+                                  content: "# Design", referenceCount: 1, references: [ref], recommendedSkillID: "rec-1", tags: ["design"])
+                personal = skill
+                var response = skill; response.content = nil
+                return (201, try JSONEncoder().encode(response))
+            case ("GET", "/api/v1/skills/copy-1/references"):
+                XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems, [URLQueryItem(name: "path", value: ref.path)])
+                XCTAssertTrue(request.url!.absoluteString.contains("%2B"))
+                if referenceOffline { throw URLError(.notConnectedToInternet) }
+                return (200, referenceJSON ? MockProtocol.json(["content": "# Reference guide"]) : Data("# Reference guide".utf8))
+            case ("PATCH", "/api/v1/skills/copy-1"):
+                let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(fields["tags"] as? [String], ["界面", "Review"])
+                XCTAssertNil(fields["recommended_roles"])
+                personal?.tags = fields["tags"] as? [String] ?? []
+                return (200, Data())
+            case ("DELETE", "/api/v1/skills/copy-1"):
+                calls.append("delete"); personal = nil; return (204, Data())
+            default: XCTFail("Unexpected request: \(request.httpMethod!) \(path)"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: p, gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        XCTAssertTrue(app.signedIn)
+        XCTAssertEqual(app.workspace.skills.map(\.id), [manual.id])
+        XCTAssertTrue(app.workspace.botDetails["secretary"]?.skills.isEmpty == true)
+        XCTAssertEqual(app.workspace.bots[0].skill_ids, [])
+        XCTAssertNil(app.workspace.skillContent[hidden.id])
+
+        let loaded = await app.loadRecommendedSkills()
+        XCTAssertTrue(loaded)
+        let summary = try XCTUnwrap(app.recommendedSkills.first)
+        XCTAssertEqual(summary.fileCount, 1)
+        XCTAssertEqual(summary.recommendedRoles, ["design"])
+        XCTAssertEqual(summary.contentHash, "abc")
+        XCTAssertNil(summary.content)
+        XCTAssertTrue(summary.matches("design"))
+        XCTAssertFalse(summary.installed, "An unrelated personal skill with the same name must not hide Add")
+        XCTAssertNil(app.workspace.skills.first?.recommendedSkillID)
+        let detail = await app.loadRecommendedSkill(summary.id)
+        XCTAssertTrue(detail)
+        XCTAssertEqual(app.recommendedSkills.first?.content, "# Design")
+        // The server's explicit installation marker is authoritative even if
+        // the personal copy has not arrived in the workspace snapshot yet.
+        serverInstalled = true
+        let serverMarkerLoaded = await app.loadRecommendedSkills()
+        XCTAssertTrue(serverMarkerLoaded)
+        XCTAssertTrue(app.recommendedSkills.first?.installed == true)
+        let alreadyInstalled = await app.installRecommendedSkill(summary.id)
+        XCTAssertTrue(alreadyInstalled)
+        XCTAssertEqual(copies, 0)
+        serverInstalled = false
+        let markerCleared = await app.loadRecommendedSkills()
+        XCTAssertTrue(markerCleared)
+        XCTAssertFalse(app.recommendedSkills.first?.installed ?? true)
+
+        let installed = await app.installRecommendedSkill(summary.id)
+        XCTAssertTrue(installed)
+        let copy = try XCTUnwrap(app.workspace.skills.first { $0.recommendedSkillID == summary.id })
+        XCTAssertEqual(copy.id, "copy-1")
+        XCTAssertEqual(copy.recommendedSkillID, summary.id)
+        XCTAssertEqual(copy.references, [ref])
+        XCTAssertEqual(copy.referenceCount, 1)
+        XCTAssertEqual(copy.tags, ["design"])
+        let referenceContent = try await app.loadSkillReference(skillID: copy.id, path: ref.path)
+        XCTAssertEqual(referenceContent, "# Reference guide")
+        referenceJSON = false
+        let rawReference = try await app.loadSkillReference(skillID: copy.id, path: ref.path)
+        XCTAssertEqual(rawReference, referenceContent)
+        referenceOffline = true
+        do {
+            _ = try await app.loadSkillReference(skillID: copy.id, path: ref.path)
+            XCTFail("Offline reference must not pretend to return its content")
+        } catch {
+            XCTAssertFalse(app.busy)
+            XCTAssertNil(app.error, "The reference reader owns its local retry state")
+        }
+        var editedCopy = copy
+        editedCopy.tags = parseSkillTags(" 界面，Review,界面")
+        let savedTags = await app.saveSkill(editedCopy, content: "# Design", source: "")
+        XCTAssertTrue(savedTags)
+        XCTAssertEqual(app.workspace.skills.first { $0.id == copy.id }?.tags, ["界面", "Review"])
+        XCTAssertEqual(app.workspace.skillContent[copy.id], "# Design")
+        let draft = SkillEditorDraft(skill: copy, content: "# Design")
+        XCTAssertFalse(draft.external)
+        XCTAssertEqual(draft.source, "", "The platform source marker must not appear in the public link editor")
+        XCTAssertEqual(app.recommendedSkills.first?.installedSkillId, copy.id)
+        XCTAssertTrue(app.recommendedSkills.first?.installed == true)
+        personal?.name = "Renamed copy"
+        await app.refresh()
+        let refreshedCatalog = await app.loadRecommendedSkills()
+        XCTAssertTrue(refreshedCatalog)
+        XCTAssertTrue(app.recommendedSkills.first?.installed == true, "A renamed copy is matched by source ID even with a stale false catalog flag")
+        let refreshedDetail = await app.loadRecommendedSkill(summary.id)
+        XCTAssertTrue(refreshedDetail)
+        XCTAssertEqual(app.recommendedSkills.first?.installedSkillId, copy.id)
+        let duplicate = await app.installRecommendedSkill(summary.id)
+        XCTAssertTrue(duplicate)
+        XCTAssertEqual(copies, 1)
+        app.requestSkillDeletion(copy)
+        await app.confirmSkillDeletion(try XCTUnwrap(app.deleteRequest))
+        XCTAssertEqual(app.workspace.skills.map(\.id), [manual.id])
+        XCTAssertFalse(app.recommendedSkills.first?.installed ?? true)
+        XCTAssertNil(app.recommendedSkills.first?.installedSkillId)
+        let reinstalled = await app.installRecommendedSkill(summary.id)
+        XCTAssertTrue(reinstalled)
+        XCTAssertEqual(app.workspace.skills.first { $0.recommendedSkillID == summary.id }?.id, "copy-2")
+        XCTAssertEqual(app.recommendedSkills.first?.installedSkillId, "copy-2")
+        XCTAssertEqual(calls, ["list", "detail", "list", "list", "install", "list", "detail", "delete", "install"])
+        personal?.id = "remote-copy"
+        personal?.name = "Renamed remotely"
+        await app.refresh()
+        XCTAssertEqual(app.recommendedSkills.first?.installedSkillId, "remote-copy")
+        personal = nil
+        await app.refresh()
+        XCTAssertFalse(app.recommendedSkills.first?.installed ?? true)
+        XCTAssertEqual(app.workspace.skills.map(\.id), [manual.id])
+    }
+
+    @MainActor func testPreviewRecommendedCatalogKeepsCopiesIndependent() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        XCTAssertEqual(app.recommendedSkills.map(\.slug), ["skiff-design", "okf-generate", "okf-consume", "okf-audit", "ui-auto-test", "flow-closure-audit"])
+        XCTAssertTrue(app.workspace.skills.allSatisfy(\.isPersonal))
+        let recommendation = try XCTUnwrap(app.recommendedSkills.first)
+        let manual = Skill(name: recommendation.name)
+        let manualSaved = await app.saveSkill(manual, content: "# Unrelated", source: "")
+        XCTAssertTrue(manualSaved)
+        XCTAssertFalse(app.recommendedSkills.first?.installed ?? true)
+        let installed = await app.installRecommendedSkill(recommendation.id)
+        XCTAssertTrue(installed)
+        let oldID = try XCTUnwrap(app.recommendedSkills.first?.installedSkillId)
+        var copy = try XCTUnwrap(app.workspace.skills.first { $0.id == oldID })
+        XCTAssertEqual(copy.tags, recommendation.tags)
+        let file = try XCTUnwrap(copy.references?.first)
+        let referenceBody = try await app.loadSkillReference(skillID: copy.id, path: file.path)
+        XCTAssertTrue(referenceBody.contains(recommendation.description))
+        copy.name = "Renamed personal copy"
+        let saved = await app.saveSkill(copy, content: "# New content", source: "")
+        XCTAssertTrue(saved)
+        XCTAssertEqual(app.workspace.skillContent[oldID], "# New content")
+        XCTAssertEqual(app.workspace.skills.first { $0.id == oldID }?.references, recommendation.references)
+        XCTAssertEqual(app.workspace.skills.first { $0.id == oldID }?.source_type, "recommended")
+        XCTAssertEqual(app.workspace.skills.first { $0.id == oldID }?.recommendedSkillID, recommendation.id)
+        let duplicate = await app.installRecommendedSkill(recommendation.id)
+        XCTAssertTrue(duplicate)
+        XCTAssertEqual(app.workspace.skills.filter { $0.recommendedSkillID == recommendation.id }.map(\.id), [oldID])
+        XCTAssertEqual(app.recommendedSkills.first?.name, recommendation.name)
+        XCTAssertEqual(app.recommendedSkills.first?.content, recommendation.content)
+        app.requestSkillDeletion(copy)
+        await app.confirmSkillDeletion(try XCTUnwrap(app.deleteRequest))
+        XCTAssertFalse(app.recommendedSkills.first?.installed ?? true)
+        let reinstalled = await app.installRecommendedSkill(recommendation.id)
+        XCTAssertTrue(reinstalled)
+        XCTAssertNotEqual(app.recommendedSkills.first?.installedSkillId, oldID)
+        XCTAssertTrue(app.workspace.skills.contains { $0.id == manual.id })
+        XCTAssertEqual(app.workspace.skills.first { $0.id == app.recommendedSkills.first?.installedSkillId }?.name, recommendation.name)
+    }
+
+    @MainActor func testMemberDeletionExactPhraseAndFailureCompletionPhases() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let member = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
+        let protected = try XCTUnwrap(app.workspace.secretary)
+        let chinese = MemberDeletionConfirmation(bot: member, chinese: true)
+        let english = MemberDeletionConfirmation(bot: member, chinese: false)
+        XCTAssertEqual(chinese.title, "删除派派「\(member.name)」")
+        XCTAssertEqual(chinese.phrase, "我确认删除\(member.name)")
+        XCTAssertTrue(chinese.impact.contains("该派派"))
+        XCTAssertTrue(chinese.impact.contains("派派连接器"))
+        XCTAssertEqual(english.title, "Delete Pai \"\(member.name)\"")
+        XCTAssertEqual(english.phrase, "I confirm deleting \(member.name)")
+        XCTAssertTrue(english.impact.contains("for this Pai"))
+        for confirmation in [chinese, english] {
+            XCTAssertFalse(confirmation.canDelete)
+            confirmation.input = confirmation.phrase + "!"
+            XCTAssertFalse(confirmation.canDelete)
+            let wrong = await confirmation.confirm(in: app)
+            XCTAssertFalse(wrong)
+            confirmation.input = "  " + confirmation.phrase + " \n"
+            XCTAssertTrue(confirmation.canDelete)
+            XCTAssertTrue(app.workspace.bots.contains { $0.id == member.id })
+        }
+        let secretary = MemberDeletionConfirmation(bot: protected, chinese: true)
+        secretary.input = secretary.phrase
+        XCTAssertFalse(secretary.canDelete)
+
+        let created = await app.newConversation(member.id)
+        let session = try XCTUnwrap(created)
+        let sent = await app.send(bot: member, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        XCTAssertTrue(sent)
+        let confirmed = await app.confirmExecution(sessionID: session, nodeID: "cloud")
+        XCTAssertTrue(confirmed)
+        XCTAssertTrue(app.conversations.first { $0.id == session }?.activeWorkers == true)
+        app.memberDeletionRequest = member
+        var phases: [MemberDeletionConfirmation.Phase] = []
+        let observer = chinese.$phase.sink { phases.append($0) }
+        defer { observer.cancel() }
+        let accepted = await chinese.confirm(in: app)
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(chinese.phase, .completed)
+        XCTAssertNil(chinese.failure)
+        XCTAssertFalse(chinese.canDelete)
+        XCTAssertNil(app.error)
+        XCTAssertTrue(app.workspace.bots.contains { $0.id == member.id })
+        let notice = try XCTUnwrap(app.pendingNotifications.first)
+        XCTAssertEqual(notice.error_code, "ACTIVE_WORKERS_EXIST")
+        XCTAssertTrue(app.hasPendingNotifications)
+        for _ in 0..<40 where app.conversations.first(where: { $0.id == session })?.activeWorkers == true {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await app.retryNotification(notice)
+        XCTAssertEqual(phases, [.waiting, .deleting, .completed])
+        XCTAssertFalse(app.hasPendingNotifications)
+        XCTAssertEqual(app.currentOperationToast?.resource_id, member.id)
+        XCTAssertEqual(chinese.completedTitle, "已受理")
+        XCTAssertFalse(app.workspace.bots.contains { $0.id == member.id })
+        XCTAssertFalse(app.conversations.contains { $0.botID == member.id })
+        XCTAssertEqual(app.memberDeletionRequest?.id, member.id, "The outer sheet retains its snapshot after the member is removed")
+    }
+
+    @MainActor func testLifecycleNativeScreensInBothAppearances() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults); p.language = .zh
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        let ordinary = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
+        let required = Skill(id: "personal", name: "project-bootstrap", description: "识别建项意图并协助确认")
+        let optional = Skill(id: "review", name: "报告审阅", description: "核对报告和交付内容")
+        for skill in [required, optional] {
+            let saved = await app.saveSkill(skill, content: "# Skill", source: "")
+            XCTAssertTrue(saved)
+        }
+        let mounted = await app.setBotSkill(botID: bot.id, skillID: required.id, mounted: true)
+        XCTAssertTrue(mounted)
+        let created = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(created)
+        var tabs = SessionTabs()
+        let tab = SessionTab(botID: bot.id, sessionID: id)
+        tabs.open(tab)
+        XCTAssertTrue(tabs.close(tab, in: app))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene); window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        func show<V: View>(_ view: V, style: UIUserInterfaceStyle) async throws {
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: view
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .environment(\.scenePhase, .active).tint(LinearStyle.accent))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(800))
+            window.layoutIfNeeded()
+        }
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let mode = style == .light ? "Light" : "Dark"
+            if scene.traitCollection.horizontalSizeClass == .regular {
+                try await show(Workbench(initialTabs: tabs), style: style)
+                XCTAssertNil(app.activeConversation)
+                capture("Lifecycle empty guide - " + mode)
+            } else {
+                try await show(NavigationStack { BotChat(bot: bot, requestedSession: nil, startNewSession: true) }, style: style)
+                XCTAssertNotNil(app.newChatDraft(for: app.activeConversation))
+                capture("Lifecycle unused draft - " + mode)
+            }
+            try await show(NavigationStack {
+                BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true)
+                    .navigationTitle(bot.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
+            }, style: style)
+            capture("Lifecycle member information - " + mode)
+            try await show(NativeSheetSnapshotHost(content: NavigationStack {
+                BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true)
+                    .navigationTitle(bot.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
+            }, sheet: MemberSkillPicker(bot: bot, skills: app.workspace.skills, mounted: app.workspace.botDetails[bot.id]?.skills ?? [])), style: style)
+            capture("Lifecycle skill picker - " + mode)
+            try await show(NativeSheetSnapshotHost(content: Workbench(initialTabs: tabs),
+                                                   sheet: MemberDeletionSheet(bot: ordinary, chinese: p.chinese)), style: style)
+            capture("Lifecycle member deletion - " + mode)
+        }
+    }
+
+    @MainActor func testConversationActivationBelongsToNewestVisibleChat() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        try await AuthAcceptance.preparePreview(app)
+        let id = try XCTUnwrap(app.conversations.first?.id)
+        let previous = UUID(), current = UUID()
+        await app.activateConversation(id, owner: previous)
+        await app.activateConversation(id, owner: current)
+        app.leaveConversation(id, owner: previous)
+        XCTAssertEqual(app.activeConversation, id, "A replaced view cannot deactivate the newly mounted chat")
+        app.leaveConversation(id, owner: current)
+        XCTAssertNil(app.activeConversation)
+    }
+
+    func testConversationTabBarOnlyInRegularSizeClass() {
+        XCTAssertTrue(SessionTabs.showsTabBar(size: .regular))
+        XCTAssertFalse(SessionTabs.showsTabBar(size: .compact))
+        XCTAssertFalse(SessionTabs.showsTabBar(size: nil))
+    }
+
+    func testSSEParserIncrementalFramesIDsAndHeartbeat() throws {
+        var parser = SSEParser()
+        let stream = "\u{FEFF}event: ready\r\ndata: {\r\ndata: \"requires_snapshot\":true}\r\n\r\n: keepalive\n\nid: 99\nevent: node.registered\ndata: 设备\n\nid: 98\revent: node.deleted\rdata: {}\r\rdata: uncommitted"
+        let frames = try stream.utf8.compactMap { try parser.push($0) }
+        XCTAssertEqual(frames, [
+            SSEFrame(event: "ready", id: nil, data: "{\n\"requires_snapshot\":true}"),
+            SSEFrame(event: "node.registered", id: "99", data: "设备"),
+            SSEFrame(event: "node.deleted", id: "98", data: "{}")
+        ])
+    }
+    @MainActor func testNotificationReconnectBearerLastEventIDAndDeduplication() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let ready = "event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n"
+        func frame(_ id: String, _ user: String = "owner") -> String {
+            "id: \(id)\nevent: node.registered\ndata: {\"event_id\":\"\(id)\",\"type\":\"node.registered\",\"user_id\":\"\(user)\",\"resource_type\":\"node\",\"resource_id\":\"fixture\",\"occurred_at\":\"now\",\"payload\":{}}\n\n"
+        }
+        let lock = NSLock()
+        var attempts = 0
+        MockProtocol.respond = { request in
+            lock.lock(); defer { lock.unlock() }
+            attempts += 1
+            XCTAssertEqual(request.url?.path, "/notifications/stream")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
+            switch attempts {
+            case 1:
+                XCTAssertNil(request.value(forHTTPHeaderField: "Last-Event-ID"))
+                return (200, Data((ready + ": keepalive\n\n" + frame("100") + frame("99") + frame("101", "other")).utf8))
+            case 2:
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Last-Event-ID"), "99")
+                return (200, Data((ready + frame("100") + frame("98")).utf8))
+            default:
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Last-Event-ID"), "98")
+                return (401, Data())
+            }
+        }
+        var ids: [String] = [], readyCount = 0, expired = false
+        let stream = NotificationStream(gateway: gateway, transport: MockProtocol.session())
+        await stream.run(token: "fixture-token", userID: "owner", expiresAt: .distantFuture) { signal in
+            switch signal {
+            case .ready: readyCount += 1
+            case .changed(let event): ids.append(event.event_id)
+            case .expired: expired = true
+            case .disconnected: break
+            }
+        }
+        XCTAssertEqual(readyCount, 2)
+        XCTAssertEqual(ids, ["100", "99", "98"])
+        XCTAssertTrue(expired)
+    }
+    @MainActor func testNotification401UsesRotatingBearerWithoutBrowserHeaders() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "old", email: "fixture@example.test", expiresAt: Date().addingTimeInterval(900),
+                              origin: gateway.origin, refreshToken: "refresh-old", clientID: gateway.clientID)
+        var requests: [String] = []
+        let lock = NSLock()
+        MockProtocol.respond = { request in
+            lock.lock(); defer { lock.unlock() }
+            if request.url?.path == "/oauth2/token" {
+                requests.append("refresh")
+                XCTAssertEqual(query(String(decoding: body(request), as: UTF8.self))["refresh_token"], "refresh-old")
+                return (200, MockProtocol.json(["access_token": "new", "refresh_token": "refresh-new", "expires_in": 900]))
+            }
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Skiff-Browser-Id"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Skiff-Browser-Name"))
+            let token = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            requests.append(token)
+            if token == "Bearer old" { return (401, Data()) }
+            return (200, Data("event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n".utf8))
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let ready = expectation(description: "SSE ready after refresh")
+        let task = Task {
+            await NotificationStream(gateway: gateway, transport: MockProtocol.session()).run(token: "old", userID: "owner", expiresAt: .distantFuture, auth: auth) { signal in
+                if case .ready = signal { ready.fulfill() }
+            }
+        }
+        await fulfillment(of: [ready], timeout: 3)
+        task.cancel(); await task.value
+        XCTAssertEqual(Array(requests.prefix(3)), ["Bearer old", "refresh", "Bearer new"])
+        XCTAssertEqual(store.session?.refreshToken, "refresh-new")
+    }
+    @MainActor func testAppStateNotificationSnapshotAnd401ClearSession() async throws {
+        let key = "skiff.sse.unit." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture-token", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: preferences.installationID, origin: Gateway.local, subject: "fixture")
+        let ready = "event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n"
+        let frame = "id: 1\nevent: node.registered\ndata: {\"event_id\":\"1\",\"type\":\"node.registered\",\"user_id\":\"owner\",\"resource_type\":\"node\",\"resource_id\":\"peer\",\"occurred_at\":\"now\",\"payload\":{}}\n\n"
+        let scheduleFrame = "id: 2\nevent: schedule.updated\ndata: {\"event_id\":\"2\",\"type\":\"schedule.updated\",\"user_id\":\"owner\",\"resource_type\":\"schedule\",\"resource_id\":\"preview-schedule-active\",\"occurred_at\":\"now\",\"payload\":{\"operation\":\"update\",\"status\":\"active\",\"enabled\":true}}\n\n"
+        var schedule = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        schedule.running_at = Conversation.now()
+        let scheduleJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode([schedule]))
+        let lock = NSLock()
+        var sentEvent = false, snapshotCount = 0
+        MockProtocol.respond = { request in
+            lock.lock(); defer { lock.unlock() }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token")
+            switch request.url?.path {
+            case "/api/logout": return (200, Data())
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "llm_usage": [
+                "today_tokens": sentEvent ? 42 : 1, "month_tokens": sentEvent ? 82 : 1, "daily_token_limit": 100, "monthly_token_limit": 1000, "enabled": true
+            ]]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                snapshotCount += 1
+                var nodes = [["node_id": localID, "name": "Local", "online": true, "engines": []] as [String: Any]]
+                if sentEvent { nodes.append(["node_id": "peer", "name": "New peer", "online": true, "engines": []]) }
+                var payload: [String: Any] = ["nodes": nodes]
+                payload["schedules"] = sentEvent ? scheduleJSON : []
+                payload["schedule_limits"] = ["max_active": 20, "min_interval_hours": 12]
+                for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream":
+                if !sentEvent {
+                    sentEvent = true
+                    return (200, Data((ready + frame + scheduleFrame).utf8))
+                }
+                return (snapshotCount >= 2 ? 401 : 503, Data())
+            default: XCTFail("Unexpected path: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: preferences, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session())
+        var observedPeer = false
+        var observedUsage = false
+        var observedSchedule = false
+        let observer = app.$workspace.sink { snapshot in
+            observedPeer = observedPeer || snapshot.nodes.contains { $0.id == "peer" }
+            observedUsage = observedUsage || snapshot.account?.llm_usage?.today_tokens == 42
+            observedSchedule = observedSchedule || snapshot.schedules.contains(where: \.running)
+        }
+        defer { observer.cancel() }
+        await app.restore()
+        for _ in 0..<100 where app.signedIn { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(observedPeer, "Ready and event should trigger a new REST snapshot without polling")
+        XCTAssertTrue(observedUsage, "Ready / event must fetch the latest /me quota")
+        XCTAssertTrue(observedSchedule, "schedule.updated updates the running state from the workspace snapshot")
+        XCTAssertFalse(app.signedIn)
+        XCTAssertNil(store.session)
+        XCTAssertEqual(app.error as? SkiffError, .expired)
+        XCTAssertFalse(app.notificationReady)
+        XCTAssertTrue(app.workspace.nodes.isEmpty)
+        await app.startPreview()
+        XCTAssertTrue(app.preview)
+        XCTAssertFalse(app.notificationReady)
+        await app.signOut()
+    }
+    @MainActor func testLinearPaletteFollowsLightAndDarkAppearance() throws {
+        func assertRGB(_ color: Color, _ hex: UInt32, style: UIUserInterfaceStyle, file: StaticString = #filePath, line: UInt = #line) {
+            // Resolve in the SwiftUI environment; UIKit's Color bridge on iOS 18
+            // can resolve eagerly using the simulator's current appearance.
+            var environment = EnvironmentValues()
+            environment.colorScheme = style == .dark ? .dark : .light
+            let resolved = color.resolve(in: environment)
+            XCTAssertEqual(Int((resolved.red * 255).rounded()), Int((hex >> 16) & 255), file: file, line: line)
+            XCTAssertEqual(Int((resolved.green * 255).rounded()), Int((hex >> 8) & 255), file: file, line: line)
+            XCTAssertEqual(Int((resolved.blue * 255).rounded()), Int(hex & 255), file: file, line: line)
+            XCTAssertEqual(resolved.opacity, 1, accuracy: 0.001, file: file, line: line)
+        }
+        assertRGB(LinearStyle.canvas, 0x08090A, style: .dark)
+        assertRGB(LinearStyle.sidebar, 0x0F1011, style: .dark)
+        assertRGB(LinearStyle.surface, 0x141517, style: .dark)
+        assertRGB(LinearStyle.line, 0x23252A, style: .dark)
+        assertRGB(LinearStyle.sidebarGuide, 0x26282E, style: .dark)
+        assertRGB(LinearStyle.sidebarCount, 0x62666D, style: .dark)
+        assertRGB(LinearStyle.paiAvatar, 0x23252A, style: .dark)
+        assertRGB(LinearStyle.canvas, 0xFFFFFF, style: .light)
+        assertRGB(LinearStyle.sidebar, 0xF7F8F9, style: .light)
+        assertRGB(LinearStyle.surface, 0xF0F1F4, style: .light)
+        assertRGB(LinearStyle.line, 0xE4E6EB, style: .light)
+        assertRGB(LinearStyle.sidebarGuide, 0xDFE2E8, style: .light)
+        assertRGB(LinearStyle.sidebarCount, 0x8C93A0, style: .light)
+        assertRGB(LinearStyle.paiAvatar, 0xE2E5EA, style: .light)
+        assertRGB(LinearStyle.accent, 0x5E6AD2, style: .dark)
+        assertRGB(LinearStyle.accent, 0x5E6AD2, style: .light)
+    }
+
+    @MainActor func testLinearPreviewCoreScreensRender() async throws {
+        let key = "skiff.linear.preview." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.language = .en
+        let app = AppState(preferences: preferences, store: MemoryStore())
+        try await AuthAcceptance.preparePreview(app)
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let conversation = try XCTUnwrap(app.conversations(for: bot.id).first)
+        let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.type == "desktop" })
+        let item = try XCTUnwrap(app.workspace.items.first { $0.session_id == conversation.id })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previousWindow?.makeKeyAndVisible() }
+
+        // Render the real SwiftUI views with isolated offline data on the target
+        // simulator, keeping snapshots as test artifacts for visual inspection.
+        func snapshot<Content: View>(_ title: String, style: UIUserInterfaceStyle = .dark, embedNavigation: Bool = true, appOverride: AppState? = nil, @ViewBuilder content: () -> Content) async throws {
+            window.overrideUserInterfaceStyle = style
+            let root = Group { if embedNavigation { NavigationStack { content() } } else { content() } }
+                .environmentObject(preferences).environmentObject(appOverride ?? app)
+                .environment(\.locale, preferences.locale).tint(LinearStyle.accent)
+            let host = UIHostingController(rootView: root)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(title.hasPrefix("Stage3") || title.hasPrefix("Audit fix - Manage") ? 650 : 250))
+            host.view.layoutIfNeeded()
+            XCTAssertGreaterThan(host.view.bounds.width, 0)
+            XCTAssertGreaterThan(host.view.bounds.height, 0)
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = title
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        try await snapshot("Linear - Chat - Dark") { BotChat(bot: bot, requestedSession: conversation.id) }
+        try await snapshot("Linear - Chat - Light", style: .light) { BotChat(bot: bot, requestedSession: conversation.id) }
+        try await snapshot("Linear - Project anchored bot hierarchy") { WorkspaceList(area: .bots) }
+        try await snapshot("Linear - Project bootstrap") { ProjectBootstrapEditor(onSaved: {}) }
+        try await snapshot("Linear - Group bootstrap", style: .light) { GroupBootstrapEditor(onSaved: {}) }
+        let card = QuestionCard(kind: "project-relation", title: "Confirm project", name: "Design QA", description: "Plan a design system", fields: [
+            .init(id: "choice", label: "Relationship", mode: "single", options: [
+                .init(id: "link_existing", label: "Link existing", recommended: true, reason: nil, online: nil, agent_count: nil),
+                .init(id: "create_and_link", label: "Create", recommended: nil, reason: nil, online: nil, agent_count: nil),
+                .init(id: "skip", label: "Skip", recommended: nil, reason: nil, online: nil, agent_count: nil)
+            ], default: nil, custom_input: nil)
+        ], selections: nil, relation: .init(proposal_id: "proposal", action: "link_existing", code: "P-001", existing_name: "Design QA", name: "Design QA", relation_description: "Review design"))
+        try await snapshot("Linear - Structured question card") { ScrollView { SessionQuestionView(sessionID: conversation.id, card: card, disabled: false).padding(12) } }
+        try await snapshot("Linear - Default Agent cloud managed") { NodeDetail(node: desktop) }
+        try await snapshot("Linear - Markdown code block") {
+            ScrollView {
+                MarkdownText(content: "**Example**\n\n```swift\nlet title = \"Skiff\"\nprint(title)\n```\n")
+                    .padding(16)
+            }.background(LinearStyle.canvas)
+        }
+        try await snapshot("Member conversations") { BotPanel(bot: bot, selectedSession: conversation.id, choose: { _ in }) }
+        try await snapshot("Member information") { MemberInformation(bot: bot) }
+        for language in [Language.en, .zh] {
+            preferences.language = language
+            await app.startPreview()
+            let member = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
+            var failedMessage = ChatMessage(id: "failed", user: true, content: "Check the release notes")
+            failedMessage.status = "failed"; failedMessage.error = preferences.text("模型暂不可用", "Model unavailable")
+            let workers = [
+                SessionWorker(id: "queued", status: "queued", summary: nil, error: nil, updated_at: nil),
+                SessionWorker(id: "done", status: "succeeded", summary: preferences.text("**已审核**发布说明。", "**Reviewed** release notes."), error: nil, updated_at: nil),
+                SessionWorker(id: "failed", status: "failed", summary: nil, error: preferences.text("设备已断开", "Device disconnected"), updated_at: nil),
+                SessionWorker(id: "canceled", status: "canceled", summary: nil, error: nil, updated_at: nil)
+            ]
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = "\(language.rawValue)-\(style == .dark ? "Dark" : "Light")"
+                try await snapshot("Stage2 navigation " + suffix, style: style, embedNavigation: false) { Workbench() }
+                let signedOut = AppState(preferences: preferences, store: MemoryStore())
+                try await snapshot("Clean login " + suffix, style: style, embedNavigation: false, appOverride: signedOut) { LoginView() }
+                try await snapshot("Clean profile " + suffix, style: style) { ProfileView(secondaryNavigation: false) }
+                let skill = try XCTUnwrap(app.workspace.skills.first)
+                try await snapshot("Clean skill " + suffix, style: style) { SkillDetailView(skill: skill, content: app.workspace.skillContent[skill.id] ?? "") }
+                try await snapshot("Clean terminal " + suffix, style: style) { TerminalView(node: desktop) }
+                try await snapshot("Clean remote desktop " + suffix, style: style) { RemoteDesktopView(node: desktop) }
+                try await snapshot("Stage2 project grid " + suffix, style: style, embedNavigation: false) { Workbench(initialArea: .projects) }
+                try await snapshot("Stage2 member information " + suffix, style: style) { BotPanel(bot: member, selectedSession: nil, choose: { _ in }, initialInformation: true).navigationTitle(member.name) }
+                try await snapshot("Stage2 project details " + suffix, style: style) { ProjectEditor(project: app.workspace.projects[0]) }
+                try await snapshot("Audit worker and retry " + suffix, style: style) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(workers) { SessionWorkerCard(worker: $0) }
+                            Text(failedMessage.content)
+                            FailedMessageActions(sessionID: "mock", message: failedMessage)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                }
+                try await snapshot("Audit native Markdown " + suffix, style: style) {
+                    ScrollView {
+                        MarkdownText(content: "# Plan\n\n1. First step\n- **Review** *today* with `code`\n\n| Topic | Result |\n| --- | --- |\n| QA | Passed |\n| A longer description | [Open](https://example.test) |\n\n```swift\nlet title = \"Skiff\"\nprint(title)\n```")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                }
+                let newID = await app.newConversation(member.id)
+                let workerConversation = try XCTUnwrap(newID)
+                let workerSent = await app.send(bot: member, conversation: workerConversation, message: preferences.text("整理发布说明", "Review release notes"), dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+                XCTAssertTrue(workerSent)
+                try await snapshot("Audit actual execution card " + suffix, style: style) { BotChat(bot: member, requestedSession: workerConversation) }
+                let workerConfirmed = await app.confirmExecution(sessionID: workerConversation, nodeID: "cloud")
+                XCTAssertTrue(workerConfirmed)
+                try await snapshot("Audit actual chat Worker " + suffix, style: style) { BotChat(bot: member, requestedSession: workerConversation) }
+            }
+        }
+        let imageBytes = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).image { context in
+            UIColor.systemBlue.setFill(); context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }.pngData()!
+        let createdSession = await app.newConversation(bot.id)
+        let attachmentSession = try XCTUnwrap(createdSession)
+        await app.uploadAttachments([.init(bytes: imageBytes, filename: "Sample.png", mime: "image/png"), .init(bytes: Data("Sample".utf8), filename: "Notes.txt", mime: "text/plain")], botID: bot.id, sessionID: attachmentSession)
+        try await snapshot("Stage2 attachment draft") { BotChat(bot: bot, requestedSession: attachmentSession) }
+        let attachmentSent = await app.send(bot: bot, conversation: attachmentSession, message: "", dispatch: false, agent: nil); XCTAssertTrue(attachmentSent)
+        try await snapshot("Stage2 attachment message", style: .light) { BotChat(bot: bot, requestedSession: attachmentSession) }
+        try await snapshot("Linear - Item confirmation") { ItemDetail(item: item) }
+        try await snapshot("Linear - Node") { NodeDetail(node: desktop) }
+        try await snapshot("Linear - Devices storage") { WorkspaceList(area: .nodes) }
+        let cloud = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
+        try await snapshot("Linear - Protected cloud node") { NodeDetail(node: cloud) }
+        // Verify the real list and agent-row views in both languages and themes.
+        // The iPad's middle column has a 225–340 pt width, not the full screen.
+        var sharedAgent = try XCTUnwrap(desktop.registeredAgents.first { $0.quota != nil })
+        sharedAgent.quota?.scope = "shared"
+        sharedAgent.quota?.summary = "Provider summary"
+        for language in [Language.en, .zh] {
+            preferences.language = language
+            await app.startPreview()
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = "\(language.rawValue) - \(style == .dark ? "Dark" : "Light")"
+                try await snapshot("Telemetry - Nodes - " + suffix, style: style) {
+                    if scene.traitCollection.horizontalSizeClass == .regular {
+                        HStack(spacing: 0) {
+                            WorkspaceList(area: .nodes, selected: desktop.id, select: { _, _ in })
+                                .frame(width: 270)
+                            LinearDivider(vertical: true)
+                            NodeDetail(node: desktop)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        WorkspaceList(area: .nodes)
+                    }
+                }
+                try await snapshot("Telemetry - Agent quotas - " + suffix, style: style) {
+                    Form {
+                        Section("Agents") {
+                            ForEach(desktop.registeredAgents) { NodeAgentRow(agent: $0) }
+                            NodeAgentRow(agent: sharedAgent)
+                        }.listRowBackground(LinearStyle.surface)
+                    }
+                }
+                try await snapshot("Managed Agent - Node detail - " + suffix, style: style) { NodeDetail(node: desktop) }
+                try await snapshot("Managed Agent - Model editor - " + suffix, style: style) {
+                    NodeAgentEditor(nodeID: desktop.id, agent: desktop.registeredAgents.first!)
+                }
+                try await snapshot("Manual Agent - Model editor - " + suffix, style: style) {
+                    NodeAgentEditor(nodeID: desktop.id, agent: desktop.registeredAgents[1])
+                }
+                try await snapshot("Stage3 - Model sheet - " + suffix, style: style, embedNavigation: false) {
+                    NativeSheetSnapshotHost(content: NavigationStack { NodeDetail(node: desktop) },
+                                            sheet: NavigationStack { NodeAgentEditor(nodeID: desktop.id, agent: desktop.registeredAgents[1]) })
+                }
+                try await snapshot("Stage3 - Manage agents - " + suffix, style: style, embedNavigation: false) {
+                    NativeSheetSnapshotHost(content: NavigationStack { NodeDetail(node: desktop) },
+                                            sheet: NavigationStack { ManageAgentsView(nodeID: desktop.id) }.presentationDetents([.large]))
+                }
+                try await snapshot("Stage3 - Create member - " + suffix, style: style, embedNavigation: false) {
+                    NativeSheetSnapshotHost(content: NavigationStack { WorkspaceList(area: .bots) },
+                                            sheet: NavigationStack { MemberCreateView(onSaved: {}) })
+                }
+                try await snapshot("Stage3 - Account center - " + suffix, style: style, embedNavigation: false) {
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        NativeSheetSnapshotHost(content: NavigationStack { ProfileView(secondaryNavigation: true) },
+                                                sheet: NavigationStack { AccountCenterView(sheet: true) }.presentationDetents([.large]))
+                    } else {
+                        NavigationStack { AccountCenterView() }
+                    }
+                }
+                try await snapshot("Execution - Explicit alternative - " + suffix, style: style) {
+                    ScrollView {
+                        ExecutionRouteView(sessionID: conversation.id, route: .init(
+                            status: "agent_unavailable", node_id: desktop.id, node_name: desktop.name,
+                            engine: "builtin_pi", message: preferences.text("云端托管模型暂不可用。", "The cloud-managed model is unavailable."),
+                            model: "preview/standard", thinking: "medium", candidates: [.init(engine: "codex", name: "Codex"), .init(engine: "claude", name: "Claude")]
+                        ), disabled: false).padding(12)
+                    }.background(LinearStyle.canvas)
+                }
+            }
+        }
+        preferences.language = .en
+        try await snapshot("Linear - Sign in", embedNavigation: false, appOverride: AppState(preferences: preferences, store: MemoryStore())) { LoginView() }
+        try await snapshot("Linear - Local files settings") { NodeDetail(node: app.workspace.nodes.first { $0.id == app.localNodeID }!) }
+        let browser = try XCTUnwrap(app.workspace.nodes.first { $0.isBrowser })
+        try await snapshot("Linear - Browser detail", style: .light) { NodeDetail(node: browser) }
+        try await snapshot("Linear - Terminal") { TerminalView(node: desktop) }
+        try await snapshot("Linear - Remote desktop") { RemoteDesktopView(node: desktop) }
+
+        // Actual affected views, using isolated preview data for all four theme/language combinations.
+        let auditStorage = SkiffStorage(mode: .isolatedFresh)
+        let auditApp = AppState(preferences: preferences, store: MemoryStore(), storage: auditStorage)
+        for language in [Language.en, .zh] {
+            preferences.language = language
+            await auditApp.startPreview(includeWorkerDecisions: true)
+            let recommendation = try XCTUnwrap(auditApp.recommendedSkills.first)
+            let manual = await auditApp.saveSkill(Skill(name: recommendation.name), content: "# Unrelated", source: "")
+            XCTAssertTrue(manual)
+            let auditNode = try XCTUnwrap(auditApp.workspace.nodes.first { $0.id == desktop.id })
+            let disabled = await auditApp.setAgentEnabled(nodeID: auditNode.id, engine: "claude", enabled: false)
+            XCTAssertTrue(disabled)
+            let auditSession = try XCTUnwrap(auditApp.conversations.first { $0.id == "preview-decision" })
+            let auditMessage = try XCTUnwrap(auditSession.pendingCard)
+            let auditDecision = try XCTUnwrap(auditMessage.workerDecision)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = "\(language.rawValue)-\(style == .dark ? "Dark" : "Light")"
+                try await snapshot("Audit fix - Skill same name - " + suffix, style: style, appOverride: auditApp) { AddSkillSheet(onClose: {}) }
+                try await snapshot("Audit fix - Worker cancel - " + suffix, style: style, appOverride: auditApp) {
+                    ScrollView { WorkerDecisionCard(sessionID: auditSession.id, messageID: auditMessage.id, decision: auditDecision, status: nil).padding(12) }
+                }
+                try await snapshot("Audit fix - Disabled agent - " + suffix, style: style, appOverride: auditApp) { NodeDetail(node: auditNode) }
+                try await snapshot("Audit fix - Manage disabled agent - " + suffix, style: style, embedNavigation: false, appOverride: auditApp) {
+                    NativeSheetSnapshotHost(content: NavigationStack { NodeDetail(node: auditNode) },
+                                            sheet: NavigationStack { ManageAgentsView(nodeID: auditNode.id) }.presentationDetents([.large]))
+                }
+            }
+            let installed = await auditApp.installRecommendedSkill(recommendation.id)
+            XCTAssertTrue(installed)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = "\(language.rawValue)-\(style == .dark ? "Dark" : "Light")"
+                try await snapshot("Audit fix - Skill installed - " + suffix, style: style, appOverride: auditApp) { AddSkillSheet(onClose: {}) }
+            }
+        }
+    }
+    override func tearDown() { MockProtocol.respond = nil; super.tearDown() }
+    @MainActor func testManageAgentsPreviewAndNativeScreenshots() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let mac = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+        let linux = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-server" })
+        XCTAssertTrue(mac.canManageExternalAgents)
+        XCTAssertTrue(linux.canManageExternalAgents, "Offline devices retain the management entry")
+        XCTAssertFalse(try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" }).canManageExternalAgents)
+        XCTAssertFalse(try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-ios" }).canManageExternalAgents)
+        var fixture = mac
+        fixture.owned = nil
+        XCTAssertTrue(fixture.canManageExternalAgents)
+        fixture.owned = false
+        XCTAssertFalse(fixture.canManageExternalAgents)
+        fixture.owned = true
+        fixture.supports_agents = false
+        XCTAssertFalse(fixture.canManageExternalAgents)
+        XCTAssertEqual(linux.availability("codex"), .available)
+        XCTAssertFalse(linux.canSetExternalAgent("codex", enabled: true))
+        XCTAssertFalse(mac.canSetExternalAgent("pi", enabled: true))
+        XCTAssertFalse(mac.canSetExternalAgent("zcode", enabled: true))
+        let offlineScan = await app.probeAgents(nodeID: linux.id)
+        XCTAssertFalse(offlineScan)
+        let offlineEnable = await app.setAgentEnabled(nodeID: linux.id, engine: "codex", enabled: true)
+        XCTAssertFalse(offlineEnable)
+        let scanned = await app.probeAgents(nodeID: mac.id)
+        XCTAssertTrue(scanned)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == mac.id }?.agent_probes?.map(\.engine), AgentProbe.supportedEngines)
+        let record = try XCTUnwrap(mac.externalAgent("codex"))
+        let disabled = await app.setAgentEnabled(nodeID: mac.id, engine: "codex", enabled: false)
+        XCTAssertTrue(disabled)
+        XCTAssertFalse(try XCTUnwrap(app.workspace.nodes.first { $0.id == mac.id }).visibleAgents.contains { $0.id == record.id })
+        let enabled = await app.setAgentEnabled(nodeID: mac.id, engine: "codex", enabled: true)
+        XCTAssertTrue(enabled)
+        XCTAssertTrue(try XCTUnwrap(app.workspace.nodes.first { $0.id == mac.id }).visibleAgents.contains { $0.id == record.id })
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previousWindow?.makeKeyAndVisible() }
+        func snapshot<Content: View>(_ title: String, style: UIUserInterfaceStyle, @ViewBuilder content: () -> Content) async throws {
+            window.overrideUserInterfaceStyle = style
+            let host = UIHostingController(rootView: content()
+                .environmentObject(preferences).environmentObject(app)
+                .environment(\.locale, preferences.locale).tint(LinearStyle.accent))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(650))
+            host.view.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = title
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        for language in [Language.zh, .en] {
+            preferences.language = language
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let suffix = "\(language.rawValue)-\(style == .dark ? "dark" : "light")"
+                try await snapshot("Manage agents device " + suffix, style: style) {
+                    NavigationStack { NodeDetail(node: mac) }
+                }
+                try await snapshot("Manage agents online " + suffix, style: style) {
+                    NativeSheetSnapshotHost(content: NavigationStack { NodeDetail(node: mac) },
+                                            sheet: ManageAgentsView(nodeID: mac.id).presentationDetents([.large]))
+                }
+                try await snapshot("Manage agents offline " + suffix, style: style) {
+                    NativeSheetSnapshotHost(content: NavigationStack { NodeDetail(node: linux) },
+                                            sheet: ManageAgentsView(nodeID: linux.id).presentationDetents([.large]))
+                }
+            }
+        }
+    }
+    @MainActor func testManagedAgentWireContractAndBilingualStatus() async throws {
+        let key = "skiff.managed." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
+        let decoder = JSONDecoder()
+        let emptyAccount = try decoder.decode(Account.self, from: MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
+        XCTAssertNil(emptyAccount.llm_usage)
+        let usage: [String: Any] = ["today_tokens": 123, "month_tokens": 456, "daily_token_limit": NSNull(), "monthly_token_limit": 1000, "enabled": true]
+        let builtin: [String: Any] = ["id": "built", "engine": "builtin_pi", "name": "Default Agent", "command": "", "enabled": true, "is_builtin": true, "auth_status": "authenticated", "ready": true, "model": "", "thinking": ""]
+        let external: [String: Any] = ["id": "manual", "engine": "codex", "name": "Codex", "command": "", "enabled": true, "is_builtin": false, "auth_status": "not_required", "ready": true]
+        var agents = [builtin, external]
+        var engine: Any = NSNull()
+        var patchCount = 0
+        var scans = 0
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            switch request.url?.path {
+            case "/api/logout": return (200, Data())
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "llm_usage": usage]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/workspace":
+                let node: [String: Any] = ["node_id": "mac", "name": "Mac", "online": true, "engines": ["builtin_pi", "codex"], "device_type": "desktop", "supports_agents": true, "default_worker_engine": engine, "agents": agents, "agent_probes": [
+                    ["engine": "codex", "found": true, "runnable": true, "available": true, "status": "available"],
+                    ["engine": "agy", "found": true, "runnable": false, "available": false, "status": "unavailable"]
+                ]]
+                let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
+                var payload: [String: Any] = ["nodes": [node, local]]
+                for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models":
+                XCTAssertEqual(request.httpMethod, "GET")
+                return (200, MockProtocol.json(["object": "list", "data": [["id": "hosted/model", "owned_by": "fixture"]], "default_model": "hosted/model"]))
+            case "/api/v1/nodes/mac":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(Set(fields.keys), ["default_worker_engine"])
+                engine = try XCTUnwrap(fields["default_worker_engine"])
+                patchCount += 1
+                return (200, Data())
+            case "/api/v1/nodes/mac/agents/built":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["model": "hosted/model", "thinking": "xhigh"])
+                agents[0].merge(fields) { _, new in new }
+                patchCount += 1
+                return (200, Data())
+            case "/api/v1/nodes/mac/agents":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(fields["engine"] as? String, "codex")
+                XCTAssertEqual(fields["enabled"] as? Bool, true)
+                agents[1]["enabled"] = true
+                return (200, Data())
+            case "/api/v1/nodes/mac/probe-agents":
+                XCTAssertEqual(request.httpMethod, "POST")
+                scans += 1
+                return (200, MockProtocol.json(["agent_probes": [
+                    ["engine": "codex", "found": true, "runnable": true, "status": "available"],
+                    ["engine": "zcode", "found": true, "runnable": true, "status": "available"]
+                ]]))
+            case "/api/v1/nodes/mac/agents/manual":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                if let enabled = fields["enabled"] as? Bool {
+                    XCTAssertFalse(enabled)
+                    XCTAssertEqual(Set(fields.keys), ["enabled"])
+                    agents[1]["enabled"] = enabled
+                    return (200, Data())
+                }
+                XCTAssertEqual(fields["model"] as? String, "external/model")
+                XCTAssertEqual(fields["thinking"] as? String, "off")
+                XCTAssertEqual(Set(fields.keys), ["model", "thinking"])
+                agents[1].merge(fields) { _, new in new }
+                patchCount += 1
+                return (200, Data())
+            default: XCTFail("Unexpected path: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false)
+        await app.restore()
+        XCTAssertEqual(app.workspace.account?.llm_usage, .init(today_tokens: 123, month_tokens: 456, daily_token_limit: nil, monthly_token_limit: 1000, enabled: true))
+        let mac = try XCTUnwrap(app.workspace.nodes.first { $0.id == "mac" })
+        XCTAssertNil(mac.default_worker_engine)
+        XCTAssertEqual(mac.defaultWorkerCandidates.map(\.engine), ["codex"])
+        let catalog = try await app.loadManagedModels()
+        XCTAssertEqual(catalog, .init(data: [.init(id: "hosted/model")], default_model: "hosted/model"))
+        XCTAssertTrue(catalog.contains(""))
+        XCTAssertFalse(catalog.contains("unpublished/model"))
+        var draft = try XCTUnwrap(mac.registeredAgents.first)
+        p.language = .zh
+        XCTAssertEqual(p.modelThinkingTitle, "模型设置")
+        XCTAssertEqual(draft.managedStatus(online: true, p), "默认 Agent · 云端托管模型 · 已就绪")
+        XCTAssertEqual(draft.managedStatus(online: false, p), "默认 Agent · 云端托管模型 · 离线")
+        draft.ready = false
+        XCTAssertEqual(draft.managedStatus(online: true, p), "默认 Agent · 云端托管模型 · 暂不可用")
+        p.language = .en
+        XCTAssertEqual(p.modelThinkingTitle, "Model")
+        XCTAssertEqual(draft.managedStatus(online: true, p), "Default Agent · Cloud-managed model · Unavailable")
+        XCTAssertEqual(draft.managedStatus(online: false, p), "Default Agent · Cloud-managed model · Offline")
+        draft.ready = true
+        XCTAssertEqual(draft.managedStatus(online: true, p), "Default Agent · Cloud-managed model · Ready")
+        draft.engine = "claude"; draft.name = "Changed"; draft.enabled = false
+        draft.is_builtin = false; draft.command = "changed"
+        draft.model = "hosted/model"; draft.thinking = "xhigh"
+        let builtinSaved = await app.saveAgent(nodeID: mac.id, agent: draft)
+        XCTAssertTrue(builtinSaved)
+        let saved = try XCTUnwrap(app.workspace.nodes.first?.registeredAgents.first)
+        XCTAssertEqual(saved.engine, "builtin_pi")
+        XCTAssertEqual(saved.model, "hosted/model")
+        XCTAssertEqual(saved.thinking, "xhigh")
+        let denied = await app.deleteAgent(nodeID: mac.id, agent: draft)
+        XCTAssertFalse(denied)
+        let invalid = await app.setDefaultWorker(nodeID: mac.id, engine: "builtin_pi")
+        XCTAssertFalse(invalid)
+        let selected = await app.setDefaultWorker(nodeID: mac.id, engine: "codex")
+        XCTAssertTrue(selected)
+        XCTAssertEqual(app.workspace.nodes.first?.default_worker_engine, "codex")
+        let cleared = await app.setDefaultWorker(nodeID: mac.id, engine: "")
+        XCTAssertTrue(cleared)
+        XCTAssertTrue(engine is NSNull)
+        XCTAssertNil(app.workspace.nodes.first?.default_worker_engine)
+        var manual = try XCTUnwrap(mac.registeredAgents.last)
+        manual.model = "external/model"; manual.thinking = "off"
+        let manualSaved = await app.saveAgent(nodeID: mac.id, agent: manual)
+        XCTAssertTrue(manualSaved)
+        XCTAssertEqual(patchCount, 4)
+        let switchedOff = await app.setAgentEnabled(nodeID: mac.id, engine: "codex", enabled: false)
+        XCTAssertTrue(switchedOff)
+        let switchedOn = await app.setAgentEnabled(nodeID: mac.id, engine: "codex", enabled: true)
+        XCTAssertTrue(switchedOn)
+        let scanned = await app.probeAgents(nodeID: mac.id)
+        XCTAssertTrue(scanned)
+        XCTAssertEqual(scans, 1)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == mac.id }?.availability("zcode"), .available,
+                       "The returned probe list must be shown even if the snapshot still has older probes")
+        await app.signOut()
+    }
+    @MainActor func testExecutionCandidateSelectionAndConflictRefresh() async throws {
+        let key = "skiff.execution." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
+        let decoder = JSONDecoder()
+        let routeJSON: [String: Any] = ["status": "agent_unavailable", "node_id": "mac", "node_name": "Mac", "engine": "builtin_pi", "model": "hosted/model", "thinking": "high", "message": "Unavailable", "candidates": [["engine": "codex", "name": "Codex"], ["engine": "claude", "name": "Claude"]], "options": [["id": "mac", "name": "Mac", "online": true, "engines": ["codex"]]]]
+        let route = try decoder.decode(ExecutionRoute.self, from: MockProtocol.json(routeJSON))
+        XCTAssertEqual(route.engine, "builtin_pi")
+        XCTAssertEqual(route.model, "hosted/model")
+        XCTAssertEqual(route.thinking, "high")
+        XCTAssertEqual(route.alternatives.map(\.engine), ["codex", "claude"])
+        var updated = route
+        updated.message = "Default agent disconnected"
+        let changedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(updated)) as? [String: Any])
+        var messages: [[String: Any]] = [["id": "original", "role": "assistant", "content": "Unavailable", "execution_route": routeJSON]]
+        var posts = 0
+        var handled = false
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/logout": return (200, Data())
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let bot: [String: Any] = ["id": "bot", "name": "Bot", "persona": "", "model": "", "thinking": "", "default_node_id": "mac", "default_engine": "", "last_node_id": "mac", "last_engine": "builtin_pi", "worker_model": "", "worker_thinking": "low"]
+                let session: [String: Any] = ["id": "session", "bot_id": "bot", "title": "Task", "status": "idle", "unread_count": 0, "has_unread": false, "needs_you": !handled, "messages": messages]
+                var payload: [String: Any] = ["bots": [bot], "sessions": [session], "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": [], "device_type": "ios", "supports_agents": false], ["node_id": "mac", "name": "Mac", "online": true, "engines": ["codex"], "supports_agents": true, "device_type": "desktop"]]]
+                for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/sessions/session/execution":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                posts += 1
+                XCTAssertEqual(fields["confirm"] as? Bool, true)
+                XCTAssertEqual(fields["node_id"] as? String, "mac")
+                XCTAssertNil(fields["engine"])
+                XCTAssertNil(fields["associate_node"])
+                XCTAssertEqual(fields["local_path"] as? String, "/authorized/project")
+                XCTAssertNil(fields["model"], "Do not carry the unavailable target's model to its replacement")
+                XCTAssertNil(fields["thinking"])
+                if posts == 1 {
+                    messages[messages.count - 1]["card_status"] = "expired"
+                    messages.append(["id": "changed", "role": "assistant", "content": "Codex disconnected", "execution_route": changedJSON])
+                    return (409, MockProtocol.json(["execution_route": changedJSON, "error": "Codex disconnected"]))
+                }
+                handled = true
+                messages[messages.count - 1]["card_status"] = "confirmed"
+                messages.append(["id": "success", "role": "assistant", "content": "Submitted"])
+                return (202, MockProtocol.json(["worker_id": "worker", "session_id": "session", "text": "Submitted"]))
+            default: XCTFail("Unexpected path: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false)
+        await app.restore()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        XCTAssertEqual(bot.last_node_id, "mac")
+        XCTAssertEqual(bot.last_engine, "builtin_pi")
+        XCTAssertEqual(bot.default_engine, "")
+        XCTAssertNil(bot.fields["worker_model"])
+        XCTAssertNil(bot.fields["worker_thinking"])
+        let worker = try decoder.decode(Worker.self, from: MockProtocol.json(["id": "w", "bot_id": "bot", "task": "task", "status": "queued", "node_id": "mac", "engine": "codex", "log_summary": "", "model": "external/model", "thinking": "low"]))
+        XCTAssertEqual(worker.model, "external/model")
+        XCTAssertEqual(worker.thinking, "low")
+        let missing = await app.confirmExecution(sessionID: "session", nodeID: localID)
+        XCTAssertFalse(missing)
+        XCTAssertEqual(posts, 0)
+        let conflict = await app.confirmExecution(sessionID: "session", nodeID: "mac", authorizedDirectory: "/authorized/project")
+        XCTAssertFalse(conflict)
+        XCTAssertEqual(posts, 1)
+        let latest = try XCTUnwrap(app.conversations.first?.messages.last)
+        XCTAssertEqual(latest.id, "changed")
+        XCTAssertEqual(latest.execution_route, updated)
+        XCTAssertTrue(app.conversations.first?.needs_you == true)
+        let confirmed = await app.confirmExecution(sessionID: "session", nodeID: "mac", authorizedDirectory: "/authorized/project")
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(posts, 2)
+        XCTAssertFalse(app.conversations.first?.needs_you == true)
+        await app.signOut()
+    }
+    @MainActor func testManagedModelQuotaErrors() async throws {
+        let p = Preferences(defaults: UserDefaults(suiteName: "skiff.quota.errors." + UUID().uuidString)!)
+        let client = HTTPClient(gateway: try Gateway(Gateway.local), transport: MockProtocol.session())
+        for (status, code) in [(403, "LLM_ACCESS_DISABLED"), (429, "LLM_TOKEN_QUOTA_EXCEEDED")] {
+            MockProtocol.respond = { _ in (status, MockProtocol.json(["code": code, "error": "detail"])) }
+            do { _ = try await client.request("/api/v1/llm/v1/models"); XCTFail("Expected LLM error") }
+            catch {
+                XCTAssertEqual(error as? SkiffError, .http(status, code))
+                p.language = .zh
+                XCTAssertTrue(p.message(error).contains("云端托管模型"))
+                p.language = .en
+                XCTAssertTrue(p.message(error).lowercased().contains("cloud-managed model"))
+            }
+        }
+    }
+    @MainActor func testBrowserEphemeralityAndNativeWireContract() throws {
+        let data = MockProtocol.json(["node_id": "browser-1", "name": "Safari", "online": true,
+            "device_type": "browser", "ephemeral": true, "engines": [], "owned": true,
+            "supports_agents": false, "supports_file_transfer": false, "supports_terminal": false,
+            "supports_remote_desktop": false])
+        var browser = try JSONDecoder().decode(Node.self, from: data)
+        XCTAssertTrue(browser.isBrowser)
+        XCTAssertTrue(browser.visible)
+        XCTAssertFalse(browser.canTransfer || browser.canDesktop || browser.canTerminal || browser.supportsAgents)
+        var w = Workspace(); w.nodes = [browser]
+        XCTAssertTrue(w.projectNodes.isEmpty)
+        XCTAssertTrue(w.agentChoices.isEmpty)
+        browser.online = false; w.nodes = [browser]
+        XCTAssertTrue(w.visibleNodes.isEmpty)
+        let registration = DeviceTransferController.registration(userID: "user", nodeID: "ios-1", name: "iPhone")
+        XCTAssertEqual(registration["type"] as? String, "register")
+        let caps = try XCTUnwrap(registration["capabilities"] as? [String: Any])
+        XCTAssertEqual(caps["supports_file_transfer"] as? Bool, true)
+        let osVersion = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+        XCTAssertEqual(registration["os_version"] as? String, osVersion)
+        XCTAssertEqual(caps["os_version"] as? String, osVersion)
+        for key in ["supports_agents", "supports_terminal", "supports_remote_desktop"] {
+            XCTAssertEqual(caps[key] as? Bool, false)
+        }
+        let ws = try DeviceTransferController.socketRequest(origin: Gateway.local, token: "fixture")
+        XCTAssertEqual(ws.url?.path, "/ws/node")
+        XCTAssertEqual(ws.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        XCTAssertNil(ws.value(forHTTPHeaderField: "Origin"))
+        let bundle = Bundle.main
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
+        XCTAssertEqual(DirectICE.servers(["turn:relay.invalid", "stun:fixture.invalid:3478"]), ["stun:fixture.invalid:3478"])
+        XCTAssertEqual(DirectICE.servers(["turn:relay.invalid"]), DirectICE.defaults)
+    }
+    func testStage3AccountRefreshSharesLatestRotationWithoutReplacingBusinessBearer() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = KeychainStore(service: "app.skiff.stage3." + UUID().uuidString)
+        defer { try? store.clear() }
+        try store.write(.init(token: "business-0", email: "fixture@example.test", expiresAt: .distantFuture,
+                              origin: gateway.origin, refreshToken: "refresh-0", clientID: gateway.clientID))
+        let lock = NSLock()
+        var count = 0
+        MockProtocol.respond = { request in
+            lock.withLock {
+                if request.url?.path.hasSuffix("/oauth2/token") == true {
+                    let fields = query(String(decoding: body(request), as: UTF8.self))
+                    XCTAssertEqual(fields["refresh_token"], "refresh-\(count)")
+                    XCTAssertEqual(fields["grant_type"], "refresh_token")
+                    let isAccount = fields["resource"] == gateway.origin + "/api/me"
+                    XCTAssertEqual(fields["scope"], isAccount ? "account:read account:write" : nil)
+                    XCTAssertEqual(fields["resource"], isAccount ? gateway.origin + "/api/me" : gateway.resource)
+                    count += 1
+                    return (200, MockProtocol.json(["access_token": isAccount ? "account" : "business-1", "refresh_token": "refresh-\(count)", "expires_in": 900]))
+                }
+                XCTAssertEqual(request.url?.path, "/identity-api/api/me")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer account")
+                return (200, Data())
+            }
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        async let firstAccount = auth.accountToken()
+        async let secondAccount = auth.accountToken()
+        let firstPair = try await (firstAccount, secondAccount)
+        XCTAssertEqual(firstPair.0, firstPair.1)
+        XCTAssertEqual(try store.read()?.token, "business-0")
+        XCTAssertEqual(try store.read()?.refreshToken, "refresh-1")
+        async let a = auth.accountToken(rejectedToken: firstPair.0)
+        async let b = auth.validSession(rejectedToken: "business-0")
+        let (account, business) = try await (a, b)
+        XCTAssertEqual(account, "account")
+        XCTAssertEqual(business.token, "business-1")
+        let latest = try XCTUnwrap(store.read())
+        XCTAssertEqual(latest.token, "business-1")
+        XCTAssertEqual(latest.refreshToken, "refresh-3")
+        _ = try await auth.accountRequest("/api/me")
+        XCTAssertEqual(count, 3)
+        // Entitlement errors cannot clear an otherwise valid business session.
+        MockProtocol.respond = { _ in (403, MockProtocol.json(["error": "invalid_scope"])) }
+        do { _ = try await auth.accountToken(rejectedToken: account); XCTFail("Unexpected account access") }
+        catch { XCTAssertEqual(try store.read(), latest) }
+        MockProtocol.respond = { _ in (400, MockProtocol.json(["error": "invalid_target"])) }
+        do { _ = try await auth.accountToken(rejectedToken: account); XCTFail("Unexpected account access") }
+        catch { XCTAssertEqual(try store.read(), latest) }
+        MockProtocol.respond = { _ in (400, MockProtocol.json(["error": "invalid_grant"])) }
+        do { _ = try await auth.accountToken(rejectedToken: account); XCTFail("Unexpected account access") }
+        catch { XCTAssertEqual(error as? SkiffError, .expired) }
+        XCTAssertNil(try store.read())
+    }
+
+    @MainActor func testStage3PATReauthenticationReplaysOnceAndClearsPlaintext() async throws {
+        let preview = PreviewAccountAPI()
+        var calls: [String] = []
+        let model = AccountCenterModel(request: { path, method, fields in
+            calls.append(method + " " + path)
+            return try preview.request(path, method: method, fields: fields ?? [:])
+        })
+        await model.load()
+        XCTAssertNotNil(model.person)
+        await model.beginPAT(.create(name: "Fixture", days: 30))
+        XCTAssertEqual(model.sheet, .reauthenticate)
+        XCTAssertEqual(model.pending, .create(name: "Fixture", days: 30))
+        XCTAssertEqual(calls.suffix(2), ["POST /api/me/personal-access-tokens", "POST /api/reauth/verification-codes"])
+        await model.verifyAndReplay("111111")
+        XCTAssertNotNil(model.error)
+        XCTAssertNotNil(model.pending)
+        await model.verifyAndReplay("123456")
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.sheet, .revealed)
+        XCTAssertNotNil(model.revealedToken)
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(calls.filter { $0 == "POST /api/me/personal-access-tokens" }.count, 2)
+        XCTAssertTrue(model.tokens.allSatisfy { $0.token == nil })
+        let created = try XCTUnwrap(model.tokens.first)
+        model.closeSheet()
+        XCTAssertNil(model.revealedToken)
+        await model.beginPAT(.revoke(created.id))
+        XCTAssertFalse(model.tokens.contains { $0.id == created.id })
+        let separateSession = PreviewAccountAPI()
+        let revokeModel = AccountCenterModel(request: { path, method, fields in
+            try separateSession.request(path, method: method, fields: fields ?? [:])
+        })
+        await revokeModel.load()
+        let id = try XCTUnwrap(revokeModel.tokens.first?.id)
+        await revokeModel.beginPAT(.revoke(id))
+        XCTAssertEqual(revokeModel.pending, .revoke(id))
+        XCTAssertEqual(revokeModel.sheet, .reauthenticate)
+        await revokeModel.verifyAndReplay("123456")
+        XCTAssertTrue(revokeModel.tokens.isEmpty)
+        XCTAssertNil(revokeModel.pending)
+        XCTAssertNil(revokeModel.sheet)
+    }
+
+    @MainActor func testStage3ContactChangeAndDeletionPreviewContract() async throws {
+        let preview = PreviewAccountAPI()
+        let model = AccountCenterModel(request: { path, method, fields in
+            try preview.request(path, method: method, fields: fields ?? [:])
+        })
+        await model.load()
+        let started = try await model.read(AccountCodeReply.self, "/api/me/contact-changes", "POST",
+                                           ["action": "bind", "contact_type": "email", "verification_contact": "phone"])
+        let step = "/api/me/contact-changes/" + HTTPClient.segment(try XCTUnwrap(started.id))
+        XCTAssertEqual(started.retry_after, 60)
+        try await model.raw(step + "/verify-existing", "POST", ["verification_code": "123456"])
+        _ = try await model.read(AccountCodeReply.self, step + "/target-code", "POST", ["identifier": "new@example.test"])
+        let updated = try await model.read(IdentityPerson.self, step + "/confirm", "POST", ["verification_code": "123456"])
+        XCTAssertEqual(updated.email, "new@example.test")
+        XCTAssertTrue(updated.email_verified)
+        let unbind = try await model.read(AccountCodeReply.self, "/api/me/contact-changes", "POST", ["action": "unbind", "contact_type": "phone"])
+        let unbindPath = "/api/me/contact-changes/" + HTTPClient.segment(try XCTUnwrap(unbind.id))
+        try await model.raw(unbindPath + "/verify-existing", "POST", ["verification_code": "123456"])
+        let unlinked = try await model.read(IdentityPerson.self, unbindPath + "/confirm", "POST", [:])
+        XCTAssertNil(unlinked.phone)
+        XCTAssertFalse(unlinked.phone_verified)
+        do {
+            _ = try await model.read(AccountCodeReply.self, "/api/me/contact-changes", "POST", ["action": "unbind", "contact_type": "email"])
+            XCTFail("Last verified contact cannot be unlinked")
+        } catch { XCTAssertEqual(error as? SkiffError, .http(409, "last_login_contact")) }
+        let fields = ["identifier": "new@example.test", "confirmation": "我确认注销账号"]
+        _ = try await model.read(AccountCodeReply.self, "/api/me/deletion/verification-codes", "POST", fields)
+        let deleted = try await model.read(AccountCodeReply.self, "/api/me/deletion", "POST", fields.merging(["verification_code": "123456"]) { _, new in new })
+        XCTAssertEqual(deleted.status, "deleted")
+    }
+
+    @MainActor func testStage3ModelCompatibilityAndAgentAvailability() async throws {
+        let key = "skiff.stage3." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let catalog = try JSONDecoder().decode(ManagedModelList.self, from: MockProtocol.json([
+            "data": [["id": "standard", "is_default": true, "supported_thinking_levels": ["off", "low"], "default_thinking": "low"],
+                     ["id": "reasoning", "supported_thinking_levels": ["high", "xhigh", "max"], "default_thinking": "high"]],
+            "default_model": "standard", "default_thinking": "low"
+        ]))
+        let selected = catalog.resolve(NodeAgent())
+        XCTAssertEqual(selected.model, "standard")
+        XCTAssertEqual(selected.thinking, "low")
+        XCTAssertEqual(catalog.data[1].resolvedThinking(selected.thinking), "high")
+        XCTAssertEqual(catalog.data[1].resolvedThinking("max"), "max")
+        XCTAssertEqual(catalog.data[1].levels, ["high", "xhigh", "max"])
+        let levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+        p.language = .zh
+        XCTAssertEqual(levels.map(p.thinking), ["关闭", "极低", "低", "中", "高", "极高", "最大"])
+        p.language = .en
+        XCTAssertEqual(levels.map(p.thinking), ["Off", "Minimal", "Low", "Medium", "High", "Extra High", "Max"])
+        let app = AppState(preferences: p, storage: .init(mode: .isolatedFresh))
+        await app.startPreview()
+        let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+        XCTAssertEqual(node.availability("codex"), .available)
+        XCTAssertEqual(node.availability("agy"), .available)
+        XCTAssertEqual(node.availability("pi"), .unavailable)
+        XCTAssertEqual(node.availability("zcode"), .notInstalled)
+        let disabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: false)
+        XCTAssertTrue(disabled)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == node.id }?.registeredAgents.first { $0.engine == "codex" }?.enabled, false)
+        XCTAssertFalse(app.workspace.nodes.first { $0.id == node.id }?.visibleAgents.contains { $0.engine == "codex" } ?? true)
+        var fixture = node
+        fixture.agents = [.init(id: "builtin", engine: "builtin_pi", enabled: false),
+                          .init(id: "enabled", engine: "codex", enabled: true),
+                          .init(id: "disabled", engine: "claude", enabled: false)]
+        XCTAssertEqual(fixture.visibleAgents.map(\.id), ["builtin", "enabled"])
+        XCTAssertEqual(fixture.registeredAgents.map(\.id), ["builtin", "enabled", "disabled"], "Management needs the disabled registration")
+        fixture.kind = "cloud"
+        fixture.agents = [.init(id: "pi", engine: "pi", enabled: false)]
+        XCTAssertEqual(fixture.visibleAgents.map(\.id), ["pi"], "Legacy cloud Pi is built-in too")
+        let enabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: true)
+        XCTAssertTrue(enabled)
+        XCTAssertTrue(app.workspace.nodes.first { $0.id == node.id }?.visibleAgents.contains { $0.engine == "codex" } == true)
+        let denied = await app.setAgentEnabled(nodeID: node.id, engine: "pi", enabled: true)
+        XCTAssertFalse(denied)
+        var agent = try XCTUnwrap(node.registeredAgents.first { $0.engine == "codex" })
+        agent.model = "codex-reasoning"; agent.thinking = "xhigh"
+        let edited = await app.saveAgent(nodeID: node.id, agent: agent)
+        XCTAssertTrue(edited)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == node.id }?.registeredAgents.first { $0.id == agent.id }?.thinking, "xhigh")
+    }
+
+    func testRefreshRotationSingleFlightAnd401Retry() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = KeychainStore(service: "app.skiff.refresh." + UUID().uuidString)
+        defer { try? store.clear() }
+        try store.write(.init(token: "old", email: "test@example.test", expiresAt: Date().addingTimeInterval(60),
+                              origin: gateway.origin, refreshToken: "refresh-0", clientID: gateway.clientID))
+        let lock = NSLock()
+        var refreshCount = 0
+        MockProtocol.respond = { request in
+            lock.lock(); defer { lock.unlock() }
+            if request.url?.path == "/oauth2/token" {
+                let form = query(String(decoding: body(request), as: UTF8.self))
+                XCTAssertEqual(form["grant_type"], "refresh_token")
+                XCTAssertEqual(form["refresh_token"], "refresh-\(refreshCount)")
+                XCTAssertEqual(form["client_id"], gateway.clientID)
+                refreshCount += 1
+                return (200, MockProtocol.json(["access_token": "new-\(refreshCount)", "refresh_token": "refresh-\(refreshCount)", "expires_in": 900]))
+            }
+            if request.url?.path.hasSuffix("/renew-connection") == true {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer new-2")
+                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], ["connection_id": "generation"])
+                return (204, Data())
+            }
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer new-1" { return (401, Data()) }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer new-2")
+            return (200, Data())
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        async let first = auth.validSession()
+        async let second = auth.validSession()
+        let (a,b) = try await (first,second)
+        XCTAssertEqual(a, b)
+        XCTAssertEqual(a.refreshToken, "refresh-1")
+        _ = try await auth.request("/api/me")
+        let latest = try XCTUnwrap(store.read())
+        XCTAssertEqual(latest.token, "new-2")
+        XCTAssertEqual(latest.refreshToken, "refresh-2")
+        try await DeviceAPI(repository: Repository(auth: auth)).renew(nodeID: "ios-1", connectionID: "generation")
+        XCTAssertEqual(refreshCount, 2)
+        MockProtocol.respond = { _ in (503, Data()) }
+        do { _ = try await auth.validSession(rejectedToken: latest.token); XCTFail("Refresh unexpectedly worked") }
+        catch { XCTAssertEqual(try store.read(), latest) }
+        MockProtocol.respond = { _ in (400, MockProtocol.json(["error": "invalid_grant", "error_description": "revoked"])) }
+        do { _ = try await auth.validSession(rejectedToken: latest.token); XCTFail("Revoked refresh accepted") }
+        catch { XCTAssertEqual(error as? SkiffError, .expired) }
+        XCTAssertNil(try store.read())
+    }
+    @MainActor func testNativeDataChannelDirectTransfer() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = TransferDisk(scope: "peer", documents: root, cache: root)
+        try disk.prepare()
+        let file = disk.root.appendingPathComponent("sender.txt")
+        let bytes = Data((0..<700_013).map { UInt8(truncatingIfNeeded: $0) })
+        try bytes.write(to: file)
+        let meta = try TransferDisk.metadata(file)
+        let row = FileTransfer(id: "direct", source_node_id: "source", target_node_id: "receiver", file_name: "file.txt", file_size: meta.0, sha256: meta.1)
+        let sender = try TransferPeer(record: row, disk: disk, source: file, folder: nil, stun: DirectICE.defaults)
+        let receiver = try TransferPeer(record: row, disk: disk, source: nil, folder: nil, stun: DirectICE.defaults)
+        defer { sender.shutdown(); receiver.shutdown() }
+        var toSender: Task<Void, Never>?
+        var toReceiver: Task<Void, Never>?
+        sender.publishSignal = { signal in
+            let previous = toReceiver
+            toReceiver = Task { await previous?.value; do { try await receiver.apply(signal) } catch { receiver.fail(error) } }
+        }
+        receiver.publishSignal = { signal in
+            let previous = toSender
+            toSender = Task { await previous?.value; do { try await sender.apply(signal) } catch { sender.fail(error) } }
+        }
+        let completed = expectation(description: "Both direct peers finish")
+        completed.expectedFulfillmentCount = 2
+        sender.finished = { path, error in XCTAssertNil(error); XCTAssertNotNil(path); completed.fulfill() }
+        receiver.finished = { path, error in XCTAssertNil(error); XCTAssertNotNil(path); completed.fulfill() }
+        var progress: [Int64] = []
+        sender.progress = { progress.append($0) }
+        // Both a gathering-complete sentinel and a malformed candidate may arrive before an answer.
+        try await sender.apply(.init(type: "ice_candidate", candidate: .init(candidate: "", sdpMid: nil, sdpMLineIndex: 0)))
+        try await sender.apply(.init(type: "ice_candidate", candidate: .init(candidate: "invalid", sdpMid: "0", sdpMLineIndex: 0)))
+        try await sender.offer()
+        await fulfillment(of: [completed], timeout: 20)
+        XCTAssertEqual(progress.first, 0)
+        XCTAssertEqual(progress.last, meta.0)
+        XCTAssertTrue(zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("file.txt")), bytes)
+    }
+    func testIncomingProtocolRejectsInvalidMetadataAndOversize() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = TransferDisk(scope: "peer", documents: root, cache: root)
+        let row = FileTransfer(id: "sample", target_node_id: "receiver", file_name: "empty.txt", file_size: 0,
+                               sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        let input = try IncomingFile(transfer: row, disk: disk)
+        XCTAssertThrowsError(try input.metadata(.init(type: "metadata", file_name: "../bad", file_size: 0, sha256: row.sha256)))
+        try input.metadata(.init(type: "metadata", file_name: row.file_name, file_size: 0, sha256: row.sha256))
+        XCTAssertThrowsError(try input.append(Data(repeating: 0, count: 65_537)))
+        XCTAssertEqual(try input.finish(folder: nil).localName, "empty.txt")
+    }
+    func testPKCEKnownVectorAndGatewayValidation() throws {
+        let pkce = PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", state: "state", nonce: "nonce")
+        XCTAssertEqual(pkce.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+        let fresh = try PKCE.fresh()
+        XCTAssertGreaterThanOrEqual(fresh.verifier.count, 43)
+        XCTAssertLessThanOrEqual(fresh.verifier.count, 128)
+        XCTAssertNotEqual(fresh.state, try PKCE.fresh().state)
+        XCTAssertEqual(try Gateway(Gateway.local + "/").origin, Gateway.local)
+        XCTAssertEqual(try Gateway("https://example.test").resource, "https://example.test/api/skiff")
+        for invalid in ["http://example.test", "https://user@example.test", "https://example.test/path", "https://example.test?x=1", "ftp://localhost"] {
+            XCTAssertThrowsError(try Gateway(invalid))
+        }
+        XCTAssertEqual(query(HTTPClient.form(["code": "a+b&c", "redirect": Gateway.local + "/skiff/callback"]))["code"], "a+b&c")
+    }
+    func testOIDCStateMachineAndBearerLifecycle() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        var state = "", challenge = "", step = 0
+        MockProtocol.respond = { request in
+            step += 1
+            let path = request.url!.path
+            switch path {
+            case "/oauth2/authorize":
+                let params = query(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.percentEncodedQuery!)
+                XCTAssertEqual(params["resource"], gateway.resource)
+                XCTAssertEqual(params["redirect_uri"], gateway.redirect)
+                XCTAssertEqual(params["code_challenge_method"], "S256")
+                XCTAssertEqual(params["scope"], "openid profile skiff.access")
+                XCTAssertEqual(params["client_id"], gateway.clientID)
+                XCTAssertNotNil(params["nonce"])
+                state = params["state"]!; challenge = params["code_challenge"]!
+                return (200, MockProtocol.json(["login_challenge": "mock-id"]))
+            case "/login/codes":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), gateway.origin)
+                let json = try JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+                XCTAssertEqual(json["identifier"], "test@example.test")
+                XCTAssertEqual(json["login_challenge"], "mock-id")
+                return (200, MockProtocol.json([:]))
+            case "/login":
+                let json = try JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+                XCTAssertEqual(json["verification_code"], "123456")
+                return (200, MockProtocol.json(["redirect_uri": gateway.redirect, "response_parameters": ["state": state, "code": "mock-code"]]))
+            case "/oauth2/token":
+                let params = query(String(decoding: body(request), as: UTF8.self))
+                XCTAssertEqual(params["grant_type"], "authorization_code")
+                XCTAssertEqual(params["resource"], gateway.resource)
+                XCTAssertEqual(PKCE(verifier: params["code_verifier"]!, state: "", nonce: "").challenge, challenge)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
+                return (200, MockProtocol.json(["access_token": "fake-unit-token", "expires_in": 3600]))
+            case "/api/me":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fake-unit-token")
+                return (200, MockProtocol.json(["subject": "fixture", "user_id": "user"]))
+            case "/api/expired": return (401, MockProtocol.json(["error": "expired"]))
+            default: XCTFail("Unexpected request: \(path)"); return (500, Data())
+            }
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        do { _ = try await auth.login(identifier: "test@example.test", code: "123456"); XCTFail("Missing challenge accepted") }
+        catch { XCTAssertEqual(error as? SkiffError, .noChallenge) }
+        try await auth.sendCode("test@example.test")
+        do { _ = try await auth.login(identifier: "other@example.test", code: "123456"); XCTFail("Mismatched address accepted") }
+        catch { XCTAssertEqual(error as? SkiffError, .noChallenge) }
+        let result = try await auth.login(identifier: "test@example.test", code: "123456")
+        XCTAssertTrue(result.valid)
+        XCTAssertEqual(store.session, result)
+        let account: Account = try await Repository(auth: auth).get("/api/me")
+        XCTAssertEqual(account.user_id, "user")
+        let restored = try await auth.restore()
+        XCTAssertEqual(restored, result)
+        do { _ = try await auth.request("/api/expired"); XCTFail("401 accepted") }
+        catch { XCTAssertEqual(error as? SkiffError, .expired) }
+        XCTAssertNil(store.session)
+        XCTAssertEqual(step, 6)
+    }
+    func testOIDCRejectsMismatchedCallbackWithoutExchangingToken() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        MockProtocol.respond = { request in
+            switch request.url!.path {
+            case "/oauth2/authorize": return (200, MockProtocol.json(["login_challenge": "challenge"]))
+            case "/login/codes": return (200, MockProtocol.json([:]))
+            case "/login": return (200, MockProtocol.json(["redirect_uri": gateway.redirect, "response_parameters": ["state": "wrong", "code": "wrong"]]))
+            default: XCTFail("Token exchange must not occur"); return (500, Data())
+            }
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        try await auth.sendCode("test@example.test")
+        do { _ = try await auth.login(identifier: "test@example.test", code: "123456"); XCTFail("Invalid state accepted") }
+        catch { XCTAssertEqual(error as? SkiffError, .invalidCallback) }
+        XCTAssertNil(store.session)
+    }
+    func testExpiredOrDifferentOriginSessionCannotRestore() async throws {
+        let store = MemoryStore()
+        let auth = AuthService(gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store)
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantPast, origin: Gateway.local)
+        let expired = try await auth.restore()
+        XCTAssertNil(expired); XCTAssertNil(store.session)
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: "https://different.example.test")
+        let crossOrigin = try await auth.restore()
+        XCTAssertNil(crossOrigin); XCTAssertNil(store.session)
+    }
+    func testKeychainRoundTripAndClear() throws {
+        let store = KeychainStore(service: "app.skiff.tests." + UUID().uuidString)
+        defer { try? store.clear() }
+        XCTAssertNil(try store.read())
+        let session = AuthSession(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: Gateway.local, refreshToken: "refresh-fixture", clientID: Gateway.localClientID)
+        try store.write(session)
+        XCTAssertEqual(try store.read(), session)
+        var next = session; next.token = "new-fixture"
+        try store.write(next)
+        XCTAssertEqual(try store.read(), next)
+        try store.clear()
+        XCTAssertNil(try store.read())
+    }
+    @MainActor func testLanguageAndAppearancePersistence() {
+        let key = "skiff.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        XCTAssertEqual(p.language, .system)
+        XCTAssertEqual(p.appearance, .system)
+        XCTAssertNil(p.appearance.scheme)
+        p.language = .zh; p.appearance = .dark
+        XCTAssertEqual(p.text("中文", "English"), "中文")
+        XCTAssertEqual(p.appearance.scheme, .dark)
+        let copy = Preferences(defaults: defaults)
+        XCTAssertEqual(copy.language, .zh); XCTAssertEqual(copy.appearance, .dark)
+        copy.language = .en; copy.appearance = .light
+        XCTAssertEqual(copy.text("中文", "English"), "English")
+        XCTAssertEqual(copy.appearance.scheme, .light)
+        copy.appearance = .system
+        XCTAssertNil(copy.appearance.scheme)
+        XCTAssertEqual(Preferences(defaults: defaults).appearance, .system)
+    }
+    func testConfiguredGatewayNormalizationAndFallback() {
+        XCTAssertEqual(Gateway.configuredOrigin(" https://fixture.example:9443/ "), "https://fixture.example:9443")
+        for raw in [nil, "", "https://user@example.org", "https://example.org/path", "http://example.org"] {
+            XCTAssertEqual(Gateway.configuredOrigin(raw), "https://paico.example.com")
+        }
+    }
+    @MainActor func testFixedGatewayIgnoresLegacyPreferences() async throws {
+        let key = "skiff.gateway.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        defaults.set("https://custom.example.test:9443", forKey: "gateway")
+        defaults.set("self-hosted", forKey: "clientID")
+        let preferences = Preferences(defaults: defaults)
+        let app = AppState(preferences: preferences, store: MemoryStore(), transport: MockProtocol.session())
+        let raw = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "SkiffGatewayOrigin") as? String)
+        let origin = try Gateway(raw).origin
+        let endpoint = try XCTUnwrap(URL(string: origin))
+        XCTAssertEqual(app.gateway.origin, origin)
+        XCTAssertEqual(app.gateway.clientID, "skiff-client")
+        XCTAssertEqual(app.gateway.resource, origin + "/api/skiff")
+        XCTAssertEqual(app.gateway.redirect, origin + "/skiff/callback")
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.scheme, endpoint.scheme)
+            XCTAssertEqual(request.url?.host, endpoint.host)
+            XCTAssertEqual(request.url?.port, endpoint.port)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            switch request.url?.path {
+            case "/oauth2/authorize":
+                let params = query(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.percentEncodedQuery!)
+                XCTAssertEqual(params["client_id"], "skiff-client")
+                XCTAssertEqual(params["resource"], origin + "/api/skiff")
+                XCTAssertEqual(params["redirect_uri"], origin + "/skiff/callback")
+                return (200, MockProtocol.json(["login_challenge": "official-challenge"]))
+            case "/login/codes": return (200, MockProtocol.json([:]))
+            default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        await app.sendCode("fixture@example.test")
+        XCTAssertEqual(app.challengeIdentifier, "fixture@example.test")
+        XCTAssertNil(app.error)
+
+        let local = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let injected = AppState(preferences: preferences, gateway: local, store: MemoryStore())
+        XCTAssertEqual(injected.gateway, local)
+        let restarted = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        XCTAssertEqual(restarted.gateway, app.gateway, "Test gateway must never become a persisted preference")
+    }
+    @MainActor func testLegacyGatewaySessionsAreClearedWithoutNetworkRequests() async throws {
+        let key = "skiff.gateway.migration." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        defaults.set("https://custom.example.test:9443", forKey: "gateway")
+        defaults.set("self-hosted", forKey: "clientID")
+        let preferences = Preferences(defaults: defaults)
+        MockProtocol.respond = { _ in
+            XCTFail("Legacy credentials must not be sent to any server")
+            return (500, Data())
+        }
+        for (origin, clientID) in [
+            ("https://custom.example.test:9443", "self-hosted"),
+            (Gateway.defaultOrigin, "self-hosted"),
+            (Gateway.local, Gateway.localClientID)
+        ] {
+            let store = MemoryStore()
+            store.session = AuthSession(token: "legacy-token", email: "fixture@example.test",
+                                        expiresAt: .distantFuture, origin: origin,
+                                        refreshToken: "legacy-refresh", clientID: clientID)
+            let app = AppState(preferences: preferences, store: store, transport: MockProtocol.session())
+            await app.restore()
+            XCTAssertNil(store.session)
+            XCTAssertNil(app.session)
+            XCTAssertFalse(app.signedIn)
+            XCTAssertFalse(app.loading)
+            XCTAssertTrue(app.workspace.nodes.isEmpty)
+            XCTAssertNil(app.error)
+        }
+    }
+    @MainActor func testCloudStorageQuotaOptionalWireFields() throws {
+        let key = "skiff.storage.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.language = .en
+        let old: [String: Any] = ["node_id": "cloud", "name": "Cloud", "online": true, "engines": ["pi"]]
+        let legacy = try JSONDecoder().decode(Node.self, from: MockProtocol.json(old))
+        XCTAssertNil(legacy.storage_used_bytes)
+        XCTAssertNil(legacy.storage_quota_bytes)
+        XCTAssertNil(legacy.storageUsageLabel(preferences))
+        var quota = old
+        quota["storage_used_bytes"] = Int64(0)
+        quota["storage_quota_bytes"] = Int64(5_000_000_000)
+        var node = try JSONDecoder().decode(Node.self, from: MockProtocol.json(quota))
+        XCTAssertEqual(node.storage_used_bytes, 0)
+        XCTAssertEqual(node.storage_quota_bytes, 5_000_000_000)
+        let label = try XCTUnwrap(node.storageUsageLabel(preferences))
+        XCTAssertTrue(label.contains("used"))
+        XCTAssertTrue(label.contains("limit"))
+        node.storage_quota_bytes = nil
+        XCTAssertTrue(try XCTUnwrap(node.storageUsageLabel(preferences)).contains("used"))
+        node.node_id = "desktop"
+        XCTAssertNil(node.storageUsageLabel(preferences))
+    }
+    func testOptionalTelemetryDecodesOnBothNodeEndpoints() async throws {
+        let agent: [String: Any] = ["id": "codex", "engine": "codex", "name": "Codex", "command": "", "enabled": true,
+                                    "is_builtin": false, "auth_status": "authenticated", "ready": true,
+                                    "quota": ["scope": "user", "label": "Pro", "windows": [["name": "7天窗口", "used_percent": 10, "resets_at": "2027-01-10T12:00:00Z"]],
+                                              "summary": "Additional usage", "updated_at": "2027-01-06T12:00:00Z"]]
+        let metrics: [String: Any] = ["cpu_percent": 0, "gpu_percent": 85.5, "gpu_name": "NVIDIA",
+                                      "gpu_memory_used_mb": 512, "gpu_memory_total_mb": 4096,
+                                      "disk_used_bytes": 92_341_796_864, "disk_total_bytes": 125_627_793_408,
+                                      "memory_used_bytes": 8_589_934_592, "memory_total_bytes": 17_179_869_184,
+                                      "scope": "shared", "sampled_at": "2027-01-06T12:00:00Z"]
+        let full: [String: Any] = ["node_id": "desktop", "name": "Desktop", "kind": "device", "device_type": "desktop",
+                                  "online": true, "engines": ["codex"], "os_version": "macOS 15.4", "metrics": metrics, "agents": [agent]]
+        var old = full
+        old["node_id"] = "legacy"
+        old.removeValue(forKey: "metrics")
+        old.removeValue(forKey: "os_version")
+        var oldAgent = agent
+        oldAgent.removeValue(forKey: "quota")
+        old["agents"] = [oldAgent]
+        var partial = full
+        partial["node_id"] = "partial"
+        partial["metrics"] = ["cpu_percent": NSNull(), "disk_total_bytes": 0]
+        partial["agents"] = [oldAgent.merging(["quota": ["windows": [["name": "missing use"], ["used_percent": 0], ["name": "zero", "used_percent": 0]]]]) { _, new in new }]
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/v1/nodes": return (200, MockProtocol.json([full, old, partial]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                var snapshot: [String: Any] = ["nodes": [full, old, partial]]
+                for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { snapshot[name] = [] }
+                return (200, MockProtocol.json(snapshot))
+            default: XCTFail("Unexpected path: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let repository = Repository(auth: auth)
+        let nodes: [Node] = try await repository.get("/api/v1/nodes")
+        let snapshot = try await repository.load(account: .init(subject: "fixture", user_id: "owner"))
+        XCTAssertEqual(nodes, snapshot.nodes)
+        XCTAssertEqual(nodes[0].kind, "device")
+        XCTAssertEqual(nodes[0].osVersion, "macOS 15.4")
+        XCTAssertNil(nodes[1].osVersion)
+        let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(nodes[0])) as? [String: Any]
+        XCTAssertEqual(wire?["os_version"] as? String, "macOS 15.4")
+        XCTAssertEqual(nodes[0].metrics, .init(cpu_percent: 0, gpu_percent: 85.5, gpu_name: "NVIDIA",
+                                               gpu_memory_used_mb: 512, gpu_memory_total_mb: 4096,
+                                               disk_used_bytes: 92_341_796_864, disk_total_bytes: 125_627_793_408,
+                                               memory_used_bytes: 8_589_934_592, memory_total_bytes: 17_179_869_184,
+                                               scope: "shared", sampled_at: "2027-01-06T12:00:00Z"))
+        XCTAssertEqual(nodes[0].registeredAgents.first?.quota, .init(scope: "user", label: "Pro",
+                       windows: [.init(name: "7天窗口", used_percent: 10, resets_at: "2027-01-10T12:00:00Z")],
+                       summary: "Additional usage", updated_at: "2027-01-06T12:00:00Z"))
+        XCTAssertNil(nodes[1].metrics)
+        XCTAssertNil(nodes[1].registeredAgents.first?.quota)
+        XCTAssertNil(nodes[2].hardwareLoad(chinese: false))
+        XCTAssertEqual(nodes[2].registeredAgents.first?.remainingQuotaWindows().map(\.percentage), ["100%"])
+    }
+
+    func testHardwareLoadVisibilityAndThresholds() throws {
+        let gib: Double = 1_073_741_824
+        var node = Node(node_id: "machine", name: "Machine", online: true, engines: [], device_type: "desktop",
+                        metrics: .init(cpu_percent: 0, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib))
+        XCTAssertEqual(node.hardwareLoad(chinese: true)?.parts, [.init(text: "CPU 0%"), .init(text: "硬盘 86/117 GB")])
+        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.map(\.text), ["CPU 0%", "Disk 86/117 GB"])
+        for mobileType in ["ios", "android"] {
+            node.device_type = mobileType
+            XCTAssertNil(node.hardwareLoad(chinese: true))
+            node.kind = "cloud"
+            XCTAssertNil(node.hardwareLoad(chinese: true), "Mobile types override even stale cloud kind")
+            node.kind = nil
+        }
+        for unsupported in ["unknown", "browser", nil] {
+            node.device_type = unsupported
+            XCTAssertNil(node.hardwareLoad(chinese: false))
+        }
+        node.device_type = "server"
+        node.metrics = .init(cpu_percent: 84.9, gpu_percent: 85, gpu_name: "NVIDIA", disk_used_bytes: 90 * gib, disk_total_bytes: 100 * gib)
+        let load = try XCTUnwrap(node.hardwareLoad(chinese: false))
+        XCTAssertEqual(load.parts.map(\.text), ["CPU 85%", "GPU 85%", "Disk 90/100 GB"])
+        XCTAssertEqual(load.parts.map(\.high), [false, true, true])
+        XCTAssertEqual(load.parts[1].detail, "NVIDIA")
+        node.metrics = .init(cpu_percent: 85, gpu_percent: 84, gpu_name: "NVIDIA", disk_used_bytes: 0, disk_total_bytes: gib)
+        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.map(\.high), [true, false, false])
+        XCTAssertEqual(node.hardwareLoad(chinese: false)?.parts.last?.text, "Disk 0.0/1 GB")
+        node.metrics = .init(cpu_percent: -1, gpu_percent: .infinity, disk_used_bytes: 501, disk_total_bytes: 500, scope: "shared")
+        XCTAssertNil(node.hardwareLoad(chinese: false))
+        node.metrics = .init(cpu_percent: .nan, gpu_percent: 101, disk_used_bytes: -1, disk_total_bytes: 500)
+        XCTAssertNil(node.hardwareLoad(chinese: false))
+        node.metrics = .init(disk_used_bytes: 0, disk_total_bytes: 0)
+        XCTAssertNil(node.hardwareLoad(chinese: false))
+        node.metrics = .init(gpu_name: "NVIDIA", memory_used_bytes: 1024)
+        XCTAssertNil(node.hardwareLoad(chinese: false))
+        node.metrics = nil
+        XCTAssertNil(node.hardwareLoad(chinese: false))
+    }
+
+    @MainActor func testSharedHostLoadAndPersonalCloudStorageRemainIndependent() throws {
+        let gib = Int64(1_073_741_824)
+        var node = Node(node_id: "cloud-fixture", name: "Cloud", online: true, engines: [],
+                        storage_used_bytes: gib, storage_quota_bytes: 5 * gib, kind: "cloud",
+                        metrics: .init(cpu_percent: 11, disk_used_bytes: 90 * Double(gib), disk_total_bytes: 100 * Double(gib)))
+        XCTAssertNil(node.hardwareLoad(chinese: true))
+        XCTAssertNil(node.hardwareLoad(chinese: false))
+        XCTAssertEqual(node.personalStorageFraction, 0.2)
+        let key = "skiff.telemetry.storage." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        preferences.language = .en
+        XCTAssertNotNil(node.storageUsageLabel(preferences))
+        node.metrics = nil
+        XCTAssertEqual(node.personalStorageFraction, 0.2, "No host metrics does not hide personal storage")
+        node.kind = "device"
+        node.device_type = "server"
+        node.metrics = .init(cpu_percent: 20, scope: "shared")
+        XCTAssertEqual(node.hardwareLoad(chinese: false)?.sharedLabel, "Shared")
+        XCTAssertNil(node.personalStorageFraction)
+        XCTAssertNil(node.storageUsageLabel(preferences))
+        node.kind = "cloud"
+        node.storage_used_bytes = 6 * gib
+        XCTAssertEqual(node.personalStorageFraction, 1, "Over-quota storage never overflows its track")
+    }
+
+    func testQuotaWindowFilteringAndBilingualFormatting() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-06T12:00:00Z"))
+        var agent = NodeAgent(engine: "codex", name: "Codex", quota: .init(scope: "shared", label: "Pro", windows: [
+            .init(name: "7天窗口", used_percent: 89, resets_at: "2027-01-11T05:00:00Z"),
+            .init(name: "Gemini · 5-hour window", used_percent: 20, resets_at: "2027-01-06T14:15:00.000Z"),
+            .init(name: "30分钟窗口", used_percent: 0),
+            .init(name: "24小时", used_percent: 85),
+            .init(name: "1-day window", used_percent: 84),
+            .init(name: "30d", used_percent: -1),
+            .init(name: "1周", used_percent: 101),
+            .init(name: "Expired", used_percent: 33, resets_at: "2027-01-06T11:59:59Z"),
+            .init(name: "At reset", used_percent: 30, resets_at: "2027-01-06T12:00:00Z"),
+            .init(name: "Bad date", used_percent: 40, resets_at: "bad"),
+            .init(name: "NaN", used_percent: .nan),
+            .init(name: "Infinity", used_percent: .infinity),
+            .init(name: "Missing"),
+            .init(name: " ", used_percent: 20)
+        ], summary: "Provider summary"))
+        let windows = agent.remainingQuotaWindows(now: now)
+        XCTAssertEqual(windows.map(\.label), ["7d", "5h", "30m", "24h", "1d", "30d", "1w"])
+        XCTAssertEqual(windows.map(\.percentage), ["11%", "80%", "100%", "15%", "16%", "100%", "0%"])
+        XCTAssertEqual(windows.map(\.warning), [true, false, false, true, false, false, true])
+        XCTAssertEqual(windows[0].description(chinese: true, now: now), "7天窗口剩余 11% · 4天17小时后重置")
+        XCTAssertEqual(windows[0].description(chinese: false, now: now), "7-day window: 11% left · Resets in 4d 17h")
+        XCTAssertEqual(windows[1].description(chinese: true, now: now), "Gemini · 5小时窗口剩余 80% · 2小时15分钟后重置")
+        XCTAssertEqual(windows[1].description(chinese: false, now: now), "Gemini · 5-hour window: 80% left · Resets in 2h 15m")
+        XCTAssertNil(windows[2].resetText(chinese: true, now: now))
+        for (input, expected) in [("5小时", "5h"), ("5小时窗口", "5h"), ("7-day window", "7d"), ("30-minute window", "30m"), ("1-week window", "1w")] {
+            XCTAssertEqual(RemainingQuotaWindow(window: .init(name: input, used_percent: 25), now: now)?.label, expected)
+        }
+        agent.enabled = false
+        XCTAssertTrue(agent.remainingQuotaWindows(now: now).isEmpty)
+        agent.enabled = true
+        agent.quota = .init(scope: "shared", label: "Pro", windows: [.init(name: "Invalid")], summary: "Summary only")
+        XCTAssertTrue(agent.remainingQuotaWindows(now: now).isEmpty, "No valid windows means no usage region, including summary-only quotas")
+        agent.quota = nil
+        XCTAssertTrue(agent.remainingQuotaWindows(now: now).isEmpty)
+    }
+
+    func testQuotaGroupWireCompatibilityAndOrdering() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-06T12:00:00Z"))
+        let json: [[String: Any]] = [
+            ["name": "7天窗口", "group": "Gemini Models", "used_percent": 11, "resets_at": "2027-01-12T20:00:00Z"],
+            ["name": "Claude and GPT models · 7-day window", "used_percent": 0],
+            ["name": "Gemini Models · 5小时窗口", "group": "", "used_percent": 4, "resets_at": "2027-01-06T15:25:00Z"],
+            ["name": "5h", "used_percent": 38],
+            ["name": "5-hour window", "group": "Claude and GPT models", "used_percent": 0],
+            ["name": "7d", "group": NSNull(), "used_percent": 89],
+            ["name": "7天窗口", "group": "  ", "used_percent": 30],
+            ["name": "5h", "group": "Gemini Models", "used_percent": 80, "resets_at": "2027-01-06T11:00:00Z"]
+        ]
+        let decoded = try JSONDecoder().decode([QuotaWindow].self, from: MockProtocol.json(json))
+        XCTAssertEqual(decoded.map(\.group), ["Gemini Models", "Claude and GPT models", "Gemini Models", nil, "Claude and GPT models", nil, nil, "Gemini Models"])
+        XCTAssertEqual(decoded.map(\.name), ["7天窗口", "7-day window", "5小时窗口", "5h", "5-hour window", "7d", "7天窗口", "5h"])
+        let roundTrip = try JSONDecoder().decode([QuotaWindow].self, from: JSONEncoder().encode(decoded))
+        XCTAssertEqual(roundTrip, decoded)
+        let explicit = QuotaWindow(name: "Other · Window", group: "Explicit", used_percent: 1)
+        XCTAssertEqual(explicit.group, "Explicit"); XCTAssertEqual(explicit.name, "Other · Window")
+        let groups = RemainingQuotaGroup.grouped(decoded.compactMap { RemainingQuotaWindow(window: $0, now: now) })
+        XCTAssertEqual(groups.map(\.title), ["Gemini Models", "Claude and GPT models", nil])
+        XCTAssertEqual(groups.map { $0.windows.map(\.label) }, [["7d", "5h"], ["7d", "5h"], ["5h", "7d", "7d"]])
+        XCTAssertEqual(groups[0].descriptions(chinese: true, now: now), ["7天窗口剩余 89% · 6天8小时后重置", "5小时窗口剩余 96% · 3小时25分钟后重置"])
+        XCTAssertEqual(groups[0].descriptions(chinese: false, now: now), ["7-day window: 89% left · Resets in 6d 8h", "5-hour window: 96% left · Resets in 3h 25m"])
+        XCTAssertEqual(groups[1].descriptions(chinese: true, now: now), ["7天窗口剩余 100%", "5小时窗口剩余 100%"])
+        XCTAssertEqual(groups[1].descriptions(chinese: false, now: now), ["7-day window: 100% left", "5-hour window: 100% left"])
+        XCTAssertNil(RemainingQuotaGroup.grouped(groups[2].windows).first?.title)
+    }
+
+    func testNodePreviewSystemVersionsAndLongNames() throws {
+        let nodes = Workspace.preview(chinese: false).nodes
+        XCTAssertEqual(nodes.first { $0.id == "preview-mac" }?.osVersion, "macOS 15.4")
+        XCTAssertEqual(nodes.first { $0.id == "preview-ios" }?.osVersion, "iOS 18.4")
+        XCTAssertEqual(nodes.first { $0.id == "preview-android" }?.osVersion, "Android 15")
+        XCTAssertEqual(nodes.first { $0.id == "preview-server" }?.osVersion, "Ubuntu 24.04 LTS")
+        XCTAssertEqual(nodes.first { $0.id == "preview-browser" }?.osVersion, "iPadOS · Safari")
+        XCTAssertGreaterThan(try XCTUnwrap(nodes.first { $0.id == "preview-android" }).name.count, 30)
+        let agents = try XCTUnwrap(nodes.first { $0.id == "preview-mac" }).registeredAgents
+        XCTAssertGreaterThan(try XCTUnwrap(agents.first { $0.id == "preview-codex" }).name.count, 30)
+        XCTAssertFalse(try XCTUnwrap(agents.first { $0.id == "preview-codex" }).remainingQuotaWindows().isEmpty)
+        XCTAssertTrue(try XCTUnwrap(agents.first { $0.id == "preview-claude" }).remainingQuotaWindows().isEmpty)
+    }
+    func testWireDecodingAndSkillConflict() async throws {
+        let json = MockProtocol.json(["id": "bot", "name": "Bot", "persona": "SOUL", "model": "", "thinking": "medium",
+                                      "default_node_id": "cloud", "default_engine": "pi", "unused": "ignored"])
+        let decoded = try JSONDecoder().decode(Bot.self, from: json)
+        XCTAssertEqual(decoded.agent, AgentChoice(node: "cloud", engine: "pi"))
+        XCTAssertNil(decoded.fields["persona"])
+        let project = try JSONDecoder().decode(Project.self, from: MockProtocol.json(["id": "p", "name": "Project", "description": "", "group_id": NSNull(), "node_ids": ["mac"], "bot_ids": ["bot"]]))
+        XCTAssertEqual(project.node_ids, ["mac"])
+        XCTAssertEqual(project.bot_ids, ["bot"])
+                let page = try JSONDecoder().decode(ItemsPage<Conversation>.self, from: MockProtocol.json(["items": [
+            ["id": "s", "bot_id": "b", "title": "Hi", "status": "idle", "unread_count": 2, "has_unread": false, "last_message_at": "2026-12-05T12:00:00Z"]
+        ]]))
+        XCTAssertTrue(page.items[0].unread)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.httpMethod, "DELETE")
+            XCTAssertNil(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.query)
+            return (409, MockProtocol.json(["error": "skill is mounted", "bots": [["id": "b", "name": "Bot"]]]))
+        }
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        do { try await Repository(auth: auth).change("/api/v1/skills/skill", "DELETE"); XCTFail("409 not surfaced") }
+        catch { XCTAssertEqual(error as? SkiffError, .skillReferenced([.init(id: "b", name: "Bot")])) }
+    }
+    @MainActor func testNewPaiDelegationPreservesEllaDraftAndLocalizedMessage() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        prefs.language = .zh
+        let missing = await app.createMember(description: "Design")
+        XCTAssertFalse(missing)
+        XCTAssertEqual(app.error as? SkiffError, .ellaUnavailable)
+        await app.startPreview()
+        let ella = try XCTUnwrap(app.workspace.secretary)
+        let old = try XCTUnwrap(app.newChat(ella.id))
+        app.setDraftText("Keep this draft", sessionID: old)
+        let ids = Set(app.conversations.map(\.id))
+        let bots = Set(app.workspace.bots.map(\.id))
+        let sent = await app.createMember(description: "  设计助手\n研究可访问性  ")
+        XCTAssertTrue(sent)
+        let destination = try XCTUnwrap(app.navigationRequest)
+        XCTAssertEqual(destination.id, ella.id)
+        let id = try XCTUnwrap(destination.conversation)
+        XCTAssertNotEqual(id, old)
+        XCTAssertFalse(ids.contains(id))
+        XCTAssertEqual(app.draftText(for: old), "Keep this draft")
+        let chat = try XCTUnwrap(app.conversations.first { $0.id == id })
+        XCTAssertEqual(chat.messages.first?.content, "请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n设计助手\n研究可访问性")
+        let new = try XCTUnwrap(app.workspace.bots.first { !bots.contains($0.id) })
+        XCTAssertEqual(new.persona, "设计助手\n研究可访问性")
+        XCTAssertTrue(chat.messages.last?.content.contains("已为你新建派派") == true)
+        XCTAssertEqual(NewPaiDelegation.message("  Design assistant  ", chinese: false),
+                       "Please create a new Pai for me and write a clear self-identity and introduction based on this description:\n\nDesign assistant")
+        var workspace = Workspace()
+        workspace.bots = [Bot(id: "ella", name: "Ella", is_protected: true)]
+        XCTAssertEqual(workspace.secretary?.id, "ella")
+    }
+    @MainActor func testNewPaiDelegationUsesEllaChatAdmissionNotBotPost() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        prefs.language = .en
+        let vault = MemoryStore()
+        let account = "delegation-account"
+        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
+        let lock = NSLock()
+        var sent: [String: Any] = [:]
+        var row: [String: Any] = [:]
+        let ella = Bot(id: "ella", name: "Ella", is_protected: true)
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace":
+                let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([ella]))
+                return (200, MockProtocol.json(["cursor": "c1", "bots": bots, "items": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/workspace/delta":
+                return lock.withLock {
+                    (200, MockProtocol.json(["cursor": "c2", "session_ids": [row["id"]].compactMap { $0 }, "sessions": row.isEmpty ? [] : [row]]))
+                }
+            case "/api/v1/bots/ella/chat":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                let id = try XCTUnwrap(fields["new_session_id"] as? String)
+                XCTAssertNil(fields["session_id"])
+                XCTAssertNotNil(fields["client_message_id"] as? String)
+                XCTAssertEqual(fields["execute"] as? Bool, false)
+                let message: [String: Any] = ["id": "m", "role": "user", "content": fields["message"]!, "status": "queued"]
+                let session: [String: Any] = ["id": id, "bot_id": ella.id, "status": "running", "messages": [message]]
+                lock.withLock { sent = fields; row = session }
+                return (202, MockProtocol.json(["session_id": id, "message_id": "m", "queued": true, "session": session, "message": message]))
+            default: XCTFail("Unexpected request \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: vault, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let old = try XCTUnwrap(app.newChat(ella.id))
+        app.setDraftText("Existing draft", sessionID: old)
+        let result = await app.createMember(description: "  Review designs  ")
+        XCTAssertTrue(result, String(describing: app.error))
+        let id = try XCTUnwrap(app.navigationRequest?.conversation)
+        XCTAssertNotEqual(id, old)
+        XCTAssertEqual(app.navigationRequest?.id, ella.id)
+        XCTAssertEqual(app.draftText(for: old), "Existing draft")
+        XCTAssertEqual(lock.withLock { sent["new_session_id"] as? String }, id)
+        XCTAssertEqual(lock.withLock { sent["message"] as? String }, NewPaiDelegation.message("Review designs", chinese: false))
+        XCTAssertEqual(app.conversations.first { $0.id == id }?.botID, ella.id)
+        XCTAssertEqual(app.workspace.bots.map(\.id), [ella.id])
+    }
+    @MainActor func testIndependentMemberAndSharedProjectLifecycle() async throws {
+        let key = "skiff.shared.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        await app.startPreview()
+        let secretary = try XCTUnwrap(app.workspace.secretary)
+        XCTAssertTrue(secretary.protected)
+        let protected = await app.deleteBot(secretary); XCTAssertFalse(protected)
+        let created = await app.createMember(description: "Review customer reports")
+        XCTAssertTrue(created)
+        let member = try XCTUnwrap(app.workspace.bots.first(where: { $0.persona == "Review customer reports" }))
+        XCTAssertEqual(app.navigationRequest?.id, secretary.id)
+        let delegation = try XCTUnwrap(app.navigationRequest?.conversation)
+        XCTAssertEqual(app.conversations.first(where: { $0.id == delegation })?.botID, secretary.id)
+        let session = try XCTUnwrap(app.newChat(member.id))
+        XCTAssertFalse(member.protected)
+        XCTAssertEqual(app.newChatDraft(for: session)?.botID, member.id)
+        XCTAssertFalse(app.conversations.contains { $0.id == session })
+        let before = app.workspace.bots.count
+        let relation = MemberRelation(bot_id: member.id, relation_description: "Review requirements")
+        let first = await app.createProject(name: "First project", description: "Delivery", context: "# Shared", relations: [relation]); XCTAssertTrue(first)
+        let project = try XCTUnwrap(app.workspace.projects.first { $0.name == "First project" })
+        XCTAssertEqual(project.node_ids, [])
+        XCTAssertEqual(project.bot_ids, [member.id])
+        XCTAssertEqual(app.workspace.bots.count, before)
+        XCTAssertEqual(app.workspace.bots.first { $0.id == member.id }?.project_relations?.first?.relation_description, "Review requirements")
+        var updated = project; updated.name = "Renamed"; updated.context_note = "# Updated"; updated.members?[0].relation_description = "Review tests"
+        let saved = await app.saveProject(updated); XCTAssertTrue(saved)
+        XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.code, project.code)
+        XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.context_note, "# Updated")
+        let groupCreated = await app.createGroup(name: "", description: "", projects: [project.id]); XCTAssertTrue(groupCreated)
+        let group = try XCTUnwrap(app.workspace.groups.first { $0.project_ids?.contains(project.id) == true })
+        XCTAssertTrue(group.code?.hasPrefix("PG-") == true)
+        XCTAssertFalse(ProjectCardData.mixed(app.workspace).contains { $0.id == project.id })
+        let dissolved = await app.dissolveGroup(group); XCTAssertTrue(dissolved)
+        XCTAssertTrue(ProjectCardData.mixed(app.workspace).contains { $0.id == project.id })
+        let deleted = await app.deleteProject(project); XCTAssertTrue(deleted)
+        XCTAssertTrue(app.workspace.bots.contains { $0.id == member.id })
+        XCTAssertEqual(app.newChatDraft(for: session)?.botID, member.id)
+        let removed = await app.deleteBot(member); XCTAssertTrue(removed)
+        XCTAssertFalse(app.conversations.contains { $0.id == session })
+        XCTAssertNil(app.newChatDraft(for: session))
+    }
+    @MainActor func testWorkbenchOpensNewMemberConversation() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for (scheme, language) in [(ColorScheme.dark, Language.en), (.light, .zh)] {
+            let storage = SkiffStorage(mode: .isolatedFresh)
+            let preferences = Preferences(defaults: storage.defaults)
+            preferences.language = language
+            let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
+            try await AuthAcceptance.preparePreview(app)
+            let host = UIHostingController(rootView: Workbench().environmentObject(preferences).environmentObject(app).environment(\.locale, preferences.locale).environment(\.scenePhase, .active).preferredColorScheme(scheme).tint(LinearStyle.accent))
+            window.rootViewController = host; window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(300))
+            let description = language == .zh ? "设计助手" : "Review releases"
+            let created = await app.createMember(description: description)
+            XCTAssertTrue(created)
+            for _ in 0..<20 where app.navigationRequest != nil { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertNil(app.navigationRequest)
+            try await Task.sleep(for: .milliseconds(900))
+            let active = try XCTUnwrap(app.activeConversation)
+            let chat = try XCTUnwrap(app.conversations.first { $0.id == active })
+            XCTAssertEqual(chat.botID, app.workspace.secretary?.id)
+            XCTAssertEqual(chat.messages.first(where: \.user)?.content, NewPaiDelegation.message(description, chinese: language == .zh))
+            XCTAssertTrue(chat.messages.last?.content.contains(description) == true)
+            XCTAssertTrue(app.workspace.bots.contains { $0.name == description })
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
+            let attachment = XCTAttachment(image: image); attachment.name = "New-Pai-Ella-\(scheme)"; attachment.lifetime = .keepAlways; add(attachment)
+        }
+    }
+    @MainActor func testWorkbenchMemberNavigationAndNativeScreens() async throws {
+        let key = "skiff.member.screens." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        p.language = .zh
+        let app = AppState(preferences: p, store: MemoryStore())
+        try await AuthAcceptance.preparePreview(app)
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let old = try XCTUnwrap(app.conversations(for: bot.id).first)
+        let another = try XCTUnwrap(app.workspace.bots.dropFirst().first)
+        let anotherConversation = await app.newConversation(another.id)
+        XCTAssertNotNil(anotherConversation)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+
+        func show<V: View>(_ view: V, _ scheme: ColorScheme) async throws {
+            window.rootViewController = UIHostingController(rootView: view
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .environment(\.scenePhase, .active).preferredColorScheme(scheme).tint(LinearStyle.accent))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(550))
+            window.layoutIfNeeded()
+        }
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let mode = scheme == .light ? "Light" : "Dark"
+            try await show(Workbench(), scheme)
+            capture("Member list - \(mode)")
+            app.navigationRequest = Destination(id: bot.id, conversation: old.id)
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertEqual(app.activeConversation, old.id)
+            let fresh = await Destination(id: bot.id, conversation: nil, startNewSession: true).creatingSessionIfNeeded(in: app)
+            let freshID = try XCTUnwrap(fresh?.conversation)
+            app.navigationRequest = fresh
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertNotEqual(freshID, old.id)
+            XCTAssertEqual(app.activeConversation, freshID, "A fresh chat must activate its newly created session")
+            capture("Fresh chat - \(mode)")
+        }
+    }
+    @MainActor func testStageThreeNativeScreens() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences:p, store:MemoryStore(), storage:storage)
+        await app.startPreview()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let node = try XCTUnwrap(app.workspace.nodes.first { $0.isCloud })
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        func capture<V: View>(_ view: V, _ name: String, dark: Bool) async throws {
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: NavigationStack { view }
+                .environmentObject(p).environmentObject(app).environment(\.locale,p.locale).tint(LinearStyle.accent))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for:.milliseconds(450))
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds:window.bounds).image { _ in window.drawHierarchy(in:window.bounds, afterScreenUpdates:true) }
+            let shot = XCTAttachment(image:image)
+            shot.name = "Stage3-\(name)-\(dark ? "dark" : "light")"
+            shot.lifetime = .keepAlways; add(shot)
+        }
+        for dark in [false,true] {
+            p.appearance = dark ? .dark : .light
+            p.language = dark ? .en : .zh
+            try await capture(WorkspaceList(area:.nodes), "nodes", dark:dark)
+            try await capture(NodeDetail(node:node), "storage", dark:dark)
+            try await capture(BotPanel(bot:bot, selectedSession:nil, choose:{ _ in }, initialInformation:true), "member", dark:dark)
+        }
+    }
+    @MainActor func testEmptyPanelsNativeScreens() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let tablet = scene.traitCollection.horizontalSizeClass == .regular
+
+        func show<V: View>(_ view: V, style: UIUserInterfaceStyle) async throws {
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: view
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .environment(\.scenePhase, .active).tint(LinearStyle.accent))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(500))
+            window.layoutIfNeeded()
+        }
+        func capture(_ name: String, suffix: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Empty center " + name + " " + suffix
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        for language in [Language.zh, .en] {
+            p.language = language
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                p.appearance = style == .light ? .light : .dark
+                await app.startPreview(emptyPanels: true)
+                let bot = try XCTUnwrap(app.workspace.bots.first)
+                let suffix = (tablet ? "iPad-" : "iPhone-") + (language == .zh ? "zh-" : "en-") + (style == .light ? "light" : "dark")
+                if tablet {
+                    try await show(Workbench(), style: style)
+                } else {
+                    try await show(NavigationStack { BotChat(bot: bot) }, style: style)
+                }
+                capture("chat guide", suffix: suffix)
+                if tablet {
+                    try await show(Workbench(initialMemberInspector: true), style: style)
+                    capture("chat with empty inspector", suffix: suffix)
+                }
+                try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }) }, style: style)
+                capture("member history", suffix: suffix)
+                try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true) }, style: style)
+                capture("member information", suffix: suffix)
+                try await show(MemberSkillPicker(bot: bot, skills: [], mounted: []), style: style)
+                capture("member skill picker", suffix: suffix)
+                try await show(NotificationCenterSheet(), style: style)
+                capture("notifications", suffix: suffix)
+                for area in [Area.skills, .nodes, .projects, .schedules] {
+                    if tablet || area == .nodes || area == .projects {
+                        try await show(Workbench(initialArea: area), style: style)
+                    } else if area == .schedules {
+                        try await show(NavigationStack { SchedulesView() }, style: style)
+                    } else {
+                        try await show(NavigationStack { WorkspaceList(area: area, isRoot: false) }, style: style)
+                    }
+                    capture(area.rawValue, suffix: suffix)
+                }
+                let created = await app.createGroup(name: p.text("空项目组", "Empty group"), description: "", projects: [])
+                XCTAssertTrue(created)
+                let group = try XCTUnwrap(app.workspace.groups.first)
+                try await show(NavigationStack { GroupEditor(group: group) }, style: style)
+                capture("group", suffix: suffix)
+                let newSession = await app.newConversation(bot.id)
+                let sessionID = try XCTUnwrap(newSession)
+                try await show(NavigationStack { BotChat(bot: bot, requestedSession: sessionID) }, style: style)
+                capture("new conversation", suffix: suffix)
+            }
+        }
+
+        // Verify the measured content center, independently of device size or
+        // the navigation bar/safe area. A fixed offset would fail this assertion.
+        var panel = CGRect.zero
+        var block = CGRect.zero
+        try await show(NavigationStack {
+            CenteredPanel {
+                Color.clear.frame(width: 80, height: 60)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { block = $0 }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panel = $0 }
+        }, style: .light)
+        XCTAssertGreaterThan(panel.height, 60)
+        XCTAssertEqual(block.midX, panel.midX, accuracy: 1)
+        XCTAssertEqual(block.midY, panel.midY, accuracy: 1)
+    }
+
+    @MainActor func testConversationRingsAndTabletTabsNativeScreens() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .zh
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        try await AuthAcceptance.preparePreview(app)
+        let first = try XCTUnwrap(app.workspace.bots.first)
+        // Keep both completed rings above the phone's floating tab bar.
+        let second = try XCTUnwrap(app.workspace.orderedMembers.dropFirst().first)
+        let attention = try XCTUnwrap(app.conversations(for: first.id).first)
+        let runningResult = await app.newConversation(first.id)
+        let running = try XCTUnwrap(runningResult)
+        let unreadResult = await app.newConversation(second.id)
+        let completedUnread = try XCTUnwrap(unreadResult)
+        let runningSent = await app.send(bot: first, conversation: running, message: "项目进展", dispatch: false, agent: nil)
+        let unreadSent = await app.send(bot: second, conversation: completedUnread, message: "发布清单", dispatch: false, agent: nil)
+        let readResult = await app.newConversation(second.id)
+        let completedRead = try XCTUnwrap(readResult)
+        let readSent = await app.send(bot: second, conversation: completedRead, message: "需求复盘", dispatch: false, agent: nil)
+        XCTAssertTrue(runningSent && unreadSent && readSent)
+        await app.markConversationRead(completedRead)
+        let reset = await app.resetConversationState(running, status: "running", needsYou: true)
+        XCTAssertTrue(reset)
+        XCTAssertEqual(app.conversations.first { $0.id == completedUnread }.map { SessionStatusRing(conversation: $0).status }, .completedUnread)
+        XCTAssertEqual(app.conversations.first { $0.id == completedRead }.map { SessionStatusRing(conversation: $0).status }, .completedRead)
+        var tabs = SessionTabs()
+        tabs.open(SessionTab(botID: first.id, sessionID: running))
+        tabs.open(SessionTab(botID: second.id, sessionID: completedUnread))
+        tabs.open(SessionTab(botID: second.id, sessionID: completedRead))
+        tabs.open(SessionTab(botID: first.id, sessionID: attention.id))
+        var inspectorTabs = tabs
+        inspectorTabs.open(SessionTab(botID: second.id, sessionID: completedRead))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let regular = scene.traitCollection.horizontalSizeClass == .regular
+        func show<V: View>(_ view: V, style: UIUserInterfaceStyle) async throws {
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: view
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .environment(\.scenePhase, .active).tint(LinearStyle.accent))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(700))
+            window.layoutIfNeeded()
+        }
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let mode = style == .light ? "Light" : "Dark"
+            if regular {
+                try await show(Workbench(initialTabs: tabs), style: style)
+                XCTAssertEqual(app.activeConversation, attention.id)
+                capture("Tablet Tabs - \(mode)")
+                try await show(Workbench(initialTabs: inspectorTabs, initialMemberInspector: true), style: style)
+                XCTAssertEqual(app.activeConversation, completedRead)
+                capture("Tablet Tabs and Member Inspector - \(mode)")
+            } else {
+                try await show(Workbench(), style: style)
+                capture("Phone Member Rings - \(mode)")
+                app.navigationRequest = Destination(id: first.id, conversation: attention.id)
+                try await Task.sleep(for: .milliseconds(700))
+                XCTAssertEqual(app.activeConversation, attention.id)
+                capture("Phone Chat without Tabs - \(mode)")
+                try await show(NavigationStack {
+                    BotPanel(bot: second, selectedSession: completedRead, choose: { _ in })
+                        .navigationTitle(second.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
+                }, style: style)
+                capture("Phone Member Inspector - \(mode)")
+            }
+            XCTAssertEqual(app.conversations.first { $0.id == completedUnread }.map { SessionStatusRing(conversation: $0).status }, .completedUnread)
+            XCTAssertEqual(app.conversations.first { $0.id == completedRead }.map { SessionStatusRing(conversation: $0).status }, .completedRead)
+        }
+        if regular {
+            try await show(Workbench(initialTabs: tabs), style: .dark)
+            XCTAssertEqual(app.activeConversation, attention.id)
+            await app.deleteConversation(attention)
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertEqual(app.activeConversation, running, "Deleting the active tab selects the adjacent session of the same member")
+            let deleted = await app.deleteBot(second)
+            XCTAssertTrue(deleted)
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertEqual(app.activeConversation, running, "Deleting a different member leaves the current conversation untouched")
+        }
+    }
+
+    @MainActor func testWorkbenchKeepsSelectedEntryAcrossSizeClasses() async throws {
+        let key = "skiff.workbench.resize." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults); preferences.language = .en
+        let app = AppState(preferences: preferences, store: MemoryStore())
+        try await AuthAcceptance.preparePreview(app)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let fixture = WorkbenchSizeFixture()
+        let host = UIHostingController(rootView: WorkbenchSizeHost(fixture: fixture)
+            .environmentObject(preferences).environmentObject(app).tint(LinearStyle.accent))
+        window.rootViewController = host; window.makeKeyAndVisible()
+        for (index, size) in [UserInterfaceSizeClass.regular, .compact, .regular].enumerated() {
+            fixture.size = size
+            try await Task.sleep(for: .milliseconds(300))
+            host.view.layoutIfNeeded()
+            XCTAssertGreaterThan(host.view.bounds.width, 0)
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Audit size switch \(index) \(size == .regular ? "regular" : "compact")"
+            attachment.lifetime = .keepAlways; add(attachment)
+        }
+    }
+    @MainActor func testMobileRegistrationAndCapabilityGate() async throws {
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let auth = AuthService(gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let id = DeviceIdentity.id(installation: "install", origin: Gateway.local, subject: "user")
+        XCTAssertEqual(id, DeviceIdentity.id(installation: "install", origin: Gateway.local, subject: "user"))
+        XCTAssertNotEqual(id, DeviceIdentity.id(installation: "install", origin: Gateway.local, subject: "another"))
+        let osVersion = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/nodes/register-device")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let fields = try JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+            XCTAssertEqual(fields["node_id"] as? String, id)
+            XCTAssertEqual(fields["device_type"] as? String, "ios")
+            XCTAssertEqual(fields["os_version"] as? String, osVersion)
+            XCTAssertEqual(fields["supports_agents"] as? Bool, false)
+            XCTAssertEqual(fields["supports_file_transfer"] as? Bool, true)
+            XCTAssertEqual(fields["supports_terminal"] as? Bool, false)
+            XCTAssertEqual(fields["supports_remote_desktop"] as? Bool, false)
+            XCTAssertEqual((fields["mcp_capabilities"] as? [Any])?.count, 0)
+            return (200, MockProtocol.json(fields))
+        }
+        try await DeviceAPI(repository: Repository(auth: auth)).register(id: id, name: "Test iPhone")
+        let node = try JSONDecoder().decode(Node.self, from: MockProtocol.json([
+            "node_id": "desktop", "name": "Mac", "online": true, "engines": [],
+            "device_type": "desktop", "owned": true, "supports_file_transfer": true,
+            "supports_terminal": true, "supports_remote_desktop": false, "mcp_capabilities": []
+        ]))
+        XCTAssertTrue(node.canTransfer); XCTAssertTrue(node.canTerminal); XCTAssertFalse(node.canDesktop)
+        var changed = node; changed.owned = false
+        XCTAssertFalse(changed.canTransfer); XCTAssertFalse(changed.canTerminal)
+        changed.owned = true; changed.online = false
+        XCTAssertFalse(changed.canTransfer); XCTAssertFalse(changed.canTerminal)
+    }
+    func testTicketAndTerminalFrames() async throws {
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let auth = AuthService(gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/nodes/node/session-ticket")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let fields = try JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+            XCTAssertEqual(fields["kind"], "terminal")
+            return (201, MockProtocol.json(["ticket": "single-use"]))
+        }
+        let url = try await DeviceAPI(repository: Repository(auth: auth)).ticketURL(node: "node", kind: "terminal", origin: Gateway.local)
+        XCTAssertEqual(url.absoluteString, "ws://127.0.0.1:28130/ws/terminal/node?ticket=single-use")
+        XCTAssertEqual(try TerminalFrame.decode(TerminalFrame.resize.message()).rows, 24)
+        let frame = TerminalFrame.input("你好\r")
+        XCTAssertEqual(try TerminalFrame.decode(frame.message()), frame)
+        XCTAssertEqual(Data(base64Encoded: frame.data!), Data("你好\r".utf8))
+        XCTAssertEqual(Data(base64Encoded: TerminalFrame.input("\u{3}").data!), Data([3]))
+        XCTAssertEqual(TerminalFrame(type: "terminal_output", data: Data("test".utf8).base64EncodedString()).output, Data("test".utf8))
+    }
+    func testReceivedDiskChecksumCollisionAndNoHistory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = TransferDisk(scope: "test", documents: root, cache: root)
+        try disk.prepare()
+        let bytes = Data("hello".utf8)
+        let partial = disk.partial("one")
+        try bytes.write(to: partial)
+        let metadata = try TransferDisk.metadata(partial)
+        XCTAssertEqual(metadata.0, 5)
+        XCTAssertEqual(metadata.1, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+        var row = FileTransfer(id: "one", target_node_id: "ios", file_name: "hello.txt", file_size: 5, sha256: metadata.1, status: "transferring", bytes_transferred: 5)
+        let first = try disk.finalize(row, partial: partial, folder: nil)
+        XCTAssertEqual(first.localName, "hello.txt")
+        row.id = "two"
+        try bytes.write(to: disk.partial(row.id))
+        let second = try disk.finalize(row, partial: disk.partial(row.id), folder: nil)
+        XCTAssertEqual(second.localName, "hello (1).txt")
+        XCTAssertEqual(try Data(contentsOf: disk.archive.appendingPathComponent(first.localName)), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: disk.root.path), [])
+        row.id = "bad"
+        try Data("wrong".utf8).write(to: disk.partial(row.id))
+        XCTAssertThrowsError(try disk.finalize(row, partial: disk.partial(row.id), folder: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: disk.partial(row.id).path))
+        for name in ["../unsafe", "/", ".", "..", "bad\\file", "bad\nfile"] {
+            XCTAssertFalse(TransferDisk.validName(name))
+        }
+    }
+    @MainActor func testReceiveFolderBookmarkPersistence() throws {
+        let key = "skiff.folder." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = DeviceTransferController(defaults: defaults)
+        first.configure(api: nil, nodeID: "fixture-folder", preview: false)
+        first.chooseFolder(root)
+        XCTAssertNotNil(first.folder)
+        let second = DeviceTransferController(defaults: defaults)
+        second.configure(api: nil, nodeID: "fixture-folder", preview: false)
+        let folder = try XCTUnwrap(second.folder)
+        XCTAssertEqual(folder.name, root.lastPathComponent)
+        try folder.withURL { XCTAssertEqual($0.standardizedFileURL.path, root.standardizedFileURL.path) }
+        second.clearFolder()
+        let third = DeviceTransferController(defaults: defaults)
+        third.configure(api: nil, nodeID: "fixture-folder", preview: false)
+        XCTAssertNil(third.folder)
+    }
+    @MainActor func testDeviceAliasPreviewAndValidation() async throws {
+        let key = "skiff.alias." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let fixture = Node(node_id: "desk", name: "Mac", online: true, engines: [])
+        var fields = ["node_id": "desk", "name": "Mac", "online": true, "engines": []] as [String: Any]
+        XCTAssertEqual(try JSONDecoder().decode(Node.self, from: MockProtocol.json(fields)).displayName, fixture.name)
+        fields["alias"] = "  Desk  "
+        let decoded = try JSONDecoder().decode(Node.self, from: MockProtocol.json(fields))
+        XCTAssertEqual(decoded.displayName, "Desk")
+        XCTAssertTrue(decoded.hasDistinctAlias)
+        var cloud = Node(node_id: "cloud", name: "云电脑", online: true, engines: [])
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Cloud Computer")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "云电脑")
+        cloud.alias = "My Cloud"
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "My Cloud")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "My Cloud")
+        XCTAssertEqual(try Node.normalizedAlias("  " + String(repeating: "舟", count: 60) + " "), String(repeating: "舟", count: 60))
+        XCTAssertThrowsError(try Node.normalizedAlias(String(repeating: "舟", count: 61)))
+        XCTAssertThrowsError(try Node.normalizedAlias("new\nline"))
+        XCTAssertThrowsError(try Node.normalizedAlias("new\u{0000}line"))
+        XCTAssertThrowsError(try Node.normalizedAlias("new\u{2028}line"))
+        let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        await app.startPreview()
+        for id in ["preview-mac", "cloud", "preview-ios", "preview-android", "preview-server"] {
+            let name = try XCTUnwrap(app.workspace.nodes.first { $0.id == id }).name
+            let changed = await app.renameNode(nodeID: id, alias: "  Office device  ")
+            XCTAssertTrue(changed)
+            XCTAssertEqual(app.workspace.nodes.first { $0.id == id }?.displayName, "Office device")
+            XCTAssertEqual(app.workspace.nodes.first { $0.id == id }?.name, name)
+            let same = await app.renameNode(nodeID: id, alias: name)
+            XCTAssertTrue(same)
+            XCTAssertFalse(try XCTUnwrap(app.workspace.nodes.first { $0.id == id }).hasDistinctAlias)
+            let cleared = await app.renameNode(nodeID: id, alias: "")
+            XCTAssertTrue(cleared)
+            XCTAssertEqual(app.workspace.nodes.first { $0.id == id }?.displayName, name)
+        }
+        let browserAllowed = await app.renameNode(nodeID: "preview-browser", alias: "Browser")
+        XCTAssertFalse(browserAllowed)
+        let invalid = await app.renameNode(nodeID: "preview-mac", alias: String(repeating: "a", count: 61))
+        XCTAssertFalse(invalid)
+        XCTAssertEqual(app.error as? SkiffError, .invalidNodeAlias)
+    }
+
+    @MainActor func testDeviceAliasPatchWireContract() async throws {
+        let key = "skiff.alias.wire." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
+        var alias = ""
+        var patches: [String] = []
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            switch (request.httpMethod, request.url?.path) {
+            case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
+            case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
+            case ("GET", "/api/v1/workspace"):
+                let node: [String: Any] = ["node_id": "desk", "name": "Mac", "alias": alias, "online": true, "engines": ["codex"], "device_type": "desktop", "default_worker_engine": "codex"]
+                let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
+                var payload: [String: Any] = ["nodes": [node, local]]
+                for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
+            case ("PATCH", "/api/v1/nodes/desk"):
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(Set(fields.keys), ["alias"])
+                alias = try XCTUnwrap(fields["alias"])
+                patches.append(alias)
+                return (200, Data())
+            default: XCTFail("Unexpected request: \(request)"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false)
+        await app.restore()
+        let changed = await app.renameNode(nodeID: "desk", alias: "  Workshop  ")
+        XCTAssertTrue(changed)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == "desk" }?.displayName, "Workshop")
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == "desk" }?.default_worker_engine, "codex")
+        let cleared = await app.renameNode(nodeID: "desk", alias: "")
+        XCTAssertTrue(cleared)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == "desk" }?.displayName, "Mac")
+        XCTAssertEqual(patches, ["Workshop", ""])
+    }
+
+    @MainActor func testPreviewDeviceCapabilitiesAndTransfer() async throws {
+        let key = "skiff.preview." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        await app.startPreview()
+        let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.type == "desktop" })
+        XCTAssertTrue(desktop.canTransfer && desktop.canTerminal && desktop.canDesktop)
+        let local = try XCTUnwrap(app.workspace.nodes.first { $0.id == app.localNodeID })
+        XCTAssertTrue(local.canTransfer); XCTAssertFalse(local.canTerminal); XCTAssertFalse(local.canDesktop)
+        XCTAssertTrue(app.transfers.records.isEmpty)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("preview.txt")
+        let bytes = Data("offline fixture".utf8)
+        try bytes.write(to: file)
+        app.transfers.send(file, target: desktop.id)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(app.transfers.records.first?.file_name, "preview.txt")
+        for _ in 0..<50 where app.transfers.working { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(app.transfers.records.isEmpty)
+        XCTAssertEqual(app.transfers.toast?.success, true)
+        await app.signOut()
+        XCTAssertTrue(app.transfers.records.isEmpty)
+    }
+    @MainActor func testPreviewReplyPreservesNeedsYouAndVisibleReplyRead() async throws {
+        let key = "skiff.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let c = try XCTUnwrap(app.conversations.first)
+        await app.activateConversation(c.id)
+        XCTAssertTrue(try XCTUnwrap(app.conversations.first).needs_you)
+        let sent = await app.send(bot: bot, conversation: c.id, message: "Respond to item", dispatch: false, agent: bot.agent)
+        XCTAssertTrue(sent)
+        let latest = try XCTUnwrap(app.conversations.first)
+        XCTAssertTrue(latest.needs_you); XCTAssertFalse(latest.unread)
+        XCTAssertEqual(latest.status, "idle")
+    }
+    func testSessionRecoveryAPIWireContract() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/sessions/s1/state")
+            XCTAssertEqual(request.httpMethod, "PATCH")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let fields = try JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+            XCTAssertEqual(fields["status"] as? String, "idle")
+            XCTAssertEqual(fields["needs_you"] as? Bool, false)
+            return (204, Data())
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        try await Repository(auth: auth).change("/api/v1/sessions/s1/state", "PATCH", ["status": "idle", "needs_you": false])
+    }
+    private func c(_ id: String, days: Int = 5, hour: Int = 0, status: String = "idle", unread: Int = 0, needsYou: Bool = false) -> Conversation {
+        .init(id: id, botID: "b", status: status, unread: unread, needsYou: needsYou,
+              lastMessageAt: String(format: "2026-12-%02dT%02d:00:00Z", days, hour))
+    }
+    func testFiveUnreadAllVisibleAndUnreadPriorityOverridesRunning() {
+        let unread = (0..<5).map { c("u\($0)", days: 1, hour: $0, unread: 1) }
+        let running = [c("r1", hour: 8, status: "running"), c("r2", hour: 9, status: "running")]
+        let list = unread + running + [c("recent", hour: 10)]
+        XCTAssertEqual(Conversation.shortlist(list, now: testNow).map(\.id), ["u4", "u3", "u2", "u1", "u0", "r2", "r1", "recent"])
+        XCTAssertEqual(Conversation.shortlist(unread).count, 5)
+        XCTAssertEqual(Conversation.defaultConversation(list)?.id, "u4")
+        XCTAssertEqual(Conversation.defaultConversation(running)?.id, "r2")
+    }
+    func testOldUnreadPlusAllRecentReadOnly() {
+        let history = (0..<5).map { c("h\($0)", hour: $0) }
+        let list = history + [c("old-unread", days: 1, unread: 1)]
+        XCTAssertEqual(Conversation.shortlist(list, now: testNow).map(\.id), ["old-unread", "h4", "h3", "h2", "h1", "h0"])
+        XCTAssertEqual(Conversation.shortlist(history, now: testNow).map(\.id), ["h4", "h3", "h2", "h1", "h0"])
+    }
+    func testFourTierNeedsYouPersistsAfterRead() {
+        let unread = c("u", days: 1, unread: 1, needsYou: true)
+        let needs = [c("n-old", days: 1, needsYou: true), c("n-new", hour: 3, status: "running", needsYou: true)]
+        let running = [c("r-old", days: 2, status: "running"), c("r-new", hour: 10, status: "running")]
+        let recent = c("h", hour: 11)
+        XCTAssertEqual(Conversation.shortlist([unread, recent] + running + needs, now: testNow).map(\.id), ["u", "n-new", "n-old", "r-new", "r-old", "h"])
+        XCTAssertEqual(Conversation.defaultConversation([recent] + running + needs)?.id, "n-new")
+        XCTAssertEqual(Conversation.shortlist([recent, needs[0], running[0]], now: testNow).map(\.id), ["n-old", "r-old", "h"])
+        var previouslyUnread = unread
+        previouslyUnread.markRead()
+        XCTAssertFalse(previouslyUnread.unread)
+        XCTAssertTrue(previouslyUnread.needs_you)
+        XCTAssertEqual(previouslyUnread.priority, 1)
+        XCTAssertTrue(previouslyUnread.requiresDeleteConfirmation)
+    }
+    private var testNow: Date { ISO8601DateFormatter().date(from: "2026-12-05T12:00:00Z")! }
+    func testTwentyFourHourBoundaryAndMissingHistory() {
+        let now = testNow
+        XCTAssertNil(Conversation.defaultConversation([], now: now))
+        XCTAssertNil(Conversation.defaultConversation([c("old", days: 4, hour: 11)], now: now))
+        XCTAssertEqual(Conversation.defaultConversation([c("exact", days: 4, hour: 12)], now: now)?.id, "exact")
+        XCTAssertEqual(Conversation.defaultConversation([c("recent", days: 4, hour: 13)], now: now)?.id, "recent")
+        XCTAssertEqual(Conversation.defaultConversation([c("old", days: 1, unread: 1)], now: now)?.id, "old")
+        XCTAssertEqual(Conversation.defaultConversation([c("running", days: 1, status: "running")], now: now)?.id, "running")
+        XCTAssertEqual(Conversation.shortlist([c("old", days: 3), c("new"), c("new")], now: now).map(\.id), ["new"])
+    }
+    func testReceiveReadAndDeletionRules() {
+        var conversation = c("normal")
+        XCTAssertFalse(conversation.requiresDeleteConfirmation)
+        conversation.receive("reply", isVisible: false)
+        XCTAssertTrue(conversation.unread); XCTAssertEqual(conversation.unread_count, 1)
+        XCTAssertTrue(conversation.requiresDeleteConfirmation)
+        conversation.markRead()
+        XCTAssertFalse(conversation.requiresDeleteConfirmation)
+        conversation.status = "running"
+        XCTAssertTrue(conversation.requiresDeleteConfirmation)
+        conversation.receive("another reply", isVisible: true)
+        XCTAssertFalse(conversation.unread)
+    }
+    @MainActor func testOfflineCoreViewModelAndDeletionConfirmation() async throws {
+        let key = "skiff.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let prefs = Preferences(defaults: defaults); prefs.language = .en
+        let app = AppState(preferences: prefs, store: MemoryStore())
+        await app.startPreview()
+        XCTAssertTrue(app.preview)
+        XCTAssertEqual(app.workspace.needsYou, 1)
+        let seeded = try XCTUnwrap(app.conversations.first)
+        XCTAssertTrue(seeded.needs_you && seeded.unread)
+        await app.activateConversation(seeded.id)
+        let read = try XCTUnwrap(app.conversations.first { $0.id == seeded.id })
+        XCTAssertFalse(read.unread); XCTAssertTrue(read.needs_you)
+        let cleared = await app.resetConversationState(seeded.id, needsYou: false)
+        XCTAssertFalse(cleared)
+        XCTAssertTrue(try XCTUnwrap(app.conversations.first { $0.id == seeded.id }).needs_you)
+        app.leaveConversation(seeded.id)
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let skill = try XCTUnwrap(app.workspace.skills.first)
+        app.requestSkillDeletion(skill)
+        let request = try XCTUnwrap(app.deleteRequest)
+        XCTAssertEqual(request.references.map(\.id), [bot.id])
+        await app.confirmSkillDeletion(request)
+        XCTAssertTrue(app.workspace.skills.isEmpty)
+        XCTAssertTrue(app.workspace.references(to: skill.id).isEmpty)
+        let normalID = await app.newConversation(bot.id)
+        let normal = try XCTUnwrap(normalID)
+        let normalSent = await app.send(bot: bot, conversation: normal, message: "Read", dispatch: false, agent: nil)
+        XCTAssertTrue(normalSent)
+        await app.markConversationRead(normal)
+        let c1 = try XCTUnwrap(app.conversations.first { $0.id == normal })
+        await app.requestConversationDeletion(c1)
+        XCTAssertFalse(app.conversations.contains { $0.id == normal })
+        XCTAssertNil(app.conversationToDelete)
+        let unreadID = await app.newConversation(bot.id)
+        let unread = try XCTUnwrap(unreadID)
+        let sent = await app.send(bot: bot, conversation: unread, message: "Hello", dispatch: false, agent: bot.agent)
+        XCTAssertTrue(sent)
+        let c2 = try XCTUnwrap(app.conversations.first { $0.id == unread })
+        XCTAssertTrue(c2.unread)
+        await app.requestConversationDeletion(c2)
+        XCTAssertEqual(app.conversationToDelete?.id, unread)
+        XCTAssertTrue(app.conversations.contains { $0.id == unread })
+        await app.deleteConversation(c2)
+        XCTAssertFalse(app.conversations.contains { $0.id == unread })
+        let item = try XCTUnwrap(app.workspace.items.first)
+        let updated = await app.updateItem(item, status: "done", decision: "Confirmed")
+        XCTAssertTrue(updated); XCTAssertEqual(app.workspace.needsYou, 0)
+        let project = try XCTUnwrap(app.workspace.projects.first)
+        let saved = await app.saveProject(project)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(app.workspace.projects.first { $0.id == project.id }?.node_ids, [])
+        await app.signOut()
+        XCTAssertFalse(app.signedIn)
+        XCTAssertTrue(app.conversations.isEmpty)
+    }
+    @MainActor func testProjectRelationConfirmationWireAndExpiredCard() async throws {
+        let key = "skiff.relation." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let store = MemoryStore(); store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: key)
+        var activeChoice = "link_existing"; var pending = true; var posts: [String] = []; var stale = false
+        func proposal() -> RelationProposal { .init(proposal_id: "proposal-" + activeChoice, action: activeChoice, code: "P-001", existing_name: "Project", name: "New project", relation_description: "Review") }
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+                let card = QuestionCard(kind: "project-relation", title: "Confirm", name: "Project", description: "Review", fields: [], selections: nil, relation: proposal())
+                let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
+                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": "member", "needs_you": pending, "messages": [["id": "message", "role": "assistant", "content": "Confirm", "question_card": raw, "card_status": pending ? NSNull() : (stale ? "expired" : "confirmed") as Any]]]]]
+                for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/sessions/session/project-relation":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["proposal_id": proposal().proposal_id, "choice": activeChoice])
+                posts.append(activeChoice); pending = false
+                return stale ? (409, MockProtocol.json(["error": "proposal expired", "code": "PROJECT_RELATION_EXPIRED"])) : (200, Data())
+            case "/api/logout": return (200, Data())
+            default: XCTFail("Unexpected request"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false); await app.restore()
+        for choice in ["link_existing", "create_and_link", "unlink", "skip"] {
+            activeChoice = choice; pending = true
+            await app.refresh()
+            let saved = await app.answerRelation(sessionID: "session", proposal: proposal(), choice: choice)
+            XCTAssertTrue(saved)
+            XCTAssertFalse(app.conversations.first?.needs_you ?? true)
+        }
+        XCTAssertEqual(posts, ["link_existing", "create_and_link", "unlink", "skip"])
+        stale = true; pending = true; await app.refresh()
+        let expired = await app.answerRelation(sessionID: "session", proposal: proposal(), choice: activeChoice)
+        XCTAssertFalse(expired)
+        XCTAssertEqual(app.error as? SkiffError, .http(409, "PROJECT_RELATION_EXPIRED"))
+        XCTAssertFalse(app.conversations.first?.needs_you ?? true)
+        await app.signOut()
+    }
+    @MainActor func testWorkerDecisionConfirmationWireAndExpiredCard() async throws {
+        let key = "skiff.worker-decision." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let store = MemoryStore(); store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: key)
+        var cardStatus: String? = nil
+        var expired = false
+        var decision = WorkerDecision(worker_id: "worker", question_id: "question", kind: "permission", title: "Review", summary: "Continue?", options: [.init(id: "continue", label: "Continue", style: "primary"), .init(id: "cancel", label: "Cancel", style: "danger")], allow_custom_input: true)
+        var posts: [[String: String]] = []
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+                let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decision))
+                let message: [String: Any] = ["id": "message", "role": "assistant", "content": "", "question_card": ["kind": "worker-decision", "worker_decision": raw], "card_status": cardStatus as Any? ?? NSNull()]
+                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": "member", "needs_you": cardStatus == nil, "messages": [message]]]]
+                for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/sessions/session/worker-decision":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                posts.append(fields)
+                cardStatus = expired ? "expired" : fields["option_id"] == "cancel" ? "canceled" : "confirmed"
+                return expired ? (409, MockProtocol.json(["code": "WORKER_DECISION_EXPIRED"])) : (200, Data())
+            case "/api/logout": return (200, Data())
+            default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false); await app.restore()
+        func submit(_ option: String, _ input: String = "") async -> Bool {
+            await app.answerWorkerDecision(sessionID: "session", messageID: "message", decision: decision, optionID: option, customInput: input)
+        }
+        let invalid = await submit("unlisted")
+        XCTAssertFalse(invalid); XCTAssertTrue(posts.isEmpty)
+        let accepted = await submit("continue", "  A note  ")
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(posts, [["worker_id": "worker", "question_id": "question", "option_id": "continue", "custom_input": "A note"]])
+        XCTAssertEqual(app.conversations.first?.messages.first?.card_status, "confirmed")
+        let duplicate = await submit("continue")
+        XCTAssertFalse(duplicate); XCTAssertEqual(posts.count, 1)
+        cardStatus = nil; decision.allow_custom_input = false
+        decision.options.removeAll(where: \.isCancellation)
+        await app.refresh()
+        let canceled = await submit("cancel", "Not allowed")
+        XCTAssertTrue(canceled)
+        XCTAssertEqual(posts.last, ["worker_id": "worker", "question_id": "question", "option_id": "cancel"])
+        XCTAssertEqual(app.conversations.first?.messages.first?.card_status, "canceled")
+        cardStatus = nil; expired = true; await app.refresh()
+        let stale = await submit("continue")
+        XCTAssertFalse(stale)
+        XCTAssertEqual(app.conversations.first?.messages.first?.card_status, "expired")
+        XCTAssertNil(app.conversations.first?.pendingCard)
+        await app.signOut()
+    }
+
+    @MainActor func testCancelWorkerWireAndStateConvergence() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let key = "worker-cancel-" + UUID().uuidString
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: key)
+        let ids = ["queued", "running", "waiting"]
+        var statuses = ["queued": "queued", "running": "running", "waiting": "waiting_user"]
+        var posts: [String] = []
+        var reject = true
+        var failSnapshot = false
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                if failSnapshot { return (503, Data()) }
+                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+                let workers: [[String: Any]] = ids.map { id in
+                    ["id": id, "status": statuses[id]!, "bot_id": "member", "task": "Task", "node_id": "mac", "engine": "codex", "log_summary": "", "session_id": "session"]
+                }
+                let progress = ids.map { ["id": $0, "status": statuses[$0]!] }
+                var messages: [[String: Any]] = ids.map { id in
+                    ["id": "message-" + id, "role": "assistant", "content": "Task", "worker_ids": [id], "workers": [["id": id, "status": statuses[id]!]]]
+                }
+                // A decision for the waiting worker must remain actionable
+                // while either executing worker is canceled.
+                messages[2]["question_card"] = ["kind": "worker-decision", "worker_decision": [
+                    "worker_id": "waiting", "question_id": "question", "kind": "decision",
+                    "title": "Review", "summary": "Continue?", "options": [["id": "continue", "label": "Continue"]]
+                ]]
+                if statuses["waiting"] == "canceled" { messages[2]["card_status"] = "canceled" }
+                let session: [String: Any] = ["id": "session", "bot_id": "member",
+                    "status": statuses.values.contains(where: { ["queued", "running"].contains($0) }) ? "running" : "idle",
+                    "needs_you": statuses["waiting"] == "waiting_user", "worker_ids": ids, "workers": progress, "messages": messages]
+                var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]],
+                                              "sessions": [session], "workers": workers]
+                for name in ["projects", "groups", "items", "skills", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/workers/queued/cancel", "/api/v1/workers/running/cancel", "/api/v1/workers/waiting/cancel":
+                let id = try XCTUnwrap(request.url?.pathComponents.dropLast().last)
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], [:])
+                posts.append(id)
+                if reject { return (403, Data()) }
+                statuses[id] = "canceled"
+                return (200, MockProtocol.json(["worker_id": id, "session_id": "session", "status": "canceled"]))
+            case "/api/logout": return (200, Data())
+            default: XCTFail("Unexpected request: " + (request.url?.path ?? "")); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        func assertCanceled(_ id: String, running: Bool, needsYou: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+            let session = try XCTUnwrap(app.conversations.first, file: file, line: line)
+            XCTAssertEqual(app.workspace.workers.first { $0.id == id }?.status, "canceled", file: file, line: line)
+            XCTAssertEqual(session.workers?.first { $0.id == id }?.status, "canceled", file: file, line: line)
+            XCTAssertEqual(session.messages.first { $0.id == "message-" + id }?.workers?.first?.status, "canceled", file: file, line: line)
+            XCTAssertEqual(session.status, running ? "running" : "idle", file: file, line: line)
+            XCTAssertEqual(session.needs_you, needsYou, file: file, line: line)
+        }
+        XCTAssertEqual(app.conversations.first?.status, "running")
+        let rejected = await app.cancelWorker(workerID: "queued")
+        XCTAssertFalse(rejected)
+        XCTAssertEqual(app.workspace.workers.first { $0.id == "queued" }?.status, "queued")
+        reject = false
+        // On successful cancellation, a brief reload failure must not reopen
+        // the affordance or discard the independent waiting decision.
+        failSnapshot = true
+        let queued = await app.cancelWorker(workerID: "queued")
+        XCTAssertTrue(queued)
+        try assertCanceled("queued", running: true, needsYou: true)
+        let duplicate = await app.cancelWorker(workerID: "queued")
+        XCTAssertFalse(duplicate)
+        XCTAssertEqual(posts, ["queued", "queued"])
+        failSnapshot = false
+        let running = await app.cancelWorker(workerID: "running")
+        XCTAssertTrue(running)
+        try assertCanceled("running", running: false, needsYou: true)
+        XCTAssertEqual(app.conversations.first?.pendingWorkerDecisions.count, 1)
+        failSnapshot = true
+        let waiting = await app.cancelWorker(workerID: "waiting")
+        XCTAssertTrue(waiting)
+        try assertCanceled("waiting", running: false, needsYou: false)
+        XCTAssertEqual(app.conversations.first?.messages.last?.card_status, "canceled")
+        XCTAssertNil(app.conversations.first?.pendingCard)
+        XCTAssertFalse(app.conversations.first?.activeWorkers ?? true)
+        failSnapshot = false
+        await app.refresh()
+        try assertCanceled("waiting", running: false, needsYou: false)
+        XCTAssertEqual(posts, ["queued", "queued", "running", "waiting"])
+        await app.signOut()
+    }
+
+    @MainActor func testPureWorkerCardsAndReplyScreenshots() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
+        await app.startPreview(includeActiveWorkers: true)
+        let session = try XCTUnwrap(app.conversations.first { $0.id == "preview-active-workers" })
+        let bot = try XCTUnwrap(app.workspace.bots.first { $0.id == session.bot_id })
+        var card = try XCTUnwrap(session.messages.first)
+        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.linkedWorkers(in: session, workspaceWorkers: app.workspace.workers).count, 1)
+        card.content = " \n "
+        card.workers = []
+        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.linkedWorkers(in: session, workspaceWorkers: app.workspace.workers).count, 1)
+        card.content = "Historical explanation"
+        XCTAssertFalse(card.isWorkerOnly)
+        XCTAssertEqual(card.linkedWorkers(in: session, workspaceWorkers: app.workspace.workers).count, 1)
+        XCTAssertFalse(try XCTUnwrap(session.messages.last).isWorkerOnly)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        window.frame = scene.coordinateSpace.bounds
+        for (style, label) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                BotChat(bot: bot, requestedSession: session.id)
+            }.environmentObject(preferences).environmentObject(app).environment(\.locale, preferences.locale))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(650))
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "pure-worker-cards-" + label
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    @MainActor func testOfflineActiveWorkerCancellationAndDelayedCompletion() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview(includeWorkerDecisions: true, includeActiveWorkers: true)
+        func session(_ id: String) throws -> Conversation { try XCTUnwrap(app.conversations.first { $0.id == id }) }
+        let queued = await app.cancelWorker(workerID: "preview-worker-queued")
+        XCTAssertTrue(queued)
+        XCTAssertEqual(try session("preview-active-workers").status, "running")
+        XCTAssertEqual(try session("preview-active-workers").workers?.map(\.status), ["canceled", "running"])
+        let running = await app.cancelWorker(workerID: "preview-worker-running")
+        XCTAssertTrue(running)
+        XCTAssertEqual(try session("preview-active-workers").status, "idle")
+        XCTAssertFalse(try session("preview-active-workers").activeWorkers)
+        let waiting = await app.cancelWorker(workerID: "preview-worker-permission")
+        XCTAssertTrue(waiting)
+        XCTAssertEqual(try session("preview-permission").messages.first?.card_status, "canceled")
+        XCTAssertFalse(try session("preview-permission").needs_you)
+        XCTAssertTrue(try session("preview-decision").needs_you)
+
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        let new = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(new)
+        let sent = await app.send(bot: bot, conversation: id, message: "Preview task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        XCTAssertTrue(sent)
+        let confirmed = await app.confirmExecution(sessionID: id, nodeID: "cloud")
+        XCTAssertTrue(confirmed)
+        let workerID = try XCTUnwrap(try session(id).workers?.first?.id)
+        let canceled = await app.cancelWorker(workerID: workerID)
+        XCTAssertTrue(canceled)
+        try await Task.sleep(for: .milliseconds(2200))
+        XCTAssertEqual(try session(id).workers?.first?.status, "canceled", "Delayed demo completion must not resurrect canceled work")
+        let card = try XCTUnwrap(session(id).messages.last)
+        XCTAssertEqual(card.workers?.first?.status, "canceled")
+        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(try session(id).status, "idle")
+        XCTAssertEqual(app.workspace.workers.first { $0.id == workerID }?.status, "canceled")
+    }
+
+    @MainActor func testOfflineWorkerDecisionPreview() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview(includeWorkerDecisions: true)
+        XCTAssertEqual(app.nodeDeletionProtection("preview-mac"), .busy)
+        XCTAssertTrue(app.conversations.allSatisfy { $0.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).isEmpty },
+                      "A worker waiting for the user is active but not executing")
+        for (id, option, status) in [("preview-permission", "continue", "confirmed"), ("preview-decision", "cancel", "canceled")] {
+            let session = try XCTUnwrap(app.conversations.first { $0.id == id })
+            let message = try XCTUnwrap(session.pendingCard)
+            let decision = try XCTUnwrap(message.workerDecision)
+            if option == "cancel" { XCTAssertFalse(decision.options.contains(where: \.isCancellation)) }
+            XCTAssertTrue(session.activeWorkers)
+            let submitted = await app.answerWorkerDecision(sessionID: id, messageID: message.id, decision: decision, optionID: option, customInput: "Review notes")
+            XCTAssertTrue(submitted)
+            let resolved = try XCTUnwrap(app.conversations.first { $0.id == id })
+            XCTAssertEqual(resolved.messages.first?.card_status, status)
+            XCTAssertNil(resolved.pendingCard)
+            XCTAssertFalse(resolved.needs_you)
+            XCTAssertFalse(resolved.activeWorkers)
+        }
+        XCTAssertNil(app.nodeDeletionProtection("preview-mac"))
+    }
+    @MainActor func testAttachmentDraftLimitsAndSessionOnlySend() async throws {
+        let app = AppState(preferences: Preferences(defaults: UserDefaults(suiteName: UUID().uuidString)!), store: MemoryStore())
+        await app.startPreview()
+        let member = try XCTUnwrap(app.workspace.secretary)
+        let id = await app.newConversation(member.id)
+        let session = try XCTUnwrap(id)
+        let input = AppState.UploadInput(bytes: Data("text".utf8), filename: "test.txt", mime: "text/plain")
+        await app.uploadAttachments(Array(repeating: input, count: 6), botID: member.id, sessionID: session)
+        XCTAssertEqual(app.error as? SkiffError, .http(413, "ATTACHMENT_COUNT_EXCEEDED"))
+        XCTAssertTrue(app.drafts(for: session).isEmpty)
+        await app.uploadAttachments([.init(bytes: Data(count: 20 * 1024 * 1024 + 1), filename: "big.txt", mime: "text/plain")], botID: member.id, sessionID: session)
+        XCTAssertEqual(app.error as? SkiffError, .http(413, "ATTACHMENT_TOO_LARGE"))
+        await app.uploadAttachments(Array(repeating: .init(bytes: Data(count: 15 * 1024 * 1024), filename: "image.png", mime: "image/png"), count: 3), botID: member.id, sessionID: session)
+        XCTAssertEqual(app.error as? SkiffError, .http(413, "CHAT_IMAGE_SIZE_EXCEEDED"))
+        await app.uploadAttachments([input], botID: member.id, sessionID: session)
+        let slot = try XCTUnwrap(app.drafts(for: session).first)
+        let attachment = try XCTUnwrap(slot.attachment)
+        let loaded = try await app.attachmentData(attachment); XCTAssertEqual(loaded, input.bytes)
+        let c = try XCTUnwrap(app.conversations.first { $0.id == session })
+        XCTAssertTrue(app.requiresDeleteConfirmation(c))
+        await app.cancelAttachment(slot, sessionID: session)
+        XCTAssertTrue(app.drafts(for: session).isEmpty)
+        app.setDraftText("unsent", sessionID: session)
+        XCTAssertTrue(app.requiresDeleteConfirmation(c))
+        XCTAssertFalse(app.hasAttachments(c))
+        await app.uploadAttachments([input], botID: member.id, sessionID: session)
+        let sent = await app.send(bot: member, conversation: session, message: "", dispatch: false, agent: nil)
+        XCTAssertTrue(sent)
+        XCTAssertTrue(app.drafts(for: session).isEmpty)
+        XCTAssertTrue(app.conversations.first { $0.id == session }?.messages.contains { $0.user && !($0.attachments ?? []).isEmpty } == true)
+        await app.deleteConversation(c)
+        XCTAssertFalse(app.conversations.contains { $0.id == session })
+        XCTAssertNil(app.unsentMessages[session])
+    }
+
+    @MainActor func testRemoteAttachmentDraftPersistenceCancellationAndBoundError() async throws {
+        let key = "skiff.attachment.draft." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let p = Preferences(defaults: defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: key)
+        let file = Attachment(id: "file-1", filename: "draft.txt", mime_type: "text/plain", size_bytes: 4, kind: "file", content_url: "/api/v1/attachments/file-1/content")
+        var uploaded = 0; var deleted: [String] = []; var bound = false; var sent = 0; var retried = false
+        let inflight = expectation(description: "upload began")
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/nodes": return (200, MockProtocol.json([["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
+                let attachments = try JSONSerialization.jsonObject(with: JSONEncoder().encode([file]))
+                let messages: [[String: Any]] = bound ? [["id": "message", "role": "user", "content": "", "attachments": attachments, "status": retried ? "sent" : "failed", "error": retried ? "" : "model unavailable"]] : []
+                var payload: [String: Any] = ["bots": [member], "sessions": [["id": "session", "bot_id": "member", "title": "New", "messages": messages, "draft_attachments": uploaded > 0 && !bound ? attachments : []]], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]]
+                for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/attachments":
+                uploaded += 1
+                if uploaded == 2 { inflight.fulfill(); Thread.sleep(forTimeInterval: 0.3) }
+                var value = file
+                if uploaded == 2 { value.id = "file-2"; value.content_url = "/api/v1/attachments/file-2/content" }
+                return (201, try JSONEncoder().encode(value))
+            case "/api/v1/attachments/file-2":
+                deleted.append("file-2"); return (204, Data())
+            case "/api/v1/bots/member/chat":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(fields["message"] as? String, "")
+                XCTAssertEqual(fields["session_id"] as? String, "session")
+                XCTAssertEqual(fields["attachment_ids"] as? [String], ["file-1"])
+                sent += 1; bound = true
+                return (503, MockProtocol.json(["error": "model unavailable", "session_id": "session", "message_id": "message"]))
+            case "/api/v1/sessions/session/retry":
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], ["message_id": "message"])
+                retried = true
+                return (200, MockProtocol.json(["session_id": "session", "text": "Retried"]))
+            case "/api/logout": return (200, Data())
+            default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        var first: AppState? = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await first?.setSceneActive(false); await first?.restore()
+        let input = AppState.UploadInput(bytes: Data("test".utf8), filename: "draft.txt", mime: "text/plain")
+        await first?.uploadAttachments([input], botID: "member", sessionID: "session")
+        first?.setDraftText("unfinished", sessionID: "session")
+        XCTAssertTrue(defaults.persistentDomain(forName: key)?.contains(where: { entry in
+            entry.key.hasPrefix("chat.drafts.") && (entry.value as? [String: String])?["session"] == "unfinished"
+        }) == true, "Drafts must persist in the injected suite, not standard defaults")
+        XCTAssertEqual(first?.drafts(for: "session").first?.attachment, file)
+        first = nil
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
+        await app.setSceneActive(false); await app.restore()
+        XCTAssertEqual(app.drafts(for: "session").first?.attachment, file)
+        XCTAssertEqual(app.unsentMessages["session"], "unfinished")
+        let uploadTask = Task { await app.uploadAttachments([input], botID: "member", sessionID: "session") }
+        await fulfillment(of: [inflight], timeout: 5)
+        let pending = try XCTUnwrap(app.drafts(for: "session").first { $0.attachment == nil })
+        await app.cancelAttachment(pending, sessionID: "session")
+        await uploadTask.value
+        XCTAssertEqual(deleted, ["file-2"])
+        let member = try XCTUnwrap(app.workspace.bots.first)
+        let result = await app.send(bot: member, conversation: "session", message: "", dispatch: false, agent: nil)
+        XCTAssertTrue(result, "Persisted failed message consumes the composer")
+        XCTAssertEqual(sent, 1)
+        XCTAssertTrue(app.drafts(for: "session").isEmpty)
+        XCTAssertEqual(app.unsentMessages["session"], "unfinished", "Sending just the attachment preserves the unsent text")
+        XCTAssertTrue(app.conversations.first?.messages.first?.attachments?.contains(file) == true)
+        XCTAssertEqual(app.conversations.first?.messages.first?.status, "failed")
+        let retrySucceeded = await app.retryMessage(sessionID: "session", messageID: "message")
+        XCTAssertTrue(retrySucceeded)
+        XCTAssertEqual(app.conversations.first?.messages.first?.status, "sent")
+        XCTAssertEqual(app.conversations.first?.messages.first?.id, "message")
+        XCTAssertEqual(app.conversations.first?.messages.first?.attachments?.first?.id, file.id)
+        XCTAssertEqual(uploaded, 2, "Retry must not upload attachments again")
+        await app.signOut()
+    }
+
+    func testAttachmentMultipartAuthRefreshAndErrorCodes() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "old", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin, refreshToken: "refresh", clientID: gateway.clientID)
+        let bytes = Data("file body".utf8)
+        let attachment = Attachment(id: "attachment", filename: "Notes.txt", mime_type: "text/plain", size_bytes: Int64(bytes.count), kind: "file", content_url: "/api/v1/attachments/attachment/content")
+        var refreshes = 0; var reads = 0
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/v1/attachments":
+                XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer old")
+                let multipart = String(decoding: body(request), as: UTF8.self)
+                for value in ["name=\"bot_id\"", "member", "name=\"session_id\"", "session", "name=\"client_upload_id\"", "filename=\"Notes.txt\"", "file body"] { XCTAssertTrue(multipart.contains(value)) }
+                return (201, try JSONEncoder().encode(attachment))
+            case "/api/v1/attachments/attachment/content":
+                XCTAssertNil(request.url?.query)
+                reads += 1
+                if request.value(forHTTPHeaderField: "Authorization") == "Bearer old" { return (401, Data()) }
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fresh")
+                return (200, bytes)
+            case "/oauth2/token":
+                refreshes += 1
+                return (200, MockProtocol.json(["access_token": "fresh", "refresh_token": "rotated", "expires_in": 900]))
+            case "/api/v1/attachments/attachment":
+                XCTAssertEqual(request.httpMethod, "DELETE")
+                return (204, Data())
+            default: XCTFail("Unexpected request"); return (500, Data())
+            }
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let repo = Repository(auth: auth)
+        let sent = try await repo.uploadAttachment(data: bytes, filename: attachment.filename, mime: attachment.mime_type, botID: "member", sessionID: "session")
+        XCTAssertEqual(sent, attachment)
+        let loaded = try await repo.attachmentBytes(attachment); XCTAssertEqual(loaded, bytes)
+        XCTAssertEqual(reads, 2); XCTAssertEqual(refreshes, 1)
+        var external = attachment; external.content_url = "https://example.test/attachment?token=bad"
+        do { _ = try await repo.attachmentBytes(external); XCTFail("External content accepted") } catch SkiffError.invalidResponse {}
+        try await repo.deleteAttachment(attachment.id)
+        for code in ["CLOUD_STORAGE_QUOTA_EXCEEDED", "ATTACHMENT_TOO_LARGE", "CHAT_IMAGE_SIZE_EXCEEDED"] {
+            MockProtocol.respond = { _ in (413, MockProtocol.json(["error": "quota", "code": code])) }
+            do { _ = try await repo.uploadAttachment(data: bytes, filename: "x", mime: "text/plain", botID: "member", sessionID: "session"); XCTFail("413 accepted") }
+            catch { XCTAssertEqual(error as? SkiffError, .http(413, code)) }
+        }
+    }
+
+    func testStageOneSessionWireAndRecoveryGuards() throws {
+        let draft: [String: Any] = ["id": "draft", "filename": "draft.txt", "size_bytes": 3, "mime_type": "text/plain", "kind": "file", "content_url": "/api/v1/attachments/draft/content", "deleting": true]
+        let worker: [String: Any] = ["id": "worker", "status": "running", "updated_at": "2026-12-07T01:00:00Z"]
+        let route: [String: Any] = ["status": "node_offline", "message": "Offline", "options": [["id": "cloud", "name": "Cloud", "online": true, "engines": ["pi"]]]]
+        let raw: [String: Any] = ["id": "session", "bot_id": "member", "status": "running", "needs_you": true,
+                                  "worker_ids": ["worker"], "workers": [worker], "draft_attachments": [draft],
+                                  "messages": [
+                                    ["id": "old", "role": "assistant", "content": "Old route", "execution_route": route, "card_status": "expired"],
+                                    ["id": "new", "role": "assistant", "content": "Confirm", "execution_route": route],
+                                    ["id": "work", "role": "assistant", "content": "Task", "worker_ids": ["worker"], "workers": [worker]],
+                                    ["id": "fail", "role": "user", "content": "Retry", "status": "failed", "error": "Failure"]
+                                  ]]
+        var conversation = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(raw))
+        XCTAssertEqual(conversation.pendingCard?.id, "new")
+        XCTAssertEqual(conversation.messages[0].card_status, "expired")
+        XCTAssertEqual(conversation.pendingCard?.execution_route?.options?.first?.id, "cloud")
+        XCTAssertTrue(conversation.activeWorkers)
+        XCTAssertFalse(conversation.canReset)
+        XCTAssertEqual(conversation.messages[2].workers?.first?.id, "worker")
+        XCTAssertEqual(conversation.messages[3].error, "Failure")
+        XCTAssertTrue(conversation.requiresDeleteConfirmation)
+        XCTAssertTrue(conversation.draft_attachments?.first?.deleting == true)
+        conversation.messages[1].card_status = "canceled"
+        conversation.workers?[0].status = "succeeded"
+        conversation.messages[2].workers?[0].status = "succeeded"
+        conversation.messages[2].workers?[0].summary = "Done"
+        conversation.needs_you = false
+        XCTAssertNil(conversation.pendingCard)
+        XCTAssertTrue(conversation.canReset)
+        XCTAssertEqual(conversation.messages[2].workers?.first?.summary, "Done")
+        conversation.messages[3].status = "sending"
+        conversation.last_message_at = Conversation.now()
+        XCTAssertFalse(conversation.canReset, "A fresh active reply cannot be reset")
+        conversation.last_message_at = "2025-01-01T00:00:00Z"
+        XCTAssertTrue(conversation.canReset, "A stale interrupted turn can be reset")
+        conversation.updated_at = Conversation.now()
+        XCTAssertFalse(conversation.canReset, "A fresh retry has an old message date but a new update date")
+        conversation.messages[3].status = "sent"
+        XCTAssertFalse(conversation.canReset, "Protect the short interval before the server marks a new user message as sending")
+    }
+
+    func testStageOneMarkdownBlocksAndSafeLinks() throws {
+        let source = "# Heading\n\n1. one\n- **two**\n\n| Name | Value |\n| --- | :---: |\n| a | b |\n\n```swift\nlet x = 1\n```"
+        XCTAssertEqual(NativeMarkdown.blocks(source), [
+            .heading(1, "Heading"), .listItem("1.", "one"), .listItem("•", "**two**"),
+            .table([["Name", "Value"], ["a", "b"]]), .code("swift\nlet x = 1")
+        ])
+        let formatted = NativeMarkdown.inline("**bold** *italic* `code` [safe](https://example.test) [unsafe](file:///tmp/file)")
+        XCTAssertEqual(String(formatted.characters), "bold italic code safe unsafe")
+        XCTAssertEqual(formatted.runs.compactMap(\.link), [URL(string: "https://example.test")!])
+        XCTAssertFalse(NativeMarkdown.safeLink(URL(string: "javascript:alert(1)")!))
+        XCTAssertFalse(NativeMarkdown.safeLink(URL(string: "https://user:password@example.test")!))
+        XCTAssertEqual(NativeMarkdown.blocks("<script>alert(1)</script>"), [.paragraph("<script>alert(1)</script>")])
+    }
+
+    func testStageOneProfileDirtyFields() {
+        let original = Bot(id: "member", name: "Old", summary: "Old summary")
+        var draft = original; draft.name = "Edited"
+        var latest = original; latest.summary = "Cross-device summary"; latest.skill_ids = ["skill"]
+        draft.absorbProfile(latest, baseline: original)
+        XCTAssertEqual(draft.name, "Edited")
+        XCTAssertEqual(draft.summary, "Cross-device summary")
+        XCTAssertEqual(draft.profileChanges(from: latest) as? [String: String], ["name": "Edited"])
+        XCTAssertEqual(draft.skill_ids, ["skill"])
+        XCTAssertFalse(Skill(name: "project-bootstrap", builtin: true).isPersonal)
+        XCTAssertTrue(Skill(name: "project-bootstrap").isPersonal)
+    }
+
+    func testStageOneLocalExpiryAndStableOrder() throws {
+        let now = testNow
+        let exact = c("b", days: 4, hour: 12)
+        let sameTime = c("a", days: 4, hour: 12)
+        let olderUnread = c("u", days: 1, unread: 1)
+        XCTAssertEqual(Conversation.shortlist([exact, sameTime, olderUnread], now: now).map(\.id), ["u", "a", "b"])
+        let expiration = try XCTUnwrap(Conversation.nextExpiration([exact, sameTime, olderUnread], now: now))
+        XCTAssertGreaterThan(expiration, now)
+        XCTAssertEqual(Conversation.shortlist([exact, sameTime, olderUnread], now: expiration).map(\.id), ["u"])
+        XCTAssertNil(Conversation.nextExpiration([exact, sameTime, olderUnread], now: expiration))
+    }
+
+    func testEllaDisplayAndAvatarFallbackPreserveCustomNames() {
+        for name in ["艾拉", "小秘书", "Ella", "Secretary"] {
+            let bot = Bot(name: name, kind: "secretary", avatar_file_id: "same-avatar")
+            XCTAssertEqual(bot.displayName(chinese: true), "艾拉")
+            XCTAssertEqual(bot.displayName(chinese: false), "Ella")
+            XCTAssertEqual(bot.avatarFallbackName(chinese: true), "小秘书")
+            XCTAssertEqual(bot.avatar_file_id, "same-avatar")
+        }
+        let renamed = Bot(name: "我的助手", kind: "secretary")
+        XCTAssertEqual(renamed.displayName(chinese: false), renamed.name)
+        let normal = Bot(name: "小秘书", kind: "project")
+        XCTAssertEqual(normal.displayName(chinese: false), normal.name)
+    }
+
+    @MainActor func testForegroundAndNetworkRecoveryRestartStreamAndSnapshotWithinOneSecond() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture-token", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: preferences.installationID, origin: Gateway.local, subject: "fixture")
+        let lock = NSLock()
+        var streams = 0, snapshots = 0, online = false
+        MockProtocol.respond = { request in
+            lock.lock(); defer { lock.unlock() }
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                snapshots += 1
+                var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Local", "online": online, "engines": []]]]
+                for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/notifications/stream": streams += 1; return (503, Data())
+            default: return (500, Data())
+            }
+        }
+        let app = AppState(preferences: preferences, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store,
+                           transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        try await Task.sleep(for: .milliseconds(1800))
+        func expectImmediateRecovery(_ recover: () async -> Void) async throws {
+            let before = lock.withLock { (streams, snapshots) }
+            await recover()
+            let deadline = Date.now.addingTimeInterval(1)
+            while Date.now < deadline {
+                if lock.withLock({ streams > before.0 && snapshots > before.1 }),
+                   app.workspace.nodes.first?.online == true { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertTrue(lock.withLock { streams > before.0 && snapshots > before.1 })
+            XCTAssertTrue(app.workspace.nodes.first?.online == true)
+            XCTAssertLessThan(Date.now, deadline)
+        }
+        lock.withLock { online = true }
+        try await expectImmediateRecovery { await app.setSceneActive(true) }
+        await app.networkAvailabilityChanged(false)
+        try await expectImmediateRecovery { await app.networkAvailabilityChanged(true) }
+        await app.setSceneActive(false)
+    }
+
+    @MainActor func testStageOnePreviewWorkerClosure() async throws {
+        let key = "skiff.audit.preview." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        await app.startPreview()
+        let secretary = try XCTUnwrap(app.workspace.secretary)
+        let createdSession = await app.newConversation(secretary.id)
+        let session = try XCTUnwrap(createdSession)
+        let routed = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        XCTAssertTrue(routed)
+        let pending = try XCTUnwrap(app.conversations.first { $0.id == session }?.pendingCard)
+        let canceled = await app.confirmExecution(sessionID: session, confirm: false, messageID: pending.id)
+        XCTAssertTrue(canceled)
+        XCTAssertEqual(app.conversations.first { $0.id == session }?.messages.first { $0.id == pending.id }?.card_status, "canceled")
+        let routedAgain = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        XCTAssertTrue(routedAgain)
+        let before = try XCTUnwrap(app.conversations.first { $0.id == session }).messages.count
+        let confirmed = await app.confirmExecution(sessionID: session, nodeID: "cloud")
+        XCTAssertTrue(confirmed)
+        XCTAssertTrue(app.conversations.first { $0.id == session }?.activeWorkers == true)
+        try await Task.sleep(for: .seconds(3))
+        let finished = try XCTUnwrap(app.conversations.first { $0.id == session })
+        XCTAssertEqual(finished.status, "idle")
+        XCTAssertEqual(finished.messages.count, before + 1)
+        let card = try XCTUnwrap(finished.messages.last)
+        XCTAssertTrue(card.isWorkerOnly)
+        XCTAssertEqual(card.workers?.first?.status, "succeeded")
+        XCTAssertNotNil(card.workers?.first?.summary)
+        XCTAssertEqual(card.content, "")
+    }
+}
+
+final class PlatformChatDefaultsTests: XCTestCase {
+    private let catalog = ManagedModelList(data: [
+        .init(id: "qwen-flash", name: "Qwen 3.8 Flash", is_default: true, supported_thinking_levels: ["off"], default_thinking: "off"),
+        .init(id: "qwen-reasoning", name: "Qwen Reasoning", supported_thinking_levels: ["low", "xhigh"], default_thinking: "low")
+    ], default_model: "qwen-flash", default_thinking: "off")
+    private var cloud: Node {
+        .init(node_id: "cloud", name: "Cloud", online: true, engines: ["pi", "agy"],
+              agents: [.init(id: "builtin", engine: "builtin_pi", name: "Pi", is_builtin: true, ready: true),
+                       .init(id: "agy", engine: "agy", name: "agy", ready: true, model: "gemini", thinking: "high")],
+              kind: "cloud", default_worker_engine: "agy",
+              agent_probes: [.init(engine: "agy", found: true, runnable: true, reason: nil, models: [
+                .init(id: "gemini", name: "Gemini 4 Neon", supported_thinking_levels: ["off", "high", "xhigh"], default_thinking: "high"),
+                .init(id: "fast", name: "  ", supported_thinking_levels: []),
+                .init(id: "reasoning", name: "Reasoning", supported_thinking_levels: ["minimal", "low", "medium", "high", "xhigh", "max"])
+              ], default_model: "gemini", default_thinking: "high")])
+    }
+    func testChatEngineJSONRoundTrip() throws {
+        let decoder = JSONDecoder()
+        let chat = try decoder.decode(Conversation.self, from: MockProtocol.json(["id": "chat", "bot_id": "bot", "chat_engine": "agy"]))
+        XCTAssertEqual(chat.chatEngine, "agy")
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(chat)) as? [String: Any])
+        XCTAssertEqual(encoded["chat_engine"] as? String, "agy")
+        XCTAssertNil(encoded["chatEngine"])
+        let empty = try decoder.decode(Conversation.self, from: MockProtocol.json(["id": "chat", "bot_id": "bot", "chat_engine": NSNull()]))
+        XCTAssertNil(empty.chatEngine)
+        let legacy = try decoder.decode(Conversation.self, from: MockProtocol.json(["id": "chat", "bot_id": "bot", "last_message_preview": "hello"]))
+        XCTAssertNil(legacy.chatEngine)
+        XCTAssertTrue(legacy.hasHistory)
+    }
+
+    func testHistoricalSwitchIsStoredButNotRendered() throws {
+        var chat = Conversation(botID: "bot")
+        let prior = ChatMessage(id: "prior", user: true, content: "hello")
+        var historical = ChatMessage(id: "old-switch", user: false, content: "Historical switch")
+        historical.role = "system"
+        historical.engine_switch = .init(from_engine: "pi", to_engine: "agy", to_model: "legacy")
+        var system = ChatMessage(id: "system", user: false, content: "Other system message")
+        system.role = "system"
+        chat.messages = [prior, historical, system]
+        let decoded = try JSONDecoder().decode(Conversation.self, from: JSONEncoder().encode(chat))
+        XCTAssertEqual(decoded.messages, [prior, historical, system])
+        XCTAssertEqual(decoded.messagesWithLiveReply(nil), [prior, system])
+        let usage = CloudUsage(quota_bytes:100, bot_used_bytes:1, worker_used_bytes:9, used_bytes:10, free_bytes:90)
+        XCTAssertEqual(usage.widths(100).reduce(0,+), 100, accuracy:0.001)
+        XCTAssertGreaterThanOrEqual(usage.widths(100)[0], 3)
+    }
+
+    @MainActor func testPreviewPlatformDefaultAndWorkerAreIndependent() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        _ = await app.setDefaultWorker(nodeID:"cloud", engine:"agy")
+        let first = await app.newConversation(bot.id)
+        XCTAssertEqual(app.chatConversation(first)?.chatEngine, "pi")
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == "cloud" }?.default_worker_engine, "agy")
+    }
+
+    @MainActor func testClosedSessionErrorPreservesWireCodeWithDescription() async throws {
+        let client = HTTPClient(gateway: try Gateway(Gateway.local), transport: MockProtocol.session())
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        defer { MockProtocol.respond = nil }
+        for payload in [["error": "SESSION_CLOSED", "error_description": "closed"], ["code": "SESSION_CLOSED", "error": "closed"]] {
+            MockProtocol.respond = { _ in (409, MockProtocol.json(payload)) }
+            do {
+                _ = try await client.request("/api/v1/bots/bot/chat", method: "POST")
+                XCTFail("Expected the closed-session business error")
+            } catch {
+                XCTAssertEqual(error as? SkiffError, .http(409, "SESSION_CLOSED"))
+                prefs.language = .zh
+                XCTAssertEqual(prefs.message(error), "当前会话已关闭，请新建或选择其他会话。")
+                prefs.language = .en
+                XCTAssertEqual(prefs.message(error), "This chat is closed. Start a new chat or select another.")
+            }
+        }
+    }
+
+    @MainActor func testUnavailablePlatformServerResponsePreservesDraft() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults); prefs.language = .zh
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let bot = Bot(id: "bot", name: "Bot")
+        var chat = Conversation(id: "chat", botID: bot.id); chat.chatEngine = "agy"
+        chat.messages = [.init(user: false, content: "Previous message")]
+        var cloud = cloud; cloud.agents?[1].enabled = false
+        let fixtureResources = ChatResources(agents:[.init(engine:"pi", found:true, runnable:true, available:true, models:catalog.data)])
+        let lock = NSLock()
+        var requests = 0
+
+        let detail = "该会话的 Agy 智能体已停用，请新建会话。"
+        func raw<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/nodes/register-device", "/api/logout", "/api/v1/sessions/chat/read": return (200, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/chat-resources":
+                lock.withLock { requests += 1 }
+                return (200, try JSONEncoder().encode(fixtureResources))
+            case "/api/v1/workspace":
+                var snapshot: [String: Any] = ["nodes": try raw([cloud, Node(node_id: localID, name: "Local", online: true, engines: [])]), "bots": try raw([bot]), "sessions": try raw([chat])]
+                for key in ["items", "projects", "groups", "skills", "workers", "connectors"] { snapshot[key] = [] }
+                return (200, MockProtocol.json(snapshot))
+            case "/api/v1/sessions/chat/messages": return (200, MockProtocol.json(["items": try raw(chat.messages)]))
+            case "/api/v1/bots/bot/chat": return (409, MockProtocol.json(["code": "SESSION_ENGINE_UNAVAILABLE", "error": detail]))
+            default: XCTFail("Unexpected request: \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        await app.activateConversation(chat.id)
+        app.setDraftText("Keep this draft", sessionID: chat.id)
+        let sent = await app.send(bot: bot, conversation: chat.id, message: "Keep this draft", dispatch: false, agent: nil)
+        XCTAssertFalse(sent)
+        XCTAssertFalse(app.busy)
+        XCTAssertEqual(app.conversations.first?.status, "idle")
+        XCTAssertEqual(app.conversations.first?.chatEngine, "agy")
+        XCTAssertEqual(app.conversations.first?.messages, chat.messages)
+        XCTAssertEqual(app.unsentMessages[chat.id], "Keep this draft")
+        XCTAssertEqual(app.error as? SkiffError, .sessionEngineUnavailable(detail))
+        XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。")
+        prefs.language = .en
+        XCTAssertEqual(prefs.message(try XCTUnwrap(app.error)), "The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.")
+        XCTAssertEqual(lock.withLock { requests }, 0)
+        await app.signOut()
+    }
+}
+
+final class NodeQuotaTests: XCTestCase {
+    @MainActor func testCloudPreviewPreferencesAndSharedGroups() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
+        await app.startPreview()
+        let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
+        XCTAssertEqual(node.visibleAgents.map(\.engine), ["pi", "agy"])
+        let agy = try XCTUnwrap(node.visibleAgents.first { $0.engine == "agy" })
+        XCTAssertTrue(agy.ready)
+        XCTAssertEqual(agy.quota?.scope, "shared")
+        let groups = RemainingQuotaGroup.grouped(agy.remainingQuotaWindows())
+        XCTAssertEqual(groups.map(\.title), ["Gemini Models", "Claude and GPT models"])
+        XCTAssertEqual(groups.map { $0.windows.map(\.label) }, [["7d", "5h"], ["7d", "5h"]])
+        XCTAssertEqual(groups.flatMap { $0.windows.map(\.percentage) }, ["89%", "96%", "100%", "100%"])
+        XCTAssertEqual(node.probe("agy")?.catalog.data.map(\.id), ["agy-standard", "agy-reasoning"])
+        let managed = try await app.loadManagedModels()
+        XCTAssertEqual(managed.effectiveDefault?.id, "preview/standard")
+        XCTAssertFalse(managed.contains("agy-standard"))
+        try await exerciseCloudPreferences(app)
+    }
+
+    @MainActor func testCloudPreferencesRemoteWireContract() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
+        var cloud = try XCTUnwrap(Workspace.preview(chinese: false).nodes.first { $0.isCloud })
+        for engine in ["codex", "claude", "zcode"] {
+            cloud.engines.append(engine)
+            cloud.agents?.append(.init(id: "cloud-" + engine, engine: engine, name: AgentProbe.label(engine), ready: true))
+            cloud.agent_probes?.append(.preview(engine, found: true, available: true))
+        }
+        cloud.agents?.append(.init(id: "hidden", engine: "custom", name: "Hidden", enabled: false))
+        var patches: [String] = []
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
+            case "/api/logout", "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models":
+                return (200, MockProtocol.json(["data": [["id": "hosted/model"]], "default_model": "hosted/model"]))
+            case "/api/v1/workspace":
+                let local = Node(node_id: localID, name: "Local", online: true, engines: [])
+                var payload: [String: Any] = ["nodes": try JSONSerialization.jsonObject(with: JSONEncoder().encode([cloud, local]))]
+                for key in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
+                return (200, MockProtocol.json(payload))
+            case "/api/v1/nodes/cloud":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(Set(fields.keys), ["default_worker_engine"])
+                let value = try XCTUnwrap(fields["default_worker_engine"])
+                XCTAssertTrue(value is NSNull || value as? String == "agy")
+                cloud.default_worker_engine = value as? String
+                patches.append("default")
+                return (200, Data())
+            case "/api/v1/nodes/cloud/agents/cloud-agy", "/api/v1/nodes/cloud/agents/cloud-pi":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                let id = try XCTUnwrap(request.url?.lastPathComponent)
+                XCTAssertEqual(fields, id == "cloud-agy" ? ["model": "agy-reasoning", "thinking": "max"] : ["model": "hosted/model", "thinking": "medium"])
+                let index = try XCTUnwrap(cloud.agents?.firstIndex { $0.id == id })
+                cloud.agents?[index].model = fields["model"]; cloud.agents?[index].thinking = fields["thinking"]
+                patches.append(id)
+                return (200, Data())
+            default: XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store,
+                           transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
+        XCTAssertEqual(node.visibleAgents.map(\.engine), ["pi", "agy", "codex", "claude", "zcode"])
+        XCTAssertEqual(node.defaultWorkerCandidates.map(\.engine), ["agy", "codex", "claude", "zcode"])
+        let managed = try await app.loadManagedModels()
+        XCTAssertEqual(managed.effectiveDefault?.id, "hosted/model")
+        for agent in node.visibleAgents.dropFirst() {
+            XCTAssertFalse(agent.builtIn(onCloud: true))
+            XCTAssertNotNil(node.probe(agent.engine)?.catalog.effectiveDefault)
+        }
+        try await exerciseCloudPreferences(app)
+        var builtin = try XCTUnwrap(node.visibleAgents.first)
+        builtin.model = "hosted/model"; builtin.thinking = "medium"
+        let saved = await app.saveAgent(nodeID: "cloud", agent: builtin)
+        XCTAssertTrue(saved)
+        let hidden = try XCTUnwrap(node.registeredAgents.first { $0.id == "hidden" })
+        let hiddenSaved = await app.saveAgent(nodeID: "cloud", agent: hidden)
+        XCTAssertFalse(hiddenSaved)
+        XCTAssertEqual(patches, ["default", "cloud-agy", "default", "cloud-pi"])
+        await app.signOut()
+    }
+
+    @MainActor private func exerciseCloudPreferences(_ app: AppState) async throws {
+        func cloud() throws -> Node { try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" }) }
+        let original = try cloud()
+        XCTAssertNil(original.default_worker_engine)
+        var agent = try XCTUnwrap(original.registeredAgents.first { $0.engine == "agy" })
+        let selected = await app.setDefaultWorker(nodeID: "cloud", engine: "agy")
+        XCTAssertTrue(selected)
+        XCTAssertEqual(try cloud().default_worker_engine, "agy")
+        let unknown = await app.setDefaultWorker(nodeID: "cloud", engine: "unknown")
+        XCTAssertFalse(unknown)
+        // A caller may submit a stale or tampered draft, but only model preferences may change.
+        agent.model = "agy-reasoning"; agent.thinking = "max"
+        agent.name = "Edited"; agent.engine = "codex"; agent.enabled = false
+        let saved = await app.saveAgent(nodeID: "cloud", agent: agent)
+        XCTAssertTrue(saved)
+        let persisted = try XCTUnwrap(try cloud().registeredAgents.first { $0.id == agent.id })
+        XCTAssertEqual(persisted.model, "agy-reasoning")
+        XCTAssertEqual(persisted.thinking, "max")
+        XCTAssertEqual(persisted.engine, "agy")
+        XCTAssertEqual(persisted.name, "Agy")
+        XCTAssertTrue(persisted.enabled)
+        let deleted = await app.deleteAgent(nodeID: "cloud", agent: agent)
+        XCTAssertFalse(deleted)
+        let disabled = await app.setAgentEnabled(nodeID: "cloud", engine: "agy", enabled: false)
+        XCTAssertFalse(disabled)
+        let enabled = await app.setAgentEnabled(nodeID: "cloud", engine: "codex", enabled: true)
+        XCTAssertFalse(enabled)
+        let created = await app.saveAgent(nodeID: "cloud", agent: .init(id: "new", engine: "codex"))
+        XCTAssertFalse(created)
+        XCTAssertEqual(try cloud().registeredAgents.map(\.id), original.registeredAgents.map(\.id))
+        let cleared = await app.setDefaultWorker(nodeID: "cloud", engine: nil)
+        XCTAssertTrue(cleared)
+        XCTAssertNil(try cloud().default_worker_engine)
+    }
+}
+
+final class LiveGatewayTests: XCTestCase {
+    private func liveAddress(_ scenario: String) throws -> String {
+        // The local Identity service no longer auto-registers unknown emails.
+        // Each run uses fresh, explicitly pre-provisioned fixture accounts.
+        let prefix = try XCTUnwrap(ProcessInfo.processInfo.environment["SKIFF_LIVE_PREFIX"],
+                                   "Pre-register the three fixture addresses and set TEST_RUNNER_SKIFF_LIVE_PREFIX (see the iOS README).")
+        return "ios-" + scenario + "-" + prefix + "@example.test"
+    }
+    @MainActor func testLocalGatewayDeviceCapabilities() async throws {
+        guard ProcessInfo.processInfo.environment["SKIFF_LIVE"] == "1" else {
+            throw XCTSkip("Set TEST_RUNNER_SKIFF_LIVE=1 for the local gateway integration test.")
+        }
+        let address = try liveAddress("devices")
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = KeychainStore(service: "app.skiff.device-tests." + UUID().uuidString)
+        defer { try? store.clear() }
+        let key = "skiff.devices.live." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        let loginApp = AppState(preferences: preferences, gateway: gateway, store: store)
+        let code = try await requestMailboxCode(for: address) {
+            await loginApp.sendCode(address)
+            if let error = loginApp.error { throw error }
+        }
+        await loginApp.login(identifier: address, code: code)
+        XCTAssertNil(loginApp.error)
+        let session = try XCTUnwrap(loginApp.session)
+        XCTAssertFalse(loginApp.localNodeID.isEmpty)
+        XCTAssertTrue(loginApp.workspace.nodes.contains { $0.id == loginApp.localNodeID && $0.canTransfer })
+        let app = AppState(preferences: Preferences(defaults: defaults), gateway: gateway, store: store)
+        await app.restore()
+        await loginApp.setSceneActive(false)
+        try await waitFor { app.transfers.connected }
+        XCTAssertNil(app.error)
+        let nodeID = app.localNodeID
+        XCTAssertEqual(nodeID, loginApp.localNodeID)
+        let userID = try XCTUnwrap(app.workspace.account?.user_id)
+        let mobile = try XCTUnwrap(app.workspace.nodes.first { $0.id == nodeID })
+        XCTAssertTrue(mobile.online); XCTAssertTrue(mobile.canTransfer)
+        XCTAssertEqual(mobile.type, "ios")
+        XCTAssertFalse(mobile.canTerminal); XCTAssertFalse(mobile.canDesktop)
+        XCTAssertEqual(mobile.supports_agents, false)
+        await app.refresh()
+        XCTAssertEqual(app.localNodeID, nodeID)
+        try await waitFor { app.transfers.connected }
+        XCTAssertNotNil(session.refreshToken)
+        XCTAssertEqual(session.clientID, gateway.clientID)
+        let generation = try XCTUnwrap(app.transfers.connectionID)
+        let rotated = try await app.repository.auth.validSession(rejectedToken: session.token)
+        XCTAssertNotEqual(rotated.token, session.token)
+        XCTAssertNotEqual(rotated.refreshToken, session.refreshToken)
+        XCTAssertEqual(try store.read(), rotated)
+        try await DeviceAPI(repository: app.repository).renew(nodeID: nodeID, connectionID: generation)
+        XCTAssertEqual(app.transfers.connectionID, generation)
+        // A real WebSocket node owned by this temporary account, using a deterministic echo/RFB
+        // fixture only (no shell, runner, external machine, or Docker changes).
+        let fixtureID = "ios-qa-fixture"
+        let transport = HTTPClient(gateway: gateway).transport
+        defer { transport.invalidateAndCancel() }
+        var request = URLRequest(url: URL(string: "ws://127.0.0.1:28130/ws/node")!)
+        request.setValue("Bearer " + session.token, forHTTPHeaderField: "Authorization")
+        let fixture = transport.webSocketTask(with: request)
+        fixture.resume()
+        defer { fixture.cancel(with: .normalClosure, reason: nil) }
+        let deadline = Task {
+            try? await Task.sleep(for: .seconds(90))
+            if !Task.isCancelled { transport.invalidateAndCancel() }
+        }
+        defer { deadline.cancel() }
+        try await sendJSON(fixture, [
+            "type": "register", "user_id": userID, "node_id": fixtureID, "name": "iOS QA desktop", "engines": ["codex"], "detected_engines": ["codex"],
+            "agent_probes": [["engine": "codex", "found": true, "runnable": true]],
+            "capabilities": ["device_type": "desktop", "supports_agents": true, "supports_terminal": true,
+                             "supports_remote_desktop": true, "supports_file_transfer": false, "mcp_capabilities": []]
+        ])
+        _ = try await nextJSON(fixture, type: "registered")
+        try await waitFor { app.workspace.nodes.contains { $0.id == fixtureID } }
+        let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == fixtureID })
+        XCTAssertTrue(desktop.canTerminal); XCTAssertTrue(desktop.canDesktop)
+        let builtin = try XCTUnwrap(desktop.registeredAgents.first { $0.engine == "pi" })
+        XCTAssertTrue(builtin.is_builtin)
+        XCTAssertEqual(builtin.auth_status, "unauthenticated")
+        XCTAssertFalse(builtin.ready)
+        let denied = await app.deleteAgent(nodeID: fixtureID, agent: builtin)
+        XCTAssertFalse(denied)
+        let apiAgent = NodeAgent(engine: "codex", name: "QA external")
+        let deniedAdd = await app.saveAgent(nodeID: fixtureID, agent: apiAgent)
+        XCTAssertFalse(deniedAdd, "Mobile cannot add agents")
+        // Simulate desktop registering an actually detected adapter.
+        let registered: NodeAgent = try await app.repository.write("/api/v1/nodes/" + fixtureID + "/agents", "POST", apiAgent.fields)
+        try await waitFor { app.workspace.nodes.first { $0.id == fixtureID }?.registeredAgents.contains { $0.id == registered.id } == true }
+        let defaultSet = await app.setDefaultWorker(nodeID: fixtureID, engine: "codex")
+        XCTAssertTrue(defaultSet)
+        // Same local account, deliberately offline disposable desktop.
+        let offlineID = "ios-qa-offline"
+        try await app.repository.change("/api/v1/nodes/register-device", "POST", [
+            "node_id": offlineID, "name": "Offline QA", "device_type": "desktop", "supports_agents": true
+        ])
+        await app.refresh()
+        let secretary = try XCTUnwrap(app.workspace.secretary)
+        let created = await app.newConversation(secretary.id)
+        let conversationID = try XCTUnwrap(created)
+        let dispatched = await app.send(bot: secretary, conversation: conversationID, message: "Fixture task; no command is executed", dispatch: true, agent: .init(node: offlineID, engine: ""))
+        XCTAssertTrue(dispatched)
+        let oldCard = try XCTUnwrap(app.conversations.first { $0.id == conversationID }?.pendingCard)
+        XCTAssertEqual(oldCard.execution_route?.status, "node_offline")
+        XCTAssertTrue(oldCard.execution_route?.options?.contains { $0.id == fixtureID } == true)
+        let rejected = await app.confirmExecution(sessionID: conversationID, nodeID: offlineID)
+        XCTAssertFalse(rejected)
+        let fresh = try XCTUnwrap(app.conversations.first { $0.id == conversationID }?.pendingCard)
+        XCTAssertNotEqual(fresh.id, oldCard.id)
+        XCTAssertTrue(fresh.execution_route?.options?.contains { $0.id == fixtureID } == true)
+        let confirmed = await app.confirmExecution(sessionID: conversationID, nodeID: fixtureID, messageID: fresh.id)
+        XCTAssertTrue(confirmed, String(describing: app.error))
+        let dispatchFrame = try await nextJSON(fixture, type: "dispatch")
+        let job = try XCTUnwrap(dispatchFrame["job"] as? [String: Any])
+        let workerID = try XCTUnwrap(job["worker_id"] as? String)
+        XCTAssertEqual(job["task"] as? String, "Fixture task; no command is executed")
+        let active = try XCTUnwrap(app.conversations.first { $0.id == conversationID })
+        XCTAssertTrue(active.activeWorkers)
+        XCTAssertEqual(active.status, "running")
+        XCTAssertTrue(active.messages.contains { $0.worker_ids?.contains(workerID) == true })
+        XCTAssertFalse(app.canResetConversation(active))
+        await app.deleteConversation(active)
+        XCTAssertEqual(app.error as? SkiffError, .http(409, "ACTIVE_WORKERS_EXIST"))
+        try await sendJSON(fixture, ["type": "worker_running", "worker_id": workerID])
+        try await waitFor { app.conversations.first { $0.id == conversationID }?.workers?.first?.status == "running" }
+        try await sendJSON(fixture, ["type": "worker_result", "worker_id": workerID, "status": "succeeded", "log": "Fixture finished successfully"])
+        try await waitFor {
+            app.conversations.first { $0.id == conversationID }?.status == "idle" &&
+                app.conversations.first { $0.id == conversationID }?.messages.contains { $0.workers?.contains { $0.id == workerID && $0.status == "succeeded" && $0.summary == "Fixture finished successfully" } == true } == true
+        }
+        let doneSession = try XCTUnwrap(app.conversations.first { $0.id == conversationID })
+        await app.deleteConversation(doneSession)
+        XCTAssertFalse(app.conversations.contains { $0.id == conversationID })
+        var draft = registered
+        draft.model = "qa/model"; draft.thinking = "high"
+        let editedAgent = await app.saveAgent(nodeID: fixtureID, agent: draft)
+        XCTAssertTrue(editedAgent)
+        XCTAssertEqual(app.workspace.nodes.first { $0.id == fixtureID }?.registeredAgents.first { $0.id == registered.id }?.model, "qa/model")
+        let removedAgent = await app.deleteAgent(nodeID: fixtureID, agent: registered)
+        XCTAssertTrue(removedAgent)
+        XCTAssertFalse(app.workspace.nodes.first { $0.id == fixtureID }?.registeredAgents.contains { $0.id == registered.id } == true)
+        let ticketURL = try await app.sessionURL(node: desktop, kind: "terminal")
+        let terminal = transport.webSocketTask(with: ticketURL)
+        terminal.resume()
+        defer { terminal.cancel(with: .normalClosure, reason: nil) }
+        let opened = try await nextJSON(fixture, type: "terminal_open")
+        let sid = try XCTUnwrap(opened["session_id"] as? String)
+        try await terminal.send(TerminalFrame.resize.message())
+        let resize = try await nextJSON(fixture, type: "terminal_resize")
+        XCTAssertEqual(resize["rows"] as? Int, 24)
+        try await terminal.send(TerminalFrame.input("fixture-你好\r").message())
+        let input = try await nextJSON(fixture, type: "terminal_input")
+        XCTAssertEqual(input["data"] as? String, Data("fixture-你好\r".utf8).base64EncodedString())
+        try await sendJSON(fixture, ["type": "terminal_output", "session_id": sid, "data": input["data"]!])
+        let output = try TerminalFrame.decode(await terminal.receive())
+        XCTAssertEqual(output.output, Data("fixture-你好\r".utf8))
+        try await terminal.send(TerminalFrame.input("\u{3}").message())
+        let interrupt = try await nextJSON(fixture, type: "terminal_input")
+        XCTAssertEqual(interrupt["data"] as? String, Data([3]).base64EncodedString())
+        try await terminal.send(TerminalFrame(type: "terminal_close").message())
+        _ = try await nextJSON(fixture, type: "terminal_close")
+        let reused = transport.webSocketTask(with: ticketURL)
+        reused.resume()
+        defer { reused.cancel(with: .normalClosure, reason: nil) }
+        do { _ = try await reused.receive(); XCTFail("Single-use ticket was accepted again") } catch {}
+
+        // Exercise the actual bundled WKWebView/noVNC client against the real gateway.
+        let desktopSession = DesktopSession()
+        let host = UIHostingController(rootView: DesktopWebView(state: app, node: desktop, controller: desktopSession))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { desktopSession.disconnect(); window.isHidden = true }
+        let desktopOpen = try await nextJSON(fixture, type: "desktop_open")
+        let desktopID = try XCTUnwrap(desktopOpen["session_id"] as? String)
+        func rfb(_ data: Data) async throws {
+            try await sendJSON(fixture, ["type": "desktop_output", "session_id": desktopID, "data": data.base64EncodedString()])
+        }
+        func receiveRFB() async throws -> Data {
+            let frame = try await nextJSON(fixture, type: "desktop_input")
+            return try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frame["data"] as? String)))
+        }
+        let version = Data("RFB 003.008\n".utf8)
+        try await rfb(version)
+        let clientVersion = try await receiveRFB()
+        XCTAssertEqual(clientVersion, version)
+        try await rfb(Data([1, 1]))
+        let security = try await receiveRFB()
+        XCTAssertEqual(security, Data([1]))
+        try await rfb(Data(repeating: 0, count: 4))
+        let shared = try await receiveRFB()
+        XCTAssertEqual(shared, Data([1]))
+        let name = Data("Skiff QA RFB".utf8)
+        // 160x100, 32-bit little-endian true color, 8-bit RGB, name length.
+        let initMessage = Data([0, 160, 0, 100, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255,
+                                16, 8, 0, 0, 0, 0, 0, 0, 0, UInt8(name.count)]) + name
+        try await rfb(initMessage)
+        try await waitFor { desktopSession.connected || desktopSession.finished }
+        XCTAssertTrue(desktopSession.connected)
+        // Wait for the first framebuffer request, then transfer a real raw rectangle.
+        while true {
+            let message = try await receiveRFB()
+            if message.first == 3 { break }
+        }
+        let header = Data([0, 0, 0, 1, 0, 0, 0, 0, 0, 160, 0, 100, 0, 0, 0, 0])
+        let pixels = Data((0..<(160 * 100)).flatMap { _ in [UInt8(64), 128, 32, 0] })
+        try await rfb(header + pixels)
+        let webView = try XCTUnwrap(desktopSession.webView)
+        var pixel: [Int] = []
+        for _ in 0..<30 {
+            let value = try await webView.evaluateJavaScript("Array.from(document.querySelector('canvas').getContext('2d').getImageData(0,0,1,1).data)")
+            pixel = (value as? [NSNumber])?.map(\.intValue) ?? []
+            if pixel == [64, 128, 32, 255] { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(pixel, [64, 128, 32, 255])
+        _ = try await webView.evaluateJavaScript("""
+            (() => {
+                const c = document.querySelector('canvas'), r = c.getBoundingClientRect();
+                c.dispatchEvent(new MouseEvent('mousedown',{clientX:r.left+10,clientY:r.top+10,buttons:1,bubbles:true}));
+                c.dispatchEvent(new MouseEvent('mouseup',{clientX:r.left+10,clientY:r.top+10,buttons:0,bubbles:true}));
+            })()
+            """)
+        var pointerDown = false, pointerUp = false
+        while !pointerUp {
+            let message = try await receiveRFB()
+            if message.count >= 6, message[0] == 5 {
+                if message[1] & 1 == 1 { pointerDown = true }
+                else if pointerDown { pointerUp = true }
+            }
+        }
+        XCTAssertTrue(pointerDown); XCTAssertTrue(pointerUp)
+        desktopSession.disconnect()
+        print("Live gateway: iOS login/restore registration, native node WebSocket, one-shot terminal ticket and actual noVNC framebuffer/pointer passed.")
+        await app.signOut()
+    }
+
+    @MainActor private func waitFor(_ predicate: () -> Bool) async throws {
+        for _ in 0..<150 {
+            if predicate() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw SkiffError.invalidResponse
+    }
+
+    @MainActor func testLocalGatewayNotificationsRegisterDeleteReregisterAndReceive() async throws {
+        guard ProcessInfo.processInfo.environment["SKIFF_LIVE"] == "1" else {
+            throw XCTSkip("Set TEST_RUNNER_SKIFF_LIVE=1 for the local gateway integration test.")
+        }
+        let address = try liveAddress("sse")
+        let key = "skiff.notifications.live." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        let app = AppState(preferences: preferences, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: MemoryStore())
+        let code = try await requestMailboxCode(for: address) {
+            await app.sendCode(address)
+            if let error = app.error { throw error }
+        }
+        await app.login(identifier: address, code: code)
+        XCTAssertNil(app.error)
+        let session = try XCTUnwrap(app.session)
+        let account = try XCTUnwrap(app.workspace.account)
+        let ownID = app.localNodeID
+        let disk = TransferDisk(scope: ownID)
+        defer {
+            app.transfers.reset()
+            try? FileManager.default.removeItem(at: disk.root)
+        }
+
+        // Independent client with the same authenticated account (reusing the
+        // test token avoids the Identity OTP rate limit). Register-device is
+        // the exact endpoint invoked by each explicit device sign-in.
+        let otherStore = MemoryStore()
+        otherStore.session = session
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let otherAuth = AuthService(gateway: gateway, store: otherStore)
+        _ = try await otherAuth.restore()
+        let other = Repository(auth: otherAuth)
+        let api = DeviceAPI(repository: other)
+        let peerID = "ios-peer-" + UUID().uuidString.lowercased()
+        var events: [WorkspaceEvent] = []
+        var probeReady = false
+        let probe = Task {
+            await NotificationStream(gateway: gateway, transport: nil).run(token: session.token, userID: account.user_id, expiresAt: session.expiresAt) { signal in
+                switch signal {
+                case .ready: probeReady = true
+                case .changed(let event): events.append(event)
+                default: break
+                }
+            }
+        }
+        defer { probe.cancel() }
+        try await waitFor { app.notificationReady && probeReady }
+        let browserTransport = HTTPClient(gateway: gateway).transport
+        defer { browserTransport.invalidateAndCancel() }
+        var browserRequest = NotificationStream(gateway: gateway, transport: nil).request(token: session.token, lastEventID: nil)
+        browserRequest.setValue(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), forHTTPHeaderField: "X-Skiff-Browser-Id")
+        browserRequest.setValue("Chrome / iOS QA", forHTTPHeaderField: "X-Skiff-Browser-Name")
+        let (browserBytes, browserResponse) = try await browserTransport.bytes(for: browserRequest)
+        XCTAssertEqual((browserResponse as? HTTPURLResponse)?.statusCode, 200)
+        try await waitFor { app.workspace.visibleNodes.contains { $0.isBrowser } }
+        let browser = try XCTUnwrap(app.workspace.visibleNodes.first { $0.isBrowser })
+        XCTAssertEqual(browser.ephemeral, true)
+        XCTAssertFalse(browser.canTransfer)
+        XCTAssertFalse(app.workspace.projectNodes.contains { $0.id == browser.id })
+        XCTAssertEqual(app.nodeDeletionProtection(browser.id), .browser)
+        browserBytes.task.cancel()
+        try await waitFor { !app.workspace.visibleNodes.contains { $0.id == browser.id } }
+
+        XCTAssertFalse(app.workspace.nodes.contains { $0.id == peerID })
+        try await api.register(id: peerID, name: "Other iOS")
+        try await waitFor {
+            events.contains { $0.type == "node.registered" && $0.resource_id == peerID } &&
+            app.workspace.nodes.contains { $0.id == peerID }
+        }
+        let first = try XCTUnwrap(app.workspace.nodes.first { $0.id == peerID })
+        let created = try XCTUnwrap(first.created_at)
+        XCTAssertNil(app.nodeDeletionProtection(peerID))
+        XCTAssertEqual(app.nodeDeletionProtection("cloud"), .cloud)
+        do { try await api.delete(nodeID: "cloud"); XCTFail("Cloud node deleted") }
+        catch { XCTAssertEqual(error as? SkiffError, .nodeDeletionProtected(.cloud)) }
+        let deleted = await app.deleteNode(first)
+        XCTAssertTrue(deleted, String(describing: app.error))
+        try await waitFor {
+            events.contains { $0.type == "node.deleted" && $0.resource_id == peerID } &&
+            !app.workspace.nodes.contains { $0.id == peerID }
+        }
+        try await api.register(id: peerID, name: "Other iOS after sign-in")
+        try await waitFor {
+            events.filter { $0.type == "node.registered" && $0.resource_id == peerID }.count == 2 &&
+            app.workspace.nodes.contains { $0.id == peerID }
+        }
+        let second = try XCTUnwrap(app.workspace.nodes.first { $0.id == peerID })
+        XCTAssertNotEqual(try XCTUnwrap(second.created_at), created)
+        XCTAssertEqual(second.name, "Other iOS after sign-in")
+        // A deletion from the independent client must also invalidate AppState,
+        // without calling refresh/pollDevices on the observing app.
+        try await api.delete(nodeID: peerID)
+        try await waitFor { !app.workspace.nodes.contains { $0.id == peerID } }
+        try await api.register(id: peerID, name: "Other iOS restored")
+        try await waitFor { app.workspace.nodes.contains { $0.id == peerID } }
+
+        let project: Project = try await other.write(Repository.base + "/projects", "POST", ["name": "SSE proof", "description": "Verify real event-driven project updates"])
+        try await waitFor { app.workspace.projects.contains { $0.id == project.id } }
+        XCTAssertNil(app.nodeDeletionProtection(peerID))
+        try await other.change(Repository.base + "/projects/" + project.id, "PATCH", ["context_note": "# Event shared context"])
+        try await waitFor { app.workspace.projects.first { $0.id == project.id }?.context_note == "# Event shared context" }
+        let group: GroupRecord = try await other.write(Repository.base + "/project-groups", "POST", ["project_ids": [project.id]])
+        try await waitFor { app.workspace.groups.contains { $0.id == group.id } && app.workspace.projects.first { $0.id == project.id }?.group_id == group.id }
+        let liveSecretary = try XCTUnwrap(app.workspace.secretary)
+        try await other.change(Repository.base + "/projects/" + project.id, "PATCH", ["member_relations": [["bot_id": liveSecretary.id, "relation_description": "Live member"]]])
+        try await waitFor { app.workspace.groups.first { $0.id == group.id }?.members?.contains { $0.bot_id == liveSecretary.id && $0.direct == false } == true }
+        try await other.change(Repository.base + "/projects/" + project.id, "PATCH", ["unlink_bot_ids": [liveSecretary.id]])
+        try await waitFor { app.workspace.groups.first { $0.id == group.id }?.members?.contains { $0.bot_id == liveSecretary.id } == false }
+        try await other.change(Repository.base + "/project-groups/" + group.id, "DELETE")
+        try await waitFor { !app.workspace.groups.contains { $0.id == group.id } && app.workspace.projects.first { $0.id == project.id }?.group_id == nil }
+        try await other.change(Repository.base + "/projects/" + project.id, "DELETE")
+        try await waitFor { !app.workspace.projects.contains { $0.id == project.id } }
+
+        let secretary = try XCTUnwrap(app.workspace.secretary)
+        let updated: Bot = try await other.write(Repository.base + "/bots/" + secretary.id, "PATCH", ["name": "SSE secretary"])
+        try await waitFor { app.workspace.bots.contains { $0.id == updated.id && $0.name == updated.name } }
+        let conversation: Conversation = try await other.write(Repository.base + "/bots/" + secretary.id + "/sessions", "POST", ["title": "Realtime"])
+        try await waitFor { app.conversations.contains { $0.id == conversation.id } }
+        let before = app.workspace.nodes.first { $0.isCloud }?.storage_used_bytes ?? 0
+        let uploadID = UUID().uuidString
+        let item = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, clientUploadID: uploadID)
+        let duplicate = try await other.uploadAttachment(data: Data("notification attachment".utf8), filename: "event.txt", mime: "text/plain", botID: secretary.id, sessionID: conversation.id, clientUploadID: uploadID)
+        XCTAssertEqual(duplicate.id, item.id)
+        try await waitFor {
+            events.contains { $0.type == "attachment.updated" && $0.resource_id == item.id } &&
+                app.workspace.nodes.first { $0.isCloud }?.storage_used_bytes == before + item.size_bytes &&
+                app.drafts(for: conversation.id).contains { $0.attachment?.id == item.id }
+        }
+        try await other.deleteAttachment(item.id)
+        try await waitFor { events.filter { $0.type == "attachment.updated" && $0.resource_id == item.id }.count >= 2 && app.workspace.nodes.first { $0.isCloud }?.storage_used_bytes == before && app.drafts(for: conversation.id).isEmpty }
+        let decision: Item = try await other.write(Repository.base + "/items", "POST", ["title": "SSE decision", "status": "needs-you"])
+        try await waitFor {
+            events.contains { $0.type == "message.created" } &&
+                app.conversations.contains { c in c.needs_you && c.messages.contains { $0.item_id == decision.id } }
+        }
+
+        let beforeCleanup = events.filter { $0.type == "cloud_storage.updated" }.count
+        try await other.change(Repository.base + "/sessions/" + conversation.id, "DELETE")
+        try await waitFor { !app.conversations.contains { $0.id == conversation.id } && events.filter { $0.type == "cloud_storage.updated" }.count > beforeCleanup }
+
+        // Second native device on the same account. The file travels through
+        // real WebRTC, while only offer/answer/ICE/status travel via the gateway.
+        let sender = DeviceTransferController(defaults: defaults)
+        sender.configure(api: api, nodeID: peerID, preview: false)
+        sender.startConnection(userID: account.user_id, name: "Other iOS restored")
+        defer { sender.reset() }
+        try await waitFor { sender.connected && app.transfers.connected }
+        let senderEvents = Task {
+            await NotificationStream(gateway: gateway, transport: nil).run(token: session.token, userID: account.user_id, expiresAt: session.expiresAt) { signal in
+                switch signal {
+                case .ready: await sender.refresh()
+                case .changed(let event):
+                    if event.type == "transfer.signal" { await sender.signalAvailable(event.resource_id) }
+                    if event.type == "transfer.updated" { await sender.refresh() }
+                default: break
+                }
+            }
+        }
+        defer { senderEvents.cancel() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("p2p-" + UUID().uuidString + ".txt")
+        let saved = disk.archive.appendingPathComponent(file.lastPathComponent)
+        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: saved) }
+        let bytes = Data((0..<300_257).map { UInt8(truncatingIfNeeded: $0) })
+        try bytes.write(to: file)
+        sender.send(file, target: ownID)
+        try await waitFor { sender.toast != nil }
+        XCTAssertEqual(sender.toast?.success, true)
+        XCTAssertEqual(app.transfers.toast?.success, true)
+        XCTAssertEqual(try Data(contentsOf: saved), bytes)
+        XCTAssertTrue(sender.records.isEmpty)
+        XCTAssertTrue(app.transfers.records.isEmpty)
+        XCTAssertTrue(events.contains { $0.type == "transfer.updated" && $0.payload.target_node_id == ownID })
+        sender.stopConnection()
+
+        // When an online mobile node is deleted, a foreground / manual
+        // refresh must not resurrect it using its old sign-in.
+        try await api.delete(nodeID: ownID)
+        try await waitFor { !app.workspace.nodes.contains { $0.id == ownID } }
+        await app.refresh()
+        XCTAssertFalse(app.workspace.nodes.contains { $0.id == ownID })
+        await app.setSceneActive(false)
+        XCTAssertFalse(app.notificationReady)
+        let restoredStore = MemoryStore()
+        restoredStore.session = session
+        let restored = AppState(preferences: Preferences(defaults: defaults), gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: restoredStore)
+        await restored.restore()
+        XCTAssertFalse(restored.workspace.nodes.contains { $0.id == ownID }, "Restoring the previous token must not revive a deleted device")
+        await restored.setSceneActive(false)
+        // Changes missed while suspended must be visible after foregrounding.
+        try await api.delete(nodeID: peerID)
+        await app.setSceneActive(true)
+        try await waitFor { app.notificationReady && !app.workspace.nodes.contains { $0.id == peerID } }
+        await app.signOut()
+        XCTAssertFalse(app.signedIn)
+        XCTAssertFalse(app.notificationReady)
+        print("Live gateway: SSE register/delete/re-register timestamps, project/Bot/session invalidation, native P2P auto-receipt and foreground resync passed.")
+    }
+    private func sendJSON(_ socket: URLSessionWebSocketTask, _ fields: [String: Any]) async throws {
+        let bytes = try JSONSerialization.data(withJSONObject: fields)
+        try await socket.send(.string(String(decoding: bytes, as: UTF8.self)))
+    }
+    private func nextJSON(_ socket: URLSessionWebSocketTask, type: String) async throws -> [String: Any] {
+        while true {
+            guard case .string(let text) = try await socket.receive(),
+                  let fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            else { throw SkiffError.invalidResponse }
+            if fields["type"] as? String == type { return fields }
+        }
+    }
+
+    @MainActor func testLocalGatewayOIDCAndBusinessResources() async throws {
+        guard ProcessInfo.processInfo.environment["SKIFF_LIVE"] == "1" else {
+            throw XCTSkip("Set TEST_RUNNER_SKIFF_LIVE=1 for the local gateway integration test.")
+        }
+        // Only a new isolated local QA account. Never print OTP or bearer; no Docker operations.
+        let address = try liveAddress("qa")
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = KeychainStore(service: "app.skiff.live-tests." + UUID().uuidString)
+        defer { try? store.clear() }
+        let auth = AuthService(gateway: gateway, store: store)
+        let code = try await requestMailboxCode(for: address) { try await auth.sendCode(address) }
+        let verified = try await auth.login(identifier: address, code: code)
+        XCTAssertTrue(verified.valid)
+        let restored = try await auth.restore()
+        XCTAssertEqual(restored, verified)
+        let repo = Repository(auth: auth)
+        let initial = try await repo.load()
+        let account = try XCTUnwrap(initial.account)
+        XCTAssertFalse(account.user_id.isEmpty)
+        let cloud = try XCTUnwrap(initial.nodes.first { $0.isCloud })
+        XCTAssertTrue(cloud.registeredAgents.contains { $0.engine == "pi" })
+        let base = Repository.base
+        let resources: ChatResources = try await repo.get(base + "/chat-resources")
+        XCTAssertEqual(resources.agents.first?.engine, "pi")
+        let secretary = try XCTUnwrap(initial.secretary)
+        XCTAssertTrue(secretary.protected)
+        let avatars: [AvatarAsset] = try await repo.get(base + "/bot-avatars")
+        XCTAssertEqual(avatars.count, 24)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileID = try XCTUnwrap(secretary.avatar_file_id), filename = try XCTUnwrap(secretary.avatar_filename)
+        let firstCache = BotAvatarCache(directory: root)
+        let probe = AvatarFetchProbe()
+        async let first = firstCache.data(filename: filename) { try await probe.fetch(repo, fileID: fileID, filename: filename) }
+        async let concurrent = firstCache.data(filename: filename) { try await probe.fetch(repo, fileID: fileID, filename: filename) }
+        let (data, same) = try await (first, concurrent)
+        XCTAssertEqual(data, same)
+        let firstRequests = await probe.requests
+        XCTAssertEqual(firstRequests, 1, "Concurrent requests must share one ticket/download pair")
+        XCTAssertNotNil(UIImage(data: data))
+        let diskCache = BotAvatarCache(directory: root)
+        let cached = try await diskCache.data(filename: filename) { try await probe.fetch(repo, fileID: fileID, filename: filename) }
+        XCTAssertEqual(data, cached)
+        let cachedRequests = await probe.requests
+        XCTAssertEqual(cachedRequests, firstRequests, "Same filename disk hit must issue zero extra ticket/download requests")
+        let nextAvatar = try XCTUnwrap(avatars.first { $0.filename != filename })
+        let changed: Bot = try await repo.write(base + "/bots/" + secretary.id, "PATCH", ["avatar": nextAvatar.id])
+        XCTAssertEqual(changed.avatar_filename, nextAvatar.filename)
+        let replaced = try await diskCache.data(filename: nextAvatar.filename) { try await probe.fetch(repo, fileID: nextAvatar.file_id, filename: nextAvatar.filename) }
+        let changedRequests = await probe.requests
+        XCTAssertEqual(changedRequests, firstRequests + 1, "A new filename must trigger a single new ticket/download pair")
+        XCTAssertNotEqual(data, replaced)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(nextAvatar.filename).path))
+        let key = "skiff.live." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let preferences = Preferences(defaults: defaults)
+        let app = AppState(preferences: preferences, gateway: gateway, store: store)
+        await app.restore()
+        XCTAssertTrue(app.signedIn)
+        XCTAssertNotNil(app.workspace.account)
+        try await captureSignedInProfile(app)
+        let member: Bot = try await repo.write(base + "/bots", "POST", ["description": "Review release notes and QA reports"])
+        await app.refresh()
+        let sessionID = try XCTUnwrap(app.newChat(member.id))
+        XCTAssertFalse(member.protected)
+        XCTAssertNil(member.project_id)
+        XCTAssertEqual(app.newChatDraft(for: sessionID)?.botID, member.id)
+        XCTAssertFalse(app.conversations.contains { $0.id == sessionID })
+        for kind in ConnectorKind.allCases {
+            var connector = ConnectorDraft(kind)
+            connector.name = "iOS " + kind.rawValue
+            connector.enabled = kind == .webhook
+            connector.account = "qa-" + member.id
+            connector.secret = "fixture-credential"
+            connector.senders = "alice,bob"
+            let created = try await app.saveMemberConnector(member.id, draft: connector, baseline: nil)
+            XCTAssertEqual(created.connector.bot_id, member.id)
+            try await app.loadConnectors(member.id)
+            let row = try XCTUnwrap(app.memberConnectors(member.id).first { $0.id == created.connector.id })
+            if kind == .webhook {
+                XCTAssertNotNil(created.secret)
+                try await app.testMemberConnector(row)
+                XCTAssertEqual(app.memberConnectors(member.id).first { $0.id == row.id }?.last_test_ok, true)
+                let rotation = try await app.rotateConnectorSecret(row, proposed: "provider-test-secret")
+                XCTAssertEqual(rotation.secret, "provider-test-secret")
+                XCTAssertEqual(rotation.connector.config.inbound_url, row.config.inbound_url)
+            } else {
+                XCTAssertEqual(row.config.allowed_senders, ["alice", "bob"])
+                var update = ConnectorDraft(kind, source: row)
+                update.name += " edited"
+                let edited = try await app.saveMemberConnector(member.id, draft: update, baseline: row)
+                XCTAssertTrue(ConnectorDraft(kind, source: edited.connector).hasSecret)
+            }
+            try await app.deleteMemberConnector(row)
+            XCTAssertFalse(app.memberConnectors(member.id).contains { $0.id == row.id })
+        }
+        try await repo.change(base + "/bots/" + member.id, "PATCH", ["summary": "Cross-device updated summary"])
+        var renamed = member; renamed.name = "QA reviewer"
+        let saved = await app.saveBotProfile(renamed, baseline: member); XCTAssertTrue(saved, String(describing: app.error))
+        XCTAssertEqual(app.workspace.bots.first { $0.id == member.id }?.summary, "Cross-device updated summary")
+        XCTAssertTrue(app.workspace.skills.allSatisfy(\.isPersonal))
+        XCTAssertTrue((app.workspace.botDetails[secretary.id]?.skills ?? []).isSubset(of: Set(app.workspace.skills.map(\.id))))
+        // A newly opened member has only a local draft. Use it before
+        // exercising the server's real-session state endpoint.
+        await app.uploadAttachments([.init(bytes: Data("state fixture".utf8), filename: "state.txt", mime: "text/plain")], botID: member.id, sessionID: sessionID)
+        let stateFixture = try XCTUnwrap(app.drafts(for: sessionID).first)
+        try await repo.change(base + "/sessions/" + sessionID + "/state", "PATCH", ["status": "running", "needs_you": true, "has_unread": true])
+        await app.refresh()
+        let stuck = try XCTUnwrap(app.conversations.first { $0.id == sessionID })
+        XCTAssertTrue(app.canResetConversation(stuck))
+        XCTAssertTrue(app.canClearAttention(stuck))
+        await app.markConversationRead(sessionID)
+        let reset = await app.resetConversationState(sessionID, status: "idle", needsYou: false)
+        XCTAssertTrue(reset)
+        XCTAssertFalse(app.conversations.first { $0.id == sessionID }?.unread ?? true)
+        let relation = MemberRelation(bot_id: member.id, relation_description: "QA reports")
+        let didCreate = await app.createProject(name: "iOS QA", description: "Testing workspace", context: "# Shared QA", relations: [relation])
+        XCTAssertTrue(didCreate, String(describing: app.error))
+        let project = try XCTUnwrap(app.workspace.projects.first { $0.name == "iOS QA" })
+        let projectID = project.id
+        XCTAssertTrue(project.code?.hasPrefix("P-") == true)
+        XCTAssertEqual(project.node_ids, [])
+        XCTAssertEqual(project.bot_ids, [member.id])
+        XCTAssertEqual(project.context_note, "# Shared QA")
+        var edited = project; edited.name = "Updated QA"; edited.context_note = "## Plan"; edited.members?[0].relation_description = "Review UI"
+        let edit = await app.saveProject(edited); XCTAssertTrue(edit, String(describing: app.error))
+        XCTAssertEqual(app.workspace.projects.first { $0.id == projectID }?.code, project.code)
+        XCTAssertEqual(app.workspace.bots.first { $0.id == member.id }?.project_relations?.first?.relation_description, "Review UI")
+        let groupCreated = await app.createGroup(name: "", description: "", projects: [projectID]); XCTAssertTrue(groupCreated, String(describing: app.error))
+        let group = try XCTUnwrap(app.workspace.groups.first { $0.project_ids?.contains(projectID) == true })
+        XCTAssertTrue(group.code?.hasPrefix("PG-") == true)
+        XCTAssertEqual(group.bot_ids, [member.id])
+        var editedGroup = group; editedGroup.context_note = "**Shared group**"; editedGroup.members = [.init(bot_id: member.id, relation_description: "Review group", direct: true)]
+        let savedGroup = await app.saveGroup(editedGroup); XCTAssertTrue(savedGroup)
+        XCTAssertEqual(app.workspace.groups.first { $0.id == group.id }?.context_note, "**Shared group**")
+        let childCreated = await app.createProject(name: "Child without direct membership", description: "", groupID: group.id)
+        XCTAssertTrue(childCreated)
+        let child = try XCTUnwrap(app.workspace.projects.first { $0.name == "Child without direct membership" })
+        XCTAssertTrue(child.bot_ids.isEmpty)
+        let dissolved = await app.dissolveGroup(group); XCTAssertTrue(dissolved)
+        XCTAssertNil(app.workspace.projects.first { $0.id == projectID }?.group_id)
+        let groupSessionCreated = await app.newConversation(secretary.id)
+        let groupSession = try XCTUnwrap(groupSessionCreated)
+        let groupRequested = await app.send(bot: secretary, conversation: groupSession, message: "创建项目组", dispatch: false, agent: nil)
+        XCTAssertTrue(groupRequested)
+        let groupCard = try XCTUnwrap(app.conversations.first { $0.id == groupSession }?.pendingCard)
+        XCTAssertEqual(groupCard.question_card?.kind, "group-bootstrap")
+        XCTAssertFalse(app.canClearAttention(try XCTUnwrap(app.conversations.first { $0.id == groupSession })))
+        let groupCanceled = await app.answerGroupQuestion(sessionID: groupSession, confirm: false, messageID: groupCard.id)
+        XCTAssertTrue(groupCanceled)
+        XCTAssertEqual(app.conversations.first { $0.id == groupSession }?.messages.first { $0.id == groupCard.id }?.card_status, "canceled")
+        XCTAssertNil(app.conversations.first { $0.id == groupSession }?.pendingCard)
+
+        let second: Project = try await repo.write(base + "/projects", "POST", ["name": "iOS Relation QA", "description": "Review release quality"])
+        await app.refresh()
+        let relationSessionValue = await app.newConversation(member.id)
+        let relationSession = try XCTUnwrap(relationSessionValue)
+        // The live managed model is not a deterministic fixture. Retry a
+        // persisted failure by its original message ID (never duplicate it),
+        // or clarify a non-card reply. Still require the real proposal below.
+        func askRelation(_ prompt: String) async throws -> RelationProposal {
+            var attempted = false
+            for _ in 0..<3 {
+                let current = try XCTUnwrap(app.conversations.first { $0.id == relationSession })
+                if let proposal = current.pendingCard?.question_card?.relation { return proposal }
+                if attempted, let failed = current.messages.last(where: \.user), failed.status == "failed" {
+                    _ = await app.retryMessage(sessionID: relationSession, messageID: failed.id)
+                } else {
+                    let request = attempted ? prompt + " 请直接调用项目关系提议工具，生成待我确认的卡片。" : prompt
+                    _ = await app.send(bot: member, conversation: relationSession, message: request, dispatch: false, agent: nil)
+                }
+                attempted = true
+                if let proposal = app.conversations.first(where: { $0.id == relationSession })?.pendingCard?.question_card?.relation {
+                    return proposal
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+            let last = app.conversations.first { $0.id == relationSession }?.messages.last
+            XCTFail("Live project-relation proposal missing after bounded retry; last status: \(last?.status ?? "none"), error: \(last?.error ?? "none")")
+            throw SkiffError.invalidResponse
+        }
+        let prompt = "请加入已有项目 " + (second.code ?? "") + "，负责评审测试报告。先查询项目并请求我确认关联，不要直接修改。"
+        let proposal = try await askRelation(prompt)
+        XCTAssertEqual(proposal.code, second.code)
+        XCTAssertFalse(app.workspace.projects.first { $0.id == second.id }?.bot_ids.contains(member.id) ?? true)
+        let linked = await app.answerRelation(sessionID: relationSession, proposal: proposal, choice: "link_existing")
+        XCTAssertTrue(linked, String(describing: app.error))
+        XCTAssertTrue(app.workspace.projects.first { $0.id == second.id }?.bot_ids.contains(member.id) ?? false)
+        XCTAssertFalse(app.conversations.first { $0.id == relationSession }?.needs_you ?? true)
+        do {
+            try await repo.change(base + "/sessions/" + relationSession + "/project-relation", "POST", ["proposal_id": proposal.proposal_id, "choice": "link_existing"])
+            XCTFail("Duplicate project relation accepted")
+        } catch SkiffError.http(409, _) {}
+        let unlinkPrompt = "请退出项目 " + (second.code ?? "") + "，先查询项目并请求我确认解除关联。"
+        let unlinkProposal = try await askRelation(unlinkPrompt)
+        XCTAssertEqual(unlinkProposal.action, "unlink")
+        let unlinked = await app.answerRelation(sessionID: relationSession, proposal: unlinkProposal, choice: "unlink")
+        XCTAssertTrue(unlinked, String(describing: app.error))
+        XCTAssertFalse(app.workspace.projects.first { $0.id == second.id }?.bot_ids.contains(member.id) ?? true)
+        try await repo.change(base + "/projects/" + second.id, "DELETE")
+        let decision: Item = try await repo.write(base + "/items", "POST", ["title": "Native decision", "description": "Confirm QA plan", "status": "needs-you", "project_id": projectID])
+        await app.refresh()
+        let decisionSession = try XCTUnwrap(app.conversations.first { $0.messages.contains { $0.item_id == decision.id } })
+        XCTAssertTrue(decisionSession.needs_you)
+        let done = await app.updateItem(decision, status: "done", decision: "Confirmed"); XCTAssertTrue(done)
+        XCTAssertFalse(app.conversations.first { $0.id == decisionSession.id }?.needs_you ?? true)
+
+        let skill: Skill = try await repo.write(base + "/skills", "POST", ["name": "iOS QA", "content": "# QA\nVerify local API contract"])
+        await app.refresh()
+        let mounted = await app.setBotSkill(botID: member.id, skillID: skill.id, mounted: true); XCTAssertTrue(mounted)
+        let loaded = try await repo.load()
+        XCTAssertTrue(loaded.references(to: skill.id).contains { $0.id == member.id })
+        let unmounted = await app.setBotSkill(botID: member.id, skillID: skill.id, mounted: false)
+        XCTAssertTrue(unmounted)
+        XCTAssertFalse(app.workspace.references(to: skill.id).contains { $0.id == member.id })
+        XCTAssertEqual(app.workspace.bots.first { $0.id == member.id }?.summary, "Cross-device updated summary")
+        try await repo.change(base + "/skills/" + skill.id + "?confirm=true", "DELETE")
+
+        // Actual scoped multipart, authenticated bytes, cancel, and cascade.
+        await app.cancelAttachment(stateFixture, sessionID: sessionID)
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { context in UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 12, height: 12)) }.pngData()!
+        let input = AppState.UploadInput(bytes: bytes, filename: "sample.png", mime: "image/png")
+        let usedBefore = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
+        await app.uploadAttachments([input], botID: member.id, sessionID: sessionID)
+        let slot = try XCTUnwrap(app.drafts(for: sessionID).first)
+        let uploaded = try XCTUnwrap(slot.attachment)
+        XCTAssertTrue(uploaded.isImage)
+        let fetched = try await app.attachmentData(uploaded); XCTAssertEqual(fetched, bytes)
+        let usedAfter = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
+        XCTAssertEqual((usedAfter ?? 0) - (usedBefore ?? 0), Int64(bytes.count))
+        await app.cancelAttachment(slot, sessionID: sessionID)
+        XCTAssertTrue(app.drafts(for: sessionID).isEmpty)
+        let usedCancelled = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
+        XCTAssertEqual(usedCancelled, usedBefore)
+        await app.uploadAttachments([input], botID: member.id, sessionID: sessionID)
+        let draft = try XCTUnwrap(app.drafts(for: sessionID).first?.attachment)
+        let sent = await app.send(bot: member, conversation: sessionID, message: "", dispatch: false, agent: nil)
+        XCTAssertTrue(sent, String(describing: app.error))
+        XCTAssertTrue(app.drafts(for: sessionID).isEmpty)
+        let history: ItemsPage<ChatMessage> = try await repo.get(base + "/sessions/" + sessionID + "/messages")
+        XCTAssertTrue(history.items.contains { $0.user && $0.content.isEmpty && $0.attachments?.contains { $0.id == draft.id } == true })
+        let original = try XCTUnwrap(history.items.last { $0.user && $0.attachments?.contains { $0.id == draft.id } == true })
+        let idempotentReply: ChatResponse = try await repo.write(base + "/sessions/" + sessionID + "/retry", "POST", ["message_id": original.id])
+        XCTAssertEqual(idempotentReply.session_id, sessionID)
+        let replayedHistory: ItemsPage<ChatMessage> = try await repo.get(base + "/sessions/" + sessionID + "/messages")
+        XCTAssertEqual(replayedHistory.items.filter { $0.id == original.id }.count, 1)
+        XCTAssertEqual(replayedHistory.draft_attachments ?? [], [])
+        let conversation = try XCTUnwrap(app.conversations.first { $0.id == sessionID })
+        XCTAssertTrue(app.requiresDeleteConfirmation(conversation))
+        await app.deleteConversation(conversation)
+        XCTAssertTrue(app.drafts(for: sessionID).isEmpty)
+        let usedDeleted = try await repo.load().nodes.first { $0.isCloud }?.storage_used_bytes
+        XCTAssertEqual(usedDeleted, usedBefore)
+        do { _ = try await repo.attachmentBytes(draft); XCTFail("Deleted attachment still readable") } catch SkiffError.http(404, _) {}
+        let nextSession = await app.newConversation(member.id)
+        let deleted = await app.deleteProject(project); XCTAssertTrue(deleted)
+        let final = try await repo.load()
+        XCTAssertTrue(final.bots.contains { $0.id == member.id })
+        XCTAssertFalse(final.sessions.contains { $0.id == nextSession })
+        let removed = await app.deleteBot(member); XCTAssertTrue(removed)
+        try await auth.clear()
+        XCTAssertNil(try store.read())
+    }
+    @MainActor private func captureSignedInProfile(_ app: AppState) async throws {
+        let preferences = app.preferences
+        let languageBefore = preferences.language
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer {
+            preferences.language = languageBefore
+            window.isHidden = true
+            previousWindow?.makeKeyAndVisible()
+        }
+        for language in [Language.zh, .en] {
+            preferences.language = language
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let root = Workbench()
+                    .sheet(isPresented: .constant(true)) { NavigationStack { ProfileView(secondaryNavigation: false) } }
+                    .environmentObject(preferences).environmentObject(app)
+                    .environment(\.locale, preferences.locale).tint(LinearStyle.accent)
+                let host = UIHostingController(rootView: root)
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                // Wait for the native modal presentation (including its first-use animation).
+                try await Task.sleep(for: .milliseconds(1600))
+                host.view.layoutIfNeeded()
+                let presented = try XCTUnwrap(host.presentedViewController)
+                for _ in 0..<10 {
+                    if presented.transitionCoordinator == nil { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                presented.view.layoutIfNeeded()
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Signed-in profile \(language.rawValue)-\(style == .dark ? "Dark" : "Light")"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                host.dismiss(animated: false)
+            }
+        }
+    }
+    /// Shared local Identity enforces verification-code cooldowns, especially
+    /// when several platform suites run together. Respect 429 by waiting,
+    /// rather than silently awaiting a message that was never sent.
+    private func requestMailboxCode(for email: String, send: () async throws -> Void) async throws -> String {
+        for delay in [0, 60, 120] {
+            if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            do {
+                try await send()
+                return try await mailboxCode(for: email)
+            } catch SkiffError.http(429, _) {
+                print("Local Identity rate limited verification; respecting cooldown.")
+            }
+        }
+        throw SkiffError.http(429, "Local Identity verification-code cooldown did not expire")
+    }
+    private func mailboxCode(for email: String) async throws -> String {
+        struct MailList: Decodable {
+            struct Message: Decodable {
+                struct Recipient: Decodable { var Address: String }
+                var ID: String; var To: [Recipient]
+            }
+            var messages: [Message]?
+        }
+        struct Mail: Decodable { var Text: String; var HTML: String }
+        let base = "http://127.0.0.1:28135/api/v1"
+        let client = URLSession(configuration: .ephemeral)
+        for _ in 0..<75 {
+            let (data, _) = try await client.data(from: URL(string: base + "/messages")!)
+            let list = try JSONDecoder().decode(MailList.self, from: data)
+            if let match = list.messages?.first(where: { $0.To.contains { $0.Address.lowercased() == email } }) {
+                let (body, _) = try await client.data(from: URL(string: base + "/message/" + match.ID)!)
+                let mail = try JSONDecoder().decode(Mail.self, from: body)
+                let text = mail.Text + " " + mail.HTML
+                if let range = text.range(of: #"(?<![0-9])[0-9]{6}(?![0-9])"#, options: .regularExpression) {
+                    return String(text[range])
+                }
+            }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        throw SkiffError.invalidResponse
+    }
+}
+
+final class WorkspaceDeltaStreamTests: XCTestCase {
+    func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn") throws -> WorkspaceEvent {
+        var payload: [String: Any] = ["session_id": "s", "bot_id": "b", "turn_id": turn, "seq": seq]
+        if let delta { payload["delta"] = delta }
+        if let text { payload["text"] = text }
+        return try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": String(seq + 1), "type": "chat.stream." + kind, "user_id": "account", "resource_type": "session",
+            "resource_id": "s", "occurred_at": Conversation.now(), "payload": payload
+        ]))
+    }
+
+    @MainActor func testPreviewChatQueueStopAndInterruptPreserveBackgroundTasks() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview(includeChatQueue: true)
+        let id = "preview-active-workers"
+        func session() throws -> Conversation { try XCTUnwrap(app.conversations.first { $0.id == id }) }
+        let initial = try session()
+        let bot = try XCTUnwrap(app.workspace.bots.first { $0.id == initial.botID })
+        let oldTurn = try XCTUnwrap(initial.active_turn_id)
+        XCTAssertTrue(initial.foregroundBusy && initial.activeWorkers)
+        app.setDraftText("Cancel this", sessionID: id)
+        let first = await app.send(bot: bot, conversation: id, message: "Cancel this", dispatch: false, agent: nil)
+        XCTAssertTrue(first)
+        XCTAssertNil(app.unsentMessages[id])
+        await app.uploadAttachments([.init(bytes: Data("file".utf8), filename: "queue.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
+        let second = await app.send(bot: bot, conversation: id, message: "Send now", dispatch: false, agent: nil)
+        XCTAssertTrue(second)
+        XCTAssertTrue(app.drafts(for: id).isEmpty)
+        let queued = try session().messages.filter { $0.status == "queued" }
+        XCTAssertEqual(queued.map(\.content), ["Cancel this", "Send now"])
+        XCTAssertEqual(queued.last?.attachments?.first?.filename, "queue.txt")
+        await app.cancelQueuedMessage(sessionID: id, messageID: queued[0].id)
+        XCTAssertFalse(try session().messages.contains { $0.id == queued[0].id })
+        await app.interruptQueuedMessage(sessionID: id, messageID: queued[1].id)
+        let afterInterrupt = try session()
+        let newTurn = try XCTUnwrap(afterInterrupt.active_turn_id)
+        XCTAssertNotEqual(oldTurn, newTurn)
+        XCTAssertEqual(afterInterrupt.messages.first { $0.id == queued[1].id }?.status, "sending")
+        XCTAssertTrue(afterInterrupt.messages.contains { $0.interrupted == true && $0.turn_id == oldTurn && !$0.content.isEmpty })
+        await app.stopChat(sessionID: id, turnID: oldTurn)
+        XCTAssertEqual(try session().active_turn_id, newTurn, "Delayed Stop must not stop the successor")
+        let third = await app.send(bot: bot, conversation: id, message: "Third", dispatch: false, agent: nil)
+        XCTAssertTrue(third)
+        await app.stopChat(sessionID: id, turnID: newTurn)
+        let next = try XCTUnwrap(session().active_turn_id)
+        XCTAssertNotEqual(next, newTurn, "Stop automatically drains FIFO")
+        let interrupted = await app.send(bot: bot, conversation: id, message: "Interrupt with draft", dispatch: false, agent: nil, interrupt: true)
+        XCTAssertTrue(interrupted)
+        let finalTurn = try XCTUnwrap(session().active_turn_id)
+        XCTAssertNotEqual(finalTurn, next)
+        await app.stopChat(sessionID: id, turnID: finalTurn)
+        XCTAssertFalse(try session().foregroundBusy)
+        XCTAssertTrue(try session().activeWorkers)
+        XCTAssertEqual(try session().status, "running")
+        XCTAssertEqual(app.chatConversation(id)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).workers.count, 2)
+        XCTAssertEqual(try session().messages.filter { $0.interrupted == true }.count, 4)
+    }
+
+    @MainActor func testQueueRESTAdmissionCancellationConflictAndStop() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let subject = "fixture-subject"
+        let localID = DeviceIdentity.id(installation: preferences.installationID, origin: Gateway.local, subject: subject)
+        let bot = Bot(id: "b", name: "Member")
+        var server = Conversation(id: "s", botID: bot.id, title: "Queue", status: "running")
+        server.active_turn_id = "old-turn"; server.chatEngine = "pi"
+        var initial = ChatMessage(id: "first", user: true, content: "First")
+        initial.turn_id = "old-turn"; initial.status = "sending"
+        let worker = SessionWorker(id: "device-task", status: "running", summary: nil, error: nil, updated_at: Conversation.now())
+        server.messages = [initial]; server.workers = [worker]
+        let lock = NSLock()
+        var deletes = 0
+        func raw<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
+        func accept(_ message: ChatMessage, queued: Bool) throws -> Data {
+            var summary = server; summary.messages = []
+            return MockProtocol.json(["session_id": server.id, "message_id": message.id, "queued": queued,
+                                      "session": try raw(summary), "message": try raw(message)])
+        }
+        func stopFixture(_ turn: String) {
+            if let i = server.messages.firstIndex(where: { $0.user && $0.turn_id == turn }) {
+                server.messages[i].status = "sent"
+                var reply = ChatMessage(id: "stopped-" + turn, user: false, content: "Partial reply")
+                reply.turn_id = turn; reply.interrupted = true; reply.reply_to_message_id = server.messages[i].id
+                server.messages.append(reply)
+            }
+            server.active_turn_id = nil
+        }
+        MockProtocol.respond = { request in
+            try lock.withLock {
+                switch request.url?.path {
+                case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
+                case "/api/v1/nodes/register-device": return (201, Data())
+                case "/api/v1/transfers": return (200, MockProtocol.json([]))
+                case "/api/v1/workspace":
+                    return (200, MockProtocol.json(["cursor": "fixture", "bots": try raw([bot]), "items": [], "projects": [], "groups": [],
+                        "skills": [], "workers": [], "connectors": [], "sessions": try raw([server]),
+                        "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+                case "/api/v1/workspace/delta":
+                    return (200, MockProtocol.json(["cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
+                case "/api/v1/bots/b/chat":
+                    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                    XCTAssertEqual(fields["delivery"] as? String, "queue")
+                    let text = try XCTUnwrap(fields["message"] as? String)
+                    var message = ChatMessage(id: text, user: true, content: text)
+                    if text == "Older gateway" {
+                        return (409, MockProtocol.json(["error": "session busy"]))
+                    }
+                    if text == "Stopped already" {
+                        message.status = "sent"; server.messages.append(message)
+                        return (409, MockProtocol.json(["error": "session was reset or deleted", "session_id": "s"]))
+                    }
+                    message.status = "queued"; server.messages.append(message)
+                    return (202, try accept(message, queued: true))
+                case "/api/v1/sessions/s/queue/cancel":
+                    XCTAssertEqual(request.httpMethod, "DELETE")
+                    deletes += 1
+                    if deletes == 1 { return (503, MockProtocol.json(["error": "cleanup failed"])) }
+                    server.messages.removeAll { $0.id == "cancel" }
+                    return (204, Data())
+                case "/api/v1/sessions/s/queue/claimed":
+                    stopFixture("old-turn")
+                    let i = try XCTUnwrap(server.messages.firstIndex { $0.id == "claimed" })
+                    server.active_turn_id = "claimed-turn"
+                    server.messages[i].turn_id = "claimed-turn"
+                    server.messages[i].status = "sending"
+                    return (409, MockProtocol.json(["error": "already claimed"]))
+                case "/api/v1/sessions/s/queue/promote/interrupt":
+                    XCTAssertEqual(request.httpMethod, "POST")
+                    XCTAssertTrue(body(request).isEmpty)
+                    stopFixture("claimed-turn")
+                    let i = try XCTUnwrap(server.messages.firstIndex { $0.id == "promote" })
+                    server.active_turn_id = "new-turn"; server.messages[i].turn_id = "new-turn"; server.messages[i].status = "sending"
+                    return (202, try accept(server.messages[i], queued: false))
+                case "/api/v1/sessions/s/stop":
+                    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                    XCTAssertEqual(fields["turn_id"] as? String, "new-turn")
+                    stopFixture("new-turn")
+                    var summary = server; summary.messages = []
+                    return (200, MockProtocol.json(["session": try raw(summary), "stopped_turn_id": "new-turn",
+                        "interrupted_message_id": "stopped-new-turn", "canceled_queued": 0]))
+                default: XCTFail("Unexpected request: " + (request.url?.path ?? "")); return (500, Data())
+                }
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: preferences, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        func session() throws -> Conversation { try XCTUnwrap(app.conversations.first { $0.id == "s" }) }
+        XCTAssertTrue(try session().foregroundBusy)
+        for text in ["cancel", "claimed", "promote"] {
+            app.setDraftText(text, sessionID: "s")
+            let admitted = await app.send(bot: bot, conversation: "s", message: text, dispatch: false, agent: nil)
+            XCTAssertTrue(admitted)
+            XCTAssertNil(app.unsentMessages["s"])
+            XCTAssertEqual(try session().messages.filter { $0.id == text }.count, 1)
+        }
+        await app.cancelQueuedMessage(sessionID: "s", messageID: "cancel")
+        XCTAssertEqual(app.error as? SkiffError, .http(503, "QUEUE_CANCEL_RETRY"))
+        XCTAssertTrue(try session().messages.contains { $0.id == "cancel" && $0.status == "queued" })
+        await app.cancelQueuedMessage(sessionID: "s", messageID: "cancel")
+        XCTAssertNil(app.error)
+        XCTAssertFalse(try session().messages.contains { $0.id == "cancel" })
+        await app.cancelQueuedMessage(sessionID: "s", messageID: "claimed")
+        XCTAssertNil(app.error)
+        XCTAssertEqual(try session().messages.first { $0.id == "claimed" }?.status, "sending")
+        XCTAssertEqual(try session().active_turn_id, "claimed-turn")
+        await app.interruptQueuedMessage(sessionID: "s", messageID: "promote")
+        XCTAssertEqual(try session().active_turn_id, "new-turn")
+        XCTAssertEqual(try session().messages.first { $0.id == "promote" }?.status, "sending")
+        XCTAssertTrue(try session().messages.contains { $0.id == "stopped-old-turn" && $0.interrupted == true })
+        XCTAssertTrue(try session().messages.contains { $0.id == "stopped-claimed-turn" && $0.interrupted == true })
+        await app.stopChat(sessionID: "s", turnID: "new-turn")
+        XCTAssertFalse(try session().foregroundBusy)
+        XCTAssertTrue(try session().activeWorkers)
+        XCTAssertTrue(try session().messages.contains { $0.id == "stopped-new-turn" && $0.interrupted == true })
+        app.setDraftText("Stopped already", sessionID: "s")
+        let stopped = await app.send(bot: bot, conversation: "s", message: "Stopped already", dispatch: false, agent: nil)
+        XCTAssertTrue(stopped)
+        XCTAssertNil(app.unsentMessages["s"])
+        XCTAssertNil(app.error)
+        XCTAssertEqual(try session().messages.first { $0.id == "Stopped already" }?.status, "sent")
+        app.setDraftText("Older gateway", sessionID: "s")
+        let oldBusy = await app.send(bot: bot, conversation: "s", message: "Older gateway", dispatch: false, agent: nil)
+        XCTAssertFalse(oldBusy)
+        XCTAssertEqual(app.unsentMessages["s"], "Older gateway")
+        XCTAssertNil(app.error)
+    }
+
+    func testQueuedTimelineAssociatesStoppedAndLiveReplyWithActualParent() {
+        var session = Conversation(id: "s", botID: "b")
+        var first = ChatMessage(id: "first", user: true, content: "First")
+        first.turn_id = "old"; first.status = "sent"
+        var second = ChatMessage(id: "second", user: true, content: "Second")
+        second.turn_id = "new"; second.status = "sending"
+        var queued = ChatMessage(id: "queued", user: true, content: "Third")
+        queued.status = "queued"
+        var stopped = ChatMessage(id: "stopped", user: false, content: "Old partial")
+        stopped.turn_id = "old"; stopped.reply_to_message_id = first.id; stopped.interrupted = true
+        var live = ChatMessage(id: "stream-new", user: false, content: "New partial")
+        live.turn_id = "new"
+        session.messages = [first, second, queued, stopped]
+        XCTAssertEqual(session.messagesWithLiveReply(live).map(\.id), ["first", "stopped", "second", "stream-new", "queued"])
+        var durable = ChatMessage(id: "durable", user: false, content: "New answer")
+        durable.turn_id = "new"; durable.reply_to_message_id = second.id
+        session.messages.append(durable)
+        XCTAssertEqual(session.messagesWithLiveReply(live).map(\.id), ["first", "stopped", "second", "durable", "queued"])
+    }
+
+    func testReplacementStreamStartBeforeCanceledEndDoesNotRemoveSuccessor() throws {
+        var streams = LiveChatStreams()
+        XCTAssertTrue(streams.event(try streamEvent("start", 0, turn: "old")))
+        XCTAssertTrue(streams.event(try streamEvent("delta", 1, delta: "partial", turn: "old")))
+        XCTAssertTrue(streams.event(try streamEvent("start", 0, turn: "new")))
+        XCTAssertTrue(streams.event(try streamEvent("delta", 1, delta: "new content", turn: "new")))
+        XCTAssertFalse(streams.event(try streamEvent("end", 2, turn: "old")))
+        streams.retire("s", turn: "old")
+        XCTAssertEqual(streams.message(for: "s")?.content, "new content")
+        XCTAssertEqual(streams.message(for: "s")?.turn_id, "new")
+        let accepted = try JSONDecoder().decode(ChatResponse.self, from: MockProtocol.json([
+            "session_id": "s", "message_id": "queued", "queued": true,
+            "session": ["id": "s", "bot_id": "b", "active_turn_id": "new", "status": "running"],
+            "message": ["id": "queued", "role": "user", "content": "Next", "status": "queued", "interrupted": false]
+        ]))
+        XCTAssertEqual(accepted.queued, true)
+        XCTAssertEqual(accepted.message?.id, accepted.message_id)
+        XCTAssertNil(accepted.text)
+        XCTAssertTrue(accepted.session?.foregroundBusy == true)
+        let background = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(["id": "s", "bot_id": "b", "status": "running"]))
+        XCTAssertFalse(background.foregroundBusy)
+    }
+
+    func testStreamRecoverySequenceAndDurableReplacement() throws {
+        var streams = LiveChatStreams()
+        XCTAssertTrue(streams.event(try streamEvent("start", 0)))
+        XCTAssertTrue(streams.event(try streamEvent("delta", 2, delta: "世界")))
+        XCTAssertTrue(streams.entries["s"]?.needsRecovery == true)
+        XCTAssertNil(streams.message(for: "s"))
+        let previous = streams.entries
+        streams.restore([.init(session_id: "s", bot_id: "b", turn_id: "turn", seq: 1, text: "你好")], previous: previous)
+        XCTAssertEqual(streams.message(for: "s")?.content, "你好世界")
+        XCTAssertFalse(streams.event(try streamEvent("delta", 2, delta: "世界")))
+        XCTAssertFalse(streams.event(try streamEvent("delta", 4, delta: "stale", turn: "old")))
+        streams.restore([.init(session_id: "s", bot_id: "b", turn_id: "turn", seq: 0, text: "")], previous: previous)
+        XCTAssertEqual(streams.message(for: "s")?.content, "你好世界")
+        XCTAssertTrue(streams.event(try streamEvent("snapshot", 3, text: "新答复")))
+        XCTAssertTrue(streams.event(try streamEvent("end", 4)))
+        XCTAssertEqual(streams.message(for: "s")?.content, "新答复")
+        var missedEnd = LiveChatStreams()
+        XCTAssertTrue(missedEnd.event(try streamEvent("start", 0)))
+        XCTAssertTrue(missedEnd.event(try streamEvent("delta", 1, delta: "partial")))
+        missedEnd.reconcile([], checkedTurns: missedEnd.activeTurns, changedSessions: [])
+        XCTAssertNotNil(missedEnd.message(for: "s"))
+        missedEnd.reconcile([Conversation(id: "s", botID: "b")], checkedTurns: missedEnd.activeTurns, changedSessions: ["s"])
+        XCTAssertNil(missedEnd.message(for: "s"))
+        streams.reconcile([])
+        XCTAssertNotNil(streams.message(for: "s"))
+        var session = Conversation(id: "s", botID: "b")
+        var reply = ChatMessage(id: "persisted", user: false, content: "新答复")
+        reply.turn_id = "turn"
+        session.messages = [reply]
+        streams.reconcile([session], endedBeforeRequest: streams.terminalTurns)
+        XCTAssertNil(streams.message(for: "s"))
+        XCTAssertFalse(streams.event(try streamEvent("delta", 5, delta: "late")))
+    }
+
+    @MainActor func testProjectActiveTasksReadAndDeltaReplacement() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
+        let card: [String: Any] = ["worker_id": "w", "bot_id": "b", "bot_name": "Ella", "node_name": "Mac",
+            "session_id": NSNull(), "title": "Verify", "description": "Check the brief", "status": "waiting_user"]
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/projects/p/active-tasks")
+            return (200, MockProtocol.json(["active_tasks": [card]]))
+        }
+        defer { MockProtocol.respond = nil }
+        _ = try await repo.auth.restore()
+        let tasks = try await repo.projectActiveTasks("p")
+        XCTAssertEqual(tasks.map(\.id), ["w"])
+        XCTAssertNil(tasks.first?.session_id)
+        var project = Project(id: "p", name: "Release", active_tasks: tasks)
+        var workspace = Workspace()
+        workspace.projects = [project]
+        let other = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "2", "workers": []]))
+        XCTAssertEqual(other.applying(to: workspace).projects.first?.active_tasks, tasks)
+        project.active_tasks = []
+        let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode([project]))
+        let terminal = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "3", "projects": rows]))
+        XCTAssertEqual(terminal.applying(to: workspace).projects.first?.active_tasks, [])
+    }
+
+    @MainActor func testProjectTaskOpensSourceAndLocatesWorkerMessage() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await state.startPreview(includeProjectTasks: true)
+        let review = try XCTUnwrap(state.workspace.projects.flatMap { $0.active_tasks ?? [] }.first { $0.id == "feedback-review" })
+        await state.openProjectTask(review)
+        XCTAssertEqual(state.navigationRequest?.conversation, "feedback-review-chat")
+        XCTAssertEqual(state.searchMessageJump?.sessionID, "feedback-review-chat")
+        XCTAssertEqual(state.searchMessageJump?.messageID, "review-candidates")
+    }
+
+    @MainActor func testProjectTaskLoadsUncachedMessagesBeforeNavigation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let botID = String(repeating: "a", count: 32), sessionID = String(repeating: "b", count: 32)
+        let workerID = String(repeating: "c", count: 32), messageID = String(repeating: "d", count: 32)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let bot = Bot(id: botID, name: "Member")
+        let conversation = Conversation(id: sessionID, botID: botID, title: "Task conversation", status: "running")
+        var request = ChatMessage(id: messageID, user: true, content: "Verify the release")
+        request.worker_ids = [workerID]
+        let messages = [request, ChatMessage(id: "unrelated", user: false, content: "Another message")]
+        let task = try JSONDecoder().decode(ProjectActiveTask.self, from: MockProtocol.json([
+            "worker_id": workerID, "bot_id": botID, "bot_name": bot.name, "node_name": "Device", "session_id": sessionID,
+            "title": "Verify", "description": "Check the release", "status": "running"
+        ]))
+        let lock = NSLock()
+        var historyReads = 0
+        func raw<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        MockProtocol.respond = { request in
+            let path = request.url!.path
+            if path == "/api/v1/nodes/register-device" { return (201, Data()) }
+            XCTAssertEqual(request.httpMethod, "GET", "Opening a task must not create a session")
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json(["bots": try raw([bot]), "sessions": try raw([conversation]),
+                    "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
+                    "items": [], "projects": [], "groups": [], "skills": [], "workers": []]))
+            case "/api/v1/bots/" + botID + "/sessions":
+                return (200, MockProtocol.json(["items": try raw([conversation])]))
+            case "/api/v1/sessions/" + sessionID + "/messages":
+                lock.withLock { historyReads += 1 }
+                return (200, MockProtocol.json(["items": try raw(messages)]))
+            default: XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let state = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                             notificationTransport: MockProtocol.session(), storage: storage)
+        await state.restore()
+        await state.setSceneActive(false)
+        XCTAssertEqual(state.conversations.first?.messages, [])
+        await state.openProjectTask(task)
+        XCTAssertEqual(lock.withLock { historyReads }, 1)
+        XCTAssertEqual(state.navigationRequest?.conversation, sessionID)
+        XCTAssertEqual(state.searchMessageJump?.messageID, messageID)
+        XCTAssertEqual(state.conversations.first?.messages.map(\.id), [messageID, "unrelated"])
+    }
+
+    @MainActor func testDirectedQueueOwnershipAndSources() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .en
+        let state = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await state.startPreview(includeProjectTasks: true)
+        let sessionID = "feedback-review-chat"
+        func message(_ id: String) -> ChatMessage? {
+            state.conversations.first { $0.id == sessionID }?.messages.first { $0.id == id }
+        }
+        let collab = try XCTUnwrap(message("feedback-collaboration"))
+        XCTAssertFalse(collab.allowsQueuedActions)
+        var failure = collab
+        failure.status = "failed"
+        XCTAssertFalse(failure.allowsRetry)
+        failure.source = .init(kind: "forward", channel: "wechat")
+        XCTAssertTrue(failure.allowsRetry)
+        failure.source = nil
+        XCTAssertTrue(failure.allowsRetry)
+        XCTAssertEqual(collab.source?.label(p), "From Project assistant")
+        await state.cancelQueuedMessage(sessionID: sessionID, messageID: collab.id)
+        await state.interruptQueuedMessage(sessionID: sessionID, messageID: collab.id)
+        XCTAssertEqual(message(collab.id)?.status, "queued")
+        XCTAssertTrue(message("feedback-forward")?.allowsQueuedActions == true)
+        for (channel, expected) in [("feishu", "Feishu"), ("wechat", "WeCom"), ("webhook", "Webhook"), ("session", "another chat")] {
+            let wire = MockProtocol.json(["id": "m", "role": "user", "content": "Hello", "status": "queued", "source": ["kind": "forward", "channel": channel]])
+            let forward = try JSONDecoder().decode(ChatMessage.self, from: wire)
+            XCTAssertTrue(forward.allowsQueuedActions)
+            XCTAssertEqual(forward.source?.label(p), "From " + expected)
+        }
+        await state.cancelQueuedMessage(sessionID: sessionID, messageID: "feedback-forward")
+        XCTAssertNil(message("feedback-forward"))
+    }
+
+    @MainActor func testDeltaDomainAndSessionRequestsWithExpiredCursorFallback() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let vault = MemoryStore()
+        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let auth = AuthService(gateway: gateway, store: vault, transport: MockProtocol.session())
+        let repo = Repository(auth: auth)
+        let lock = NSLock()
+        var requests: [String] = []
+        var expire = false
+        let full: [String: Any] = [
+            "cursor": "c1", "bots": [], "projects": [], "groups": [], "skills": [], "items": [], "workers": [], "connectors": [],
+            "nodes": [["node_id": "node", "name": "Device", "online": false, "engines": []]],
+            "sessions": [["id": "a", "bot_id": "b"], ["id": "b", "bot_id": "b", "chat_engine": "pi"]]
+        ]
+        MockProtocol.respond = { request in
+            let path = request.url!.path + (request.url!.query.map { "?" + $0 } ?? "")
+            lock.withLock { requests.append(path) }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/workspace": return (200, MockProtocol.json(full))
+            case "/api/v1/workspace/delta?since=c1&domains=nodes":
+                return (200, MockProtocol.json(["cursor": "c2", "nodes": [["node_id": "node", "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/workspace/delta?since=c2&session_ids=a":
+                return (200, MockProtocol.json(["cursor": "c3", "session_ids": ["a"], "sessions": [["id": "a", "bot_id": "b", "chat_engine": "agy", "messages": [["id": "reply", "role": "assistant", "content": "Answer"]]]]]))
+            case "/api/v1/workspace/delta?since=c3&session_ids=b":
+                if lock.withLock({ expire }) { return (200, MockProtocol.json(["resync_required": true])) }
+                return (200, MockProtocol.json(["cursor": "c4", "session_ids": ["b"], "sessions": []]))
+            default: XCTFail("Unexpected request: \(path)"); return (500, Data())
+            }
+        }
+        _ = try await auth.restore()
+        let initial = try await repo.load()
+        let online = try await repo.loadChanges(from: initial, refreshNodes: true)
+        XCTAssertEqual(initial.sessions, online.sessions)
+        XCTAssertEqual(online.nodes.first?.online, true)
+        let updated = try await repo.loadChanges(from: online, sessionIDs: ["a"])
+        XCTAssertEqual(updated.sessions.first { $0.id == "a" }?.messages.first?.content, "Answer")
+        XCTAssertEqual(updated.sessions.first { $0.id == "a" }?.chatEngine, "agy")
+        XCTAssertEqual(updated.sessions.first { $0.id == "b" }?.chatEngine, "pi")
+        XCTAssertEqual(updated.sessions.first { $0.id == "b" }, initial.sessions.first { $0.id == "b" })
+        XCTAssertEqual(updated.nodes, online.nodes)
+        XCTAssertEqual(lock.withLock { requests }, [
+            "/api/me", "/api/v1/workspace", "/api/v1/workspace/delta?since=c1&domains=nodes", "/api/v1/workspace/delta?since=c2&session_ids=a"
+        ])
+        let deleted = try await repo.loadChanges(from: updated, sessionIDs: ["b"])
+        XCTAssertEqual(deleted.sessions.map(\.id), ["a"])
+        lock.withLock { expire = true }
+        let fallback = try await repo.loadChanges(from: updated, sessionIDs: ["b"])
+        XCTAssertEqual(fallback, initial)
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace" }.count }, 2)
+    }
+
+    @MainActor func testLiveStreamBubbleRendersOnEnteringConversation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
+        try await AuthAcceptance.preparePreview(app)
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let created = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(created)
+        await app.uploadAttachments([.init(bytes: Data("fixture".utf8), filename: "fixture.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
+        func event(_ kind: String, _ seq: Int, _ delta: String = "") throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": String(seq + 1), "type": "chat.stream." + kind,
+                "user_id": "preview", "resource_type": "session", "resource_id": id,
+                "occurred_at": Conversation.now(), "payload": [
+                    "session_id": id, "bot_id": bot.id, "turn_id": "fixture-turn", "seq": seq, "delta": delta
+                ]
+            ]))
+        }
+        await app.receiveWorkspaceEvent(try event("start", 0))
+        await app.receiveWorkspaceEvent(try event("delta", 1, "Cross-device live "))
+        XCTAssertEqual(app.conversations.first { $0.id == id }?.status, "running")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: NavigationStack { BotChat(bot: bot, requestedSession: id) }
+                .environmentObject(preferences).environmentObject(app).environment(\.locale, preferences.locale)
+                .environment(\.scenePhase, .active).preferredColorScheme(style == .dark ? .dark : .light).tint(LinearStyle.accent))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(550))
+            XCTAssertEqual(app.activeConversation, id)
+            await app.receiveWorkspaceEvent(try event("delta", 2, "streaming reply."))
+            await app.receiveWorkspaceEvent(try event("delta", 2, "unexpected duplicate"))
+            XCTAssertEqual(app.liveChatStreams.message(for: id)?.content, "Cross-device live streaming reply.")
+            try await Task.sleep(for: .milliseconds(600))
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = style == .light ? "Sync stream light" : "Sync stream dark"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+
+    @MainActor func testSSEUsesDeltaAndTextChunksDoNotRequestWorkspace() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let vault = MemoryStore()
+        vault.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let nodeID = DeviceIdentity.id(installation: preferences.installationID, origin: gateway.origin, subject: "fixture")
+        let lock = NSLock()
+        var requests: [String] = []
+        let localNode: [String: Any] = ["node_id": nodeID, "name": "Local", "online": true, "engines": []]
+        MockProtocol.respond = { req in
+            let path = req.url!.path + (req.url!.query.map { "?" + $0 } ?? "")
+            lock.withLock { requests.append(path) }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/nodes/register-device": return (200, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": [["id": "fixture-model", "name": "Fixture Model"]], "default_model": "fixture-model", "default_thinking": "off"]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/workspace":
+                let bot = Bot(id: "b", name: "Bot")
+                let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot]))
+                return (200, MockProtocol.json(["cursor": "c1", "bots": bots, "projects": [], "groups": [], "skills": [], "items": [],
+                    "workers": [], "connectors": [], "nodes": [localNode], "sessions": [["id": "s", "bot_id": "b"], ["id": "other", "bot_id": "b"]]]))
+            case "/api/v1/workspace/delta?since=c1&domains=nodes":
+                return (200, MockProtocol.json(["cursor": "c2", "nodes": [localNode]]))
+            case "/api/v1/workspace/delta?since=c2&session_ids=s":
+                return (200, MockProtocol.json(["cursor": "c3", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": "b", "status": "running", "chat_engine": "agy", "active_turn_id": "turn"]]]))
+            case "/api/v1/workspace/delta?since=c3&session_ids=s":
+                return (200, MockProtocol.json(["cursor": "c4", "session_ids": ["s"], "sessions": [["id": "s", "bot_id": "b", "chat_engine": "agy",
+                    "messages": [["id": "reply", "role": "assistant", "content": "hello world", "turn_id": "turn"]]]]]))
+            case "/api/v1/workspace/delta?since=c4&domains=projects", "/api/v1/workspace/delta?since=c5&domains=projects":
+                let active = path.contains("since=c4")
+                let task = ProjectActiveTask(worker_id: "w", bot_id: "b", bot_name: "Ella", node_name: "Mac", session_id: "s",
+                                             title: "Review", description: "Prepare the brief", status: "running")
+                let projects = [Project(id: "p", active_tasks: active ? [task] : [])]
+                let rows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))
+                return (200, MockProtocol.json(["cursor": active ? "c5" : "c6", "projects": rows]))
+            case "/api/v1/workspace/delta?since=c6&session_ids=archived":
+                return (200, MockProtocol.json(["cursor": "c7", "session_ids": ["archived"],
+                    "sessions": [["id": "archived", "bot_id": "b", "title": "Earlier research"]]]))
+            case "/api/v1/workspace/delta?since=c7":
+                let bots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: "b", name: "Bot"), Bot(id: "new-pai", name: "Design assistant")]))
+                return (200, MockProtocol.json(["cursor": "c8", "bots": bots]))
+            default: XCTFail("Unexpected request: \(path)"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: preferences, gateway: gateway, store: vault, transport: MockProtocol.session(),
+            notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        let node = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "1", "type": "node.updated", "resource_type": "node", "resource_id": nodeID,
+            "user_id": "account", "occurred_at": Conversation.now(), "payload": [:]
+        ]))
+        await app.receiveWorkspaceEvent(node)
+        for _ in 0..<60 where app.workspace.cursor != "c2" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.workspace.cursor, "c2")
+        XCTAssertEqual(Set(app.conversations.map(\.id)), ["s", "other"])
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0))
+        for _ in 0..<60 where app.workspace.cursor != "c3" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.status, "running")
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.chatEngine, "agy")
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: "hello "))
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world"))
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world"))
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(app.liveChatStreams.message(for: "s")?.content, "hello world")
+        XCTAssertEqual(lock.withLock { requests.filter { $0.hasPrefix("/api/v1/workspace") }.count }, 3)
+        await app.receiveWorkspaceEvent(try streamEvent("end", 3))
+        for _ in 0..<60 where app.workspace.cursor != "c4" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(app.liveChatStreams.message(for: "s"))
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.map(\.content), ["hello world"])
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.chatEngine, "agy")
+        XCTAssertEqual(Set(app.conversations.map(\.id)), ["s", "other"])
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace" }.count }, 1)
+        for (kind, resource, cursor) in [("project", "p", "c5"), ("worker", "w", "c6")] {
+            let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": kind == "project" ? "8" : "9", "type": kind + ".updated", "resource_type": kind, "resource_id": resource,
+                "user_id": "account", "occurred_at": Conversation.now(), "payload": ["operation": "update", "worker_id": "w"]
+            ]))
+            await app.receiveWorkspaceEvent(event)
+            for _ in 0..<60 where app.workspace.cursor != cursor { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(app.workspace.cursor, cursor)
+            XCTAssertEqual(app.workspace.projects.first?.active_tasks?.map(\.id), kind == "project" ? ["w"] : [])
+        }
+        try await app.prepareSourceConversation("b", sessionID: "archived")
+        XCTAssertTrue(app.conversations.contains { $0.id == "archived" && $0.botID == "b" })
+        XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace" }.count }, 1)
+        let botEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "10", "type": "bot.created", "resource_type": "bot", "resource_id": "new-pai",
+            "user_id": "account", "occurred_at": Conversation.now(), "payload": [:]
+        ]))
+        await app.receiveWorkspaceEvent(botEvent)
+        for _ in 0..<60 where app.workspace.cursor != "c8" { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.workspace.bots.map(\.id), ["b", "new-pai"])
+        await app.setSceneActive(false)
+    }
+
+}
+
+final class NavigationIconTests: XCTestCase {
+    @MainActor func testAllNavigationIconsLoadAsVectorTemplatesFromMainBundle() throws {
+        let expected: [Area: NavigationIcon] = [
+            .bots: .chats, .projects: .projects, .skills: .skills, .nodes: .devices,
+            .search: .search, .schedules: .schedules, .me: .me
+        ]
+        XCTAssertEqual(Set(expected.keys), Set(Area.allCases))
+        for area in Area.allCases {
+            XCTAssertEqual(area.icon, expected[area])
+        }
+        for icon in NavigationIcon.allCases {
+            let image = try XCTUnwrap(UIImage(named: icon.rawValue, in: Bundle.main, compatibleWith: nil), icon.rawValue)
+            XCTAssertEqual(image.renderingMode, .alwaysTemplate, icon.rawValue)
+            XCTAssertEqual(image.size, CGSize(width: 24, height: 24), icon.rawValue)
+        }
+    }
+}
+
+final class GlobalSearchTests: XCTestCase {
+    @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
+        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertFalse(Area.tabletAreas.contains(.search))
+        XCTAssertEqual(Area.search.icon, .search)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        prefs.language = .zh
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "项目", "设备", "搜索", "我的"])
+        prefs.language = .en
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Projects", "Devices", "Search", "Me"])
+    }
+
+    func testUnicodeScalarOffsetsAndDefensiveFallback() throws {
+        let text = "😀飞书 12小时"
+        XCTAssertEqual(searchTextPieces(text, ranges: [.init(start: 1, end: 3), .init(start: 4, end: 8)]),
+                       [.init(text: "😀", matched: false), .init(text: "飞书", matched: true),
+                        .init(text: " ", matched: false), .init(text: "12小时", matched: true)])
+        let decomposed = "👨‍👩‍👧‍👦e\u{301}"
+        XCTAssertEqual(searchTextPieces(decomposed, ranges: [.init(start: 7, end: 9)]).last?.text, "e\u{301}")
+        for ranges: [SearchRange] in [
+            [.init(start: -1, end: 2)], [.init(start: 3, end: 2)], [.init(start: 1, end: 9)],
+            [.init(start: 1, end: 4), .init(start: 3, end: 5)], [.init(start: 4, end: 5), .init(start: 1, end: 2)]
+        ] {
+            XCTAssertEqual(searchTextPieces(text, ranges: ranges), [.init(text: text, matched: false)])
+        }
+        let invalid = try JSONDecoder().decode([SearchRange].self, from: Data("[{\"start\":\"bad\",\"end\":2},null]".utf8))
+        XCTAssertEqual(searchTextPieces(text, ranges: invalid), [.init(text: text, matched: false)])
+        let raw = "<script>😀飞书</script>"
+        XCTAssertEqual(searchTextPieces(raw, ranges: [.init(start: 9, end: 11)]).map(\.text).joined(), raw)
+    }
+
+    func testRequestUsesScalarLimitsAndLiteralEncoding() throws {
+        XCTAssertFalse(SearchRequest(query: "   ").valid)
+        XCTAssertFalse(SearchRequest(query: "a\0b").valid)
+        XCTAssertEqual(SearchRequest(query: " \u{200B} ").trimmed, "\u{200B}")
+        XCTAssertNotEqual(SearchRequest(query: "é"), SearchRequest(query: "e\u{301}"))
+        XCTAssertTrue(SearchRequest(query: " " + String(repeating: "😀", count: 200) + "\n").valid)
+        XCTAssertFalse(SearchRequest(query: String(repeating: "e\u{301}", count: 101)).valid)
+        let request = SearchRequest(query: "  A+B 飞书 %_\\  ", scope: .messages, channel: .manual)
+        let items = try XCTUnwrap(URLComponents(string: request.path)?.queryItems)
+        let params = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(params["q"], "A+B 飞书 %_\\")
+        XCTAssertEqual(params["scope"], "messages")
+        XCTAssertEqual(params["connector_kind"], "manual")
+        XCTAssertNil(params["bot_id"])
+        XCTAssertFalse(SearchRequest(query: "x").path.contains("connector_kind="))
+        XCTAssertTrue(request.path.contains("%2B"))
+    }
+
+    @MainActor func testPreviewSearchAllScopesFiltersAndExactNavigation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        await app.startPreview(includeGlobalSearch: true)
+        let before = app.conversations.count
+        XCTAssertFalse(app.sidebarConversations(for: "preview-member").contains(where: { $0.id == "preview-search-history" }))
+        XCTAssertFalse(app.sidebarConversations(for: "preview-manager").contains(where: { $0.id == "preview-search-closed" }))
+        let query = try await app.searchWorkspace(.init(query: "飞书 12小时"))
+        XCTAssertEqual(query.messages.count, 3)
+        XCTAssertEqual(query.projects.count, 2)
+        XCTAssertTrue(query.projects.allSatisfy { $0.matched_field == "context_note" })
+        let first = try XCTUnwrap(query.messages.first)
+        XCTAssertEqual(first.snippet.unicodeScalars.first, "😀")
+        XCTAssertEqual(searchTextPieces(first.snippet, ranges: first.highlights).filter(\.matched).map(\.text), ["飞书", "12小时"])
+        let sessionHits = try await app.searchWorkspace(.init(query: prefs.chinese ? "飞书 12小时" : "Feishu release", scope: .sessions))
+        XCTAssertEqual(sessionHits.sessions.count, 3)
+        XCTAssertEqual(sessionHits.counts["messages"], 0)
+        let english = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", scope: .messages, limit: 1))
+        XCTAssertEqual(english.messages.count, 1)
+        XCTAssertEqual(english.counts["messages"], 3)
+        XCTAssertEqual(english.counts["projects"], 0)
+        XCTAssertEqual(english.has_more["messages"], true)
+        let member = try await app.searchWorkspace(.init(query: "FEISHU RELEASE", botID: "preview-manager", channel: .feishu))
+        XCTAssertEqual(member.messages.map(\.id), ["preview-search-closed-message"])
+        XCTAssertNotNil(member.messages.first?.closed_at)
+        XCTAssertEqual(member.projects.count, 2)
+        let manual = try await app.searchWorkspace(.init(query: "飞书 12小时", scope: .messages, channel: .manual))
+        XCTAssertEqual(Set(manual.messages.map(\.id)), ["preview-search-current-message", "preview-search-history-message"])
+        let historic: SearchTarget = .conversation(botID: "preview-member", sessionID: "preview-search-history", messageID: "preview-search-history-message")
+        try await app.prepareSearchTarget(historic)
+        XCTAssertTrue(app.sidebarConversations(for: "preview-member").contains(where: { $0.id == "preview-search-history" }))
+        try await app.prepareSearchTarget(.conversation(botID: "preview-manager", sessionID: "preview-search-closed", messageID: nil))
+        XCTAssertTrue(app.sidebarConversations(for: "preview-manager").contains(where: { $0.id == "preview-search-closed" }))
+        XCTAssertEqual(app.conversations.count, before)
+        try await app.prepareSearchTarget(.project(kind: .project, id: "preview-project"))
+        try await app.prepareSearchTarget(.project(kind: .group, id: "preview-group"))
+        do {
+            try await app.prepareSearchTarget(.conversation(botID: "preview-member", sessionID: "preview-search-history", messageID: "missing"))
+            XCTFail("Missing result must not navigate")
+        } catch SkiffError.http(404, _) {}
+        XCTAssertEqual(app.conversations.count, before)
+    }
+
+    @MainActor func testAuthenticatedSearchAndUnloadedHistoryWireContract() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let botID = String(repeating: "a", count: 32), sessionID = String(repeating: "b", count: 32)
+        let projectID = String(repeating: "c", count: 32), messageID = String(repeating: "d", count: 32)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let old = ISO8601DateFormatter().string(from: .now.addingTimeInterval(-72 * 3600))
+        var closed = Conversation(id: sessionID, botID: botID, title: "Feishu release", lastMessageAt: old)
+        closed.closed_at = old; closed.connector_kind = .feishu
+        let bot = Bot(id: botID, name: "Member")
+        let message = ChatMessage(id: messageID, user: false, content: "😀Feishu release")
+        let search = SearchResponse(query: "Feishu release", terms: ["Feishu","release"], scope: "messages",
+            messages: [.init(message_id: messageID, session_id: sessionID, session_title: closed.title,
+                             bot_id: botID, bot_name: "Member", role: "assistant", connector_kind: .feishu,
+                             closed_at: old, snippet: message.content, highlights: [.init(start: 1, end: 7), .init(start: 8, end: 15)], created_at: old)],
+            counts: ["messages": 1, "sessions": 0, "projects": 0])
+        let lock = NSLock()
+        var deleted = false
+        var historyReads = 0
+        var pushRequests: [String] = []
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/nodes/register-device" { return (201, Data()) }
+            if path.hasPrefix("/push/v1/devices/") {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+                if request.httpMethod == "POST" {
+                    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                    XCTAssertEqual(fields["app_id"] as? String, "skiff")
+                    XCTAssertEqual(fields["push_token"] as? String, "abcd")
+                    XCTAssertEqual(fields["channel"] as? String, "apns")
+                    XCTAssertNil(fields["user_id"])
+                } else {
+                    XCTAssertEqual(request.httpMethod, "DELETE")
+                    XCTAssertEqual(request.url?.query, "app_id=skiff")
+                }
+                lock.withLock { pushRequests.append(request.httpMethod ?? "") }
+                return (204, Data())
+            }
+            if path == "/api/logout" { return (204, Data()) }
+            XCTAssertEqual(request.httpMethod, "GET", "Search navigation must not create a session")
+            if path.hasPrefix("/api/") { XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture") }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"account"]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data":[]]))
+            case "/api/v1/workspace":
+                var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
+                    "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
+                for key in ["items","projects","groups","skills","workers","sessions"] { snapshot[key] = [] }
+                return (200, MockProtocol.json(snapshot))
+            case "/api/v1/search":
+                XCTAssertEqual(query(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? "")["q"], "Feishu release")
+                XCTAssertEqual(query(request.url?.query ?? "")["connector_kind"], "feishu")
+                return (200, try JSONEncoder().encode(search))
+            case "/api/v1/bots/" + botID + "/sessions":
+                return (200, MockProtocol.json(["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode([closed]))]))
+            case "/api/v1/sessions/" + sessionID + "/messages":
+                let gone = lock.withLock { historyReads += 1; return deleted }
+                if gone { return (404, MockProtocol.json(["error":"not found"])) }
+                return (200, MockProtocol.json(["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode([message]))]))
+            case "/api/v1/projects/" + projectID:
+                return (200, try JSONEncoder().encode(Project(id: projectID, name: "Roadmap", code: "P-001", context_note: "Shared notes")))
+            default: XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        await app.setSceneActive(false)
+        XCTAssertTrue(app.conversations.isEmpty)
+        let response = try await app.searchWorkspace(.init(query: " Feishu release ", scope: .messages, botID: botID, channel: .feishu))
+        XCTAssertEqual(response.messages.first?.message_id, messageID)
+        let target: SearchTarget = .conversation(botID: botID, sessionID: sessionID, messageID: messageID)
+        try await app.prepareSearchTarget(target)
+        XCTAssertEqual(app.conversations.map(\.id), [sessionID])
+        XCTAssertEqual(app.conversations.first?.messages.map(\.id), [messageID])
+        XCTAssertNotNil(app.conversations.first?.closed_at)
+        XCTAssertTrue(app.sidebarConversations(for: botID).contains(where: { $0.id == sessionID }))
+        try await app.prepareSearchTarget(.project(kind: .project, id: projectID))
+        XCTAssertEqual(app.workspace.projects.first?.context_note, "Shared notes")
+        lock.withLock { deleted = true }
+        do {
+            try await app.prepareSearchTarget(target)
+            XCTFail("A cached but deleted result cannot open")
+        } catch SkiffError.http(404, _) {}
+        XCTAssertEqual(lock.withLock { historyReads }, 2)
+        XCTAssertEqual(app.conversations.count, 1)
+        lock.withLock { deleted = false }
+        await app.setSceneActive(true)
+        await app.navigatePush("skiff://bot/\(botID)/session/\(sessionID)")
+        XCTAssertEqual(app.navigationRequest, Destination(id: botID, conversation: sessionID))
+        lock.withLock { deleted = true }
+        await app.navigatePush("skiff://bot/\(botID)/session/\(sessionID)")
+        XCTAssertEqual(app.navigationRequest, Destination(id: "", conversation: nil))
+        await app.registerPushToken(Data([0xab, 0xcd]))?.value
+        await app.registerPushToken(Data([0xab, 0xcd]))?.value
+        await app.signOut()
+        XCTAssertEqual(lock.withLock { pushRequests }, ["POST", "DELETE"])
+        XCTAssertFalse(app.signedIn)
+    }
+
+    func testPreviewLongExcerptAndOverlappingMatches() {
+        let raw = String(repeating: "中", count: 180) + "😀Feishu release" + String(repeating: "后", count: 200)
+        let (snippet, highlights) = PreviewWorkspaceSearch.excerpt(raw, terms: ["FEISHU", "release", "shu"])
+        XCTAssertLessThanOrEqual(snippet.unicodeScalars.count, 160)
+        XCTAssertTrue(snippet.hasPrefix("…") && snippet.hasSuffix("…"))
+        XCTAssertEqual(searchTextPieces(snippet, ranges: highlights).filter(\.matched).map(\.text), ["Feishu", "release"])
+    }
+
+    @MainActor func testStage2WorkspaceActionSeparationAndAttention() throws {
+        let json = MockProtocol.json([
+            "kind": "worker-decision",
+            "workspace_action": [
+                "proposal_id": "prop-1",
+                "action": "update_skill",
+                "target_id": "skill-docs",
+                "affected_members": ["艾拉", "项目助手"]
+            ],
+            "worker_decision": [
+                "worker_id": "prop-1",
+                "question_id": "prop-1",
+                "kind": "decision",
+                "title": "确认工作台配置",
+                "summary": "「技术文档」",
+                "options": [["id": "confirm", "label": "确认", "style": "primary"], ["id": "cancel", "label": "取消"]]
+            ]
+        ])
+        let card = try JSONDecoder().decode(QuestionCard.self, from: json)
+        XCTAssertEqual(card.workspace_action?.proposal_id, "prop-1")
+        XCTAssertEqual(card.workspace_action?.affected_members, ["艾拉", "项目助手"])
+
+        var message = ChatMessage(id: "msg-prop-1", user: false, content: "")
+        message.question_card = card
+        XCTAssertNotNil(message.workspaceAction)
+        XCTAssertNil(message.workerDecision, "workspace_action cards must stay strictly separated from device worker_decision cards")
+        XCTAssertTrue(message.pendingCard)
+
+        var conversation = Conversation(id: "sess-1", botID: "bot-1", title: "Config", needsYou: true)
+        conversation.messages = [message]
+        XCTAssertEqual(conversation.pendingWorkspaceActions.map(\.id), ["msg-prop-1"])
+        XCTAssertTrue(conversation.pendingWorkerDecisions.isEmpty)
+        XCTAssertEqual(conversation.pendingCard?.id, "msg-prop-1")
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [], chinese: true).map(\.title), ["工作台配置确认"])
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [], chinese: false).map(\.title), ["Workspace configuration confirmation"])
+    }
+
+    @MainActor func testStage2WorkspaceActionRemoteEndpointsAnd409Handling() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        prefs.language = .zh
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let botID = "bot-stage2", sessionID = "sess-stage2", msgID = "msg-wa"
+        let action = WorkspaceAction(proposal_id: "prop-remote", action: "disable_device_agent", target_id: "agent-1", affected_members: ["项目助手"])
+        var cardMsg = ChatMessage(id: msgID, user: false, content: "")
+        cardMsg.question_card = QuestionCard(kind: "worker-decision", title: "确认工作台配置", name: "", description: "「Mac」「Codex」",
+                                             fields: [], selections: nil, workspace_action: action)
+        var convo = Conversation(id: sessionID, botID: botID, title: "Config", needsYou: true)
+        convo.messages = [cardMsg]
+        let encodedBots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: botID, name: "Member")]))
+        let encodedSessions = try JSONSerialization.jsonObject(with: JSONEncoder().encode([convo]))
+
+        let lock = NSLock()
+        var responseMode = "busy" // "busy" -> "expired" -> "confirm"
+        var calledPaths: [String] = []
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/nodes/register-device" { return (201, Data()) }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace", "/api/v1/workspace/delta":
+                return (200, MockProtocol.json([
+                    "cursor": "10",
+                    "bots": encodedBots,
+                    "sessions": encodedSessions,
+                    "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
+                    "items": [], "projects": [], "groups": [], "skills": [], "workers": []
+                ]))
+            case "/api/v1/sessions/" + sessionID + "/workspace-action":
+                XCTAssertEqual(request.httpMethod, "POST")
+                lock.withLock { calledPaths.append(path) }
+                let mode = lock.withLock { responseMode }
+                if mode == "busy" {
+                    return (409, MockProtocol.json(["code": "ACTIVE_WORKERS_EXIST", "error": "ACTIVE_WORKERS_EXIST"]))
+                } else if mode == "expired" {
+                    return (409, MockProtocol.json(["status": "expired", "error": "Configuration changed"]))
+                }
+                return (200, MockProtocol.json(["status": "confirmed"]))
+            default:
+                XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        await app.setSceneActive(false)
+
+        // 1) 409 ACTIVE_WORKERS_EXIST retains pending card and reports clear message
+        let busyErr = await app.answerWorkspaceAction(sessionID: sessionID, messageID: msgID, action: action, choice: "confirm")
+        XCTAssertEqual(busyErr, "设备智能体仍有任务执行，请等待结束或先停止执行。")
+        XCTAssertNil(app.conversations.first?.messages.first?.card_status)
+
+        // 2) 409 expired transitions card authoritatively to "expired"
+        lock.withLock { responseMode = "expired" }
+        let expiredErr = await app.answerWorkspaceAction(sessionID: sessionID, messageID: msgID, action: action, choice: "confirm")
+        XCTAssertEqual(expiredErr, "配置已变化，确认卡已失效，请重新提出。")
+        XCTAssertEqual(app.conversations.first?.messages.first?.card_status, "expired")
+        XCTAssertEqual(lock.withLock { calledPaths.count }, 2)
+    }
+
+    @MainActor func testStage2ProjectNodeRelationsAndValidation() async throws {
+        // Unicode code point & single-line validation
+        XCTAssertTrue(ProjectNodeRelation.isValidPurpose(""))
+        XCTAssertTrue(ProjectNodeRelation.isValidPurpose(String(repeating: "测", count: 200)))
+        XCTAssertTrue(ProjectNodeRelation.isValidPurpose(String(repeating: "😀", count: 200)))
+        XCTAssertFalse(ProjectNodeRelation.isValidPurpose(String(repeating: "测", count: 201)))
+        XCTAssertFalse(ProjectNodeRelation.isValidPurpose("第一行\n第二行"))
+        XCTAssertFalse(ProjectNodeRelation.isValidPurpose("line1\u{2028}line2"))
+
+        // Remote GET/PATCH contract (never POST/DELETE)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
+        _ = try await repo.auth.restore()
+
+        var methods: [String] = []
+        MockProtocol.respond = { request in
+            methods.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+            if request.httpMethod == "GET" && request.url?.path == "/api/v1/projects/p1/nodes" {
+                return (200, MockProtocol.json([["project_id": "p1", "node_id": "n1", "node_name": "Mac", "relation_description": "Build"]]))
+            }
+            if request.httpMethod == "PATCH" && request.url?.path == "/api/v1/projects/p1/nodes/n1" {
+                return (200, MockProtocol.json(["project_id": "p1", "node_id": "n1", "node_name": "Mac", "relation_description": ""]))
+            }
+            XCTFail("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")")
+            return (500, Data())
+        }
+        defer { MockProtocol.respond = nil }
+
+        let list = try await repo.projectNodeRelations("p1")
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list.first?.relation_description, "Build")
+        let cleared = try await repo.saveProjectNodeRelation(projectID: "p1", nodeID: "n1", description: "")
+        XCTAssertEqual(cleared.relation_description, "")
+        XCTAssertEqual(methods, ["GET /api/v1/projects/p1/nodes", "PATCH /api/v1/projects/p1/nodes/n1"])
+    }
+
+    @MainActor func testStage2PreviewTasksActivitiesActionsAndWorkspaceCards() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        prefs.language = .zh
+        let state = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        await state.startPreview(includeStage2: true)
+
+        let pInd = try XCTUnwrap(state.workspace.projects.first { $0.id == "preview-independent" })
+        let pGrp = try XCTUnwrap(state.workspace.projects.first { $0.id == "preview-project" })
+        XCTAssertTrue(state.workspace.hasStructuredTasks(for: pInd))
+        XCTAssertTrue(state.workspace.hasStructuredTasks(for: pGrp))
+
+        // Same session owns parallel tasks across two different projects
+        let indTasks = state.workspace.activeTasks(for: pInd)
+        let grpTasks = state.workspace.activeTasks(for: pGrp)
+        XCTAssertEqual(indTasks.count, 3)
+        XCTAssertEqual(grpTasks.count, 1)
+        XCTAssertEqual(indTasks.first?.session_id, "session-stage2-shared")
+        XCTAssertEqual(grpTasks.first?.session_id, "session-stage2-shared")
+
+        // All 3 nested activity types + independent unlinked activities
+        let nestedTypes = Set(indTasks.flatMap(\.activities).map(\.activity_type))
+        XCTAssertEqual(nestedTypes, Set(["device_run", "collaboration", "needs_you"]))
+        XCTAssertEqual(state.workspace.independentActivities(for: pInd).count, 1)
+        XCTAssertEqual(state.workspace.independentActivities(for: pGrp).count, 1)
+
+        // Past history loading
+        let historyBefore = try await state.loadProjectTasksHistory(pInd.id)
+        XCTAssertEqual(historyBefore.map(\.id), ["task-stage2-history"])
+
+        // Edit task
+        let editErr = await state.editProjectTask("task-stage2-docs", title: "整理上线检查清单", summary: "全部检查已汇总。")
+        XCTAssertNil(editErr)
+        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.tasks?.first(where: { $0.id == "task-stage2-docs" })?.title, "整理上线检查清单")
+
+        // Complete task moves it out of active into history
+        let completeErr = await state.completeProjectTask("task-stage2-docs")
+        XCTAssertNil(completeErr)
+        let historyAfterComplete = try await state.loadProjectTasksHistory(pInd.id)
+        XCTAssertTrue(historyAfterComplete.contains { $0.id == "task-stage2-docs" && $0.status == "done" })
+
+        // Cancel task with active device_run keeps worker running and emits 5s warning toast
+        let cancelErr = await state.cancelProjectTask("task-stage2-release")
+        XCTAssertNil(cancelErr)
+        XCTAssertTrue(state.workspace.workers.first(where: { $0.id == "worker-stage2-run" })?.active == true)
+        XCTAssertTrue(state.operationToasts.contains { $0.title.contains("设备仍在执行") && $0.displayDurationMs == 5000 })
+
+        // Device purpose add, edit, clear
+        let addPurposeErr = await state.saveProjectNodeRelation(projectID: pInd.id, nodeID: "preview-ios", description: "真机体验与推送验证")
+        XCTAssertNil(addPurposeErr)
+        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.node_relations?.first(where: { $0.node_id == "preview-ios" })?.relation_description, "真机体验与推送验证")
+        let clearPurposeErr = await state.saveProjectNodeRelation(projectID: pInd.id, nodeID: "preview-ios", description: "")
+        XCTAssertNil(clearPurposeErr)
+        XCTAssertEqual(state.workspace.projects.first(where: { $0.id == pInd.id })?.node_relations?.first(where: { $0.node_id == "preview-ios" })?.relation_description, "")
+
+        // Workspace action preview samples: 409 busy conflict, 409 expired, confirm, cancel
+        let disableAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-disable" })?.messages.last?.workspaceAction)
+        let busyErr = await state.answerWorkspaceAction(sessionID: "session-stage2-disable", messageID: "workspace-stage2-disable", action: disableAction, choice: "confirm")
+        XCTAssertEqual(busyErr, "设备智能体仍有任务执行，请等待结束或先停止执行。")
+        XCTAssertNil(state.conversations.first(where: { $0.id == "session-stage2-disable" })?.messages.last?.card_status)
+
+        let expiredAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-expired" })?.messages.last?.workspaceAction)
+        let expErr = await state.answerWorkspaceAction(sessionID: "session-stage2-expired", messageID: "workspace-stage2-expired", action: expiredAction, choice: "confirm")
+        XCTAssertEqual(expErr, "配置已变化，确认卡已失效，请重新提出。")
+        XCTAssertEqual(state.conversations.first(where: { $0.id == "session-stage2-expired" })?.messages.last?.card_status, "expired")
+
+        let updateAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-shared" })?.messages.last?.workspaceAction)
+        let confirmErr = await state.answerWorkspaceAction(sessionID: "session-stage2-shared", messageID: "workspace-stage2-update", action: updateAction, choice: "confirm")
+        XCTAssertNil(confirmErr)
+        XCTAssertEqual(state.conversations.first(where: { $0.id == "session-stage2-shared" })?.messages.last?.card_status, "confirmed")
+
+        let deleteAction = try XCTUnwrap(state.conversations.first(where: { $0.id == "session-stage2-delete" })?.messages.last?.workspaceAction)
+        let cancelCardErr = await state.answerWorkspaceAction(sessionID: "session-stage2-delete", messageID: "workspace-stage2-delete", action: deleteAction, choice: "cancel")
+        XCTAssertNil(cancelCardErr)
+        XCTAssertEqual(state.conversations.first(where: { $0.id == "session-stage2-delete" })?.messages.last?.card_status, "canceled")
+
+        // Task & activity jump to source session
+        await state.openProjectTask(grpTasks[0])
+        XCTAssertEqual(state.navigationRequest?.conversation, "session-stage2-shared")
+        await state.openProjectActivity(state.workspace.independentActivities(for: pInd)[0])
+        XCTAssertEqual(state.navigationRequest?.conversation, "session-stage2-shared")
+    }
+
+    @MainActor func testStage2SSETaskUpdatedRefreshesProjectsDomainAndHistoryRevision() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+
+        let lock = NSLock()
+        var deltaQueries: [String] = []
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/nodes/register-device" { return (201, Data()) }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json([
+                    "cursor": "1",
+                    "bots": [], "sessions": [], "items": [], "projects": [], "groups": [], "skills": [], "workers": [],
+                    "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
+                ]))
+            case "/api/v1/workspace/delta":
+                lock.withLock { deltaQueries.append(request.url?.query ?? "") }
+                return (200, MockProtocol.json(["cursor": "2", "projects": []]))
+            default:
+                XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        let revBefore = app.projectHistoryRevision
+        let taskEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "evt-task-1", "type": "task.updated", "user_id": "account",
+            "resource_type": "task", "resource_id": "t1", "occurred_at": "2026-12-10T01:00:00Z", "payload": [:]
+        ]))
+        XCTAssertTrue(taskEvent.refreshesProjects)
+        await app.receiveWorkspaceEvent(taskEvent)
+        for _ in 0..<40 where app.projectHistoryRevision == revBefore {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertGreaterThan(app.projectHistoryRevision, revBefore)
+        XCTAssertTrue(lock.withLock { deltaQueries.contains { $0.contains("domains=projects") || $0.contains("projects") } })
+        await app.setSceneActive(false)
+    }
+}
+
+final class ProjectTaskReopenTests: XCTestCase {
+    @MainActor func testReopenRepositoryContractForBothTerminalStatuses() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
+        _ = try await repo.auth.restore()
+        let lock = NSLock()
+        var paths: [String] = []
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            lock.withLock { paths.append(path) }
+            XCTAssertEqual(request.httpMethod, "POST")
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+            let done = path == "/api/v1/tasks/task-done/reopen"
+            XCTAssertEqual(fields, done ? [:] : ["summary": "Resume"])
+            return (200, MockProtocol.json([
+                "id": done ? "task-done" : "task-canceled", "project_id": "p1", "title": "Task",
+                "summary": done ? "Original" : "Resume", "status": "doing",
+                "updated_at": "2026-12-10T05:00:00Z", "closed_at": NSNull(),
+                "has_active_workers": !done, "activities": []
+            ]))
+        }
+        defer { MockProtocol.respond = nil }
+        let done = try await repo.reopenProjectTask(id: "task-done")
+        let canceled = try await repo.reopenProjectTask(id: "task-canceled", summary: "Resume")
+        XCTAssertEqual(lock.withLock { paths }, ["/api/v1/tasks/task-done/reopen", "/api/v1/tasks/task-canceled/reopen"])
+        XCTAssertEqual(done.task.summary, "Original")
+        XCTAssertEqual(canceled.task.summary, "Resume")
+        XCTAssertFalse(done.has_active_workers)
+        XCTAssertTrue(canceled.has_active_workers)
+        for result in [done, canceled] {
+            XCTAssertEqual(result.task.status, "doing")
+            XCTAssertNil(result.task.closed_at)
+            XCTAssertEqual(result.task.updated_at, "2026-12-10T05:00:00Z")
+        }
+    }
+
+    @MainActor func testRemoteReopenUpdatesAllProjectionsAndCacheWithoutDuplicateRequests() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        prefs.language = .en
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let oldStamp = "2026-12-10T01:00:00Z"
+        let newStamp = "2026-12-10T05:00:00Z"
+        let active = ProjectTask(id: "task-active", project_id: "p1", title: "Active", status: "doing", updated_at: oldStamp)
+        let done = ProjectTask(id: "task-done", project_id: "p1", title: "Done", summary: "Old summary", status: "done", updated_at: oldStamp, closed_at: oldStamp)
+        let canceled = ProjectTask(id: "task-canceled", project_id: "p1", title: "Canceled", status: "canceled", updated_at: oldStamp, closed_at: oldStamp,
+            activities: [.init(id: "run-1", activity_type: "device_run", status: "running")])
+        func jsonObject<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        let snapshot = try MockProtocol.json([
+            "cursor": "1", "bots": [], "sessions": [], "groups": [], "skills": [], "workers": [],
+            "items": jsonObject([Item(id: done.id, status: "done", project_id: "p1"), Item(id: canceled.id, status: "canceled", project_id: "p1")]),
+            "projects": jsonObject([Project(id: "p1", name: "Project", tasks: [active], activities: [])]),
+            "tasks": jsonObject([active]), "activities": [],
+            "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
+        ])
+        let lock = NSLock()
+        var posts: [String] = []
+        var rejectCanceled = true
+        var serverRows = [active, done, canceled]
+        MockProtocol.respond = { request in
+            switch request.url?.path ?? "" {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/workspace": return (200, snapshot)
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/notifications/stream": return (503, Data())
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/projects/p1/tasks":
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(request.url?.query, "status=all")
+                let rows = lock.withLock { serverRows }
+                return (200, try JSONEncoder().encode(TaskProjection(tasks: rows, activities: [])))
+            case "/api/v1/tasks/task-done/reopen", "/api/v1/tasks/task-canceled/reopen":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let taskID = request.url!.pathComponents[4]
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                let rejected = lock.withLock {
+                    posts.append(taskID)
+                    return taskID == canceled.id && rejectCanceled
+                }
+                if rejected { return (503, Data()) }
+                // Keep the first request in flight long enough to exercise double-tap prevention.
+                Thread.sleep(forTimeInterval: 0.2)
+                let row = lock.withLock {
+                    let index = serverRows.firstIndex { $0.id == taskID }!
+                    serverRows[index].status = "doing"
+                    serverRows[index].closed_at = nil
+                    serverRows[index].updated_at = newStamp
+                    if let summary = fields["summary"] { serverRows[index].summary = summary }
+                    return serverRows[index]
+                }
+                var result = try XCTUnwrap(jsonObject(row) as? [String: Any])
+                result["closed_at"] = NSNull()
+                result["has_active_workers"] = taskID == canceled.id
+                return (200, MockProtocol.json(result))
+            default:
+                XCTFail("Unexpected request: \(request.url?.absoluteString ?? "")")
+                return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.restore()
+        await app.setSceneActive(false)
+        let firstHistory = try await app.loadProjectTasksHistory("p1")
+        XCTAssertEqual(firstHistory, [done, canceled])
+        let before = app.workspace
+        let beforeRevision = app.projectHistoryRevision
+        let failed = await app.reopenProjectTask(canceled.id)
+        XCTAssertEqual(failed, "Could not save. Try again later.")
+        XCTAssertEqual(app.workspace, before)
+        XCTAssertEqual(app.projectHistoryRevision, beforeRevision)
+        XCTAssertTrue(app.taskActionsInFlight.isEmpty)
+
+        let first = Task { await app.reopenProjectTask(done.id) }
+        for _ in 0..<20 where !app.taskActionsInFlight.contains(done.id) { await Task.yield() }
+        XCTAssertTrue(app.taskActionsInFlight.contains(done.id))
+        _ = await app.reopenProjectTask(done.id)
+        let firstError = await first.value
+        XCTAssertNil(firstError)
+        XCTAssertEqual(lock.withLock { posts }, [canceled.id, done.id])
+        XCTAssertEqual(app.workspace.projectTaskHistory["p1"], [canceled])
+        let current = try XCTUnwrap(app.workspace.projects.first)
+        let reopened = try XCTUnwrap(app.workspace.activeTasks(for: current).first(where: { $0.id == done.id }))
+        XCTAssertEqual(reopened.status, "doing")
+        XCTAssertEqual(reopened.summary, done.summary)
+        XCTAssertNil(reopened.closed_at)
+        XCTAssertEqual(reopened.updated_at, newStamp)
+        XCTAssertEqual(app.workspace.tasks?.first(where: { $0.id == done.id }), reopened)
+        XCTAssertEqual(app.workspace.items.first(where: { $0.id == done.id })?.status, "doing")
+        XCTAssertGreaterThan(app.projectHistoryRevision, beforeRevision)
+
+        lock.withLock { rejectCanceled = false }
+        let secondError = await app.reopenProjectTask(canceled.id, summary: "Restarted")
+        XCTAssertNil(secondError)
+        XCTAssertEqual(app.workspace.projectTaskHistory["p1"], [])
+        let second = try XCTUnwrap(app.workspace.projects.first?.tasks?.first(where: { $0.id == canceled.id }))
+        XCTAssertEqual(second.status, "doing")
+        XCTAssertEqual(second.summary, "Restarted")
+        XCTAssertNil(second.closed_at)
+        XCTAssertEqual(second.activities, canceled.activities)
+        XCTAssertEqual(app.workspace.tasks?.first(where: { $0.id == canceled.id }), second)
+        XCTAssertEqual(Set(app.workspace.projects.first?.tasks?.map(\.id) ?? []), [active.id, done.id, canceled.id])
+        let refreshedHistory = try await app.loadProjectTasksHistory("p1")
+        XCTAssertTrue(refreshedHistory.isEmpty)
+        XCTAssertTrue(app.taskActionsInFlight.isEmpty)
+    }
+
+    @MainActor func testPreviewReopensDoneAndCanceledWithoutStoppingWorker() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        prefs.language = .zh
+        let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+        await app.startPreview(includeStage2: true)
+        let projectID = "preview-independent"
+        let done = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first)
+        let cancelError = await app.cancelProjectTask("task-stage2-release")
+        XCTAssertNil(cancelError)
+        let canceled = try XCTUnwrap(app.workspace.projectTaskHistory[projectID]?.first(where: { $0.id == "task-stage2-release" }))
+        XCTAssertEqual(canceled.status, "canceled")
+        XCTAssertNotNil(canceled.closed_at)
+        let before = app.workspace
+        let missing = await app.reopenProjectTask("missing")
+        XCTAssertEqual(missing, "任务已不存在。")
+        XCTAssertEqual(app.workspace, before)
+        for historical in [done, canceled] {
+            let err = await app.reopenProjectTask(historical.id, summary: "继续推进")
+            XCTAssertNil(err)
+            let project = try XCTUnwrap(app.workspace.projects.first(where: { $0.id == projectID }))
+            let task = try XCTUnwrap(app.workspace.activeTasks(for: project).first(where: { $0.id == historical.id }))
+            XCTAssertEqual(task.status, "doing")
+            XCTAssertNil(task.closed_at)
+            XCTAssertEqual(task.summary, "继续推进")
+            XCTAssertGreaterThanOrEqual(task.updated_at, historical.updated_at)
+            XCTAssertEqual(task.activities, historical.activities)
+            XCTAssertEqual(app.workspace.tasks?.first(where: { $0.id == task.id }), task)
+            XCTAssertFalse(app.workspace.projectTaskHistory[projectID]?.contains(where: { $0.id == task.id }) ?? true)
+        }
+        let history = try await app.loadProjectTasksHistory(projectID)
+        XCTAssertTrue(history.isEmpty)
+        XCTAssertTrue(app.workspace.workers.first(where: { $0.id == "worker-stage2-run" })?.active == true)
+        XCTAssertTrue(app.operationToasts.contains(where: { $0.title == "任务已重新打开" }))
+    }
+}
+
+final class PushIntegrationTests: XCTestCase {
+    func testPushDeepLinkValidationAndForegroundSuppression() {
+        let link = SkiffPushLink("skiff://bot/bot1/session/session1")
+        XCTAssertEqual(link, .conversation(bot: "bot1", session: "session1"))
+        XCTAssertTrue(link.suppress(activeSession: "session1"))
+        XCTAssertFalse(link.suppress(activeSession: "session2"))
+        for raw in ["skiff://home", "https://bot/bot1/session/session1", "skiff://bot/bot/session/a%2Fb", "skiff://bot/bot/session/session?x=1"] {
+            XCTAssertEqual(SkiffPushLink(raw), .home)
+        }
+    }
+}
+
+final class MemorySaveHintTests: XCTestCase {
+    private func makeEvent(id: String = "101", resourceID: String = "session-a", payload: [String: Any]) throws -> WorkspaceEvent {
+        try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": id,
+            "type": "memory.save.status",
+            "user_id": "account",
+            "resource_type": "session",
+            "resource_id": resourceID,
+            "occurred_at": "2026-12-10T02:00:00Z",
+            "payload": payload
+        ]))
+    }
+
+    func testMemorySaveStatusPayloadDecoding() throws {
+        let saved = try makeEvent(payload: [
+            "bot_id": "bot-1",
+            "session_id": "session-a",
+            "status": "saved",
+            "changed": true,
+            "count": 2,
+            "summary": "新增：长期规则；更正：旧偏好"
+        ])
+        XCTAssertEqual(saved.type, "memory.save.status")
+        XCTAssertEqual(saved.payload.bot_id, "bot-1")
+        XCTAssertEqual(saved.payload.session_id, "session-a")
+        XCTAssertEqual(saved.payload.status, "saved")
+        XCTAssertEqual(saved.payload.changed, true)
+        XCTAssertEqual(saved.payload.count, 2)
+        XCTAssertEqual(saved.payload.summary, "新增：长期规则；更正：旧偏好")
+        XCTAssertNil(saved.payload.notification)
+        XCTAssertNil(saved.payload.toast)
+
+        let saving = try makeEvent(id: "102", resourceID: "session-fallback", payload: [
+            "bot_id": "bot-1",
+            "status": "saving",
+            "changed": false
+        ])
+        XCTAssertEqual(saving.payload.status, "saving")
+        XCTAssertEqual(saving.payload.changed, false)
+        XCTAssertNil(saving.payload.session_id)
+        XCTAssertNil(saving.payload.count)
+        XCTAssertNil(saving.payload.summary)
+    }
+
+    @MainActor func testMemorySaveSavingToSavedAutoClearsAndRemainsTransient() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        var restCalls = 0
+        MockProtocol.respond = { _ in restCalls += 1; return (500, Data()) }
+        defer { MockProtocol.respond = nil }
+
+        let app = AppState(preferences: prefs, gateway: gateway, store: MemoryStore(),
+                           transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        XCTAssertEqual(app.memorySaveSavingTimeout, .seconds(90))
+        XCTAssertEqual(app.memorySaveSavedDuration, .seconds(3))
+        app.memorySaveSavedDuration = .milliseconds(120)
+
+        let defaultsBefore = storage.defaults.dictionaryRepresentation().keys.sorted()
+
+        await app.receiveWorkspaceEvent(try makeEvent(id: "1", resourceID: "session-a", payload: [
+            "bot_id": "bot-1", "session_id": "session-a", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
+        XCTAssertTrue(app.pendingNotifications.isEmpty)
+        XCTAssertTrue(app.operationToasts.isEmpty)
+        XCTAssertFalse(app.hasPendingNotifications)
+        XCTAssertEqual(restCalls, 0)
+
+        await app.receiveWorkspaceEvent(try makeEvent(id: "2", resourceID: "session-a", payload: [
+            "bot_id": "bot-1", "session_id": "session-a", "status": "saved",
+            "changed": true, "count": 2, "summary": "新增：长期规则；更正：旧偏好"
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "新增：长期规则；更正：旧偏好"))
+        XCTAssertTrue(app.pendingNotifications.isEmpty)
+        XCTAssertTrue(app.operationToasts.isEmpty)
+
+        for _ in 0..<40 where app.memorySaveHint(for: "session-a") != nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNil(app.memorySaveHint(for: "session-a"))
+
+        // saved with changed == false clears immediately like idle
+        await app.receiveWorkspaceEvent(try makeEvent(id: "3", resourceID: "session-a", payload: [
+            "bot_id": "bot-1", "session_id": "session-a", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
+        await app.receiveWorkspaceEvent(try makeEvent(id: "4", resourceID: "session-a", payload: [
+            "bot_id": "bot-1", "session_id": "session-a", "status": "saved", "changed": false
+        ]))
+        XCTAssertNil(app.memorySaveHint(for: "session-a"))
+        XCTAssertEqual(storage.defaults.dictionaryRepresentation().keys.sorted(), defaultsBefore)
+        XCTAssertEqual(restCalls, 0)
+    }
+
+    @MainActor func testMemorySaveSavingToIdleClearsImmediately() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults),
+                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
+
+        await app.receiveWorkspaceEvent(try makeEvent(id: "10", resourceID: "session-idle", payload: [
+            "bot_id": "bot-1", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-idle"), .saving)
+
+        await app.receiveWorkspaceEvent(try makeEvent(id: "11", resourceID: "session-idle", payload: [
+            "bot_id": "bot-1", "session_id": "session-idle", "status": "idle", "changed": false
+        ]))
+        XCTAssertNil(app.memorySaveHint(for: "session-idle"))
+    }
+
+    @MainActor func testMemorySaveFallbackTimeoutExpiresAndSupersedingEventCancelsOldTimer() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults),
+                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
+        app.memorySaveSavingTimeout = .milliseconds(120)
+        app.memorySaveSavedDuration = .seconds(5)
+
+        // 1. Stuck saving auto-clears after fallback timeout (90s default)
+        await app.receiveWorkspaceEvent(try makeEvent(id: "20", resourceID: "session-timeout", payload: [
+            "bot_id": "bot-1", "session_id": "session-timeout", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-timeout"), .saving)
+        for _ in 0..<40 where app.memorySaveHint(for: "session-timeout") != nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertNil(app.memorySaveHint(for: "session-timeout"))
+
+        // 2. Superseding saved event cancels the older saving fallback timer
+        app.memorySaveSavingTimeout = .milliseconds(140)
+        await app.receiveWorkspaceEvent(try makeEvent(id: "21", resourceID: "session-replace", payload: [
+            "bot_id": "bot-1", "session_id": "session-replace", "status": "saving", "changed": false
+        ]))
+        try await Task.sleep(for: .milliseconds(60))
+        await app.receiveWorkspaceEvent(try makeEvent(id: "22", resourceID: "session-replace", payload: [
+            "bot_id": "bot-1", "session_id": "session-replace", "status": "saved", "changed": true, "count": 1, "summary": "保留新状态"
+        ]))
+        try await Task.sleep(for: .milliseconds(140))
+        XCTAssertEqual(app.memorySaveHint(for: "session-replace"), .saved(summary: "保留新状态"))
+        app.clearMemorySaveHints()
+    }
+
+    @MainActor func testMemorySaveCrossSessionIsolation() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults),
+                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
+
+        await app.receiveWorkspaceEvent(try makeEvent(id: "30", resourceID: "session-a", payload: [
+            "bot_id": "bot-1", "session_id": "session-a", "status": "saving", "changed": false
+        ]))
+        await app.receiveWorkspaceEvent(try makeEvent(id: "31", resourceID: "session-b", payload: [
+            "bot_id": "bot-2", "session_id": "session-b", "status": "saved", "changed": true, "count": 1, "summary": "仅会话 B"
+        ]))
+
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
+        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B"))
+        XCTAssertNil(app.memorySaveHint(for: "session-c"))
+
+        await app.receiveWorkspaceEvent(try makeEvent(id: "32", resourceID: "session-a", payload: [
+            "bot_id": "bot-1", "session_id": "session-a", "status": "idle", "changed": false
+        ]))
+        XCTAssertNil(app.memorySaveHint(for: "session-a"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B"))
+        app.clearMemorySaveHints()
+    }
+
+    @MainActor func testMemorySaveClearedOnSSEReconnectDisconnectExpireAndSignOut() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let session = AuthSession(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
+        store.session = session
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+
+        let ready = "event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n"
+        let saveData = String(decoding: MockProtocol.json([
+            "event_id": "5001", "type": "memory.save.status", "user_id": "account",
+            "resource_type": "session", "resource_id": "session-sse",
+            "occurred_at": "2026-12-10T02:00:00Z",
+            "payload": ["bot_id": "bot-1", "session_id": "session-sse", "status": "saving", "changed": false]
+        ]), as: UTF8.self)
+        let saveFrame = "event: memory.save.status\nid: 5001\ndata: \(saveData)\n\n"
+
+        let lock = NSLock()
+        var streamCalls = 0
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/logout": return (200, Data())
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json([
+                    "cursor": "1",
+                    "bots": [], "sessions": [], "items": [], "projects": [], "groups": [], "skills": [], "workers": [],
+                    "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
+                ]))
+            case "/api/v1/workspace/delta":
+                return (200, MockProtocol.json(["cursor": "1"]))
+            case "/notifications/stream":
+                let n = lock.withLock { streamCalls += 1; return streamCalls }
+                if n == 1 { return (200, Data((ready + saveFrame).utf8)) }
+                return (503, Data())
+            default:
+                XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        var observedSaving = false
+        var observedClearedAfterSaving = false
+        let sub = app.$memorySaveHints.sink { hints in
+            if hints["session-sse"] == .saving { observedSaving = true }
+            else if observedSaving && hints.isEmpty { observedClearedAfterSaving = true }
+        }
+        defer { sub.cancel() }
+
+        await app.restore()
+        for _ in 0..<80 where !observedClearedAfterSaving {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(observedSaving, "SSE stream should populate transient saving hint")
+        XCTAssertTrue(observedClearedAfterSaving, "SSE disconnect should clear transient saving hint")
+
+        // Explicit .ready signal clears any prior transient hint
+        await app.receiveWorkspaceEvent(try makeEvent(id: "5002", resourceID: "session-ready", payload: [
+            "bot_id": "bot-1", "session_id": "session-ready", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-ready"), .saving)
+        await app.handleNotificationSignal(.ready, session: session)
+        XCTAssertNil(app.memorySaveHint(for: "session-ready"))
+
+        // Explicit .disconnected signal clears any prior transient hint
+        await app.receiveWorkspaceEvent(try makeEvent(id: "5003", resourceID: "session-disc", payload: [
+            "bot_id": "bot-1", "session_id": "session-disc", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-disc"), .saving)
+        await app.handleNotificationSignal(.disconnected, session: session)
+        XCTAssertNil(app.memorySaveHint(for: "session-disc"))
+
+        // Explicit .expired signal clears hints and signs out
+        await app.receiveWorkspaceEvent(try makeEvent(id: "5004", resourceID: "session-exp", payload: [
+            "bot_id": "bot-1", "session_id": "session-exp", "status": "saving", "changed": false
+        ]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-exp"), .saving)
+        await app.handleNotificationSignal(.expired, session: session)
+        XCTAssertNil(app.memorySaveHint(for: "session-exp"))
+        XCTAssertFalse(app.signedIn)
+
+        // Sign out clears preview/active hints cleanly too
+        await app.startPreview(includeMemoryHint: true)
+        XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
+        await app.signOut()
+        XCTAssertTrue(app.memorySaveHints.isEmpty)
+    }
+
+    @MainActor func testPreviewMemoryHintFixtureLeavesDefaultPreviewClean() async {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
+
+        await app.startPreview()
+        XCTAssertTrue(app.memorySaveHints.isEmpty)
+        XCTAssertFalse(app.conversations.contains { $0.id == "preview-memory-saving" })
+
+        await app.startPreview(includeMemoryHint: true)
+        XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
+        if case .saved(let summary) = app.memorySaveHint(for: "preview-memory-saved") {
+            XCTAssertFalse((summary ?? "").isEmpty)
+        } else {
+            XCTFail("Expected saved memory hint in preview fixture")
+        }
+        XCTAssertNil(app.memorySaveHint(for: "preview-memory-idle"))
+        XCTAssertTrue(app.pendingNotifications.isEmpty)
+        await app.signOut()
+    }
+}
+
+final class SoftAvatarTests: XCTestCase {
+    func testBundleCatalogAndLegacyNormalization() throws {
+        let catalog = SoftAvatarCatalog.shared
+        XCTAssertEqual(catalog.avatars.count, 24)
+        XCTAssertEqual(catalog.avatars.map(\.shape), Array(0..<24))
+        XCTAssertEqual(catalog.legacyMapping.count, 20)
+        XCTAssertEqual(Set(catalog.legacyMapping.values).count, 20)
+        XCTAssertEqual(catalog.normalize("mascot:A1"), "mascot:cloudlet")
+        XCTAssertEqual(catalog.normalize("mascot:H1"), "mascot:cat")
+        XCTAssertEqual(catalog.normalize("mascot:T1"), "mascot:panda")
+        XCTAssertEqual(catalog.normalize(nil), "mascot:cloudlet")
+        XCTAssertEqual(catalog.normalize("unknown"), "mascot:cloudlet")
+        for (legacy, canonical) in catalog.legacyMapping {
+            XCTAssertEqual(catalog.normalize(legacy), canonical)
+            XCTAssertNotNil(catalog.avatar(legacy))
+        }
+        for avatar in catalog.avatars {
+            XCTAssertEqual(catalog.normalize(avatar.canonicalID), avatar.canonicalID)
+            let small = try XCTUnwrap(catalog.image(avatar.canonicalID)?.cgImage)
+            let big = try XCTUnwrap(catalog.image(avatar.canonicalID, highResolution: true)?.cgImage)
+            XCTAssertEqual(small.width, 256)
+            XCTAssertEqual(small.height, 256)
+            XCTAssertEqual(big.width, 512)
+            XCTAssertEqual(big.height, 512)
+            let flat = try XCTUnwrap(catalog.flatImage(avatar.canonicalID)?.cgImage)
+            let flatLarge = try XCTUnwrap(catalog.flatImage(avatar.canonicalID, highResolution: true)?.cgImage)
+            XCTAssertEqual(flat.width, 256)
+            XCTAssertEqual(flat.height, 256)
+            XCTAssertEqual(flatLarge.width, 512)
+            XCTAssertEqual(flatLarge.height, 512)
+            let bytes = try XCTUnwrap(catalog.flatData(avatar.canonicalID))
+            XCTAssertNotEqual(bytes, catalog.data(avatar.canonicalID))
+            let entry = try XCTUnwrap(catalog.assets.first { $0.id == avatar.canonicalID })
+            XCTAssertTrue(BotAvatarCache.validImage(bytes, filename: entry.filename))
+        }
+        XCTAssertEqual(catalog.assets.count, 25)
+        XCTAssertEqual(catalog.choices(ella: false).count, 24)
+        XCTAssertFalse(catalog.choices(ella: false).contains { $0.id == SoftAvatarCatalog.ellaID })
+        XCTAssertEqual(catalog.choices(ella: true).first?.id, SoftAvatarCatalog.ellaID)
+        XCTAssertNil(catalog.avatar(SoftAvatarCatalog.ellaID))
+        XCTAssertEqual(catalog.normalize(SoftAvatarCatalog.ellaID), SoftAvatarCatalog.ellaID)
+        let ella = try XCTUnwrap(catalog.flatImage(SoftAvatarCatalog.ellaID)?.cgImage)
+        XCTAssertEqual(ella.width, 256)
+        XCTAssertEqual(ella.height, 256)
+    }
+
+    func testPNGCacheValidationAndDiskReuse() async throws {
+        let bytes = try XCTUnwrap(SoftAvatarCatalog.shared.data("mascot:cloudlet"))
+        func filename(_ bytes: Data) -> String {
+            "cloudlet-" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() + ".png"
+        }
+        let name = filename(bytes)
+        XCTAssertEqual(BotAvatarCache.mimeType(for: name), "image/png")
+        XCTAssertTrue(BotAvatarCache.validImage(bytes, filename: name))
+        XCTAssertFalse(BotAvatarCache.validImage(bytes, filename: "cloudlet-" + String(repeating: "0", count: 64) + ".png"))
+        XCTAssertFalse(BotAvatarCache.validFilename("../" + name))
+        XCTAssertFalse(BotAvatarCache.validFilename(name + "\n"))
+        XCTAssertFalse(BotAvatarCache.validFilename("Cloudlet-" + String(repeating: "0", count: 64) + ".png"))
+        let invalid = Data(repeating: 0, count: bytes.count)
+        XCTAssertFalse(BotAvatarCache.validImage(invalid, filename: filename(invalid)))
+        var atLimit = bytes
+        atLimit.append(Data(repeating: 0, count: 262_144 - bytes.count))
+        XCTAssertTrue(BotAvatarCache.validImage(atLimit, filename: filename(atLimit)))
+        atLimit.append(0)
+        XCTAssertFalse(BotAvatarCache.validImage(atLimit, filename: filename(atLimit)))
+        let historical = "H1-" + String(repeating: "a", count: 64) + ".webp"
+        XCTAssertEqual(BotAvatarCache.mimeType(for: historical), "image/webp")
+        XCTAssertFalse(BotAvatarCache.validImage(bytes, filename: historical))
+        XCTAssertFalse(BotAvatarCache.validFilename("H1.webp"))
+        let webp = try XCTUnwrap(Data(base64Encoded: "UklGRkQAAABXRUJQVlA4TDgAAAAvAUAAEB+goG0bhj/b/g0KmbSNf6P9202AkgABkP+LkSQkIGywxf9fWoCz/0NfQDZAmSrMIvofOw=="))
+        let webpName = "H1-" + SHA256.hash(data: webp).map { String(format: "%02x", $0) }.joined() + ".webp"
+        XCTAssertTrue(BotAvatarCache.validImage(webp, filename: webpName))
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = BotAvatarCache(directory: root)
+        let result = try await cache.data(filename: name) { bytes }
+        XCTAssertEqual(result, bytes)
+        let persisted = try await BotAvatarCache(directory: root).data(filename: name) { throw SkiffError.invalidResponse }
+        XCTAssertEqual(persisted, bytes)
+    }
+
+    private func rgba(_ image: CGImage, pixels: Int, rect: CGRect? = nil) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: pixels * pixels * 4)
+        let rendered = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8,
+                bytesPerRow: pixels * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(image, in: rect ?? CGRect(x: 0, y: 0, width: pixels, height: pixels))
+            return true
+        }
+        XCTAssertTrue(rendered)
+        return bytes
+    }
+
+    func testMetalAllShapesAndStatesAndFallback() async throws {
+        let catalog = SoftAvatarCatalog.shared
+        let renderer = SoftAvatarMetalRenderer.shared
+        let available = await renderer.available
+        let hasDevice = await renderer.hasDevice
+        if hasDevice { XCTAssertTrue(available, "The shared Metal pipeline must compile on a Metal-capable simulator") }
+        if available {
+            // The stills have per-shape optical framing; Metal deliberately uses
+            // a common, wider viewport for all animation states. Reproject the
+            // stills into that viewport before comparing pixels, so a Y flip
+            // or a framing mismatch still fails the visual-drift assertion.
+            struct Framing: Decodable {
+                let id: String
+                let uvSpan: CGFloat
+                let uvCenter: [CGFloat]
+            }
+            struct Manifest: Decodable { let avatars: [Framing] }
+            let manifestURL = try XCTUnwrap(Bundle.main.url(forResource: "manifest", withExtension: "json", subdirectory: "SoftAvatars"))
+            let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+            let framing = Dictionary(uniqueKeysWithValues: manifest.avatars.map { ($0.id, $0) })
+            var allFrames: [[UIImage]] = []
+            for avatar in catalog.avatars {
+                let still = try XCTUnwrap(catalog.image(avatar.canonicalID)?.cgImage)
+                let crop = try XCTUnwrap(framing[avatar.id])
+                XCTAssertEqual(crop.uvCenter.count, 2)
+                let span: CGFloat = 1.66
+                let length = 128 * crop.uvSpan / span
+                let inset = (128 - length) / 2
+                let rect = CGRect(x: inset + crop.uvCenter[0] * 128 / span,
+                                  y: inset + (crop.uvCenter[1] + 0.025) * 128 / span,
+                                  width: length, height: length)
+                let reference = try rgba(still, pixels: 128, rect: rect)
+                var frames: [UIImage] = []
+                for state in SoftAvatarState.allCases {
+                    let rendered = await renderer.render(avatar, state: state, time: 1.5, pixels: 128)
+                    let uiImage = try XCTUnwrap(rendered, "\(avatar.id) / \(state)")
+                    frames.append(uiImage)
+                    let image = try XCTUnwrap(uiImage.cgImage, "\(avatar.id) / \(state)")
+                    XCTAssertEqual(image.width, 128)
+                    let data = try rgba(image, pixels: 128)
+                    let alpha = stride(from: 3, to: data.count, by: 4).map { data[$0] }
+                    XCTAssertGreaterThan(alpha.filter { $0 > 200 }.count, 1000, "\(avatar.id) / \(state)")
+                    XCTAssertTrue(alpha.prefix(128).allSatisfy { $0 == 0 }, "\(avatar.id) / \(state) top")
+                    XCTAssertTrue(alpha.suffix(128).allSatisfy { $0 == 0 }, "\(avatar.id) / \(state) bottom")
+                    XCTAssertTrue(stride(from: 0, to: alpha.count, by: 128).allSatisfy { alpha[$0] == 0 && alpha[$0 + 127] == 0 }, "\(avatar.id) / \(state) sides")
+                    if state == .idle {
+                        // Compare premultiplied colors and silhouette against the
+                        // authority PNG, allowing its different idle clock phase.
+                        let error = zip(reference, data).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) }
+                            / Double(data.count * 255)
+                        XCTAssertLessThan(error, 0.085, "\(avatar.id) PNG/Metal visual drift: \(error)")
+                    }
+                }
+                allFrames.append(frames)
+            }
+            // Real Metal outputs: each column is one shape and each row is
+            // idle, listening, thinking, working, idea, complete in order.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            for dark in [false, true] {
+                for offset in stride(from: 0, to: allFrames.count, by: 8) {
+                    let sheet = UIGraphicsImageRenderer(size: CGSize(width: 1024, height: 768), format: format).image { context in
+                        (dark ? UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1) : UIColor.white).setFill()
+                        context.fill(CGRect(x: 0, y: 0, width: 1024, height: 768))
+                        for column in 0..<min(8, allFrames.count - offset) {
+                            for row in SoftAvatarState.allCases.indices {
+                                allFrames[offset + column][row].draw(in: CGRect(x: column * 128, y: row * 128, width: 128, height: 128))
+                            }
+                        }
+                    }
+                    let attachment = XCTAttachment(image: sheet)
+                    attachment.name = "Metal states \(dark ? "dark" : "light") shapes \(offset)-\(offset + 7)"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+            }
+        } else {
+            print("Metal unavailable on test device: checking explicit static fallback")
+        }
+        let avatar = try XCTUnwrap(catalog.avatars.first)
+        let disabled = SoftAvatarMetalRenderer(device: nil)
+        let fallback = await disabled.imageOrFallback(avatar, state: .thinking, time: 0, pixels: 128)
+        XCTAssertEqual(fallback?.cgImage?.width, 512)
+    }
+
+
+    func testSharedMetalBatchAtlasMatchesIndividualFrames() async throws {
+        let renderer = SoftAvatarMetalRenderer.shared
+        guard await renderer.available else { throw XCTSkip("Metal unavailable") }
+        let avatars = SoftAvatarCatalog.shared.avatars
+        let start = ContinuousClock.now
+        let frames = await withTaskGroup(of: (Int, UIImage?).self) { group in
+            for (index, avatar) in avatars.enumerated() {
+                group.addTask {
+                    let state = SoftAvatarState.allCases[index % 6]
+                    return (index, await renderer.frame(avatar, state: state, time: 1.5, pixels: 128))
+                }
+            }
+            var result: [Int: UIImage] = [:]
+            for await (index, image) in group { result[index] = image }
+            return result
+        }
+        print("24 picker frames completed in \(start.duration(to: .now))")
+        XCTAssertEqual(frames.count, 24)
+        for (index, avatar) in avatars.enumerated() {
+            let state = SoftAvatarState.allCases[index % 6]
+            let individual = await renderer.render(avatar, state: state, time: 1.5, pixels: 128)
+            let expected = try rgba(XCTUnwrap(individual?.cgImage), pixels: 128)
+            let actual = try rgba(XCTUnwrap(frames[index]?.cgImage), pixels: 128)
+            let drift = zip(expected, actual).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / Double(actual.count * 255)
+            XCTAssertLessThan(drift, 0.001, avatar.id + " atlas coordinate drift")
+        }
+    }
+
+    @MainActor func testAvatarSSEPulseExpiryAndUnsuccessfulEnd() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let created = await app.newConversation(bot.id)
+        let id = try XCTUnwrap(created)
+        await app.uploadAttachments([.init(bytes: Data("fixture".utf8), filename: "fixture.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
+        func mood() throws -> SoftAvatarState {
+            app.softAvatarState(for: try XCTUnwrap(app.conversations.first { $0.id == id }))
+        }
+        func event(_ kind: String, _ turn: String, _ seq: Int, status: String = "", delta: String = "") throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": UUID().uuidString, "type": "chat.stream." + kind,
+                "user_id": "preview", "resource_type": "session", "resource_id": id,
+                "occurred_at": Conversation.now(), "payload": [
+                    "session_id": id, "bot_id": bot.id, "turn_id": turn, "seq": seq, "delta": delta, "status": status
+                ]
+            ]))
+        }
+        XCTAssertEqual(try mood(), .idle)
+        await app.receiveWorkspaceEvent(try event("start", "a", 0))
+        XCTAssertEqual(try mood(), .thinking)
+        await app.receiveWorkspaceEvent(try event("delta", "a", 1, delta: "first"))
+        XCTAssertEqual(try mood(), .idea)
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(try mood(), .working)
+        await app.receiveWorkspaceEvent(try event("end", "a", 2, status: "canceled"))
+        XCTAssertEqual(try mood(), .idle)
+        await app.receiveWorkspaceEvent(try event("start", "b", 0))
+        await app.receiveWorkspaceEvent(try event("delta", "b", 1, delta: "second"))
+        XCTAssertEqual(try mood(), .idea)
+        await app.receiveWorkspaceEvent(try event("end", "b", 2, status: "failed"))
+        XCTAssertEqual(try mood(), .idle)
+        await app.receiveWorkspaceEvent(try event("start", "c", 0))
+        await app.receiveWorkspaceEvent(try event("delta", "c", 1, delta: "third"))
+        await app.receiveWorkspaceEvent(try event("end", "c", 2, status: "completed"))
+        XCTAssertEqual(try mood(), .complete)
+        try await Task.sleep(for: .milliseconds(2600))
+        XCTAssertEqual(try mood(), .idle)
+    }
+
+    func testSixConversationStates() {
+        var chat = Conversation(botID: "bot")
+        func mood(_ stream: LiveChatStreams.Entry? = nil, _ pulse: SoftAvatarPulse? = nil, sending: Bool = false, background: Bool = false) -> SoftAvatarState {
+            SoftAvatarState.resolve(conversation: chat, stream: stream, pulse: pulse, sending: sending, backgroundWork: background)
+        }
+        XCTAssertEqual(mood(), .idle)
+        XCTAssertEqual(mood(sending: true), .listening)
+        chat.needs_you = true
+        XCTAssertEqual(mood(), .listening)
+        chat.needs_you = false
+        chat.active_turn_id = "turn"
+        XCTAssertEqual(mood(), .thinking)
+        let stream = LiveChatStreams.Entry(stream: .init(session_id: chat.id, bot_id: chat.botID, turn_id: "turn", seq: 1, text: "reply"))
+        XCTAssertEqual(mood(stream, .init(turn: "turn", state: .idea)), .idea)
+        XCTAssertEqual(mood(stream), .working)
+        chat.active_turn_id = nil
+        XCTAssertEqual(mood(background: true), .working)
+        XCTAssertEqual(mood(nil, .init(turn: "turn", state: .complete)), .complete)
+        XCTAssertEqual(mood(), .idle)
+        chat.active_turn_id = "next"
+        XCTAssertEqual(mood(stream, .init(turn: "turn", state: .complete)), .thinking)
+    }
+}
+
+
+// MARK: - Public release checks and native update presentation
+final class AppUpdateTests: XCTestCase {
+    private let installed = AppInstalledVersion(name: "1.0", build: "1")
+    private let update = AppUpdateRelease(version: "2.1.0", buildNumber: 8,
+        releaseNotes: "Improved collaboration and stability.", externalURLString: "https://testflight.apple.com/join/example")
+
+    private func service(_ platform: AppUpdatePlatform) throws -> AppUpdateService {
+        AppUpdateService(gateway: try Gateway("http://127.0.0.1:28130"), installed: installed,
+                         platform: platform, protocolClasses: [MockProtocol.self])
+    }
+    private func response(update: Bool, required: Bool, platform: String? = nil) -> Data {
+        let latest: Any
+        if let platform {
+            latest = ["release_id": String(repeating: "a", count: 32),
+                      "version": "2.1.0", "build_number": 8, "channel": "stable",
+                      "platform": platform, "arch": "any", "published_at": "2026-12-10T00:00:00Z",
+                      "release_notes": "New release", "external_url": "https://testflight.apple.com/join/example",
+                      "artifacts": []] as [String: Any]
+        } else { latest = NSNull() }
+        return MockProtocol.json(["current_version": "1.0.0", "has_update": update,
+                                  "force_update": required, "latest": latest])
+    }
+
+    func testAnonymousIOSCheckAndCookieNotPersisted() async throws {
+        let responses = [response(update: true, required: true, platform: "ios"),
+                         response(update: false, required: false, platform: "ios")]
+        var requests = 0
+        MockProtocol.responseHeaders = ["Set-Cookie": "secret=do-not-store; Path=/"]
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/release/v1/public/apps/skiff/check")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertEqual(query(request.url?.query ?? ""), [
+                "platform": "ios", "arch": "arm64", "channel": "stable",
+                "current_version": "1.0.0", "current_build": "1"
+            ])
+            defer { requests += 1 }
+            return (200, responses[requests])
+        }
+        defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
+        let service = try service(.ios)
+        let result = try await service.check()
+        XCTAssertTrue(result.hasUpdate)
+        XCTAssertTrue(result.forceUpdate)
+        XCTAssertEqual(result.latest?.version, "2.1.0")
+        XCTAssertEqual(result.latest?.buildNumber, 8)
+        let current = try await service.check()
+        XCTAssertFalse(current.hasUpdate)
+        XCTAssertEqual(requests, 2)
+    }
+
+    func testIPadPrefersDedicatedReleaseEvenWhenCurrent() async throws {
+        var platforms: [String] = []
+        MockProtocol.respond = { request in
+            platforms.append(query(request.url?.query ?? "")["platform"] ?? "")
+            return (200, self.response(update: false, required: false, platform: "ipados"))
+        }
+        defer { MockProtocol.respond = nil }
+        let result = try await service(.ipados).check()
+        XCTAssertFalse(result.hasUpdate)
+        XCTAssertNotNil(result.latest)
+        XCTAssertEqual(platforms, ["ipados"])
+    }
+
+    func testIPadFallsBackToIOSOnlyForNullLatest() async throws {
+        var platforms: [String] = []
+        MockProtocol.respond = { request in
+            let platform = query(request.url?.query ?? "")["platform"] ?? ""
+            platforms.append(platform)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            if platform == "ipados" { return (200, self.response(update: false, required: false)) }
+            return (200, self.response(update: true, required: true, platform: "ios"))
+        }
+        defer { MockProtocol.respond = nil }
+        let result = try await service(.ipados).check()
+        XCTAssertTrue(result.hasUpdate)
+        XCTAssertTrue(result.forceUpdate)
+        XCTAssertEqual(platforms, ["ipados", "ios"])
+    }
+
+    func testIPadMalformedResponseDoesNotFallBack() async throws {
+        var platforms: [String] = []
+        MockProtocol.respond = { request in
+            platforms.append(query(request.url?.query ?? "")["platform"] ?? "")
+            return (200, MockProtocol.json(["current_version": "1.0.0", "has_update": false, "force_update": false]))
+        }
+        defer { MockProtocol.respond = nil }
+        do {
+            _ = try await service(.ipados).check()
+            XCTFail("Missing latest is not an explicit null")
+        } catch is DecodingError {}
+        XCTAssertEqual(platforms, ["ipados"])
+    }
+
+    func testOnlyCredentialFreeHTTPSExternalLinks() throws {
+        for invalid in ["http://example.com", "itms-services://example.com", "file:///tmp/data",
+                        "https://name:password@example.com", "https:///missing-host", ""] {
+            let release = AppUpdateRelease(version: "2.1.0", buildNumber: 8, releaseNotes: "", externalURLString: invalid)
+            XCTAssertNil(release.externalURL, invalid)
+        }
+        XCTAssertEqual(update.externalURL?.scheme, "https")
+        XCTAssertEqual(AppInstalledVersion(name: "1.2.3", build: "42").semver, "1.2.3")
+        XCTAssertEqual(AppInstalledVersion(name: "1.0", build: "1").semver, "1.0.0")
+    }
+
+    @MainActor func testLaunchIsSilentAndRunsOnceRequiredCannotDismiss() async throws {
+        var checks = 0
+        var result = AppUpdateCheck(currentVersion: "1.0.0", hasUpdate: false, forceUpdate: false, latest: nil)
+        let controller = AppUpdateController(installed: installed) {
+            checks += 1
+            return result
+        }
+        await controller.checkOnLaunch()
+        await controller.checkOnLaunch()
+        XCTAssertEqual(checks, 1)
+        XCTAssertNil(controller.notice)
+        await controller.check()
+        XCTAssertEqual(controller.notice, .current)
+        controller.dismiss()
+        result = AppUpdateCheck(currentVersion: "1.0.0", hasUpdate: true, forceUpdate: true, latest: update)
+        await controller.check()
+        XCTAssertTrue(controller.required)
+        controller.dismiss()
+        XCTAssertNotNil(controller.notice)
+        XCTAssertTrue(controller.manual)
+
+        let launch = AppUpdateController(installed: installed) { result }
+        await launch.checkOnLaunch()
+        XCTAssertTrue(launch.required)
+        XCTAssertFalse(launch.manual)
+        launch.dismiss()
+        XCTAssertNotNil(launch.notice)
+    }
+
+    @MainActor func testNativeUpdateSettingsAndPrompts() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let (p, app) = SkiffApp.makeDependencies(storage: storage)
+        try await AuthAcceptance.preparePreview(app)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previousWindow?.makeKeyAndVisible() }
+        func settle() async throws { try await Task.sleep(for: .milliseconds(850)) }
+        func capture(_ name: String) {
+            window.rootViewController?.view.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Release update - " + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        func scrollToAbout(_ view: UIView) {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height + 20 {
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
+                    y: max(-scroll.adjustedContentInset.top,
+                           scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)), animated: false)
+            }
+            view.subviews.forEach(scrollToAbout)
+        }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        for (style, language) in [(UIUserInterfaceStyle.light, Language.en), (.dark, .zh), (.light, .zh), (.dark, .en)] {
+            p.appearance = style == .dark ? .dark : .light
+            p.language = language
+            window.overrideUserInterfaceStyle = style
+            let suffix = (style == .dark ? "dark" : "light") + "-" + language.rawValue
+            let result = AppUpdateCheck(currentVersion: "1.0.0", hasUpdate: true,
+                                        forceUpdate: style == .dark, latest: update)
+            let controller = AppUpdateController(installed: installed) { result }
+            app.updates = controller
+            window.rootViewController?.dismiss(animated: false)
+            let host = UIHostingController(rootView: Group {
+                if pad {
+                    NativeSheetSnapshotHost(content: Workbench(), sheet: NavigationStack { TabletSettingsView() }.presentationDetents([.large]))
+                } else {
+                    NavigationStack { ProfileView(secondaryNavigation: true) }
+                }
+            }.environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .tint(SkiffTheme.accent))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            try await settle()
+            scrollToAbout((host.presentedViewController ?? host).view)
+            try await settle()
+            capture("settings-" + suffix)
+            await controller.check()
+            try await settle()
+            XCTAssertNotNil(controller.notice)
+            let presenter = host.presentedViewController
+            XCTAssertNotNil(presenter, "Settings should present the update sheet")
+            if pad { XCTAssertNotNil(presenter?.presentedViewController, "The update sheet appears over tablet settings") }
+            capture("prompt-" + suffix)
+            if controller.required {
+                controller.dismiss()
+                XCTAssertNotNil(controller.notice)
+            } else {
+                controller.dismiss()
+                try await settle()
+                XCTAssertNil(controller.notice)
+            }
+        }
+    }
+}
+
+final class UserAvatarTests: XCTestCase {
+    private func makeTestAvatarPNG(width: Int = 640, height: Int = 480, accent: UIColor = UIColor(red: 0.31, green: 0.37, blue: 0.83, alpha: 1)) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+        let image = renderer.image { ctx in
+            accent.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let minSide = CGFloat(min(width, height))
+            UIColor(red: 0.90, green: 0.92, blue: 1.0, alpha: 1).setFill()
+            let headRadius = minSide * 0.21
+            ctx.cgContext.fillEllipse(in: CGRect(
+                x: CGFloat(width) / 2 - headRadius,
+                y: CGFloat(height) * 0.40 - headRadius,
+                width: headRadius * 2,
+                height: headRadius * 2
+            ))
+            UIColor(red: 0.71, green: 0.75, blue: 1.0, alpha: 1).setFill()
+            let bodyRadius = minSide * 0.34
+            ctx.cgContext.fillEllipse(in: CGRect(
+                x: CGFloat(width) / 2 - bodyRadius,
+                y: CGFloat(height) * 0.88 - bodyRadius,
+                width: bodyRadius * 2,
+                height: bodyRadius * 2
+            ))
+        }
+        return image.pngData()!
+    }
+
+    func testUserAvatarProfileParsingDeltaAndImagePreprocessing() throws {
+        let raw = makeTestAvatarPNG(width: 900, height: 600)
+        let prepared = try UserAvatarImageProcessor.prepareUpload(from: raw)
+        XCTAssertEqual(prepared.contentType, "image/png")
+        XCTAssertLessThanOrEqual(prepared.data.count, UserAvatarCache.maximumUploadBytes)
+        let decoded = try XCTUnwrap(UIImage(data: prepared.data)?.cgImage)
+        XCTAssertEqual(decoded.width, 512)
+        XCTAssertEqual(decoded.height, 512)
+        XCTAssertThrowsError(try UserAvatarImageProcessor.prepareUpload(from: Data("not-an-image".utf8)))
+
+        let hash = UserAvatarCache.sha256Hex(prepared.data)
+        let fullData = MockProtocol.json([
+            "cursor": "c-1",
+            "bots": [],
+            "items": [],
+            "projects": [],
+            "groups": [],
+            "skills": [],
+            "nodes": [],
+            "workers": [],
+            "sessions": [],
+            "profile": [
+                "user_id": "u-1",
+                "avatar_url": "/api/v1/users/u-1/avatar/\(hash)",
+                "avatar_sha256": hash,
+                "avatar_updated_at": "2026-12-10T10:00:00Z"
+            ]
+        ])
+        let fullSnapshot = try JSONDecoder().decode(Repository.Snapshot.self, from: fullData)
+        let initial = fullSnapshot.applying(to: Workspace())
+        XCTAssertEqual(initial.profile?.user_id, "u-1")
+        XCTAssertEqual(initial.profile?.avatar_sha256, hash)
+        XCTAssertTrue(initial.profile?.hasCustomAvatar == true)
+
+        // Omitted profile in delta keeps existing profile.
+        let untouchedDelta = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "c-2"]))
+        let kept = untouchedDelta.applying(to: initial)
+        XCTAssertEqual(kept.profile, initial.profile)
+
+        // Explicit null fields in delta clear avatar.
+        let clearDelta = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json([
+            "cursor": "c-3",
+            "profile": [
+                "user_id": "u-1",
+                "avatar_url": NSNull(),
+                "avatar_sha256": NSNull(),
+                "avatar_updated_at": NSNull()
+            ]
+        ]))
+        let cleared = clearDelta.applying(to: kept)
+        XCTAssertEqual(cleared.profile, UserProfile(user_id: "u-1", avatar_url: nil, avatar_sha256: nil, avatar_updated_at: nil))
+        XCTAssertFalse(cleared.profile?.hasCustomAvatar == true)
+
+        // SSE profile.updated event triggers profile refresh.
+        let profileEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "101",
+            "type": "profile.updated",
+            "user_id": "u-1",
+            "resource_type": "profile",
+            "resource_id": "u-1",
+            "occurred_at": "2026-12-10T10:00:00Z",
+            "payload": ["operation": "update"]
+        ]))
+        XCTAssertTrue(profileEvent.refreshesProfile)
+        let sessionEvent = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "102",
+            "type": "session.updated",
+            "user_id": "u-1",
+            "resource_type": "session",
+            "resource_id": "s-1",
+            "occurred_at": "2026-12-10T10:00:00Z",
+            "payload": [:]
+        ]))
+        XCTAssertFalse(sessionEvent.refreshesProfile)
+    }
+
+    func testUserAvatarAPIContractBearerAuthAndDeltaProfile() async throws {
+        defer { MockProtocol.respond = nil; MockProtocol.responseHeaders = [:] }
+        let png = try UserAvatarImageProcessor.prepareUpload(from: makeTestAvatarPNG(width: 256, height: 256), maxDimension: 256).data
+        let hash = UserAvatarCache.sha256Hex(png)
+        let avatarPath = "/api/v1/users/u-1/avatar/\(hash)"
+        let gateway = try Gateway("http://127.0.0.1:28130")
+        let store = MemoryStore()
+        try store.write(AuthSession(token: "ios-secret-bearer", email: "owner@skiff.test",
+                                    expiresAt: Date().addingTimeInterval(3600), origin: gateway.origin,
+                                    refreshToken: "refresh-1", clientID: gateway.clientID))
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let repo = Repository(auth: auth)
+
+        var seenRequests: [(method: String, path: String, auth: String?, contentType: String?, query: String?)] = []
+        MockProtocol.respond = { req in
+            let path = req.url?.path ?? ""
+            let method = req.httpMethod ?? "GET"
+            seenRequests.append((method, path, req.value(forHTTPHeaderField: "Authorization"),
+                                 req.value(forHTTPHeaderField: "Content-Type"), req.url?.query))
+            switch (method, path) {
+            case ("GET", "/api/v1/me/profile"), ("PUT", "/api/v1/me/avatar"):
+                MockProtocol.responseHeaders = [:]
+                return (200, MockProtocol.json([
+                    "user_id": "u-1",
+                    "avatar_url": avatarPath,
+                    "avatar_sha256": hash,
+                    "avatar_updated_at": "2026-12-10T10:00:00Z"
+                ]))
+            case ("GET", avatarPath):
+                MockProtocol.responseHeaders = ["Content-Type": "image/png"]
+                return (200, png)
+            case ("DELETE", "/api/v1/me/avatar"):
+                MockProtocol.responseHeaders = [:]
+                return (200, MockProtocol.json([
+                    "user_id": "u-1",
+                    "avatar_url": NSNull(),
+                    "avatar_sha256": NSNull(),
+                    "avatar_updated_at": NSNull()
+                ]))
+            case ("GET", "/api/v1/workspace/delta"):
+                MockProtocol.responseHeaders = [:]
+                return (200, MockProtocol.json([
+                    "cursor": "c-2",
+                    "profile": [
+                        "user_id": "u-1",
+                        "avatar_url": NSNull(),
+                        "avatar_sha256": NSNull(),
+                        "avatar_updated_at": NSNull()
+                    ]
+                ]))
+            default:
+                return (404, MockProtocol.json(["error": "not_found"]))
+            }
+        }
+
+        let fetched = try await repo.userProfile()
+        XCTAssertEqual(fetched.avatar_sha256, hash)
+        let uploaded = try await repo.uploadUserAvatar(data: png, contentType: "image/png")
+        XCTAssertEqual(uploaded.avatar_url, avatarPath)
+        let bytes = try await repo.userAvatarBytes(userID: "u-1", sha256: hash, url: avatarPath)
+        XCTAssertEqual(bytes, png)
+        let deleted = try await repo.deleteUserAvatar()
+        XCTAssertNil(deleted.avatar_sha256)
+
+        var previous = Workspace()
+        previous.account = Account(subject: "sub-1", user_id: "u-1", email: "owner@skiff.test")
+        previous.cursor = "c-1"
+        previous.profile = uploaded
+        let synced = try await repo.loadChanges(from: previous, refreshProfile: true)
+        XCTAssertNil(synced.profile?.avatar_sha256)
+
+        XCTAssertEqual(seenRequests.count, 5)
+        for req in seenRequests {
+            XCTAssertEqual(req.auth, "Bearer ios-secret-bearer", "All user avatar endpoints must include Bearer Authorization")
+        }
+        XCTAssertEqual(seenRequests[1].contentType, "image/png")
+        XCTAssertEqual(seenRequests[2].path, avatarPath)
+        XCTAssertTrue(seenRequests[4].query?.contains("domains=profile") == true)
+    }
+
+    func testUserAvatarDiskCacheZeroNetworkReplaceAndLogoutCleanup() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("user-avatar-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pngA = try UserAvatarImageProcessor.prepareUpload(from: makeTestAvatarPNG(width: 128, height: 128, accent: .systemIndigo), maxDimension: 128).data
+        let hashA = UserAvatarCache.sha256Hex(pngA)
+        let pngB = try UserAvatarImageProcessor.prepareUpload(from: makeTestAvatarPNG(width: 128, height: 128, accent: .systemTeal), maxDimension: 128).data
+        let hashB = UserAvatarCache.sha256Hex(pngB)
+        let pngOther = try UserAvatarImageProcessor.prepareUpload(from: makeTestAvatarPNG(width: 128, height: 128, accent: .systemOrange), maxDimension: 128).data
+        let hashOther = UserAvatarCache.sha256Hex(pngOther)
+
+        actor Counter {
+            var count = 0
+            func bump() { count += 1 }
+            func value() -> Int { count }
+        }
+        let counter = Counter()
+
+        let cache = UserAvatarCache(directory: dir)
+        let urlA = "/api/v1/users/u-1/avatar/\(hashA)"
+        let urlB = "/api/v1/users/u-1/avatar/\(hashB)"
+        let urlOther = "/api/v1/users/u-2/avatar/\(hashOther)"
+
+        // First load fetches and saves to disk.
+        let loadedA = try await cache.data(userID: "u-1", sha256: hashA, url: urlA) {
+            await counter.bump()
+            return pngA
+        }
+        XCTAssertEqual(loadedA, pngA)
+        let countAfterFirst = await counter.value()
+        XCTAssertEqual(countAfterFirst, 1)
+        let fileA = cache.fileURL(userID: "u-1", sha256: hashA)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileA.path))
+
+        // Cold cache instance hits disk with ZERO network requests.
+        let coldCache = UserAvatarCache(directory: dir)
+        let diskHit = try await coldCache.data(userID: "u-1", sha256: hashA, url: urlA) {
+            await counter.bump()
+            return pngA
+        }
+        XCTAssertEqual(diskHit, pngA)
+        let countAfterDiskHit = await counter.value()
+        XCTAssertEqual(countAfterDiskHit, 1)
+
+        // Replacing avatar immediately deletes old fingerprint file.
+        let loadedB = try await cache.data(userID: "u-1", sha256: hashB, url: urlB) {
+            await counter.bump()
+            return pngB
+        }
+        XCTAssertEqual(loadedB, pngB)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileA.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.fileURL(userID: "u-1", sha256: hashB).path))
+
+        // Reconciling to nil deletes user directory.
+        await cache.reconcile(userID: "u-1", currentSHA256: nil)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.userDirectory(for: "u-1").path))
+
+        // Populate two users, then logout/clearAll wipes entire cache directory.
+        _ = try await cache.data(userID: "u-1", sha256: hashB, url: urlB) {
+            await counter.bump()
+            return pngB
+        }
+        _ = try await cache.data(userID: "u-2", sha256: hashOther, url: urlOther) {
+            await counter.bump()
+            return pngOther
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.fileURL(userID: "u-2", sha256: hashOther).path))
+        await cache.clearAll()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+
+        // Path traversal is rejected.
+        do {
+            _ = try await cache.data(userID: "../escape", sha256: hashB, url: "/api/v1/users/../escape/avatar/\(hashB)") { pngB }
+            XCTFail("Path traversal userID must be rejected")
+        } catch {}
+    }
+
+    @MainActor func testUserAvatarPreviewFlowCacheAndNativeScreenshots() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        XCTAssertEqual(app.workspace.profile?.user_id, "preview")
+        XCTAssertFalse(app.workspace.profile?.hasCustomAvatar == true)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; window.rootViewController = nil; previousWindow?.makeKeyAndVisible() }
+        let shotsDir = ProcessInfo.processInfo.environment["SKIFF_AVATAR_SHOTS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let shotsDir {
+            try FileManager.default.createDirectory(at: shotsDir, withIntermediateDirectories: true)
+        }
+        func settle() async throws {
+            window.rootViewController?.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(450))
+            window.rootViewController?.view.layoutIfNeeded()
+        }
+        func capture(_ name: String) {
+            window.rootViewController?.view.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let png = image.pngData()!
+            XCTAssertGreaterThan(png.count, 40_000, "Screenshot \(name) appears blank")
+            let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            if let shotsDir {
+                try? png.write(to: shotsDir.appendingPathComponent("\(name).png"), options: .atomic)
+            }
+        }
+        func hostView<V: View>(_ style: UIUserInterfaceStyle, _ language: Language, @ViewBuilder _ content: () -> V) async throws {
+            p.appearance = style == .dark ? .dark : .light
+            p.language = language
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController?.dismiss(animated: false)
+            let host = UIHostingController(rootView: content()
+                .environmentObject(p)
+                .environmentObject(app)
+                .environment(\.locale, p.locale)
+                .tint(SkiffTheme.accent))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            try await settle()
+        }
+
+        // 1. Default avatar on Me page (Chinese + Light)
+        try await hostView(.light, .zh) { NavigationStack { ProfileView(secondaryNavigation: true) } }
+        capture("ios-me-zh-light-default")
+
+        // 2. Upload custom avatar in Preview mode -> verify disk cache created
+        let samplePNG = makeTestAvatarPNG(width: 640, height: 480)
+        let uploaded = await app.uploadUserAvatar(rawData: samplePNG, preferences: p)
+        XCTAssertTrue(uploaded)
+        let sha = try XCTUnwrap(app.workspace.profile?.avatar_sha256)
+        let cachedFile = app.userAvatarCache.fileURL(userID: "preview", sha256: sha)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cachedFile.path))
+
+        // 3. Custom avatar on Me page across Light/Dark & Zh/En
+        try await hostView(.light, .zh) { NavigationStack { ProfileView(secondaryNavigation: true) } }
+        capture("ios-me-zh-light-custom")
+        try await hostView(.dark, .zh) { NavigationStack { ProfileView(secondaryNavigation: true) } }
+        capture("ios-me-zh-dark-custom")
+        try await hostView(.light, .en) { NavigationStack { ProfileView(secondaryNavigation: true) } }
+        capture("ios-me-en-light-custom")
+        try await hostView(.dark, .en) { NavigationStack { ProfileView(secondaryNavigation: true) } }
+        capture("ios-me-en-dark-custom")
+
+        // 4. Native Account Center with custom avatar (Light/Zh and Dark/En)
+        try await hostView(.light, .zh) { NavigationStack { AccountCenterView() } }
+        try await Task.sleep(for: .milliseconds(250))
+        capture("ios-account-zh-light-custom")
+        try await hostView(.dark, .en) { NavigationStack { AccountCenterView() } }
+        try await Task.sleep(for: .milliseconds(250))
+        capture("ios-account-en-dark-custom")
+
+        // 5. Reset to default -> clears custom avatar and removes disk cache file
+        let reset = await app.resetUserAvatar(preferences: p)
+        XCTAssertTrue(reset)
+        XCTAssertFalse(app.workspace.profile?.hasCustomAvatar == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cachedFile.path))
+
+        // 6. Invalid image triggers friendly error, re-upload succeeds, signOut wipes cache directory
+        let invalid = await app.uploadUserAvatar(rawData: Data("bad-bytes".utf8), preferences: p)
+        XCTAssertFalse(invalid)
+        XCTAssertNotNil(app.userAvatarError)
+        let reuploaded = await app.uploadUserAvatar(rawData: samplePNG, preferences: p)
+        XCTAssertTrue(reuploaded)
+        XCTAssertNil(app.userAvatarError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cachedFile.path))
+
+        await app.signOut()
+        XCTAssertFalse(app.signedIn)
+        let cacheDirectoryPath = await app.userAvatarCache.directory.path
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheDirectoryPath))
+    }
+}

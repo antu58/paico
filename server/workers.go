@@ -1,0 +1,870 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"log"
+	"net/http"
+
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/gorilla/websocket"
+	"github.com/lib/pq"
+)
+
+const nodeHeartbeatTimeout = 45 * time.Second
+
+type nodeConn struct {
+	legacyPi              bool
+	ws                    *websocket.Conn
+	mu                    sync.Mutex
+	generation            string
+	commandMu             sync.Mutex
+	registered            bool
+	registrationDone      chan struct{}
+	expiresAt             atomic.Int64
+	sessionMu             sync.Mutex
+	sessions              map[string]*deviceSession
+	resetPending          map[string]chan protocol.Message
+	progressPending       map[string]workerProgressPending
+	progressSending       int
+	probePending          map[string]*agentProbePending
+	probeSending          int
+	probeAgentsSupported  bool
+	reportedEngines       map[string]bool
+	liveProgressSupported bool
+	disconnected          bool
+	engines               map[string]bool
+	// Only the socket read loop accesses the previous explicit missing set.
+	missingWorkers []string
+}
+
+func (n *nodeConn) send(m any) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_ = n.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if n.legacyPi {
+		m = legacyNodeFrame(m)
+	}
+	return n.ws.WriteJSON(m)
+}
+
+// A fresh Gateway-validated token extends the exact existing WS generation.
+// The generation nonce never authorizes a different device or account.
+func (a *app) renewNodeConnection(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
+	i := readInput(w, r)
+	gen := safeID(i.str("connection_id"))
+	require(validNode.MatchString(node) && node != "cloud", 400, "invalid device")
+	a.registerMu.Lock()
+	defer a.registerMu.Unlock()
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, node)]
+	a.nodesMu.Unlock()
+	require(n != nil && n.generation == gen, 409, "connection no longer active")
+	require(time.Unix(0, n.expiresAt.Load()).After(time.Now()), 409, "connection expired")
+	if p.Expires.After(time.Unix(0, n.expiresAt.Load())) {
+		res, err := a.db.ExecContext(ctx, "UPDATE agent_nodes SET connection_expires_at=$4 WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND owner_subject=$5 AND online", p.UserID, node, gen, p.Expires, p.Subject)
+		must(err)
+		count, err := res.RowsAffected()
+		must(err)
+		require(count == 1, 409, "connection no longer active")
+		n.expiresAt.Store(p.Expires.UnixNano())
+	}
+	w.WriteHeader(204)
+}
+func nodeKey(userID, node string) string { return userID + "/" + node }
+
+var allowedEngine = map[string]bool{"pi": true, "codex": true, "claude": true, "agy": true, "zcode": true}
+
+func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	p := who(r)
+	up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" }}
+	ws, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	ws.SetReadLimit(128 << 10)
+	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var m protocol.Message
+	if ws.ReadJSON(&m) != nil {
+		return
+	}
+	if m.Type != "register" || !validNode.MatchString(m.NodeID) || (m.NodeID == "cloud") != sharedNodeRequest(r) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > 6 || len(m.Name) > 128 {
+		return
+	}
+	caps := deviceCapabilities(m.Capabilities, m.Engines)
+	if sharedNodeRequest(r) {
+		caps.DeviceType = "cloud"
+		caps.SupportsTerminal = false
+		caps.SupportsFileTransfer = false
+		caps.SupportsRemoteDesktop = false
+	}
+	detected, valid := detectedEngines(m.DetectedEngines)
+	if !valid {
+		return
+	}
+	seen := map[string]bool{}
+	legacyPi := false
+	for _, e := range m.Engines {
+		if e == "builtin_pi" {
+			legacyPi = true
+		}
+		e = protocol.CanonicalEngine(e)
+		if !allowedEngine[e] || (e == "pi" && caps.DeviceType != "desktop" && caps.DeviceType != "server" && caps.DeviceType != "cloud") {
+			return
+		}
+		seen[e] = true
+	}
+	reported := seen
+	personal := m.NodeID != "cloud" && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
+	if personal && m.AgentProbes == nil {
+		// Legacy runners could advertise only configured execution engines.
+		detected = legacyPersonalDetection(detected, reported)
+	}
+	probes, valid := nodeAgentProbes(m.AgentProbes, detected, seen)
+	if !valid {
+		return
+	}
+	if m.AgentProbes != nil && caps.SupportsAgents {
+		detected = foundProbeEngines(probes)
+		seen = probeReadyEngines(seen, probes, true)
+	} else if personal {
+		seen = probeReadyEngines(seen, probes, false)
+	}
+	// Preserve physical engine capability independently of managed-model readiness.
+	nid := m.NodeID
+	key := nodeKey(p.UserID, nid)
+	n := &nodeConn{
+		ws: ws, generation: id(), engines: seen, legacyPi: legacyPi,
+		liveProgressSupported: m.WorkerLiveProgressSupported,
+		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
+		reportedEngines:       reported, registrationDone: make(chan struct{}),
+	}
+	n.expiresAt.Store(p.Expires.UnixNano())
+	ctx := context.Background()
+	// Register under the user lock, and fence the previous connection.
+	var old *nodeConn
+	blocked := false
+	func() {
+		a.cloudAgentSyncMu.RLock()
+		defer a.cloudAgentSyncMu.RUnlock()
+		a.registerMu.Lock()
+		defer a.registerMu.Unlock()
+		var failures []string
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			require(a.owner(ctx, t, p), 403, "user access revoked")
+			// Automatic reconnects of the deleted WS login cannot resurrect
+			// it. A fresh login or explicit register-device clears the fence.
+			if exists(ctx, t, "SELECT 1 FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2 AND expires_at>now() AND expires_at>=$3", p.UserID, nid, p.Expires) {
+				blocked = true
+				return
+			}
+			exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
+			wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
+			exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,allowed_repos,os_version)
+			 VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,'{}',$14) ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,online=true,last_seen=now(),connection_id=excluded.connection_id,connection_expires_at=excluded.connection_expires_at,
+			 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,supports_terminal=excluded.supports_terminal,
+			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=excluded.metrics,allowed_repos='{}',
+			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
+				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
+			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, pq.Array(detected), probeJSON(probes))
+			readyEngines := []string{}
+			for engine := range seen {
+				if engine != "pi" || a.llmReady() {
+					readyEngines = append(readyEngines, engine)
+				}
+			}
+			if caps.DeviceType == "cloud" || caps.DeviceType == "desktop" || (caps.DeviceType == "server" && (seen["pi"] || exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine='pi'", p.UserID, nid))) {
+				a.ensureDesktopAgent(ctx, t, p.UserID, nid, seen["pi"] && a.llmReady())
+			}
+			exec(ctx, t, "UPDATE node_agents SET ready=COALESCE(enabled AND engine=ANY($3),false) WHERE user_id=$1 AND node_id=$2", p.UserID, nid, pq.Array(readyEngines))
+			if nid == "cloud" {
+				projectCloudAgents(ctx, t, a.cloudAgentSnapshot(), p.UserID)
+			}
+			storeAgentQuotas(ctx, t, p.UserID, nid, seen, m.AgentQuotas, true)
+			if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
+				notifyDeviceJoined(ctx, t, p.UserID, nid)
+			}
+			if !wasOnline {
+				enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.online")
+			}
+
+			// A reconnect cannot adopt another connection's in-flight tasks.
+			failures = failNodeWorkers(ctx, t, p.UserID, nid, "device reconnected", nil)
+		})
+		a.finalizeFailedWorkers(p.UserID, failures)
+		if blocked {
+			return
+		}
+		a.failNodeTransfers(p.UserID, nid)
+		a.nodesMu.Lock()
+		old = a.nodes[key]
+		a.nodes[key] = n
+		a.nodesMu.Unlock()
+	}()
+	if blocked {
+		return
+	}
+	if old != nil {
+		old.closeSessions()
+		old.ws.Close()
+	}
+	defer func() {
+		n.closeSessions()
+		a.nodesMu.Lock()
+		if a.nodes[key] == n {
+			delete(a.nodes, key)
+		}
+		a.nodesMu.Unlock()
+		// Never let an older connection mark a newly registered device offline.
+		func() {
+			defer func() {
+				if recover() != nil {
+					log.Print("node disconnect DB update failed")
+				}
+			}()
+			a.registerMu.Lock()
+			defer a.registerMu.Unlock()
+			disconnected := false
+			var failures []string
+			tx(ctx, a.db, func(t *sql.Tx) {
+				userLock(ctx, t, p.UserID)
+				res, err := t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online", p.UserID, nid, n.generation)
+				must(err)
+				count, err := res.RowsAffected()
+				must(err)
+				if count > 0 {
+					exec(ctx, t, "UPDATE node_agents SET ready=false,auth_status=CASE WHEN engine='pi' THEN 'unauthenticated' ELSE auth_status END WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
+					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device disconnected or connection timed out", nil)
+					enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.offline")
+					disconnected = true
+				}
+			})
+			a.finalizeFailedWorkers(p.UserID, failures)
+			if disconnected {
+				a.failNodeTransfers(p.UserID, nid)
+			}
+		}()
+	}()
+	if n.send(protocol.Message{Type: "registered", WorkerProgress: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+		return
+	}
+	n.commandMu.Lock()
+	n.registered = true
+	n.commandMu.Unlock()
+	close(n.registrationDone)
+	if !a.deliverWorkerCommands(ctx, p.UserID, nid, n) {
+		return
+	}
+	// Reconcile retirement notifications missed while this device was offline.
+	rows, e := a.db.QueryContext(ctx, `SELECT s.id,0 FROM skills s WHERE s.user_id=$1 AND NOT s.builtin AND s.retired_at IS NOT NULL
+        UNION ALL SELECT s.id,v.version FROM skills s JOIN skill_versions v ON (s.user_id,s.id)=(v.user_id,v.skill_id)
+        WHERE s.user_id=$1 AND NOT s.builtin AND s.deleted_at IS NULL AND EXISTS(SELECT 1 FROM skill_versions newer WHERE newer.user_id=v.user_id AND newer.skill_id=v.skill_id AND newer.version>v.version)`, p.UserID)
+	if e != nil {
+		return
+	}
+	var retirements []protocol.Message
+	for rows.Next() {
+		m := protocol.Message{Type: "retire_skill", UserID: p.UserID}
+		if rows.Scan(&m.SkillID, &m.Version) != nil {
+			rows.Close()
+			return
+		}
+		retirements = append(retirements, m)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return
+	}
+	for _, retirement := range retirements {
+		if n.send(retirement) != nil {
+			return
+		}
+	}
+	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
+	for {
+		deadline := heartbeatDeadline
+		if expires := time.Unix(0, n.expiresAt.Load()); expires.Before(deadline) {
+			deadline = expires
+		}
+		_ = ws.SetReadDeadline(deadline)
+		var wire workerMessage
+		if ws.ReadJSON(&wire) != nil {
+			return
+		}
+		m = wire.Message
+		if !deadline.After(time.Now()) {
+			return
+		}
+		a.nodesMu.Lock()
+		current := a.nodes[key] == n
+		a.nodesMu.Unlock()
+		if !current {
+			return
+		}
+		switch m.Type {
+		case protocol.CodexResetCreditsResult:
+			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
+		case protocol.WorkerProgressResult:
+			n.forwardWorkerProgress(m)
+		case protocol.ProbeAgentsResult:
+			a.forwardAgentProbeResult(p, nid, n, m)
+		case "worker_workspace_cleaned":
+			if nid == "cloud" && validID.MatchString(m.WorkerID) {
+				exec(ctx, a.db, "DELETE FROM worker_workspace_cleanups c USING agent_nodes n WHERE c.user_id=$1 AND c.worker_id=$2 AND c.remove_workspace=$3 AND (n.user_id,n.id,n.connection_id)=(c.user_id,'cloud',$4)", p.UserID, m.WorkerID, m.RemoveWorkspace, n.generation)
+			}
+		case "worker_progress":
+			summary := map[string]string{"skills": "正在准备任务技能", "launch": "正在启动执行器", "output": "正在生成任务结果"}[m.Status]
+			if summary != "" && validID.MatchString(m.WorkerID) {
+				exec(ctx, a.db, "UPDATE workers w SET log_summary=$4,updated_at=now() FROM agent_nodes n WHERE (w.user_id,w.node_id,w.id,w.status)=($1,$2,$3,'running') AND (n.user_id,n.id,n.connection_id)=(w.user_id,w.node_id,$5) AND w.log_summary IS DISTINCT FROM $4", p.UserID, nid, m.WorkerID, summary, n.generation)
+			}
+		case "log", "worker_log":
+			// Obsolete progress frames are deliberately ignored, including
+			// their payload, timestamp and all workspace invalidations.
+			continue
+		case "heartbeat":
+			if !a.nodeHeartbeat(ctx, p.UserID, nid, n, caps, m) {
+				return
+			}
+			heartbeatDeadline = time.Now().Add(nodeHeartbeatTimeout)
+			if nid == "cloud" && !a.pushWorkspaceCleanups(ctx, p.UserID, n) {
+				return
+			}
+			if n.send(protocol.Message{Type: "heartbeat"}) != nil {
+				return
+			}
+		case "terminal_output", "terminal_close", "desktop_output", "desktop_close":
+			if !exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3", p.UserID, nid, n.generation) {
+				return
+			}
+			n.forwardSession(m)
+		case "transfer_signal", "transfer_status":
+			if !exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3", p.UserID, nid, n.generation) {
+				return
+			}
+			a.nodeTransferMessage(ctx, p.UserID, nid, m)
+		case "worker_command_ack":
+			a.acknowledgeWorkerCommand(ctx, p.UserID, nid, n.generation, m.WorkerID, wire.CommandID)
+		case protocol.WorkerReconcile:
+			if !a.reconcileWorkerCommands(ctx, p.UserID, nid, n, m.Reconcile) {
+				return
+			}
+		case protocol.WorkerQuestion:
+			if wire.Question == nil {
+				continue
+			}
+			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) {
+				continue
+			}
+		case protocol.WorkerRunning, protocol.WorkerResult, "running", "result":
+			if !validID.MatchString(m.WorkerID) {
+				return
+			}
+			status, summary := "running", ""
+			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
+			if terminal {
+				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
+					return
+				}
+				status = m.Status
+				summary = protocol.BoundWorkerSummary(m.Log)
+				status, summary = normalizeWorkerResult(status, summary)
+				if m.Type == "result" && m.Status == "failed" {
+					summary = "agent execution failed" // older failure payloads could include diagnostics
+				}
+			}
+			var preference nodePreference
+			var session sql.NullString
+
+			tx(ctx, a.db, func(t *sql.Tx) {
+				userLock(ctx, t, p.UserID)
+				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND status IN ('queued','running') AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation)
+				must(err)
+				count, err := res.RowsAffected()
+				must(err)
+				if count > 0 && !terminal {
+					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
+				}
+				if count > 0 && terminal {
+					must(t.QueryRowContext(ctx, "SELECT session_id FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&session))
+					if status == "succeeded" {
+						preference = nodePreference{user: p.UserID, node: nid, worker: m.WorkerID}
+						must(t.QueryRowContext(ctx, "SELECT bot_id,engine,updated_at FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&preference.bot, &preference.engine, &preference.completed))
+					}
+				}
+			})
+			if terminal {
+				a.cleanupDeletedSkills(ctx, p.UserID)
+			}
+			if session.Valid {
+				a.collaborationDispatcher().signal()
+			}
+			if preference.bot != "" {
+				a.queuePreference(preference)
+			}
+		default:
+			return
+		}
+	}
+}
+
+// Failure transitions replace any previous summary and publish the committed
+// worker.updated event (via the table trigger) and completion notification.
+func (a *app) finalizeFailedWorkers(user string, failures []string) {
+	if len(failures) > 0 {
+		a.cleanupDeletedSkills(context.Background(), user)
+		a.collaborationDispatcher().signal()
+	}
+}
+
+func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, missing []string) []string {
+	// Disconnects cannot invalidate a durable queue which has not started.
+	// An online node explicitly omitting a task, however, must not leave an
+	// already acknowledged command running forever.
+	pending := "c.started_at IS NULL"
+	if missing != nil {
+		pending = "c.delivered_at IS NULL"
+	}
+	query := `UPDATE workers SET status='failed',log_summary=$3,updated_at=now()
+		WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running')
+        AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND ` + pending + `)`
+	args := []any{user, node, reason}
+	if missing != nil {
+		query += ` AND id=ANY($4) AND updated_at <= now()-interval '45 seconds'`
+		args = append(args, pq.Array(missing))
+	}
+	rows, err := t.QueryContext(ctx, query+" RETURNING id", args...)
+	must(err)
+	var failed []string
+	for rows.Next() {
+		var worker string
+		must(rows.Scan(&worker))
+		failed = append(failed, worker)
+	}
+	err = rows.Err()
+	rows.Close()
+	must(err)
+	return failed
+}
+
+func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn, caps protocol.DeviceCapabilities, m protocol.Message) bool {
+	detected, valid := detectedEngines(m.DetectedEngines)
+	if !valid {
+		return false
+	}
+	a.nodesMu.Lock()
+	engines := n.engines
+	a.nodesMu.Unlock()
+	personal := node != "cloud" && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
+	configured := engines
+	if personal && m.AgentProbes == nil && n.reportedEngines != nil {
+		configured = n.reportedEngines
+		detected = legacyPersonalDetection(detected, configured)
+	}
+	probes, valid := nodeAgentProbes(m.AgentProbes, detected, configured)
+	if !valid {
+		return false
+	}
+	if m.AgentProbes != nil {
+		detected = foundProbeEngines(probes)
+	}
+	var active []string
+	if m.ActiveWorkerIDs != nil {
+		active = *m.ActiveWorkerIDs
+		if len(active) > 256 {
+			return false
+		}
+		for _, id := range active {
+			if !validID.MatchString(id) {
+				return false
+			}
+		}
+		// pq.Array(nil) encodes SQL NULL; an explicit empty set is authoritative.
+		if active == nil {
+			active = []string{}
+		}
+	}
+	updated := false
+	var failures []string
+	a.cloudAgentSyncMu.RLock()
+	defer a.cloudAgentSyncMu.RUnlock()
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN $5::jsonb ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+		must(err)
+		count, err := res.RowsAffected()
+		must(err)
+		if count == 0 {
+			return
+		}
+		updated = true
+		if m.DetectedEngines != nil || m.AgentProbes != nil {
+			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", user, node, pq.Array(detected), probeJSON(probes))
+		}
+		if caps.SupportsAgents && (m.AgentProbes != nil || (personal && m.DetectedEngines != nil)) {
+			// Explicit probes replace external readiness; legacy discovery
+			// augments the advertised startup capability on personal devices.
+			next := probeReadyEngines(engines, probes, m.AgentProbes != nil)
+			refreshExternalAgentReadiness(ctx, t, user, node, next)
+			a.nodesMu.Lock()
+			n.engines = next
+			a.nodesMu.Unlock()
+			engines = next
+		}
+		if node == "cloud" {
+			projectCloudAgents(ctx, t, a.cloudAgentSnapshot(), user)
+		}
+		updateManagedAgent(ctx, t, user, node, "pi", engines["pi"] && a.llmReady())
+		if hardwareDevice(caps.DeviceType) && len(m.AgentQuotas) > 0 {
+			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
+		}
+		if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
+			notifyDeviceJoined(ctx, t, user, node)
+		}
+		if m.ActiveWorkerIDs == nil {
+			n.missingWorkers = nil
+			return // absent is not an authoritative empty set
+		}
+		exec(ctx, t, `UPDATE workers SET updated_at=now()
+			WHERE user_id=$1 AND node_id=$2 AND status='running' AND id=ANY($3)`, user, node, pq.Array(active))
+		// Only fail workers missing from consecutive explicit heartbeats,
+		// after a 45-second grace since their last known activity/dispatch.
+		rows, err := t.QueryContext(ctx, `SELECT id FROM workers WHERE user_id=$1 AND node_id=$2
+			AND status IN ('queued','running') AND NOT (id=ANY($3))`, user, node, pq.Array(active))
+		must(err)
+		missing := []string{}
+		previous := make(map[string]bool, len(n.missingWorkers))
+		for _, id := range n.missingWorkers {
+			previous[id] = true
+		}
+		consecutive := []string{}
+		for rows.Next() {
+			var id string
+			must(rows.Scan(&id))
+			missing = append(missing, id)
+			if previous[id] {
+				consecutive = append(consecutive, id)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		must(err)
+		if len(consecutive) > 0 {
+			failures = failNodeWorkers(ctx, t, user, node, "task no longer reported by the device", consecutive)
+		}
+		n.missingWorkers = missing
+	})
+	a.finalizeFailedWorkers(user, failures)
+	return updated
+}
+
+func (a *app) retireSkill(userID, skill string, version int) {
+	a.nodesMu.Lock()
+	var nodes []*nodeConn
+	for key, n := range a.nodes {
+		if strings.HasPrefix(key, userID+"/") {
+			nodes = append(nodes, n)
+		}
+	}
+	a.nodesMu.Unlock()
+	for _, n := range nodes {
+		if n.send(protocol.Message{Type: "retire_skill", UserID: userID, SkillID: skill, Version: version}) != nil {
+			_ = n.ws.Close()
+		}
+	}
+}
+func (a *app) agentList(ctx context.Context, p actor, bot string) json.RawMessage {
+	return a.nodeProjection(ctx, p, bot)
+}
+func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawMessage {
+	storage := a.reportedStorage(ctx, p.UserID)
+	a.cloudAgentSyncMu.RLock()
+	defer a.cloudAgentSyncMu.RUnlock()
+	snapshot := a.cloudAgentSnapshot()
+	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.id='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
+ CASE WHEN n.id='cloud' THEN NULL ELSE n.metrics END AS metrics,
+ CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $9::bigint END AS free_bytes,
+ COALESCE((SELECT json_agg(na.engine ORDER BY CASE WHEN n.id='cloud' THEN na.is_builtin END DESC,na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready AND (n.id<>'cloud' OR (na.is_builtin AND $10) OR na.engine=ANY($6::text[]))),'[]') AS engines,
+ COALESCE((SELECT json_agg(na ORDER BY CASE WHEN n.id='cloud' THEN na.is_builtin END DESC,na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND (n.id<>'cloud' OR (na.is_builtin AND $10) OR (na.enabled AND na.ready AND na.engine=ANY($6::text[])))),'[]') AS agents
+ FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, pq.Array(snapshot.activeEngines()), storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes, snapshot.builtinOpen()), func(row map[string]json.RawMessage) {
+		cleanNodeRow(row)
+		cleanCloudNodeRow(row, snapshot)
+	})
+	if bot != "" {
+		return rows
+	}
+	return a.appendBrowserPresence(p, rows)
+}
+func (a *app) agents(w http.ResponseWriter, r *http.Request) {
+	jsonOut(w, 200, a.agentList(r.Context(), who(r), ""))
+}
+
+type dispatchOrigin struct{ Session, Turn string }
+
+func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission, projectScope string, origins ...dispatchOrigin) protocol.Job {
+	require(permission == "full" || (permission == "plain_chat" && projectScope == "" && a.owner(ctx, a.db, p)), 403, "read-only context cannot submit tasks")
+	if permission == "plain_chat" {
+		require(len(origins) == 1 && origins[0].Session != "" && origins[0].Turn != "", 403, "active owner conversation required")
+	}
+	require(p.Expires.After(time.Now()), 401, "expired initiating user")
+	started := time.Now()
+	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
+	defer logWorkerFailure("worker_dispatch", job.ID, started)
+	// Long task text is allowed within a bounded payload.
+	job.Task = i.raw("task")
+	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
+	title, description := a.taskCardText(i.str("task_title"), i.str("task_description"), job.Task)
+	var node *nodeConn
+	receipt := toolIntent(ctx)
+	replayed := false
+	// Hold the projection gate only through the dispatch commit. Cloud
+	// worker admission checks once more immediately before sending.
+	a.cloudAgentTx(ctx, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		if im, ok := ctx.Value(imDispatchContextKey{}).(callContext); ok {
+			collaborationCapability(ctx, t, im)
+		}
+		if scope, ok := ctx.Value(webhookTurnContextKey{}).(webhookTurn); ok {
+			require(len(origins) == 1 && webhookTurnValid(ctx, t, scope, p, bot, origins[0].Session, origins[0].Turn, true), 403, "webhook dispatch permission revoked")
+		}
+		require(a.botAccess(ctx, t, p, bot), 403, "Pai access denied")
+		if receipt.key != "" {
+			if receipt.session != "" {
+				require(len(origins) == 1 && exists(ctx, t, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND b.id=$3 AND b.deleting_at IS NULL AND s.deleting_at IS NULL AND s.active_turn_id=$4`, p.UserID, receipt.session, bot, origins[0].Turn), 403, "conversation access expired")
+			}
+			if saved := receipt.lookup(ctx, t); saved != "" {
+				must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking))
+				require((projectScope == "" || job.ProjectID == projectScope) && ((job.ProjectID == "" && a.owner(ctx, t, p)) || (job.ProjectID != "" && a.projectAccess(ctx, t, p, job.ProjectID, bot))), 403, "project access denied")
+				must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
+				replayed = true
+				return
+			}
+		}
+		job.ProjectID = taskProjectID(ctx, t, p.UserID, i)
+		sourceSession := ""
+		if len(origins) > 0 {
+			sourceSession = origins[0].Session
+		}
+		job.TaskID, job.ProjectID = resolveTaskAttachment(ctx, t, p.UserID, sourceSession, job.ProjectID, i, true)
+		require(projectScope == "" || job.ProjectID == projectScope, 403, "project scope mismatch")
+		route := a.resolveExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"), configString(i, "engine"), configString(i, "model"), configString(i, "thinking"))
+		if route.Status != "ready" {
+			panic(executionRouteError{route})
+		}
+		job.NodeID = route.NodeID
+		job.Engine = route.Engine
+		job.Model, job.Thinking = route.Model, route.Thinking
+		if job.NodeID == "cloud" {
+			a.checkQuota(ctx, t, p.UserID, int64(len(job.Task)))
+		}
+		require(allowedEngine[job.Engine] && exists(ctx, t, "SELECT 1 FROM node_agents na JOIN agent_nodes n ON (na.user_id,na.node_id)=(n.user_id,n.id) WHERE na.user_id=$1 AND na.node_id=$2 AND na.engine=$3 AND na.enabled AND na.ready AND n.online AND n.supports_agents", p.UserID, job.NodeID, job.Engine), 409, "agent is unavailable")
+		if job.ProjectID != "" {
+			safeID(job.ProjectID)
+			require(a.projectAccess(ctx, t, p, job.ProjectID, bot), 403, "Pai not in project")
+		} else {
+			require(a.owner(ctx, t, p), 403, "owner required")
+		}
+		if job.NodeID != "cloud" {
+			path := i.str("local_path")
+			// This is an optional directory hint, not a grant. Local execution
+			// requires an existing scoped authorization or a one-time selection.
+			if path != "" {
+				clean, ok := deviceDirectoryPath(path)
+				require(ok, 400, "absolute execution directory required")
+				job.Path = clean
+			}
+		}
+		{
+			a.nodesMu.Lock()
+			node = a.nodes[nodeKey(p.UserID, job.NodeID)]
+			a.nodesMu.Unlock()
+			require(node != nil, 409, "device offline")
+			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online", p.UserID, job.NodeID, node.generation), 409, "device reconnecting")
+		}
+		var project any
+		if job.ProjectID != "" {
+			project = job.ProjectID
+		}
+		var sessionID, messageID any
+		if len(origins) > 0 {
+			origin := origins[0]
+			message := id()
+			// Publish the initiating message before the Worker can run. The
+			// worker/session association and pending-state change commit together.
+			if permission == "plain_chat" {
+				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
+			} else {
+				changed(ctx, t, "UPDATE bot_sessions SET execution_state=NULL,status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview='任务已提交',unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn)
+				refreshSessionNeedsYou(ctx, t, p.UserID, origin.Session)
+				markSessionCards(ctx, t, origin.Session, "execution_route", "confirmed")
+			}
+			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant','',clock_timestamp())", message, origin.Session)
+			sessionID, messageID = origin.Session, message
+		}
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''))", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID)
+		touchTask(ctx, t, p.UserID, job.TaskID)
+		assignWorkerCollaboration(ctx, t, p.UserID, job.ID, origins)
+		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
+		must(err)
+		for rows.Next() {
+			var s protocol.Skill
+			var refs []byte
+			must(rows.Scan(&s.ID, &s.Name, &s.Description, &s.Version, &s.Hash, &refs))
+			must(json.Unmarshal(refs, &s.References))
+			job.Skills = append(job.Skills, s)
+		}
+		e := rows.Err()
+		rows.Close()
+		must(e)
+		for _, s := range job.Skills {
+			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
+		}
+		receipt.save(ctx, t, job.ID)
+	})
+	if replayed {
+		return job
+	}
+	if err := node.send(protocol.Message{Type: "dispatch", Job: &job}); err != nil {
+		log.Printf("event=worker_dispatch class=delivery_failed worker_id=%s elapsed_ms=%d attempt=1", job.ID, time.Since(started).Milliseconds())
+		failed := false
+		tx(context.WithoutCancel(ctx), a.db, func(t *sql.Tx) {
+			userLock(context.WithoutCancel(ctx), t, p.UserID)
+			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary='设备连接中断，任务未送达',updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID)
+			must(err)
+			count, err := res.RowsAffected()
+			must(err)
+			if count > 0 {
+				failed = true
+			}
+		})
+		if failed {
+			a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
+		}
+		if failed && len(origins) > 0 {
+			a.collaborationDispatcher().signal()
+		}
+		if len(origins) == 0 {
+			fail(503, "task delivery failed")
+		}
+	}
+	return job
+}
+
+func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
+	p := who(r)
+	a.requireOwner(r)
+	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), readInput(w, r), "full", "")
+	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "project_id": job.ProjectID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking})
+}
+
+// The path belongs to the device, not to Core's operating system.
+// Check syntax here; existence and authorization are still checked by the node.
+func validDeviceDirectory(value string) bool {
+	_, ok := deviceDirectoryPath(value)
+	return ok
+}
+func deviceDirectoryPath(value string) (string, bool) {
+	if value == "" || strings.ContainsRune(value, 0) {
+		return "", false
+	}
+	if len(value) >= 3 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) &&
+		value[1] == ':' && (value[2] == '\\' || value[2] == '/') {
+		tail := strings.ReplaceAll(value[2:], "\\", "/")
+		if tail == "/" || path.Clean(tail) != tail {
+			return "", false
+		}
+		return value[:2] + strings.ReplaceAll(tail, "/", "\\"), true
+	}
+	return value, strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value
+}
+
+func (a *app) workers(w http.ResponseWriter, r *http.Request) {
+	p, ctx := who(r), r.Context()
+	args := []any{p.UserID}
+	q := `SELECT x.*,COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
+	if k := r.PathValue("id"); k != "" {
+		jsonOut(w, 200, one(ctx, a.db, q+" AND x.id=$2", append(args, safeID(k))...))
+		return
+	}
+	jsonOut(w, 200, many(ctx, a.db, q+" ORDER BY created_at DESC LIMIT 500", args...))
+}
+func (a *app) downloadSkill(w http.ResponseWriter, r *http.Request) {
+	p, ctx := who(r), r.Context()
+	if sharedNodeRequest(r) {
+		require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND node_id='cloud'", p.UserID, safeID(r.PathValue("id"))), 404, "task not found")
+	}
+	v, err := strconv.Atoi(r.PathValue("version"))
+	require(err == nil && v > 0, 400, "invalid version")
+	var body, hash string
+	var raw []byte
+	skill := safeID(r.PathValue("skill"))
+	contentType := "text/plain; charset=utf-8"
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		err := t.QueryRowContext(ctx, `SELECT sv.content,sv.content_hash,sv.references_manifest FROM worker_skills ws JOIN skill_versions sv ON (ws.user_id,ws.skill_id,ws.version)=(sv.user_id,sv.skill_id,sv.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) AND NOT s.builtin JOIN workers w ON (w.user_id,w.id)=(ws.user_id,ws.worker_id) JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 AND ws.skill_id=$3 AND ws.version=$4 AND n.owner_subject=$5 AND w.status IN ('queued','running','waiting_user')`, p.UserID, safeID(r.PathValue("id")), skill, v, p.Subject).Scan(&body, &hash, &raw)
+		require(err != sql.ErrNoRows, 404, "skill version not available to this task")
+		must(err)
+		if name := r.URL.Query().Get("file"); name != "" {
+			require(skillRelativePath(name), 400, "invalid skill file path")
+			var refs []protocol.SkillReference
+			must(json.Unmarshal(raw, &refs))
+			found := false
+			for _, ref := range refs {
+				if ref.Path == name {
+					files := readSkillFiles(skillDirectory(a.root, p.UserID, "skill-files", skill, strconv.Itoa(v)), []protocol.SkillReference{ref})
+					body = string(files[name])
+					hash = ref.Hash
+					found = true
+					break
+				}
+			}
+			require(found, 404, "skill file not found")
+			contentType = "application/octet-stream"
+		}
+	})
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-SHA256", hash)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(body))
+}
+func normalizeWorkerResult(status, summary string) (string, string) {
+	if status == "succeeded" && strings.TrimSpace(summary) == "" {
+		return "failed", "执行器未返回有效结果"
+	}
+	return status, summary
+}
+
+func detectedEngines(input *[]string) ([]string, bool) {
+	detected := []string{}
+	if input == nil {
+		return detected, true
+	}
+	seen := map[string]bool{}
+	for _, e := range *input {
+		e = protocol.CanonicalEngine(e)
+		if seen[e] {
+			continue
+		}
+		if !validAgentKind(e) {
+			return nil, false
+		}
+		seen[e] = true
+		detected = append(detected, e)
+	}
+	return detected, true
+}

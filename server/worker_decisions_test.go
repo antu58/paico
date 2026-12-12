@@ -1,0 +1,372 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func TestWorkerDecisionConversationLifecycle(t *testing.T) {
+	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set SKIFF_TEST_DATABASE_URL for isolated PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := sql.Open("postgres", dsn)
+	must(err)
+	defer admin.Close()
+	schema := "worker_decisions_" + id()
+	exec(ctx, admin, "CREATE SCHEMA "+schema)
+	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	u, err := url.Parse(dsn)
+	must(err)
+	query := u.Query()
+	query.Set("search_path", schema)
+	u.RawQuery = query.Encode()
+	db, err := sql.Open("postgres", u.String())
+	must(err)
+	defer db.Close()
+	must(migrate(db))
+	user, bot, subject := id(), id(), "worker-decisions-owner"
+	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
+	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, llm: exampleCatalog()}
+	connectTestResource(t, a)
+	exec(ctx, db, "INSERT INTO users(id,subject) VALUES($1,$2)", user, subject)
+	exec(ctx, db, "INSERT INTO bots(user_id,id,kind,name,avatar_file_id,avatar_filename) VALUES($1,$2,'secretary','Fixture','file','avatar.webp')", user, bot)
+	builtin, personal := id(), id()
+	exec(ctx, db, "INSERT INTO skills(user_id,id,name,scope,builtin) VALUES($1,$2,'internal','both',true),($1,$3,'personal','both',false)", user, builtin, personal)
+	refs := []protocol.SkillReference{{Path: "references/fixture.md", Size: 3, Hash: digest("ref")}}
+	exec(ctx, db, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content,references_manifest) VALUES($1,$2,1,$4,'manual','internal','[]'),($1,$3,1,$5,'manual','personal',$6)", user, builtin, personal, digest("internal"), digest("personal"), string(mustJSON(refs)))
+	exec(ctx, db, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3),($1,$2,$4)", user, bot, builtin, personal)
+	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online) VALUES($1,'cloud',$2,'Cloud','cloud',true),($1,'device',$2,'Device','server',false)", user, subject)
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'cloud','cloud-pi','pi','Pi',true),($1,'device','device-pi','pi','Pi',false)", user)
+	dir := filepath.Join(a.root, user, "bots", bot)
+	must(os.MkdirAll(dir, 0700))
+	must(os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("# Fixture"), 0600))
+	var summaryCalls atomic.Int32
+	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "请选择方案", Summary: "选择 A 或取消", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}, AllowCustomInput: true}
+	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		summaryCalls.Add(1)
+		var request map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		if r.URL.Path == "/collaboration-chat" && request["permission"] == "plain_chat" && strings.Contains(fmt.Sprint(request["message"]), "云电脑执行完成") {
+			jsonOut(w, 200, map[string]string{"text": "云电脑执行完成（正式汇报）"})
+			return
+		}
+		// Simulate a transient error; terminal details stay on the dynamic card.
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer runtime.Close()
+	a.runtimeURL = runtime.URL
+	stopQueue := runCollaborationQueueForTest(ctx, a)
+	defer stopQueue()
+
+	socketServer := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+	})))
+	defer socketServer.Close()
+	connect := func() *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
+		must(err)
+		must(conn.WriteJSON(protocol.Message{Type: "register", UserID: user, NodeID: "device", Name: "Device", Engines: []string{"pi"}}))
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var m protocol.Message
+		must(conn.ReadJSON(&m))
+		if m.Type != "registered" {
+			t.Fatalf("registration: %+v", m)
+		}
+		return conn
+	}
+	ws := connect()
+	defer ws.Close()
+	send := func(m protocol.Message) { t.Helper(); must(ws.WriteJSON(m)) }
+	read := func(kind string) protocol.Message {
+		t.Helper()
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var m protocol.Message
+		must(ws.ReadJSON(&m))
+		if m.Type != kind {
+			t.Fatalf("expected %s, got %+v", kind, m)
+		}
+		return m
+	}
+	readCommand := func(kind string) workerCommand {
+		t.Helper()
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var cmd workerCommand
+		must(ws.ReadJSON(&cmd))
+		if cmd.Type != kind {
+			t.Fatalf("expected %s got %+v", kind, cmd)
+		}
+		if !validID.MatchString(cmd.CommandID) || !validID.MatchString(cmd.DecisionID) {
+			t.Fatalf("missing command identity: %+v", cmd)
+		}
+		must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: cmd.WorkerID}, CommandID: cmd.CommandID, DecisionID: cmd.DecisionID}))
+		return cmd
+	}
+	heartbeat := func() { send(protocol.Message{Type: "heartbeat", ActiveWorkerIDs: &[]string{}}); read("heartbeat") }
+	invoke := func(fn http.HandlerFunc, pathID, tool, body, token string, status int) map[string]any {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
+		r.SetPathValue("id", pathID)
+		r.SetPathValue("tool", tool)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		recoverHTTP(fn).ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s expected %d, got %d: %s", tool, status, w.Code, w.Body.String())
+		}
+		var out map[string]any
+		must(json.Unmarshal(w.Body.Bytes(), &out))
+		return out
+	}
+	newTurn := func() (string, string, string) {
+		session, turn, token := id(), id(), id()+id()
+		exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,status,active_turn_id) VALUES($1,$2,$3,'running',$4)", session, user, bot, turn)
+		a.callsMu.Lock()
+		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Session: session, Turn: turn, Until: p.Expires}
+		a.callsMu.Unlock()
+		return session, turn, token
+	}
+	dispatch := func(target string) (string, string, string) {
+		session, turn, token := newTurn()
+		result := invoke(a.internalTool, "", "dispatch_worker", `{"task":"核查项目","node_id":"`+target+`","local_path":"/tmp/fixture"}`, token, 202)
+		worker := result["worker_id"].(string)
+		if !exists(ctx, db, "SELECT 1 FROM workers w JOIN bot_sessions s ON w.session_id=s.id WHERE w.id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND EXISTS(SELECT 1 FROM session_messages m WHERE m.id=w.message_id AND m.content='' AND m.worker_ids->>0=w.id)", worker, session, turn) {
+			t.Fatal("dispatch lost session or active turn")
+		}
+		return session, turn, worker
+	}
+	wait := func(sql string, args ...any) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !exists(ctx, db, sql, args...) {
+			if time.Now().After(deadline) {
+				t.Fatalf("condition: %s %v", sql, args)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	qidFor := func(worker string) string {
+		t.Helper()
+		var qid string
+		must(db.QueryRowContext(ctx, "SELECT pending_question_id FROM workers WHERE id=$1", worker).Scan(&qid))
+		return qid
+	}
+	decision := func(session, worker, qid, option, note string, status int) {
+		body := string(mustJSON(map[string]string{"worker_id": worker, "question_id": qid, "option_id": option, "custom_input": note}))
+		invoke(a.answerWorkerDecision, session, "", body, "", status)
+	}
+	// Both read-only flavors remain forbidden, including an actual
+	// project-scoped external channel belonging to the owner.
+	project := id()
+	exec(ctx, db, "INSERT INTO projects(user_id,id,name) VALUES($1,$2,'外部共享项目')", user, project)
+	for _, permission := range []string{"read_only", "lookup_only"} {
+		token := id() + id()
+		a.callsMu.Lock()
+		scope := ""
+		if permission == "read_only" {
+			scope = project
+		}
+		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: permission, Project: scope, Until: p.Expires}
+		a.callsMu.Unlock()
+		invoke(a.internalTool, "", "dispatch_worker", `{"task":"forbidden","node_id":"device"}`, token, 403)
+	}
+	session, turn, worker := dispatch("device")
+	j := read("dispatch").Job
+	if j == nil || j.ID != worker || j.Engine != "pi" {
+		t.Fatalf("wrong dispatch %+v", j)
+	}
+	if len(j.Skills) != 1 || j.Skills[0].ID != personal || len(j.Skills[0].References) != 1 {
+		t.Fatal("initial dispatch leaked internal skill or lost manifest", j.Skills)
+	}
+	// Simulate a worker pinned by a release prior to the platform-skill
+	// separation. Resumption must not send that internal pin to the node.
+	exec(ctx, db, "INSERT INTO worker_skills(user_id,worker_id,skill_id,version) VALUES($1,$2,$3,1)", user, worker, builtin)
+	if !a.finishPlainChat(p, session, turn, "已提交", "", true) {
+		t.Fatal("planning reply lost")
+	}
+	wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='running' AND active_turn_id IS NULL", session)
+	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "engine-session-one"}}))
+	heartbeat()
+	qid := qidFor(worker)
+	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.needs_you AND s.has_unread AND s.status='idle' AND m.question_card->>'kind'='worker-decision' AND m.question_card->'worker_decision'->>'question_id'=$2", session, qid)
+	if summaryCalls.Load() != 0 {
+		t.Fatal("question incorrectly invoked cloud model")
+	}
+	decision(session, worker, qid, "bad", "", 400)
+	if !exists(ctx, db, "SELECT 1 FROM workers WHERE id=$1 AND session_ref='engine-session-one' AND pending_question->>'title'=$2 AND pending_question->>'summary'=$3", worker, question.Title, question.Summary) {
+		t.Fatal("question engine context was not persisted")
+	}
+	// Reject the transaction at commit (after the row and command writes).
+	// A decision must not reach the node or change the card in this case.
+	exec(ctx, db, `CREATE FUNCTION reject_test_command() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture commit failure'; END $$;
+    CREATE CONSTRAINT TRIGGER reject_test_command AFTER INSERT ON worker_commands DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_test_command()`)
+	decision(session, worker, qid, "retry", "commit must fail", 500)
+	heartbeat()
+	if !exists(ctx, db, "SELECT 1 FROM workers w JOIN session_messages m ON m.session_id=w.session_id WHERE w.id=$1 AND w.status='waiting_user' AND w.pending_question_id=$2 AND jsonb_array_length(w.resume_history)=0 AND m.question_card->'worker_decision'->>'question_id'=$2 AND m.card_status IS NULL", worker, qid) || exists(ctx, db, "SELECT 1 FROM worker_commands WHERE worker_id=$1", worker) {
+		t.Fatal("failed commit changed decision state")
+	}
+	exec(ctx, db, "DROP TRIGGER reject_test_command ON worker_commands; DROP FUNCTION reject_test_command()")
+	// Waiting survives an offline connection, and decisions remain retryable.
+	a.nodesMu.Lock()
+	stale := a.nodes[nodeKey(user, "device")]
+	a.nodesMu.Unlock()
+	ws.Close()
+	wait("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND NOT online", user)
+	_, _, offlineToken := newTurn()
+	offline := invoke(a.internalTool, "", "dispatch_worker", `{"task":"核查项目","node_id":"device"}`, offlineToken, 409)
+	if offline["code"] != "NODE_OFFLINE" || offline["execution_route"] == nil {
+		t.Fatalf("wrong route failure: %+v", offline)
+	}
+	// Model the decision handler capturing a connection just as its socket
+	// closes. WriteJSON must fail, but the committed command must survive.
+	a.nodesMu.Lock()
+	a.nodes[nodeKey(user, "device")] = stale
+	a.nodesMu.Unlock()
+	decision(session, worker, qid, "retry", "补充说明", 200)
+	wait("SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2 AND delivered_at IS NULL", worker, qid)
+	wait("SELECT 1 FROM workers WHERE id=$1 AND status='running'", worker)
+	ws = connect()
+	defer ws.Close()
+	resumed := readCommand(protocol.WorkerResume)
+	if resumed.Job.ID != worker || len(resumed.Job.ResumeHistory) != 1 || resumed.Decision == nil || resumed.Decision.CustomInput != "补充说明" {
+		t.Fatalf("bad resume: %+v", resumed)
+	}
+	if resumed.Job.SessionRef != "engine-session-one" || resumed.Decision.QuestionTitle != question.Title || resumed.Decision.QuestionSummary != question.Summary || resumed.Job.ResumeHistory[0].QuestionTitle != question.Title || resumed.Job.ResumeHistory[0].QuestionSummary != question.Summary {
+		t.Fatal("resume lost original engine and question context", resumed)
+	}
+	wait("SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2 AND delivered_at IS NOT NULL AND payload='{}'", worker, qid)
+	if len(resumed.Job.Skills) != 1 || resumed.Job.Skills[0].ID != personal || len(resumed.Job.Skills[0].References) != 1 {
+		t.Fatal("resumed job leaked internal skill or lost manifest", resumed.Job.Skills)
+	}
+	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='running' AND NOT s.needs_you AND m.card_status='confirmed' AND m.question_card->'worker_decision'->>'question_id'=$2", session, qid)
+	decision(session, worker, qid, "retry", "", 409)
+	var commands int
+	must(db.QueryRowContext(ctx, "SELECT count(*) FROM worker_commands WHERE worker_id=$1 AND decision_id=$2", worker, qid).Scan(&commands))
+	if commands != 1 {
+		t.Fatal("duplicate decision queued another command")
+	}
+	// A second suspension retains the complete ordered history.
+	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, SessionRef: "engine-session-two", Question: &workerQuestionWire{WorkerQuestionPayload: question}}))
+	heartbeat()
+	secondQID := qidFor(worker)
+	if secondQID == qid {
+		t.Fatal("reused question ID")
+	}
+	decision(session, worker, secondQID, "retry", "再次确认", 200)
+	second := readCommand(protocol.WorkerResume)
+	if len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
+		t.Fatalf("resume history %+v", second.Job)
+	}
+	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "测试任务完成"})
+	heartbeat()
+	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND NOT s.needs_you AND m.workers->0->>'summary'='测试任务完成'", session)
+	// The next question arrives during the planning turn, which must stay active.
+	session, turn, worker = dispatch("device")
+	read("dispatch")
+	noCancel := question
+	noCancel.Options = noCancel.Options[:1]
+	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &noCancel})
+	heartbeat()
+	qid = qidFor(worker)
+	wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='running' AND needs_you AND active_turn_id=$2", session, turn)
+	if !a.finishPlainChat(p, session, turn, "等待确认", "", true) {
+		t.Fatal("planning reply lost while waiting")
+	}
+	wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='idle' AND needs_you", session)
+	ws.Close()
+	wait("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND NOT online", user)
+	decision(session, worker, qid, "cancel", "", 200)
+	wait("SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2 AND command_type='worker_cancel' AND delivered_at IS NULL", worker, qid)
+	ws = connect()
+	defer ws.Close()
+	if m := readCommand(protocol.WorkerCancel); m.WorkerID != worker || m.Path != "/tmp/fixture" || m.Job != nil {
+		t.Fatal(m)
+	}
+	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
+	decision(session, worker, qid, "cancel", "", 409)
+	heartbeat()
+	wait("SELECT 1 FROM workers w JOIN session_messages m ON m.session_id=w.session_id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled' AND m.card_status='canceled' AND s.status='idle' AND NOT s.needs_you", worker)
+	// A 33rd question must terminate before it creates an unanswerable card.
+	session, turn, worker = dispatch("device")
+	read("dispatch")
+	if !a.finishPlainChat(p, session, turn, "开始执行", "", true) {
+		t.Fatal("planning reply lost")
+	}
+	exec(ctx, db, "UPDATE workers SET resume_history=(SELECT jsonb_agg(jsonb_build_object('question_id',g::text,'option_id','retry')) FROM generate_series(1,32) g) WHERE id=$1", worker)
+	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &noCancel})
+	if cmd := readCommand(protocol.WorkerCancel); cmd.WorkerID != worker {
+		t.Fatal(cmd)
+	}
+	heartbeat()
+	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='failed' AND w.pending_question IS NULL AND NOT s.needs_you AND s.status='idle' AND m.workers->0->>'error' LIKE '%交互确认次数已达上限，任务已自动结束%'", worker)
+	if exists(ctx, db, "SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='worker-decision'", session) {
+		t.Fatal("33rd question created a card")
+	}
+	// A shared cloud node answers and resumes using the same durable protocol.
+	connectCloud, closeCloud := reauditSocket(t, a, p, "pi")
+	cloud := connectCloud("cloud")
+	defer closeCloud(cloud, "cloud")
+	session, turn, worker = dispatch("cloud")
+	if !a.finishPlainChat(p, session, turn, "已提交云电脑", "", true) {
+		t.Fatal("cloud plan lost")
+	}
+	frame := readSharedDispatch(t, cloud)
+	if frame.Job == nil || frame.Job.ID != worker {
+		t.Fatal(frame)
+	}
+	must(cloud.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "cloud-engine-session"}}))
+	wait("SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'", worker)
+	qid = qidFor(worker)
+	decision(session, worker, qid, "retry", "云端确认", 200)
+	command := reauditReadCommand(t, cloud, protocol.WorkerResume)
+	cloudJob := command.Job
+	if cloudJob.SessionRef != "cloud-engine-session" || len(cloudJob.ResumeHistory) != 1 || cloudJob.ResumeHistory[0].CustomInput != "云端确认" || cloudJob.ResumeHistory[0].QuestionTitle != question.Title {
+		t.Fatal(command)
+	}
+	must(cloud.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: worker}, CommandID: command.CommandID, DecisionID: command.DecisionID}))
+	must(cloud.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "云电脑执行完成"}))
+	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='succeeded' AND s.status='idle' AND NOT s.needs_you AND m.workers->0->>'summary'='云电脑执行完成'", worker)
+	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='云电脑执行完成（正式汇报）'", session)
+	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
+
+	// A fast physical worker can finish while the cloud planner still owns
+	// its writer lease; node heartbeats must not wait on preference memory.
+	func() {
+		session, turn, worker := dispatch("device")
+		read("dispatch")
+		release := a.quotaWriteLock(ctx, user)
+		defer release()
+		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "快速完成"})
+		heartbeat()
+		wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='running' AND active_turn_id=$2", session, turn)
+		if !a.finishPlainChat(p, session, turn, "规划完成", "", true) {
+			t.Fatal("planning turn was overwritten")
+		}
+		wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='idle' AND active_turn_id IS NULL", session)
+	}()
+	var bots int
+	must(db.QueryRowContext(ctx, "SELECT count(*) FROM bots WHERE user_id=$1", user).Scan(&bots))
+	if bots != 1 {
+		t.Fatalf("execution created visible member records: %d", bots)
+	}
+	wait("SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='worker.updated'", user)
+}

@@ -1,0 +1,75 @@
+/* Real headless Chrome against the preview build; no account credentials. */
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+const url = process.env.SKIFF_WEB_URL || 'http://127.0.0.1:52148/';
+const screenshots = process.env.SKIFF_SCREENSHOT_DIR || '/tmp/skiff-item148-chrome';
+fs.mkdirSync(screenshots, { recursive: true });
+(async () => {
+  const browser = await chromium.launch({ channel:'chrome', headless:true });
+  try {
+    for (const theme of ['dark','light']) for (const [width,height,columns] of [[1440,920,3],[810,1080,2],[390,844,1]]) {
+      const context = await browser.newContext({ viewport:{width,height} });
+      const page = await context.newPage(); page.setDefaultTimeout(8000);
+      const errors=[]; page.on('pageerror',e=>errors.push(e.message)); page.on('console',e=>{if(e.type()==='error')errors.push(e.text());});
+      await page.addInitScript(theme=>{localStorage.setItem('skiff.theme',theme);localStorage.setItem('skiff.language','zh');},theme);
+      await page.goto(url); await page.locator('.app-shell').waitFor();
+      const shot=name=>page.screenshot({path:path.join(screenshots,`${theme}-${width}-${name}.png`)});
+      const dialog=()=>page.locator('dialog[open]').last();
+      const nav=async name=>page.locator('.rail:visible,.mobile-nav:visible').getByRole('button',{name,exact:true}).click();
+      const list=page.locator('.context-sidebar');
+      const openList=async()=>{ if(width<768 && !(await list.isVisible())) await page.getByRole('button',{name:'打开 对话列表'}).click(); };
+      const boundary=async()=>{await dialog().evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));const b=await dialog().boundingBox();assert.ok(b&&b.x>=-1&&b.y>=-1&&b.x+b.width<=width+1&&b.y+b.height<=height+1,JSON.stringify(b));};
+      await openList(); await list.waitFor();
+      assert.equal(await list.getByRole('button',{name:'新建项目',exact:true}).count(),0);
+      assert.match(await list.locator('.list-row').first().innerText(),/小秘书/);
+      assert.equal(await list.locator('.project-group-heading').count(),0);
+      await list.locator('.list-row').filter({hasText:'开发派派'}).click(); await openList();
+      assert.equal(await list.locator('.session-list').getByText('架构与技术选型',{exact:true}).count(),0);
+      await shot('members');
+      if(width<768)await page.keyboard.press('Escape');
+      if(!(await page.locator('.bot-panel').isVisible()))await page.getByRole('button',{name:'展开 派派详情'}).click();
+      await page.locator('.bot-panel').getByText('架构与技术选型',{exact:true}).waitFor();
+      if(width<1200)await page.keyboard.press('Escape');await openList();
+      await list.getByRole('button',{name:'新建派派',exact:true}).click(); await boundary();
+      await dialog().getByLabel('派派描述').fill('帮我做全栈开发和排查线上部署');
+      assert.equal(await dialog().locator('input,textarea').count(),1); await shot('new-member');
+      await dialog().getByRole('button',{name:'创建',exact:true}).click();
+      await page.locator('.chat-heading strong').getByText('开发助手',{exact:true}).waitFor();
+      if(!(await page.locator('.bot-panel').isVisible())) await page.getByRole('button',{name:'展开 派派详情'}).click();
+      const panel=page.locator('.bot-panel'); await panel.getByRole('button',{name:'会话',exact:true}).waitFor();
+      await panel.getByRole('button',{name:'信息',exact:true}).click();
+      await panel.getByText('技能',{exact:true}).waitFor();
+      assert.doesNotMatch(await panel.innerText(),/MEMORY\.md|SOUL\.md|Worker|思考强度|挂载 Skills/);
+      await shot('member-info'); if(width<1200)await page.keyboard.press('Escape');
+      await nav('项目'); await page.locator('.project-card').first().waitFor();
+      assert.equal(await page.locator('.project-card-meta .project-pill').first().innerText(),'P-003');
+      const colCount=await page.locator('.projects-grid').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);assert.equal(colCount,columns);
+      await page.getByRole('button',{name:'新建项目',exact:true}).click();await boundary();
+      await dialog().getByLabel('名称',{exact:true}).fill('共享验收项目');assert.doesNotMatch(await dialog().innerText(),/工作节点|必带/);
+      await shot('new-project'); await dialog().getByRole('button',{name:'创建',exact:true}).click();
+      await dialog().getByText('P-004',{exact:true}).waitFor(); await boundary();
+      await dialog().getByRole('button',{name:'关联派派',exact:true}).click();await dialog().getByRole('checkbox',{name:/开发助手/}).check();await dialog().getByLabel('关系描述：开发助手').fill('后端架构与部署');await shot('relation-picker');await dialog().getByRole('button',{name:'保存',exact:true}).click();
+      await dialog().locator('.project-member').getByText('后端架构与部署',{exact:true}).waitFor();
+      await dialog().locator('.project-section').filter({hasText:'共享信息'}).getByRole('button',{name:'编辑'}).click();await dialog().getByLabel('共享信息',{exact:true}).fill('# 测试环境\n- 文件目录：/docs');await dialog().getByRole('button',{name:'保存',exact:true}).click();await dialog().locator('.shared-context').getByText('测试环境',{exact:true}).waitFor();await shot('project-drawer');
+      await dialog().getByRole('button',{name:'升级为项目组',exact:true}).click();await page.locator('.group-card').filter({hasText:'共享验收项目'}).waitFor();
+      await page.locator('.group-card').filter({hasText:'共享验收项目'}).click();await dialog().getByText('PG-001',{exact:true}).waitFor();
+      await dialog().locator('.project-child').filter({hasText:'共享验收项目'}).click();await dialog().getByText('P-004',{exact:true}).waitFor();
+      await dialog().getByRole('button',{name:'删除项目',exact:true}).click();await dialog().getByRole('button',{name:'删除',exact:true}).click();
+      await page.locator('.project-drawer').waitFor({state:'detached'});
+      await page.getByRole('button',{name:'新建项目组',exact:true}).click();await dialog().getByRole('checkbox',{name:/PaiCo Web/}).check();await dialog().getByRole('checkbox',{name:/PaiCo Server/}).check();await dialog().getByRole('button',{name:'创建',exact:true}).click();
+      await dialog().getByText('PG-002',{exact:true}).waitFor();await boundary();await shot('group-drawer');await page.keyboard.press('Escape');await shot('project-grid');
+      await nav('对话');await page.locator('.chat-heading strong').getByText('开发助手',{exact:true}).waitFor();
+      const send=async text=>{await page.getByRole('textbox',{name:'消息输入框'}).fill(text);await page.getByRole('button',{name:'发送消息'}).click();await page.locator('.project-relation-card').last().getByRole('button').first().waitFor();};
+      await send('帮我负责 PaiCo Web 的接口开发');await shot('relation-card');await page.locator('.project-relation-card').last().getByRole('button',{name:/关联到已有项目/}).click();await page.locator('.project-relation-card').last().getByText('已处理').waitFor();
+      await send('退出 PaiCo Web');await page.locator('.project-relation-card').last().getByRole('button',{name:/确认解除关联/}).click();await page.locator('.project-relation-card').last().getByText('已处理').waitFor();
+      await send('负责 PaiCo Server 的测试');await page.locator('.project-relation-card').last().getByRole('button',{name:/这是新项目/}).click();await page.locator('.project-relation-card').last().getByText('已处理').waitFor();
+      const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('skiff.preview.v2')));const member=stored.bots.find(b=>b.name==='开发助手');assert.ok(member);assert.match(member.memory,/\[P-004\] 已删除/);
+      assert.equal(stored.bots.length,7);assert.match(member.memory,/\[P-003\] 已不再参与/);assert.equal(stored.projects.at(-1).code,'P-005');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
+      assert.deepEqual(errors,[]);console.log(`PASS ${theme} ${width}×${height}; member creation/history/info, project code/link/upgrade/delete/group, relation descriptions/context/card choices, zero console errors`);await context.close();
+    }
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

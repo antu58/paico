@@ -1,0 +1,3607 @@
+import XCTest
+import UIKit
+
+final class SkiffUITests: XCTestCase {
+    @MainActor func testDisplaySettingsWithoutAppIconPicker() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        for (theme, language) in [("light", "en"), ("dark", "zh"), ("dark", "en"), ("light", "zh")] {
+            let zh = language == "zh"
+            let arguments = ["--ui-testing-fresh", "--preview-" + language, "--preview-" + theme]
+            app.launchArguments = arguments
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-out-isolated"].firstMatch.waitForExistence(timeout: 15))
+            screenshot("Brand login " + language + " " + theme)
+            app.terminate()
+
+            app.launchArguments = arguments + ["--preview"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].firstMatch.waitForExistence(timeout: 15))
+            if phone {
+                app.buttons["skiff-phone-tab-me"].tap()
+            } else {
+                app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
+                app.buttons[zh ? "设置" : "Settings"].tap()
+            }
+
+            let appearance = app.buttons.containing(.staticText, identifier: zh ? "外观" : "Appearance").firstMatch
+            XCTAssertTrue(appearance.waitForExistence(timeout: 8))
+            XCTAssertTrue(appearance.isHittable)
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
+                format: "label == %@ OR label == %@ OR identifier BEGINSWITH %@",
+                "App Icon", "应用图标", "skiff-app-icon"
+            )).allElementsBoundByIndex.isEmpty)
+            screenshot("Display settings " + language + " " + theme)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testResumeDraftFromMemberWithHistory() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (theme, lang) in [("light", "en"), ("dark", "zh")] {
+            let label = lang == "en" ? "Draft" : "草稿"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-b2-sparse",
+                                   "--preview-" + lang, "--preview-" + theme]
+            app.launch()
+            let history = app.buttons["skiff-sidebar-session-pattern-hello"]
+            let member = app.buttons["skiff-member-row-preview-bot"]
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            let back = app.buttons["skiff-nav-back"]
+            let plus = app.buttons["skiff-chat-new-conversation"]
+            XCTAssertTrue(history.waitForExistence(timeout: 12))
+            history.tap()
+            composer.tap()
+            composer.typeText("History text")
+            plus.tap()
+            composer.tap()
+            composer.typeText("Draft text")
+            plus.tap()
+            XCTAssertEqual(composer.value as? String, "Draft text")
+            if phone {
+                back.tap()
+                for tab in ["projects", "nodes", "search", "me", "bots"] {
+                    app.buttons["skiff-phone-tab-" + tab].tap()
+                }
+            }
+            XCTAssertTrue(member.label.contains(label))
+            app.buttons["skiff-sidebar-session-pattern-intro"].tap()
+            if phone { back.tap() }
+            member.tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 8))
+            XCTAssertEqual(composer.value as? String, "Draft text")
+            screenshot("Resume draft " + theme)
+            if phone { back.tap() }
+            history.tap()
+            XCTAssertEqual(composer.value as? String, "History text")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testUnusedChatDraftNavigation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing", "--ui-testing-fresh", "--preview-en", "--preview-" + theme,
+                                   "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let empty = app.buttons["skiff-member-row-preview-member"]
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"]
+            let plus = app.buttons["skiff-chat-new-conversation"]
+            let sidebar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-"))
+            let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-tablet-tab-"))
+            let originalSession = try XCTUnwrap(sidebar.allElementsBoundByIndex.first?.identifier)
+            empty.tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 8))
+            let temporary = phone ? "" : try XCTUnwrap(tabs.allElementsBoundByIndex.first?.identifier)
+            screenshot("Unused draft " + theme)
+            if theme == "light" {
+                app.buttons["skiff-composer-attachments"].tap()
+                let photos = app.buttons["Choose photos"].firstMatch
+                XCTAssertTrue(photos.waitForExistence(timeout: 8))
+                photos.tap()
+                let cancel = app.buttons["Cancel"].firstMatch
+                XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+                cancel.tap()
+                XCTAssertTrue(composer.waitForExistence(timeout: 8))
+                XCTAssertFalse(app.descendants(matching: .any)["skiff-chat-attachment-drafts"].exists)
+                if !phone { XCTAssertTrue(app.buttons[temporary].exists) }
+            }
+            composer.tap()
+            composer.typeText("Retain this text")
+            plus.tap()
+            plus.tap()
+            XCTAssertEqual(composer.value as? String, "Retain this text")
+            if !phone {
+                XCTAssertEqual(tabs.count, 1)
+                XCTAssertTrue(app.buttons[temporary].exists)
+                XCTAssertEqual(sidebar.count, 1)
+                app.buttons[originalSession].tap()
+                XCTAssertTrue(app.buttons[temporary].waitForNonExistence(timeout: 8))
+                empty.tap()
+                XCTAssertTrue(app.buttons[temporary].waitForExistence(timeout: 8))
+                XCTAssertEqual(composer.value as? String, "Retain this text")
+            }
+            app.buttons["skiff-chat-member-details"].tap()
+            let history = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-history-session-"))
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-member-details-tabs"].waitForExistence(timeout: 8))
+            XCTAssertEqual(history.count, 0)
+            screenshot("Unused draft absent from history " + theme)
+            if phone {
+                app.buttons["skiff-nav-back"].tap()
+                app.buttons["skiff-nav-back"].tap()
+                XCTAssertTrue(empty.waitForExistence(timeout: 8))
+                XCTAssertTrue(empty.label.contains("Draft"))
+                XCTAssertEqual(sidebar.count, 1)
+                empty.tap()
+                XCTAssertTrue(composer.waitForExistence(timeout: 8))
+                XCTAssertEqual(composer.value as? String, "Retain this text")
+            } else {
+                app.buttons["Close"].firstMatch.tap()
+                let suffix = temporary.replacingOccurrences(of: "skiff-tablet-tab-", with: "")
+                app.buttons["skiff-close-session-" + suffix].tap()
+                XCTAssertTrue(app.buttons[temporary].waitForNonExistence(timeout: 8))
+                XCTAssertFalse(app.alerts.firstMatch.exists)
+                XCTAssertFalse(composer.exists)
+                empty.tap()
+                XCTAssertTrue(composer.waitForExistence(timeout: 8))
+                XCTAssertFalse(app.buttons[temporary].exists)
+                XCTAssertNotEqual(composer.value as? String, "Retain this text")
+            }
+            app.terminate()
+        }
+    }
+    @MainActor func testSidebarB2SparseReadOnlyAppearance() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-b2-sparse", "--preview-zh", "--preview-" + theme,
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-member-row-"))
+            let secretary = app.buttons["skiff-member-row-preview-bot"]
+            let empty = app.buttons["skiff-member-row-preview-manager"]
+            let hello = app.buttons["skiff-sidebar-session-pattern-hello"]
+            let intro = app.buttons["skiff-sidebar-session-pattern-intro"]
+            let title = app.staticTexts["skiff-workspace-title"]
+            XCTAssertTrue(secretary.waitForExistence(timeout: 10))
+            XCTAssertEqual(rows.count, 3)
+            XCTAssertEqual(secretary.label, "艾拉")
+            XCTAssertEqual(empty.label, "项目助手")
+            XCTAssertEqual(empty.value as? String, "新建会话")
+            XCTAssertTrue(hello.exists)
+            XCTAssertTrue(intro.exists)
+            XCTAssertEqual(hello.value as? String, "已完成，已读")
+            XCTAssertEqual(intro.value as? String, "已完成，已读")
+            XCTAssertTrue(title.exists)
+            XCTAssertEqual(secretary.frame.minX, title.frame.minX, accuracy: 1.5)
+            XCTAssertEqual(hello.frame.minX - secretary.frame.minX, phone ? 30 : 28, accuracy: 1.5)
+            if !phone {
+                hello.tap()
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-hello"].isSelected)
+                XCTAssertFalse(app.keyboards.firstMatch.exists)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            }
+            screenshot("B2 sparse " + (phone ? "iPhone-" : "iPad-") + theme)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testSidebarPatternBIndependentToggleComposeAndStatusAlignment() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-pattern-b", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            func row(_ id: String) -> XCUIElement { app.buttons["skiff-member-row-" + id] }
+            func compose(_ id: String) -> XCUIElement { app.buttons["skiff-compose-" + id] }
+            func thread(_ id: String) -> XCUIElement { app.buttons["skiff-sidebar-session-pattern-" + id] }
+            let secretary = row("preview-bot")
+            let manager = row("preview-manager")
+            let developer = row("preview-member")
+            let oldOnly = row("preview-independent-manager")
+            let pen = compose("preview-manager")
+            let header = app.buttons["skiff-add-member"]
+            let statuses = [
+                ("running", zh ? "进行中" : "Running"),
+                ("attention", zh ? "需要你" : "Needs you"),
+                ("unread", zh ? "已完成，未读" : "Completed, unread"),
+                ("read", zh ? "已完成，已读" : "Completed, read")
+            ]
+            XCTAssertTrue(secretary.waitForExistence(timeout: 10))
+            XCTAssertTrue(header.exists)
+            XCTAssertTrue(pen.exists)
+            XCTAssertGreaterThanOrEqual(pen.frame.width, 43)
+            XCTAssertGreaterThanOrEqual(pen.frame.height, 43)
+            XCTAssertGreaterThanOrEqual(secretary.frame.height, 47)
+            let expanded = zh ? "已展开" : "Expanded"
+            let collapsed = zh ? "已折叠" : "Collapsed"
+            XCTAssertEqual(secretary.value as? String, expanded)
+            XCTAssertEqual(secretary.label, zh ? "艾拉" : "Ella")
+            XCTAssertEqual(manager.value as? String, expanded)
+            XCTAssertEqual(manager.label, zh ? "项目助手" : "Project assistant")
+            XCTAssertEqual(oldOnly.value as? String, zh ? "新建会话" : "New conversation")
+            // The right-side iPad empty guide legitimately has a New chat action.
+            // Only the removed sidebar placeholder is forbidden.
+            let newChatActions = app.buttons.matching(NSPredicate(format: "label == %@", zh ? "新会话" : "New chat"))
+            XCTAssertFalse(newChatActions.allElementsBoundByIndex.contains { $0.frame.midX <= pen.frame.maxX })
+            XCTAssertFalse(thread("old").exists)
+            for (id, label) in statuses {
+                let session = thread(id)
+                XCTAssertTrue(session.exists, id)
+                XCTAssertEqual(session.value as? String, label, id)
+                XCTAssertGreaterThanOrEqual(session.frame.height, 43)
+                XCTAssertEqual(session.frame.minX - secretary.frame.minX, phone ? 30 : 28, accuracy: 1.5, id)
+                // Its fixed 44pt status column ends at the row trailing edge.
+                XCTAssertEqual(session.frame.maxX - 22, pen.frame.midX, accuracy: 1.5, id)
+            }
+            XCTAssertEqual(header.frame.midX, pen.frame.midX, accuracy: 1.5)
+            screenshot("B2 four states " + suffix)
+
+            if !phone {
+                thread("read").tap()
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-read"].isSelected)
+                XCTAssertFalse(app.keyboards.firstMatch.exists, "History selection must not request composer focus")
+            }
+            secretary.tap()
+            XCTAssertEqual(secretary.value as? String, collapsed)
+            XCTAssertTrue(secretary.label.contains("4"), "Collapsed row exposes only the visible count")
+            XCTAssertFalse(thread("running").exists)
+            XCTAssertTrue(thread("manager-attention").exists)
+            if !phone { XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-read"].isSelected) }
+            manager.tap()
+            developer.tap()
+            XCTAssertEqual(manager.value as? String, collapsed)
+            XCTAssertTrue(manager.label.contains("2"))
+            XCTAssertEqual(developer.value as? String, collapsed)
+            XCTAssertTrue(developer.label.contains("1"))
+            XCTAssertFalse(thread("manager-attention").exists)
+            secretary.tap()
+            XCTAssertTrue(thread("running").exists)
+            XCTAssertEqual(manager.value as? String, collapsed)
+            XCTAssertFalse(thread("manager-attention").exists)
+            if !phone { XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-read"].isSelected) }
+            XCTAssertEqual(secretary.label, zh ? "艾拉" : "Ella")
+            // Capture after the system button's short transition, not its fading count.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            screenshot("B2 busy " + suffix)
+
+            XCTAssertTrue(pen.isHittable)
+            pen.tap()
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            XCTAssertTrue(composer.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8), "Pen must focus the composer without another tap")
+            composer.typeText("Draft")
+            let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-tablet-tab-"))
+            if phone {
+                app.buttons["skiff-nav-back"].tap()
+                XCTAssertTrue(pen.waitForExistence(timeout: 8))
+            }
+            XCTAssertEqual(manager.value as? String, phone ? (zh ? "打开草稿" : "Open draft") : collapsed)
+            XCTAssertFalse(thread("manager-attention").exists)
+            let draftTab = phone ? nil : tabs.allElementsBoundByIndex.first(where: { $0.isSelected })?.identifier
+            pen.tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+            XCTAssertEqual(composer.value as? String, "Draft")
+            if !phone {
+                XCTAssertEqual(manager.value as? String, collapsed)
+                XCTAssertFalse(thread("manager-attention").exists)
+                XCTAssertNotNil(draftTab)
+                XCTAssertTrue(app.buttons[draftTab!].isSelected)
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-manager-attention"].exists)
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-manager-read"].exists)
+                XCTAssertEqual(tabs.count, 3, "Two visible manager history tabs and one reused temporary draft")
+            }
+            screenshot("B2 compose focused " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testBrandLoginInBothLanguagesAndAppearances() throws {
+        continueAfterFailure = false
+        let testID = try XCTUnwrap(Bundle(for: SkiffUITests.self).bundleIdentifier)
+        XCTAssertTrue(testID.hasSuffix(".uitests"))
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--ui-testing", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-out-isolated"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.textFields["skiff-login-email"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.staticTexts[zh ? "派派协作" : "PaiCo"].exists)
+            screenshot("Brand login " + language + "-" + theme)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testPaiTerminologyInChatsCreationDeletionAndSettings() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let addPai = app.buttons["skiff-add-member"]
+            XCTAssertTrue(addPai.waitForExistence(timeout: 8))
+            XCTAssertEqual(addPai.label, zh ? "新建派派" : "New Pai")
+            screenshot("Pai list " + suffix)
+            if phone {
+                XCTAssertFalse(app.buttons["skiff-global-search"].exists)
+                app.buttons["skiff-phone-tab-search"].tap()
+            } else {
+                let search = app.buttons["skiff-global-search"].firstMatch
+                XCTAssertTrue(search.waitForExistence(timeout: 8))
+                search.tap()
+            }
+            let filter = app.buttons["skiff-search-member"]
+            XCTAssertTrue(filter.waitForExistence(timeout: 8))
+            XCTAssertEqual(filter.label, zh ? "派派" : "Pai")
+            XCTAssertEqual(filter.value as? String, zh ? "全部派派" : "All Pais")
+            screenshot("Pai search filter " + suffix)
+            if phone {
+                app.buttons["skiff-phone-tab-bots"].tap()
+            } else {
+                app.buttons["skiff-search-close"].tap()
+            }
+
+            addPai.tap()
+            let description = app.textViews["skiff-member-description"]
+            XCTAssertTrue(description.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "新建派派" : "New Pai"].exists)
+            screenshot("New Pai " + suffix)
+            description.tap()
+            description.typeText("QA Pai")
+            let createLabel = zh ? "创建" : "Create"
+            let createButtons = app.buttons.matching(NSPredicate(format: "label == %@", createLabel))
+            let create = phone ? app.buttons[createLabel].firstMatch : try XCTUnwrap(createButtons.allElementsBoundByIndex.last)
+            XCTAssertTrue(create.isEnabled)
+            create.tap()
+            // Do not mistake toolbar controls behind the tablet sheet for
+            // evidence that creation has already finished.
+            if !phone {
+                if !description.waitForNonExistence(timeout: 5) {
+                    let primary = try XCTUnwrap(createButtons.allElementsBoundByIndex.last)
+                    XCTAssertTrue(primary.isEnabled)
+                    primary.tap()
+                }
+                XCTAssertTrue(description.waitForNonExistence(timeout: 12))
+            }
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            XCTAssertEqual(details.label, zh ? "派派详情" : "Pai Details")
+            screenshot("Pai chat " + suffix)
+
+            let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", zh ? "已为你新建派派" : "I've created the Pai")).firstMatch
+            XCTAssertTrue(reply.waitForExistence(timeout: 12))
+            screenshot("Ella delegation " + suffix)
+            if phone { app.buttons["skiff-nav-back"].tap() }
+            let newPai = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                           "skiff-member-row-", "QA Pai")).firstMatch
+            XCTAssertTrue(newPai.waitForExistence(timeout: 8))
+            // Keep the unrelated deletion check independent of iPad's split-view
+            // transition, which can leave XCUI waiting on continuous animations.
+            let expectedName = phone ? "QA Pai" : (zh ? "开发助手" : "Developer")
+            if phone {
+                newPai.tap()
+            } else {
+                app.terminate()
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                let previewPai = app.buttons["skiff-member-row-preview-member"]
+                XCTAssertTrue(previewPai.waitForExistence(timeout: 8))
+                previewPai.tap()
+            }
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            XCTAssertEqual(details.label, zh ? "派派详情" : "Pai Details")
+            details.tap()
+            app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+            let more = app.buttons["skiff-member-more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            let name = app.staticTexts["skiff-member-name"]
+            XCTAssertEqual(name.label, expectedName)
+            XCTAssertEqual(more.label, zh ? "派派更多操作" : "More Pai actions")
+            screenshot("Pai details " + suffix)
+            more.tap()
+            app.buttons["skiff-member-delete"].tap()
+            let phrase = app.textFields["skiff-member-delete-phrase"]
+            XCTAssertTrue(phrase.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "删除派派「\(expectedName)」" : "Delete Pai \"\(expectedName)\""].exists)
+            XCTAssertEqual(phrase.placeholderValue, zh ? "我确认删除\(expectedName)" : "I confirm deleting \(expectedName)")
+            let confirm = app.buttons["skiff-member-delete-confirm"]
+            XCTAssertFalse(confirm.isEnabled)
+            screenshot("Delete Pai confirmation " + suffix)
+            phrase.tap()
+            phrase.typeText("wrong")
+            XCTAssertFalse(confirm.isEnabled)
+            if zh {
+                // The hosted test covers the exact Chinese phrase and completed deletion.
+                // XCUI keyboard entry is not deterministic for CJK text.
+                app.buttons["取消"].firstMatch.tap()
+            } else {
+                phrase.clearAndEnterText("I confirm deleting " + expectedName)
+                XCTAssertTrue(confirm.isEnabled)
+                confirm.tap()
+                XCTAssertTrue(phrase.waitForNonExistence(timeout: 8))
+            }
+
+            // Start a fresh isolated fixture for the project and settings checks.
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons[phone ? "skiff-phone-tab-projects" : "skiff-rail-projects"].firstMatch.tap()
+            let newProjectMenu = app.buttons[zh ? "新建" : "Create"].firstMatch
+            XCTAssertTrue(newProjectMenu.waitForExistence(timeout: 8))
+            newProjectMenu.tap()
+            app.buttons[zh ? "新建项目" : "New project"].firstMatch.tap()
+            let linkPais = app.staticTexts[zh ? "关联派派（可选）" : "Link Pais (optional)"]
+            XCTAssertTrue(linkPais.waitForExistence(timeout: 8))
+            screenshot("Project link Pais " + suffix)
+            app.buttons[zh ? "取消" : "Cancel"].firstMatch.tap()
+
+            if phone {
+                app.buttons["skiff-phone-tab-me"].tap()
+                app.swipeUp()
+            } else {
+                app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
+                app.buttons[zh ? "设置" : "Settings"].tap()
+            }
+            let about = app.staticTexts[zh ? "关于" : "About"]
+            if !about.isHittable { app.swipeUp() }
+            XCTAssertTrue(about.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "版本" : "Version"].exists)
+            screenshot("Brand about " + suffix)
+            let privacy = app.staticTexts[zh ? "隐私政策" : "Privacy Policy"].firstMatch
+            if !privacy.isHittable { app.swipeUp() }
+            privacy.tap()
+            XCTAssertTrue(app.staticTexts[zh ? "本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。" : "This policy explains how the PaiCo client handles your account, workspace and device data."].waitForExistence(timeout: 8))
+            screenshot("Brand privacy " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testProjectActiveTasksAndDirectedMessages() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-project-tasks", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                if phone { app.buttons["skiff-phone-tab-projects"].tap() }
+                else { app.buttons["skiff-rail-projects"].firstMatch.tap() }
+                let project = app.buttons["skiff-project-preview-independent"]
+                let review = app.buttons["skiff-project-task-feedback-review"]
+                XCTAssertTrue(review.waitForExistence(timeout: 8))
+                screenshot("Project grid " + suffix)
+                project.tap()
+                let thirdTitle = zh ? "准备周报" : "Prepare the weekly brief"
+                XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", thirdTitle)).firstMatch.waitForExistence(timeout: 8))
+                screenshot("Project detail " + suffix)
+                if theme == "dark" {
+                    app.buttons["skiff-nav-back"].firstMatch.tap()
+                    XCTAssertTrue(project.waitForExistence(timeout: 5))
+                }
+                review.tap()
+                let target = app.descendants(matching: .any)["skiff-chat-message-review-candidates"].firstMatch
+                XCTAssertTrue(target.waitForExistence(timeout: 8))
+                screenshot("Project task source " + suffix)
+                XCTAssertTrue(app.frame.contains(target.frame))
+                let collaboration = app.staticTexts["skiff-message-source-feedback-collaboration"]
+                let forward = app.staticTexts["skiff-message-source-feedback-forward"]
+                XCTAssertTrue(collaboration.waitForExistence(timeout: 8))
+                XCTAssertEqual(collaboration.label, zh ? "来自 项目助手" : "From Project assistant")
+                XCTAssertEqual(forward.label, zh ? "来自飞书" : "From Feishu")
+                XCTAssertFalse(app.buttons["skiff-queue-cancel-feedback-collaboration"].exists)
+                XCTAssertFalse(app.buttons["skiff-queue-interrupt-feedback-collaboration"].exists)
+                XCTAssertTrue(app.buttons["skiff-queue-cancel-feedback-forward"].isEnabled)
+                XCTAssertTrue(app.buttons["skiff-queue-interrupt-feedback-forward"].isEnabled)
+                let attention = app.buttons["skiff-attention-bookmark"]
+                let running = app.buttons["skiff-running-bookmark"]
+                func composerMidX() -> CGFloat {
+                    let left = app.buttons["skiff-composer-attachments"].frame.minX
+                    let right = app.buttons["skiff-send-message"].frame.maxX
+                    return (left + right) / 2
+                }
+                XCTAssertTrue(attention.isHittable)
+                XCTAssertFalse(running.exists)
+                XCTAssertEqual(attention.frame.midX, composerMidX(), accuracy: 2)
+                screenshot("Directed messages attention pill " + suffix)
+                attention.tap()
+                let row = app.buttons["skiff-attention-review-candidates"]
+                XCTAssertTrue(row.waitForExistence(timeout: 5))
+                XCTAssertTrue(app.frame.contains(row.frame))
+                screenshot("Attention list " + suffix)
+                app.buttons[zh ? "完成" : "Done"].tap()
+                XCTAssertFalse(running.exists, "The research worker belongs to another conversation")
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor func testChatQueueStopAndInterrupt() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-chat-queue", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let chat = app.buttons["skiff-sidebar-session-preview-active-workers"]
+            XCTAssertTrue(chat.waitForExistence(timeout: 8))
+            chat.tap()
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            let send = app.buttons["skiff-send-message"]
+            let stop = app.buttons["skiff-stop-generation"]
+            let interrupt = app.buttons["skiff-interrupt-send"]
+            let running = app.buttons["skiff-running-bookmark"]
+            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            XCTAssertTrue(composer.isEnabled)
+            XCTAssertTrue(running.exists)
+            screenshot("Chat queue replying " + suffix)
+            func type(_ text: String) {
+                composer.tap()
+                composer.typeText(text)
+                XCTAssertTrue(send.isEnabled)
+                XCTAssertTrue(stop.exists)
+                XCTAssertTrue(interrupt.exists)
+            }
+            type("Queue one")
+            send.tap()
+            type("Queue two")
+            send.tap()
+            let cancel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-cancel-"))
+            let sendNow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-interrupt-"))
+            let canceled = cancel.firstMatch
+            XCTAssertTrue(canceled.waitForExistence(timeout: 5))
+            XCTAssertEqual(cancel.count, 2)
+            if !canceled.isHittable { app.swipeUp() }
+            screenshot("Chat queue waiting " + suffix)
+            canceled.tap()
+            XCTAssertEqual(cancel.count, 1)
+            let promote = sendNow.firstMatch
+            XCTAssertTrue(promote.isEnabled)
+            if !promote.isHittable { app.swipeUp() }
+            promote.tap()
+            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            XCTAssertEqual(cancel.count, 0)
+            let stopped = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stopped-"))
+            XCTAssertTrue(stopped.firstMatch.waitForExistence(timeout: 5))
+            screenshot("Chat queue interrupted " + suffix)
+            type("Interrupt draft")
+            screenshot("Chat queue composer " + suffix)
+            interrupt.tap()
+            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            stop.tap()
+            XCTAssertTrue(running.waitForExistence(timeout: 5))
+            XCTAssertFalse(stop.exists)
+            XCTAssertTrue(stopped.firstMatch.exists)
+            let partial = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", zh ? "正在处理" : "Working on", "Interrupt draft")).firstMatch
+            XCTAssertTrue(partial.waitForExistence(timeout: 5), "The stopped reply retains its Markdown text")
+            let messages = app.scrollViews["skiff-chat-message-list"]
+            for _ in 0..<3 where !partial.isHittable || partial.frame.maxY > composer.frame.minY {
+                if messages.exists { messages.swipeUp() } else { app.swipeUp() }
+            }
+            XCTAssertTrue(partial.isHittable)
+            XCTAssertLessThanOrEqual(partial.frame.maxY, composer.frame.minY)
+            screenshot("Chat queue stopped " + suffix)
+            app.terminate()
+        }
+    }
+    @MainActor func testCodexResetCardsAfterDefaultInBothThemes() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
+            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
+            let mac = app.buttons["skiff-node-row-preview-mac"]
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            mac.tap()
+            // The preview initially selects Codex. Change away and back to
+            // verify the live default-badge rearrangement, not just a fixture.
+            let agyMenu = app.buttons["skiff-agent-menu-preview-agy"]
+            XCTAssertTrue(agyMenu.waitForExistence(timeout: 5))
+            agyMenu.tap()
+            let setDefault = app.buttons[zh ? "设为默认" : "Set as default"]
+            XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
+            setDefault.tap()
+            XCTAssertTrue(app.staticTexts["skiff-agent-default-preview-agy"].waitForExistence(timeout: 5))
+            let more = app.buttons["skiff-agent-menu-preview-codex"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            if !more.isHittable { app.swipeUp() }
+            more.tap()
+            XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
+            setDefault.tap()
+            XCTAssertTrue(app.staticTexts["skiff-agent-default-preview-codex"].waitForExistence(timeout: 5))
+            XCTAssertTrue(more.isHittable)
+            more.tap()
+            let reset = app.buttons[zh ? "重置卡" : "Reset cards"]
+            XCTAssertTrue(reset.waitForExistence(timeout: 5))
+            screenshot("Codex default menu " + language + "-" + theme)
+            reset.tap()
+            let use = app.buttons[zh ? "使用" : "Use"].firstMatch
+            XCTAssertTrue(use.waitForExistence(timeout: 8))
+            screenshot("Codex reset cards " + language + "-" + theme)
+            use.tap()
+            XCTAssertTrue(app.staticTexts["reset-cards-notice"].waitForExistence(timeout: 8))
+            XCTAssertEqual(app.staticTexts["reset-cards-notice"].label, zh ? "已使用重置卡，Codex 额度已重置" : "Reset card used. Codex quota has been reset.")
+            app.buttons[zh ? "关闭" : "Close"].tap()
+            let quota = app.staticTexts["skiff-agent-quota-preview-codex-0-percentage"]
+            XCTAssertTrue(quota.waitForExistence(timeout: 5))
+            XCTAssertEqual(quota.label, zh ? "剩余 100%" : "100% left")
+            app.terminate()
+        }
+    }
+    @MainActor func testMemberConnectorFormsAndClose() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-connectors", zh ? "--preview-zh" : "--preview-en",
+                                   "--preview-" + theme, "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let session = app.buttons["skiff-sidebar-session-preview-channel"]
+            XCTAssertTrue(session.waitForExistence(timeout: 8))
+            screenshot("Connector conversation list " + suffix)
+            session.tap()
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            details.tap()
+            app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+            let add = app.buttons["skiff-add-connector"]
+            func showAdd() {
+                let infoScroll = app.scrollViews["skiff-member-info-scroll"].firstMatch
+                for _ in 0..<5 where !add.isHittable {
+                    if infoScroll.exists { infoScroll.swipeUp() } else { app.swipeUp() }
+                }
+                XCTAssertTrue(add.waitForExistence(timeout: 5))
+            }
+            showAdd()
+            screenshot("Member connectors " + suffix)
+            for kind in ["feishu", "wechat", "webhook"] {
+                add.tap()
+                app.buttons["skiff-connector-create-" + kind].tap()
+                let save = app.buttons["skiff-connector-save"]
+                XCTAssertTrue(save.waitForExistence(timeout: 6))
+                XCTAssertFalse(save.isEnabled)
+                if kind == "webhook" {
+                    let inbound = app.switches["skiff-connector-inbound"]
+                    let outbound = app.switches["skiff-connector-outbound"]
+                    screenshot("Webhook receive " + suffix)
+                    setSwitch(inbound, enabled: inbound.value as? String != "1")
+                    XCTAssertFalse(save.isEnabled)
+                    setSwitch(outbound, enabled: true)
+                    XCTAssertTrue(app.textFields["skiff-connector-target"].exists)
+                    screenshot("Webhook send " + suffix)
+                    setSwitch(inbound, enabled: inbound.value as? String != "1")
+                    screenshot("Webhook bidirectional " + suffix)
+                    let events = app.switches[zh ? "允许派派主动外发" : "Allow Pai to send"]
+                    let form = app.scrollViews["skiff-connector-form-scroll"].firstMatch
+                    for _ in 0..<3 where !events.isHittable { if form.exists { form.swipeUp() } else { app.swipeUp() } }
+                    XCTAssertTrue(events.isHittable)
+                    screenshot("Webhook subscriptions " + suffix)
+                } else {
+                    XCTAssertTrue(app.textFields["skiff-connector-account"].exists)
+                    XCTAssertTrue(app.secureTextFields["skiff-connector-secret"].exists)
+                    screenshot("Connector " + kind + " " + suffix)
+                }
+                app.buttons["skiff-connector-cancel"].tap()
+                showAdd()
+            }
+            let history = app.buttons[zh ? "会话" : "Conversations"].firstMatch
+            history.tap()
+            let record = app.buttons["skiff-history-session-preview-channel"]
+            XCTAssertTrue(record.waitForExistence(timeout: 6))
+            record.tap()
+            let close = app.buttons[phone ? "skiff-close-connector-session" : "skiff-close-session-preview-channel"]
+            XCTAssertTrue(close.waitForExistence(timeout: 6))
+            close.tap()
+            if app.alerts.firstMatch.exists { app.alerts.firstMatch.buttons[zh ? "关闭" : "Close"].tap() }
+            if !app.buttons[zh ? "会话" : "Conversations"].firstMatch.exists { details.tap() }
+            XCTAssertTrue(record.waitForExistence(timeout: 8))
+            XCTAssertTrue(record.label.contains(zh ? "已关闭" : "Closed"))
+            screenshot("Closed connector history " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testTabletSettingsAndReadOnlyTransferNotification() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-" + theme, "--preview-transfer-notification",
+                                   "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if tablet {
+                let menu = app.buttons["skiff-tablet-user-menu"].firstMatch
+                XCTAssertTrue(menu.waitForExistence(timeout: 8))
+                menu.tap()
+                let settings = app.buttons["Settings"]
+                XCTAssertTrue(settings.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons["Account center"].exists)
+                XCTAssertTrue(app.buttons["Sign out"].exists)
+                XCTAssertFalse(app.buttons["Language"].exists)
+                screenshot("Tablet user menu " + theme)
+                settings.tap()
+                XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["General"].exists)
+                XCTAssertTrue(app.staticTexts["About"].exists)
+                XCTAssertTrue(app.staticTexts["Version"].exists)
+                screenshot("Tablet settings " + theme)
+                app.buttons["Done"].tap()
+            } else {
+                let tabBar = app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch
+                XCTAssertTrue(tabBar.exists)
+                XCTAssertEqual(["bots", "projects", "nodes", "search", "me"].map { app.buttons["skiff-phone-tab-" + $0].label }, ["Chats", "Projects", "Devices", "Search", "Me"])
+            }
+            let bell = app.buttons["skiff-notification-bell"].firstMatch
+            XCTAssertTrue(bell.waitForExistence(timeout: 8))
+            bell.tap()
+            let dismiss = app.buttons["skiff-notification-dismiss-preview-failure"]
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["skiff-notification-retry-preview-failure"].exists)
+            screenshot("Transfer failure dismiss only " + theme)
+            dismiss.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-notifications-empty"].waitForExistence(timeout: 8))
+            app.terminate()
+        }
+    }
+
+    @MainActor func testMemberRowIndicatorsAndChatToolbarDetails() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let signedIn = app.descendants(matching: .any).matching(identifier: "skiff-auth-state-signed-in-isolated").firstMatch
+        XCTAssertTrue(signedIn.waitForExistence(timeout: 15), "UI flows must only run in isolated preview storage")
+
+        func member(_ id: String) -> XCUIElement { app.buttons["skiff-member-row-" + id] }
+        let existing = member("preview-bot")
+        let empty = member("preview-member")
+        XCTAssertTrue(existing.waitForExistence(timeout: 8))
+        XCTAssertTrue(empty.exists)
+        XCTAssertTrue(["Expanded", "已展开"].contains(existing.value as? String ?? ""))
+        XCTAssertTrue(["New conversation", "新建会话"].contains(empty.value as? String ?? ""))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Pai Details · ", "派派详情 · ")).count, 0)
+        screenshot("Members with a single indicator")
+
+        existing.tap()
+        XCTAssertTrue(["Collapsed", "已折叠"].contains(existing.value as? String ?? ""))
+        XCTAssertTrue(["New conversation", "新建会话"].contains(empty.value as? String ?? ""))
+        screenshot("Collapsed member indicator")
+        existing.tap()
+        XCTAssertTrue(["Expanded", "已展开"].contains(existing.value as? String ?? ""))
+
+        empty.tap()
+        let details = app.buttons["skiff-chat-member-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        XCTAssertTrue(details.isEnabled)
+        let panel = app.descendants(matching: .any).matching(identifier: "skiff-member-details-tabs").firstMatch
+        XCTAssertFalse(panel.exists)
+        details.tap()
+        XCTAssertTrue(panel.waitForExistence(timeout: 8), "Member details opens only from the chat toolbar")
+        screenshot("Member details opened from chat toolbar")
+    }
+
+    @MainActor func testTabletCloseHidesSidebarSessionAndRestoresFromHistory() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad conversation tabs") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing", "--ui-testing-fresh", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        let guide = app.buttons["skiff-empty-new-chat"]
+        let composer = app.descendants(matching: .any)["skiff-chat-composer"]
+        let sidebar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-"))
+        XCTAssertTrue(guide.waitForExistence(timeout: 8))
+        XCTAssertFalse(composer.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["skiff-chat-attachment-drafts"].exists)
+        let original = sidebar.firstMatch
+        XCTAssertTrue(original.exists)
+        let suffix = original.identifier.replacingOccurrences(of: "skiff-sidebar-session-", with: "")
+        original.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        let close = app.buttons["skiff-close-session-" + suffix]
+        XCTAssertTrue(close.exists)
+        close.tap()
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        XCTAssertTrue(confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "Needs you", "需要你")).firstMatch.exists)
+        confirmation.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Cancel", "取消")).firstMatch.tap()
+        XCTAssertTrue(close.exists)
+        close.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        confirmation.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "关闭")).firstMatch.tap()
+        XCTAssertTrue(guide.waitForExistence(timeout: 8))
+        XCTAssertFalse(composer.exists)
+        XCTAssertFalse(app.buttons["skiff-sidebar-session-" + suffix].exists)
+        screenshot("Tablet empty guide after closing last tab")
+        app.buttons["skiff-chat-member-details"].tap()
+        let history = app.buttons["skiff-history-session-" + suffix]
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+        history.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["skiff-sidebar-session-" + suffix].exists)
+    }
+
+    @MainActor func testMemberInformationAvatarAndSkillSheetNativeControls() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        app.buttons["skiff-member-row-preview-member"].tap()
+        let composer = app.descendants(matching: .any)["skiff-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        let details = app.buttons["skiff-chat-member-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        details.tap()
+        let information = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Information", "信息")).firstMatch
+        XCTAssertTrue(information.waitForExistence(timeout: 8))
+        information.tap()
+        let avatar = app.buttons["skiff-member-avatar"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-member-name"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-member-summary"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")).firstMatch.exists)
+        screenshot("Compact member profile")
+        avatar.tap()
+        let avatarTitle = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", "Choose avatar", "选择头像")).firstMatch
+        XCTAssertTrue(avatarTitle.waitForExistence(timeout: 8))
+        let first = app.buttons["skiff-avatar-option-mascot:cloudlet"]
+        XCTAssertTrue(first.exists)
+        XCTAssertFalse(app.buttons["skiff-avatar-option-mascot:ella"].exists)
+        let before = first.screenshot().pngRepresentation
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(before, first.screenshot().pngRepresentation, "Flat picker avatars remain static")
+        let last = app.buttons["skiff-avatar-option-mascot:panda"]
+        if !last.isHittable { app.swipeUp() }
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        screenshot("24 flat Pai avatar picker")
+        app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Cancel", "取消")).firstMatch.tap()
+        let skills = app.buttons["skiff-member-add-skills"]
+        XCTAssertTrue(skills.waitForExistence(timeout: 8))
+        skills.tap()
+        let search = app.textFields["skiff-member-skill-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        let option = app.buttons["skiff-skill-option-preview-skill"]
+        XCTAssertTrue(option.exists)
+        option.tap()
+        screenshot("Add skills multi-selection")
+        let save = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")).firstMatch
+        XCTAssertTrue(save.exists)
+        save.tap()
+        XCTAssertTrue(skills.waitForExistence(timeout: 8))
+        let memberName = app.staticTexts["skiff-member-name"].label
+        app.buttons["skiff-member-more"].tap()
+        let remove = app.buttons["skiff-member-delete"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        if !remove.isHittable { app.swipeUp() }
+        remove.tap()
+        let input = app.textFields["skiff-member-delete-phrase"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        let deleteButton = app.buttons["skiff-member-delete-confirm"]
+        XCTAssertFalse(deleteButton.isEnabled)
+        screenshot("Member deletion confirmation before typing")
+        input.tap()
+        input.typeText("wrong")
+        XCTAssertFalse(deleteButton.isEnabled)
+        input.clearAndEnterText("I confirm deleting " + memberName)
+        XCTAssertTrue(deleteButton.isEnabled)
+        deleteButton.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["skiff-member-row-preview-member"].exists)
+    }
+
+    @MainActor func testNativeNavigationAndNotificationCenterInBothAppearances() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-" + theme, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let bell = app.buttons["skiff-notification-bell"].firstMatch
+            XCTAssertTrue(bell.waitForExistence(timeout: 10))
+            XCTAssertEqual(bell.value as? String, "Pending notifications")
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                let tabIDs = ["bots", "projects", "nodes", "search", "me"]
+                XCTAssertEqual(tabIDs.map { app.buttons["skiff-phone-tab-" + $0].label }, ["Chats", "Projects", "Devices", "Search", "Me"])
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                screenshot("Stage2 iPhone tabs " + theme)
+                app.buttons["skiff-sidebar-session-preview-recent"].tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
+                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                screenshot("Stage2 iPhone chat " + theme)
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+                XCTAssertTrue(app.buttons["skiff-phone-tab-me"].waitForExistence(timeout: 8))
+                app.buttons["skiff-phone-tab-me"].tap()
+                XCTAssertTrue(app.staticTexts["Extensions"].waitForExistence(timeout: 8))
+                screenshot("Stage2 iPhone me " + theme)
+                app.swipeUp()
+                XCTAssertTrue(app.staticTexts["Version"].exists)
+                XCTAssertTrue(app.buttons["Exit preview"].exists)
+                screenshot("Stage2 iPhone me about " + theme)
+                let privacy = app.staticTexts["Privacy Policy"]
+                if !privacy.isHittable { app.swipeUp() }
+                privacy.tap()
+                XCTAssertTrue(app.staticTexts["Privacy Policy"].waitForExistence(timeout: 8))
+                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                screenshot("Stage2 iPhone privacy " + theme)
+                app.swipeUp()
+                screenshot("Stage2 iPhone privacy end " + theme)
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+                XCTAssertTrue(app.buttons["skiff-phone-tab-me"].waitForExistence(timeout: 8))
+            } else {
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-recent"].waitForExistence(timeout: 8))
+                XCTAssertFalse(app.buttons["skiff-tablet-tab-preview-other"].exists)
+                XCTAssertFalse(app.buttons["skiff-tablet-tab-preview-history"].exists)
+                app.buttons["skiff-sidebar-session-preview-other"].tap()
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-other"].waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-other-unread"].exists)
+                XCTAssertFalse(app.buttons["skiff-tablet-tab-preview-recent"].exists)
+                app.buttons["skiff-sidebar-session-preview-recent"].tap()
+                app.buttons["skiff-chat-member-details"].tap()
+                let history = app.buttons["skiff-history-session-preview-history"]
+                XCTAssertTrue(history.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons["skiff-history-delete-preview-history"].exists)
+                let plus = app.buttons["skiff-chat-new-conversation"]
+                let member = app.buttons["skiff-chat-member-details"]
+                let userMenu = app.buttons["skiff-tablet-user-menu"].firstMatch
+                XCTAssertLessThan(bell.frame.maxY, userMenu.frame.maxY)
+                XCTAssertLessThan(plus.frame.minX, member.frame.minX)
+                screenshot("Stage2 iPad tabs history " + theme)
+                history.tap()
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-history"].waitForExistence(timeout: 8))
+                app.buttons["skiff-close-session-preview-history"].tap()
+                XCTAssertFalse(app.buttons["skiff-sidebar-session-preview-history"].exists)
+                screenshot("Stage2 iPad tabs " + theme)
+            }
+            bell.tap()
+            let retry = app.buttons["skiff-notification-retry-preview-failure"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 8))
+            screenshot("Stage2 notifications pending " + theme)
+            retry.tap()
+            let toast = app.descendants(matching: .any)["skiff-operation-toast"].firstMatch
+            XCTAssertTrue(toast.waitForExistence(timeout: 3))
+            screenshot("Stage2 notification toast " + theme)
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-notifications-empty"].waitForExistence(timeout: 8))
+            XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
+            screenshot("Stage2 notifications empty " + theme)
+            app.buttons["Done"].tap()
+            XCTAssertNotEqual(bell.value as? String, "Pending notifications")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testNotificationDismissClearsBadgeWithoutDeletingMember() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        let bell = app.buttons["skiff-notification-bell"].firstMatch
+        XCTAssertTrue(bell.waitForExistence(timeout: 8))
+        bell.tap()
+        let ignore = app.buttons["skiff-notification-dismiss-preview-failure"]
+        XCTAssertTrue(ignore.waitForExistence(timeout: 8))
+        ignore.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-notifications-empty"].waitForExistence(timeout: 8))
+        app.buttons["Done"].tap()
+        XCTAssertNotEqual(bell.value as? String, "Pending notifications")
+        XCTAssertTrue(app.buttons["skiff-member-row-preview-member"].exists)
+    }
+
+    @MainActor func testSessionSwitchAndProfileDialogMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                app.buttons["skiff-sidebar-session-preview-recent"].tap()
+                XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 8))
+                XCTAssertFalse(app.staticTexts["skiff-composer-model-status"].exists)
+                XCTAssertFalse(app.staticTexts["Historical engine switch"].exists)
+                let details = app.buttons["skiff-chat-member-details"]
+                details.tap()
+                app.buttons[zh ? "信息" : "Information"].tap()
+                let more = app.buttons["skiff-member-more"]
+                XCTAssertTrue(more.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["skiff-member-name"].exists)
+                XCTAssertFalse(app.textFields["skiff-member-name"].exists)
+                XCTAssertFalse(app.buttons["skiff-chat-agent-picker"].exists)
+                XCTAssertFalse(app.staticTexts[zh ? "对话模型" : "Chat model"].exists)
+                screenshot("Member info " + suffix)
+                app.buttons["skiff-member-avatar"].tap()
+                let avatar = app.buttons["skiff-avatar-option-mascot:scallop"]
+                XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:panda"].exists)
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-avatar-option-mascot:")).count, 25)
+                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:ella"].exists)
+                screenshot("Switch avatar picker " + suffix)
+                avatar.tap()
+                XCTAssertTrue(avatar.waitForNonExistence(timeout: 8))
+                more.tap()
+                screenshot("Switch profile menu " + suffix)
+                XCTAssertFalse(app.buttons[zh ? "删除" : "Delete"].exists)
+                app.buttons[zh ? "修改名称" : "Rename"].tap()
+                let name = app.textFields["skiff-edit-member-name"]
+                XCTAssertTrue(name.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.frame.contains(name.frame))
+                screenshot("Switch rename " + suffix)
+                if language == "en" && theme == "dark" {
+                    name.clearAndEnterText(String(repeating: "A", count: 61))
+                    app.buttons["Save"].tap()
+                    XCTAssertTrue(app.staticTexts["Enter a name of up to 60 characters."].waitForExistence(timeout: 5))
+                    screenshot("Switch rename validation " + suffix)
+                    name.clearAndEnterText("Ella")
+                }
+                name.typeText(" Delivery")
+                app.buttons[zh ? "保存" : "Save"].tap()
+                XCTAssertTrue(name.waitForNonExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["skiff-member-name"].label.contains("Delivery"))
+                more.tap()
+                app.buttons[zh ? "编辑简介" : "Edit summary"].tap()
+                let summary = app.textViews["skiff-edit-member-summary"]
+                XCTAssertTrue(summary.waitForExistence(timeout: 8))
+                screenshot("Switch summary " + suffix)
+                summary.typeText(" Coordinates delivery")
+                app.buttons[zh ? "保存" : "Save"].tap()
+                XCTAssertTrue(summary.waitForNonExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["skiff-member-summary"].label.contains("Coordinates delivery"))
+                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() } else { details.tap() }
+                XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 8))
+                XCTAssertFalse(app.staticTexts["Historical engine switch"].exists)
+                XCTAssertFalse(app.staticTexts["skiff-composer-model-status"].exists)
+                screenshot("Clean history and composer " + suffix)
+                app.terminate()
+            }
+        }
+    }
+
+    // Run with the simulator hardware keyboard disconnected so the real
+    // on-screen keyboard participates in the safe-area layout.
+    @MainActor func testSoftAvatarPickerThemeMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                app.buttons["skiff-sidebar-session-preview-recent"].tap()
+                let details = app.buttons["skiff-chat-member-details"]
+                XCTAssertTrue(details.waitForExistence(timeout: 8))
+                screenshot("Soft Avatar chat " + suffix)
+                details.tap()
+                app.buttons[zh ? "信息" : "Information"].tap()
+                let avatar = app.buttons["skiff-member-avatar"]
+                XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+                screenshot("Soft Avatar profile " + suffix)
+                avatar.tap()
+                let next = app.buttons["skiff-avatar-option-mascot:scallop"]
+                XCTAssertTrue(next.waitForExistence(timeout: 8))
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-avatar-option-mascot:")).count, 25)
+                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:ella"].exists)
+                XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:panda"].exists)
+                screenshot("Soft Avatar picker " + suffix)
+                next.tap()
+                XCTAssertTrue(next.waitForNonExistence(timeout: 8))
+                avatar.tap()
+                XCTAssertTrue(next.waitForExistence(timeout: 8))
+                XCTAssertTrue(next.isSelected, "Avatar choice must round-trip to the member profile")
+                screenshot("Soft Avatar selected " + suffix)
+                app.buttons[zh ? "取消" : "Cancel"].tap()
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor func testEllaExclusiveAvatarPickerBothThemes() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-en", "--preview-" + theme,
+                                   "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let ella = app.buttons["skiff-member-row-preview-bot"]
+            XCTAssertTrue(ella.waitForExistence(timeout: 8))
+            screenshot("Ella sidebar " + theme)
+            let recent = app.buttons["skiff-sidebar-session-preview-recent"]
+            XCTAssertTrue(recent.waitForExistence(timeout: 8))
+            recent.tap()
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            details.tap()
+            app.buttons["Information"].tap()
+            let avatar = app.buttons["skiff-member-avatar"]
+            XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+            avatar.tap()
+            let exclusive = app.buttons["skiff-avatar-option-mascot:ella"]
+            XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
+            XCTAssertTrue(exclusive.isSelected)
+            screenshot("Ella exclusive picker " + theme)
+            let choice = app.buttons["skiff-avatar-option-mascot:cloudlet"]
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 8))
+            avatar.tap()
+            XCTAssertTrue(exclusive.waitForExistence(timeout: 8))
+            XCTAssertFalse(exclusive.isSelected)
+            exclusive.tap()
+            XCTAssertTrue(exclusive.waitForNonExistence(timeout: 8))
+            app.terminate()
+        }
+    }
+
+    @MainActor func testSoftAvatarProjectStacksInBothThemes() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-" + theme]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone { app.buttons["skiff-phone-tab-projects"].tap() }
+            else { app.buttons["skiff-rail-projects"].firstMatch.tap() }
+            XCTAssertTrue(app.buttons["skiff-project-group:preview-group"].waitForExistence(timeout: 8))
+            screenshot("Soft Avatar project stack " + (phone ? "iPhone-" : "iPad-") + theme)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testProfileAndComposerSoftwareKeyboard() throws {
+        guard ProcessInfo.processInfo.environment["SKIFF_SOFTWARE_KEYBOARD"] == "1" else {
+            throw XCTSkip("Disconnect the simulator hardware keyboard and set TEST_RUNNER_SKIFF_SOFTWARE_KEYBOARD=1.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-session-switch", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons["skiff-sidebar-session-preview-recent"].tap()
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            let keyboard = app.keyboards.firstMatch
+            func checkKeyboard(_ controls: [XCUIElement]) {
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 6), "Enable the simulator software keyboard for this test")
+                let visibleFrame = keyboard.frame.intersection(app.frame)
+                XCTAssertGreaterThan(visibleFrame.height, 100, "Keyboard must be visibly onscreen, not merely present in the accessibility tree: \(keyboard.frame)")
+                XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
+                XCTAssertTrue(keyboard.keys.allElementsBoundByIndex.contains { $0.isHittable }, "Software keyboard keys must be reachable")
+                for control in controls {
+                    XCTAssertTrue(control.isHittable, control.debugDescription)
+                    XCTAssertLessThanOrEqual(control.frame.maxY, keyboard.frame.minY + 2, control.debugDescription)
+                }
+            }
+            XCTAssertTrue(composer.waitForExistence(timeout: 8))
+            composer.tap()
+            composer.typeText("Keyboard")
+            checkKeyboard([composer, app.buttons["skiff-send-message"]])
+            screenshot("Software keyboard composer " + suffix)
+            let details = app.buttons["skiff-chat-member-details"]
+            details.tap()
+            app.buttons[zh ? "信息" : "Information"].tap()
+            let more = app.buttons["skiff-member-more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            for editingName in [true, false] {
+                more.tap()
+                app.buttons[editingName ? (zh ? "修改名称" : "Rename") : (zh ? "编辑简介" : "Edit summary")].tap()
+                let input = editingName ? app.textFields["skiff-edit-member-name"] : app.textViews["skiff-edit-member-summary"]
+                XCTAssertTrue(input.waitForExistence(timeout: 8))
+                let save = app.buttons[zh ? "保存" : "Save"]
+                checkKeyboard([input, save])
+                screenshot("Software keyboard " + (editingName ? "rename " : "summary ") + suffix)
+                app.buttons[zh ? "取消" : "Cancel"].tap()
+                XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testCleanComposerInBothAppearances() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-running",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons["skiff-sidebar-session-preview-recent"].tap()
+            let status = app.staticTexts["skiff-composer-model-status"]
+            XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 8))
+            XCTAssertFalse(status.exists)
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"]
+            let send = app.buttons["skiff-send-message"]
+            let bookmark = app.buttons["skiff-running-bookmark"]
+            XCTAssertTrue(composer.exists && send.exists && send.isEnabled && !bookmark.exists)
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Shift+Enter")).firstMatch.exists)
+            screenshot("Clean composer " + suffix)
+            composer.tap()
+            composer.typeText(" focus")
+            XCTAssertTrue((composer.value as? String)?.contains("focus") == true)
+            XCTAssertTrue(send.isEnabled && !bookmark.exists && !status.exists)
+            screenshot("Clean composer focused " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        let theme = phone ? "light" : "dark"
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stream-resize", "--preview-en", "--preview-" + theme]
+        app.launch()
+        let conversation = app.buttons["skiff-sidebar-session-preview-stream-resize"]
+        XCTAssertTrue(conversation.waitForExistence(timeout: 12))
+        conversation.tap()
+        let history = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        let tail = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stream tail ")).firstMatch
+
+        func visible(_ element: XCUIElement) -> Bool {
+            guard element.exists else { return false }
+            let frame = element.frame
+            let visibleFrame = history.frame.intersection(app.frame)
+            return !frame.isEmpty && visibleFrame.insetBy(dx: -2, dy: -2).contains(frame)
+        }
+        func tailNumber() -> Int? {
+            guard visible(tail) else { return nil }
+            return tail.label.split(separator: " ").last.flatMap { Int($0) }
+        }
+        func wait(_ seconds: TimeInterval, _ test: @escaping () -> Bool) -> Bool {
+            let condition = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in test() }, object: nil)
+            return XCTWaiter.wait(for: [condition], timeout: seconds) == .completed
+        }
+
+        composer.tap(); composer.typeText("Check the release")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.buttons["skiff-send-message"].tap()
+        XCTAssertTrue(app.buttons["skiff-stop-generation"].waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(8) { tailNumber() != nil }, "The growing reply's tail is visible with the keyboard open")
+        let first = tailNumber() ?? 0
+        XCTAssertTrue(wait(7) { (tailNumber() ?? 0) > first }, "Streaming growth keeps the latest content in the viewport")
+        screenshot("Growing transcript with keyboard " + theme)
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.27)).tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(6) { tailNumber() != nil }, "Reopening the keyboard during an active stream does not strand the viewport")
+        screenshot("Growing transcript after keyboard resize " + theme)
+
+        let checkpoints = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History checkpoint "))
+        var earlier: XCUIElement?
+        for _ in 0..<5 {
+            history.swipeDown(velocity: .fast)
+            earlier = checkpoints.allElementsBoundByIndex.first(where: visible)
+            if earlier != nil { break }
+        }
+        guard let earlier else { return XCTFail("Couldn't scroll to a historical message") }
+        XCTAssertFalse(visible(tail))
+        XCTAssertTrue(app.buttons["skiff-stop-generation"].exists)
+        let afterGrowth = XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: nil)
+        _ = XCTWaiter.wait(for: [afterGrowth], timeout: 2)
+        XCTAssertTrue(visible(earlier), "New stream content must not pull someone reading history back to the end")
+        XCTAssertFalse(visible(tail))
+        screenshot("Reading history during stream " + theme)
+
+        var resumed: Int?
+        for _ in 0..<7 {
+            if let number = tailNumber() { resumed = number; break }
+            history.swipeUp(velocity: .fast)
+        }
+        // A final fling may still be settling when XCTest returns from the swipe.
+        if resumed == nil {
+            XCTAssertTrue(wait(6) {
+                resumed = tailNumber()
+                return resumed != nil
+            }, "The reader could not return to the stream")
+        }
+        guard let resumed else { return }
+        XCTAssertTrue(wait(7) { (tailNumber() ?? 0) > resumed }, "Returning to the bottom resumes following")
+        screenshot("Stream follow resumed " + theme)
+    }
+
+    @MainActor func testCurrentConversationWorkAndBlankTap() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for (language, theme) in [("en", "light"), ("zh", "dark")] {
+            let en = language == "en"
+            let suffix = (phone ? "iPhone-" : "iPad-") + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-active-workers", "--preview-notifications",
+                                   "--preview-thinking", "--preview-" + language, "--preview-" + theme]
+            app.launch()
+            let idle = app.buttons["skiff-sidebar-session-preview-recent"]
+            let busy = app.buttons["skiff-sidebar-session-preview-active-workers"]
+            XCTAssertTrue(idle.waitForExistence(timeout: 12))
+            idle.tap()
+            let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            XCTAssertTrue(composer.waitForExistence(timeout: 8))
+            let running = app.buttons["skiff-running-bookmark"]
+            XCTAssertFalse(running.exists, "A different session of the same Pai owns the workers")
+            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            XCTAssertTrue(busy.waitForExistence(timeout: 8))
+            busy.tap()
+            XCTAssertTrue(running.waitForExistence(timeout: 8))
+            XCTAssertTrue(running.label.contains(en ? "2 running" : "2 个正在运行中"))
+            running.tap()
+            let queued = app.descendants(matching: .any)["skiff-running-worker-preview-worker-queued"].firstMatch
+            let executing = app.descendants(matching: .any)["skiff-running-worker-preview-worker-running"].firstMatch
+            XCTAssertTrue(queued.waitForExistence(timeout: 5))
+            XCTAssertTrue(executing.exists)
+            screenshot("Current conversation workers " + suffix)
+            app.buttons[en ? "Done" : "完成"].firstMatch.tap()
+
+            composer.tap()
+            composer.typeText("Check")
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            screenshot("Composer keyboard " + suffix)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.39)).tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            XCTAssertTrue((composer.value as? String)?.contains("Check") == true)
+            screenshot("Composer keyboard dismissed " + suffix)
+
+            composer.tap() // Sending while focused must not require a second tap.
+            app.buttons["skiff-send-message"].tap()
+            let thinking = app.descendants(matching: .any)["skiff-chat-thinking"].firstMatch
+            XCTAssertTrue(thinking.waitForExistence(timeout: 4))
+            XCTAssertEqual(thinking.label, en ? "Thinking" : "正在思考")
+            XCTAssertFalse(app.staticTexts[en ? "Replying" : "回复中"].exists)
+            XCTAssertTrue(running.label.contains(en ? "2 running" : "2 个正在运行中"))
+            screenshot("Thinking before first token " + suffix)
+            XCTAssertTrue(thinking.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", en ? "Working on" : "正在处理")).firstMatch.waitForExistence(timeout: 5))
+            screenshot("First token " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testRunningBookmarkAndSendButtonInBothAppearances() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            for hasRunning in [true, false] {
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                if hasRunning { app.launchArguments.append("--preview-running") }
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                app.buttons["skiff-sidebar-session-preview-recent"].tap()
+                let send = app.buttons["skiff-send-message"]
+                let composer = app.descendants(matching: .any)["skiff-chat-composer"]
+                XCTAssertTrue(send.waitForExistence(timeout: 8))
+                XCTAssertTrue(composer.exists)
+                XCTAssertEqual(send.isEnabled, hasRunning)
+                let bookmark = app.buttons["skiff-running-bookmark"]
+                XCTAssertFalse(bookmark.exists, "Other-member activity is not shown on this composer")
+                screenshot("Composer " + (hasRunning ? "with draft " : "idle ") + suffix)
+                if hasRunning {
+                    composer.tap()
+                    composer.typeText(" focus")
+                    XCTAssertTrue((composer.value as? String)?.contains("focus") == true)
+                    XCTAssertTrue(!bookmark.exists && send.isEnabled)
+                    screenshot("Composer focused " + suffix)
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor func testStage3AccountCenterNativeFlow() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                app.buttons["skiff-phone-tab-me"].tap()
+            } else {
+                app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
+            }
+            let account = app.buttons[UIDevice.current.userInterfaceIdiom == .phone ? "skiff-account-center" : (zh ? "账号中心" : "Account center")].firstMatch
+            XCTAssertTrue(account.waitForExistence(timeout: 10))
+            account.tap()
+            let centerTitle = zh ? "账号中心" : "Account center"
+            XCTAssertTrue(app.staticTexts[centerTitle].firstMatch.waitForExistence(timeout: 8))
+            let create = app.buttons["skiff-create-pat"]
+            XCTAssertTrue(create.waitForExistence(timeout: 10))
+            if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists) }
+            screenshot("Stage3 account native " + suffix)
+            let email = app.buttons["skiff-account-email"]
+            XCTAssertTrue(email.exists)
+            email.tap()
+            let change = app.buttons["skiff-account-change-contact"]
+            XCTAssertTrue(change.waitForExistence(timeout: 8))
+            change.tap()
+            XCTAssertTrue(app.textFields["skiff-account-code"].waitForExistence(timeout: 8))
+            screenshot("Stage3 contact existing verification " + suffix)
+            app.buttons["skiff-nav-back"].firstMatch.tap()
+            XCTAssertTrue(create.waitForExistence(timeout: 8))
+            let deletion = app.buttons["skiff-account-delete"]
+            if !deletion.isHittable { app.swipeUp() }
+            XCTAssertTrue(deletion.exists)
+            deletion.tap()
+            XCTAssertTrue(app.textFields["skiff-account-delete-identifier"].waitForExistence(timeout: 8))
+            screenshot("Stage3 account deletion " + suffix)
+            app.buttons["skiff-nav-back"].firstMatch.tap()
+            XCTAssertTrue(create.waitForExistence(timeout: 8))
+            create.tap()
+            let name = app.textFields["skiff-pat-name"]
+            XCTAssertTrue(name.waitForExistence(timeout: 8))
+            name.tap()
+            name.typeText("QA token")
+            app.buttons[zh ? "创建" : "Create"].firstMatch.tap()
+            XCTAssertTrue(app.textFields["skiff-account-code"].waitForExistence(timeout: 8))
+            screenshot("Stage3 account reauthentication " + suffix)
+            let code = app.textFields["skiff-account-code"]
+            code.tap()
+            code.typeText("123456")
+            app.buttons[zh ? "验证" : "Verify"].firstMatch.tap()
+            XCTAssertTrue(app.buttons[zh ? "复制令牌" : "Copy token"].waitForExistence(timeout: 8))
+            screenshot("Stage3 PAT one-time token " + suffix)
+            app.buttons[zh ? "完成" : "Done"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["QA token"].waitForExistence(timeout: 8))
+            app.terminate()
+        }
+    }
+
+    @MainActor func testStage4SchedulesNativeNavigationAndManagement() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            let title = zh ? "定时任务" : "Schedules"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone {
+                let labels = ["bots", "projects", "nodes", "search", "me"].map { app.buttons["skiff-phone-tab-" + $0].label }
+                XCTAssertEqual(labels, zh ? ["对话", "项目", "设备", "搜索", "我的"] : ["Chats", "Projects", "Devices", "Search", "Me"])
+                app.buttons["skiff-phone-tab-me"].tap()
+                let entry = app.buttons["skiff-profile-schedules"]
+                XCTAssertTrue(entry.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts[zh ? "扩展" : "Extensions"].exists)
+                XCTAssertTrue(app.staticTexts[zh ? "技能" : "Skills"].exists)
+                XCTAssertFalse(app.staticTexts[zh ? "连接器" : "Connectors"].exists)
+                screenshot("Stage4 profile " + suffix)
+                entry.tap()
+                XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 8))
+                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+            } else {
+                app.buttons["skiff-rail-schedules"].firstMatch.tap()
+                XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 8))
+            }
+            let active = "preview-schedule-active"
+            let paused = "preview-schedule-paused"
+            let completed = "preview-schedule-completed"
+            let toggle = app.switches["skiff-schedule-toggle-" + active]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+            XCTAssertEqual(toggle.value as? String, "1")
+            XCTAssertFalse(app.switches["skiff-schedule-toggle-" + completed].exists)
+            screenshot("Stage4 schedules " + suffix)
+            let delete = app.buttons["skiff-schedule-delete-" + active]
+            delete.tap()
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 8))
+            screenshot("Stage4 delete confirmation " + suffix)
+            alert.buttons[zh ? "取消" : "Cancel"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 8))
+            if language == "zh" && theme == "light" {
+                toggle.tap()
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)], timeout: 5), .completed)
+                toggle.tap()
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: toggle)], timeout: 5), .completed)
+                let pausedToggle = app.switches["skiff-schedule-toggle-" + paused]
+                XCTAssertTrue(pausedToggle.exists)
+                pausedToggle.tap()
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: pausedToggle)], timeout: 5), .completed)
+                let run = app.buttons["skiff-schedule-run-" + active]
+                run.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].waitForExistence(timeout: 3))
+                screenshot("Stage4 run toast " + suffix)
+                let chat = app.buttons["skiff-schedule-chat-" + active]
+                chat.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts[zh ? "项目助手" : "Project assistant"].firstMatch.exists)
+                screenshot("Stage4 dedicated conversation " + suffix)
+                if phone {
+                    app.buttons["skiff-nav-back"].firstMatch.tap()
+                    app.buttons["skiff-phone-tab-me"].tap()
+                    app.buttons["skiff-profile-schedules"].tap()
+                } else {
+                    app.buttons["skiff-rail-schedules"].firstMatch.tap()
+                }
+                XCTAssertTrue(delete.waitForExistence(timeout: 8))
+                delete.tap()
+                alert.buttons["删除"].tap()
+                XCTAssertTrue(delete.waitForNonExistence(timeout: 8))
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testDeviceAliasRenameMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            let rename = zh ? "修改设备名称" : "Rename device"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
+            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
+            let mac = app.buttons["skiff-node-row-preview-mac"]
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            XCTAssertTrue(mac.label.contains("Studio Workspace"))
+            mac.tap()
+            let more = app.buttons["skiff-node-more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            more.tap()
+            let renameAction = app.buttons[rename].firstMatch
+            XCTAssertTrue(renameAction.waitForExistence(timeout: 5))
+            screenshot("Device alias menu " + suffix)
+            renameAction.tap()
+            let input = app.textFields["skiff-node-alias-input"]
+            let save = app.buttons["skiff-node-alias-save"]
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            XCTAssertEqual(input.value as? String, "Studio Workspace")
+            screenshot("Device alias editor " + suffix)
+            input.tap()
+            if !zh && theme == "dark" {
+                input.clearAndEnterText(String(repeating: "A", count: 61))
+                save.tap()
+                XCTAssertTrue(app.staticTexts["skiff-node-alias-error"].waitForExistence(timeout: 5))
+                XCTAssertTrue(input.exists)
+                screenshot("Device alias validation " + suffix)
+                input.tap()
+            }
+            input.clearAndEnterText("Office Mac")
+            save.tap()
+            XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["Office Mac"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-node-original-name"].exists)
+            screenshot("Device alias saved detail " + suffix)
+            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            XCTAssertTrue(mac.label.contains("Office Mac"))
+            screenshot("Device alias saved list " + suffix)
+            if phone { mac.tap() }
+            more.tap()
+            renameAction.tap()
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            XCTAssertEqual(input.value as? String, "Office Mac")
+            input.tap()
+            input.clearAndEnterText("")
+            save.tap()
+            XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["Mac Studio"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-node-original-name"].exists)
+            screenshot("Device alias cleared " + suffix)
+            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            XCTAssertTrue(mac.label.contains("Mac Studio"))
+            if zh && theme == "light" {
+                let cloud = app.buttons["skiff-node-row-cloud"]
+                XCTAssertTrue(cloud.waitForExistence(timeout: 5))
+                cloud.tap()
+                XCTAssertTrue(more.waitForExistence(timeout: 5))
+                more.tap()
+                XCTAssertTrue(renameAction.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.buttons["删除设备"].exists)
+                screenshot("Cloud device alias menu " + suffix)
+                renameAction.tap()
+                XCTAssertTrue(input.waitForExistence(timeout: 5))
+                XCTAssertEqual(input.placeholderValue, "云电脑")
+                screenshot("Cloud device alias editor " + suffix)
+                input.tap()
+                input.typeText("My Cloud")
+                save.tap()
+                XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["My Cloud"].firstMatch.waitForExistence(timeout: 8))
+                screenshot("Cloud device alias saved " + suffix)
+                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                let mobile = app.buttons["skiff-node-row-preview-android"]
+                XCTAssertTrue(mobile.waitForExistence(timeout: 5))
+                mobile.tap()
+                XCTAssertTrue(more.waitForExistence(timeout: 5))
+                more.tap()
+                XCTAssertTrue(renameAction.waitForExistence(timeout: 5))
+                renameAction.tap()
+                XCTAssertTrue(input.waitForExistence(timeout: 5))
+                input.tap()
+                input.typeText("Travel Phone")
+                save.tap()
+                XCTAssertTrue(input.waitForNonExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["Travel Phone"].firstMatch.waitForExistence(timeout: 8))
+                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                let browser = app.buttons["skiff-node-row-preview-browser"]
+                XCTAssertTrue(browser.waitForExistence(timeout: 5))
+                browser.tap()
+                XCTAssertTrue(app.staticTexts["Safari"].firstMatch.waitForExistence(timeout: 5))
+                XCTAssertFalse(more.exists)
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testNodeCardsAndRemainingQuotaMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
+            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
+            let mac = app.buttons["skiff-node-row-preview-mac"]
+            let android = app.buttons["skiff-node-row-preview-android"]
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            XCTAssertTrue(android.exists)
+            XCTAssertFalse(mac.label.contains("CPU"))
+            XCTAssertEqual(android.frame.height, mac.frame.height, accuracy: 3, "Long device names must occupy one row")
+            XCTAssertLessThan(mac.frame.height, 65)
+            mac.tap()
+            let version = app.staticTexts["skiff-node-os-version"]
+            XCTAssertTrue(version.waitForExistence(timeout: 8))
+            XCTAssertEqual(version.label, "macOS 15.4")
+            let info = app.staticTexts[zh ? "设备信息" : "Device information"]
+            let agents = app.staticTexts[zh ? "智能体" : "Agents"]
+            XCTAssertTrue(info.exists && agents.exists)
+            XCTAssertLessThan(info.frame.minY, agents.frame.minY)
+            let more = app.buttons["skiff-node-more"]
+            let plus = app.buttons["skiff-manage-agents"]
+            XCTAssertTrue(more.exists && plus.exists)
+            XCTAssertEqual(plus.label, zh ? "管理智能体" : "Manage agents")
+            let gemini = app.staticTexts["skiff-agent-quota-group-preview-agy-0"]
+            let claude = app.staticTexts["skiff-agent-quota-group-preview-agy-1"]
+            XCTAssertTrue(gemini.waitForExistence(timeout: 5) && claude.exists)
+            XCTAssertEqual(gemini.label, "Gemini Models")
+            XCTAssertEqual(claude.label, "Claude and GPT models")
+            XCTAssertLessThan(gemini.frame.minY, claude.frame.minY)
+            let agyMenu = app.buttons["skiff-agent-menu-preview-agy"]
+            XCTAssertEqual(agyMenu.frame.maxX, plus.frame.maxX, accuracy: 3)
+            for (index, percent) in ["89%", "96%", "100%", "100%"].enumerated() {
+                let quota = app.staticTexts["skiff-agent-quota-preview-agy-\(index)-percentage"]
+                XCTAssertTrue(quota.exists)
+                XCTAssertEqual(quota.label, zh ? "剩余 " + percent : percent + " left")
+                XCTAssertEqual(quota.frame.maxX, agyMenu.frame.maxX, accuracy: 3)
+            }
+            XCTAssertTrue(app.staticTexts["5h"].firstMatch.exists && app.staticTexts["7d"].firstMatch.exists)
+            let quota = app.staticTexts["skiff-agent-quota-preview-codex-0-percentage"]
+            let week = app.staticTexts["skiff-agent-quota-preview-codex-1-percentage"]
+            if !week.isHittable && phone { app.swipeUp() }
+            XCTAssertTrue(quota.waitForExistence(timeout: 8) && week.exists)
+            XCTAssertEqual(quota.label, zh ? "剩余 62%" : "62% left")
+            XCTAssertEqual(week.label, zh ? "剩余 11%" : "11% left")
+            XCTAssertFalse(app.staticTexts["skiff-agent-quota-group-preview-codex-0"].exists)
+            XCTAssertFalse(app.staticTexts["skiff-agent-quota-preview-claude-0-percentage"].exists)
+            let menu = app.buttons["skiff-agent-menu-preview-codex"]
+            XCTAssertEqual(quota.frame.maxX, week.frame.maxX, accuracy: 1)
+            XCTAssertEqual(quota.frame.maxX, menu.frame.maxX, accuracy: 3)
+            if phone && !gemini.isHittable { app.swipeDown() }
+            screenshot("Nodes grouped quotas " + suffix)
+
+            // Native menu retains all supported operations, with destructive action separated.
+            more.tap()
+            let send = app.buttons[zh ? "发送文件" : "Send file"]
+            let terminal = app.buttons[zh ? "开启终端" : "Open terminal"]
+            let desktop = app.buttons[zh ? "远程桌面" : "Remote desktop"]
+            let delete = app.buttons[zh ? "删除设备" : "Delete device"]
+            XCTAssertTrue(send.waitForExistence(timeout: 5))
+            XCTAssertTrue(terminal.exists && desktop.exists && delete.exists)
+            screenshot("Nodes more menu " + suffix)
+            delete.tap()
+            let cancel = app.buttons[zh ? "取消" : "Cancel"].firstMatch
+            let confirm = app.buttons[zh ? "确认删除" : "Delete"].firstMatch
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            // Newer iOS uses a popover without an explicit cancel action.
+            if cancel.exists { cancel.tap() }
+            else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap() }
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts[zh ? "设备能力" : "Device capabilities"].exists)
+            XCTAssertFalse(delete.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-working-directories"].exists)
+
+            let agyQuota = app.staticTexts["skiff-agent-quota-preview-agy-0-percentage"]
+            if phone && !agyQuota.isHittable { app.swipeDown() }
+            agyQuota.press(forDuration: 0.8)
+            let popover = app.staticTexts["skiff-agent-quota-popover-group-0"]
+            XCTAssertTrue(popover.waitForExistence(timeout: 5))
+            XCTAssertEqual(popover.label, "Gemini Models")
+            XCTAssertEqual(app.staticTexts["skiff-agent-quota-popover-group-1"].label, "Claude and GPT models")
+            let description = app.staticTexts["skiff-agent-quota-popover-0-0"]
+            XCTAssertTrue(description.label.contains(zh ? "7天窗口剩余 89%" : "7-day window: 89% left"))
+            XCTAssertTrue(description.label.contains(zh ? "后重置" : "Resets in"))
+            XCTAssertEqual(app.staticTexts["skiff-agent-quota-popover-1-1"].label, zh ? "5小时窗口剩余 100%" : "5-hour window: 100% left")
+            screenshot("Nodes grouped popover " + suffix)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.93)).tap()
+            XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
+            if phone && !plus.isHittable { app.swipeDown() }
+            plus.tap()
+            XCTAssertTrue(app.staticTexts[zh ? "管理智能体" : "Manage agents"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.switches["skiff-agent-toggle-agy"].exists)
+            app.buttons[zh ? "完成" : "Done"].tap()
+            XCTAssertTrue(more.waitForExistence(timeout: 5))
+            if language == "zh" && theme == "light" {
+                more.tap()
+                terminal.tap()
+                XCTAssertTrue(app.textFields["输入命令"].waitForExistence(timeout: 5))
+                app.buttons["断开"].tap()
+                XCTAssertTrue(more.waitForExistence(timeout: 5))
+                more.tap()
+                desktop.tap()
+                XCTAssertTrue(app.staticTexts["模拟桌面"].waitForExistence(timeout: 5))
+                app.buttons["断开"].tap()
+                XCTAssertTrue(more.waitForExistence(timeout: 5))
+                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                XCTAssertTrue(android.waitForExistence(timeout: 8))
+                android.tap()
+                XCTAssertTrue(version.waitForExistence(timeout: 8))
+                XCTAssertEqual(version.label, "Android 15")
+                XCTAssertTrue(app.staticTexts["设备离线"].exists)
+                XCTAssertFalse(plus.exists)
+                XCTAssertTrue(more.exists)
+                more.tap()
+                XCTAssertTrue(delete.waitForExistence(timeout: 5))
+                XCTAssertFalse(send.exists || terminal.exists || desktop.exists)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.6)).tap()
+                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                let browser = app.buttons["skiff-node-row-preview-browser"]
+                XCTAssertTrue(browser.waitForExistence(timeout: 8))
+                browser.tap()
+                XCTAssertTrue(version.waitForExistence(timeout: 8))
+                XCTAssertEqual(version.label, "iPadOS · Safari")
+                XCTAssertFalse(more.exists)
+                XCTAssertFalse(plus.exists)
+                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                let mobile = app.buttons["skiff-node-row-preview-ios"]
+                XCTAssertTrue(mobile.waitForExistence(timeout: 8))
+                mobile.tap()
+                XCTAssertTrue(version.waitForExistence(timeout: 8))
+                XCTAssertEqual(version.label, "iOS 18.4")
+                XCTAssertFalse(plus.exists)
+                XCTAssertTrue(more.exists)
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor func testBotCollaborationFlow() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for (language, theme) in [("zh","light"), ("en","dark"), ("zh","dark"), ("en","light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview","--ui-testing-fresh","--preview-collaborations","--preview-" + language,"--preview-" + theme,
+                                   "-AppleLanguages",zh ? "(zh-Hans)" : "(en)","-AppleLocale",zh ? "zh_CN" : "en_US"]
+            if language == "en" && theme == "light" { app.launchArguments.append("--preview-collaboration-draft") }
+            app.launch()
+            let origin = app.buttons["skiff-sidebar-session-collab-origin"]
+            XCTAssertTrue(origin.waitForExistence(timeout: 15))
+            screenshot("Collaboration sources " + suffix)
+            origin.tap()
+            let running = app.buttons["skiff-running-bookmark"]
+            let attention = app.buttons["skiff-attention-bookmark"]
+            XCTAssertTrue(running.waitForExistence(timeout: 8))
+            XCTAssertTrue(attention.exists)
+            let review = app.buttons["skiff-collaboration-waiting_user"]
+            XCTAssertTrue(review.waitForExistence(timeout: 8))
+            screenshot("Collaboration latest " + suffix)
+            let scroll = app.scrollViews.containing(.button, identifier: "skiff-collaboration-waiting_user").firstMatch
+            if !app.buttons["skiff-collaboration-queued"].isHittable { scroll.swipeDown() }
+            screenshot("Collaboration progress " + suffix)
+            running.tap()
+            XCTAssertTrue(app.buttons["skiff-running-collaboration-running"].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["skiff-running-collaboration-queued"].exists, "The queued collaboration does not expect a reply")
+            XCTAssertFalse(app.buttons["skiff-running-collaboration-waiting_user"].exists)
+            screenshot("Collaboration running " + suffix)
+            app.buttons[zh ? "完成" : "Done"].firstMatch.tap()
+            if language == "en" {
+                attention.tap()
+                let entry = app.buttons["skiff-attention-waiting_user"]
+                XCTAssertTrue(entry.waitForExistence(timeout: 8))
+                screenshot("Collaboration needs you " + suffix)
+                entry.tap()
+            } else {
+                if !review.isHittable { app.scrollViews.containing(.button, identifier: "skiff-collaboration-queued").firstMatch.swipeUp() }
+                review.tap()
+            }
+            let decision = app.buttons["skiff-worker-decision-option-delivery-format-pdf"]
+            XCTAssertTrue(decision.waitForExistence(timeout: 8))
+            attention.tap()
+            let local = app.buttons["skiff-attention-delivery-question"]
+            XCTAssertTrue(local.waitForExistence(timeout: 8))
+            local.tap()
+            screenshot("Collaboration recipient " + suffix)
+            if language == "en" && theme == "light" {
+                let composer = app.textFields["skiff-chat-composer"]
+                XCTAssertEqual(composer.value as? String, "Any update?")
+                let send = app.buttons["skiff-send-message"]
+                XCTAssertTrue(send.isEnabled)
+                send.tap()
+                XCTAssertTrue(attention.exists)
+                attention.tap(); local.tap()
+            }
+            decision.tap()
+            XCTAssertTrue(attention.waitForNonExistence(timeout: 8))
+            screenshot("Collaboration confirmed " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testActiveWorkerCancelMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-active-workers", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let session = app.buttons["skiff-sidebar-session-preview-active-workers"]
+            XCTAssertTrue(session.waitForExistence(timeout: 8))
+            session.tap()
+            let queued = app.buttons["skiff-worker-cancel-preview-worker-queued"]
+            let running = app.buttons["skiff-worker-cancel-preview-worker-running"]
+            XCTAssertTrue(queued.waitForExistence(timeout: 8))
+            XCTAssertTrue(running.isHittable && queued.isHittable)
+            XCTAssertEqual(queued.label, zh ? "取消任务" : "Cancel")
+            XCTAssertEqual(running.label, zh ? "取消任务" : "Cancel")
+            XCTAssertTrue(app.staticTexts[zh ? "任务 · 排队中" : "Task · Queued"].exists)
+            XCTAssertTrue(app.staticTexts[zh ? "任务 · 执行中" : "Task · Running"].exists)
+            screenshot("Active workers " + suffix)
+            queued.tap()
+            let canceled = app.staticTexts[zh ? "任务 · 已取消" : "Task · Cancelled"]
+            XCTAssertTrue(canceled.waitForExistence(timeout: 8))
+            XCTAssertFalse(queued.exists)
+            XCTAssertTrue(running.isHittable)
+            running.tap()
+            XCTAssertTrue(running.waitForNonExistence(timeout: 8))
+            XCTAssertEqual(app.staticTexts.matching(identifier: zh ? "任务 · 已取消" : "Task · Cancelled").count, 2)
+            screenshot("Canceled workers " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testWorkerDecisionCardsMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-worker-decisions", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let permission = app.buttons["skiff-sidebar-session-preview-permission"]
+            XCTAssertTrue(permission.waitForExistence(timeout: 8))
+            permission.tap()
+            let proceed = app.buttons["skiff-worker-decision-option-preview-permission-continue"]
+            let cancel = app.buttons["skiff-worker-decision-option-preview-permission-cancel"]
+            let input = app.textFields["skiff-worker-decision-input-preview-permission"]
+            XCTAssertTrue(proceed.waitForExistence(timeout: 8))
+            XCTAssertTrue(cancel.exists && input.exists)
+            XCTAssertTrue(app.staticTexts[zh ? "权限受阻" : "Permission blocked"].exists)
+            XCTAssertTrue(app.staticTexts["Studio Workspace"].exists)
+            XCTAssertTrue(app.staticTexts["/Users/demo/Projects/report.md"].exists)
+            XCTAssertTrue(app.staticTexts[zh ? "放行指引" : "How to proceed"].exists)
+            XCTAssertTrue(app.staticTexts[zh ? "任务 · 待你确认" : "Task · Needs you"].exists)
+            XCTAssertFalse(app.buttons["skiff-running-bookmark"].exists)
+            XCTAssertTrue(proceed.isHittable && cancel.isHittable)
+            screenshot("Worker permission " + suffix)
+            // Exercise the optional note with one keyboard interaction per device.
+            if language == "en", theme == "light" {
+                input.tap(); input.typeText("Review notes\n")
+                if !proceed.isHittable { app.swipeUp() }
+            }
+            proceed.tap()
+            let confirmed = app.descendants(matching: .any)["skiff-worker-decision-status-preview-permission"].firstMatch
+            XCTAssertTrue(confirmed.waitForExistence(timeout: 8))
+            XCTAssertFalse(proceed.exists || cancel.exists || input.exists)
+            XCTAssertTrue(confirmed.label.contains(zh ? "已确认" : "Confirmed"))
+            screenshot("Worker permission confirmed " + suffix)
+            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            let decision = app.buttons["skiff-sidebar-session-preview-decision"]
+            XCTAssertTrue(decision.waitForExistence(timeout: 8))
+            decision.tap()
+            let markdown = app.buttons["skiff-worker-decision-option-preview-decision-markdown"]
+            let pdf = app.buttons["skiff-worker-decision-option-preview-decision-pdf"]
+            let decline = app.buttons["skiff-worker-decision-option-preview-decision-cancel"]
+            XCTAssertTrue(markdown.waitForExistence(timeout: 8))
+            XCTAssertTrue(pdf.isHittable && decline.isHittable)
+            XCTAssertTrue(app.staticTexts[zh ? "需要决策" : "Decision needed"].exists)
+            XCTAssertTrue(app.staticTexts[zh ? "选择报告格式" : "Choose the report format"].exists)
+            XCTAssertFalse(app.staticTexts[zh ? "受阻路径" : "Blocked path"].exists)
+            XCTAssertFalse(app.textFields["skiff-worker-decision-input-preview-decision"].exists)
+            screenshot("Worker decision " + suffix)
+            decline.tap()
+            let canceled = app.descendants(matching: .any)["skiff-worker-decision-status-preview-decision"].firstMatch
+            XCTAssertTrue(canceled.waitForExistence(timeout: 8))
+            XCTAssertTrue(canceled.label.contains(zh ? "已取消" : "Cancelled"))
+            XCTAssertFalse(markdown.exists || decline.exists)
+            screenshot("Worker decision canceled " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testPersonalSkillReadOnlyEditorTransitions() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-dark",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        if phone {
+            app.buttons["skiff-phone-tab-me"].tap()
+            app.buttons["skiff-profile-skills"].tap()
+        } else {
+            app.buttons["skiff-rail-skills"].firstMatch.tap()
+        }
+        let personal = app.descendants(matching: .any)["skiff-personal-skill-preview-skill"].firstMatch
+        XCTAssertTrue(personal.waitForExistence(timeout: 8))
+        personal.tap()
+        let more = app.buttons["skiff-skill-more"]
+        let name = app.textFields["skiff-skill-name"]
+        let title = app.staticTexts["skiff-skill-detail-title"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        XCTAssertTrue(title.exists)
+        XCTAssertFalse(name.exists)
+        XCTAssertTrue(app.staticTexts["会议"].exists)
+        screenshot("Personal skill reading")
+        func edit() {
+            more.tap()
+            app.buttons["Edit"].tap()
+            XCTAssertTrue(name.waitForExistence(timeout: 8))
+        }
+        edit()
+        name.tap()
+        name.typeText(" draft")
+        app.buttons["skiff-skill-cancel"].tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Meeting notes")
+        edit()
+        name.tap()
+        name.typeText(" updated")
+        let tags = app.descendants(matching: .any)["skiff-skill-tags"].firstMatch
+        XCTAssertTrue(tags.exists)
+        tags.tap()
+        tags.typeText(", Review, Review, ")
+        screenshot("Personal skill editor")
+        app.buttons["skiff-skill-save"].tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Meeting notes updated")
+        XCTAssertFalse(name.exists)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Review").count, 1)
+        XCTAssertTrue(app.staticTexts["会议"].exists)
+        XCTAssertTrue(app.staticTexts["协作"].exists)
+        if phone {
+            app.buttons["skiff-nav-back"].firstMatch.tap()
+        }
+        app.buttons["skiff-add-skill"].tap()
+        let search = app.textFields["skiff-recommended-skill-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("skiff")
+        let install = app.buttons["skiff-recommended-install-skiff-design"]
+        XCTAssertTrue(install.waitForExistence(timeout: 8))
+        install.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-recommended-added-skiff-design"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["skiff-add-skill-done"].tap()
+        let installed = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "skiff-personal-skill-", "skiff-personal-skill-preview-skill")).firstMatch
+        XCTAssertTrue(installed.waitForExistence(timeout: 8))
+        if !phone {
+            personal.tap()
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            edit()
+        }
+        installed.tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        XCTAssertFalse(name.exists, "Selecting a different skill must discard the old edit presentation")
+        XCTAssertEqual(title.label, "skiff-design")
+        let reference = app.buttons["skiff-skill-reference-references/guide.md"]
+        if !reference.isHittable { app.swipeUp() }
+        XCTAssertTrue(reference.waitForExistence(timeout: 8))
+        reference.tap()
+        XCTAssertTrue(app.buttons["skiff-skill-reference-done"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Reference guide"].waitForExistence(timeout: 8))
+        screenshot("Personal skill reference")
+        app.buttons["skiff-skill-reference-done"].tap()
+        more.tap()
+        screenshot("Personal skill menu")
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(app.alerts.buttons["Delete"].waitForExistence(timeout: 8))
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(installed.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor func testRecommendedSkillCatalogCopyDeleteAndMemberSelectionMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            let title = zh ? "技能" : "Skills"
+            let catalogTitle = zh ? "添加技能" : "Add skill"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "--preview-legacy-skills", "--preview-empty-skills",
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone {
+                app.buttons["skiff-phone-tab-me"].tap()
+                app.buttons["skiff-profile-skills"].tap()
+            } else {
+                app.buttons["skiff-rail-skills"].firstMatch.tap()
+            }
+            XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.staticTexts["project-bootstrap"].exists)
+            let empty = app.buttons["skiff-add-skill"]
+            XCTAssertTrue(empty.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["skiff-home-recommended-install-skiff-design"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "暂无技能" : "No skills"].exists)
+            screenshot("Skills empty " + suffix)
+            empty.tap()
+            XCTAssertTrue(app.staticTexts[catalogTitle].firstMatch.waitForExistence(timeout: 8))
+            let search = app.textFields["skiff-recommended-skill-search"]
+            XCTAssertTrue(search.waitForExistence(timeout: 8))
+            let install = app.buttons["skiff-recommended-install-skiff-design"]
+            XCTAssertTrue(install.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.staticTexts["project-bootstrap"].exists)
+            screenshot("Skills recommendations " + suffix)
+
+            let custom = app.buttons[zh ? "自定义创建" : "Create custom"]
+            XCTAssertTrue(custom.exists)
+            custom.tap()
+            XCTAssertTrue(app.textFields["skiff-skill-name"].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["skiff-skill-save"].isEnabled)
+            screenshot("Skills custom " + suffix)
+            app.buttons[zh ? "公开链接" : "Public link"].tap()
+            XCTAssertTrue(app.textFields["skiff-skill-source"].waitForExistence(timeout: 8))
+            screenshot("Skills custom link " + suffix)
+            app.buttons[zh ? "手动 / 文件" : "Manual / file"].tap()
+            app.buttons[zh ? "平台推荐" : "Recommended"].tap()
+            XCTAssertTrue(install.waitForExistence(timeout: 8))
+
+            search.tap()
+            search.typeText("skiff")
+            XCTAssertTrue(install.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["skiff-recommended-install-okf-audit"].exists)
+            let detail = app.descendants(matching: .any)["skiff-recommended-detail-skiff-design"].firstMatch
+            XCTAssertTrue(detail.waitForExistence(timeout: 8))
+            detail.tap()
+            XCTAssertTrue(app.staticTexts["skiff-design"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["SKILL.md"].exists)
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-skill-reference-references/guide.md"].exists)
+            screenshot("Skills preview " + suffix)
+            XCTAssertTrue(install.waitForExistence(timeout: 8))
+            install.tap()
+            let added = app.descendants(matching: .any)["skiff-recommended-added-skiff-design"].firstMatch
+            XCTAssertTrue(added.waitForExistence(timeout: 8))
+            screenshot("Skills added preview " + suffix)
+            app.buttons["skiff-nav-back"].firstMatch.tap()
+            XCTAssertTrue(added.waitForExistence(timeout: 8))
+            app.buttons[zh ? "清除搜索" : "Clear search"].tap()
+            XCTAssertTrue(app.buttons["skiff-recommended-install-okf-audit"].waitForExistence(timeout: 8))
+            screenshot("Skills added " + suffix)
+            app.buttons["skiff-add-skill-done"].tap()
+
+            let personal = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-personal-skill-")).firstMatch
+            XCTAssertTrue(personal.waitForExistence(timeout: 8))
+            let firstID = personal.identifier
+            XCTAssertNotEqual(firstID, "skiff-personal-skill-preview-system")
+            personal.tap()
+            let more = app.buttons["skiff-skill-more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.textFields["skiff-skill-name"].exists)
+            XCTAssertTrue(app.staticTexts["skiff-skill-detail-title"].exists)
+            XCTAssertTrue(app.staticTexts["界面"].exists)
+            XCTAssertTrue(app.staticTexts["设计"].exists)
+            screenshot("Skills personal reader " + suffix)
+            more.tap()
+            screenshot("Skills personal menu " + suffix)
+            app.buttons[zh ? "编辑" : "Edit"].tap()
+            XCTAssertTrue(app.textFields["skiff-skill-name"].waitForExistence(timeout: 8))
+            XCTAssertEqual(app.textFields["skiff-skill-name"].value as? String, "skiff-design")
+            screenshot("Skills personal editor " + suffix)
+            app.buttons[zh ? "公开链接" : "Public link"].tap()
+            let publicLink = app.textFields["skiff-skill-source"]
+            XCTAssertTrue(publicLink.waitForExistence(timeout: 8))
+            XCTAssertFalse((publicLink.value as? String ?? "").contains("recommended:"))
+            app.buttons[zh ? "手动 / 文件" : "Manual / file"].tap()
+            app.buttons["skiff-skill-cancel"].tap()
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.textFields["skiff-skill-name"].exists)
+            let reference = app.buttons["skiff-skill-reference-references/guide.md"]
+            if !reference.isHittable { app.swipeUp() }
+            XCTAssertTrue(reference.waitForExistence(timeout: 8))
+            screenshot("Skills personal references " + suffix)
+            reference.tap()
+            XCTAssertTrue(app.buttons["skiff-skill-reference-done"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[zh ? "参考指南" : "Reference guide"].waitForExistence(timeout: 8))
+            screenshot("Skills personal reference reader " + suffix)
+            app.buttons["skiff-skill-reference-done"].tap()
+            more.tap()
+            app.buttons[zh ? "删除" : "Delete"].tap()
+            let confirm = app.alerts.buttons[zh ? "确认删除" : "Delete"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+            confirm.tap()
+            let plus = app.buttons["skiff-add-skill"]
+            XCTAssertTrue(plus.waitForExistence(timeout: 8))
+            XCTAssertFalse(personal.exists)
+            // Empty library recommends direct copy without re-opening the add sheet.
+            let directInstall = app.buttons["skiff-home-recommended-install-skiff-design"]
+            XCTAssertTrue(directInstall.waitForExistence(timeout: 8))
+            directInstall.tap()
+            XCTAssertTrue(personal.waitForExistence(timeout: 8))
+            XCTAssertNotEqual(personal.identifier, firstID)
+            let copyID = String(personal.identifier.dropFirst("skiff-personal-skill-".count))
+            screenshot("Skills reinstalled " + suffix)
+
+            if phone {
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.buttons["skiff-phone-tab-bots"].tap()
+            } else {
+                app.buttons["skiff-rail-bots"].firstMatch.tap()
+            }
+            let secretary = app.buttons["skiff-member-row-preview-bot"]
+            XCTAssertTrue(secretary.waitForExistence(timeout: 8))
+            XCTAssertTrue(secretary.label.contains(zh ? "艾拉" : "Ella"))
+            if ["Collapsed", "已折叠"].contains(secretary.value as? String ?? "") { secretary.tap() }
+            let session = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-")).firstMatch
+            XCTAssertTrue(session.waitForExistence(timeout: 8))
+            session.tap()
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            details.tap()
+            app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+            let addSkills = app.buttons["skiff-member-add-skills"]
+            XCTAssertTrue(addSkills.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.staticTexts["project-bootstrap"].exists)
+            addSkills.tap()
+            let option = app.buttons["skiff-skill-option-" + copyID]
+            XCTAssertTrue(option.waitForExistence(timeout: 8))
+            XCTAssertTrue(option.isEnabled)
+            XCTAssertFalse(app.buttons["skiff-skill-option-preview-system"].exists)
+            option.tap()
+            screenshot("Skills member selection " + suffix)
+            app.buttons[zh ? "保存" : "Save"].firstMatch.tap()
+            let remove = app.buttons["skiff-member-remove-skill-" + copyID]
+            XCTAssertTrue(remove.waitForExistence(timeout: 8))
+            XCTAssertTrue(remove.isEnabled)
+            addSkills.tap()
+            XCTAssertTrue(option.waitForExistence(timeout: 8))
+            XCTAssertTrue(option.isEnabled)
+            option.tap()
+            app.buttons[zh ? "保存" : "Save"].firstMatch.tap()
+            XCTAssertTrue(remove.waitForNonExistence(timeout: 8))
+            XCTAssertFalse(app.staticTexts["project-bootstrap"].exists)
+            screenshot("Skills member unmounted " + suffix)
+            app.terminate()
+        }
+    }
+
+    @MainActor func testMemberConnectorLifecycle() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        let zh = !phone
+        let suffix = phone ? "iPhone-en-dark" : "iPad-zh-light"
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-connectors", zh ? "--preview-zh" : "--preview-en",
+                               zh ? "--preview-light" : "--preview-dark", "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["skiff-sidebar-session-preview-channel"].waitForExistence(timeout: 15))
+        app.buttons["skiff-sidebar-session-preview-channel"].tap()
+        app.buttons["skiff-chat-member-details"].tap()
+        app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+        let add = app.buttons["skiff-add-connector"]
+        let ownerForm = app.scrollViews["skiff-member-info-scroll"].firstMatch
+        for _ in 0..<5 where !add.isHittable { ownerForm.swipeUp() }
+        XCTAssertTrue(add.isHittable)
+        add.tap()
+        app.buttons["skiff-connector-create-webhook"].tap()
+        let name = "Deployments"
+        let nameField = app.textFields["skiff-connector-name"]
+        nameField.tap(); nameField.typeText(name)
+        let save = app.buttons["skiff-connector-save"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let done = app.buttons["skiff-credential-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        screenshot("Webhook credential " + suffix)
+        done.tap()
+        func reveal(_ item: XCUIElement) {
+            for _ in 0..<5 where !item.isHittable { ownerForm.swipeUp() }
+            XCTAssertTrue(item.isHittable)
+        }
+        func action(_ label: String) {
+            let menu = app.buttons[(zh ? "管理" : "Manage") + " · " + name]
+            reveal(menu); menu.tap(); app.buttons[label].firstMatch.tap()
+        }
+        let menu = app.buttons[(zh ? "管理" : "Manage") + " · " + name]
+        reveal(menu)
+        let enabled = app.switches[menu.identifier.replacingOccurrences(of: "skiff-connector-actions-", with: "skiff-connector-toggle-")]
+        reveal(enabled)
+        setSwitch(enabled, enabled: false)
+        setSwitch(enabled, enabled: true)
+        action(zh ? "测试连接" : "Test connection")
+        let tested = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", zh ? "测试通过" : "Test passed")).firstMatch
+        XCTAssertTrue(tested.waitForExistence(timeout: 8))
+        screenshot("Member connector test " + suffix)
+        action(zh ? "编辑" : "Edit")
+        XCTAssertEqual(nameField.value as? String, name)
+        setSwitch(app.switches["skiff-connector-inbound"], enabled: false)
+        let outbound = app.switches["skiff-connector-outbound"]
+        setSwitch(outbound, enabled: true)
+        let target = app.textFields["skiff-connector-target"]
+        target.tap(); target.typeText("https://example.test/events")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        action(zh ? "编辑" : "Edit")
+        setSwitch(app.switches["skiff-connector-inbound"], enabled: true)
+        save.tap()
+        action(zh ? "轮换密钥" : "Rotate secret")
+        app.secureTextFields.firstMatch.tap()
+        app.secureTextFields.firstMatch.typeText("test-provider-key")
+        app.buttons[zh ? "轮换密钥" : "Rotate secret"].firstMatch.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["test-provider-key"].exists)
+        done.tap()
+        action(zh ? "删除" : "Delete")
+        let confirmationName = app.textFields["skiff-connector-confirm-name"]
+        confirmationName.tap()
+        confirmationName.typeText(name)
+        app.buttons[zh ? "删除连接器" : "Delete connector"].tap()
+        XCTAssertTrue(app.buttons[(zh ? "管理" : "Manage") + " · " + name].waitForNonExistence(timeout: 8))
+        let releaseMenu = app.buttons[zh ? "管理 · 发布提醒" : "Manage · Release alerts"]
+        reveal(releaseMenu); releaseMenu.tap()
+        app.buttons[zh ? "最近投递" : "Recent deliveries"].tap()
+        let delivery = app.buttons["skiff-connector-delivery-preview-delivery"]
+        XCTAssertTrue(delivery.waitForExistence(timeout: 5))
+        screenshot("Webhook deliveries " + suffix)
+        delivery.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor private func setSwitch(_ control: XCUIElement, enabled: Bool) {
+        let expected = enabled ? "1" : "0"
+        guard control.value as? String != expected else { return }
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+    }
+
+    @MainActor private func screenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+final class NodeQuotaUITests: XCTestCase {
+    @MainActor func testDeviceStorageTerminologyMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
+                else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
+                XCTAssertTrue(app.buttons["skiff-node-row-cloud"].waitForExistence(timeout: 8))
+                if !phone {
+                    XCTAssertEqual(app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.filter { $0.isHittable }.count, 1)
+                    XCTAssertTrue(app.staticTexts[zh ? "设备" : "Devices"].firstMatch.exists)
+                }
+                screenshot("Devices " + language + "-" + theme)
+                app.buttons["skiff-node-row-cloud"].tap()
+                let labels = zh ? ["派派", "任务", "闲置"] : ["Pais", "Tasks", "Free"]
+                for (index, label) in labels.enumerated() {
+                    let storage = app.staticTexts["skiff-storage-category-\(index)"]
+                    XCTAssertTrue(storage.waitForExistence(timeout: 8))
+                    XCTAssertTrue(storage.label.hasPrefix(label + " "), storage.label)
+                }
+                XCTAssertEqual(app.staticTexts["skiff-agent-default-cloud-pi"].label, zh ? "默认执行" : "Default")
+                screenshot("Device storage " + language + "-" + theme)
+                if !phone {
+                    let global = app.buttons["skiff-global-search"]
+                    XCTAssertTrue(global.isHittable)
+                    global.tap()
+                    XCTAssertTrue(app.descendants(matching: .any)["skiff-search-scope"].firstMatch.waitForExistence(timeout: 8))
+                    app.buttons[zh ? "关闭" : "Close"].tap()
+                    app.buttons["skiff-rail-skills"].firstMatch.tap()
+                    XCTAssertTrue(app.staticTexts[zh ? "技能" : "Skills"].firstMatch.waitForExistence(timeout: 8))
+                    XCTAssertEqual(app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.filter { $0.isHittable }.count, 1)
+                    screenshot("Skills sidebar " + language + "-" + theme)
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor func testCloudAgentsSharedQuotaMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let originalOrientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = originalOrientation } }
+
+        for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+            let sharedLabel = zh ? "共享额度" : "Shared quota"
+            let editTitle = zh ? "模型设置" : "Model"
+            let defaultTitle = zh ? "设为默认" : "Set as default"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
+            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
+            let cloud = app.buttons["skiff-node-row-cloud"]
+            XCTAssertTrue(cloud.waitForExistence(timeout: 8))
+            cloud.tap()
+            let builtinMenu = app.buttons["skiff-agent-menu-cloud-pi"]
+            let agyMenu = app.buttons["skiff-agent-menu-cloud-agy"]
+            let builtinDefault = app.staticTexts["skiff-agent-default-cloud-pi"]
+            let agyDefault = app.staticTexts["skiff-agent-default-cloud-agy"]
+            XCTAssertTrue(builtinMenu.waitForExistence(timeout: 8) && agyMenu.exists)
+            XCTAssertEqual(app.staticTexts["skiff-agent-name-cloud-pi"].label, zh ? "默认" : "Default")
+            XCTAssertEqual(app.staticTexts["skiff-agent-name-cloud-agy"].label, "Agy")
+            XCTAssertTrue(builtinDefault.exists)
+            XCTAssertFalse(agyDefault.exists)
+            XCTAssertFalse(app.buttons["skiff-manage-agents"].exists)
+            XCTAssertTrue(app.buttons["skiff-node-more"].exists)
+            XCTAssertEqual(app.staticTexts["skiff-agent-shared-quota-cloud-agy"].label, sharedLabel)
+            let gemini = app.staticTexts["skiff-agent-quota-group-cloud-agy-0"]
+            let claude = app.staticTexts["skiff-agent-quota-group-cloud-agy-1"]
+            XCTAssertEqual(gemini.label, "Gemini Models")
+            XCTAssertEqual(claude.label, "Claude and GPT models")
+            XCTAssertLessThan(gemini.frame.minY, claude.frame.minY)
+            for (index, percent) in ["89%", "96%", "100%", "100%"].enumerated() {
+                let quota = app.staticTexts["skiff-agent-quota-cloud-agy-\(index)-percentage"]
+                XCTAssertTrue(quota.exists)
+                XCTAssertEqual(quota.label, zh ? "剩余 " + percent : percent + " left")
+                XCTAssertEqual(quota.frame.maxX, agyMenu.frame.maxX, accuracy: 3)
+            }
+            XCTAssertTrue(app.staticTexts["7d"].firstMatch.exists && app.staticTexts["5h"].firstMatch.exists)
+            screenshot("Cloud detail " + suffix)
+
+            let quota = app.staticTexts["skiff-agent-quota-cloud-agy-0-percentage"]
+            quota.press(forDuration: 0.8)
+            let popover = app.staticTexts["skiff-agent-quota-popover-shared"]
+            XCTAssertTrue(popover.waitForExistence(timeout: 5))
+            XCTAssertEqual(popover.label, sharedLabel)
+            XCTAssertEqual(app.staticTexts["skiff-agent-quota-popover-group-0"].label, "Gemini Models")
+            XCTAssertEqual(app.staticTexts["skiff-agent-quota-popover-group-1"].label, "Claude and GPT models")
+            XCTAssertTrue(app.staticTexts["skiff-agent-quota-popover-0-0"].label.contains(zh ? "7天窗口剩余 89%" : "7-day window: 89% left"))
+            XCTAssertEqual(app.staticTexts["skiff-agent-quota-popover-1-1"].label, zh ? "5小时窗口剩余 100%" : "5-hour window: 100% left")
+            screenshot("Cloud shared quota " + suffix)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.93)).tap()
+            XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
+
+            agyMenu.tap()
+            let edit = app.buttons[editTitle]
+            let setDefault = app.buttons[defaultTitle]
+            let delete = app.buttons[zh ? "删除" : "Delete"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 5))
+            XCTAssertTrue(setDefault.exists)
+            XCTAssertFalse(delete.exists)
+            screenshot("Cloud agent menu " + suffix)
+            setDefault.tap()
+            XCTAssertTrue(agyDefault.waitForExistence(timeout: 5))
+            XCTAssertFalse(builtinDefault.exists)
+            agyMenu.tap()
+            XCTAssertTrue(edit.waitForExistence(timeout: 5))
+            XCTAssertFalse(setDefault.exists)
+            XCTAssertFalse(delete.exists)
+            edit.tap()
+            let model = app.descendants(matching: .any)["skiff-agent-model"].firstMatch
+            let thinking = app.descendants(matching: .any)["skiff-agent-thinking"].firstMatch
+            XCTAssertTrue(model.waitForExistence(timeout: 5))
+            XCTAssertTrue(thinking.exists)
+            if language == "zh" && theme == "light" {
+                model.tap()
+                let option = app.buttons["agy-reasoning"]
+                XCTAssertTrue(option.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.buttons["preview/standard"].exists)
+                option.tap()
+                thinking.tap()
+                let max = app.buttons[zh ? "最大" : "Max"]
+                XCTAssertTrue(max.waitForExistence(timeout: 5))
+                max.tap()
+                screenshot("Cloud external editor " + suffix)
+                app.buttons[zh ? "保存" : "Save"].tap()
+                XCTAssertTrue(model.waitForNonExistence(timeout: 5))
+                let modelLabel = app.staticTexts["skiff-agent-model-cloud-agy"]
+                XCTAssertTrue(modelLabel.label.contains("agy-reasoning"))
+                XCTAssertTrue(modelLabel.label.contains(zh ? "最大" : "Max"))
+            } else {
+                app.buttons[zh ? "取消" : "Cancel"].tap()
+                XCTAssertTrue(model.waitForNonExistence(timeout: 5))
+            }
+            builtinMenu.tap()
+            XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
+            XCTAssertFalse(delete.exists)
+            setDefault.tap()
+            XCTAssertTrue(builtinDefault.waitForExistence(timeout: 5))
+            XCTAssertFalse(agyDefault.exists)
+            if language == "zh" && theme == "light" {
+                builtinMenu.tap()
+                XCTAssertTrue(edit.waitForExistence(timeout: 5))
+                XCTAssertFalse(setDefault.exists || delete.exists)
+                edit.tap()
+                XCTAssertTrue(model.waitForExistence(timeout: 5))
+                model.tap()
+                XCTAssertTrue(app.buttons["preview/reasoning"].waitForExistence(timeout: 5))
+                XCTAssertFalse(app.buttons["agy-standard"].exists)
+                app.buttons["preview/reasoning"].tap()
+                screenshot("Cloud managed editor " + suffix)
+                app.buttons["保存"].tap()
+                XCTAssertTrue(model.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts["skiff-agent-model-cloud-pi"].label.contains("preview/reasoning"))
+            }
+            app.terminate()
+        }
+    }
+
+    @MainActor private func screenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+private extension XCUIElement {
+    func clearAndEnterText(_ text: String) {
+        if let value = value as? String {
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+        }
+        if !text.isEmpty { typeText(text) }
+    }
+}
+
+final class PhoneAuthUITests: XCTestCase {
+    @MainActor func testPhoneLoginRegionPicker() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer {
+            app.terminate()
+            if !phone { XCUIDevice.shared.orientation = original }
+        }
+        for (lang, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
+            app.launchArguments = arguments(lang, theme)
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-out-isolated"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.textFields["skiff-login-email"].exists)
+            app.buttons["skiff-login-method"].tap()
+            let region = app.buttons["skiff-login-phone-region"]
+            let number = app.textFields["skiff-login-phone"]
+            XCTAssertTrue(number.waitForExistence(timeout: 6))
+            XCTAssertTrue((region.value as? String ?? "").contains("+86"))
+            capture("phone-login-\(lang)-\(theme)")
+            region.tap()
+            let search = app.textFields["skiff-phone-region-search"]
+            XCTAssertTrue(search.waitForExistence(timeout: 6))
+            capture("phone-login-regions-\(lang)-\(theme)")
+            search.tap()
+            search.typeText(lang == "en" ? "United Kingdom" : "+44")
+            let uk = app.buttons["skiff-phone-region-GB"]
+            XCTAssertTrue(uk.waitForExistence(timeout: 6))
+            XCTAssertFalse(app.buttons["skiff-phone-region-CN"].exists)
+            uk.tap()
+            XCTAssertTrue((region.value as? String ?? "").contains("+44"))
+            number.tap()
+            number.typeText("12")
+            if !phone {
+                capture("phone-login-keyboard-\(lang)-\(theme)")
+                dismissTabletKeyboard(in: app)
+            }
+            app.buttons["skiff-login-send-code"].tap()
+            XCTAssertTrue(app.staticTexts["skiff-login-invalid-phone"].waitForExistence(timeout: 6))
+            XCTAssertFalse(app.textFields["skiff-login-code"].isEnabled)
+            XCTAssertFalse(app.buttons["skiff-login-submit"].isEnabled)
+            capture("phone-login-invalid-\(lang)-\(theme)")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testLinkAndChangePhoneWithCodes() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .portrait }
+        defer {
+            app.terminate()
+            if !phone { XCUIDevice.shared.orientation = original }
+        }
+
+        let variants = [("zh", "light", true), ("en", "dark", false), ("zh", "dark", false), ("en", "light", true)]
+        // The iPad covers both account operations here and the full appearance matrix in the sign-in test.
+        for (lang, theme, link) in (phone ? variants : Array(variants.prefix(2))) {
+            let zh = lang == "zh"
+            let suffix = "\(lang)-\(theme)"
+            app.launchArguments = arguments(lang, theme) + ["--preview"] + (link ? ["--preview-no-phone"] : [])
+                + (phone ? [] : ["--preview-empty-panels"])
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if !phone { app.buttons["skiff-rail-projects"].tap() }
+            app.buttons[phone ? "skiff-phone-tab-me" : "skiff-tablet-user-menu"].firstMatch.tap()
+            let center = app.buttons[phone ? "skiff-account-center" : (zh ? "账号中心" : "Account center")].firstMatch
+            XCTAssertTrue(center.waitForExistence(timeout: 8))
+            center.tap()
+            let phoneRow = app.buttons["skiff-account-phone"]
+            XCTAssertTrue(phoneRow.waitForExistence(timeout: 8))
+            phoneRow.tap()
+            let start = app.buttons["skiff-account-change-contact"]
+            XCTAssertTrue(start.waitForExistence(timeout: 6))
+            let number = app.textFields["skiff-account-phone-number"]
+            XCTAssertFalse(number.exists, "The new number must wait for verified existing contact")
+            start.tap()
+
+            let code = app.textFields["skiff-account-code"]
+            let verify = app.buttons["skiff-account-verify-existing"]
+            XCTAssertTrue(code.waitForExistence(timeout: 6))
+            XCTAssertFalse(verify.isEnabled)
+            code.tap()
+            if phone { code.typeText("123456") }
+            else { app.typeText("123456") }
+            waitUntilValue(code, is: "123456")
+            waitUntilEnabled(verify)
+            tapFormButton(verify, onPhone: phone)
+            XCTAssertTrue(number.waitForExistence(timeout: 6))
+            XCTAssertTrue(code.exists)
+            XCTAssertFalse(code.isEnabled)
+            let send = app.buttons["skiff-account-send-phone-code"]
+            let confirm = app.buttons["skiff-account-confirm-contact"]
+            XCTAssertFalse(send.isEnabled)
+            XCTAssertFalse(confirm.isEnabled)
+            capture("phone-account-target-" + suffix)
+
+            let region = app.buttons["skiff-account-phone-number-region"]
+            region.tap()
+            let search = app.textFields["skiff-phone-region-search"]
+            XCTAssertTrue(search.waitForExistence(timeout: 6))
+            search.tap()
+            let regionQuery = link ? "+86" : "+44"
+            if phone { search.typeText(regionQuery) }
+            else { app.typeText(regionQuery) }
+            waitUntilValue(search, is: regionQuery)
+            let match = app.buttons[link ? "skiff-phone-region-CN" : "skiff-phone-region-GB"]
+            XCTAssertTrue(match.waitForExistence(timeout: 6))
+            capture("phone-account-regions-" + suffix)
+            match.tap()
+            XCTAssertTrue(search.waitForNonExistence(timeout: 6))
+            number.tap()
+            let newNumber = link ? "13900000000" : "07700900123"
+            if zh && phone {
+                number.typeText("12")
+                XCTAssertEqual(number.value as? String, "12")
+                send.tap()
+                XCTAssertTrue(app.staticTexts["skiff-account-invalid-phone"].waitForExistence(timeout: 5))
+                XCTAssertFalse(code.isEnabled)
+                number.tap()
+                number.clearAndEnterText(newNumber)
+            } else if phone {
+                number.typeText(newNumber)
+            } else {
+                app.typeText(newNumber)
+            }
+            waitUntilValue(number, is: newNumber)
+            waitUntilEnabled(send)
+            tapFormButton(send, onPhone: phone)
+            XCTAssertTrue(app.staticTexts["skiff-account-phone-code-sent"].waitForExistence(timeout: 6))
+            XCTAssertFalse(send.isEnabled)
+            XCTAssertTrue(send.label.contains(zh ? "重发" : "Resend in"))
+            XCTAssertFalse(confirm.isEnabled)
+            capture("phone-account-sms-" + suffix)
+
+            if !phone {
+                // Sending the SMS already focuses this field. Type into the app
+                // without refocusing it or waiting on the keyboard's Done animation.
+                waitUntilEnabled(code)
+                app.typeText("123456")
+            } else if zh {
+                code.tap()
+                code.typeText("000000")
+                waitUntilEnabled(confirm)
+                confirm.tap()
+                let alert = app.alerts.firstMatch
+                XCTAssertTrue(alert.staticTexts["验证码错误或已过期，请核对后重试。"].waitForExistence(timeout: 6))
+                capture("phone-account-wrong-code-" + suffix)
+                alert.buttons.firstMatch.tap()
+                code.tap()
+                code.clearAndEnterText("123456")
+            } else {
+                code.tap()
+                code.typeText("123456")
+            }
+            waitUntilValue(code, is: "123456")
+            waitUntilEnabled(confirm)
+            tapFormButton(confirm, onPhone: phone)
+            XCTAssertTrue(phoneRow.waitForExistence(timeout: 8))
+            let expected = link ? "13900000000" : "+447700900123"
+            XCTAssertTrue(phoneRow.label.contains(expected) || app.staticTexts[expected].exists)
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-account-saved"].firstMatch.exists)
+            capture("phone-account-saved-" + suffix)
+            app.terminate()
+        }
+    }
+
+    private func arguments(_ lang: String, _ theme: String) -> [String] {
+        ["--ui-testing-fresh", "--preview-" + lang, "--preview-" + theme,
+         "-AppleLanguages", lang == "zh" ? "(zh-Hans)" : "(en)",
+         "-AppleLocale", lang == "zh" ? "zh_CN" : "en_US"]
+    }
+
+    @MainActor private func waitUntilEnabled(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 4), .completed, file: file, line: line)
+    }
+
+    @MainActor private func waitUntilValue(_ field: XCUIElement, is text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let value = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [value], timeout: 4), .completed, file: file, line: line)
+    }
+
+    @MainActor private func dismissTabletKeyboard(in app: XCUIApplication) {
+        let done = app.keyboards.buttons.matching(NSPredicate(format:
+            "identifier == %@ OR label == %@ OR label == %@ OR label == %@",
+            "Done", "完成", "隐藏键盘", "Hide keyboard"))
+            .firstMatch
+        if done.waitForExistence(timeout: 2) { done.tap() }
+    }
+
+    @MainActor private func tapFormButton(_ button: XCUIElement, onPhone: Bool) {
+        if onPhone { button.tap() }
+        else { button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    }
+
+    @MainActor private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+final class NavigationIconUITests: XCTestCase {
+    @MainActor func testNavigationIconMatrix() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        let prefix = phone ? "skiff-phone-tab-" : "skiff-rail-"
+        let ids = phone ? ["bots", "projects", "nodes", "search", "me"] : ["bots", "projects", "nodes", "skills", "schedules"]
+
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                let tabs = ids.map { app.buttons[prefix + $0] }
+                XCTAssertTrue(tabs.allSatisfy { $0.isHittable && app.frame.contains($0.frame) })
+                if phone {
+                    XCTAssertEqual(tabs.map(\.label), zh ? ["对话", "项目", "设备", "搜索", "我的"] : ["Chats", "Projects", "Devices", "Search", "Me"])
+                    XCTAssertEqual(tabs.map { $0.frame.midX }, tabs.map { $0.frame.midX }.sorted())
+                    for tab in tabs { XCTAssertEqual(tab.frame.midY, tabs[0].frame.midY, accuracy: 1) }
+                } else {
+                    XCTAssertTrue(app.buttons["skiff-global-search"].isHittable)
+                    XCTAssertTrue(app.buttons["skiff-notification-bell"].isHittable)
+                    XCTAssertTrue(app.buttons["skiff-tablet-user-menu"].isHittable)
+                    for tab in tabs { XCTAssertEqual(tab.frame.midX, tabs[0].frame.midX, accuracy: 1) }
+                }
+                let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+                func capture(_ state: String) {
+                    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                    attachment.name = "Navigation-" + suffix + "-" + state
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+                capture("chats")
+                tabs[3].tap()
+                XCTAssertTrue(tabs[3].isSelected)
+                // Allow the button's pressed highlight to settle before checking tint.
+                try await Task.sleep(for: .milliseconds(300))
+                capture(ids[3])
+                if !phone {
+                    app.buttons["skiff-tablet-user-menu"].tap()
+                    XCTAssertTrue(app.buttons[zh ? "设置" : "Settings"].waitForExistence(timeout: 5))
+                    capture("account-menu")
+                }
+                app.terminate()
+            }
+        }
+    }
+}
+
+final class GlobalSearchUITests: XCTestCase {
+    @MainActor func testCompactFilterRowAndSharedArchiveMatrix() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        func menu(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+        func select(_ id: String, choice: String) {
+            let control = menu(id)
+            XCTAssertTrue(control.exists || control.waitForExistence(timeout: 5))
+            control.tap()
+            let predicate = NSPredicate(format: "label BEGINSWITH %@", choice)
+            let matches = app.buttons.matching(predicate)
+            XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 5))
+            let option = matches.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? matches.firstMatch
+            option.tap()
+        }
+        func capture(_ label: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = label; item.lifetime = .keepAlways; add(item)
+        }
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh", suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-global-search", "--preview-" + language, "--preview-" + theme,
+                                       "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                if phone {
+                    let tabIDs = ["bots", "projects", "nodes", "search", "me"]
+                    let tabs = tabIDs.map { app.buttons["skiff-phone-tab-" + $0] }
+                    XCTAssertEqual(tabs.map(\.label), zh ? ["对话", "项目", "设备", "搜索", "我的"] : ["Chats", "Projects", "Devices", "Search", "Me"])
+                    let xs = tabs.map { $0.frame.minX }
+                    XCTAssertEqual(xs, xs.sorted())
+                    XCTAssertFalse(app.buttons["skiff-global-search"].exists)
+                    capture("Phone chats 5-tab " + suffix)
+                    app.buttons["skiff-phone-tab-search"].tap()
+                    XCTAssertFalse(app.buttons["skiff-search-close"].exists)
+                    XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                    capture("Search tab empty " + suffix)
+                } else {
+                    let search = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: { $0.isHittable })
+                    XCTAssertNotNil(search); search?.tap()
+                }
+                let scope = menu("skiff-search-scope")
+                XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 5))
+                let field = app.textFields["skiff-search-input"]
+                field.tap(); field.typeText(zh ? "飞书 12小时" : "Feishu release"); field.typeText("\n")
+                select("skiff-search-scope", choice: zh ? "消息" : "Messages")
+                select("skiff-search-member", choice: zh ? "开发助手" : "Developer")
+                select("skiff-search-channel", choice: zh ? "工作台" : "Workbench")
+                XCTAssertTrue(app.buttons["skiff-search-message-preview-search-history-message"].waitForExistence(timeout: 6))
+                let filters = [scope, menu("skiff-search-member"), menu("skiff-search-channel")]
+                XCTAssertTrue(filters.allSatisfy { $0.isHittable && $0.frame.height <= 44.5 && app.frame.contains($0.frame) })
+                XCTAssertEqual(filters[0].frame.midY, filters[1].frame.midY, accuracy: 2)
+                XCTAssertEqual(filters[1].frame.midY, filters[2].frame.midY, accuracy: 2)
+                capture("Compact filters " + suffix)
+                select("skiff-search-scope", choice: zh ? "项目" : "Projects")
+                XCTAssertTrue(app.buttons["skiff-search-project-preview-project"].waitForExistence(timeout: 6))
+                capture("Shared archive results " + suffix)
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor func testJumpToMessageInMiddleOfHistory() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-global-search", "--preview-en", "--preview-dark",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+        if phone {
+            XCTAssertFalse(app.buttons["skiff-global-search"].exists)
+            app.buttons["skiff-phone-tab-search"].tap()
+            XCTAssertFalse(app.buttons["skiff-search-close"].exists)
+        } else {
+            let search = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: { $0.isHittable })
+            XCTAssertNotNil(search)
+            app.typeKey("k", modifierFlags: .command)
+        }
+        let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
+        XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 5))
+        let field = app.textFields["skiff-search-input"]
+        field.tap(); field.typeText("Feishu release"); field.typeText("\n")
+        scope.tap()
+        let messages = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Messages")).firstMatch
+        XCTAssertTrue(messages.exists || messages.waitForExistence(timeout: 5))
+        messages.tap()
+        let hit = app.buttons["skiff-search-message-preview-search-history-message"]
+        XCTAssertTrue(hit.waitForExistence(timeout: 6)); hit.tap()
+        let target = app.descendants(matching: .any).matching(identifier: "skiff-chat-message-preview-search-history-message").firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        XCTAssertTrue(target.isHittable)
+        if phone { XCTAssertFalse(app.buttons["skiff-global-search"].exists) }
+        let list = app.descendants(matching: .any).matching(identifier: "skiff-chat-message-list").firstMatch
+        XCTAssertTrue(list.exists)
+        XCTAssertLessThan(abs(target.frame.midY - list.frame.midY), list.frame.height * 0.35)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "Middle history jump " + (phone ? "iPhone-en-dark" : "iPad-en-dark")
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor func testSearchMatrixAndHistoryProjectNavigation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        func screenshot(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        }
+        func openSearch() {
+            if phone {
+                if !app.buttons["skiff-phone-tab-search"].exists {
+                    let back = app.buttons["skiff-nav-back"].firstMatch
+                    if back.waitForExistence(timeout: 4) { back.tap() }
+                }
+                let tab = app.buttons["skiff-phone-tab-search"]
+                XCTAssertTrue(tab.waitForExistence(timeout: 6))
+                XCTAssertFalse(app.buttons["skiff-global-search"].exists)
+                tab.tap()
+                XCTAssertFalse(app.buttons["skiff-search-close"].exists)
+            } else {
+                let button = app.buttons.matching(identifier: "skiff-global-search").allElementsBoundByIndex.first(where: { $0.isHittable })
+                XCTAssertNotNil(button)
+                button?.tap()
+            }
+            let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
+            XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 6))
+        }
+        func enter(_ text: String) {
+            let field = app.textFields["skiff-search-input"]
+            field.tap(); field.typeText(text)
+            // Submitting the native field dismisses the software keyboard.
+            field.typeText("\n")
+        }
+        func picker(_ identifier: String, option: String) {
+            let button = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            XCTAssertTrue(button.exists || button.waitForExistence(timeout: 4))
+            button.tap()
+            let predicate = NSPredicate(format: "label BEGINSWITH %@", option)
+            let matches = app.buttons.matching(predicate)
+            XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 4))
+            let choice = matches.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? matches.firstMatch
+            choice.tap()
+        }
+        for language in ["zh", "en"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-global-search",
+                    "--preview-" + language, "--preview-" + theme,
+                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                XCTAssertFalse(app.buttons["skiff-sidebar-session-preview-search-history"].exists)
+                if !phone && zh && theme == "light" {
+                    app.typeKey("k", modifierFlags: .command)
+                    let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
+                    XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 6))
+                } else { openSearch() }
+                enter(zh ? "飞书 12小时" : "Feishu release")
+                let historical = app.buttons["skiff-search-message-preview-search-history-message"]
+                XCTAssertTrue(historical.waitForExistence(timeout: 8))
+                screenshot("Global search results " + suffix)
+                picker("skiff-search-scope", option: zh ? "消息" : "Messages")
+                picker("skiff-search-member", option: zh ? "开发助手" : "Developer")
+                picker("skiff-search-channel", option: zh ? "工作台" : "Workbench")
+                XCTAssertTrue(historical.waitForExistence(timeout: 8))
+                XCTAssertFalse(app.buttons["skiff-search-message-preview-search-closed-message"].exists)
+                screenshot("Global search filters " + suffix)
+                historical.tap()
+                let target = app.descendants(matching: .any).matching(identifier: "skiff-chat-message-preview-search-history-message").firstMatch
+                XCTAssertTrue(target.waitForExistence(timeout: 8))
+                XCTAssertTrue(target.isHittable)
+                if phone { XCTAssertFalse(app.buttons["skiff-global-search"].exists) }
+                screenshot("Historic jump " + suffix)
+
+                openSearch(); enter(zh ? "飞书 12小时" : "Feishu release")
+                let bySession = theme == "dark"
+                picker("skiff-search-scope", option: bySession ? (zh ? "会话" : "Chats") : (zh ? "消息" : "Messages"))
+                picker("skiff-search-channel", option: zh ? "飞书" : "Feishu")
+                let closed = app.buttons[bySession ? "skiff-search-session-preview-search-closed" : "skiff-search-message-preview-search-closed-message"]
+                XCTAssertTrue(closed.waitForExistence(timeout: 8))
+                screenshot("Closed channel results " + suffix)
+                closed.tap()
+                XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "skiff-chat-message-preview-search-closed-message").firstMatch.waitForExistence(timeout: 8))
+                XCTAssertFalse(app.buttons["skiff-send-message"].exists)
+                screenshot("Closed channel jump " + suffix)
+
+                let group = theme == "dark"
+                let code = group ? "PG-001" : "P-001"
+                openSearch(); enter(group ? code : (zh ? "飞书 12小时" : "Feishu release"))
+                picker("skiff-search-scope", option: zh ? "项目" : "Projects")
+                let project = app.buttons[group ? "skiff-search-project-preview-group" : "skiff-search-project-preview-project"]
+                XCTAssertTrue(project.waitForExistence(timeout: 8))
+                screenshot("Project search " + suffix)
+                project.tap()
+                let title = group ? (zh ? "个人工作" : "Personal work") : (zh ? "产品计划" : "Product roadmap")
+                XCTAssertTrue(app.staticTexts[code + " · " + title].firstMatch.waitForExistence(timeout: 8))
+                let codeRow = app.descendants(matching: .any).matching(identifier:
+                    group ? "skiff-group-detail-code-preview-group" : "skiff-project-detail-code-preview-project").firstMatch
+                XCTAssertTrue(codeRow.exists || codeRow.waitForExistence(timeout: 4))
+                XCTAssertTrue((codeRow.label + " " + (codeRow.value as? String ?? "")).contains(code), codeRow.debugDescription)
+                screenshot((group ? "Group detail jump " : "Project detail jump ") + suffix)
+                app.terminate()
+            }
+        }
+    }
+}
+
+final class VisualRedesignShowcaseUITests: XCTestCase {
+    @MainActor func testFullVisualRedesignCapture() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        let devicePrefix = phone ? "iphone" : "ipad"
+
+        func snap(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = devicePrefix + "_" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        // 1. Login page: zh light, zh dark, en dark, en light
+        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "dark"), ("en", "light")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-out-isolated"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.textFields["skiff-login-email"].waitForExistence(timeout: 6))
+            snap("01_login_\(language)_\(theme)")
+            app.terminate()
+        }
+
+        // 2. Main workspace pages: zh light, zh dark, en dark
+        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-project-tasks", "--preview-notifications",
+                                   "--preview-running", "--preview-connectors", "--preview-global-search",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+
+            if phone {
+                // Chats root list with bottom tab bar
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.waitForExistence(timeout: 8))
+                snap("02_chats_list_\(language)_\(theme)")
+
+                // Chat detail (no bottom tab bar)
+                let recent = app.buttons["skiff-sidebar-session-preview-recent"]
+                XCTAssertTrue(recent.waitForExistence(timeout: 8))
+                recent.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
+                XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
+                snap("03_chat_detail_\(language)_\(theme)")
+
+                // Member info & connectors
+                app.buttons["skiff-chat-member-details"].tap()
+                app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+                XCTAssertTrue(app.staticTexts["skiff-member-name"].waitForExistence(timeout: 8))
+                snap("04_member_info_\(language)_\(theme)")
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+
+                // Projects list + detail
+                app.buttons["skiff-phone-tab-projects"].tap()
+                let project = app.buttons["skiff-project-preview-independent"]
+                XCTAssertTrue(project.waitForExistence(timeout: 8))
+                snap("05_projects_list_\(language)_\(theme)")
+                project.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
+                snap("06_project_detail_\(language)_\(theme)")
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+
+                // Devices list + cloud + mac detail + codex reset cards
+                app.buttons["skiff-phone-tab-nodes"].tap()
+                let cloud = app.buttons["skiff-node-row-cloud"]
+                XCTAssertTrue(cloud.waitForExistence(timeout: 8))
+                snap("07_devices_list_\(language)_\(theme)")
+                cloud.tap()
+                XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
+                snap("08_device_cloud_\(language)_\(theme)")
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.buttons["skiff-node-row-preview-mac"].tap()
+                XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
+                snap("09_device_mac_\(language)_\(theme)")
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+
+                // Me aggregated page + skills + schedules + global search
+                app.buttons["skiff-phone-tab-me"].tap()
+                XCTAssertTrue(app.buttons["skiff-account-center"].waitForExistence(timeout: 8))
+                snap("10_me_\(language)_\(theme)")
+
+                app.buttons["skiff-profile-schedules"].tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
+                snap("11_schedules_\(language)_\(theme)")
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+
+                app.buttons["skiff-phone-tab-search"].tap()
+                XCTAssertTrue(app.textFields["skiff-search-input"].waitForExistence(timeout: 8))
+                snap("12_global_search_\(language)_\(theme)")
+                app.buttons["skiff-phone-tab-bots"].tap()
+            } else {
+                // iPad 3-pane chats + tabs + composer
+                let recent = app.buttons["skiff-sidebar-session-preview-recent"]
+                XCTAssertTrue(recent.waitForExistence(timeout: 8))
+                recent.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
+                snap("02_chats_3pane_\(language)_\(theme)")
+
+                // Floating member drawer
+                app.buttons["skiff-chat-member-details"].tap()
+                app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
+                XCTAssertTrue(app.staticTexts["skiff-member-name"].waitForExistence(timeout: 8))
+                snap("03_chats_floating_drawer_\(language)_\(theme)")
+                app.buttons["skiff-chat-member-details"].tap()
+
+                // Projects with active tasks
+                app.buttons["skiff-rail-projects"].tap()
+                XCTAssertTrue(app.buttons["skiff-project-preview-independent"].waitForExistence(timeout: 8))
+                snap("04_projects_\(language)_\(theme)")
+
+                // Devices + Cloud storage + Mac agents + Codex reset cards
+                app.buttons["skiff-rail-nodes"].tap()
+                let cloud = app.buttons["skiff-node-row-cloud"]
+                XCTAssertTrue(cloud.waitForExistence(timeout: 8))
+                cloud.tap()
+                XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
+                snap("05_devices_cloud_\(language)_\(theme)")
+
+                app.buttons["skiff-node-row-preview-mac"].tap()
+                XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
+                snap("06_devices_mac_\(language)_\(theme)")
+
+                let codexMenu = app.buttons["skiff-agent-menu-preview-codex"]
+                if codexMenu.waitForExistence(timeout: 5) {
+                    if !codexMenu.isHittable { app.swipeUp() }
+                    codexMenu.tap()
+                    let reset = app.buttons[zh ? "重置卡" : "Reset cards"]
+                    if reset.waitForExistence(timeout: 4) {
+                        reset.tap()
+                        XCTAssertTrue(app.buttons[zh ? "使用" : "Use"].firstMatch.waitForExistence(timeout: 8))
+                        snap("07_codex_reset_cards_\(language)_\(theme)")
+                        app.buttons[zh ? "关闭" : "Close"].tap()
+                    }
+                }
+
+                // Skills split view
+                app.buttons["skiff-rail-skills"].tap()
+                let skill = app.descendants(matching: .any)["skiff-personal-skill-preview-skill"].firstMatch
+                XCTAssertTrue(skill.waitForExistence(timeout: 8))
+                skill.tap()
+                XCTAssertTrue(app.staticTexts["skiff-skill-detail-title"].waitForExistence(timeout: 8))
+                snap("08_skills_\(language)_\(theme)")
+
+                // Schedules view
+                app.buttons["skiff-rail-schedules"].tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
+                snap("09_schedules_\(language)_\(theme)")
+
+                // Global search
+                app.buttons["skiff-global-search"].firstMatch.tap()
+                XCTAssertTrue(app.textFields["skiff-search-input"].waitForExistence(timeout: 8))
+                snap("10_global_search_\(language)_\(theme)")
+                app.buttons["skiff-search-close"].tap()
+
+                // Settings modal
+                app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
+                let settingsBtn = app.buttons[zh ? "设置" : "Settings"]
+                XCTAssertTrue(settingsBtn.waitForExistence(timeout: 6))
+                settingsBtn.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-tablet-settings-form"].firstMatch.waitForExistence(timeout: 8))
+                snap("11_settings_modal_\(language)_\(theme)")
+                app.buttons[zh ? "完成" : "Done"].tap()
+            }
+            app.terminate()
+        }
+    }
+}
+
+final class Stage2TasksWorkspaceUITests: XCTestCase {
+    @MainActor func testStage2WorkspaceActionTasksAndDevicePurpose() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        let devicePrefix = phone ? "iphone" : "ipad"
+
+        func snap(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "stage2_" + devicePrefix + "_" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        // Cover Light + Dark in Chinese, plus Dark in English for bilingual verification.
+        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stage2",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+
+            // 1. Projects grid: structured tasks, nested activities, independent activities, overflow
+            if phone { app.buttons["skiff-phone-tab-projects"].tap() }
+            else { app.buttons["skiff-rail-projects"].firstMatch.tap() }
+
+            let projectBtn = app.buttons["skiff-project-preview-independent"]
+            XCTAssertTrue(projectBtn.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["skiff-project-task-task-stage2-release"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["skiff-project-tasks-more-preview-independent"].waitForExistence(timeout: 6))
+            snap("01_projects_grid_\(language)_\(theme)")
+
+            // 2. Project detail: all tasks, nested activities, past tasks expand, device purpose notes
+            projectBtn.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["skiff-project-task-task-stage2-docs"].waitForExistence(timeout: 6))
+
+            // Expand past tasks history
+            let historyToggle = app.buttons["skiff-project-history-toggle-preview-independent"].firstMatch
+            if !historyToggle.isHittable { app.swipeUp() }
+            XCTAssertTrue(historyToggle.waitForExistence(timeout: 6))
+            historyToggle.tap()
+            XCTAssertTrue(app.buttons["skiff-project-task-task-stage2-history"].waitForExistence(timeout: 6))
+            snap("02_project_detail_tasks_history_\(language)_\(theme)")
+
+            // Mark complete on task-stage2-docs (only in light/zh to verify flow, or every pass)
+            let docsMenu = app.buttons["skiff-project-task-menu-task-stage2-docs"].firstMatch
+            if !docsMenu.isHittable { app.swipeDown() }
+            XCTAssertTrue(docsMenu.waitForExistence(timeout: 6))
+            docsMenu.tap()
+            let completeItem = app.buttons[zh ? "标记完成" : "Mark complete"].firstMatch
+            XCTAssertTrue(completeItem.waitForExistence(timeout: 5))
+            completeItem.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].firstMatch.waitForExistence(timeout: 5))
+
+            // Cancel task-stage2-release (has active device_run -> confirmation alert + non-stopping toast)
+            let releaseMenu = app.buttons["skiff-project-task-menu-task-stage2-release"].firstMatch
+            XCTAssertTrue(releaseMenu.waitForExistence(timeout: 6))
+            releaseMenu.tap()
+            let cancelItem = app.buttons[zh ? "取消任务" : "Cancel task"].firstMatch
+            XCTAssertTrue(cancelItem.waitForExistence(timeout: 5))
+            cancelItem.tap()
+            let confirmCancel = app.alerts.buttons[zh ? "取消任务" : "Cancel task"].firstMatch
+            XCTAssertTrue(confirmCancel.waitForExistence(timeout: 5))
+            snap("03_task_cancel_alert_\(language)_\(theme)")
+            confirmCancel.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].firstMatch.waitForExistence(timeout: 5))
+
+            // Scroll to Device Purpose Notes section
+            let deviceEdit = app.buttons["skiff-project-device-edit-preview-mac"].firstMatch
+            for _ in 0..<4 where !deviceEdit.isHittable { app.swipeUp() }
+            XCTAssertTrue(deviceEdit.waitForExistence(timeout: 6))
+            snap("04_project_device_purposes_\(language)_\(theme)")
+
+            // Open Edit Device Purpose sheet & save updated one-line purpose
+            deviceEdit.tap()
+            let purposeInput = app.textFields["skiff-device-purpose-input"].firstMatch
+            XCTAssertTrue(purposeInput.waitForExistence(timeout: 6))
+            snap("05_device_purpose_sheet_\(language)_\(theme)")
+            let savePurpose = app.buttons["skiff-device-purpose-save"].firstMatch
+            XCTAssertTrue(savePurpose.isEnabled)
+            savePurpose.tap()
+            XCTAssertTrue(deviceEdit.waitForExistence(timeout: 6))
+
+            // 3. Jump from remaining task (task-stage2-config) straight to source session with WorkspaceActionCard
+            let configTask = app.buttons["skiff-project-task-task-stage2-config"].firstMatch
+            for _ in 0..<4 where !configTask.isHittable { app.swipeDown() }
+            XCTAssertTrue(configTask.waitForExistence(timeout: 6))
+            configTask.tap()
+
+            // Verify WorkspaceActionCard in chat (update_skill with affected_members)
+            let updateConfirm = app.buttons["skiff-workspace-action-confirm-workspace-stage2-update"].firstMatch
+            XCTAssertTrue(updateConfirm.waitForExistence(timeout: 8))
+            // Also verify it is counted in "needs you" pill
+            XCTAssertTrue(app.buttons["skiff-attention-bookmark"].waitForExistence(timeout: 6))
+            snap("06_workspace_action_card_\(language)_\(theme)")
+
+            // Confirm update_skill -> transitions to terminal Confirmed state
+            updateConfirm.tap()
+            let confirmedStatus = app.staticTexts["skiff-workspace-action-status-workspace-stage2-update"].firstMatch
+            XCTAssertTrue(confirmedStatus.waitForExistence(timeout: 6))
+            snap("07_workspace_action_confirmed_\(language)_\(theme)")
+
+            // Open disable_device_agent conflict session -> 409 ACTIVE_WORKERS_EXIST keeps card pending + inline error
+            if phone {
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+            }
+            let disableSession = app.buttons["skiff-sidebar-session-session-stage2-disable"].firstMatch
+            if !disableSession.waitForExistence(timeout: 6) {
+                app.swipeUp()
+            }
+            XCTAssertTrue(disableSession.waitForExistence(timeout: 6))
+            disableSession.tap()
+            let disableConfirm = app.buttons["skiff-workspace-action-confirm-workspace-stage2-disable"].firstMatch
+            XCTAssertTrue(disableConfirm.waitForExistence(timeout: 8))
+            disableConfirm.tap()
+            let conflictError = app.staticTexts["skiff-workspace-action-error-workspace-stage2-disable"].firstMatch
+            XCTAssertTrue(conflictError.waitForExistence(timeout: 6))
+            XCTAssertTrue(disableConfirm.exists, "409 ACTIVE_WORKERS_EXIST must keep the confirmation card pending")
+            snap("08_workspace_action_409_conflict_\(language)_\(theme)")
+
+            app.terminate()
+        }
+    }
+}
+
+final class ProjectTaskReopenUITests: XCTestCase {
+    @MainActor func testReopenFromProjectCardAndDetail() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+
+        func reveal(_ element: XCUIElement, up: Bool = true) {
+            for _ in 0..<7 where !element.isHittable {
+                if up { app.swipeUp() } else { app.swipeDown() }
+            }
+            XCTAssertTrue(element.isHittable, "Unreachable: \(element)")
+        }
+        func snap(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "task_reopen_" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            let suffix = language + "_" + theme
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stage2",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let phone = UIDevice.current.userInterfaceIdiom == .phone
+            app.buttons[phone ? "skiff-phone-tab-projects" : "skiff-rail-projects"].firstMatch.tap()
+            let project = app.buttons["skiff-project-preview-independent"].firstMatch
+            XCTAssertTrue(project.waitForExistence(timeout: 8))
+
+            let historyToggle = app.buttons["skiff-project-history-toggle-preview-independent"].firstMatch
+            reveal(historyToggle)
+            historyToggle.tap()
+            let doneMenu = app.buttons["skiff-project-task-menu-task-stage2-history"].firstMatch
+            reveal(doneMenu)
+            doneMenu.tap()
+            let reopen = app.buttons[zh ? "重新打开" : "Reopen"].firstMatch
+            XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons[zh ? "标记完成" : "Mark complete"].exists)
+            snap("01_done_card_menu_" + suffix)
+            reopen.tap()
+            let toast = app.descendants(matching: .any)["skiff-operation-toast"].firstMatch
+            XCTAssertTrue(toast.waitForExistence(timeout: 5))
+            let noHistory = app.staticTexts[zh ? "暂无历史任务" : "No past tasks"].firstMatch
+            reveal(noHistory)
+            snap("02_card_history_empty_" + suffix)
+            // A reopened card must immediately have the active-task actions,
+            // not retain a stale history menu after its move.
+            reveal(doneMenu, up: false)
+            XCTAssertTrue(doneMenu.isEnabled)
+            doneMenu.tap()
+            XCTAssertTrue(app.buttons[zh ? "标记完成" : "Mark complete"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(reopen.exists)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+
+            reveal(project, up: false)
+            project.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
+            let reopenedRow = app.buttons["skiff-project-task-task-stage2-history"].firstMatch
+            XCTAssertTrue(reopenedRow.waitForExistence(timeout: 6))
+            XCTAssertTrue(reopenedRow.label.contains(zh ? "进行中" : "In progress"))
+
+            let docsMenu = app.buttons["skiff-project-task-menu-task-stage2-docs"].firstMatch
+            reveal(docsMenu)
+            docsMenu.tap()
+            let cancel = app.buttons[zh ? "取消任务" : "Cancel task"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+            XCTAssertFalse(reopen.exists, "Active tasks must not offer Reopen")
+            cancel.tap()
+            app.alerts.buttons[zh ? "取消任务" : "Cancel task"].firstMatch.tap()
+            XCTAssertTrue(toast.waitForExistence(timeout: 5))
+
+            reveal(historyToggle)
+            historyToggle.tap()
+            reveal(docsMenu)
+            docsMenu.tap()
+            XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+            snap("03_canceled_detail_menu_" + suffix)
+            reopen.tap()
+            XCTAssertTrue(toast.waitForExistence(timeout: 5))
+            let docsRow = app.buttons["skiff-project-task-task-stage2-docs"].firstMatch
+            XCTAssertTrue(docsRow.waitForExistence(timeout: 6))
+            XCTAssertTrue(docsRow.label.contains(zh ? "进行中" : "In progress"))
+            reveal(noHistory)
+            snap("04_detail_history_empty_" + suffix)
+            reveal(docsMenu, up: false)
+            XCTAssertTrue(docsMenu.isEnabled)
+            docsMenu.tap()
+            XCTAssertTrue(app.buttons[zh ? "标记完成" : "Mark complete"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(reopen.exists)
+            snap("05_reopened_active_menu_" + suffix)
+            app.terminate()
+        }
+    }
+}
+
+final class MemorySaveHintUITests: XCTestCase {
+    @MainActor func testMemorySaveHintBilingualAndDualTheme() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        let devicePrefix = phone ? "iphone" : "ipad"
+
+        func snap(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "memory_hint_" + devicePrefix + "_" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-memory-hint",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+
+            // Notification bell must NOT gain any badge from transient memory hints.
+            let bell = app.buttons["skiff-notification-bell"].firstMatch
+            XCTAssertTrue(bell.waitForExistence(timeout: 6))
+            XCTAssertEqual((bell.value as? String) ?? "", "")
+
+            // 1. Saving state session
+            let savingRow = app.buttons["skiff-sidebar-session-preview-memory-saving"].firstMatch
+            XCTAssertTrue(savingRow.waitForExistence(timeout: 8))
+            savingRow.tap()
+
+            let savingHint = app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch
+            XCTAssertTrue(savingHint.waitForExistence(timeout: 8))
+            XCTAssertEqual(savingHint.label, zh ? "正在保存记忆…" : "Saving memory…")
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch.exists)
+
+            let composer = app.textViews["skiff-chat-composer"].firstMatch
+            let composerField = app.textFields["skiff-chat-composer"].firstMatch
+            let composerElement = composer.exists ? composer : composerField
+            XCTAssertTrue(composerElement.waitForExistence(timeout: 6))
+            XCTAssertTrue(composerElement.isEnabled, "Composer must stay interactive while memory saves")
+            snap("saving_\(language)_\(theme)")
+
+            // 2. Saved state session
+            if phone {
+                let back = app.buttons["skiff-nav-back"].firstMatch
+                XCTAssertTrue(back.waitForExistence(timeout: 6))
+                back.tap()
+            }
+            let savedRow = app.buttons["skiff-sidebar-session-preview-memory-saved"].firstMatch
+            XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
+            savedRow.tap()
+
+            let savedHint = app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch
+            XCTAssertTrue(savedHint.waitForExistence(timeout: 8))
+            XCTAssertTrue(savedHint.label.contains(zh ? "已保存记忆" : "Memory saved"))
+            XCTAssertTrue(savedHint.label.contains(zh ? "新增：周报偏好" : "Added: weekly report preference"))
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
+            XCTAssertTrue(composerElement.isEnabled, "Composer must stay interactive when memory saved hint shows")
+            snap("saved_\(language)_\(theme)")
+
+            // 3. Unaffected session (cross-session isolation)
+            if phone {
+                let back = app.buttons["skiff-nav-back"].firstMatch
+                XCTAssertTrue(back.waitForExistence(timeout: 6))
+                back.tap()
+            }
+            let idleRow = app.buttons["skiff-sidebar-session-preview-memory-idle"].firstMatch
+            XCTAssertTrue(idleRow.waitForExistence(timeout: 8))
+            idleRow.tap()
+            XCTAssertTrue(composerElement.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch.exists)
+
+            app.terminate()
+        }
+    }
+}

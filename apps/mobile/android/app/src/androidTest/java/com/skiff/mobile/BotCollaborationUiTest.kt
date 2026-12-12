@@ -1,0 +1,160 @@
+package com.skiff.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class BotCollaborationUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun lightChinese() = exercise(false, Appearance.light)
+    @Test fun darkChinese() = exercise(false, Appearance.dark)
+    @Test fun lightEnglish() = exercise(true, Appearance.light)
+    @Test fun darkEnglish() = exercise(true, Appearance.dark)
+
+    private fun exercise(en: Boolean, appearance: Appearance) {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val preview = PreviewEndpoint(en)
+        val language = if (en) Language.en else Language.zh
+        fun t(zh: String, english: String) = if (en) english else zh
+        val request = t("整理设计稿", "Review the design")
+        val progress = t("正在核对附件。", "Checking the attachments.")
+        val receipt = t("附件核对完成。", "Attachment review complete.")
+        val inquiry = t("设备进展如何？", "How is the device task going?")
+        val answer = t("设备正在核对附件。", "The device is checking the attachments.")
+        val c = BotCollaboration("c", request, "queued", "bot-2", "s-1", "s-5", progress_note = progress)
+        var status = "queued"
+        var workerDone = false
+        var expectReply = true
+        var asked = false
+        var fullReads = 0
+        fun collaboration() = c.copy(status = status, result_summary = if (status == "completed") receipt else "", expect_reply = expectReply)
+        val decisionTitle = t("核对资料目录", "Review the folder")
+        fun messages() = buildList {
+            add(json("id" to "local-card", "role" to "assistant", "content" to "",
+                "card_status" to if (workerDone) "confirmed" else null, "question_card" to json(
+                    "kind" to "worker-decision", "title" to decisionTitle, "worker_decision" to json(
+                        "worker_id" to "w", "question_id" to "review", "kind" to "decision", "title" to decisionTitle, "summary" to ""))))
+            add(json("id" to "card", "role" to "assistant", "content" to "", "question_card" to json("kind" to "bot-collaboration", "collaboration" to collaboration())))
+            if (asked) {
+                add(json("id" to "ask", "role" to "user", "content" to inquiry))
+                add(json("id" to "answer", "role" to "assistant", "content" to answer))
+            }
+            if (workerDone) add(json("id" to "receipt", "role" to "assistant", "content" to receipt))
+        }
+        fun sessions() = listOf(
+            json("id" to "s-1", "bot_id" to "bot-1", "title" to request, "status" to if (workerDone) "idle" else "running",
+                "needs_you" to (expectReply && status == "waiting_user"), "messages" to messages(),
+                "workers" to listOf(SessionWorker("w", if (workerDone) "succeeded" else "running"))),
+            json("id" to "s-5", "bot_id" to "bot-2", "source_bot_id" to "bot-1", "collaboration_id" to "c", "title" to request,
+                "status" to if (workerDone) "idle" else "running", "needs_you" to (status == "waiting_user"),
+                "workers" to listOf(SessionWorker("other", if (workerDone) "succeeded" else "queued")),
+                "last_message_at" to java.time.Instant.now().toString()))
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                return when {
+                    path == "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
+                        fullReads++
+                        addProperty("cursor", "c1")
+                        add("sessions", gson.toJsonTree(sessions()))
+                        add("collaborations", gson.toJsonTree(listOf(collaboration())))
+                    }
+                    path.startsWith("/api/v1/workspace/delta?") -> json("cursor" to "c2", "sessions" to sessions(),
+                        "session_ids" to listOf("s-1", "s-5"), "collaborations" to listOf(collaboration()))
+                    path == "/api/v1/sessions/s-1/messages" -> json("items" to messages())
+                    path == "/api/v1/bots/bot-1/chat" && method == "POST" -> {
+                        assertEquals("s-1", body?.str("session_id")); assertEquals(inquiry, body?.str("message")); assertFalse(workerDone)
+                        asked = true
+                        json("text" to answer)
+                    }
+                    path == "/api/v1/collaborations/c/cancel" && method == "POST" -> { status = "canceled"; json("id" to "c") }
+                    else -> preview.request(path, method, body)
+                }
+            }
+        }
+        compose.waitUntil(10000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
+        compose.waitUntil(10000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10000) { model.viewedConversation == "s-1" && !model.busy }
+        val prefix = "bot-collaboration-${appearance.name}-${language.name}"
+        fun capture(stage: String) {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            compose.waitUntil(10_000) {
+                automation.rootInActiveWindow?.packageName == compose.activity.packageName
+            }
+            captureUxScreenshot("$prefix-$stage")
+        }
+        for (stage in listOf("queued", "completed", "failed", "canceled", "running", "waiting_user")) {
+            compose.runOnIdle { status = stage; model.refresh() }
+            compose.waitUntil(10000) { !model.busy && model.workspace.collaborations.single().status == stage }
+            compose.onNodeWithTag("collaboration-c").assertIsDisplayed()
+            if (stage == "completed") compose.onNodeWithTag("collaboration-c").assertTextContains(t("已完成", "Completed"), substring = true)
+            capture(stage)
+        }
+        val attention = compose.onNodeWithTag("attention-bookmark")
+        attention.assertTextContains(t("2 项需要你", "2 need you")).performClick()
+        compose.onNodeWithTag("attention-local-card").performClick()
+        compose.onNodeWithText(decisionTitle).assertIsDisplayed()
+        attention.performClick()
+        compose.onNodeWithTag("attention-card").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(500)
+        capture("attention")
+        compose.onNodeWithTag("attention-card").performClick()
+        compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
+        assertEquals("bot-1", model.book.sessions.single { it.id == "s-5" }.sourceBotId)
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") {
+            compose.onNodeWithTag("tablet-member-details").performClick()
+        } else {
+            compose.onNodeWithText(t("详情", "Details")).performClick()
+        }
+        val source = model.memberName(model.workspace.bots.first { it.id == "bot-1" })
+        compose.onAllNodesWithText(t("来自 $source", "From $source")).onFirst().assertIsDisplayed()
+        capture("source")
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10000) { model.viewedConversation == "s-1" && !model.busy }
+        compose.runOnIdle { status = "queued"; model.refresh() }
+        compose.waitUntil(10000) { !model.busy }
+        compose.onNodeWithTag("running-bookmark").performClick()
+        compose.onNodeWithTag("running-worker-w").assertIsDisplayed()
+        compose.onNodeWithTag("running-worker-other").assertDoesNotExist()
+        capture("bookmark")
+        compose.onNodeWithTag("running-collaboration-c").performClick()
+        compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
+        compose.runOnIdle { status = "waiting_user"; model.openChat("bot-1", "s-1"); model.refresh() }
+        compose.waitUntil(10000) { !model.busy && model.viewedConversation == "s-1" && model.workspace.collaborations.single().status == "waiting_user" }
+        val input = compose.onNodeWithTag("composer-input")
+        input.performTextInput(inquiry)
+        compose.runOnIdle { model.openChat("bot-2", "s-5") }
+        compose.waitUntil(10000) { model.viewedConversation == "s-5" }
+        val otherDraft = t("留给另一个会话", "Draft for the other conversation")
+        input.performTextInput(otherDraft)
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10000) { model.viewedConversation == "s-1" }
+        input.assertTextContains(inquiry)
+        compose.onNodeWithTag("composer-send").assertIsEnabled().performClick()
+        compose.waitUntil(10000) { asked && !model.busy && model.book.sessions.single { it.id == "s-1"}.messages.any { it.text == answer} }
+        attention.assertTextContains(t("2 项需要你", "2 need you"))
+        compose.runOnIdle { status = "completed"; workerDone = true; model.refresh() }
+        compose.waitUntil(10000) { !model.busy && model.book.sessions.single { it.id == "s-1"}.messages.last().text == receipt }
+        assertEquals("s-1", model.viewedConversation)
+        attention.assertDoesNotExist()
+        compose.runOnIdle { model.openChat("bot-2", "s-5") }
+        compose.waitUntil(10000) { model.viewedConversation == "s-5" }
+        input.assertTextContains(otherDraft)
+        compose.runOnIdle { expectReply = false; status = "waiting_user"; model.openChat("bot-1", "s-1"); model.refresh() }
+        compose.waitUntil(10000) { !model.busy && model.viewedConversation == "s-1" && !model.workspace.collaborations.single().expect_reply }
+        compose.onNodeWithTag("collaboration-c").assertIsDisplayed()
+        attention.assertDoesNotExist()
+        capture("one-way")
+        assertEquals(1, fullReads)
+    }
+}

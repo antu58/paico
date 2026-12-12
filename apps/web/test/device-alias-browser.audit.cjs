@@ -1,0 +1,148 @@
+// Real Chrome and Electron renderer device rename regression.
+// Start VITE_MODE=preview npm run dev -- --port 45231 in apps/web,
+// build apps/desktop, and run with NODE_PATH resolving Playwright.
+const assert = require("node:assert/strict");
+const {mkdirSync} = require("node:fs");
+const {join, resolve} = require("node:path");
+const {chromium, _electron} = require("playwright");
+const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../desktop/test/auth-session-harness.cjs");
+const out = process.env.SKIFF_QA_DIR || "/tmp/skiff-device-alias-ui";
+const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:45231/";
+const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+mkdirSync(out,{recursive:true});
+
+async function inside(page, locator) {
+  const box=await locator.boundingBox();
+  const {width,height}=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+  assert.ok(box && box.x>=0 && box.y>=0 && box.x+box.width<=width+1 && box.y+box.height<=height+1,JSON.stringify({box,width,height}));
+}
+async function exact(locator, text) {
+  await locator.waitFor();
+  await locator.page().waitForFunction(({selector,text})=>document.querySelector(selector)?.textContent===text,{selector:".node-title-row h1",text});
+}
+async function audit(page, {theme,lang,width,desktop=false}) {
+  const t=(zh,en)=>lang==="zh"?zh:en;
+  const mobile=width===390;
+  const name=`${desktop?"electron":"chrome"}-${theme}-${lang}-${width}`;
+  const capture=async suffix=>{
+    // Move the pointer off the quota cards after dismissing an overlay.
+    await page.mouse.move(2,2);
+    await page.screenshot({path:join(out,`${name}-${suffix}.png`),animations:"disabled"});
+  };
+  const errors=[];const onError=e=>errors.push(e.message);page.on("pageerror",onError);
+  page.setDefaultTimeout(10_000);
+  await page.evaluate(({theme,lang})=>{
+    localStorage.setItem("skiff.theme",theme);
+    localStorage.setItem("skiff.language",lang);
+  },{theme,lang});
+  await page.reload();
+  await page.locator('[data-auth-state="signed-in"]').waitFor();
+  await page.locator(`html[data-theme="${theme}"]`).waitFor();
+  const nav=()=> (mobile?page.locator(".mobile-nav"):page.locator(".rail")).getByRole("button",{name:t("设备","Devices"),exact:true}).click();
+  const list=()=>page.locator(".context-sidebar:visible");
+  const showList=async()=>{
+    if(mobile && !(await list().count()))await page.locator(".mobile-list-button").click();
+    await list().waitFor();
+  };
+  const row=(label)=>list().locator(".device-node-card").filter({has:page.getByText(label,{exact:true})});
+  const choose=async label=>{await showList();await row(label).click();};
+  const heading=page.locator(".node-title-row h1");
+  const more=page.locator(".node-title-row .node-more");
+  const menu=page.locator(".node-menu");
+  const openMenu=async()=>{await more.click();await menu.waitFor();await inside(page,menu);};
+  const openRename=async()=>{await openMenu();await page.getByRole("button",{name:t("修改设备名称","Rename device"),exact:true}).click();const dialog=page.getByRole("dialog",{name:t("修改设备名称","Rename device")});await dialog.waitFor();await inside(page,dialog);return dialog;};
+  const input=dialog=>dialog.getByRole("textbox",{name:t("设备名称","Device name")});
+  const save=async dialog=>{await dialog.getByRole("button",{name:t("保存","Save"),exact:true}).click();await dialog.waitFor({state:"hidden"});};
+  const checkName=async label=>{
+    await exact(heading,label);
+    await showList();await row(label).waitFor();
+    if(mobile)await row(label).click();
+  };
+
+  await nav();
+  const cloud=t("云电脑","Cloud Computer"),alias=t("云端构建机","Cloud build machine");
+  await choose(cloud);await exact(heading,cloud);
+  const cloudButton=await more.boundingBox();
+  await openMenu();
+  assert.deepEqual(await menu.locator("button").allTextContents(),[t("修改设备名称","Rename device")]);
+  await capture("cloud-menu");
+  await menu.getByRole("button",{name:t("修改设备名称","Rename device")}).click();
+  let dialog=page.getByRole("dialog",{name:t("修改设备名称","Rename device")});
+  await dialog.waitFor();await inside(page,dialog);
+  assert.equal(await input(dialog).inputValue(),"");
+  assert.equal(await input(dialog).getAttribute("placeholder"),"云电脑");
+  await input(dialog).fill("🧭".repeat(61));
+  await dialog.getByRole("button",{name:t("保存","Save")}).click();
+  assert.match(await dialog.getByRole("alert").innerText(),/60/);
+  await input(dialog).fill("  "+alias+"  ");
+  await capture("rename-dialog");
+  await save(dialog);await checkName(alias);
+  assert.deepEqual(await page.locator(".device-original-name > span").allTextContents(),[t("原名称","Original name"),"云电脑"]);
+  await capture("saved");
+  if(mobile){await showList();await capture("saved-list");await row(alias).click();}
+  dialog=await openRename();assert.equal(await input(dialog).inputValue(),alias);
+  await input(dialog).fill("");await save(dialog);await checkName(cloud);
+  assert.equal(await page.locator(".device-original-name").count(),0);
+  await capture("cleared");
+
+  await choose("MacBook Pro");
+  const desktopButton=await more.boundingBox();
+  assert.ok(cloudButton&&desktopButton);
+  assert.equal(cloudButton.width,desktopButton.width);
+  assert.ok(Math.abs(cloudButton.x-desktopButton.x)<2,JSON.stringify({message:"Cloud and desktop buttons must align",cloudButton,desktopButton}));
+  await openMenu();
+  const items=await menu.locator("button").allTextContents();
+  assert.equal(items.at(-2),t("修改设备名称","Rename device"));
+  assert.equal(items.at(-1),t("删除设备","Delete device"));
+  assert.equal(await menu.locator(".node-menu-divider").count(),1);
+  await capture("desktop-menu");
+  await page.keyboard.press("Escape");
+  dialog=await openRename();await input(dialog).fill(t("开发电脑","Dev computer"));
+  await save(dialog);await checkName(t("开发电脑","Dev computer"));
+  dialog=await openRename();await input(dialog).fill("");await save(dialog);
+  await checkName("MacBook Pro");
+
+  // Offline server and both mobile devices are persistent; the ephemeral
+  // browser must not expose a rename action at all.
+  for(const label of ["Linux Server",t("iPhone · 随身","iPhone · Personal"),"Android"]){
+    await choose(label);dialog=await openRename();
+    await dialog.getByRole("button",{name:t("取消","Cancel"),exact:true}).click();
+    await dialog.waitFor({state:"hidden"});
+  }
+  await choose("Safari · iPad");assert.equal(await more.count(),0);
+  assert.deepEqual(errors,[]);
+  page.off("pageerror",onError);
+  console.log("PASS "+name);
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:chromePath,headless:true});
+  try{
+    for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
+      const context=await browser.newContext({viewport:{width,height:width===390?844:900},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:width===390,reducedMotion:"reduce"});
+      try {const page=await context.newPage();await page.goto(url);await audit(page,{theme,lang,width});}
+      finally {await context.close();}
+    }
+  }finally{await browser.close();}
+  for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
+    const {userData:profile,cleanup}=resolveDesktopTestUserData();
+    let app;
+    try{
+      app=await _electron.launch({
+        executablePath:require("../../desktop/node_modules/electron"),
+        args:[resolve(__dirname,"../../desktop"),"--user-data-dir="+profile,"--disable-gpu"],
+        env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:45232",SKIFF_RUNNER_BINARY:join(profile,"no-runner")},
+        timeout:30_000
+      });
+      await assertDesktopUserData(app,profile);
+      const page=await app.firstWindow();
+      await page.locator('[data-auth-state="signed-in"]').waitFor();
+      for(const width of [1280,960]){
+        await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,840),width);
+        // Each matrix cell starts from a fresh preview fixture, not a real account.
+        await page.evaluate(()=>localStorage.removeItem("skiff.preview.v2"));
+        await audit(page,{theme,lang,width,desktop:true});
+      }
+    }finally {await app?.close();cleanup();}
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;});

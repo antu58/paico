@@ -1,0 +1,7 @@
+{
+  "gateway_origin": "https://paico.example.com",
+  "oidc_client_id": "skiff-client",
+  "apple_bundle_id": "com.paico.app",
+  "android_application_id": "com.paico.app",
+  "deploy_public_origin": "https://paico.example.com"
+}

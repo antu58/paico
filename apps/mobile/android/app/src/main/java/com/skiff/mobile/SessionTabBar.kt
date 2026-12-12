@@ -1,0 +1,258 @@
+package com.skiff.mobile
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+/** Shared 15dp indicator for history, tablet tabs and running bookmarks. */
+@Composable
+internal fun SessionStatusRing(model: AppModel, session: Conversation, modifier: Modifier = Modifier) {
+    val state = sessionRingState(session.status, session.needsYou, session.unread)
+    val color = state.color(linear)
+    val label = state.label(model.display.english())
+    val angle = if (state == SessionRingState.Running) {
+        val transition = rememberInfiniteTransition(label = "session ring")
+        transition.animateFloat(
+            0f, 360f, infiniteRepeatable(tween(1050, easing = LinearEasing)),
+            label = "rotation"
+        )
+    } else null
+    Canvas(modifier.size(15.dp).testTag("session-ring-${session.id}").semantics { contentDescription = label }) {
+        val stroke = 1.7.dp.toPx()
+        val inset = stroke / 2
+        val diameter = size.minDimension - stroke
+        if (state.sweep == 360f) drawCircle(color, diameter / 2, style = Stroke(stroke))
+        else drawArc(
+            color, startAngle = -90f + (angle?.value ?: 0f), sweepAngle = state.sweep, useCenter = false,
+            topLeft = Offset(inset, inset), size = Size(diameter, diameter), style = Stroke(stroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+// Sidebar glyphs are deliberately separate from the shared 15dp history/tab rings.
+@Composable
+internal fun SidebarStatusGlyph(
+    model: AppModel, state: SessionRingState, modifier: Modifier = Modifier
+) {
+    val color = state.color(linear)
+    val label = state.label(model.display.english())
+    val angle = if (state == SessionRingState.Running) {
+        val transition = rememberInfiniteTransition(label = "sidebar running")
+        transition.animateFloat(0f, 360f,
+            infiniteRepeatable(tween(1050, easing = LinearEasing)), label = "rotation")
+    } else null
+    Canvas(modifier.size(14.dp).semantics { contentDescription = label }) {
+        when (state) {
+            SessionRingState.Running -> {
+                val stroke = 1.8.dp.toPx()
+                val diameter = 11.dp.toPx() - stroke
+                val origin = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
+                drawArc(color, -90f + (angle?.value ?: 0f), 270f, false,
+                    topLeft = origin, size = Size(diameter, diameter), style = Stroke(stroke, cap = StrokeCap.Round))
+            }
+            SessionRingState.NeedsYou, SessionRingState.CompletedUnread -> {
+                if (state == SessionRingState.NeedsYou) drawCircle(color.copy(alpha = 0.22f), 6.5.dp.toPx())
+                drawCircle(color, 3.5.dp.toPx())
+            }
+            SessionRingState.CompletedRead -> Unit
+        }
+    }
+}
+
+/**
+ * Tablet single-member multi-session tab bar matching Skiff Web `.workspace-titlebar-center`:
+ * No avatars inside tabs — crisp status ring + title + close × + new chat + & member details drawer toggle.
+ */
+@Composable
+internal fun SessionTabBar(
+    model: AppModel, member: Bot, details: Boolean, now: java.time.Instant,
+    onSelect: (Selection) -> Unit, onClose: (Selection) -> Unit, onDetails: () -> Unit
+) {
+    val tabs = model.sessionTabs(now)
+    val sessions = model.book.sessions.associateBy { it.id }
+    val listState = rememberLazyListState()
+    LaunchedEffect(tabs.active, tabs.entries, details) {
+        val index = tabs.entries.indexOf(tabs.active)
+        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none {
+                it.index == index &&
+                    it.offset >= listState.layoutInfo.viewportStartOffset &&
+                    it.offset + it.size <= listState.layoutInfo.viewportEndOffset
+            }) {
+            listState.animateScrollToItem(index)
+        }
+    }
+    TabletPaneTopBar(Modifier.testTag("session-tab-bar")) {
+        if (tabs.entries.isEmpty()) {
+            Row(
+                Modifier.weight(1f).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, 20.dp)
+                Text(
+                    model.memberName(member),
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = linear.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            LazyRow(
+                Modifier.weight(1f).testTag("session-tabs-scroll"),
+                state = listState,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                itemsIndexed(tabs.entries, key = { _, tab -> tab.conversation }) { index, tab ->
+                    val draft = model.sessionDraft(tab)
+                    val session = sessions[tab.conversation] ?: draft?.render() ?: return@itemsIndexed
+                    val active = tab == tabs.active
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (index > 0 && !active && tabs.entries[index - 1] != tabs.active) {
+                            Box(Modifier.width(1.dp).height(16.dp).background(linear.hairline))
+                        }
+                        Row(
+                            Modifier.widthIn(min = 112.dp, max = 204.dp)
+                                .height(32.dp)
+                                .clip(LinearTokens.md)
+                                .background(if (active) linear.selected else Color.Transparent)
+                                .testTag("session-tab-${session.id}")
+                                .selectable(selected = active, onClick = { onSelect(tab) }, role = Role.Tab)
+                                .padding(start = 9.dp, end = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (draft == null) SessionStatusRing(model, session)
+                            Row(
+                                Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    if (draft != null || model.pendingNewChat(tab.bot) == tab) model.t("草稿", "Draft") else sessionTitle(model, session),
+                                    Modifier.weight(1f, fill = false),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = when {
+                                            session.unread -> FontWeight.SemiBold
+                                            active -> FontWeight.Medium
+                                            else -> FontWeight.Normal
+                                        }
+                                    ),
+                                    color = if (active || session.unread) linear.ink else linear.secondary
+                                )
+                                sourceLabel(model, session)?.let {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = linear.weak,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            // Foundation clickable avoids Material3 parent/child semantics invalidation on removal.
+                            Box(
+                                Modifier.size(26.dp).clip(LinearTokens.xs)
+                                    .testTag("session-tab-close-${session.id}")
+                                    .clickable(role = Role.Button, onClick = { onClose(tab) })
+                                    .semantics {
+                                        contentDescription = model.t("关闭会话：", "Close conversation: ") + sessionTitle(model, session)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val closeTint = if (active) linear.secondary else linear.weak
+                                Canvas(Modifier.size(11.dp)) {
+                                    val stroke = 1.4.dp.toPx()
+                                    drawLine(closeTint, Offset(size.width * 0.2f, size.height * 0.2f), Offset(size.width * 0.8f, size.height * 0.8f), stroke, StrokeCap.Round)
+                                    drawLine(closeTint, Offset(size.width * 0.8f, size.height * 0.2f), Offset(size.width * 0.2f, size.height * 0.8f), stroke, StrokeCap.Round)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(20.dp).background(linear.border))
+        LinearIconAction(
+            glyph = "+",
+            description = model.t("新建会话", "New conversation"),
+            onClick = model::addConversation,
+            modifier = Modifier.size(36.dp).testTag("tablet-new-chat")
+        )
+        Spacer(Modifier.width(2.dp))
+        MemberDetailsToggle(model, details = details, onClick = onDetails)
+    }
+}
+
+// Continuous 48dp tablet header matching the member list header height and surface.
+@Composable
+private fun TabletPaneTopBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().background(linear.navigation)) {
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+        HorizontalDivider(color = linear.border)
+    }
+}
+
+@Composable
+private fun MemberDetailsToggle(model: AppModel, details: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp)
+            .clip(LinearTokens.sm)
+            .background(if (details) linear.selected else Color.Transparent)
+            .testTag("tablet-member-details")
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = if (details) model.t("收起派派详情", "Hide Pai Details")
+                else model.t("展开派派详情", "Show Pai Details")
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val color = if (details) linear.ink else linear.secondary
+        Canvas(Modifier.size(18.dp)) {
+            val stroke = 1.5.dp.toPx()
+            val inset = stroke / 2
+            drawRoundRect(
+                color, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
+                CornerRadius(2.5.dp.toPx()), style = Stroke(stroke)
+            )
+            val divider = size.width * 0.64f
+            drawLine(color, Offset(divider, inset), Offset(divider, size.height - inset), stroke)
+            if (details) drawRoundRect(
+                color.copy(alpha = 0.20f),
+                Offset(divider, inset), Size(size.width - divider - inset, size.height - stroke),
+                CornerRadius(1.dp.toPx())
+            )
+        }
+    }
+}

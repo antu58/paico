@@ -1,0 +1,165 @@
+import { type Collaboration, type Message, type Session, type Worker, type WorkerSummary, now } from "./models";
+
+export const emptySession = (
+  session_id: string,
+  bot_id: string,
+  title = "新会话",
+): Session => {
+  const timestamp = now();
+  return {
+    session_id,
+    chat_engine: null,
+    bot_id,
+    title,
+    updated_at: timestamp,
+    last_message_at: timestamp,
+    last_message_preview: "",
+    status: "idle",
+    has_unread: false,
+    needs_you: false,
+    unread_count: 0,
+    last_read_at: null,
+    messages: [],
+  };
+};
+
+export function sessionDisplayTitle(s:Pick<Session,"title"|"messages"|"connector_kind">,lang:"zh"|"en") {
+  return lang==="en"&&!s.connector_kind&&!s.messages.length&&s.title==="新会话"?"New chat":s.title;
+}
+
+/** Used by Preview when the final unbound attachment is removed. Only
+ * ordinary, otherwise pristine chats can return to a hidden shell. */
+export function canHideEmptyChat(s:Session):boolean {
+  return (!s.title||s.title==="新会话")&&s.status==="idle"&&!s.has_unread&&!s.needs_you&&!s.unread_count&&
+    !s.active_turn_id&&!s.closed_at&&!s.deleting_at&&!s.connector_kind&&!s.connector_id&&!s.source_bot_id&&!s.collaboration_id&&
+    !s.last_message_preview&&!s.messages.length&&!s.worker_ids?.length&&!s.workers?.length;
+}
+
+export function recentSessions<
+  T extends Pick<Session, "last_message_at" | "session_id">,
+>(sessions: readonly T[]): T[] {
+  return [...sessions].sort(
+    (a, b) =>
+      Date.parse(b.last_message_at) - Date.parse(a.last_message_at) ||
+      a.session_id.localeCompare(b.session_id),
+  );
+}
+
+// Sidebar priority is deliberately independent of the shared 15px history/tab
+// ring and of shortcut ordering. Status marks belong only to session rows.
+export type SidebarSessionStatus = "attention" | "running" | "complete-unread" | "complete-read";
+type SidebarStatusSession = Pick<Session, "status" | "needs_you" | "has_unread" |
+  "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id" | "replying">;
+
+export function sidebarSessionStatus(session: SidebarStatusSession): SidebarSessionStatus {
+  if (session.needs_you || session.collaboration_needs_you) return "attention";
+  if (session.active_turn_id || session.replying || session.status === "running" || session.background_running) return "running";
+  if (session.has_unread || session.collaboration_unread) return "complete-unread";
+  return "complete-read";
+}
+
+/** Keep active attention states and read sessions updated in the past 24 hours. */
+export function sidebarSessions<
+  T extends Pick<
+    Session,
+    "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
+  >,
+>(sessions: readonly T[], nowMs = Date.now()): T[] {
+  const recent = recentSessions(sessions);
+  const unread = recent.filter((s) => s.has_unread);
+  const attention = recent.filter((s) => !s.has_unread && s.needs_you);
+  const running = recent.filter(
+    (s) => !s.has_unread && !s.needs_you && s.status === "running",
+  );
+  const history = recent.filter(
+    (s) => !s.has_unread && !s.needs_you && s.status !== "running",
+  );
+  return [
+    ...unread,
+    ...attention,
+    ...running,
+    ...history.filter(s=>nowMs-Date.parse(s.last_message_at)<=24*60*60*1000),
+  ];
+}
+
+export function needsDeleteConfirmation(
+  s: Pick<Session, "status" | "has_unread" | "needs_you"> & Partial<Pick<Session,"messages"|"draft_attachments">>,
+): boolean {
+  return s.status === "running" || s.has_unread || s.needs_you || Boolean(s.draft_attachments?.length) || s.messages?.some(m=>Boolean(m.attachments?.length || m.local_files?.length)) === true;
+}
+
+export function sessionAttentionLabels(s: Pick<Session, "status" | "has_unread" | "needs_you">, lang: "zh" | "en"): string[] {
+  return [
+    ...(s.has_unread ? [lang === "zh" ? "有未读消息" : "Unread messages"] : []),
+    ...(s.status === "running" ? [lang === "zh" ? "进行中" : "In progress"] : []),
+    ...(s.needs_you ? [lang === "zh" ? "需要你确认" : "Needs your attention"] : []),
+  ];
+}
+
+/** Bot-level navigation is distinct from explicitly choosing an older session. */
+export function defaultSession<
+  T extends Pick<
+    Session,
+    "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
+  >,
+>(sessions: readonly T[], nowMs = Date.now()): T | undefined {
+  const first = sidebarSessions(sessions,nowMs)[0];
+  if (!first) return undefined;
+  if (first.status === "running" || first.has_unread || first.needs_you)
+    return first;
+  return nowMs - Date.parse(first.last_message_at) <= 24 * 60 * 60 * 1000
+    ? first
+    : undefined;
+}
+
+
+export function isActiveWorker(status: WorkerSummary["status"] | Worker["status"]): boolean {
+  return status === "queued" || status === "running";
+}
+
+/** Resolve only workers linked to this conversation, including decision-only references.
+ * The workspace worker record is authoritative when present; embedded summaries
+ * also support sessions without a matching workspace record.
+ */
+export function sessionWorkers(session: Session, workers: readonly Worker[]): WorkerSummary[] {
+  const summaries = new Map<string, WorkerSummary>();
+  const ids = new Set(session.worker_ids || []);
+  for (const source of [...session.messages, session]) {
+    source.worker_ids?.forEach(id => ids.add(id));
+    source.workers?.forEach(worker => {
+      ids.add(worker.id);
+      summaries.set(worker.id, worker);
+    });
+  }
+  for (const message of session.messages) {
+    const workerId = message.question_card?.workspace_action ? undefined : message.question_card?.worker_decision?.worker_id;
+    if (workerId) ids.add(workerId);
+  }
+  return [...ids].flatMap(id => {
+    const worker = workers.find(w => w.worker_id === id);
+    const summary = summaries.get(id);
+    if (worker) return [{...summary, id, status: worker.status === "completed" ? "succeeded" as const : worker.status}];
+    return summary ? [summary] : [];
+  });
+}
+
+/** The composer only tracks outgoing work that will report back to this chat. */
+export function activeOutgoingCollaborations(sessionId: string, collaborations: readonly Collaboration[] = []): Collaboration[] {
+  return collaborations.filter(c => c.origin_session_id === sessionId && c.expect_reply !== false &&
+    (c.status === "queued" || c.status === "running"));
+}
+
+
+// Replies are associated by original message identity, not insertion time:
+// queued follow-ups may already be durable before the current reply finishes.
+export function chatMessages(messages: readonly Message[]): Message[] {
+  messages=messages.filter(m=>m.role!=="system" || !m.engine_switch);
+  const users=new Set(messages.filter(m=>m.role==="user").map(m=>m.message_id));
+  const replies=new Map<string,Message[]>();
+  for(const message of messages)if(message.role==="assistant"&&message.reply_to_message_id&&users.has(message.reply_to_message_id)) {
+    const list=replies.get(message.reply_to_message_id)??[];
+    list.push(message);replies.set(message.reply_to_message_id,list);
+  }
+  return messages.flatMap(message=>message.role==="assistant"&&message.reply_to_message_id&&users.has(message.reply_to_message_id)?[]:
+    [message,...(replies.get(message.message_id)??[])]);
+}

@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>派派协作 · PaiCo — 云端规划与多设备执行的个人 AI 工作台</title>
+<link rel="icon" href="%BASE_URL%favicon.svg">
+</head>
+<body>
+<div class="page-shell">
+  <header class="nav">
+    <div class="container nav-in">
+      <a class="brand" href="#top">
+        <span class="brand-ic"><picture><source media="(prefers-color-scheme: dark)" srcset="%BASE_URL%icon-dark.svg"><img src="%BASE_URL%icon-light.svg" alt=""></picture></span>
+        <span>派派协作</span>
+        <span class="brand-en">PaiCo</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#preview">工作台预览</a>
+        <a href="#architecture">核心架构</a>
+        <a href="#capabilities">关键能力</a>
+        <a href="#download">全端下载</a>
+      </nav>
+      <div class="nav-act">
+        <a class="btn-ghost" href="%BASE_URL%" id="navWebBtn">打开网页版</a>
+        <a class="btn-primary" href="#download"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg><span>下载客户端</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+    <!-- 首屏 Hero -->
+    <section class="hero" id="preview">
+      <div class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        <span>PaiCo · 云端规划与多设备执行的个人 AI 协作工作台</span>
+      </div>
+      <h1>云端协同规划，真实设备落地执行。</h1>
+      <p class="hero-sub">将云端派派大脑与你的 Mac、电脑、服务器及云电脑连成同一座工作台——在任意设备随时派发任务、共享项目与长期记忆，让 AI 直接在你的真实环境里把活干完。</p>
+
+      <div class="hero-cta">
+        <a class="btn-primary lg" id="heroDlBtn" href="#download"><span>下载客户端</span></a>
+        <a class="btn-sec-lg" id="webLaunchBtn" href="%BASE_URL%"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg><span>直接打开网页版</span></a>
+      </div>
+      <div class="hero-meta">
+        <span>首次登录自带艾拉（Ella）与云电脑</span>
+        <span>·</span>
+        <a href="#download">macOS / Windows</a>
+        <span>·</span>
+        <a href="#download">iOS 17+ / iPadOS</a>
+        <span>·</span>
+        <a href="#download">Android 11+</a>
+      </div>
+
+      <!-- 交互式工作台预览，仅在浏览器内演示 -->
+      <div class="stage-wrap" aria-label="工作台交互预览">
+        <div class="desktop-win">
+          <div class="win-bar">
+            <div class="dots"><i></i><i></i><i></i></div>
+            <span>派派协作 · PaiCo · 预览</span>
+            <span class="node-online"><i></i><span>2 台节点在线（云电脑 · MacBook Pro）</span></span>
+          </div>
+          <div class="win-grid">
+            <div class="win-rail">
+              <span class="rail-btn rail-brand" aria-hidden="true"><picture><source media="(prefers-color-scheme: dark)" srcset="%BASE_URL%icon-dark.svg"><img src="%BASE_URL%icon-light.svg" alt=""></picture></span>
+              <div class="rail-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+              <div class="rail-btn on"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v7A2.5 2.5 0 0 1 16.5 16H10l-4.5 3.5V16A2.5 2.5 0 0 1 5 13.5v-7Z"/></svg></div>
+              <div class="rail-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9Z"/></svg></div>
+              <div class="rail-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12 20 7.5M12 12v9M12 12 4 7.5"/></svg></div>
+              <div class="rail-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/></svg></div>
+            </div>
+            <div class="win-sb" id="heroSidebar"></div>
+            <div class="win-main" id="heroMain"></div>
+          </div>
+        </div>
+
+        <!-- 右下悬浮移动端同步卡：体现电脑执行、手机随时审批 -->
+        <div class="mobile-float" aria-label="移动端同步预览">
+          <div class="mf-screen" id="mobileFloat"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 核心架构图景：云端大脑 × 实时安全调度 × 多设备执行节点 -->
+    <section class="section" id="architecture">
+      <div class="sec-head">
+        <div>
+          <div class="sec-eyebrow">ARCHITECTURE</div>
+          <h2 class="sec-title">不止于聊天：云端思考，设备动手</h2>
+        </div>
+        <p class="sec-sub">派派、项目与设备三者解耦，云端统筹规划与记忆，落地执行直达你的在线设备。</p>
+      </div>
+
+      <div class="arch-board">
+        <div class="arch-flow">
+          <div class="arch-col">
+            <div class="arch-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 8.7 3.8 3.8 0 0 0 7 18Z"/></svg><span>01 · 云端大脑与长期上下文</span></div>
+            <h3>独立派派 · 共享项目</h3>
+            <p>首次登录即配好总入口「艾拉」，可按需组建不同职责的派派。多个派派可共同参与同一项目，共享项目背景与任务进展，同时各自维护两层长期记忆与闲时复盘。</p>
+            <div class="arch-pills">
+              <span class="arch-pill">艾拉（Ella）</span>
+              <span class="arch-pill">共享项目与项目组</span>
+              <span class="arch-pill">双层个人记忆</span>
+              <span class="arch-pill">可复用技能库</span>
+            </div>
+          </div>
+
+          <div class="arch-arrow">⇄</div>
+
+          <div class="arch-col mid">
+            <div class="arch-badge"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/><path d="m9.5 12 1.8 1.8 3.6-3.8"/></svg><span>02 · 统一调度与可控边界</span></div>
+            <h3>实时同频 · 关键决策直达</h3>
+            <p>服务端作为唯一事实源，通过独立实时事件流毫秒同步全端进度。设备执行遇系统权限或关键抉择时，直接弹出结构化确认卡，无需转述，确认后原地续跑。</p>
+            <div class="arch-pills">
+              <span class="arch-pill">毫秒级四端同步</span>
+              <span class="arch-pill">直通权限/决策卡</span>
+              <span class="arch-pill">跨端全文检索</span>
+              <span class="arch-pill">最小权限边界</span>
+            </div>
+          </div>
+
+          <div class="arch-arrow">⇄</div>
+
+          <div class="arch-col">
+            <div class="arch-badge"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15h4"/></svg><span>03 · 多设备执行节点</span></div>
+            <h3>云电脑与你的本机电脑</h3>
+            <p>账号自带托管云电脑，安装桌面客户端即可把你的 Mac、PC 或服务器接入成为执行节点。每台设备独立记住自己的路径与排障经验，切换引擎不丢环境认知。</p>
+            <div class="arch-pills">
+              <span class="arch-pill">自带云电脑</span>
+              <span class="arch-pill">本机 / 服务器节点</span>
+              <span class="arch-pill">设备独立记忆</span>
+              <span class="arch-pill">点对点直传 / 终端</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="arch-foot">
+          <div class="mini-pais" id="miniPais">
+            <span>内置 24 套扁平派派形象，按岗位随心区分</span>
+          </div>
+          <span>派派与设备记忆独立分层 · 换模型、换端不断线</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 四大核心能力 Bento -->
+    <section class="section" id="capabilities">
+      <div class="sec-head">
+        <div>
+          <div class="sec-eyebrow">CORE CAPABILITIES</div>
+          <h2 class="sec-title">为真实工作流打造的四项底座能力</h2>
+        </div>
+      </div>
+
+      <div class="bento-4">
+        <div class="b-card">
+          <div class="b-head">
+            <span class="b-num">01 / CLOUD-TO-DEVICE</span>
+            <span class="b-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 8.7 3.8 3.8 0 0 0 7 18Z"/></svg></span>
+          </div>
+          <h3>云端规划，任务直达你的真实设备</h3>
+          <p>在会话里直接布置目标，云端派派拆解计划并派发到在线云电脑或你的本机电脑后台运行。无需反复配置目录白名单，执行结果精炼回传，遇到敏感操作弹窗由你拍板。</p>
+          <div class="b-tags">
+            <span>后台持续运行</span>
+            <span>原生系统权限校验</span>
+            <span>原会话确认续跑</span>
+          </div>
+        </div>
+
+        <div class="b-card">
+          <div class="b-head">
+            <span class="b-num">02 / REMOTE DEVICES</span>
+            <span class="b-ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15h4"/></svg></span>
+          </div>
+          <h3>随身掌控多台设备：直传、终端与远程桌面</h3>
+          <p>把办公电脑、自宅 Mac 与云电脑连成私人协作网。需要发大文件走 WebRTC 点对点直传不占云空间，想看日志直接拉起远程终端，必要时一键应急打开远程桌面。</p>
+          <div class="b-tags">
+            <span>WebRTC 点对点传文件</span>
+            <span>在线远程终端</span>
+            <span>应急远程桌面</span>
+          </div>
+        </div>
+
+        <div class="b-card">
+          <div class="b-head">
+            <span class="b-num">03 / MEMORY &amp; PROJECTS</span>
+            <span class="b-ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9Z"/></svg></span>
+          </div>
+          <h3>项目共享事实，派派与设备各记各的账</h3>
+          <p>用共享项目把分散的会话、任务与客观资料串成脉络；派派自动异步记要点并在夜间空闲复盘，设备则独立沉淀本地环境与工具经验，用得越久越顺手。</p>
+          <div class="b-tags">
+            <span>共享项目与任务动态</span>
+            <span>派派空闲自动复盘</span>
+            <span>技能一键复制绑定</span>
+          </div>
+        </div>
+
+        <div class="b-card">
+          <div class="b-head">
+            <span class="b-num">04 / CONNECTORS</span>
+            <span class="b-ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15"/><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.15-1.15"/></svg></span>
+          </div>
+          <h3>无缝接入飞书、企业微信与 Webhook</h3>
+          <p>为任意派派绑定飞书、企业微信或双向 Webhook（原生适配 GitHub、GitLab、Sentry、Linear 等事件源）。外部消息与告警自动入队处理，并严格隔离配置修改权限。</p>
+          <div class="b-tags">
+            <span>飞书 / 企业微信长连接</span>
+            <span>双向 Webhook 验签</span>
+            <span>外部来源权限隔离</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 全端下载中心 -->
+    <section class="section" id="download">
+      <div class="dl-panel">
+        <div class="dl-hero">
+          <div class="dl-id">
+            <span class="dl-app-ic"><picture><source media="(prefers-color-scheme: dark)" srcset="%BASE_URL%icon-dark.svg"><img src="%BASE_URL%icon-light.svg" alt=""></picture></span>
+            <div>
+              <h3>下载 派派协作（PaiCo）</h3>
+              <p>桌面端内置本机执行节点，移动端随时看进度、批决策与远程互联，同一账号全端实时同步。</p>
+            </div>
+          </div>
+          <a class="btn-sec-lg" id="webLaunchBtn2" href="%BASE_URL%"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg><span>无需安装 · 打开网页版</span></a>
+        </div>
+
+        <div class="dl-grid">
+          <div class="dl-card" data-platform="macos">
+            <div>
+              <div class="dl-os">
+                <span class="dl-os-name"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3Z"/></svg><span>macOS</span></span>
+                <span class="dl-tag">含本机节点</span>
+              </div>
+              <p class="dl-req" style="margin-top:6px;">支持 macOS 13.0+；桌面端内置本机节点执行、状态栏常驻与离线凭据直入。</p>
+            </div>
+            <div class="dl-btns">
+              <button class="dl-btn main" data-release="mac-arm" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg><span>Apple Silicon (M 系列)</span></button>
+              <button class="dl-btn" data-release="mac-x64" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg><span>Intel 芯片版本</span></button>
+            </div>
+          </div>
+
+          <div class="dl-card" data-platform="windows">
+            <div>
+              <div class="dl-os">
+                <span class="dl-os-name"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.6 4.4v7.1H3V5.5Zm8.6-1.3L21 3v8.5h-9.4V4.2ZM3 12.5h7.6v7.1L3 18.5v-6Zm8.6 0H21V21l-9.4-1.3v-7.2Z"/></svg><span>Windows</span></span>
+                <span class="dl-tag">含本机节点</span>
+              </div>
+              <p class="dl-req" style="margin-top:6px;">支持 Windows 10 / 11（64 位），内置本机节点执行、系统托盘常驻与实时任务推送。</p>
+            </div>
+            <div class="dl-btns">
+              <button class="dl-btn main" data-release="win-x64" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg><span>下载 x64 安装包</span></button>
+              <button class="dl-btn" data-release="win-arm" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg><span>ARM64 版本</span></button>
+            </div>
+          </div>
+
+          <div class="dl-card" data-platform="ios">
+            <div>
+              <div class="dl-os">
+                <span class="dl-os-name"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3Z"/></svg><span>iOS / iPadOS</span></span>
+              </div>
+              <p class="dl-req" style="margin-top:6px;">iOS 17+，iPad 宽屏分栏；随时审批设备决策卡、收发文件与打开远程终端。</p>
+            </div>
+            <div class="dl-btns">
+              <button class="dl-btn main" data-release="ios-stable" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zm4 4h3v3h-3zm-4 2h2m4-6h1"/></svg><span>扫码安装 / App Store</span></button>
+              <button class="dl-btn" data-release="ios-beta" disabled><span>TestFlight 内测通道</span></button>
+            </div>
+          </div>
+
+          <div class="dl-card" data-platform="android">
+            <div>
+              <div class="dl-os">
+                <span class="dl-os-name"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7.6 7.4 6.2 5a.6.6 0 0 1 1-.6l1.5 2.5a8 8 0 0 1 6.6 0l1.5-2.5a.6.6 0 1 1 1 .6l-1.4 2.4A7.6 7.6 0 0 1 20 14H4a7.6 7.6 0 0 1 3.6-6.6ZM9 11.4a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Zm6 0a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8ZM4 15.2h16v2.2a2.6 2.6 0 0 1-2.6 2.6H6.6A2.6 2.6 0 0 1 4 17.4v-2.2Z"/></svg><span>Android</span></span>
+              </div>
+              <p class="dl-req" style="margin-top:6px;">Android 11+，适配手机与平板；实时推送审批、点对点收发文件与远程协同。</p>
+            </div>
+            <div class="dl-btns">
+              <button class="dl-btn main" data-release="android" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg><span>下载 APK 安装包</span></button>
+              <button class="dl-btn" data-release="android-qr" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zm4 4h3v3h-3zm-4 2h2m4-6h1"/></svg><span>手机扫码直接下载</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="dl-foot">
+          <span>统一邮箱验证码登录 · 网页版无需安装</span>
+          <span>桌面端提供本机节点执行 · 移动端专注随身协同与审批</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="brand-ic" style="width:20px;height:20px;"><picture><source media="(prefers-color-scheme: dark)" srcset="%BASE_URL%icon-dark.svg"><img src="%BASE_URL%icon-light.svg" alt=""></picture></span>
+      <strong style="color:var(--p-text);">派派协作 · PaiCo</strong>
+    </div>
+    <span>云端规划与多设备执行的个人 AI 协作工作台</span>
+  </footer>
+</div>
+
+<!-- 发布制品信息与扫码 -->
+<dialog class="modal" id="releaseDialog" aria-labelledby="modalTitle">
+  <h4 id="modalTitle">下载客户端</h4>
+  <p id="modalDesc"></p>
+  <div class="qr-box" id="modalQr"></div>
+  <p id="modalChecksum" class="checksum"></p>
+  <a class="btn-primary" id="modalDownload">打开下载地址</a>
+  <button class="btn-sec-lg" id="modalClose" type="button">关闭</button>
+</dialog>
+
+<script type="module" src="/src/download/main.ts"></script>
+</body>
+</html>

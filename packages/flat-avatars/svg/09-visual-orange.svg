@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  
+          <!-- 云瓣精灵：与 PaiCo App 图标完全同款的经典扁平云耳轮廓（暖杏橙） -->
+          <g transform="translate(128, 126) scale(1.92)">
+            <path d="M -55 12 C -59 -23 -40 -50 -17 -44 C -4 -40 5 -55 24 -46 C 46 -36 58 -13 55 12 C 51 39 31 52 0 52 C -31 52 -51 39 -55 12 Z" fill="#EE8E72"/>
+          </g>
+        
+  
+      <rect x="96.8" y="116.5" width="14.5" height="23.0" rx="7.2" fill="#161926"/>
+      <rect x="144.8" y="116.5" width="14.5" height="23.0" rx="7.2" fill="#161926"/>
+    
+</svg>

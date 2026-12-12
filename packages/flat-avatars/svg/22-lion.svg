@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  
+          <!-- 狮子：八瓣圆润琥珀鬃毛 + 暖蜂蜜圆脸 -->
+          <g fill="#E4AE58">
+            <circle cx="128" cy="46" r="32"/>
+            <circle cx="186" cy="70" r="32"/>
+            <circle cx="210" cy="128" r="32"/>
+            <circle cx="186" cy="186" r="32"/>
+            <circle cx="128" cy="210" r="32"/>
+            <circle cx="70" cy="186" r="32"/>
+            <circle cx="46" cy="128" r="32"/>
+            <circle cx="70" cy="70" r="32"/>
+          </g>
+          <circle cx="128" cy="130" r="74" fill="#F8D58B"/>
+        
+  
+      <rect x="99.0" y="121.0" width="14.0" height="22.0" rx="7.0" fill="#161926"/>
+      <rect x="143.0" y="121.0" width="14.0" height="22.0" rx="7.0" fill="#161926"/>
+    
+</svg>

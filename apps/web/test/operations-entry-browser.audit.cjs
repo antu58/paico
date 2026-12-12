@@ -1,0 +1,103 @@
+// Real Chrome regression with an isolated, mocked Identity + Skiff origin.
+// Build: VITE_MODE=remote VITE_API_BASE=/ VITE_BASE_PATH=/skiff/ VITE_OIDC_CLIENT_ID=skiff-client npm --prefix apps/web run build
+// NODE_PATH=<Playwright node_modules> node apps/web/test/operations-entry-browser.audit.cjs
+const assert = require("node:assert/strict");
+const { mkdirSync, readFileSync } = require("node:fs");
+const { extname, join, resolve } = require("node:path");
+const { chromium } = require("playwright");
+
+const origin = "https://skiff.example.test:8443";
+const dist = resolve(__dirname, "../dist");
+const out = process.env.SKIFF_QA_DIR || "/tmp/skiff-ops-renewal-web-shots";
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
+const account = { user_id:"fixture-admin", subject:"fixture-admin" };
+const profile = { id:"fixture-admin", name:"测试管理员", email:"admin@example.test", email_verified:true, phone:"+8613800000000", phone_verified:true };
+const snapshot = {bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[],collaborations:[],schedules:[],notifications:[]};
+mkdirSync(out, {recursive:true});
+
+async function audit(browser, theme, lang, width, admin) {
+  const context = await browser.newContext({
+    viewport:{width,height:width<768?844:900}, colorScheme:theme,
+    locale:lang==="zh"?"zh-CN":"en-US", serviceWorkers:"block",
+  });
+  let renewals = 0;
+  await context.addInitScript(({theme,lang}) => {
+    localStorage.setItem("skiff.theme",theme);
+    localStorage.setItem("skiff.language",lang);
+    localStorage.setItem("skiff.auth.session", JSON.stringify({token:"fixture-only",refreshToken:"fixture-refresh",email:"admin@example.test",name:"测试管理员",expiresAt:Date.now()+900_000,loginId:"fixture"}));
+  }, {theme,lang});
+  await context.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname;
+    const json = data => route.fulfill({json:data});
+    if (path.startsWith("/skiff/operations/")) return route.fulfill({contentType:"text/html",body:"Operations fixture"});
+    if (path === "/oauth2/browser-session") {
+      assert.equal(req.method(),"POST");
+      assert.equal(req.headers().authorization,undefined);
+      renewals++;
+      // An unavailable SSO is harmless to the already valid Skiff session.
+      return route.fulfill({status:401,json:{error:"login_required"}});
+    }
+    if (path === "/identity-api/oauth2/token") return json({access_token:"fixture-account",refresh_token:"fixture-rotated",expires_in:300});
+    if (path === "/identity-api/api/me") return json({...profile,is_admin:admin});
+    if (path === "/api/me") return json(account);
+    if (path === "/api/v1/workspace") return json(snapshot);
+    if (path === "/api/v1/bot-avatars") return json([]);
+    if (path === "/notifications/stream") return route.fulfill({status:200,contentType:"text/event-stream",body:": fixture\n\n"});
+    if (path.startsWith("/push/")) return json({});
+    if (path.startsWith("/skiff/")) {
+      const file = resolve(dist,path.slice("/skiff/".length)||"index.html");
+      if (!file.startsWith(dist + "/")) return route.abort();
+      try { return route.fulfill({body:readFileSync(file),contentType:types[extname(file)]||"application/octet-stream"}); }
+      catch { return route.fulfill({status:404}); }
+    }
+    return route.fulfill({status:404,json:{error:"fixture missing route"}});
+  });
+  try {
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror",error=>errors.push(error.message));
+    await page.goto(origin+"/skiff/");
+    await page.locator('[data-auth-state="signed-in"]').waitFor();
+    page.setDefaultTimeout(8_000);
+    if (width < 768) await page.getByRole("navigation",{name:"手机导航"}).getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
+    else await page.getByRole("button",{name:"用户菜单"}).click();
+    await page.getByRole("button",{name:lang==="zh"?"账号中心":"Account Center",exact:true}).click();
+    const dialog = page.getByRole("dialog",{name:lang==="zh"?"账号中心":"Account Center",exact:true});
+    await dialog.getByRole("textbox",{name:lang==="zh"?"昵称":"Display name"}).waitFor();
+    const link = dialog.getByRole("link",{name:lang==="zh"?"运维控制台":"Operations console"});
+    assert.equal(await link.count(),admin?1:0);
+    assert.ok(renewals >= 1);
+    assert.ok(await page.locator('[data-auth-state="signed-in"]').count());
+    if (admin) {
+      await link.scrollIntoViewIfNeeded();
+      assert.equal(await link.getAttribute("href"),origin+"/skiff/operations/");
+      const bounds = await link.boundingBox();
+      assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width && bounds.y+bounds.height<=(width<768?844:900));
+      await page.screenshot({path:join(out,`chrome-${theme}-${lang}-${width}-admin.png`),animations:"disabled"});
+      const popup = context.waitForEvent("page");
+      await link.click();
+      const operations = await popup;
+      await operations.waitForURL(origin+"/skiff/operations/");
+      await operations.close();
+    } else {
+      await page.screenshot({path:join(out,`chrome-${theme}-${lang}-${width}-user.png`),animations:"disabled"});
+    }
+    assert.deepEqual(errors,[]);
+    console.log("PASS",theme,lang,width,admin?"admin":"user", "SSO failure isolated from login");
+  } finally {
+    await context.close();
+  }
+}
+
+(async()=>{
+  const browser=await chromium.launch({channel:"chrome",headless:true});
+  try {
+    for (const theme of ["light","dark"])
+      for (const lang of ["zh","en"])
+        for (const width of [1440,390]) await audit(browser,theme,lang,width,true);
+    await audit(browser,"light","zh",1440,false);
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

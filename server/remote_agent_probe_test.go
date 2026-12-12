@@ -1,0 +1,333 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antu58/skiff/packages/protocol"
+	"github.com/gorilla/websocket"
+)
+
+type agentProbeFixture struct {
+	t *testing.T
+	a *app
+	p actor
+	h http.Handler
+}
+
+func newAgentProbeFixture(t *testing.T) *agentProbeFixture {
+	t.Helper()
+	a := platformTestApp(t)
+	a.gatewayIP = "127.0.0.1"
+	a.llm = exampleCatalog()
+	p := actor{UserID: id(), Subject: "agent-probe-owner", Expires: time.Now().Add(time.Hour)}
+	exec(context.Background(), a.db, "INSERT INTO users(id,subject) VALUES($1,$2)", p.UserID, p.Subject)
+	return &agentProbeFixture{t: t, a: a, p: p, h: a.handler()}
+}
+
+func (f *agentProbeFixture) headers(subject, op string) http.Header {
+	h := http.Header{}
+	for k, v := range map[string]string{
+		"X-Gateway-Service": "skiff", "X-Gateway-Operation-ID": op, "X-Gateway-Authenticated": "true",
+		"X-Gateway-Context-Version": "1", "X-Gateway-Principal-Type": "user", "X-User-Subject": subject,
+		"X-Gateway-Issuer": f.a.issuer, "X-User-Token-Expires-At": f.p.Expires.Format(time.RFC3339Nano),
+	} {
+		h.Set(k, v)
+	}
+	return h
+}
+
+func (f *agentProbeFixture) call(subject, method, path, op, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:12345"
+	r.Header = f.headers(subject, op)
+	r.Header.Set("X-Skiff-Node-Id", "phone")
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	return w
+}
+
+func (f *agentProbeFixture) connect(node string, supported bool, engines []string, detected *[]string, probes *[]protocol.AgentProbeStatus) *websocket.Conn {
+	f.t.Helper()
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		f.h.ServeHTTP(w, r)
+	}))
+	f.t.Cleanup(srv.Close)
+	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", f.headers(f.p.Subject, "nodeSocket"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() {
+		_ = ws.Close()
+		<-done
+	})
+	must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: node, UserID: f.p.UserID, Name: node,
+		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported,
+		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
+	if m := readAgentProbeFrame(f.t, ws); m.Type != "registered" {
+		f.t.Fatalf("register: %+v", m)
+	}
+	return ws
+}
+
+func readAgentProbeFrame(t *testing.T, ws *websocket.Conn) protocol.Message {
+	t.Helper()
+	must(ws.SetReadDeadline(time.Now().Add(5 * time.Second)))
+	var m protocol.Message
+	if err := ws.ReadJSON(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func assertProbeHTTP(t *testing.T, w *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if w.Code != status {
+		t.Fatalf("expected HTTP %d, got %d: %s", status, w.Code, w.Body)
+	}
+	if code != "" {
+		v := platformObject(t, w)
+		if v["code"] != code {
+			t.Fatalf("expected error %s: %v", code, v)
+		}
+	}
+}
+
+func (f *agentProbeFixture) enable(node, engine string, status int) map[string]any {
+	f.t.Helper()
+	w := f.call(f.p.Subject, "POST", "/nodes/"+node+"/agents", "createNodeAgent", `{"engine":"`+engine+`","enabled":true}`)
+	assertProbeHTTP(f.t, w, status, "")
+	got := platformObject(f.t, w)
+	if got["enabled"] != true || got["ready"] != true {
+		f.t.Fatalf("remote enable did not immediately become ready: %v", got)
+	}
+	return got
+}
+
+func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx := context.Background()
+	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true}}
+	ws := f.connect("desktop", true, []string{"pi"}, &[]string{"codex"}, &probes)
+	// Simulate the startup advertisement being the only in-memory
+	// capability: the current persisted discovery is still authoritative.
+	f.a.nodesMu.Lock()
+	n := f.a.nodes[nodeKey(f.p.UserID, "desktop")]
+	if !n.engines["codex"] {
+		f.a.nodesMu.Unlock()
+		t.Fatal("register did not incorporate discovered external capability")
+	}
+	n.engines = map[string]bool{"pi": true}
+	f.a.nodesMu.Unlock()
+	// No local enable or subsequent heartbeat is necessary.
+	f.enable("desktop", "codex", 201)
+	w := f.call(f.p.Subject, "PATCH", "/nodes/desktop", "updateNode", `{"default_worker_engine":"codex"}`)
+	assertProbeHTTP(t, w, 200, "")
+	bot := id()
+	exec(ctx, f.a.db, "INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Bot','file','avatar.webp')", f.p.UserID, bot)
+	f.a.ensureBotFiles(f.p.UserID, bot, "Bot", "", "")
+	w = f.call(f.p.Subject, "POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"test immediate dispatch","node_id":"desktop"}`)
+	assertProbeHTTP(t, w, 202, "")
+	m := readAgentProbeFrame(t, ws)
+	if m.Type != "dispatch" || m.Job == nil || m.Job.Engine != "codex" || m.Job.NodeID != "desktop" {
+		t.Fatalf("expected immediate Codex dispatch: %+v", m)
+	}
+	if !exists(ctx, f.a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND engine='codex'", f.p.UserID, m.Job.ID) {
+		t.Fatal("worker not persisted")
+	}
+
+	// Older devices may only report the discovered installation names.
+	legacy := f.connect("legacy", false, []string{"pi"}, &[]string{"codex", "agy"}, nil)
+	f.enable("legacy", "codex", 201)
+	w = f.call(f.p.Subject, "POST", "/nodes/legacy/agents", "createNodeAgent", `{"engine":"agy"}`)
+	assertProbeHTTP(t, w, 409, "AGENT_UNAVAILABLE")
+	must(legacy.WriteJSON(protocol.Message{Type: "heartbeat", DetectedEngines: &[]string{"claude"}}))
+	if m := readAgentProbeFrame(t, legacy); m.Type != "heartbeat" {
+		t.Fatal(m)
+	}
+	if exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='legacy' AND engine='codex' AND ready", f.p.UserID) {
+		t.Fatal("lost legacy discovery still ready")
+	}
+	f.enable("legacy", "claude", 201)
+	f.connect("reported", false, []string{"pi", "zcode"}, nil, nil)
+	f.enable("reported", "zcode", 201)
+}
+
+func TestRemoteAgentProbeRPC(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx := context.Background()
+	user := f.p.UserID
+	initial := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true}, {Engine: "agy", Found: true, Runnable: true}}
+	ws := f.connect("desktop", true, []string{"pi"}, &[]string{"codex", "agy"}, &initial)
+	old := f.connect("old", false, []string{"pi"}, nil, nil)
+	codex := f.enable("desktop", "codex", 201)["id"].(string)
+	w := f.call(f.p.Subject, "POST", "/nodes/desktop/agents", "createNodeAgent", `{"engine":"agy","enabled":false}`)
+	assertProbeHTTP(t, w, 201, "")
+	var piReady bool
+	must(f.a.db.QueryRow("SELECT ready FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='pi'", user).Scan(&piReady))
+
+	exec(ctx, f.a.db, `INSERT INTO users(id,subject) VALUES($1,'other-owner')`, id())
+	exec(ctx, f.a.db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents) VALUES
+		($1,'offline',$2,'Offline','server',true),($1,'cloud',$2,'Cloud','cloud',true),
+		($1,'phone',$2,'Phone','ios',false),($1,'wrong-owner','other-owner','Other','desktop',true)`, user, f.p.Subject)
+	probe := func(subject, node string) *httptest.ResponseRecorder {
+		return f.call(subject, "POST", "/nodes/"+node+"/probe-agents", "probeNodeAgents", "")
+	}
+	for _, tc := range []struct {
+		sub, node, code string
+		status          int
+	}{
+		{f.p.Subject, "missing", "", 404},
+		{"other-owner", "desktop", "", 404},
+		{f.p.Subject, "wrong-owner", "", 403},
+		{f.p.Subject, "cloud", "AGENT_PROBE_FORBIDDEN", 403},
+		{f.p.Subject, "offline", "AGENT_PROBE_OFFLINE", 409},
+		{f.p.Subject, "old", "AGENT_PROBE_UNSUPPORTED", 409},
+		{f.p.Subject, "phone", "AGENT_PROBE_UNAVAILABLE", 409},
+	} {
+		assertProbeHTTP(t, probe(tc.sub, tc.node), tc.status, tc.code)
+	}
+	must(old.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, old); m.Type != "heartbeat" {
+		t.Fatalf("unsupported device received remote scan: %+v", m)
+	}
+
+	start := func() (<-chan *httptest.ResponseRecorder, protocol.Message) {
+		t.Helper()
+		ch := make(chan *httptest.ResponseRecorder, 1)
+		go func() { ch <- probe(f.p.Subject, "desktop") }()
+		m := readAgentProbeFrame(t, ws)
+		if m.Type != protocol.ProbeAgentsRequest || !validID.MatchString(m.RequestID) {
+			t.Fatalf("invalid scan request %+v", m)
+		}
+		return ch, m
+	}
+	finish := func(ch <-chan *httptest.ResponseRecorder, status int, code string) *httptest.ResponseRecorder {
+		t.Helper()
+		select {
+		case w := <-ch:
+			assertProbeHTTP(t, w, status, code)
+			return w
+		case <-time.After(agentProbeTimeout + 3*time.Second):
+			t.Fatal("RPC failed to return within deadline")
+			return nil
+		}
+	}
+	// Confirm private fields are discarded before the REST response and DB.
+	var cursor int64
+	must(f.a.db.QueryRow("SELECT COALESCE(max(event_id),0) FROM event_outbox").Scan(&cursor))
+	result, req := start()
+	must(ws.WriteJSON(map[string]any{
+		"type": protocol.ProbeAgentsResult, "request_id": req.RequestID, "path": "/private/root",
+		"detected_engines": []string{"claude", "agy"},
+		"agent_probes": []map[string]any{
+			{"engine": "claude", "found": true, "runnable": true, "path": "/private/bin/claude", "reason": "/private/config", "version": "cli 1.2.3 /private"},
+			{"engine": "codex", "found": true, "available": false},
+			{"engine": "agy", "found": true, "available": true},
+			{"engine": "pi", "found": false},
+		},
+	}))
+	w = finish(result, 200, "")
+	var got struct {
+		NodeID string                      `json:"node_id"`
+		Probes []protocol.AgentProbeStatus `json:"agent_probes"`
+	}
+	must(json.Unmarshal(w.Body.Bytes(), &got))
+	if got.NodeID != "desktop" || len(got.Probes) != 4 || !got.Probes[0].Available || got.Probes[0].Version != "1.2.3" || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), `"path"`) {
+		t.Fatalf("unexpected cleaned response: %s", w.Body)
+	}
+	var raw string
+	must(f.a.db.QueryRow("SELECT agent_probes::text FROM agent_nodes WHERE user_id=$1 AND id='desktop'", user).Scan(&raw))
+	if strings.Contains(raw, "private") || strings.Contains(raw, `"path"`) || !exists(ctx, f.a.db, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND detected_engines @> ARRAY['claude','agy','codex'] AND NOT ('pi'=ANY(detected_engines))`, user) {
+		t.Fatalf("unexpected persisted probes: %s", raw)
+	}
+	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND id=$2 AND enabled AND NOT ready", user, codex) ||
+		!exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='agy' AND NOT enabled AND NOT ready", user) ||
+		!exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='pi' AND ready=$2", user, piReady) {
+		t.Fatal("scan changed enable switches or Pi readiness, or did not clear unavailable Codex")
+	}
+	if !exists(ctx, f.a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.updated' AND resource_id='desktop' AND event_id>$2", user, cursor) ||
+		!exists(ctx, f.a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.agent.updated' AND resource_id=$2 AND payload->>'ready'='false' AND event_id>$3", user, codex, cursor) {
+		t.Fatal("scan changes not emitted through the outbox")
+	}
+	f.enable("desktop", "claude", 201)
+
+	for _, tc := range []struct {
+		err, code string
+		status    int
+	}{
+		{protocol.AgentProbeBusy, "AGENT_PROBE_BUSY", 409},
+		{protocol.AgentProbeTimeout, "AGENT_PROBE_TIMEOUT", 504},
+		{protocol.AgentProbeUnavailable, "AGENT_PROBE_UNAVAILABLE", 502},
+		{"arbitrary /private error", "AGENT_PROBE_UNAVAILABLE", 502},
+		{"", "AGENT_PROBE_UNAVAILABLE", 502}, // malformed success
+	} {
+		result, req := start()
+		must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, Error: tc.err}))
+		finish(result, tc.status, tc.code)
+	}
+
+	result, req = start()
+	// A result with no waiter must not update the database.
+	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: id(), DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, ws); m.Type != "heartbeat" {
+		t.Fatal(m)
+	}
+	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='claude' AND ready", user) {
+		t.Fatal("unmatched reply changed readiness")
+	}
+	started := time.Now()
+	finish(result, 504, "AGENT_PROBE_TIMEOUT")
+	if elapsed := time.Since(started); elapsed < agentProbeTimeout-2*time.Second {
+		t.Fatalf("timeout fired early: %v", elapsed)
+	}
+	// A delayed success must not overwrite a subsequent heartbeat.
+	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
+	must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, ws); m.Type != "heartbeat" {
+		t.Fatal(m)
+	}
+	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine='claude' AND ready", user) {
+		t.Fatal("late reply changed readiness")
+	}
+
+	// Recovery and explicit empty results replace readiness without a restart.
+	result, req = start()
+	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{"codex"}, AgentProbes: &[]protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true}}}))
+	finish(result, 200, "")
+	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND id=$2 AND ready", user, codex) {
+		t.Fatal("scan did not recover existing enabled Codex")
+	}
+	result, req = start()
+	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
+	w = finish(result, 200, "")
+	if !strings.Contains(w.Body.String(), `"agent_probes":[]`) || !exists(ctx, f.a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND cardinality(detected_engines)=0 AND agent_probes='[]'::jsonb", user) ||
+		exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='desktop' AND engine<>'pi' AND ready", user) {
+		t.Fatalf("empty scan did not clear external readiness: %s", w.Body)
+	}
+	// Reconnect fences the old waiter. Even a replay of its exact request
+	// ID on the replacement connection cannot overwrite its registration.
+	result, req = start()
+	replacement := f.connect("desktop", true, []string{"pi"}, &[]string{"codex"}, &initial)
+	finish(result, 409, "AGENT_PROBE_OFFLINE")
+	must(replacement.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: req.RequestID, DetectedEngines: &[]string{}, AgentProbes: &[]protocol.AgentProbeStatus{}}))
+	must(replacement.WriteJSON(protocol.Message{Type: "heartbeat"}))
+	if m := readAgentProbeFrame(t, replacement); m.Type != "heartbeat" {
+		t.Fatal(m)
+	}
+	if !exists(ctx, f.a.db, "SELECT 1 FROM node_agents WHERE user_id=$1 AND id=$2 AND ready", user, codex) {
+		t.Fatal("old request replay changed replacement readiness")
+	}
+	ws = replacement
+	result, _ = start()
+	_ = ws.Close()
+	finish(result, 409, "AGENT_PROBE_OFFLINE")
+}

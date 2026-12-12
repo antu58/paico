@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">PaiCo</string>
+    <style name="Theme.Skiff" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>
