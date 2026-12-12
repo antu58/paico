@@ -83,27 +83,49 @@ function previewPai(state: Workspace, description: string, lang: "zh" | "en"): B
   return {bot_id:uid("bot"),kind:"project",project_id:null,role_kind:"member",name,summary,soul,memory:"# Memory",
     avatar:unusedAvatar(state.bots.map(b=>b.avatar)),color:"teal",model:"",thinking:"",default_agent_id:"",skill_ids:[]};
 }
+const taskCode = (n:number) => "T-"+String(n).padStart(3,"0");
+
+// Old local fixtures may store the same task in both project and workspace arrays.
+function restoreTaskCodes(state:PreviewWorkspace) {
+  const tasks=[...(state.tasks||[]),...state.projects.flatMap(p=>p.tasks||[]),...(state.closed_project_tasks||[])];
+  const codes=new Map<string,string>();
+  let next=state.task_code_next??1;
+  for(const row of [...tasks,...state.items]){
+    if(!row.code)continue;
+    codes.set("id" in row?row.id:row.item_id,row.code);
+    next=Math.max(next,Number(row.code.slice(2))+1);
+  }
+  for(const row of [...tasks,...state.items]){
+    const id="id" in row?row.id:row.item_id;
+    row.code=codes.get(id)??taskCode(next++);
+    codes.set(id,row.code);
+  }
+  state.task_code_next=next;
+}
+
 /** A fresh Preview shares the production task and confirmation contracts. */
 export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const s=previewSeed(lang),zh=lang==="zh",t=(cn:string,en:string)=>zh?cn:en;
   const at="2026-12-06T08:30:00Z", session_id="session-workspace-stage2",bot_id="bot-orange";
   const node=s.nodes.find(n=>n.node_id==="node-mac")!;
   node.alias=t("研发 Mac","Dev Mac");
-  const task=(id:string,project_id:string,title:string,summary:string,status:ProjectTask["status"],activities:ProjectActivity[]=[]):ProjectTask=>({
-    id,project_id,project_code:s.projects.find(p=>p.project_id===project_id)?.code,project_name:s.projects.find(p=>p.project_id===project_id)?.name,bot_id,bot_name:t("开发派派","Dev Pai"),session_id,session_title:t("发布与配置","Release & configuration"),
+  const task=(number:number,id:string,project_id:string,title:string,summary:string,status:ProjectTask["status"],activities:ProjectActivity[]=[]):ProjectTask=>({
+    id,code:taskCode(number),project_id,project_code:s.projects.find(p=>p.project_id===project_id)?.code,project_name:s.projects.find(p=>p.project_id===project_id)?.name,bot_id,bot_name:t("开发派派","Dev Pai"),session_id,session_title:t("发布与配置","Release & configuration"),
     title,summary,description:"",status,activities,created_at:at,updated_at:at,closed_at:status==="done"?at:null
   });
   const activity=(id:string,activity_type:ProjectActivity["activity_type"],summary:string,status:string,fields:Partial<ProjectActivity>={}):ProjectActivity=>
     ({id,activity_type,summary,status,bot_id,session_id,updated_at:at,...fields});
   const run=activity("worker-stage2","device_run",t("检查导航和响应式布局","Review navigation and responsive layouts"),"running",{node_id:node.node_id,node_name:node.name,node_alias:node.alias});
   const webTasks=[
-    task("task-preview-release","project-web",t("发布前界面验收","Release UI review"),t("已完成主要页面检查，正在验证深浅主题。","Main screens reviewed; checking both themes."),"doing",[
+    task(1,"task-preview-release","project-web",t("发布前界面验收","Release UI review"),t("已完成主要页面检查，正在验证深浅主题。","Main screens reviewed; checking both themes."),"doing",[
       run,activity("activity-review","collaboration",t("正在复核交付范围","Reviewing release scope"),"running",{target_bot_id:"bot-web-manager",target_bot_name:t("项目经理","Project lead")})]),
-    task("task-preview-config","project-web",t("更新共享文档技能","Update shared writing skill"),t("等待主人确认技能变更。","Waiting for approval of skill changes."),"needs-you",[
+    task(2,"task-preview-config","project-web",t("更新共享文档技能","Update shared writing skill"),t("等待主人确认技能变更。","Waiting for approval of skill changes."),"needs-you",[
       activity(session_id,"needs_you","","needs-you")]),
-    task("task-preview-docs","project-web",t("整理上线清单","Prepare rollout checklist"),t("汇总界面验收结果。","Collect UI review results."),"todo")
+    task(3,"task-preview-docs","project-web",t("整理上线清单","Prepare rollout checklist"),t("汇总界面验收结果。","Collect UI review results."),"todo"),
+    task(6,"task-preview-plan","project-web",t("安排发布演练","Plan release test"),"","planned")
   ];
-  const serverTasks=[task("task-preview-api","project-server",t("核对任务接口","Review task endpoints"),t("等待接口验收资料。","Waiting for API acceptance notes."),"blocked")];
+  const serverTasks=[task(4,"task-preview-api","project-server",t("核对任务接口","Review task endpoints"),t("等待接口验收资料。","Waiting for API acceptance notes."),"blocked"),
+    task(7,"task-preview-notes","project-server",t("准备变更说明","Draft change notes"),"","planned")];
   const independent=[activity("activity-unlinked","collaboration",t("准备发布摘要","Preparing release summary"),"queued",{project_id:"project-server",task_id:null,target_bot_id:"bot-server",target_bot_name:t("项目经理","Project lead")})];
   const card=(id:string,action:"update_skill"|"delete_skill",target_id:string,name:string,members:string[]):Message=>({
     message_id:id,role:"assistant",content:"",created_at:at,question_card:{kind:"worker-decision",workspace_action:{proposal_id:id,action,target_id,affected_members:members},
@@ -112,7 +134,8 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const review=s.skills.find(v=>v.skill_id==="skill-review")!;
   skill.name=t("技术文档","Technical writing");review.name=t("代码审查","Code review");
   const members=[t("研究员","Researcher"),t("项目经理","Project lead")];
-  s.bots=s.bots.map(b=>b.bot_id==="bot-web-manager"?{...b,skill_ids:[...b.skill_ids,skill.skill_id]}:b);
+  s.bots=s.bots.map(b=>b.bot_id==="bot-web-manager"?{...b,name:t("项目经理","Project lead"),skill_ids:[...b.skill_ids,skill.skill_id]}:
+    b.bot_id==="bot-server"?{...b,name:t("项目经理","Project lead")}:b);
   const session:Session={...emptySession(session_id,bot_id,t("发布与配置","Release & configuration")),needs_you:true,updated_at:at,last_message_at:at,worker_ids:[run.id],
     messages:[{message_id:"workspace-stage2-request",role:"user",content:t("更新发布检查技能。","Update the release checklist skill."),created_at:at},
       card("workspace-stage2-update","update_skill",skill.skill_id,skill.name,members)]};
@@ -126,8 +149,8 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const ownerWorker={worker_id:run.id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
   const independentWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{project_id:"project-web",task_id:null,session_id:"session-launch",node_id:"node-cloud",node_name:t("云电脑","Cloud Computer")});
   independent.push(independentWorker);
-  return {...s,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:independent,
-    closed_project_tasks:[task("task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
+  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:independent,
+    closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
     projects:s.projects.map(p=>({...p,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
       activities:independent.filter(a=>a.project_id===p.project_id),
       active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
@@ -135,6 +158,11 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   };
 }
 export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh"): Workspace {
+  const openTasks=s.tasks??s.projects.flatMap(p=>p.tasks||[]);
+  if ((a.type==="session.delete" && openTasks.some(t=>t.session_id===a.session_id)) ||
+      (a.type==="bot.delete" && openTasks.some(t=>t.bot_id===a.bot_id)) ||
+      (a.type==="project.delete" && openTasks.some(t=>t.project_id===a.project_id)))
+    throw new RemoteRequestError("请先完成或取消仍在推进的项目任务",409);
   switch (a.type) {
     case "session.stop":
     case "session.queue.cancel":
@@ -278,11 +306,24 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const relation={project_id:project.project_id,node_id:node.node_id,node_name:nodeDisplayName(node,lang),relation_description:a.relation_description.trim()};
       return {...s,projects:s.projects.map(p=>p===project?{...p,node_relations:upsert(p.node_relations||[],relation,"node_id")}:p)};
     }
+    case "task.create": {
+      const project=s.projects.find(p=>p.project_id===a.project_id);
+      if(!project)throw new RemoteRequestError("Project not found",404);
+      const title=a.title.trim(),description=a.description.trim(),at=now();
+      if(!title||[...title].length>120||[...description].length>8000)throw new RemoteRequestError("Invalid task",400);
+      const n=s.task_code_next??1;
+      const task:ProjectTask={id:uid("task"),code:taskCode(n),title,description,summary:"",project_id:project.project_id,
+        project_code:project.code,project_name:project.name,status:"planned",created_at:at,updated_at:at,closed_at:null,activities:[]};
+      return {...s,task_code_next:n+1,tasks:[task,...openTasks],projects:s.projects.map(p=>p!==project?p:{...p,
+        tasks:[task,...(p.tasks??openTasks.filter(t=>t.project_id===a.project_id))]})};
+    }
+    case "task.start":
     case "task.reopen": {
       const history=(s as PreviewWorkspace).closed_project_tasks||[];
       const task=s.projects.flatMap(p=>p.tasks||[]).find(t=>t.id===a.task_id)||s.tasks?.find(t=>t.id===a.task_id)||history.find(t=>t.id===a.task_id);
       if(!task||!s.projects.some(p=>p.project_id===task.project_id))throw new RemoteRequestError("Task not found",404);
-      const summary=a.summary===undefined?task.summary:a.summary.trim();
+      if(a.type==="task.start"&&task.status!=="planned"&&task.status!=="doing")throw new RemoteRequestError("Task is not planned",409);
+      const summary=a.type==="task.reopen"&&a.summary!==undefined?a.summary.trim():task.summary;
       if([...summary].length>4000)throw new RemoteRequestError("Invalid task summary",400);
       const updated:ProjectTask=task.status==="doing"&&task.summary===summary?task:{...task,summary,status:"doing",closed_at:null,updated_at:now()};
       const insert=(rows:ProjectTask[])=>[updated,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
@@ -556,6 +597,7 @@ export function createPreviewApi(
       const stored = storage.getItem(key);
       if (stored) {
         const {recommended_skill_installs: legacyInstalls, ...state} = publicWorkspace(migratePreviewConnectors(JSON.parse(stored)));
+        restoreTaskCodes(state);
         // Preserve the source of copies made before Skill carried the catalog ID.
         if (legacyInstalls) {
           const origins = new Map(Object.entries(legacyInstalls).map(([catalogId, skillId])=>[skillId, catalogId]));
@@ -1038,9 +1080,11 @@ export function createPreviewApi(
         listeners.forEach(listener=>listener(event));
       }
       if(updated.account&&(action.type.startsWith("task.")||action.type==="project.node.relation"||action.type==="workspace.action.answer")){
+        const task=action.type==="task.create"?updated.tasks?.[0]:"task_id" in action?
+          (updated.tasks?.find(t=>t.id===action.task_id)??updated.closed_project_tasks?.find(t=>t.id===action.task_id)):undefined;
         const event:WorkspaceEvent={event_id:uid("event"),type:action.type.startsWith("task.")?"task.updated":action.type==="project.node.relation"?"project.updated":"question.updated",
-          resource_type:"task_id" in action?"task":"project_id" in action?"project":"session",resource_id:"task_id" in action?action.task_id:"project_id" in action?action.project_id:"session_id" in action?action.session_id:"",
-          user_id:updated.account.user_id,occurred_at:now(),payload:{}};
+          resource_type:task?"task":"project_id" in action?"project":"session",resource_id:task?.id??("project_id" in action?action.project_id:"session_id" in action?action.session_id:""),
+          user_id:updated.account.user_id,occurred_at:now(),payload:task?{operation:action.type==="task.create"?"insert":"update",code:task.code}:{}};
         listeners.forEach(listener=>listener(event));
       }
       if (action.type === "worker.decision" && updated.account) {

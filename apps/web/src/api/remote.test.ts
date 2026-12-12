@@ -857,6 +857,11 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
       project.node_relations![0].relation_description=JSON.parse(String(init.body)).relation_description;
       return Response.json(project.node_relations![0]);
     }
+    if(path.endsWith("/tasks/task-preview-plan/start")){
+      const plan=project.tasks!.find(t=>t.id==="task-preview-plan")!;
+      plan.status="doing"; return Response.json(plan);
+    }
+    if(path.endsWith("/projects/project-web/tasks"))return Response.json({code:"T-011",status:"planned"},{status:201});
     if(path.endsWith("/cancel")||path.endsWith("/complete")){
       project.tasks=project.tasks!.filter(t=>t.id!==path.split("/").at(-2));
       return Response.json({...task,has_active_workers:path.endsWith("/cancel")});
@@ -872,6 +877,7 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect(initial.projects[0].tasks).toEqual(project.tasks);
   expect(initial.tasks).toEqual(project.tasks);
   expect(initial.activities).toEqual(fixture.activities);
+  expect(initial.tasks?.find(t=>t.code==="T-006")?.status).toBe("planned");
   expect(initial.projects[0].node_relations).toEqual(project.node_relations);
   expect(initial.items[0].status).toBe("cancelled");
   const answer={type:"workspace.action.answer" as const,session_id:chat.session_id,proposal_id:"workspace-stage2-update",choice:"confirm" as const};
@@ -890,6 +896,11 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect((await api.mutate({type:"task.cancel",task_id:task.id})).has_active_workers).toBe(true);
   expect((await api.mutate({type:"task.complete",task_id:"task-preview-docs"})).has_active_workers).toBe(false);
   expect((await api.listProjectTasks("project-web")).tasks.some(t=>t.status==="done")).toBe(true);
+  const started=await api.mutate({type:"task.start",task_id:"task-preview-plan"});
+  expect(started.tasks?.find(t=>t.code==="T-006")?.status).toBe("doing");
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks/task-preview-plan/start",{}]);
+  await api.mutate({type:"task.create",project_id:"project-web",title:"Later",description:"Details"});
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/projects/project-web/tasks",{title:"Later",description:"Details",status:"planned"}]);
   expect(writes.map(w=>(w as unknown[])[1])).not.toContain("/api/v1/workers/worker-stage2/cancel");
   expect(fetcher.mock.calls.some(([url])=>url.includes("domains=projects"))).toBe(true);
 });

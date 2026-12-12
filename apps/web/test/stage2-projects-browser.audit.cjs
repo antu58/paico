@@ -28,7 +28,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   const menu=async(scope,id)=>{await card(scope,id).locator(".task-more").click();const menu=page.locator(".task-action-menu");await menu.waitFor();await bounds(menu);return menu;};
   const openWeb=()=>grid.getByRole("button",{name:"PaiCo Web",exact:true}).click();
   await nav();await grid.waitFor();
-  assert.equal(await grid.locator("[data-task-id]").count(),3);
+  assert.equal(await grid.locator("[data-task-id]").count(),4);
   assert.ok((await card(grid,"task-preview-release").innerText()).includes(t("研发 Mac","Dev Mac")));
   await shot("01-grid");
   let actions=await menu(grid,"task-preview-release");
@@ -40,7 +40,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await modal.getByRole("button",{name:t("保存","Save"),exact:true}).click();
   await card(grid,"task-preview-release").getByText(t("发布前视觉验收","Release visual review"),{exact:true}).waitFor();
   await openWeb();await drawer.waitFor();
-  assert.equal(await drawer.locator("[data-task-id]").count(),3);
+  assert.equal(await drawer.locator("[data-task-id]").count(),4);
   await shot("04-detail");
   actions=await menu(drawer,"task-preview-docs");await shot("05-detail-menu");
   await actions.getByRole("button",{name:t("标记完成","Mark complete"),exact:true}).click();

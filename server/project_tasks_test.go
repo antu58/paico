@@ -519,9 +519,12 @@ func TestActiveTaskProtectsSourceFromDeletion(t *testing.T) {
 			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
 		}
 	}
-	for _, query := range []string{"", "?async=1"} {
-		call("DELETE", "/api/v1/sessions/"+session+query, session, f.a.deleteChatSession, 409)
-		call("DELETE", "/api/v1/bots/"+f.bots[1]+query, f.bots[1], func(w http.ResponseWriter, r *http.Request) { f.a.remove(w, r, "bots") }, 409)
+	for _, status := range []string{"doing", "planned"} {
+		exec(f.ctx, f.a.db, "UPDATE items SET status=$2 WHERE id=$1", key, status)
+		for _, query := range []string{"", "?async=1"} {
+			call("DELETE", "/api/v1/sessions/"+session+query, session, f.a.deleteChatSession, 409)
+			call("DELETE", "/api/v1/bots/"+f.bots[1]+query, f.bots[1], func(w http.ResponseWriter, r *http.Request) { f.a.remove(w, r, "bots") }, 409)
+		}
 	}
 	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", key)
 	call("DELETE", "/api/v1/sessions/"+session, session, f.a.deleteChatSession, 204)

@@ -49,7 +49,7 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 当前源码的校验基线 `server/migrations/001_initial.sql` SHA-256 为：
 
 ```text
-eef316c2823ee001b78bb34cd5417fc87358e6db38ae6a62a1504f608be722bc
+b0afd40875393a3070fa014da9e40e5a1d52f95fdff59b41eb60b941e52a21cf
 ```
 
 新库直接由 `skiff-migrate` 从唯一的 `001_initial.sql` 初始化。已有数据库在维护窗口等待在途工作结束、停止 Gateway 和全部业务写入，备份数据库、工作区卷、持久 CLI 目录及私密配置。以业务库所有者核对 `schema_migrations` 中 `001_initial.sql` 的校验和，从下表对应的来源校验和开始顺序执行后续 SQL（表内使用前 12 位定位，脚本校验完整 SHA-256）。每个脚本仅接受预期来源或本脚本目标，DDL 与基线校验和同事务提交；不手动篡改校验和，不跳级执行、不清空数据卷。
@@ -75,8 +75,10 @@ eef316c2823ee001b78bb34cd5417fc87358e6db38ae6a62a1504f608be722bc
 | [arch-hardening-p0-p1.psql](ops/arch-hardening-p0-p1.psql) | `57913caceff3` → `d54719aeb5f4` | 前台轮次到期、设备回执对账索引与逐项记忆保存请求 |
 | [user-cli-auth.psql](ops/user-cli-auth.psql) | `d54719aeb5f4` → `1ed636e90620` | 个人受控登录与双模型偏好 |
 | [retire-fuel-and-builtin-pi.psql](ops/retire-fuel-and-builtin-pi.psql) | `1ed636e90620` → `eef316c2823e` | 云存储内聚与外部 CLI 选择 |
+| [symmetric-file-uploads.psql](ops/symmetric-file-uploads.psql) | `eef316c2823e` → `1ea6725a9cfb` | 账号接收设备偏好 |
+| [task-codes-and-planned.psql](ops/task-codes-and-planned.psql) | `1ea6725a9cfb` → `b0afd4087539` | 任务永久编号、计划状态与事件投影 |
 
-升级前备份并验证可恢复，停止旧版写入服务。最后一步仅接受表列前后校验和，在同一事务中移除旧模型目录和用量表、清理失效选择、终止无法续跑的旧任务并登记新校验和。保留历史消息、任务记录及已有用户容量。缺少平台双选择时恢复个人配置模式。迁移后重新核对探测结果、登录及默认项，回退需配套恢复备份和旧程序。
+升级前备份并验证可恢复，停止旧版写入服务。任务编号升级按账号内创建时间、ID 顺序为缺号事项补号，保留已有编号与时间戳，并在有补号时刷新工作台同步代际。旧版上传偏好脚本若只加列未登记校验和，仍从表内对应的校验和重跑。退役旧模型脚本在同一事务中移除旧模型目录和用量表、清理失效选择、终止无法续跑的旧任务并登记新校验和。保留历史消息、任务记录及已有用户容量。缺少平台双选择时恢复个人配置模式。迁移后重新核对探测结果、登录及默认项，回退需配套恢复备份和旧程序。
 
 执行方式（先设置 `SCRIPT` 为上述对应的文件名，并连接目标业务库）：
 

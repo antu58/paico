@@ -105,6 +105,7 @@ const blank = (): Workspace => ({
   notifications: [],
 });
 const statusMap: Record<string, Item["status"]> = {
+  planned: "planned",
   "needs-you": "needs-you",
   done: "completed",
   canceled: "cancelled",
@@ -113,6 +114,7 @@ const statusMap: Record<string, Item["status"]> = {
   blocked: "needs-you",
 };
 const wireStatus: Record<Item["status"], string> = {
+  planned: "planned",
   "needs-you": "needs-you",
   "in-progress": "doing",
   completed: "done",
@@ -447,7 +449,7 @@ export function createRemoteApi(base: string): SkiffApi {
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
       items: items ? items.map((i) => ({
-        item_id: i.id,
+        item_id: i.id, code:i.code,
         bot_id:
           sessions.find((s) =>
             s.messages.some((m) => m.item_ids?.includes(i.id)),
@@ -611,10 +613,13 @@ export function createRemoteApi(base: string): SkiffApi {
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{proposal_id:a.proposal_id,choice:a.choice});break;
       case "project.node.relation":
         await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
+      case "task.create":
+        await write("/projects/"+encodeURIComponent(a.project_id)+"/tasks","POST",{title:a.title,description:a.description,status:"planned"});break;
       case "task.reopen": return reopenProjectTask(a.task_id,a.summary);
+      case "task.start":
       case "task.complete":
       case "task.cancel": {
-        const result=await write("/tasks/"+encodeURIComponent(a.task_id)+"/"+(a.type==="task.complete"?"complete":"cancel"),"POST",{});
+        const result=await write("/tasks/"+encodeURIComponent(a.task_id)+"/"+a.type.slice("task.".length),"POST",{});
         has_active_workers=result.has_active_workers===true;break;
       }
       case "task.edit":

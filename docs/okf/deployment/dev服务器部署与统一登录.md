@@ -30,11 +30,11 @@ sources:
     resource: "本仓库 deploy/dev/README.md、apps/mobile/ios/Skiff.xcodeproj/project.pbxproj、apps/mobile/android/app/build.gradle.kts"
     title: "新包推送配置与切换窗口"
   - id: uploads
-    resource: "本仓库 deploy/dev/ops/symmetric-file-uploads.psql、server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
+    resource: "本仓库 deploy/dev/ops/symmetric-file-uploads.psql、deploy/dev/ops/task-codes-and-planned.psql、server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
     title: "上传偏好迁移和云节点内部访问"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:24:16Z"
+  at: "2026-12-12T19:55:07Z"
 ---
 
 # 部署形态与路由
@@ -85,7 +85,9 @@ network-base `227d669` 的 push-platform 在隔离 `push` 库运行。Compose �
 
 # 部署与巡检入口
 
-文件上传偏好：新库使用 `001_initial.sql`；存量库在切换 Core 前执行幂等脚本 `deploy/dev/ops/symmetric-file-uploads.psql`。联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
+新库使用 `001_initial.sql`。存量库在备份并停写后依照 [部署升级索引](../../../deploy/dev/README.md#单基线数据库与升级索引)核对校验和：`symmetric-file-uploads.psql` 登记接收设备偏好，`task-codes-and-planned.psql` 为历史事项补齐永久编号并加入计划状态。确认基线校验和后再切换 Core，重新生成网关合同。[^uploads]
+
+联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
 
 Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/skiff/flat-avatars/` 和保留的 `/skiff/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入普通 24 张及艾拉专属共 25 张扁平 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。头像初始化及旧派派引用回填在服务启动时幂等完成，艾拉专属默认头像一次性升级且保留其他合法已选头像，数据库基线保持不变。[^avatars]
 
@@ -108,4 +110,4 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 [^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。
 [^push-cutover]: [dev 消息推送配置](../../../deploy/dev/README.md#消息推送配置)，iOS 工程与 Android Gradle 应用标识配置。
-[^uploads]: `deploy/dev/ops/symmetric-file-uploads.psql`、`server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`node-runner/shared_host.go`。
+[^uploads]: `deploy/dev/ops/symmetric-file-uploads.psql`、`deploy/dev/ops/task-codes-and-planned.psql`、`server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`node-runner/shared_host.go`。

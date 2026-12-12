@@ -299,30 +299,42 @@ func (a *app) searchProjects(ctx context.Context, tx *sql.Tx, user string, o sea
 	// The immutable baseline has created_at but no updated_at on projects.
 	// Groups have their own updated_at. Use created_at as the stable project
 	// fallback rather than an ephemeral outbox event or a synthetic date.
-	rows, err := tx.QueryContext(ctx, `SELECT kind,id,code,name,description,context_note,updated_at FROM (
-	SELECT 'project' AS kind,p.id,p.code,p.name,p.description,p.context_note,p.created_at AS updated_at
-	FROM projects p WHERE p.user_id=$1 AND ($2='' OR (
+	rows, err := tx.QueryContext(ctx, `SELECT kind,id,code,name,description,context_note,updated_at,task_match FROM (
+	SELECT 'project' AS kind,p.id,p.code,p.name,p.description,p.context_note,p.created_at AS updated_at,
+		coalesce(i.code || ' ' || i.title,'') AS task_match
+	FROM projects p
+	LEFT JOIN items i ON (i.user_id,i.project_id,i.code)=(p.user_id,p.id,$4)
+	WHERE p.user_id=$1 AND ($2='' OR (
 		EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(p.user_id,p.id,$2))
 		OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(p.user_id,p.group_id,$2))))
 	UNION ALL
-	SELECT 'group',g.id,g.code,g.name,g.description,g.context_note,g.updated_at
+	SELECT 'group',g.id,g.code,g.name,g.description,g.context_note,g.updated_at,''
 	FROM project_groups g WHERE g.user_id=$1 AND ($2='' OR (
 		EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(g.user_id,g.id,$2))
 		OR EXISTS(SELECT 1 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id)
 			WHERE (p.user_id,p.group_id,pb.bot_id)=(g.user_id,g.id,$2))))
 	) e WHERE ($2='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL))
 	AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS needle(term)
-		WHERE strpos(lower(concat_ws(E'\n',code,name,description,context_note)),needle.term)=0)
-	ORDER BY updated_at DESC,id ASC,kind ASC`, user, o.bot, pq.Array(terms))
+		WHERE strpos(lower(concat_ws(E'\n',code,name,description,context_note,task_match)),needle.term)=0)
+	ORDER BY updated_at DESC,id ASC,kind ASC`, user, o.bot, pq.Array(terms), strings.ToUpper(o.query))
 	must(err)
 	defer rows.Close()
 	ranked := searchRanked[searchProject]{limit: o.limit}
 	phrase := strings.ToLower(o.query)
 	for rows.Next() {
 		var hit searchProject
-		var contextNote string
-		must(rows.Scan(&hit.Kind, &hit.ID, &hit.Code, &hit.Name, &hit.Description, &contextNote, &hit.UpdatedAt))
+		var contextNote, taskMatch string
+		must(rows.Scan(&hit.Kind, &hit.ID, &hit.Code, &hit.Name, &hit.Description, &contextNote, &hit.UpdatedAt, &taskMatch))
 		hit.Code, hit.Name, hit.Description, contextNote = a.searchRedact(hit.Code), a.searchRedact(hit.Name), a.searchRedact(hit.Description), a.searchRedact(contextNote)
+		// Exact T numbers navigate to the owning project, including closed history.
+		if taskMatch != "" {
+			hit.MatchedField = "task_code"
+			hit.Snippet, hit.Highlights = searchSnippet(a.searchRedact(taskMatch), terms)
+			if ranked.accept(0) {
+				ranked.add(0, hit)
+			}
+			continue
+		}
 		fields := []string{hit.Code, hit.Name, hit.Description, contextNote}
 		lower := make([]string, len(fields))
 		for i, field := range fields {

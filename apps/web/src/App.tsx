@@ -115,6 +115,7 @@ function App() {
   const [toastQueue, setToastQueue] = useState<QueuedToast[]>([]);
   const [connectorSyncVersion, setConnectorSyncVersion] = useState(0);
   const [projectHistoryRevision, setProjectHistoryRevision] = useState(0);
+  const [taskFocus,setTaskFocus]=useState<string>();
   const transferToasts = useRef(new Set<string>());
   function enqueueToast(toast: QueuedToast) {
     if (toast.kind === "transfer.completed" || toast.kind === "transfer.failed") {
@@ -790,6 +791,8 @@ function App() {
         ? (lang==="zh"?"任务已取消；设备仍在执行，如需停止请前往会话或设备取消。":"Task canceled. Device runs continue. Stop them from the chat or device if needed.")
         : (lang==="zh"?"任务已取消":"Task canceled"));
       else if (action.type === "task.reopen") setNotice(lang==="zh"?"任务已重新打开":"Task reopened");
+      else if (action.type === "task.start") setNotice(lang==="zh"?"任务已开始":"Task started");
+      else if (action.type === "task.create") setNotice(lang==="zh"?"已加入计划":"Task planned");
       else if (action.type === "task.complete") setNotice(lang==="zh"?"任务已完成":"Task completed");
       else if (action.type === "schedule.run") setNotice(lang === "zh" ? "执行请求已受理" : "Run requested");
       else if (action.type === "schedule.delete") setNotice(lang === "zh" ? "已删除定时任务" : "Scheduled task deleted");
@@ -826,12 +829,14 @@ function App() {
           ? e.status===400?(lang==="zh"?"请输入不含凭据的一句话用途备注（最多 200 字）。":"Enter a one-line purpose without credentials, up to 200 characters.")
             : e.status===404?(lang==="zh"?"项目或设备已不存在。":"The project or device no longer exists."):undefined
           : action.type.startsWith("task.")&&e instanceof RemoteRequestError
-            ? e.status===409?(action.type==="task.reopen"?(lang==="zh"?"任务状态已变化，请刷新后重试。":"Task status changed. Refresh and try again."):(lang==="zh"?"任务已结项，请刷新查看。":"This task has already closed. Refresh to view it."))
+            ? e.status===409?(action.type==="task.reopen"||action.type==="task.start"?(lang==="zh"?"任务状态已变化，请刷新后重试。":"Task status changed. Refresh and try again."):(lang==="zh"?"任务已结项，请刷新查看。":"This task has already closed. Refresh to view it."))
               : e.status===404?(lang==="zh"?"任务已不存在。":"The task no longer exists.")
                 : e.status===400?(lang==="zh"?"请检查任务标题和摘要。":"Check the task title and summary."):undefined
             : undefined;
         const stage2Fallback=action.type==="task.reopen"?(lang==="zh"?"暂时无法重新打开任务，请稍后重试。":"Could not reopen the task. Try again later."):(action.type==="workspace.action.answer"||action.type==="project.node.relation"||action.type.startsWith("task."))?(lang==="zh"?"暂时无法保存，请稍后重试。":"Could not save. Try again later."):undefined;
-        const message = workspaceError || projectError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
+        const taskGuard=e instanceof Error&&e.message.includes("请先完成或取消仍在推进的项目任务")
+          ? (lang==="zh"?"请先完成或取消未完成的项目任务。":"Complete or cancel open project tasks first."):undefined;
+        const message = workspaceError || taskGuard || projectError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
           : raw.includes("ACTIVE_WORKERS_EXIST") ? (lang === "zh" ? "仍有任务正在执行，请等待完成或停止后再删除。" : "Tasks are still running. Wait for them to finish or stop them before deleting.") : skillError || raw);
         if (onError) onError(message);
         else setNotice((lang==="en"?"Operation failed: ":"操作失败：") + message);
@@ -1097,7 +1102,7 @@ function App() {
   }, [state?.nodes,lang]);
   const currentNode = nodesByName.find(n => n.node_id === selected.nodes) || nodesByName[0];
   useEffect(()=>{if(page!=="nodes"||currentNode?.type!=="cloud")setCloudDeferredUser(undefined);},[page,currentNode?.type]);
-  const closeProject = () => {setGroupId("");setSelected(s=>({...s,projects:undefined}));};
+  const closeProject = () => {setTaskFocus(undefined);setGroupId("");setSelected(s=>({...s,projects:undefined}));};
   const switchPage = (p: Page) => {
     setMessageJump(undefined);
     setSearchOpen(false);
@@ -1109,7 +1114,7 @@ function App() {
   };
   const select = (p: Page, id: string) => {
     setMessageJump(undefined);
-    if (p === "projects") setGroupId("");
+    if (p === "projects") {setGroupId("");setTaskFocus(undefined);}
     setSelected((s) => ({ ...s, [p]: id }));
     setPage(p);
     setDrawer(false);
@@ -1195,6 +1200,7 @@ function App() {
       } else {
         if (!next.projects.some(p => p.project_id === item.id)) throw new RemoteRequestError("Missing project", 404);
         select("projects", item.id);
+        if (item.matched_field==="task_code") setTaskFocus(item.snippet.split(" ")[0]);
       }
     } else {
       const item = hit.item;
@@ -1729,7 +1735,7 @@ function App() {
     ) : page === "projects" ? (
       <>
         <ProjectsGrid historyRevision={projectHistoryRevision} mutate={mutate} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>
-        {(currentProject||currentGroup)&&<ProjectDrawer historyRevision={projectHistoryRevision} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} listProjectActiveTasks={api.listProjectActiveTasks} state={state} lang={lang} group={currentGroup} project={currentProject} mutate={mutate} close={closeProject} openGroup={selectGroup} openProject={id=>select("projects",id)} openBot={selectBot} newProject={id=>{setCreationGroup(id);setCreation("project")}}/>}
+        {(currentProject||currentGroup)&&<ProjectDrawer focusCode={taskFocus} historyRevision={projectHistoryRevision} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} listProjectActiveTasks={api.listProjectActiveTasks} state={state} lang={lang} group={currentGroup} project={currentProject} mutate={mutate} close={closeProject} openGroup={selectGroup} openProject={id=>select("projects",id)} openBot={selectBot} newProject={id=>{setCreationGroup(id);setCreation("project")}}/>}
       </>
     ) : page === "skills" ? (
       currentSkill ? (

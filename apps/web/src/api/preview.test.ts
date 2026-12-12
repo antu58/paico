@@ -800,6 +800,21 @@ it("keeps the platform preview default independent of device Worker preferences"
   expect(result.nodes.find(n=>n.node_id===cloud.node_id)?.default_worker_engine).toBe("agy");
 });
 
+it("keeps permanent task numbers across preview history, search and project deletion",async()=>{
+  const storage=new Map<string,string>();
+  const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);
+  const project=(await api.mutate({type:"project.create",data:{name:"Queue",description:""}})).projects.at(-1)!;
+  const create={type:"task.create",project_id:project.project_id,title:"Review",description:""} as const;
+  const [task]=(await api.mutate(create)).tasks!;
+  expect(task).toMatchObject({code:"T-011",status:"planned",activities:[]});
+  await expect(api.mutate({type:"project.delete",project_id:project.project_id})).rejects.toMatchObject({status:409});
+  await api.mutate({type:"task.cancel",task_id:task.id});
+  await expect(api.mutate({type:"task.start",task_id:task.id})).rejects.toMatchObject({status:409});
+  expect((await api.search({q:"t-011"})).projects).toMatchObject([{id:project.project_id,matched_field:"task_code",snippet:"T-011 Review"}]);
+  await api.mutate({type:"project.delete",project_id:project.project_id});
+  expect((await api.mutate({...create,project_id:"project-web"})).tasks![0].code).toBe("T-012");
+});
+
 it("previews parallel durable tasks, independent activity, owner operations and device purposes",async()=>{
   const {previewStage2}=await import("./preview"),seed=previewStage2("en"),storage=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);

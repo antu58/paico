@@ -32,8 +32,8 @@ const domains={
     rename:op("rename_device","node_id alias",{},["node_id","alias"]),set_defaults:op("set_device_defaults","node_id default_worker_engine engine model thinking",{},["node_id"]),
     disable_agent:op("disable_device_agent","node_id engine",{},["node_id","engine"]),
   }],
-  device_tasks:["Dispatch device work; inspect reads live progress without interruption.",{
-    dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id node_id engine local_path",{},["task"]),
+  device_tasks:["Dispatch with task_id or task_code; inspect live progress.",{
+    dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id task_code node_id engine local_path",{},["task"]),
     list:op("list_workers","session_id worker_id",{active_only:B}),inspect:op("inspect_worker_progress","worker_id",{},["worker_id"]),cancel:op("cancel_worker","worker_id",{},["worker_id"]),
   }],
   projects:["Find shared projects, propose joining or leaving for owner confirmation, or append new locations with append_context_note.",{
@@ -44,18 +44,18 @@ const domains={
     create_group:op("create_project_group","name description context_note",{},["name"]),move_to_group:op("move_project_to_group","project_code group_code",{},["project_code"]),
     set_node_note:op("update_project_node_relation","project_code node_id relation_description",{},["project_code","node_id","relation_description"]),
   }],
-  project_tasks:["Durable tasks and activities. List defaults to active; use all before reopening.",{
-    list:op("list_project_tasks","project_code project_id bot_id session_id",{status:{...choice("","active","all","done","canceled"),default:"active"},current_session_only:B}),
-    create:op("create_project_task","project_code title description summary",{},["project_code","title"]),
-    update:op("update_project_task","task_id title description summary",{status:choice("todo","doing","needs-you","blocked","done","canceled")},["task_id"]),
+  project_tasks:["Permanent code T-001. Create planned to queue or doing (default) to work. Update by task_code or task_id. List active by default; all includes history.",{
+    list:op("list_project_tasks","project_code project_id bot_id session_id task_id task_code",{status:{...choice("","active","planned","in_progress","all","done","canceled"),default:"active"},current_session_only:B}),
+    create:op("create_project_task","project_code title description summary",{status:choice("planned","doing")},["project_code","title"]),
+    update:op("update_project_task","task_id task_code title description summary",{status:choice("planned","todo","doing","needs-you","blocked","done","canceled")}),
   }],
   pais:["Find Pais by role or project, or manage your profile. Only Ella can create a Pai.",{
     list:op("lookup_bots","query role",{scope:choice("project","project_group","global")}),
     update_self:op("update_self_profile","persona avatar",{name:text(1,60),summary:text(0,120)}),
     create:op("create_pai","persona avatar role_type project_id",{name:text(1,60),summary:text(1,120)},["name","summary","persona"]),
   }],
-  collaborations:["Ask or delegate to another Pai, forward to a task conversation, or track requests.",{
-    send:op("send_to_bot","to_bot_id title body project_code depends_on_id collaboration_id task_id "+target,{kind:choice("ask","delegate"),expect_reply:B},["kind","title","body"]),
+  collaborations:["Ask or delegate (task_id or task_code), forward or track.",{
+    send:op("send_to_bot","to_bot_id title body project_code depends_on_id collaboration_id task_id task_code "+target,{kind:choice("ask","delegate"),expect_reply:B},["kind","title","body"]),
     forward:op("forward_to_session",target+" project_code message summary"),
     list:op("list_collaborations","project_code collaboration_id",{direction:choice("sent","received","all"),active_only:B}),
     cancel:op("cancel_collaboration","collaboration_id",{},["collaboration_id"]),reply:op("reply_collaboration","collaboration_id summary",{status:choice("completed","failed")},["collaboration_id","status","summary"]),
@@ -154,6 +154,7 @@ export function allowedTools(grant){
     if(!actions.length)continue;
     const properties={action:choice(...actions.map(([a])=>a))};
     for(const [,op] of actions)for(const [key,field] of Object.entries(op.properties))properties[key]=mergeField(properties[key],field);
+    if(properties.task_code)properties.task_code={type:"string",pattern:"^[Tt]-[0-9]+$"};
     if(name==="memory"&&grant.memoryAppendOnly)delete properties.replace_topic;
     const shared=actions[0][1].required.filter(key=>actions.every(([,op])=>op.required.includes(key)));
     // Make required arguments discoverable even when other actions don't use them.

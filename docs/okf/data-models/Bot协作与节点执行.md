@@ -24,7 +24,7 @@ sources:
     title: "设备任务按需只读进展查询"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T11:59:08Z"
+  at: "2026-12-12T19:55:07Z"
 ---
 
 派派（Pai）是主人可对话的 AI 协作角色，可以向其他派派提问或委托任务，也可以把具体工作交给设备（内部任务记录为 Worker）。设备使用其执行引擎完成任务，复杂任务可使用该引擎原生支持的并行子任务能力，由接单 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -33,7 +33,7 @@ generated:
 
 每单记录所属账号、发起派派和原会话、原卡消息、接单派派和接单会话。新单默认创建独立会话，来源保存为 `source_bot_id` 和 `collaboration_id`。追问或返工引用原单，沿用两端会话及原定向任务 ID；目标任务已完成仍可沿原单继续，不能把同一协作单切换到同会话的其他任务。发送方可带项目编号和前置单，同单链路最多三跳，每个派派仅出现一次。协作单的 `root_origin` 记录最初触发源（owner_workbench、external_im、external_webhook、schedule、memory_upkeep、business_event），多跳不变；不同来源不得跟进已有协作单来提升权限。关联设备任务及后续回执保留可信根源，定向转发记录 source.root_origin。[^db][^api][^origin]
 
-派派先查[项目任务与动态](个人工作台与项目模型.md#项目任务与动态)。相关委派在 `collaborations.send` 指定 `target_task_id`，即使没有运行中的设备也可命中任务来源会话；兼容 `target_worker_id` 与 `target_session_id`。本次协作为自己的任务服务时带 `task_id`，单次协作完成不结束父任务。服务端核对账号、接单派派、会话、任务与可选项目编号，随后将协作单锚定原会话。无目标的新单仍创建独立接单会话。原会话的前台输入、协作请求和回执在可运行时按顺序共用一个回复轮次。接单派派结合正在进行的设备任务决定继续、补充引导或取消重派。[^api][^queue]
+派派先查[项目任务与动态](个人工作台与项目模型.md#项目任务与动态)。相关委派在 `collaborations.send` 指定 `target_task_id`，即使没有运行中的设备也可命中任务来源会话；兼容 `target_worker_id` 与 `target_session_id`。本次协作为自己的任务服务时带 `task_code`（如 T-001）或 `task_id`；计划任务须先开始，单次协作完成不结束父任务。服务端核对账号、接单派派、会话、任务与可选项目编号，随后将协作单锚定原会话。无目标的新单仍创建独立接单会话。原会话的前台输入、协作请求和回执在可运行时按顺序共用一个回复轮次。接单派派结合正在进行的设备任务决定继续、补充引导或取消重派。[^api][^queue]
 
 定向请求入队即产生带 `source.kind=collaboration` 的用户消息。来源字段包含 `session_id`、`bot_id`、`bot_name`、`collaboration_id` 和 `channel=session`，可用 `project_id`、`target_task_id`、`worker_id` 定位所选任务。待处理的协作来信由协作单管理，通过协作单撤回。发起方始终保留协作卡。`expect_reply` 新单默认 `true`；仅单向交办或补充任务动态且无需回传时传 `false`。追加时省略沿用原值，显式布尔值可切换；`null` 等同省略。[^db][^api]取消定向单时，服务端仅围绕该单及其下级协作停止所属轮次和设备任务；原会话、既有设备任务与其他来信继续保留。[^db][^api]
 
@@ -59,7 +59,7 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 | 工具 | 用途 |
 | --- | --- |
 | `collaborations.send` | 传入目标派派、类型、标题、正文和可选活动目标、`expect_reply`，返回协作单与在途提醒。 |
-| `project_tasks.list` | 读取项目任务及其动态、派派和来源会话。 |
+| `project_tasks.list` | 读取任务编号、状态、动态、派派和来源会话；用 `status=planned` 单查计划。 |
 | `collaborations.forward` | 将相关补充发回自己的原任务会话，优先使用 `target_task_id`。 |
 | `collaborations.list` | 按发出或收到、项目、协作 ID 和活跃状态查询，读取进度、耗时及阻塞原因。 |
 | `collaborations.progress` | 接单会话更新来源卡片上的阶段说明。 |

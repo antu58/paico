@@ -242,12 +242,14 @@ export type Worker = {
   thinking?: string | null;
 };
 export type ItemStatus =
+  | "planned"
   | "needs-you"
   | "in-progress"
   | "completed"
   | "cancelled";
 export type Item = {
   item_id: string;
+  code: string;
   bot_id: string;
   title: string;
   description: string;
@@ -276,7 +278,7 @@ export type ProjectActiveTask = {
   updated_at: string;
   started_at: string | null;
 };
-export type TaskStatus = "todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
+export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
 export type ProjectActivity = {
   id:string; activity_type:"device_run"|"collaboration"|"needs_you"; status:string; summary:string;
   project_id?:string; task_id?:string|null; bot_id?:string|null; session_id?:string|null;
@@ -284,7 +286,7 @@ export type ProjectActivity = {
   target_bot_id?:string|null; target_bot_name?:string|null; updated_at:string;
 };
 export type ProjectTask = {
-  id:string; project_id:string; project_code?:string; project_name?:string; bot_id?:string|null; bot_name?:string;
+  id:string; code:string; project_id:string; project_code?:string; project_name?:string; bot_id?:string|null; bot_name?:string;
   session_id?:string|null; session_title?:string; title:string; description:string; summary:string;
   status:TaskStatus; created_at:string; updated_at:string; closed_at?:string|null; activities:ProjectActivity[];
 };
@@ -413,6 +415,7 @@ export type Workspace = {
   created_id?: string;
   created_session_id?: string;
   project_code_next?:number;
+  task_code_next?:number;
   group_code_next?:number;
 };
 export type AvatarAsset={id:string;file_id:string;filename:string;protected:boolean;exclusive_to?:string};
@@ -436,7 +439,8 @@ export type Action =
   | { type: "project.save"; project: Project }
   | { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"project.node.relation"; project_id:string; node_id:string; relation_description:string }
-  | { type:"task.complete"|"task.cancel"; task_id:string }
+  | { type:"task.create"; project_id:string; title:string; description:string }
+  | { type:"task.start"|"task.complete"|"task.cancel"; task_id:string }
   | { type:"task.reopen"; task_id:string; summary?:string }
   | { type:"task.edit"; task_id:string; patch:{title:string;summary:string} }
   | { type: "project.delete"; project_id: string }

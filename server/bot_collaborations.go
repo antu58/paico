@@ -176,7 +176,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
               WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session).Scan(&project, &to)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
-			if i.str("task_id") != "" || i.str("target_task_id") != "" {
+			if i.str("task_id") != "" || i.str("task_code") != "" || i.str("target_task_id") != "" {
 				require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 			}
 			result = collaborationRow(ctx, t, user, saved)

@@ -458,8 +458,15 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			var project sql.NullString
-			must(t.QueryRowContext(ctx, "SELECT project_id FROM items WHERE user_id=$1 AND id=$2 AND bot_id=''", p.UserID, key).Scan(&project))
+			// An owner-created plan also has no Pai. Only legacy decision
+			// cards may use this path to mutate a project item.
+			var decision bool
+			must(t.QueryRowContext(ctx, `SELECT project_id,question_card IS NOT NULL OR EXISTS (
+				SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+				WHERE m.item_id=items.id AND s.user_id=items.user_id)
+				FROM items WHERE user_id=$1 AND id=$2 AND bot_id=''`, p.UserID, key).Scan(&project, &decision))
 			if project.Valid {
+				require(decision, 403, "project task update denied")
 				require(a.projectAccess(ctx, t, p, project.String, bot) && (call.Project == "" || call.Project == project.String), 403, "project access denied")
 			} else {
 				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")

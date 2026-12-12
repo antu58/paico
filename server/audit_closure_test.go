@@ -229,6 +229,9 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	must(db.QueryRow("SELECT code FROM projects WHERE id=$1", project).Scan(&code))
 	proposal := a.proposeProjectRelation(ctx, callContext{Actor: p, Bot: member, Permission: "plain_chat", Session: relationSession, Turn: turn}, input{"action": jsonString("unlink"), "code": jsonString(code)})
 	a.finishPlainChat(p, relationSession, turn, "请确认", "", true)
+	// Even after the worker exits, the unresolved item protects the project.
+	remove("projects", project, 409)
+	update("items", item, `{"status":"done"}`, 200)
 	remove("projects", project, 204)
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.item_id=$2 AND m.card_status='expired'", itemSession, item) {
 		t.Fatal("deleted project left item pending")

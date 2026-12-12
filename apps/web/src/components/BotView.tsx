@@ -121,6 +121,7 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   </div>;
 }
 export const itemLabels = {
+  planned: "计划中",
   "needs-you": "待你确认",
   "in-progress": "进行中",
   completed: "已完成",
@@ -197,11 +198,12 @@ export function SessionWorkerCard({worker,lang="zh",cancellation}:{worker:Worker
   return <div className="embed worker-card"><div className="embed-head"><span className="embed-icon"><Workflow size={16}/></span><div><strong>{lang==="zh"?"执行任务":"Task"}</strong></div><TaskStatus status={status} label={labels[worker.status]}/>{cancellation && isActiveWorker(worker.status) && <WorkerCancelButton id={worker.id} lang={lang} action={cancellation}/>}</div>{(worker.summary||worker.error)&&<div className="worker-detail"><span>{worker.error||worker.summary}</span></div>}</div>;
 }
 export function ItemCard({
-  item,
+  item, lang="zh",
   mutate,
   author,
 }: {
   item: Item;
+  lang?: "zh"|"en";
   mutate: Mutate;
   author: string;
   open: () => void;
@@ -213,8 +215,8 @@ export function ItemCard({
           <ListTodo size={17} />
         </span>
         <div>
-          <strong>{item.title}</strong>
-          <small>{itemLabels[item.status]}</small>
+          <strong>{item.code&&<code className="task-code">{item.code}</code>} {item.title}</strong>
+          <small>{lang==="zh"?itemLabels[item.status]:({planned:"Planned","needs-you":"Needs you","in-progress":"In progress",completed:"Done",cancelled:"Canceled"})[item.status]}</small>
         </div>
       </div>
       <p>{item.description}</p>
@@ -892,7 +894,7 @@ export function BotView({
                         i && (
                           <ItemCard
                             key={id}
-                            item={i}
+                            item={i} lang={lang}
                             mutate={mutate}
                             author={state.account?.name || "我"}
                             open={()=>{}}
@@ -919,7 +921,7 @@ export function BotView({
             {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
             {hasBackgroundWork && <RunningSessionsBookmark key={session.session_id} bots={state.bots}
-              activeWorkers={activeWorkers} workers={state.workers} collaborations={activeCollaborations}
+              activeWorkers={activeWorkers} workers={state.workers} tasks={state.tasks} collaborations={activeCollaborations}
               lang={lang} select={selectSession} cancellation={cancellation} />}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
           </div>}

@@ -15,7 +15,7 @@ export type SearchRange = {start: number; end: number};
 type SearchChat = {session_id: string; bot_id: string; bot_name: string; connector_kind: ConnectorKind | null; closed_at: string | null};
 export type SearchMessage = SearchChat & {message_id: string; session_title: string; role: "user" | "assistant"; snippet: string; highlights: SearchRange[]; created_at: string};
 export type SearchSession = SearchChat & {title: string; last_message_preview: string; last_message_at: string; highlights: SearchRange[]};
-export type SearchProject = {kind: "project" | "group"; id: string; code: string; name: string; description: string; matched_field: "code" | "name" | "description" | "context_note"; snippet: string; highlights: SearchRange[]; updated_at: string};
+export type SearchProject = {kind: "project" | "group"; id: string; code: string; name: string; description: string; matched_field: "task_code" | "code" | "name" | "description" | "context_note"; snippet: string; highlights: SearchRange[]; updated_at: string};
 export type SearchResult = {
   query: string;
   terms: string[];

@@ -12,7 +12,7 @@ const label = (lang: Lang, zh: string, en: string) => lang === "zh" ? zh : en;
 const groupLabels = {all: ["全部", "All"], messages: ["消息", "Messages"], sessions: ["会话", "Chats"], projects: ["项目", "Projects"]} as const;
 const localized = (lang: Lang, pair: readonly [string, string]) => pair[lang === "zh" ? 0 : 1];
 const groupName = (lang: Lang, group: SearchScope) => localized(lang, groupLabels[group]);
-const fieldLabels = {code: ["编号", "Code"], name: ["名称", "Name"], description: ["简介", "Description"], context_note: ["共享档案", "Shared context"]} as const;
+const fieldLabels = {task_code: ["任务编号", "Task code"], code: ["编号", "Code"], name: ["名称", "Name"], description: ["简介", "Description"], context_note: ["共享档案", "Shared context"]} as const;
 const channels = {manual: ["工作台", "Workspace"], feishu: ["飞书", "Feishu"], wechat: ["企业微信", "WeCom"], webhook: ["Webhook", "Webhook"]} as const;
 const MAX_RESULTS = 20;
 

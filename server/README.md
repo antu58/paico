@@ -37,7 +37,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 | --- | --- | --- |
 | messages | `message_id,session_id,session_title,bot_id,bot_name,role,connector_kind,closed_at,snippet,highlights,created_at` | 消息正文；完整短语优先，其次 `created_at DESC,id ASC` |
 | sessions | `session_id,title,bot_id,bot_name,connector_kind,closed_at,last_message_preview,last_message_at,highlights` | 会话标题；标题前缀 > 完整短语 > 分词匹配，其次 `last_message_at DESC,id ASC` |
-| projects | `kind,id,code,name,description,matched_field,snippet,highlights,updated_at`，kind=project/group，matched_field=code/name/description/context_note | 精确编号/名称 > 部分编号/名称 > 简介 > 共享档案，其次 `updated_at DESC,id ASC`；词可跨字段，摘录取最高优先级命中字段。普通项目无更新时间列，以 `created_at` 作为 `updated_at`；项目组为真实 `updated_at`。 |
+| projects | `kind,id,code,name,description,matched_field,snippet,highlights,updated_at`，kind=project/group，matched_field=code/name/description/context_note/task_code；完整任务编号（如 t-001）命中所属项目，摘录为任务编号和标题，包含历史任务 | 精确编号/名称 > 部分编号/名称 > 简介 > 共享档案，其次 `updated_at DESC,id ASC`；词可跨字段，摘录取最高优先级命中字段。普通项目无更新时间列，以 `created_at` 作为 `updated_at`；项目组为真实 `updated_at`。 |
 
 时间为 RFC3339；`closed_at` 与 `connector_kind` 可为 null。摘录与最近消息预览最多 160 Unicode 码点（摘录省略号计入长度）；`highlights` 是相对返回的 `snippet`（会话条目相对 `title`）的 `[{start,end}]`，从 0 开始、左闭右开，以 Unicode 码点计数。重叠区间合并，截断命中保留可见区间；例如 `😀飞书` 中「飞书」为 `{start:1,end:3}`。JS 使用 `Array.from(text)`、Swift 使用 `unicodeScalars`、Kotlin 使用 `offsetByCodePoints` 换算，不能直接用 UTF-16 或字形索引。命中与返回文本沿用凭据脱敏，脱敏占位符不参与检索，系统分割线、内部密钥、原生会话标识、排队数据、思考和附件正文不参与检索。
 
@@ -178,7 +178,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | POST /projects | `{name,description?,context_note?,group_id?,bot_ids?,member_relations?}`；201 Project，名称必填，不生成派派 |
 | POST /projects/bootstrap | 同建项参数；返回 Project 及 `project_id,bot_id,session_id,text` |
 | PATCH /projects/{id} | `{name?,description?,context_note?,group_id?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；200 Project |
-| DELETE /projects/{id} | 204，标记关联派派记忆中的编号已删除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST，未决事项同步收敛 |
+| DELETE /projects/{id} | 204，标记关联派派记忆中的编号已删除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消 |
 | GET /projects/{id}/nodes | 用途备注数组 `[{project_id,node_id,node_name,relation_description}]`；不参与设备路由 |
 | PATCH /projects/{id}/nodes/{nodeId} | `{relation_description:"一句话"}`；200 返回备注行，空字符串清空备注，未有关系时 upsert |
 | POST/DELETE /projects/{id}/nodes[/nodeId] | 410 PROJECT_NODES_REMOVED；不提供设备绑定/解绑式路由 |
@@ -213,28 +213,32 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 ## 项目任务（Task）与动态（Activity）
 
-`items` 是项目任务权威表，不为单次设备执行另建任务表；同一会话可并行推进不同项目或同一项目的多个任务。派派创建时保存负责派派与来源会话，单次动态结束不改变父任务状态。旧项目事项保留数据及原决策卡契约。旧表没有创建或结项时间，升级时按当时的时间回填；历史派派和会话缺省为空。
+`items` 是项目任务权威表，不为单次设备执行另建任务表；同一会话可并行推进不同项目或同一项目的多个任务。派派创建时保存负责派派与来源会话，单次动态结束不改变父任务状态。旧项目事项保留数据及原决策卡契约。主人手建任务的负责派派和会话为空，不自动发起对话或派工。
+
+`items.code` 使用与项目相同的数据库发号器，每账号按 T 前缀从 T-001 递增，超过三位不截断；删除、取消、重开均不复用或重编号。以下任务路径的 `{id}` 可用任务 ID 或完整编号（大小写不敏感）。查询及工具以 `task_id` 或 `task_code` 定位，两者同时传必须一致，否则 400。编号须符合 `^[Tt]-[0-9]+$`，保留前导零。
 
 | 方法/路径（均以 /api/v1 开头，需 skiff.access） | 请求和响应 |
 | --- | --- |
-| GET /tasks | 可选 `project_id,bot_id,session_id,status=active/all/done/canceled`；默认 active，返回 `{tasks:[],activities:[]}` |
+| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），planned 只查计划，in_progress 查其余未完成，all/done/canceled 查全部或指定历史，返回 `{tasks:[],activities:[]}` |
 | GET /projects/{id}/tasks | 项目归属校验，同上（项目由路径指定） |
-| PATCH /tasks/{id} | `{title?,description?,summary?}`；200 Task |
-| POST /tasks/{id}/complete | 可选 `{summary}`；200 Task，置 done 和 closed_at |
+| POST /projects/{id}/tasks | 主人新建 `{title,description?,status?}`，默认 planned，也可 doing；201 Task |
+| PATCH /tasks/{id} | `{title?,description?,summary?,status?}`；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
+| POST /tasks/{id}/start | planned 置 doing，已 doing 时幂等，其余状态 409；不派工 |
+| POST /tasks/{id}/complete 或 /done | 可选 `{summary}`；200 Task，置 done 和 closed_at |
 | POST /tasks/{id}/cancel | 可选 `{summary}`；200 Task，置 canceled 和 closed_at，响应 `has_active_workers` 标识尚在执行的设备动态；不停止设备进程 |
 | POST /tasks/{id}/reopen | 可选 `{summary}`；200 权威 Task（含 `has_active_workers`），将已关闭任务置 doing，已 doing 时幂等返回；保留原任务及动态 |
 
-Task 字段：`id,project_id,project_code,project_name,bot_id,bot_name,session_id,session_title,title,description,summary,status,created_at,updated_at,closed_at,activities[]`。活跃状态为 todo、doing、needs-you、blocked；已关闭为 done、canceled。任务按更新时间倒序；活动查询不包含已关闭任务，历史可用 status=all/done/canceled。活动包括 `device_run,collaboration,needs_you` 三类，字段为 `id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id`；不适用字段为 null。父任务内保留最近 50 条动态，未挂父任务的活跃设备执行与协作位于项目级 activities（含 project_id、task_id:null）。会话需要确认时，在只有一个活跃任务或任务显式 needs-you 时投影 needs_you，避免多任务会话盲猜归属。取消后仍可用 status=canceled 查询关联动态及显式 worker 取消接口停止设备。
+Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,session_id,session_title,title,description,summary,status,created_at,updated_at,closed_at,activities[]`。未完成状态为 planned（计划中）、todo、doing、needs-you、blocked；已关闭为 done、canceled。任务按更新时间倒序；活动查询不包含已关闭任务，历史可用 status=all/done/canceled。活动包括 `device_run,collaboration,needs_you` 三类，字段为 `id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id`；不适用字段为 null。父任务内保留最近 50 条动态，未挂父任务的活跃设备执行与协作位于项目级 activities（含 project_id、task_id:null）。会话需要确认时，在只有一个非计划的未完成任务或任务显式 needs-you 时投影 needs_you，避免多任务会话盲猜归属。取消后仍可用 status=canceled 查询关联动态及显式 worker 取消接口停止设备。
 
-各项目与工作台快照/增量提供活跃 `tasks[]`、独立 `activities[]`；工作台同时返回顶层这两个数组。项目的 `active_tasks[]`、`GET /projects/{id}/active-tasks`、Core 内部接口 `list_project_active_tasks` 维持活跃 Worker 投影兼容。任务、关联动态及相关标签变化触发 `task.updated` 或 `project.updated`，按 SSE 游标补同步。重开任务由现有数据库触发器清空 `closed_at`、刷新 `updated_at` 并恢复活跃投影，可继续挂接新设备执行和协作动态；不重启或停止原设备进程。
+各项目与工作台快照/增量提供活跃 `tasks[]`、独立 `activities[]`（指定任务或 status=planned 查询时独立动态为空）；工作台同时返回顶层这两个数组。项目的 `active_tasks[]`、`GET /projects/{id}/active-tasks`、Core 内部接口 `list_project_active_tasks` 维持活跃 Worker 投影兼容。任务、关联动态及相关标签变化触发 `task.updated` 或 `project.updated`，按 SSE 游标补同步。重开任务由现有数据库触发器清空 `closed_at`、刷新 `updated_at` 并恢复活跃投影，可继续挂接新设备执行和协作动态；不重启或停止原设备进程。
 
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
-| list_project_tasks | `project_code?,project_id?,bot_id?,status?,session_id?,current_session_only?`；status 为空或 active 时查活跃任务，all 含已关闭历史，也可查 done/canceled；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。外部非共享项目轮次只读本派派，绑定只读项目按项目范围读取 |
-| create_project_task | `project_code,title,description?,summary?`；201 Task，负责派派、会话来自当前 Core 授权，初始 doing |
-| update_project_task | `task_id,title?,description?,summary?,status?`；仅负责派派，允许显式将 done/canceled 重开至 todo/doing/needs-you/blocked |
-| run_on_node / dispatch_worker | 新增 `task_id?`；同账号同项目且活跃，指定 project_code 未指定 task_id 时仅在来源会话该项目恰有一个活跃任务自动挂接 |
-| send_to_bot | `task_id?` 关联本次协作的父任务；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；`expect_reply?` 默认为 `true`，单向交办传 `false` |
+| list_project_tasks | `project_code?,project_id?,bot_id?,status?,session_id?,current_session_only?,task_id?,task_code?`；status 同 GET /tasks；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。外部非共享项目轮次只读本派派，绑定只读项目按项目范围读取 |
+| create_project_task | `project_code,title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 排队 |
+| update_project_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status`；仅负责派派，可将 done/canceled 重开至任一未完成状态，两个终态不能直接互换 |
+| run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；同账号同项目，指定 project_code 而省略任务时，仅在来源会话该项目恰有一个 in_progress 任务时自动挂接。显式关联 planned 返回 409，须先开始 |
+| send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |
 
 创建和更新（含重开）仅主人工作台直发的有效轮次或保持主人根源的受控协作/设备回执轮次开放；外部连接器、Webhook、定时任务及外部来源的派生轮次无权创建或更新任务。Core 在事务锁内复核授权与归属，父任务与动态的项目不得串扰。任务/项目事件仅 SSE 同步，不重复生成离线推送；消息、确认和执行回执沿用既有推送规则。

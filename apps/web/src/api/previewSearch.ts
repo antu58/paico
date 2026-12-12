@@ -1,4 +1,4 @@
-import type { Workspace } from "./models";
+import type { PreviewWorkspace } from "./previewAttachments";
 import { searchGroups, trimSearch, validSearchQuery, type SearchOptions, type SearchRange, type SearchResult } from "./search";
 import { RemoteRequestError } from "./remote";
 
@@ -57,7 +57,7 @@ type Ranked<T> = {rank: number; time: string; id: string; item: T};
 function sorted<T>(rows: Ranked<T>[], limit: number) {
   return rows.sort((a, b) => a.rank - b.rank || Date.parse(b.time) - Date.parse(a.time) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(0, limit).map(r => r.item);
 }
-export function previewSearch(workspace: Workspace, options: SearchOptions): SearchResult {
+export function previewSearch(workspace: PreviewWorkspace, options: SearchOptions): SearchResult {
   const query = trimSearch(options.q), scope = options.scope ?? "all", limit = options.limit ?? 20;
   if (!validSearchQuery(query) || !["all", ...searchGroups].includes(scope) ||
       !Number.isInteger(limit) || limit < 1 || limit > 50 ||
@@ -97,8 +97,18 @@ export function previewSearch(workspace: Workspace, options: SearchOptions): Sea
       ...workspace.groups.filter(g => belongs(g.direct_bot_ids) || workspace.projects.some(p => p.group_id === g.group_id && belongs(p.bot_ids)))
         .map(g => ({...g, id: g.group_id, kind: "group" as const, updated_at: g.updated_at ?? g.created_at ?? ""})),
     ];
+    const task = /^[Tt]-[0-9]+$/.test(query)
+      ? [...(workspace.tasks ?? workspace.projects.flatMap(p => p.tasks || [])), ...(workspace.closed_project_tasks ?? [])].find(t => t.code === query.toUpperCase())
+      : undefined;
     for (const e of entities) {
       const fields = [e.code ?? "", e.name, e.description, e.context_note ?? ""].map(redact), lower = fields.map(needle);
+      if (e.kind === "project" && task?.project_id === e.id) {
+        projects.push({rank: 0, time: e.updated_at, id: e.id, item: {
+          kind: e.kind, id: e.id, updated_at: e.updated_at, code: fields[0], name: fields[1], description: fields[2],
+          matched_field: "task_code", ...previewSnippet(redact(task.code+" "+task.title), folded)
+        }});
+        continue;
+      }
       if (!matches(lower.join("\n"), folded)) continue;
       const exact = lower.findIndex((f, i) => i <= 1 && f === phrase);
       const index = exact >= 0 ? exact : lower.findIndex(f => folded.some(term => f.includes(term)));

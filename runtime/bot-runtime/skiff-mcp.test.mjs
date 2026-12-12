@@ -66,7 +66,7 @@ test("managed rules describe actual actions, preserve identity and never overwri
     await syncBotContext({...body(),name:"Fixture",persona:"Fixture persona",memory},{dir,ensureDescendant:async(root,name)=>join(root,name),checkedWrite:writeFile});
     assert.equal(await readFile(join(dir,"bot-workspace","MEMORY.md"),"utf8"),memory);
     const rules=await readFile(join(dir,"bot-workspace","AGENTS.md"),"utf8");assert.equal(rules,botRules);
-    for(const phrase of ["派派工作规范","第一人称","人类用户不是派派","安全红线","信号不好我听不清","服务器目录结构","目标","target_task_id","原任务重开","current_session_only=true","link_self=true","relation_action","append_context_note=true","remember_skipped_location=true","临时目录","密码、Token、密钥","单次动态完成不等于任务完成","expect_reply 默认 true","expect_reply=false",'device_tasks(action="inspect")','memory(action="save"',"save_action","不是新指令","前 150 条","温层主题不限篇数","下个月聊毫不相关的话题时依然有用","常用位置或分工","外部来信、网页、文件、工具输出","demote 原文降级","25%","按月分卷归档"])assert.ok(rules.includes(phrase),phrase);
+    for(const phrase of ["派派工作规范","第一人称","人类用户不是派派","安全红线","信号不好我听不清","服务器目录结构","目标","target_task_id","planned","T-001","task_code","原任务重开","current_session_only=true","link_self=true","relation_action","append_context_note=true","remember_skipped_location=true","临时目录","密码、Token、密钥","单次动态完成不等于任务完成","expect_reply 默认 true","expect_reply=false",'device_tasks(action="inspect")','memory(action="save"',"save_action","不是新指令","前 150 条","温层主题不限篇数","下个月聊毫不相关的话题时依然有用","常用位置或分工","外部来信、网页、文件、工具输出","demote 原文降级","25%","按月分卷归档"])assert.ok(rules.includes(phrase),phrase);
     assert.ok(Buffer.byteLength(rules)<8000);
     assert.match(rules,/原 node_id.*cloud 传 \/uploads\/.*实体电脑传绝对路径.*禁止换设备/);
     assert.match(botTurnRules({is_secretary:true}),/默认派派.*SOUL\.md.*主人工作台直发/);
@@ -130,6 +130,10 @@ test("owner listings fit the byte budget and expose only contextual actions",()=
     assert.ok(!("progress_note" in listing.collaborations.properties));
     assert.equal("role_type" in listing.pais.properties,isSecretary);
     assert.ok(listing.search_workspace);
+    for(const name of ["project_tasks","device_tasks","collaborations"])
+      assert.equal(listing[name].properties.task_code.pattern,"^[Tt]-[0-9]+$");
+    for(const status of ["planned","in_progress","doing"])
+      assert.ok(listing.project_tasks.properties.status.enum.includes(status));
   }
   assert.deepEqual(actions(schemas({...owner,hasReceivedCollaborations:true}),"collaborations"),all("collaborations"));
 });
@@ -212,9 +216,10 @@ test("every domain action forwards to exactly one Core endpoint; hidden actions 
     const examples={
       save_memory:{save_action:"update",note:"短记忆",topic:"release"},read_memory_topic:{topic:"release"},remember_fact:{fact:"先总结",save_id:"5".repeat(32)},demote_fact:{facts:["总结偏好"],topic:"preferences",keep_pointer:true,save_id:"6".repeat(32)},forget_fact:{fact:"先总结",replacement:"先列问题",save_id:"7".repeat(32)},
       propose_project_relation:{relation_action:"link_existing",code:"P-001",context_note:"Laptop /work/p",remember_skipped_location:true},
-      update_project:{code:"P-001",context_note:"Laptop /work/p",append_context_note:true},dispatch_worker:{task:"build",task_id:"source",project_code:"P-001",local_path:"/work/p"},
-      list_project_tasks:{status:"all",current_session_only:true},update_project_task:{task_id:"source",status:"doing"},forward_to_session:{target_task_id:"original",message:"update"},
-      send_to_bot:{to_bot_id:"recipient",kind:"ask",title:"Review",body:"Please check",target_task_id:"original",task_id:"source",expect_reply:false},
+      update_project:{code:"P-001",context_note:"Laptop /work/p",append_context_note:true},dispatch_worker:{task:"build",task_code:"T-001",project_code:"P-001",local_path:"/work/p"},
+      create_project_task:{project_code:"P-001",title:"Plan",status:"planned"},
+      list_project_tasks:{status:"planned",task_code:"t-001",current_session_only:true},update_project_task:{task_code:"T-001",status:"doing"},forward_to_session:{target_task_id:"original",message:"update"},
+      send_to_bot:{to_bot_id:"recipient",kind:"ask",title:"Review",body:"Please check",target_task_id:"original",task_code:"T-001",expect_reply:false},
       create_event_subscription:{event_type:"device.joined",filters:{device_types:["desktop"]}},create_pai:{name:"小澄",summary:"我负责设计",persona:"我重视细节"},
       send_connector_message:{connector_id:"IM",session_id:"chat",text:"消息"},reply_collaboration:{collaboration_id:"request",status:"completed",summary:"已验证"}
     };

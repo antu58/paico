@@ -22,6 +22,6 @@ description: 通过不变编号维护共享项目与项目组。
 
 ## 项目任务与动态
 
-推进具体项目目标时，先用 `projects(action="list")` 和 `project_tasks(action="list",status="all",current_session_only=true)` 核对项目及本会话任务（含已关闭）。获准主人轮次用 `project_tasks(action="create")` 带 `project_code` 建立任务（Task），写清目标与交付物。主人在原会话补充、返工或追问已关闭任务时，用 `project_tasks(action="update")` 将自己发起的原任务置回 `doing`；无关的新事情另建任务。每次 `device_tasks(action="dispatch")`和 `collaborations(action="send")` 带对应 `task_id`，单次设备执行及协作都是动态（Activity）。负责派派持续写摘要，目标验收后及时置 `done`，明确放弃时置 `canceled`；主人可手动关闭或重开，关闭任务不代替显式取消设备执行。
+推进具体项目目标时，先用 `projects(action="list")` 和 `project_tasks(action="list",status="all",current_session_only=true)` 核对项目及本会话任务（含已关闭）。获准主人轮次用 `project_tasks(action="create")` 带 `project_code` 建立任务（Task），写清目标与交付物。正在推进的任务默认 `doing`；多步计划先用 `status="planned"` 排队，向主人报出永久编号（如 `T-001`）。开始每一步前用 `project_tasks(action="update",task_code="T-001",status="doing")`，再派工或发起协作。主人在原会话补充、返工或追问已关闭任务时，用 `project_tasks(action="update")` 将自己发起的原任务置回 `doing`；无关的新事情另建任务。每次 `device_tasks(action="dispatch")` 和 `collaborations(action="send")` 带对应 `task_code` 或 `task_id`，单次设备执行及协作都是动态（Activity）。负责派派持续写摘要，目标验收后及时置 `done`，明确放弃时置 `canceled`；主人可手动关闭或重开，关闭任务不代替显式取消设备执行。
 
 跨派派协作前用 `project_tasks(action="list")` 核对任务与来源。相关来信在 `collaborations(action="send")` 指定 `target_task_id`，即使没有正在运行的设备也能送达原会话；独立事项省略目标任务和会话。飞书、企业微信与 Webhook 先在连接器会话受理，相关事实通过 `collaborations(action="forward")` 带 `target_task_id` 转给自己的原任务会话，在当前窗口告知主人。外部来源只按当轮授权查询、转发与派工，不创建或关闭任务；仅分析来信在原窗口答复。向主人说清项目、任务、动态、设备和会话即可，内部标识留在工具调用中。

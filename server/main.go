@@ -547,6 +547,9 @@ func (a *app) routes() []route {
 	}
 	add("GET", base+"/tasks", "listTasks", a.listTasks)
 	add("GET", base+"/projects/{id}/tasks", "listProjectTasks", a.listTasks)
+	add("POST", base+"/projects/{id}/tasks", "createProjectTask", a.createOwnerTask)
+	add("POST", base+"/tasks/{id}/start", "startTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "start") })
+	add("POST", base+"/tasks/{id}/done", "doneTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "done") })
 	add("PATCH", base+"/tasks/{id}", "updateTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") })
 	add("POST", base+"/tasks/{id}/complete", "completeTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "done") })
 	add("POST", base+"/tasks/{id}/cancel", "cancelTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "canceled") })

@@ -4232,7 +4232,41 @@ body:has(.task-action-menu) > .toast:not(.notification-toast) { opacity:0; }
 .structured-task-clickable::after { content:""; position:absolute; inset:0; border-radius:8px; }
 .structured-task-clickable:focus-visible::after { outline:2px solid var(--accent); outline-offset:1px; }
 .structured-task:has(.structured-task-clickable:hover) { border-color:var(--line-strong); }
-.structured-task .task-more { position:relative; z-index:1; }
+.structured-task .task-more, .structured-task .task-start, .structured-task .task-project { position:relative; z-index:1; }
+.task-code {
+  flex:none; display:inline-block; padding:0 4px; border:1px solid var(--line); border-radius:4px;
+  color:var(--muted); background:var(--sidebar); white-space:nowrap;
+  font:500 11px/16px ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+.structured-task .task-start,.structured-task .task-project {
+  border-radius:5px; min-height:25px; color:var(--muted); font-size:12px; padding:4px 7px;
+}
+.structured-task .task-start {
+  flex:none; display:inline-flex; gap:5px; align-items:center; border:1px solid var(--line); color:var(--text);
+}
+.project-card .task-start span { display:none; }
+.structured-task .task-project { max-width:30%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.structured-task .task-start:hover,.structured-task .task-project:hover { background:var(--hover); color:var(--text); }
+.structured-task-list + .project-task-label { margin-top:6px; }
+.workspace-tasks { max-width:900px; margin:auto; }
+.task-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px; }
+.task-filters { display:flex; gap:2px; padding:2px; border:1px solid var(--line); background:var(--sidebar); border-radius:8px; }
+.task-filters button { padding:6px 10px; border:1px solid transparent; border-radius:6px; font-size:12px; color:var(--muted); }
+.task-filters button[aria-pressed=true] { background:var(--surface); border-color:var(--line); color:var(--text); }
+.task-filters button:hover { color:var(--text); }
+.task-search { display:flex; align-items:center; gap:6px; color:var(--muted); border:1px solid var(--line); border-radius:7px; background:var(--surface); padding:0 9px; }
+.task-search:focus-within { border-color:var(--accent); }
+.task-search input[type="search"] { padding:0; margin:0; width:226px; min-width:0; height:32px; font-size:12px; color:var(--text); border:0; background:transparent; }
+.task-search input[type="search"]:focus { box-shadow:none; outline:none; }
+@media(max-width:767px) {
+  .projects-top .task-view-switch span { display:none; }
+  .task-search, .task-search input[type="search"] { width:100%; }
+  .task-filters button { min-height:36px; padding:5px 7px; }
+  .structured-task .task-start,.structured-task .task-more { min-height:36px; min-width:32px; }
+  .workspace-tasks .structured-task-head { flex-wrap:wrap; }
+  .workspace-tasks .structured-task-link { flex:1 1 55%; }
+  .workspace-tasks .task-project { order:1; max-width:100%; margin-left:17px; flex-basis:100%; text-align:left; }
+}
 /* Keep feedback outside the detail drawer's controls on wide screens. */
 @media(min-width:1100px) {
   body:has(.drawer-wide[open] .project-drawer) .toast {

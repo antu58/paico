@@ -58,11 +58,14 @@ def verify(tmp, race):
         # Retry each step before advancing. Even the receipt timestamp and
         # sequence must survive; fix only pg_dump's random psql safety marker.
         dump = [*compose, 'exec', '-T', 'postgres', 'pg_dump', '--restrict-key=SkiffContract', '-U', 'skiff']
-        facts = [*dump, '-a', '-t', 'domain_event_*', '-t', 'schema_migrations', '-d', 'upgraded']
+        facts = [*dump, '-a', '-t', 'domain_event_*', '-t', 'schema_migrations', '-t', 'items', '-t', 'project_code_counters', '-d', 'upgraded']
         ops = ROOT/'deploy/dev/ops'
         for script in ('event-platform-outbox-inbox.sql', 'session-intent-receipts.sql',
                        'collaboration-expect-reply.sql', 'arch-hardening-p0-p1.psql',
-                       'user-cli-auth.psql', 'retire-fuel-and-builtin-pi.psql'):
+                       'user-cli-auth.psql', 'retire-fuel-and-builtin-pi.psql',
+                       'symmetric-file-uploads.psql', 'task-codes-and-planned.psql'):
+            if script == 'task-codes-and-planned.psql':
+                sql('upgraded', b"INSERT INTO items(user_id,id,title) VALUES ('u','b','second'),('u','a','first');")
             upgrade = (ops/script).read_bytes()
             if script == 'arch-hardening-p0-p1.psql':
                 # psql reads stdin here and cannot resolve a host-relative include.
@@ -75,6 +78,7 @@ def verify(tmp, race):
                           '-c', "SELECT checksum FROM schema_migrations WHERE version='001_initial.sql'").decode().strip()
         assert checksum == hashlib.sha256(current).hexdigest()
         sql('upgraded', b"DO $$ BEGIN IF NOT EXISTS(SELECT FROM domain_event_outbox WHERE message_id='m' AND published_at IS NULL) OR NOT EXISTS(SELECT FROM domain_event_inbox WHERE message_id='p') THEN RAISE EXCEPTION 'lost legacy rows'; END IF; END $$;")
+        sql('upgraded', b"DO $$ BEGIN IF NOT EXISTS(SELECT FROM items WHERE user_id='u' AND id='a' AND code='T-001') OR NOT EXISTS(SELECT FROM project_code_counters WHERE user_id='u' AND prefix='T' AND last_number=2) THEN RAISE EXCEPTION 'task backfill mismatch'; END IF; END $$;")
         dumps = [output(*dump, '-s', '-d', name) for name in ('fresh','upgraded')]
         assert dumps[0] == dumps[1], 'pg_dump schema mismatch'
         print(f'PASS double upgrade vs fresh: {len(dumps[0])} identical bytes, sha256 {hashlib.sha256(dumps[0]).hexdigest()}', flush=True)

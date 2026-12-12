@@ -1,9 +1,9 @@
-import { ProjectTasks, hasStructuredTasks } from "./ProjectTasks";
+import { ProjectTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
 import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Folder, LoaderCircle, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Folder, ListTodo, LoaderCircle, Plus, X } from "lucide-react";
 import type { Bot, Node, Project, ProjectActiveTask, ProjectGroup, Workspace, MemberRelation, SkiffApi } from "../api/models";
 import { memberSummary } from "../api/bootstrap";
 import type { Mutate } from "./BotView";
@@ -96,6 +96,7 @@ export function ProjectsGrid({
   mutate: Mutate;
 }) {
   const zh = lang === "zh";
+  const [showTasks,setShowTasks]=useState(false);
   const cards = [
     ...state.groups.map((g) => ({ kind: "group" as const, data: g })),
     ...state.projects
@@ -107,19 +108,24 @@ export function ProjectsGrid({
   return (
     <div className="projects-page">
       <header className="projects-top workspace-page-header">
-        <h1 className="workspace-page-title">{zh ? "项目" : "Projects"}</h1>
+        <h1 className="workspace-page-title">{showTasks?(zh?"任务":"Tasks"):(zh?"项目":"Projects")}</h1>
         <div className="actions">
-          <button className="secondary" onClick={newGroup}>
+          <button className="secondary task-view-switch" onClick={()=>setShowTasks(!showTasks)}
+            aria-label={showTasks?(zh?"项目视图":"Project view"):(zh?"任务视图":"Task view")}>
+            {showTasks?<Folder size={15}/>:<ListTodo size={15}/>}<span>{showTasks?(zh?"项目":"Projects"):(zh?"任务":"Tasks")}</span>
+          </button>
+          {!showTasks&&<><button className="secondary" onClick={newGroup}>
             {zh ? "新建项目组" : "New Group"}
           </button>
           <button className="primary" onClick={newProject}>
             <Plus size={15} />
             {zh ? "新建项目" : "New Project"}
-          </button>
+          </button></>}
           {notificationEntry}
         </div>
       </header>
-      <div className="projects-scroll">
+      <div className="projects-scroll" key={String(showTasks)}>
+        {showTasks?<WorkspaceTasks state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
         <div className="projects-grid">
           {cards.map((card) => {
             const group = card.kind === "group" ? card.data : undefined,
@@ -158,6 +164,7 @@ export function ProjectsGrid({
             {zh ? "还没有项目" : "No projects yet"}
           </p>
         )}
+        </>}
       </div>
     </div>
   );
@@ -268,7 +275,7 @@ function Info({
   );
 }
 export function ProjectDrawer({
-  project,
+  project, focusCode,
   group,
   state,
   lang,
@@ -284,6 +291,7 @@ export function ProjectDrawer({
   newProject,
 }: {
   project?: Project;
+  focusCode?: string;
   group?: ProjectGroup;
   state: Workspace;
   lang: Lang;
@@ -347,7 +355,7 @@ export function ProjectDrawer({
         >
           {project ? (
             <ProjectDetail
-              project={project}
+              project={project} focusCode={focusCode}
               state={state}
               lang={lang}
               mutate={mutate}
@@ -377,7 +385,7 @@ export function ProjectDrawer({
   );
 }
 function ProjectDetail({
-  project,
+  project, focusCode,
   state,
   lang,
   mutate,
@@ -389,6 +397,7 @@ function ProjectDetail({
   listProjectActiveTasks,
 }: {
   project: Project;
+  focusCode?: string;
   state: Workspace;
   lang: Lang;
   mutate: Mutate;
@@ -416,7 +425,7 @@ function ProjectDetail({
   }, [project.project_id, listProjectActiveTasks]);
   const tasks = project.active_tasks === initialTasks ? detailTasks ?? initialTasks : project.active_tasks;
   return (<>
-    {hasStructuredTasks(project,state)?<DrawerSection title={zh?"任务":"Tasks"}><ProjectTasks project={project} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask}/></DrawerSection>:Boolean(tasks?.length) && <DrawerSection title={zh ? "任务" : "Tasks"}>
+    {hasStructuredTasks(project,state)?<DrawerSection title={zh?"任务":"Tasks"} actions={<NewPlan project={project} lang={lang} mutate={mutate}/>}><ProjectTasks project={project} focusCode={focusCode} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask}/></DrawerSection>:Boolean(tasks?.length) && <DrawerSection title={zh ? "任务" : "Tasks"}>
       <ActiveTasks tasks={tasks} nodes={state.nodes} lang={lang} openTask={openTask}/>
     </DrawerSection>}
     <Info data={project} lang={lang} save={(name,description)=>save({name,description})}/>

@@ -3372,10 +3372,36 @@ describe("stage 2 projects and workspace configuration",()=>{
   function fixture(){
     const state=previewStage2("zh");localStorage.setItem("skiff.preview.v2",JSON.stringify(state));return state;
   }
+  it("separates planned tasks and lets owners find, start, create and cancel them",async()=>{
+    fixture(); await render(); await openProjects();
+    await click(host.querySelector<HTMLButtonElement>(".task-view-switch")!);
+    const view=host.querySelector(".workspace-tasks")!;
+    await click(button(view,"计划中"));
+    expect(view.querySelectorAll("[data-task-id]")).toHaveLength(2);
+    const search=view.querySelector<HTMLInputElement>("input[type=search]")!;
+    await typeText(search,"t-006");
+    expect(view.querySelectorAll(".task-code")).toHaveLength(1);
+    expect(card(view,"task-preview-plan").textContent).toContain("T-006");
+    await click(button(view,"开始执行"));
+    expect(card(view,"task-preview-plan")).toBeNull();
+    await click(button(view,"进行中 / 待处理"));
+    expect(card(view,"task-preview-plan").dataset.status).toBe("doing");
+    await click(card(view,"task-preview-plan").querySelector<HTMLButtonElement>(".task-project")!);
+    await click(button(drawer(),"新建计划"));
+    await typeText(modal().querySelector("input")!,"整理变更记录");
+    await click(button(modal(),"创建"));
+    const created=drawer().querySelector<HTMLElement>('[data-task-code="T-011"]')!;
+    expect(created.dataset.status).toBe("planned");
+    await menu(drawer(),created.dataset.taskId!);
+    await click(button(document,"取消任务"));
+    await click(button(modal(),"取消任务"));
+    await click(button(drawer(),"历史任务"));
+    expect(card(drawer(),created.dataset.taskId!).dataset.status).toBe("canceled");
+  });
   it("shows separate tasks and nested activity, supports edit, complete, cancel, source chat and history",async()=>{
     const state=fixture();state.projects[1]={...state.projects[1],tasks:undefined,activities:undefined};localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     await render();await openProjects();
-    expect(grid().querySelectorAll("[data-task-id]")).toHaveLength(3);
+    expect(grid().querySelectorAll("[data-task-id]")).toHaveLength(4);
     expect(card(grid(),"task-preview-release").textContent).toContain("研发 Mac");
     expect(card(grid(),"task-preview-release").textContent).toContain("动态");
     expect(card(grid(),"task-preview-config").textContent).toContain("需要你确认");
@@ -3386,7 +3412,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await typeText(modal().querySelector("textarea")!,"进展更新");
     await click(button(modal(),"保存"));
     expect(card(grid(),"task-preview-release").textContent).toContain("新的任务标题");
-    await openWeb();expect(drawer().querySelectorAll("[data-task-id]")).toHaveLength(3);
+    await openWeb();expect(drawer().querySelectorAll("[data-task-id]")).toHaveLength(4);
     await menu(drawer(),"task-preview-docs");await click(button(document,"标记完成"));
     expect(card(drawer(),"task-preview-docs")).toBeNull();
     await click(button(drawer(),"历史任务"));

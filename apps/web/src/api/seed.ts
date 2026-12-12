@@ -336,7 +336,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
   ],
   items: [
     {
-      item_id: "item-scope",
+      item_id: "item-scope", code:"T-008",
       title: "确认一期交付范围",
       description:
         "首期以 Web + 手机 PWA + Electron 桌面壳为主，暂不接入其他即时通讯平台。是否按此范围推进？",
@@ -352,7 +352,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       ],
     },
     {
-      item_id: "item-ui",
+      item_id: "item-ui", code:"T-009",
       title: "整理工作台交互骨架",
       description: "按六个主入口整理桌面与移动端界面。",
       bot_id: "bot-orange",
@@ -361,7 +361,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
       comments: [],
     },
     {
-      item_id: "item-foundation",
+      item_id: "item-foundation", code:"T-010",
       title: "完成技术选型",
       description: "确定 Web + Electron + Go 的技术架构。",
       bot_id: "bot-orange",

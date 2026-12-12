@@ -422,6 +422,7 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 		case "projects":
 			require(a.projectAccess(ctx, tx, p, key, ""), 404, "project not found")
 			require(!exists(ctx, tx, "SELECT 1 FROM workers WHERE user_id=$1 AND project_id=$2 AND status IN ('queued','running','waiting_user')", p.UserID, key), 409, activeWorkersError)
+			require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
 			var code string
 			must(tx.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
 			exec(ctx, tx, "DELETE FROM workers WHERE user_id=$1 AND project_id=$2", p.UserID, key)
