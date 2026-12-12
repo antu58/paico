@@ -61,7 +61,7 @@ class CoreTest {
     }
     @Test fun cloudStorageFieldsSupportLargeValuesAndOlderServers() {
         val cloud = json("node_id" to "cloud", "name" to "Cloud", "online" to true,
-            "engines" to listOf("pi"), "storage_used_bytes" to 0L, "storage_quota_bytes" to 100_000_000_000L)
+            "engines" to listOf("codex"), "storage_used_bytes" to 0L, "storage_quota_bytes" to 100_000_000_000L)
         val node = Node.from(cloud)
         assertEquals(0L, node.storage_used_bytes)
         assertEquals(100_000_000_000L, node.storage_quota_bytes)
@@ -295,17 +295,12 @@ class CoreTest {
         assertEquals(409, (runCatching { r.confirmProjectRelation(chat.id, relation.proposal_id, "link_existing") }.exceptionOrNull() as ApiFailure).status)
     }
 
-    @Test fun nodeAgentProtectionAndCrudInPreview() = runBlocking {
+    @Test fun externalNodeAgentCrudInPreview() = runBlocking {
         val r = Repository(PreviewEndpoint(true), "preview@test")
         val desktop = r.load().nodes.single { it.node_id == "demo-mac" }
-        val builtin = desktop.agents.single { it.is_builtin }
-        assertFalse(builtin.ready)
-        assertTrue(runCatching { r.deleteAgent(desktop.node_id, builtin) }.isFailure)
-        r.saveAgent(desktop.node_id, builtin.copy(name = "changed", model = "preview/default", thinking = "high"))
-        val configured = r.load().nodes.single { it.node_id == desktop.node_id }.agents.single { it.is_builtin }
-        assertEquals(builtin.name, configured.name)
-        assertEquals("preview/default", configured.model)
-        assertEquals("high", configured.thinking)
+        assertEquals(setOf("codex", "agy"), desktop.detailAgents.map { it.engine }.toSet())
+        val empty = r.load().nodes.single { it.node_id == "demo-no-cli" }
+        assertTrue(empty.agents.isEmpty())
         r.saveAgent(desktop.node_id, NodeAgent(name = "External", engine = "claude"))
         val external = r.load().nodes.single { it.node_id == desktop.node_id }.agents.single { it.engine == "claude" }
         r.saveAgent(desktop.node_id, external.copy(enabled = false))

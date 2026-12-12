@@ -47,7 +47,7 @@ class AuditClosureTest {
         assertTrue(session.pendingItem(message, item))
         assertFalse(session.pendingItem(message, item.copy(status = "done")))
         listOf("confirmed", "canceled", "expired").forEach { assertFalse(session.pendingItem(message.copy(card_status = it), item)) }
-        val route = ExecutionRoute("node_offline", "Choose again", options = listOf(RouteOption("cloud", "Cloud", true, listOf("pi"))))
+        val route = ExecutionRoute("node_offline", "Choose again", options = listOf(RouteOption("cloud", "Cloud", true, listOf("codex"))))
         val older = Message("assistant", "Old", "old", execution_route = route, card_status = "expired")
         val current = Message("assistant", "New", "new", execution_route = route)
         val routeSession = session.copy(messages = listOf(older, current))
@@ -79,8 +79,9 @@ class AuditClosureTest {
         val repo = Repository(fixture, "test")
         val session = repo.createConversation("bot-1")
         repo.chat("bot-1", "Stable original task", session.id, execute = true)
-        val conflict = repo.confirmExecution(session.id, ExecutionConfirmation("demo-mac"))!!
+        val conflict = repo.confirmExecution(session.id, ExecutionConfirmation("demo-no-cli"))!!
         assertEquals("agent_unavailable", conflict.status)
+        assertNull(conflict.engine)
         assertTrue(conflict.options.orEmpty().any { it.id == "cloud" && it.online })
         val previousSize = repo.conversationMessages(session.id).size
         assertNull(repo.confirmExecution(session.id, ExecutionConfirmation("cloud")))

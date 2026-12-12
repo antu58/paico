@@ -107,6 +107,8 @@ final class SkiffUITests: XCTestCase {
         app.launch()
         openCloud()
         XCTAssertTrue(element("cloud-platform-models").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["preview-fast"].exists)
+        XCTAssertTrue(app.staticTexts["preview-pro"].exists)
         XCTAssertFalse(button("cloud-add-agent").exists)
         XCTAssertFalse(element("cloud-chat-model").exists)
         screenshot("Cloud platform en-light")
@@ -1634,8 +1636,11 @@ final class SkiffUITests: XCTestCase {
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let storage = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", zh ? "个人空间" : "Personal space")).firstMatch
             if UIDevice.current.userInterfaceIdiom == .phone {
                 app.buttons["skiff-phone-tab-me"].tap()
+                XCTAssertTrue(storage.waitForExistence(timeout: 5))
+                screenshot("Stage3 profile cloud storage " + suffix)
             } else {
                 app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
             }
@@ -1647,6 +1652,7 @@ final class SkiffUITests: XCTestCase {
             let create = app.buttons["skiff-create-pat"]
             XCTAssertTrue(create.waitForExistence(timeout: 10))
             if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists) }
+            if UIDevice.current.userInterfaceIdiom != .phone { XCTAssertTrue(storage.waitForExistence(timeout: 5)) }
             screenshot("Stage3 account native " + suffix)
             let email = app.buttons["skiff-account-email"]
             XCTAssertTrue(email.exists)
@@ -2552,6 +2558,52 @@ final class SkiffUITests: XCTestCase {
 }
 
 final class NodeQuotaUITests: XCTestCase {
+    @MainActor func testDesktopCLIAbsenceAndAuthFailure() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        for (language, theme) in [("en", "light"), ("zh", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme]
+            app.launch()
+            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            let spare = app.buttons["skiff-node-row-preview-no-cli"]
+            XCTAssertTrue(spare.waitForExistence(timeout: 8))
+            if phone && !spare.isHittable { app.swipeUp() }
+            spare.tap()
+            let empty = app.descendants(matching: .any)["skiff-device-agents-empty"].firstMatch
+            XCTAssertTrue(empty.waitForExistence(timeout: 8))
+            XCTAssertTrue(empty.label.contains(zh ? "未安装智能体" : "No agents installed"))
+            XCTAssertTrue(empty.label.contains("+"))
+            screenshot("Desktop no CLI " + language + "-" + theme)
+            app.buttons["skiff-manage-agents"].tap()
+            for engine in ["codex", "claude", "gemini", "agy", "zcode"] {
+                let toggle = app.descendants(matching: .switch)["skiff-agent-toggle-" + engine].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+                XCTAssertFalse(toggle.isEnabled)
+            }
+            screenshot("Desktop CLI catalog " + language + "-" + theme)
+            app.buttons[zh ? "完成" : "Done"].tap()
+            if phone { app.buttons["skiff-nav-back"].tap() }
+            let mac = app.buttons["skiff-node-row-preview-mac"]
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            mac.tap()
+            app.buttons["skiff-manage-agents"].tap()
+            let gemini = app.descendants(matching: .switch)["skiff-agent-toggle-gemini"].firstMatch
+            XCTAssertTrue(gemini.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts[zh ? "请先在本机登录" : "Sign in on this device first"].exists)
+            XCTAssertEqual(gemini.value as? String, "1")
+            screenshot("Desktop CLI auth required " + language + "-" + theme)
+            gemini.tap() // An already enabled CLI can still be turned off.
+            let blocked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: gemini)
+            XCTAssertEqual(XCTWaiter.wait(for: [blocked], timeout: 5), .completed)
+            XCTAssertEqual(gemini.value as? String, "0")
+        }
+    }
+
     @MainActor func testDeviceStorageTerminologyMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2581,7 +2633,7 @@ final class NodeQuotaUITests: XCTestCase {
                     XCTAssertTrue(storage.waitForExistence(timeout: 8))
                     XCTAssertTrue(storage.label.hasPrefix(label + " "), storage.label)
                 }
-                XCTAssertEqual(app.staticTexts["skiff-agent-default-cloud-pi"].label, zh ? "默认执行" : "Default")
+                XCTAssertEqual(app.staticTexts["skiff-agent-default-cloud-codex"].label, zh ? "默认执行" : "Default")
                 screenshot("Device storage " + language + "-" + theme)
                 if !phone {
                     let global = app.buttons["skiff-global-search"]
@@ -2622,14 +2674,14 @@ final class NodeQuotaUITests: XCTestCase {
             let cloud = app.buttons["skiff-node-row-cloud"]
             XCTAssertTrue(cloud.waitForExistence(timeout: 8))
             cloud.tap()
-            let builtinMenu = app.buttons["skiff-agent-menu-cloud-pi"]
+            let codexMenu = app.buttons["skiff-agent-menu-cloud-codex"]
             let agyMenu = app.buttons["skiff-agent-menu-cloud-agy"]
-            let builtinDefault = app.staticTexts["skiff-agent-default-cloud-pi"]
+            let codexDefault = app.staticTexts["skiff-agent-default-cloud-codex"]
             let agyDefault = app.staticTexts["skiff-agent-default-cloud-agy"]
-            XCTAssertTrue(builtinMenu.waitForExistence(timeout: 8) && agyMenu.exists)
-            XCTAssertEqual(app.staticTexts["skiff-agent-name-cloud-pi"].label, zh ? "默认" : "Default")
+            XCTAssertTrue(codexMenu.waitForExistence(timeout: 8) && agyMenu.exists)
+            XCTAssertEqual(app.staticTexts["skiff-agent-name-cloud-codex"].label, "Codex")
             XCTAssertEqual(app.staticTexts["skiff-agent-name-cloud-agy"].label, "Agy")
-            XCTAssertTrue(builtinDefault.exists)
+            XCTAssertTrue(codexDefault.exists)
             XCTAssertFalse(agyDefault.exists)
             XCTAssertFalse(app.buttons["skiff-manage-agents"].exists)
             XCTAssertTrue(app.buttons["skiff-node-more"].exists)
@@ -2671,7 +2723,7 @@ final class NodeQuotaUITests: XCTestCase {
             screenshot("Cloud agent menu " + suffix)
             setDefault.tap()
             XCTAssertTrue(agyDefault.waitForExistence(timeout: 5))
-            XCTAssertFalse(builtinDefault.exists)
+            XCTAssertFalse(codexDefault.exists)
             agyMenu.tap()
             XCTAssertTrue(edit.waitForExistence(timeout: 5))
             XCTAssertFalse(setDefault.exists)
@@ -2685,7 +2737,7 @@ final class NodeQuotaUITests: XCTestCase {
                 model.tap()
                 let option = app.buttons["agy-reasoning"]
                 XCTAssertTrue(option.waitForExistence(timeout: 5))
-                XCTAssertFalse(app.buttons["preview/standard"].exists)
+                XCTAssertFalse(app.buttons["codex-standard"].exists)
                 option.tap()
                 thinking.tap()
                 let max = app.buttons[zh ? "最大" : "Max"]
@@ -2701,26 +2753,26 @@ final class NodeQuotaUITests: XCTestCase {
                 app.buttons[zh ? "取消" : "Cancel"].tap()
                 XCTAssertTrue(model.waitForNonExistence(timeout: 5))
             }
-            builtinMenu.tap()
+            codexMenu.tap()
             XCTAssertTrue(setDefault.waitForExistence(timeout: 5))
             XCTAssertFalse(delete.exists)
             setDefault.tap()
-            XCTAssertTrue(builtinDefault.waitForExistence(timeout: 5))
+            XCTAssertTrue(codexDefault.waitForExistence(timeout: 5))
             XCTAssertFalse(agyDefault.exists)
             if language == "zh" && theme == "light" {
-                builtinMenu.tap()
+                codexMenu.tap()
                 XCTAssertTrue(edit.waitForExistence(timeout: 5))
                 XCTAssertFalse(setDefault.exists || delete.exists)
                 edit.tap()
                 XCTAssertTrue(model.waitForExistence(timeout: 5))
                 model.tap()
-                XCTAssertTrue(app.buttons["preview/reasoning"].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["codex-reasoning"].waitForExistence(timeout: 5))
                 XCTAssertFalse(app.buttons["agy-standard"].exists)
-                app.buttons["preview/reasoning"].tap()
-                screenshot("Cloud managed editor " + suffix)
+                app.buttons["codex-reasoning"].tap()
+                screenshot("Cloud Codex editor " + suffix)
                 app.buttons["保存"].tap()
                 XCTAssertTrue(model.waitForNonExistence(timeout: 5))
-                XCTAssertTrue(app.staticTexts["skiff-agent-model-cloud-pi"].label.contains("preview/reasoning"))
+                XCTAssertTrue(app.staticTexts["skiff-agent-model-cloud-codex"].label.contains("codex-reasoning"))
             }
             app.terminate()
         }

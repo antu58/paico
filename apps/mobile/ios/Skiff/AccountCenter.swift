@@ -433,23 +433,12 @@ private struct AccountCenterForm: View {
                         }
                     }
 
-                    if showsWorkspaceUsage {
+                    if showsWorkspaceUsage,
+                       let cloud = state.workspace.nodes.first(where: \.isCloud),
+                       let usage = cloud.storageUsageLabel(p) {
                         VStack(alignment: .leading, spacing: 8) {
                             SkiffSectionHeader(p.text("用量", "Usage"))
-                            SkiffGroupedCard {
-                                if let cloud = state.workspace.nodes.first(where: \.isCloud), let usage = cloud.storageUsageLabel(p) {
-                                    PersonalCloudStorage(node: cloud, usage: usage)
-                                        .padding(14)
-                                }
-                                if let usage = state.workspace.account?.llm_usage {
-                                    if state.workspace.nodes.first(where: \.isCloud)?.storageUsageLabel(p) != nil {
-                                        SkiffHairlineDivider()
-                                    }
-                                    SkiffLabeledValueRow(label: p.text("今日 Token", "Today’s tokens"), value: tokenUsage(usage.today_tokens, limit: usage.daily_token_limit))
-                                    SkiffHairlineDivider()
-                                    SkiffLabeledValueRow(label: p.text("本月 Token", "This month’s tokens"), value: tokenUsage(usage.month_tokens, limit: usage.monthly_token_limit))
-                                }
-                            }
+                            SkiffGroupedCard { PersonalCloudStorage(node: cloud, usage: usage).padding(14) }
                         }
                     }
 
@@ -499,9 +488,6 @@ private struct AccountCenterForm: View {
         .accountError(Binding(get: { model.sheet == nil ? model.error : nil }, set: { model.error = $0 }), p: p)
     }
 
-    private func tokenUsage(_ used: Int64, limit: Int64?) -> String {
-        used.formatted() + " / " + (limit?.formatted() ?? p.text("不限额", "Unlimited"))
-    }
     private func contactRow(_ kind: String, _ value: String?, _ verified: Bool) -> some View {
         NavigationLink {
             AccountContactView(model: model, kind: kind)

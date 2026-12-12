@@ -1,19 +1,11 @@
 package com.skiff.mobile
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Rule
@@ -24,13 +16,13 @@ import org.junit.runner.RunWith
 class AgentConfigurationUiTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun managedModelAndThinkingChoicesFilterToCapabilities() {
+    @Test fun probedModelAndThinkingChoicesFilterToCapabilities() {
         val english = mutableStateOf(true)
         val modelName = mutableStateOf("provider/default")
         val thinking = mutableStateOf("low")
-        val catalog = ManagedModels(listOf("provider/default", "provider/another"), "provider/default",
+        val catalog = AgentModelCatalog(listOf("provider/default", "provider/another"), "provider/default",
             listOf(ModelCapability("provider/default", supported_thinking_levels = listOf("low", "high"), default_thinking = "low"),
-                ModelCapability("provider/another", supported_thinking_levels = listOf("medium", "xhigh"), default_thinking = "medium")))
+                ModelCapability("provider/another", supported_thinking_levels = listOf("medium", "xhigh"), default_thinking = "medium")), "low")
         compose.setContent {
             LinearTheme(dark = true) {
                 Column {
@@ -53,19 +45,4 @@ class AgentConfigurationUiTest {
         compose.runOnIdle { assertEquals("medium", thinking.value) }
     }
 
-    @Test fun tokenUsageShowsUnlimitedAndDisabledWithoutCredentialEntry() {
-        val english = mutableStateOf(true)
-        compose.setContent {
-            LinearTheme(dark = false) {
-                LlmUsageLine(LlmUsage(12, 45, null, 100, false), english.value)
-            }
-        }
-        compose.onNodeWithText("Model usage (UTC)").assertIsDisplayed()
-        compose.onNodeWithText("Today tokens: 12 / Unlimited").assertIsDisplayed()
-        compose.onNodeWithText("Model access disabled").assertIsDisplayed()
-        compose.runOnIdle { english.value = false }
-        compose.onNodeWithText("模型用量（UTC）").assertIsDisplayed()
-        compose.onNodeWithText("今日 Token：12 / 不限额").assertIsDisplayed()
-        compose.onNodeWithText("模型访问已禁用").assertIsDisplayed()
-    }
 }

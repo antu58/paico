@@ -5,8 +5,6 @@ import com.google.gson.annotations.SerializedName
 import java.time.Instant
 import java.util.UUID
 
-data class LlmUsage(val today_tokens: Long, val month_tokens: Long, val daily_token_limit: Long? = null,
-                    val monthly_token_limit: Long? = null, val enabled: Boolean)
 data class CloudUsage(val quota_bytes:Long, val bot_used_bytes:Long, val worker_used_bytes:Long, val used_bytes:Long, val free_bytes:Long) {
     fun widths(width:Float, minimum:Float):List<Float> {
         val values = listOf(bot_used_bytes,worker_used_bytes,free_bytes).map { it.coerceAtLeast(0) }
@@ -17,7 +15,7 @@ data class CloudUsage(val quota_bytes:Long, val bot_used_bytes:Long, val worker_
         return values.map { if (it == 0L) 0f else floor + ((width - count * floor) * it / sum).toFloat() }
     }
 }
-data class Account(val subject: String, val user_id: String, val email: String = "", val llm_usage: LlmUsage? = null, val cloud_storage: CloudUsage? = null)
+data class Account(val subject: String, val user_id: String, val email: String = "", val cloud_storage: CloudUsage? = null)
 data class Bot(val id: String, val name: String, val persona: String = "", val model: String = "",
                val thinking: String = "off", val default_node_id: String = "cloud", val default_engine: String = "",
                val memory: String = "", val skills: Set<String> = emptySet(), val kind: String = "project",
@@ -27,7 +25,7 @@ data class Bot(val id: String, val name: String, val persona: String = "", val m
                val last_engine: String? = null, val last_node_id: String? = null,
                val worker_model: String = "", val worker_thinking: String = "",
                val summary: String = "", val project_relations: List<ProjectRelation> = emptyList(),
-               val connectors: List<Connector> = emptyList(), val chat_engine:String = "pi", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "") {
+               val connectors: List<Connector> = emptyList(), val chat_engine:String = "", val chat_model:String = "", val chat_thinking:String = "", val deletingAt:String = "") {
     val avatarId get() = if (protected && avatar.isBlank()) SoftAvatarCatalog.ELLA_ID else avatar
     val protected get() = kind == "secretary"
     fun displayName(english: Boolean): String =
@@ -47,15 +45,14 @@ data class Bot(val id: String, val name: String, val persona: String = "", val m
             last_engine = row.str("last_engine").ifBlank { null }, last_node_id = row.str("last_node_id").ifBlank { null },
             worker_model = row.str("worker_model"), worker_thinking = row.str("worker_thinking"),
             summary = row.str("summary"), project_relations = row.rows("project_relations").map(ProjectRelation::from),
-            chat_engine = row.str("chat_engine").ifBlank { "pi" }, chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
+            chat_engine = row.str("chat_engine"), chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
             connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"))
     }
 }
-data class NodeAgent(val id: String = "", val engine: String = "pi", val name: String = "", val command: String = "",
-                     val enabled: Boolean = true, val is_builtin: Boolean = false, val auth_status: String = "not_required",
+data class NodeAgent(val id: String = "", val engine: String = "", val name: String = "", val command: String = "",
+                     val enabled: Boolean = true, val auth_status: String = "not_required",
                      val ready: Boolean = false, val quota: AgentQuota? = null,
                      val model: String? = null, val thinking: String? = null, val reason: String? = null) {
-    val builtIn get() = is_builtin || engine == "builtin_pi"
     companion object {
         fun from(row: JsonObject): NodeAgent {
             // Optional telemetry must never invalidate the existing Agent record.
@@ -95,14 +92,13 @@ data class AgentProbe(val engine: String, val found: Boolean, val runnable: Bool
     }
 }
 internal enum class AgentAvailability { Available, Unavailable, NotInstalled }
-internal val externalAgents = listOf("codex" to "Codex", "claude" to "Claude Code", "agy" to "Agy", "pi" to "Pi", "zcode" to "ZCode")
+internal val externalAgents = listOf("codex" to "Codex", "claude" to "Claude Code", "gemini" to "Gemini", "agy" to "Agy", "zcode" to "ZCode")
 internal fun Node.agentAvailability(engine: String) = agent_probes.firstOrNull { it.engine == engine }?.state ?: AgentAvailability.NotInstalled
 internal fun Node.canManageExternalAgents(): Boolean =
     !isCloud && !isTemporary && owned != false && supports_agents && device_type in setOf("desktop", "server")
-internal fun Node.externalAgent(engine: String) = agents.firstOrNull { it.engine == engine && !isBuiltin(it) }
-internal fun Node.builtinAgent(engine: String) = agents.firstOrNull { it.engine == engine && isBuiltin(it) }
+internal fun Node.externalAgent(engine: String) = externalRegistrations.firstOrNull { it.engine == engine }
 internal fun Node.canSetExternalAgent(engine: String, enabled: Boolean): Boolean =
-    canManageExternalAgents() && externalAgents.any { it.first == engine } && builtinAgent(engine) == null &&
+    canManageExternalAgents() && externalAgents.any { it.first == engine } &&
         if (enabled) online && agentAvailability(engine) == AgentAvailability.Available
         else externalAgent(engine)?.let { it.enabled && it.id.isNotBlank() } == true
 /** An explicitly selected Agent remains the target even after a live registry refresh removes it. */
@@ -136,9 +132,13 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
     val canTransfer get() = !isTemporary && !isCloud && owned == true && online && supports_file_transfer
     val canTerminal get() = !isTemporary && owned == true && online && supports_terminal
     val canDesktop get() = !isTemporary && owned == true && online && supports_remote_desktop
-    val defaultWorkerCandidates get() = agents.filter { it.enabled && !isBuiltin(it) }
-    fun isBuiltin(agent: NodeAgent) = agent.builtIn || (isCloud && agent.engine == "pi")
-    val detailAgents get() = agents.filter { isBuiltin(it) || it.enabled }.sortedByDescending(::isBuiltin)
+    val externalRegistrations get() = agents.filter { agent -> externalAgents.any { it.first == agent.engine } }
+    val detailAgents get() = externalRegistrations.filter { it.enabled }
+    val defaultWorkerCandidates get() = detailAgents
+    val readyWorkerEngine get(): String? {
+        val ready = engines.filter { engine -> externalAgents.any { it.first == engine } }
+        return default_worker_engine?.takeIf { it in ready } ?: ready.singleOrNull()
+    }
     companion object {
         fun from(row: JsonObject): Node {
             val id = row.str("node_id")
@@ -454,16 +454,8 @@ data class RouteCandidate(val engine: String, val name: String)
 data class ExecutionRoute(val status: String, val message: String, val node_id: String? = null, val node_name: String? = null,
                           val engine: String? = null, val options: List<RouteOption>? = null,
                           val model: String? = null, val thinking: String? = null, val candidates: List<RouteCandidate>? = null)
-data class ManagedModels(val ids: List<String>, val defaultModel: String?, val models: List<ModelCapability> = emptyList(),
-                         val defaultThinking: String = "") {
-    companion object {
-        fun from(row: JsonObject): ManagedModels {
-            val models = row.rows("data").map(ModelCapability::from).filter { it.id.isNotBlank() }.distinctBy { it.id }
-            return ManagedModels(models.map { it.id }, row.str("default_model").ifBlank { models.firstOrNull { it.is_default }?.id },
-                models, row.str("default_thinking"))
-        }
-    }
-}
+data class AgentModelCatalog(val ids: List<String>, val defaultModel: String?, val models: List<ModelCapability>,
+                             val defaultThinking: String)
 data class ExecutionConfirmation(val node: String, val engine: String? = null, val model: String? = null,
                                  val thinking: String? = null, val localPath: String? = null) {
     fun payload() = json("confirm" to true, "node_id" to node).apply {
@@ -855,10 +847,6 @@ class Repository(
         }
     }
     suspend fun chatResources() = objectAt("/chat-resources").rows("agents").map(AgentProbe::from)
-    suspend fun managedModels(): ManagedModels {
-        val catalog = objectAt("/llm/v1/models")
-        return ManagedModels.from(catalog)
-    }
     private fun resetCreditsPath(node: String, agent: String) = "/nodes/${enc(node)}/agents/${enc(agent)}/reset-credits"
     suspend fun resetCredits(node: String, agent: String): CodexResetCredits =
         CodexResetCredits.from(objectAt(resetCreditsPath(node, agent)))
@@ -886,7 +874,7 @@ class Repository(
     }
     suspend fun saveAgent(node: String, agent: NodeAgent) {
         val payload = json("model" to agent.model.orEmpty().trim(), "thinking" to agent.thinking.orEmpty())
-        if (agent.builtIn || node == "cloud") {
+        if (node == "cloud") {
             require(agent.id.isNotBlank())
         } else {
             payload.addProperty("name", agent.name)
@@ -916,7 +904,7 @@ class Repository(
         }
     }
     suspend fun deleteAgent(node: String, agent: NodeAgent) {
-        require(!agent.builtIn && node != "cloud")
+        require(node != "cloud" && externalAgents.any { it.first == agent.engine })
         delete("nodes/${enc(node)}/agents", agent.id)
     }
     suspend fun deleteNode(id: String) { require(id.isNotBlank()); delete("nodes", id) }

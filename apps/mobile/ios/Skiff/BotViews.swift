@@ -485,9 +485,6 @@ struct BotChat: View {
         .onChange(of: current != nil) { _, exists in
             if showsConversationToolbar, selected != nil, !exists { choose(nil) }
         }
-        .task(id: selected) {
-            if state.newChatDraft(for: selected) != nil { _ = try? await state.loadManagedModels() }
-        }
         .onChange(of: phase) { _, phase in
             if let selected {
                 if phase == .active && visible { activateIfVisible(selected) }
@@ -1753,8 +1750,7 @@ struct ExecutionRouteView: View {
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(SkiffTheme.ink)
             let options = route.options ?? state.workspace.nodes.filter {
-                let engine = $0.default_worker_engine ?? ($0.isCloud ? "pi" : $0.type == "desktop" ? "pi" : "")
-                return $0.supportsAgents && $0.online && $0.engines.contains(engine)
+                $0.supportsAgents && $0.online && $0.readyWorkerEngine != nil
             }.map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: $0.engines) }
             let online = options.filter(\.online)
             if route.status == "node_offline" { Text(p.text("设备离线", "The device is offline")).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted) }

@@ -20,7 +20,7 @@ class SyncDeltaTest {
                     path == "/api/me" -> json("subject" to "subject", "user_id" to "account")
                     path == "/api/v1/workspace" -> json("cursor" to "c1",
                         "nodes" to listOf(json("node_id" to "node", "name" to "Device", "device_type" to "desktop", "online" to false)),
-                        "sessions" to listOf(session("a"), session("b", engine = "pi")))
+                        "sessions" to listOf(session("a"), session("b", engine = "codex")))
                     path == "/api/v1/workspace/delta?since=c1&domains=nodes" ->
                         json("cursor" to "c2", "nodes" to listOf(json("node_id" to "node", "name" to "Device", "device_type" to "desktop", "online" to true)))
                     path == "/api/v1/workspace/delta?since=c2&session_ids=a" ->
@@ -40,7 +40,7 @@ class SyncDeltaTest {
         val updated = repo.load(online, sessionIds = setOf("a"), refreshIdentity = false)
         assertEquals("Answer", updated.sessions.single { it.id == "a" }.messages.single().text)
         assertEquals("agy", updated.sessions.single { it.id == "a" }.chatEngine)
-        assertEquals("pi", updated.sessions.single { it.id == "b" }.chatEngine)
+        assertEquals("codex", updated.sessions.single { it.id == "b" }.chatEngine)
         assertEquals(initial.sessions.single { it.id == "b" }, updated.sessions.single { it.id == "b" })
         assertEquals(online.nodes, updated.nodes)
         assertEquals(listOf("/api/me", "/api/v1/workspace", "/api/v1/workspace/delta?since=c1&domains=nodes",

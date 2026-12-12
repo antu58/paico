@@ -133,7 +133,7 @@ class Stage3Test {
         }, "preview")
         val node = repo.load().nodes.first { it.node_id == "demo-mac" }.copy(owned = false)
         val agent = node.agents.first { it.engine == "codex" }
-        val catalog = agentCatalog(node, agent, null)
+        val catalog = agentCatalog(node, agent)
         val first = effectiveModel(catalog, null)
         assertEquals("gpt-5.4", first)
         assertEquals("medium", effectiveThinking(catalog, first, null))

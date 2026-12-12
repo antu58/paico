@@ -61,7 +61,13 @@ class CloudPreferencesUiTest {
                 compose.onNodeWithTag("cloud-engine-codex").performClick()
                 waitForTag("cloud-device-code")
             } else {
-                compose.onNodeWithTag("cloud-callback").performTextInput("demo")
+                if (suffix == "en-light") {
+                    compose.onNodeWithTag("cloud-callback").performTextInput("invalid")
+                    compose.onNodeWithTag("cloud-submit-callback").performClick()
+                    compose.onNodeWithText("Check the callback link or authorization code, then try again.").assertIsDisplayed()
+                    captureUxScreenshot("cloud-auth-failure-$suffix")
+                    compose.onNodeWithTag("cloud-callback").performTextReplacement("demo")
+                } else compose.onNodeWithTag("cloud-callback").performTextInput("demo")
                 compose.onNodeWithTag("cloud-submit-callback").performClick()
             }
             compose.waitUntil(12_000) { state.workspace.cloudSetup?.loggedInCount == 1 }
@@ -110,6 +116,10 @@ class CloudPreferencesUiTest {
         openCloud()
         waitForTag("cloud-platform-models")
         compose.onNodeWithTag("cloud-platform-models").assertIsDisplayed()
+        compose.onNodeWithText("preview-fast").assertIsDisplayed()
+        compose.onNodeWithText("preview-pro").assertIsDisplayed()
+        org.junit.Assert.assertEquals("codex", model.workspace.cloudSetup?.chat?.engine)
+        org.junit.Assert.assertEquals("agy", model.workspace.cloudSetup?.exec?.engine)
         compose.onNodeWithTag("cloud-add-agent").assertDoesNotExist()
         compose.onNodeWithTag("cloud-chat-model").assertDoesNotExist()
         captureUxScreenshot("cloud-platform-en-light")

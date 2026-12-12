@@ -180,7 +180,8 @@ internal class PreviewCloud(private val mode: CloudPreviewMode) {
 
     fun catalog(): CloudCatalog {
         val platform = mode == CloudPreviewMode.Platform
-        val platformSelection = CloudSelection("pi", "preview-platform", "")
+        val platformChat = CloudSelection("codex", "preview-fast", "low")
+        val platformExec = CloudSelection("agy", "preview-pro", "high")
         val engines = if (platform) emptyList() else CloudEngine.entries.map { engine ->
             val signedIn = engine in logged
             CloudAgent(engine, engine.title, "cli_login", engine != CloudEngine.ZCode, signedIn, signedIn, signedIn,
@@ -193,7 +194,7 @@ internal class PreviewCloud(private val mode: CloudPreviewMode) {
         }
         val setup = CloudSetup(if (platform) "platform_managed" else "user_cli", !platform,
             "cli_login".takeUnless { platform }, !platform && (!completed || chat == null || exec == null),
-            platform || completed, logged.size, if (platform) platformSelection else chat, if (platform) platformSelection else exec)
+            platform || completed, logged.size, if (platform) platformChat else chat, if (platform) platformExec else exec)
         return CloudCatalog(setup, engines, engines.firstNotNullOfOrNull { it.recommendedChat }, engines.firstNotNullOfOrNull { it.recommendedExec })
     }
 

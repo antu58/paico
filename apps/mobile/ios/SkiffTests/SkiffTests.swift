@@ -139,7 +139,8 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertFalse(platform.setup.needsSetup)
         XCTAssertFalse(platform.setup.user_managed_models)
         XCTAssertTrue(platform.installed.isEmpty)
-        XCTAssertEqual(platform.setup.chat_selection?.engine, "pi")
+        XCTAssertEqual(platform.setup.chat_selection, .init(engine: "codex", model: "preview-fast", thinking: "low"))
+        XCTAssertEqual(platform.setup.exec_selection, .init(engine: "agy", model: "preview-pro", thinking: "high"))
         let fixture = PreviewCloudClient(.managed)
         let one = try await fixture.removeCloudAgent(.codex, confirm: false)
         XCTAssertFalse(one.setup.needsSetup)
@@ -1023,7 +1024,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 let bot = try JSONSerialization.jsonObject(with: JSONEncoder().encode(owner))
                 var payload: [String: Any] = ["bots": [bot], "nodes": [["node_id": localID, "name":"Phone", "online":true, "engines":[]]],
@@ -1092,7 +1092,6 @@ final class SkiffTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data":[]]))
             case "/api/v1/workspace":
                 let current = lock.withLock { snapshots += 1; return status }
                 var bot = Bot(id:"member", name:"Owner")
@@ -1427,7 +1426,6 @@ final class SkiffTests: XCTestCase {
             case ("GET", "/api/me"): return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
-            case ("GET", "/api/v1/llm/v1/models"): return (200, MockProtocol.json(["data": []]))
             case ("GET", "/api/v1/workspace"):
                 var snapshot: [String: Any] = [
                     "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": []]],
@@ -1490,7 +1488,6 @@ final class SkiffTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data()) // No ready/reconnect snapshot can mask the domain event.
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 var payload: [String: Any] = ["nodes": [["node_id": nodeID, "name": "Local", "online": true, "engines": []]]]
                 for key in ["bots", "items", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[key] = [] }
@@ -1705,7 +1702,6 @@ final class SkiffTests: XCTestCase {
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "fixture"]))
             case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Isolated device", "online": true, "engines": []]]]
                 for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
@@ -2062,7 +2058,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 let member = ["id": "b","name": "Bot","persona": "","model": "","thinking": "","default_engine": ""]
                 let sessions = ["s", "second"].map { ["id": $0,"bot_id": "b"] }
@@ -2144,7 +2139,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": subject, "user_id": subject]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 fullReads += 1
                 let sessions: [[String: Any]] = [["id": "origin","bot_id": "a","messages": [message]],
@@ -2207,7 +2201,7 @@ final class SkiffTests: XCTestCase {
         let bot = try XCTUnwrap(app.workspace.secretary)
         let created = await app.newConversation(bot.id)
         let id = try XCTUnwrap(created)
-        let sent = await app.send(bot: bot, conversation: id, message: "Review the release notes", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        let sent = await app.send(bot: bot, conversation: id, message: "Review the release notes", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
         XCTAssertTrue(sent)
         let started = await app.confirmExecution(sessionID: id, nodeID: "cloud")
         XCTAssertTrue(started)
@@ -2404,7 +2398,6 @@ final class SkiffTests: XCTestCase {
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
             case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
-            case ("GET", "/api/v1/llm/v1/models"): return (200, MockProtocol.json(["data": []]))
             case ("GET", "/api/v1/workspace"):
                 var payload: [String: Any] = ["bots": try raw([Bot(id: "member", name: "Member")]), "nodes": nodes, "notifications": try raw([notice])]
                 for name in ["items", "projects", "groups", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
@@ -2602,7 +2595,6 @@ final class SkiffTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.2)
                 sessions[2].markRead()
                 return (204, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sessions))
@@ -2904,7 +2896,6 @@ final class SkiffTests: XCTestCase {
             case ("POST", "/api/v1/nodes/register-device"): return (200, Data())
             case ("GET", "/api/v1/nodes"): return (200, MockProtocol.json(nodes))
             case ("GET", "/api/v1/transfers"): return (200, MockProtocol.json([]))
-            case ("GET", "/api/v1/llm/v1/models"): return (200, MockProtocol.json(["data": []]))
             case ("GET", "/api/v1/workspace"):
                 let bot = Bot(id: "secretary", name: "Secretary", kind: "secretary", is_protected: true, skill_ids: [hidden.id])
                 var payload: [String: Any] = ["bots": try raw([bot]), "nodes": nodes, "skills": try raw([hidden, manual] + [personal].compactMap { $0 })]
@@ -3114,7 +3105,7 @@ final class SkiffTests: XCTestCase {
 
         let created = await app.newConversation(member.id)
         let session = try XCTUnwrap(created)
-        let sent = await app.send(bot: member, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        let sent = await app.send(bot: member, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
         XCTAssertTrue(sent)
         let confirmed = await app.confirmExecution(sessionID: session, nodeID: "cloud")
         XCTAssertTrue(confirmed)
@@ -3340,11 +3331,11 @@ final class SkiffTests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token")
             switch request.url?.path {
             case "/api/logout": return (200, Data())
-            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "llm_usage": [
-                "today_tokens": sentEvent ? 42 : 1, "month_tokens": sentEvent ? 82 : 1, "daily_token_limit": 100, "monthly_token_limit": 1000, "enabled": true
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "cloud_storage": [
+                "quota_bytes": 100, "bot_used_bytes": sentEvent ? 41 : 0, "worker_used_bytes": 1,
+                "used_bytes": sentEvent ? 42 : 1, "free_bytes": sentEvent ? 58 : 99
             ]]))
             case "/api/v1/nodes/register-device": return (200, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 snapshotCount += 1
                 var nodes = [["node_id": localID, "name": "Local", "online": true, "engines": []] as [String: Any]]
@@ -3371,7 +3362,7 @@ final class SkiffTests: XCTestCase {
         var observedSchedule = false
         let observer = app.$workspace.sink { snapshot in
             observedPeer = observedPeer || snapshot.nodes.contains { $0.id == "peer" }
-            observedUsage = observedUsage || snapshot.account?.llm_usage?.today_tokens == 42
+            observedUsage = observedUsage || snapshot.account?.cloud_storage?.used_bytes == 42
             observedSchedule = observedSchedule || snapshot.schedules.contains(where: \.running)
         }
         defer { observer.cancel() }
@@ -3474,7 +3465,7 @@ final class SkiffTests: XCTestCase {
             ], default: nil, custom_input: nil)
         ], selections: nil, relation: .init(proposal_id: "proposal", action: "link_existing", code: "P-001", existing_name: "Design QA", name: "Design QA", relation_description: "Review design"))
         try await snapshot("Linear - Structured question card") { ScrollView { SessionQuestionView(sessionID: conversation.id, card: card, disabled: false).padding(12) } }
-        try await snapshot("Linear - Default Agent cloud managed") { NodeDetail(node: desktop) }
+        try await snapshot("Linear - Desktop CLI agents") { NodeDetail(node: desktop) }
         try await snapshot("Linear - Markdown code block") {
             ScrollView {
                 MarkdownText(content: "**Example**\n\n```swift\nlet title = \"Skiff\"\nprint(title)\n```\n")
@@ -3525,7 +3516,7 @@ final class SkiffTests: XCTestCase {
                 }
                 let newID = await app.newConversation(member.id)
                 let workerConversation = try XCTUnwrap(newID)
-                let workerSent = await app.send(bot: member, conversation: workerConversation, message: preferences.text("整理发布说明", "Review release notes"), dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+                let workerSent = await app.send(bot: member, conversation: workerConversation, message: preferences.text("整理发布说明", "Review release notes"), dispatch: true, agent: .init(node: "cloud", engine: "codex"))
                 XCTAssertTrue(workerSent)
                 try await snapshot("Audit actual execution card " + suffix, style: style) { BotChat(bot: member, requestedSession: workerConversation) }
                 let workerConfirmed = await app.confirmExecution(sessionID: workerConversation, nodeID: "cloud")
@@ -3609,8 +3600,8 @@ final class SkiffTests: XCTestCase {
                     ScrollView {
                         ExecutionRouteView(sessionID: conversation.id, route: .init(
                             status: "agent_unavailable", node_id: desktop.id, node_name: desktop.name,
-                            engine: "builtin_pi", message: preferences.text("云端托管模型暂不可用。", "The cloud-managed model is unavailable."),
-                            model: "preview/standard", thinking: "medium", candidates: [.init(engine: "codex", name: "Codex"), .init(engine: "claude", name: "Claude")]
+                            engine: "gemini", message: preferences.text("Gemini 暂不可用。", "Gemini is unavailable."),
+                            model: "gemini-standard", thinking: "medium", candidates: [.init(engine: "codex", name: "Codex"), .init(engine: "claude", name: "Claude")]
                         ), disabled: false).padding(12)
                     }.background(LinearStyle.canvas)
                 }
@@ -3681,7 +3672,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertFalse(fixture.canManageExternalAgents)
         XCTAssertEqual(linux.availability("codex"), .available)
         XCTAssertFalse(linux.canSetExternalAgent("codex", enabled: true))
-        XCTAssertFalse(mac.canSetExternalAgent("pi", enabled: true))
+        XCTAssertFalse(mac.canSetExternalAgent("gemini", enabled: true))
         XCTAssertFalse(mac.canSetExternalAgent("zcode", enabled: true))
         let offlineScan = await app.probeAgents(nodeID: linux.id)
         XCTAssertFalse(offlineScan)
@@ -3738,21 +3729,15 @@ final class SkiffTests: XCTestCase {
             }
         }
     }
-    @MainActor func testManagedAgentWireContractAndBilingualStatus() async throws {
-        let key = "skiff.managed." + UUID().uuidString
+    @MainActor func testExternalAgentWireContractAndAuthenticationFailure() async throws {
+        let key = "skiff.external-agents." + UUID().uuidString
         let defaults = UserDefaults(suiteName: key)!
         defer { defaults.removePersistentDomain(forName: key) }
         let p = Preferences(defaults: defaults)
         let store = MemoryStore()
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
-        let decoder = JSONDecoder()
-        let emptyAccount = try decoder.decode(Account.self, from: MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
-        XCTAssertNil(emptyAccount.llm_usage)
-        let usage: [String: Any] = ["today_tokens": 123, "month_tokens": 456, "daily_token_limit": NSNull(), "monthly_token_limit": 1000, "enabled": true]
-        let builtin: [String: Any] = ["id": "built", "engine": "builtin_pi", "name": "Default Agent", "command": "", "enabled": true, "is_builtin": true, "auth_status": "authenticated", "ready": true, "model": "", "thinking": ""]
-        let external: [String: Any] = ["id": "manual", "engine": "codex", "name": "Codex", "command": "", "enabled": true, "is_builtin": false, "auth_status": "not_required", "ready": true]
-        var agents = [builtin, external]
+        var agents: [[String: Any]] = [["id": "manual", "engine": "codex", "name": "Codex", "command": "", "enabled": true, "auth_status": "authenticated", "ready": true]]
         var engine: Any = NSNull()
         var patchCount = 0
         var scans = 0
@@ -3760,11 +3745,12 @@ final class SkiffTests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
             switch request.url?.path {
             case "/api/logout": return (200, Data())
-            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner", "llm_usage": usage]))
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/workspace":
-                let node: [String: Any] = ["node_id": "mac", "name": "Mac", "online": true, "engines": ["builtin_pi", "codex"], "device_type": "desktop", "supports_agents": true, "default_worker_engine": engine, "agents": agents, "agent_probes": [
-                    ["engine": "codex", "found": true, "runnable": true, "available": true, "status": "available"],
+                let node: [String: Any] = ["node_id": "mac", "name": "Mac", "online": true, "engines": ["codex"], "device_type": "desktop", "supports_agents": true, "default_worker_engine": engine, "agents": agents, "agent_probes": [
+                    ["engine": "codex", "found": true, "runnable": true, "available": true, "status": "available",
+                     "models": [["id": "external/model", "is_default": true, "supported_thinking_levels": ["off"]]]],
                     ["engine": "agy", "found": true, "runnable": false, "available": false, "status": "unavailable"]
                 ]]
                 let local: [String: Any] = ["node_id": localID, "name": "Local", "online": true, "engines": []]
@@ -3772,9 +3758,6 @@ final class SkiffTests: XCTestCase {
                 for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { payload[name] = [] }
                 return (200, MockProtocol.json(payload))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models":
-                XCTAssertEqual(request.httpMethod, "GET")
-                return (200, MockProtocol.json(["object": "list", "data": [["id": "hosted/model", "owned_by": "fixture"]], "default_model": "hosted/model"]))
             case "/api/v1/nodes/mac":
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
@@ -3782,19 +3765,12 @@ final class SkiffTests: XCTestCase {
                 engine = try XCTUnwrap(fields["default_worker_engine"])
                 patchCount += 1
                 return (200, Data())
-            case "/api/v1/nodes/mac/agents/built":
-                XCTAssertEqual(request.httpMethod, "PATCH")
-                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                XCTAssertEqual(fields, ["model": "hosted/model", "thinking": "xhigh"])
-                agents[0].merge(fields) { _, new in new }
-                patchCount += 1
-                return (200, Data())
             case "/api/v1/nodes/mac/agents":
                 XCTAssertEqual(request.httpMethod, "POST")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 XCTAssertEqual(fields["engine"] as? String, "codex")
                 XCTAssertEqual(fields["enabled"] as? Bool, true)
-                agents[1]["enabled"] = true
+                agents[0]["enabled"] = true
                 return (200, Data())
             case "/api/v1/nodes/mac/probe-agents":
                 XCTAssertEqual(request.httpMethod, "POST")
@@ -3809,13 +3785,13 @@ final class SkiffTests: XCTestCase {
                 if let enabled = fields["enabled"] as? Bool {
                     XCTAssertFalse(enabled)
                     XCTAssertEqual(Set(fields.keys), ["enabled"])
-                    agents[1]["enabled"] = enabled
+                    agents[0]["enabled"] = enabled
                     return (200, Data())
                 }
                 XCTAssertEqual(fields["model"] as? String, "external/model")
                 XCTAssertEqual(fields["thinking"] as? String, "off")
                 XCTAssertEqual(Set(fields.keys), ["model", "thinking"])
-                agents[1].merge(fields) { _, new in new }
+                agents[0].merge(fields) { _, new in new }
                 patchCount += 1
                 return (200, Data())
             default: XCTFail("Unexpected path: \(request.url?.path ?? "")"); return (500, Data())
@@ -3824,39 +3800,16 @@ final class SkiffTests: XCTestCase {
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID), store: store, transport: MockProtocol.session())
         await app.setSceneActive(false)
         await app.restore()
-        XCTAssertEqual(app.workspace.account?.llm_usage, .init(today_tokens: 123, month_tokens: 456, daily_token_limit: nil, monthly_token_limit: 1000, enabled: true))
         let mac = try XCTUnwrap(app.workspace.nodes.first { $0.id == "mac" })
         XCTAssertNil(mac.default_worker_engine)
         XCTAssertEqual(mac.defaultWorkerCandidates.map(\.engine), ["codex"])
-        let catalog = try await app.loadManagedModels()
-        XCTAssertEqual(catalog, .init(data: [.init(id: "hosted/model")], default_model: "hosted/model"))
-        XCTAssertTrue(catalog.contains(""))
-        XCTAssertFalse(catalog.contains("unpublished/model"))
-        var draft = try XCTUnwrap(mac.registeredAgents.first)
-        p.language = .zh
-        XCTAssertEqual(p.modelThinkingTitle, "模型设置")
-        XCTAssertEqual(draft.managedStatus(online: true, p), "默认 Agent · 云端托管模型 · 已就绪")
-        XCTAssertEqual(draft.managedStatus(online: false, p), "默认 Agent · 云端托管模型 · 离线")
-        draft.ready = false
-        XCTAssertEqual(draft.managedStatus(online: true, p), "默认 Agent · 云端托管模型 · 暂不可用")
-        p.language = .en
-        XCTAssertEqual(p.modelThinkingTitle, "Model")
-        XCTAssertEqual(draft.managedStatus(online: true, p), "Default Agent · Cloud-managed model · Unavailable")
-        XCTAssertEqual(draft.managedStatus(online: false, p), "Default Agent · Cloud-managed model · Offline")
-        draft.ready = true
-        XCTAssertEqual(draft.managedStatus(online: true, p), "Default Agent · Cloud-managed model · Ready")
-        draft.engine = "claude"; draft.name = "Changed"; draft.enabled = false
-        draft.is_builtin = false; draft.command = "changed"
-        draft.model = "hosted/model"; draft.thinking = "xhigh"
-        let builtinSaved = await app.saveAgent(nodeID: mac.id, agent: draft)
-        XCTAssertTrue(builtinSaved)
-        let saved = try XCTUnwrap(app.workspace.nodes.first?.registeredAgents.first)
-        XCTAssertEqual(saved.engine, "builtin_pi")
-        XCTAssertEqual(saved.model, "hosted/model")
-        XCTAssertEqual(saved.thinking, "xhigh")
-        let denied = await app.deleteAgent(nodeID: mac.id, agent: draft)
-        XCTAssertFalse(denied)
-        let invalid = await app.setDefaultWorker(nodeID: mac.id, engine: "builtin_pi")
+        XCTAssertEqual(mac.readyWorkerEngine, "codex")
+        XCTAssertEqual(mac.probe("codex")?.catalog.effectiveDefault?.id, "external/model")
+        XCTAssertEqual(mac.availability("agy"), .unavailable)
+        XCTAssertFalse(mac.canSetExternalAgent("agy", enabled: true))
+        let unauthenticated = await app.setAgentEnabled(nodeID: mac.id, engine: "agy", enabled: true)
+        XCTAssertFalse(unauthenticated)
+        let invalid = await app.setDefaultWorker(nodeID: mac.id, engine: "agy")
         XCTAssertFalse(invalid)
         let selected = await app.setDefaultWorker(nodeID: mac.id, engine: "codex")
         XCTAssertTrue(selected)
@@ -3869,7 +3822,7 @@ final class SkiffTests: XCTestCase {
         manual.model = "external/model"; manual.thinking = "off"
         let manualSaved = await app.saveAgent(nodeID: mac.id, agent: manual)
         XCTAssertTrue(manualSaved)
-        XCTAssertEqual(patchCount, 4)
+        XCTAssertEqual(patchCount, 3)
         let switchedOff = await app.setAgentEnabled(nodeID: mac.id, engine: "codex", enabled: false)
         XCTAssertTrue(switchedOff)
         let switchedOn = await app.setAgentEnabled(nodeID: mac.id, engine: "codex", enabled: true)
@@ -3890,10 +3843,10 @@ final class SkiffTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
         let decoder = JSONDecoder()
-        let routeJSON: [String: Any] = ["status": "agent_unavailable", "node_id": "mac", "node_name": "Mac", "engine": "builtin_pi", "model": "hosted/model", "thinking": "high", "message": "Unavailable", "candidates": [["engine": "codex", "name": "Codex"], ["engine": "claude", "name": "Claude"]], "options": [["id": "mac", "name": "Mac", "online": true, "engines": ["codex"]]]]
+        let routeJSON: [String: Any] = ["status": "agent_unavailable", "node_id": "mac", "node_name": "Mac", "engine": "gemini", "model": "codex-standard", "thinking": "high", "message": "Unavailable", "candidates": [["engine": "codex", "name": "Codex"], ["engine": "claude", "name": "Claude"]], "options": [["id": "mac", "name": "Mac", "online": true, "engines": ["codex"]]]]
         let route = try decoder.decode(ExecutionRoute.self, from: MockProtocol.json(routeJSON))
-        XCTAssertEqual(route.engine, "builtin_pi")
-        XCTAssertEqual(route.model, "hosted/model")
+        XCTAssertEqual(route.engine, "gemini")
+        XCTAssertEqual(route.model, "codex-standard")
         XCTAssertEqual(route.thinking, "high")
         XCTAssertEqual(route.alternatives.map(\.engine), ["codex", "claude"])
         var updated = route
@@ -3907,9 +3860,8 @@ final class SkiffTests: XCTestCase {
             case "/api/logout": return (200, Data())
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/v1/nodes/register-device": return (200, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
-                let bot: [String: Any] = ["id": "bot", "name": "Bot", "persona": "", "model": "", "thinking": "", "default_node_id": "mac", "default_engine": "", "last_node_id": "mac", "last_engine": "builtin_pi", "worker_model": "", "worker_thinking": "low"]
+                let bot: [String: Any] = ["id": "bot", "name": "Bot", "persona": "", "model": "", "thinking": "", "default_node_id": "mac", "default_engine": "", "last_node_id": "mac", "last_engine": "gemini", "worker_model": "", "worker_thinking": "low"]
                 let session: [String: Any] = ["id": "session", "bot_id": "bot", "title": "Task", "status": "idle", "unread_count": 0, "has_unread": false, "needs_you": !handled, "messages": messages]
                 var payload: [String: Any] = ["bots": [bot], "sessions": [session], "nodes": [["node_id": localID, "name": "Local", "online": true, "engines": [], "device_type": "ios", "supports_agents": false], ["node_id": "mac", "name": "Mac", "online": true, "engines": ["codex"], "supports_agents": true, "device_type": "desktop"]]]
                 for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
@@ -3943,7 +3895,7 @@ final class SkiffTests: XCTestCase {
         await app.restore()
         let bot = try XCTUnwrap(app.workspace.bots.first)
         XCTAssertEqual(bot.last_node_id, "mac")
-        XCTAssertEqual(bot.last_engine, "builtin_pi")
+        XCTAssertEqual(bot.last_engine, "gemini")
         XCTAssertEqual(bot.default_engine, "")
         XCTAssertNil(bot.fields["worker_model"])
         XCTAssertNil(bot.fields["worker_thinking"])
@@ -3965,21 +3917,6 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(posts, 2)
         XCTAssertFalse(app.conversations.first?.needs_you == true)
         await app.signOut()
-    }
-    @MainActor func testManagedModelQuotaErrors() async throws {
-        let p = Preferences(defaults: UserDefaults(suiteName: "skiff.quota.errors." + UUID().uuidString)!)
-        let client = HTTPClient(gateway: try Gateway(Gateway.local), transport: MockProtocol.session())
-        for (status, code) in [(403, "LLM_ACCESS_DISABLED"), (429, "LLM_TOKEN_QUOTA_EXCEEDED")] {
-            MockProtocol.respond = { _ in (status, MockProtocol.json(["code": code, "error": "detail"])) }
-            do { _ = try await client.request("/api/v1/llm/v1/models"); XCTFail("Expected LLM error") }
-            catch {
-                XCTAssertEqual(error as? SkiffError, .http(status, code))
-                p.language = .zh
-                XCTAssertTrue(p.message(error).contains("云端托管模型"))
-                p.language = .en
-                XCTAssertTrue(p.message(error).lowercased().contains("cloud-managed model"))
-            }
-        }
     }
     @MainActor func testBrowserEphemeralityAndNativeWireContract() throws {
         let data = MockProtocol.json(["node_id": "browser-1", "name": "Safari", "online": true,
@@ -4150,17 +4087,19 @@ final class SkiffTests: XCTestCase {
         let defaults = UserDefaults(suiteName: key)!
         defer { defaults.removePersistentDomain(forName: key) }
         let p = Preferences(defaults: defaults)
-        let catalog = try JSONDecoder().decode(ManagedModelList.self, from: MockProtocol.json([
-            "data": [["id": "standard", "is_default": true, "supported_thinking_levels": ["off", "low"], "default_thinking": "low"],
+        let probe = try JSONDecoder().decode(AgentProbe.self, from: MockProtocol.json([
+            "engine": "codex", "found": true, "runnable": true,
+            "models": [["id": "standard", "is_default": true, "supported_thinking_levels": ["off", "low"], "default_thinking": "low"],
                      ["id": "reasoning", "supported_thinking_levels": ["high", "xhigh", "max"], "default_thinking": "high"]],
             "default_model": "standard", "default_thinking": "low"
         ]))
+        let catalog = probe.catalog
         let selected = catalog.resolve(NodeAgent())
         XCTAssertEqual(selected.model, "standard")
         XCTAssertEqual(selected.thinking, "low")
-        XCTAssertEqual(catalog.data[1].resolvedThinking(selected.thinking), "high")
-        XCTAssertEqual(catalog.data[1].resolvedThinking("max"), "max")
-        XCTAssertEqual(catalog.data[1].levels, ["high", "xhigh", "max"])
+        XCTAssertEqual(catalog.models[1].resolvedThinking(selected.thinking), "high")
+        XCTAssertEqual(catalog.models[1].resolvedThinking("max"), "max")
+        XCTAssertEqual(catalog.models[1].levels, ["high", "xhigh", "max"])
         let levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
         p.language = .zh
         XCTAssertEqual(levels.map(p.thinking), ["关闭", "极低", "低", "中", "高", "极高", "最大"])
@@ -4171,25 +4110,27 @@ final class SkiffTests: XCTestCase {
         let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
         XCTAssertEqual(node.availability("codex"), .available)
         XCTAssertEqual(node.availability("agy"), .available)
-        XCTAssertEqual(node.availability("pi"), .unavailable)
+        XCTAssertEqual(node.availability("gemini"), .unavailable)
         XCTAssertEqual(node.availability("zcode"), .notInstalled)
         let disabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: false)
         XCTAssertTrue(disabled)
         XCTAssertEqual(app.workspace.nodes.first { $0.id == node.id }?.registeredAgents.first { $0.engine == "codex" }?.enabled, false)
         XCTAssertFalse(app.workspace.nodes.first { $0.id == node.id }?.visibleAgents.contains { $0.engine == "codex" } ?? true)
         var fixture = node
-        fixture.agents = [.init(id: "builtin", engine: "builtin_pi", enabled: false),
-                          .init(id: "enabled", engine: "codex", enabled: true),
+        fixture.agents = [.init(id: "enabled", engine: "codex", enabled: true),
                           .init(id: "disabled", engine: "claude", enabled: false)]
-        XCTAssertEqual(fixture.visibleAgents.map(\.id), ["builtin", "enabled"])
-        XCTAssertEqual(fixture.registeredAgents.map(\.id), ["builtin", "enabled", "disabled"], "Management needs the disabled registration")
-        fixture.kind = "cloud"
-        fixture.agents = [.init(id: "pi", engine: "pi", enabled: false)]
-        XCTAssertEqual(fixture.visibleAgents.map(\.id), ["pi"], "Legacy cloud Pi is built-in too")
+        XCTAssertEqual(fixture.visibleAgents.map(\.id), ["enabled"])
+        XCTAssertEqual(fixture.registeredAgents.map(\.id), ["enabled", "disabled"], "Management needs the disabled registration")
+        let empty = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-no-cli" })
+        XCTAssertTrue(empty.online && empty.supportsAgents && empty.canManageExternalAgents)
+        XCTAssertTrue(empty.visibleAgents.isEmpty)
+        XCTAssertNil(empty.readyWorkerEngine)
+        XCTAssertEqual(AgentProbe.supportedEngines, ["codex", "claude", "gemini", "agy", "zcode"])
+        XCTAssertTrue(AgentProbe.supportedEngines.allSatisfy { empty.availability($0) == .notInstalled })
         let enabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: true)
         XCTAssertTrue(enabled)
         XCTAssertTrue(app.workspace.nodes.first { $0.id == node.id }?.visibleAgents.contains { $0.engine == "codex" } == true)
-        let denied = await app.setAgentEnabled(nodeID: node.id, engine: "pi", enabled: true)
+        let denied = await app.setAgentEnabled(nodeID: node.id, engine: "gemini", enabled: true)
         XCTAssertFalse(denied)
         var agent = try XCTUnwrap(node.registeredAgents.first { $0.engine == "codex" })
         agent.model = "codex-reasoning"; agent.thinking = "xhigh"
@@ -4514,7 +4455,7 @@ final class SkiffTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: key) }
         let preferences = Preferences(defaults: defaults)
         preferences.language = .en
-        let old: [String: Any] = ["node_id": "cloud", "name": "Cloud", "online": true, "engines": ["pi"]]
+        let old: [String: Any] = ["node_id": "cloud", "name": "Cloud", "online": true, "engines": ["codex"]]
         let legacy = try JSONDecoder().decode(Node.self, from: MockProtocol.json(old))
         XCTAssertNil(legacy.storage_used_bytes)
         XCTAssertNil(legacy.storage_quota_bytes)
@@ -4535,7 +4476,7 @@ final class SkiffTests: XCTestCase {
     }
     func testOptionalTelemetryDecodesOnBothNodeEndpoints() async throws {
         let agent: [String: Any] = ["id": "codex", "engine": "codex", "name": "Codex", "command": "", "enabled": true,
-                                    "is_builtin": false, "auth_status": "authenticated", "ready": true,
+                                    "auth_status": "authenticated", "ready": true,
                                     "quota": ["scope": "user", "label": "Pro", "windows": [["name": "7天窗口", "used_percent": 10, "resets_at": "2027-01-10T12:00:00Z"]],
                                               "summary": "Additional usage", "updated_at": "2027-01-06T12:00:00Z"]]
         let metrics: [String: Any] = ["cpu_percent": 0, "gpu_percent": 85.5, "gpu_name": "NVIDIA",
@@ -4560,7 +4501,6 @@ final class SkiffTests: XCTestCase {
         MockProtocol.respond = { request in
             switch request.url?.path {
             case "/api/v1/nodes": return (200, MockProtocol.json([full, old, partial]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 var snapshot: [String: Any] = ["nodes": [full, old, partial]]
                 for name in ["bots", "projects", "groups", "items", "skills", "workers", "sessions", "connectors"] { snapshot[name] = [] }
@@ -4743,9 +4683,9 @@ final class SkiffTests: XCTestCase {
     }
     func testWireDecodingAndSkillConflict() async throws {
         let json = MockProtocol.json(["id": "bot", "name": "Bot", "persona": "SOUL", "model": "", "thinking": "medium",
-                                      "default_node_id": "cloud", "default_engine": "pi", "unused": "ignored"])
+                                      "default_node_id": "cloud", "default_engine": "codex", "unused": "ignored"])
         let decoded = try JSONDecoder().decode(Bot.self, from: json)
-        XCTAssertEqual(decoded.agent, AgentChoice(node: "cloud", engine: "pi"))
+        XCTAssertEqual(decoded.agent, AgentChoice(node: "cloud", engine: "codex"))
         XCTAssertNil(decoded.fields["persona"])
         let project = try JSONDecoder().decode(Project.self, from: MockProtocol.json(["id": "p", "name": "Project", "description": "", "group_id": NSNull(), "node_ids": ["mac"], "bot_ids": ["bot"]]))
         XCTAssertEqual(project.node_ids, ["mac"])
@@ -5607,7 +5547,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let card = QuestionCard(kind: "project-relation", title: "Confirm", name: "Project", description: "Review", fields: [], selections: nil, relation: proposal())
@@ -5657,7 +5596,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decision))
@@ -5720,7 +5658,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": key, "user_id": key]))
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 if failSnapshot { return (503, Data()) }
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
@@ -5867,7 +5804,7 @@ final class SkiffTests: XCTestCase {
         let bot = try XCTUnwrap(app.workspace.secretary)
         let new = await app.newConversation(bot.id)
         let id = try XCTUnwrap(new)
-        let sent = await app.send(bot: bot, conversation: id, message: "Preview task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        let sent = await app.send(bot: bot, conversation: id, message: "Preview task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
         XCTAssertTrue(sent)
         let confirmed = await app.confirmExecution(sessionID: id, nodeID: "cloud")
         XCTAssertTrue(confirmed)
@@ -5958,7 +5895,6 @@ final class SkiffTests: XCTestCase {
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/nodes": return (200, MockProtocol.json([["node_id": localID, "name": "Device", "online": true, "engines": [], "device_type": "ios"]]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let attachments = try JSONSerialization.jsonObject(with: JSONEncoder().encode([file]))
@@ -6077,7 +6013,7 @@ final class SkiffTests: XCTestCase {
     func testStageOneSessionWireAndRecoveryGuards() throws {
         let draft: [String: Any] = ["id": "draft", "filename": "draft.txt", "size_bytes": 3, "mime_type": "text/plain", "kind": "file", "content_url": "/api/v1/attachments/draft/content", "deleting": true]
         let worker: [String: Any] = ["id": "worker", "status": "running", "updated_at": "2026-12-07T01:00:00Z"]
-        let route: [String: Any] = ["status": "node_offline", "message": "Offline", "options": [["id": "cloud", "name": "Cloud", "online": true, "engines": ["pi"]]]]
+        let route: [String: Any] = ["status": "node_offline", "message": "Offline", "options": [["id": "cloud", "name": "Cloud", "online": true, "engines": ["codex"]]]]
         let raw: [String: Any] = ["id": "session", "bot_id": "member", "status": "running", "needs_you": true,
                                   "worker_ids": ["worker"], "workers": [worker], "draft_attachments": [draft],
                                   "messages": [
@@ -6182,7 +6118,6 @@ final class SkiffTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 snapshots += 1
                 var payload: [String: Any] = ["nodes": [["node_id": localID, "name": "Local", "online": online, "engines": []]]]
@@ -6225,13 +6160,13 @@ final class SkiffTests: XCTestCase {
         let secretary = try XCTUnwrap(app.workspace.secretary)
         let createdSession = await app.newConversation(secretary.id)
         let session = try XCTUnwrap(createdSession)
-        let routed = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        let routed = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
         XCTAssertTrue(routed)
         let pending = try XCTUnwrap(app.conversations.first { $0.id == session }?.pendingCard)
         let canceled = await app.confirmExecution(sessionID: session, confirm: false, messageID: pending.id)
         XCTAssertTrue(canceled)
         XCTAssertEqual(app.conversations.first { $0.id == session }?.messages.first { $0.id == pending.id }?.card_status, "canceled")
-        let routedAgain = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "pi"))
+        let routedAgain = await app.send(bot: secretary, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: "cloud", engine: "codex"))
         XCTAssertTrue(routedAgain)
         let before = try XCTUnwrap(app.conversations.first { $0.id == session }).messages.count
         let confirmed = await app.confirmExecution(sessionID: session, nodeID: "cloud")
@@ -6250,13 +6185,13 @@ final class SkiffTests: XCTestCase {
 }
 
 final class PlatformChatDefaultsTests: XCTestCase {
-    private let catalog = ManagedModelList(data: [
+    private let catalog = AgentModelCatalog(models: [
         .init(id: "qwen-flash", name: "Qwen 3.8 Flash", is_default: true, supported_thinking_levels: ["off"], default_thinking: "off"),
         .init(id: "qwen-reasoning", name: "Qwen Reasoning", supported_thinking_levels: ["low", "xhigh"], default_thinking: "low")
     ], default_model: "qwen-flash", default_thinking: "off")
     private var cloud: Node {
-        .init(node_id: "cloud", name: "Cloud", online: true, engines: ["pi", "agy"],
-              agents: [.init(id: "builtin", engine: "builtin_pi", name: "Pi", is_builtin: true, ready: true),
+        .init(node_id: "cloud", name: "Cloud", online: true, engines: ["codex", "agy"],
+              agents: [.init(id: "codex", engine: "codex", name: "Codex", ready: true),
                        .init(id: "agy", engine: "agy", name: "agy", ready: true, model: "gemini", thinking: "high")],
               kind: "cloud", default_worker_engine: "agy",
               agent_probes: [.init(engine: "agy", found: true, runnable: true, reason: nil, models: [
@@ -6284,7 +6219,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let prior = ChatMessage(id: "prior", user: true, content: "hello")
         var historical = ChatMessage(id: "old-switch", user: false, content: "Historical switch")
         historical.role = "system"
-        historical.engine_switch = .init(from_engine: "pi", to_engine: "agy", to_model: "legacy")
+        historical.engine_switch = .init(from_engine: "codex", to_engine: "agy", to_model: "legacy")
         var system = ChatMessage(id: "system", user: false, content: "Other system message")
         system.role = "system"
         chat.messages = [prior, historical, system]
@@ -6303,7 +6238,11 @@ final class PlatformChatDefaultsTests: XCTestCase {
         let bot = try XCTUnwrap(app.workspace.secretary)
         _ = await app.setDefaultWorker(nodeID:"cloud", engine:"agy")
         let first = await app.newConversation(bot.id)
-        XCTAssertEqual(app.chatConversation(first)?.chatEngine, "pi")
+        XCTAssertNil(app.chatConversation(first)?.chatEngine, "A draft does not assign the platform's engine")
+        let id = try XCTUnwrap(first)
+        let sent = await app.send(bot: bot, conversation: id, message: "Hello", dispatch: false, agent: nil)
+        XCTAssertTrue(sent)
+        XCTAssertEqual(app.chatConversation(first)?.chatEngine, "codex")
         XCTAssertEqual(app.workspace.nodes.first { $0.id == "cloud" }?.default_worker_engine, "agy")
     }
 
@@ -6338,7 +6277,7 @@ final class PlatformChatDefaultsTests: XCTestCase {
         var chat = Conversation(id: "chat", botID: bot.id); chat.chatEngine = "agy"
         chat.messages = [.init(user: false, content: "Previous message")]
         var cloud = cloud; cloud.agents?[1].enabled = false
-        let fixtureResources = ChatResources(agents:[.init(engine:"pi", found:true, runnable:true, available:true, models:catalog.data)])
+        let fixtureResources = ChatResources(agents:[.init(engine:"codex", found:true, runnable:true, available:true, models:catalog.models)])
         let lock = NSLock()
         var requests = 0
 
@@ -6389,7 +6328,7 @@ final class NodeQuotaTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
         await app.startPreview()
         let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
-        XCTAssertEqual(node.visibleAgents.map(\.engine), ["pi", "agy"])
+        XCTAssertEqual(node.visibleAgents.map(\.engine), ["codex", "agy"])
         let agy = try XCTUnwrap(node.visibleAgents.first { $0.engine == "agy" })
         XCTAssertTrue(agy.ready)
         XCTAssertEqual(agy.quota?.scope, "shared")
@@ -6397,10 +6336,7 @@ final class NodeQuotaTests: XCTestCase {
         XCTAssertEqual(groups.map(\.title), ["Gemini Models", "Claude and GPT models"])
         XCTAssertEqual(groups.map { $0.windows.map(\.label) }, [["7d", "5h"], ["7d", "5h"]])
         XCTAssertEqual(groups.flatMap { $0.windows.map(\.percentage) }, ["89%", "96%", "100%", "100%"])
-        XCTAssertEqual(node.probe("agy")?.catalog.data.map(\.id), ["agy-standard", "agy-reasoning"])
-        let managed = try await app.loadManagedModels()
-        XCTAssertEqual(managed.effectiveDefault?.id, "preview/standard")
-        XCTAssertFalse(managed.contains("agy-standard"))
+        XCTAssertEqual(node.probe("agy")?.catalog.models.map(\.id), ["agy-standard", "agy-reasoning"])
         try await exerciseCloudPreferences(app)
     }
 
@@ -6411,7 +6347,7 @@ final class NodeQuotaTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
         var cloud = try XCTUnwrap(Workspace.preview(chinese: false).nodes.first { $0.isCloud })
-        for engine in ["codex", "claude", "zcode"] {
+        for engine in ["gemini", "claude", "zcode"] {
             cloud.engines.append(engine)
             cloud.agents?.append(.init(id: "cloud-" + engine, engine: engine, name: AgentProbe.label(engine), ready: true))
             cloud.agent_probes?.append(.preview(engine, found: true, available: true))
@@ -6423,8 +6359,6 @@ final class NodeQuotaTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
             case "/api/logout", "/api/v1/nodes/register-device": return (200, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models":
-                return (200, MockProtocol.json(["data": [["id": "hosted/model"]], "default_model": "hosted/model"]))
             case "/api/v1/workspace":
                 let local = Node(node_id: localID, name: "Local", online: true, engines: [])
                 var payload: [String: Any] = ["nodes": try JSONSerialization.jsonObject(with: JSONEncoder().encode([cloud, local]))]
@@ -6439,11 +6373,11 @@ final class NodeQuotaTests: XCTestCase {
                 cloud.default_worker_engine = value as? String
                 patches.append("default")
                 return (200, Data())
-            case "/api/v1/nodes/cloud/agents/cloud-agy", "/api/v1/nodes/cloud/agents/cloud-pi":
+            case "/api/v1/nodes/cloud/agents/cloud-agy", "/api/v1/nodes/cloud/agents/cloud-codex":
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
                 let id = try XCTUnwrap(request.url?.lastPathComponent)
-                XCTAssertEqual(fields, id == "cloud-agy" ? ["model": "agy-reasoning", "thinking": "max"] : ["model": "hosted/model", "thinking": "medium"])
+                XCTAssertEqual(fields, id == "cloud-agy" ? ["model": "agy-reasoning", "thinking": "max"] : ["model": "codex-standard", "thinking": "medium"])
                 let index = try XCTUnwrap(cloud.agents?.firstIndex { $0.id == id })
                 cloud.agents?[index].model = fields["model"]; cloud.agents?[index].thinking = fields["thinking"]
                 patches.append(id)
@@ -6456,30 +6390,27 @@ final class NodeQuotaTests: XCTestCase {
         await app.setSceneActive(false)
         await app.restore()
         let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
-        XCTAssertEqual(node.visibleAgents.map(\.engine), ["pi", "agy", "codex", "claude", "zcode"])
-        XCTAssertEqual(node.defaultWorkerCandidates.map(\.engine), ["agy", "codex", "claude", "zcode"])
-        let managed = try await app.loadManagedModels()
-        XCTAssertEqual(managed.effectiveDefault?.id, "hosted/model")
-        for agent in node.visibleAgents.dropFirst() {
-            XCTAssertFalse(agent.builtIn(onCloud: true))
+        XCTAssertEqual(node.visibleAgents.map(\.engine), ["codex", "agy", "gemini", "claude", "zcode"])
+        XCTAssertEqual(node.defaultWorkerCandidates.map(\.engine), ["codex", "agy", "gemini", "claude", "zcode"])
+        for agent in node.visibleAgents {
             XCTAssertNotNil(node.probe(agent.engine)?.catalog.effectiveDefault)
         }
         try await exerciseCloudPreferences(app)
-        var builtin = try XCTUnwrap(node.visibleAgents.first)
-        builtin.model = "hosted/model"; builtin.thinking = "medium"
-        let saved = await app.saveAgent(nodeID: "cloud", agent: builtin)
+        var codex = try XCTUnwrap(node.visibleAgents.first)
+        codex.model = "codex-standard"; codex.thinking = "medium"
+        let saved = await app.saveAgent(nodeID: "cloud", agent: codex)
         XCTAssertTrue(saved)
-        let hidden = try XCTUnwrap(node.registeredAgents.first { $0.id == "hidden" })
+        let hidden = try XCTUnwrap(node.agents?.first { $0.id == "hidden" })
         let hiddenSaved = await app.saveAgent(nodeID: "cloud", agent: hidden)
         XCTAssertFalse(hiddenSaved)
-        XCTAssertEqual(patches, ["default", "cloud-agy", "default", "cloud-pi"])
+        XCTAssertEqual(patches, ["default", "cloud-agy", "default", "cloud-codex"])
         await app.signOut()
     }
 
     @MainActor private func exerciseCloudPreferences(_ app: AppState) async throws {
         func cloud() throws -> Node { try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" }) }
         let original = try cloud()
-        XCTAssertNil(original.default_worker_engine)
+        XCTAssertEqual(original.default_worker_engine, "codex")
         var agent = try XCTUnwrap(original.registeredAgents.first { $0.engine == "agy" })
         let selected = await app.setDefaultWorker(nodeID: "cloud", engine: "agy")
         XCTAssertTrue(selected)
@@ -6592,12 +6523,7 @@ final class LiveGatewayTests: XCTestCase {
         try await waitFor { app.workspace.nodes.contains { $0.id == fixtureID } }
         let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == fixtureID })
         XCTAssertTrue(desktop.canTerminal); XCTAssertTrue(desktop.canDesktop)
-        let builtin = try XCTUnwrap(desktop.registeredAgents.first { $0.engine == "pi" })
-        XCTAssertTrue(builtin.is_builtin)
-        XCTAssertEqual(builtin.auth_status, "unauthenticated")
-        XCTAssertFalse(builtin.ready)
-        let denied = await app.deleteAgent(nodeID: fixtureID, agent: builtin)
-        XCTAssertFalse(denied)
+        XCTAssertTrue(desktop.registeredAgents.isEmpty, "No registration is synthesized for an external-only device")
         let apiAgent = NodeAgent(engine: "codex", name: "QA external")
         let deniedAdd = await app.saveAgent(nodeID: fixtureID, agent: apiAgent)
         XCTAssertFalse(deniedAdd, "Mobile cannot add agents")
@@ -6993,10 +6919,10 @@ final class LiveGatewayTests: XCTestCase {
         let account = try XCTUnwrap(initial.account)
         XCTAssertFalse(account.user_id.isEmpty)
         let cloud = try XCTUnwrap(initial.nodes.first { $0.isCloud })
-        XCTAssertTrue(cloud.registeredAgents.contains { $0.engine == "pi" })
+        XCTAssertTrue(cloud.visibleAgents.allSatisfy { AgentProbe.supportedEngines.contains($0.engine) })
         let base = Repository.base
         let resources: ChatResources = try await repo.get(base + "/chat-resources")
-        XCTAssertEqual(resources.agents.first?.engine, "pi")
+        XCTAssertTrue(resources.agents.allSatisfy { AgentProbe.supportedEngines.contains($0.engine) })
         let secretary = try XCTUnwrap(initial.secretary)
         XCTAssertTrue(secretary.protected)
         let avatars: [AvatarAsset] = try await repo.get(base + "/bot-avatars")
@@ -7131,7 +7057,7 @@ final class LiveGatewayTests: XCTestCase {
         await app.refresh()
         let relationSessionValue = await app.newConversation(member.id)
         let relationSession = try XCTUnwrap(relationSessionValue)
-        // The live managed model is not a deterministic fixture. Retry a
+        // The live CLI model is not a deterministic fixture. Retry a
         // persisted failure by its original message ID (never duplicate it),
         // or clarify a non-card reply. Still require the real proposal below.
         func askRelation(_ prompt: String) async throws -> RelationProposal {
@@ -7391,7 +7317,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let localID = DeviceIdentity.id(installation: preferences.installationID, origin: Gateway.local, subject: subject)
         let bot = Bot(id: "b", name: "Member")
         var server = Conversation(id: "s", botID: bot.id, title: "Queue", status: "running")
-        server.active_turn_id = "old-turn"; server.chatEngine = "pi"
+        server.active_turn_id = "old-turn"; server.chatEngine = "codex"
         var initial = ChatMessage(id: "first", user: true, content: "First")
         initial.turn_id = "old-turn"; initial.status = "sending"
         let worker = SessionWorker(id: "device-task", status: "running", summary: nil, error: nil, updated_at: Conversation.now())
@@ -7662,7 +7588,6 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 return (200, MockProtocol.json(["bots": try raw([bot]), "sessions": try raw([conversation]),
                     "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
@@ -7734,7 +7659,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let full: [String: Any] = [
             "cursor": "c1", "bots": [], "projects": [], "groups": [], "skills": [], "items": [], "workers": [], "connectors": [],
             "nodes": [["node_id": "node", "name": "Device", "online": false, "engines": []]],
-            "sessions": [["id": "a", "bot_id": "b"], ["id": "b", "bot_id": "b", "chat_engine": "pi"]]
+            "sessions": [["id": "a", "bot_id": "b"], ["id": "b", "bot_id": "b", "chat_engine": "codex"]]
         ]
         MockProtocol.respond = { request in
             let path = request.url!.path + (request.url!.query.map { "?" + $0 } ?? "")
@@ -7760,7 +7685,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let updated = try await repo.loadChanges(from: online, sessionIDs: ["a"])
         XCTAssertEqual(updated.sessions.first { $0.id == "a" }?.messages.first?.content, "Answer")
         XCTAssertEqual(updated.sessions.first { $0.id == "a" }?.chatEngine, "agy")
-        XCTAssertEqual(updated.sessions.first { $0.id == "b" }?.chatEngine, "pi")
+        XCTAssertEqual(updated.sessions.first { $0.id == "b" }?.chatEngine, "codex")
         XCTAssertEqual(updated.sessions.first { $0.id == "b" }, initial.sessions.first { $0.id == "b" })
         XCTAssertEqual(updated.nodes, online.nodes)
         XCTAssertEqual(lock.withLock { requests }, [
@@ -7839,7 +7764,6 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             switch path {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/nodes/register-device": return (200, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": [["id": "fixture-model", "name": "Fixture Model"]], "default_model": "fixture-model", "default_thinking": "off"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
             case "/api/v1/workspace":
@@ -8083,7 +8007,6 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data":[]]))
             case "/api/v1/workspace":
                 var snapshot: [String:Any] = ["bots":try JSONSerialization.jsonObject(with: JSONEncoder().encode([bot])),
                     "nodes":[["node_id":localID,"name":"Phone","online":true,"engines":[]]]]
@@ -8214,7 +8137,6 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace", "/api/v1/workspace/delta":
                 return (200, MockProtocol.json([
                     "cursor": "10",
@@ -8395,7 +8317,6 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 return (200, MockProtocol.json([
                     "cursor": "1",
@@ -8503,7 +8424,6 @@ final class ProjectTaskReopenTests: XCTestCase {
             case "/api/v1/workspace": return (200, snapshot)
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/notifications/stream": return (503, Data())
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/projects/p1/tasks":
                 XCTAssertEqual(request.httpMethod, "GET")
                 XCTAssertEqual(request.url?.query, "status=all")
@@ -8831,7 +8751,6 @@ final class MemorySaveHintTests: XCTestCase {
             case "/api/logout": return (200, Data())
             case "/api/v1/nodes/register-device": return (201, Data())
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/llm/v1/models": return (200, MockProtocol.json(["data": []]))
             case "/api/v1/workspace":
                 return (200, MockProtocol.json([
                     "cursor": "1",

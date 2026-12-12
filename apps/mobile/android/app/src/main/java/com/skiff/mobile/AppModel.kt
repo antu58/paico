@@ -507,9 +507,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var pendingAttachmentSync by mutableStateOf(emptySet<String>())
     internal val softAvatarCatalog = SoftAvatarCatalog.get(application)
     val avatars: List<AvatarAsset> = softAvatarCatalog.assets()
-    var managedModels by mutableStateOf<ManagedModels?>(null)
-        private set
-    private var managedModelsJob: Job? = null
     private val avatarCache = AvatarCache(storage.avatars)
     private var avatarSource: AvatarSource? = null
     suspend fun avatarBytes(fileId: String, filename: String) = if (preview) null else
@@ -606,27 +603,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             } finally {
                 userAvatarBusy = false
             }
-        }
-    }
-    fun loadManagedModels(quiet: Boolean = false) {
-        if (!quiet) {
-            launchAction {
-                managedModelsJob?.cancel()
-                managedModels = null
-                managedModels = repository?.managedModels()
-            }
-            return
-        }
-        // The composer is read-only; loading its catalog must not block chat
-        // input, compete with history loading, or surface a global error.
-        val repo = repository ?: return
-        if (managedModels != null || managedModelsJob?.isActive == true) return
-        managedModelsJob = viewModelScope.launch {
-            try {
-                val result = repo.managedModels()
-                if (repository === repo) managedModels = result
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* A later composer entry can retry. */ }
         }
     }
     var page by mutableStateOf(Page.Bots)
@@ -796,11 +772,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "CLOUD_AGENT_SETUP_REQUIRED" -> t("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
             "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "The cloud computer is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
-            "BUILTIN_AGENT_PROTECTED" -> t("内置智能体不可删除。", "Built-in agents cannot be deleted.")
             "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
             "SCHEDULE_LIMIT_REACHED" -> t("已达到活跃定时任务上限，请先暂停其他任务。", "Active schedule limit reached. Pause another task first.")
             "SCHEDULE_TIME_IN_PAST" -> t("单次任务的执行时间已过。", "The scheduled time has passed.")
-            "LLM_ACCESS_DISABLED", "LLM_TOKEN_QUOTA_EXCEEDED" -> llmFailureText(e, display.english()).orEmpty()
             "AGENT_UNAVAILABLE", "NODE_OFFLINE", "SELECT_NODE" -> t("请检查设备的状态。", "Check the device status.")
             else -> when (e.status) {
             400 -> t("请求内容无效，请检查填写项。", "Invalid request. Check the form.")
@@ -1018,8 +992,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         sessionShelf = SessionShelf()
         memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
         memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
-        managedModelsJob?.cancel(); managedModelsJob = null
-        pendingConversationView = false; viewedConversation = ""; managedModels = null; avatarSource = null; chatNavigation = 0; preservePaiExpansion = false; composerFocusRequest = null; projectNavigation = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; preservePaiExpansion = false; composerFocusRequest = null; projectNavigation = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }

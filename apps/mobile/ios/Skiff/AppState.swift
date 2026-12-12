@@ -170,7 +170,6 @@ final class Preferences: ObservableObject {
             }
         }
         if case SkiffError.http(let status, let reason) = error,
-           reason != "LLM_ACCESS_DISABLED", reason != "LLM_TOKEN_QUOTA_EXCEEDED",
            let message = loginHTTPMessage(status, reason) {
             return message
         }
@@ -191,8 +190,6 @@ final class Preferences: ObservableObject {
         case SkiffError.ellaUnavailable: text("暂时找不到艾拉，请刷新后重试。", "Ella is unavailable. Refresh and try again.")
         case SkiffError.invalidInput: text("请检查必填字段和选择项。", "Check required fields and selections.")
         case SkiffError.nodeDeletionProtected(let protection): protection.message(self)
-        case SkiffError.http(403, "LLM_ACCESS_DISABLED"): text("当前账号的云端托管模型访问已停用，请联系管理员。", "Cloud-managed model access is disabled for this account. Contact your administrator.")
-        case SkiffError.http(429, "LLM_TOKEN_QUOTA_EXCEEDED"): text("云端托管模型 Token 用量已达到上限，请等待额度重置或联系管理员。", "The cloud-managed model token limit has been reached. Wait for the quota to reset or contact your administrator.")
         case SkiffError.http(403, _): text("当前账号或派派没有访问权限。", "This account or Pai does not have access.")
         case SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"): text("云端空间不足。请清理无用项目或会话后重试。", "Cloud storage is full. Delete unused projects or conversations and try again.")
         case SkiffError.http(413, "ATTACHMENT_TOO_LARGE"): text("单个附件必须小于或等于 20 MiB，且不能为空。", "Each attachment must be 1 byte to 20 MiB.")
@@ -282,8 +279,6 @@ final class AppState: ObservableObject {
     #if DEBUG
     private var previewCloud: PreviewCloudClient?
     #endif
-    @Published private(set) var managedModels: ManagedModelList?
-    private var managedModelsRequest: (id: UUID, task: Task<ManagedModelList, Error>)?
     @Published private(set) var recommendedSkills: [RecommendedSkill] = []
     @Published private(set) var recommendedSkillsLoaded = false
     @Published private(set) var installingRecommendedSkillID: String?
@@ -734,7 +729,6 @@ final class AppState: ObservableObject {
             resetWorkspace()
             preview = true
             avatarPool = SoftAvatarCatalog.shared.assets
-            managedModels = Self.previewManagedModels
             previewIdentity = PreviewAccountAPI()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--preview-no-phone") {
@@ -877,7 +871,7 @@ final class AppState: ObservableObject {
                     conversations[index].messages = [.init(user: true, content: preferences.text("请整理项目进度。", "Summarize the project progress."))]
                     var historical = ChatMessage(id: "preview-old-switch", user: false, content: "Historical engine switch")
                     historical.role = "system"
-                    historical.engine_switch = .init(from_engine: "pi", to_engine: "agy", to_model: "legacy")
+                    historical.engine_switch = .init(from_engine: "codex", to_engine: "agy", to_model: "legacy")
                     conversations[index].messages.append(historical)
                     conversations[index].receive(preferences.text("已整理当前进度。", "The current progress is ready."), isVisible: true)
                 }
@@ -899,7 +893,7 @@ final class AppState: ObservableObject {
                 conversations = []
             }
             for index in conversations.indices where conversations[index].hasHistory {
-                conversations[index].chatEngine = "pi"
+                conversations[index].chatEngine = workspace.cloudSetup?.chat_selection?.engine ?? "codex"
             }
             ensureConversations()
             syncPreviewRelations()
@@ -1377,9 +1371,6 @@ final class AppState: ObservableObject {
         previewDispatches.removeAll()
         previewQueueScenario = false
         stoppingTurns.removeAll(); queueActions.removeAll(); sendingConversationCounts.removeAll()
-        managedModelsRequest?.task.cancel()
-        managedModelsRequest = nil
-        managedModels = nil
         recommendedSkills = []
         recommendedSkillsLoaded = false
         installingRecommendedSkillID = nil
@@ -1924,7 +1915,6 @@ final class AppState: ObservableObject {
             presentation.created_at = draft.createdAt
             presentation.updated_at = draft.createdAt
         }
-        presentation.chatEngine = "pi"
         return presentation
     }
     func draftText(for id: String?) -> String {
@@ -4191,38 +4181,6 @@ final class AppState: ObservableObject {
             try await reload()
         }
     }
-    private static let previewManagedModels = ManagedModelList(data: [
-        .init(id: "preview/standard", is_default: true, supported_thinking_levels: ["off", "minimal", "low", "medium"], default_thinking: "medium"),
-        .init(id: "preview/reasoning", supported_thinking_levels: ["high", "xhigh", "max"], default_thinking: "high")
-    ], default_model: "preview/standard", default_thinking: "medium")
-
-    func loadManagedModels() async throws -> ManagedModelList {
-        if let managedModels { return managedModels }
-        if preview {
-            managedModels = Self.previewManagedModels
-            return Self.previewManagedModels
-        }
-        guard session != nil else { throw SkiffError.expired }
-        let request: (id: UUID, task: Task<ManagedModelList, Error>)
-        if let existing = managedModelsRequest {
-            request = existing
-        } else {
-            let repo = repository
-            request = (UUID(), Task { try await repo.managedModels() })
-            managedModelsRequest = request
-        }
-        do {
-            let catalog = try await request.task.value
-            if managedModelsRequest?.id == request.id {
-                managedModels = catalog
-                managedModelsRequest = nil
-            }
-            return catalog
-        } catch {
-            if managedModelsRequest?.id == request.id { managedModelsRequest = nil }
-            throw error
-        }
-    }
     func probeAgents(nodeID: String) async -> Bool {
         await perform {
             guard let node = workspace.nodes.first(where: { $0.id == nodeID }),
@@ -4346,7 +4304,7 @@ final class AppState: ObservableObject {
             guard var updated = workspace.nodes[index].registeredAgents.first(where: { $0.id == agent.id }) else {
                 throw SkiffError.invalidInput // Mobile edits existing registrations only.
             }
-            guard !workspace.nodes[index].isCloud || updated.builtIn(onCloud: true) || updated.enabled else {
+            guard updated.enabled else {
                 throw SkiffError.invalidInput
             }
             updated.model = agent.model; updated.thinking = agent.thinking
@@ -4370,7 +4328,7 @@ final class AppState: ObservableObject {
         await perform {
             guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
                   !workspace.nodes[index].isCloud,
-                  workspace.nodes[index].registeredAgents.contains(where: { $0.id == agent.id && !$0.builtIn() }) else { throw SkiffError.invalidInput }
+                  workspace.nodes[index].registeredAgents.contains(where: { $0.id == agent.id }) else { throw SkiffError.invalidInput }
             if preview { workspace.nodes[index].agents?.removeAll { $0.id == agent.id }; clearInvalidDefaultWorker(index) }
             else { try await repository.change(path("nodes", nodeID) + "/agents/" + HTTPClient.segment(agent.id), "DELETE") }
             try await reload()
@@ -4527,19 +4485,25 @@ final class AppState: ObservableObject {
     }
     private func previewRoute(bot: Bot, nodeID: String?) -> ExecutionRoute {
         let nodes = workspace.nodes.filter(\.supportsAgents)
-        let options = nodes.filter { node in
-            let target = node.default_worker_engine ?? (node.isCloud ? "pi" : node.type == "desktop" ? "pi" : "")
-            return node.online && node.engines.contains(target)
-        }.map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: $0.engines) }
+        let cloudSelection = workspace.cloudSetup?.exec_selection
+        func target(_ node: Node) -> String? {
+            if node.isCloud && workspace.cloudSetup != nil { return cloudSelection?.engine }
+            return node.readyWorkerEngine
+        }
+        func available(_ node: Node) -> [NodeAgent] {
+            node.visibleAgents.filter { $0.ready && node.engines.contains($0.engine) }
+        }
+        let options = nodes.filter { node in node.online && available(node).contains { $0.engine == target(node) } }
+            .map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: available($0).map(\.engine)) }
         let selected = nodeID.flatMap { id in nodes.first { $0.id == id } }
             ?? (nodeID == nil ? (nodes.count == 1 ? nodes.first : nodes.first { $0.id == bot.last_node_id }) : nil)
         guard let node = selected else {
             return .init(status: "select_node", message: preferences.text("请选择本次设备。", "Select a device for this task."), options: options)
         }
-        let target = [node.default_worker_engine, node.isCloud ? "pi" : node.type == "desktop" ? "pi" : nil]
-            .compactMap { $0 }.first { !$0.isEmpty }
-        let available = node.registeredAgents.filter { $0.enabled && $0.ready && node.engines.contains($0.engine) }
-        let chosen = available.first { $0.engine == target }
+        let engine = target(node)
+        let candidates = available(node)
+        let chosen = candidates.first { $0.engine == engine }
+        let selection = node.isCloud ? cloudSelection : nil
         let status = !node.online ? "node_offline" : chosen == nil ? "agent_unavailable" : "ready"
         let message: String
         switch status {
@@ -4547,10 +4511,10 @@ final class AppState: ObservableObject {
         case "agent_unavailable": message = preferences.text("目标设备的默认智能体暂不可用，请选择其他设备。", "The device’s default agent is unavailable. Choose another device.")
         default: message = preferences.text("已锁定设备，请确认提交。", "Device selected. Confirm to submit.")
         }
-        return .init(status: status, node_id: node.id, node_name: node.displayName, engine: target, message: message, options: options,
-                     model: chosen?.model,
-                     thinking: chosen?.thinking,
-                     candidates: status == "agent_unavailable" ? available.map { .init(engine: $0.engine, name: $0.name) } : nil)
+        return .init(status: status, node_id: node.id, node_name: node.displayName, engine: engine, message: message, options: options,
+                     model: selection?.model ?? chosen?.model,
+                     thinking: selection?.thinking ?? chosen?.thinking,
+                     candidates: status == "agent_unavailable" ? candidates.map { .init(engine: $0.engine, name: $0.name) } : nil)
     }
     private func appendPreviewRoute(_ route: ExecutionRoute, to index: Int) {
         if let id = conversations[index].pendingStandardCards.first(where: { $0.execution_route != nil })?.id,
@@ -4602,7 +4566,7 @@ final class AppState: ObservableObject {
                   !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
             if preview {
                 var row = Conversation(id: conversation, botID: bot.id)
-                row.chatEngine = "pi"
+                row.chatEngine = workspace.cloudSetup?.chat_selection?.engine ?? "codex"
                 promoteNewChat(row, admittedMessage: false)
             } else {
                 return await sendFirstMessage(draft: draft, bot: bot, message: message, dispatch: dispatch, agent: agent)
@@ -4642,7 +4606,7 @@ final class AppState: ObservableObject {
             userMessage.client_message_id = intent.key
             userMessage.attachments = attachments
             if preview {
-                conversations[index].chatEngine = "pi"
+                conversations[index].chatEngine = workspace.cloudSetup?.chat_selection?.engine ?? "codex"
                 conversations[index].chat_model = nil
                 conversations[index].chat_thinking = nil
                 conversations[index].last_message_at = Conversation.now()

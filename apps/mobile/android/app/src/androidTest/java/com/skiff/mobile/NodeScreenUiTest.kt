@@ -19,6 +19,37 @@ class NodeScreenUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun desktopWithoutCLIAndAuthenticationFailure() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        for ((lang, theme) in listOf(Language.en to Appearance.light, Language.zh to Appearance.dark)) {
+            val en = lang == Language.en
+            compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme); model.page = Page.Nodes }
+            compose.onNodeWithTag("node-row-demo-no-cli").performScrollTo().performClick()
+            compose.onNodeWithTag("device-agents-empty").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(if (en) "No agents installed" else "未安装智能体").assertIsDisplayed()
+            compose.onNodeWithText(if (en) "Tap + to view supported CLI tools" else "点按 + 查看可用的命令行工具").assertIsDisplayed()
+            captureUxScreenshot("desktop-no-cli-${lang.name}-${theme.name}")
+            compose.onNodeWithTag("manage-agents").performScrollTo().performClick()
+            for ((engine, _) in externalAgents) {
+                compose.onNodeWithTag("agent-switch-$engine", useUnmergedTree = true).performScrollTo().assertIsNotEnabled()
+            }
+            captureUxScreenshot("desktop-cli-catalog-${lang.name}-${theme.name}")
+            compose.onNodeWithText(if (en) "Done" else "完成").performClick()
+            if (!wide) compose.onNodeWithContentDescription(if (en) "Back" else "返回").performClick()
+            compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+            compose.onNodeWithTag("manage-agents").performScrollTo().performClick()
+            compose.onNodeWithTag("agent-switch-claude", useUnmergedTree = true).assertIsNotEnabled()
+            compose.onNodeWithText(if (en) "Sign in on this device first" else "请先在本机登录").assertIsDisplayed()
+            captureUxScreenshot("desktop-cli-auth-failure-${lang.name}-${theme.name}")
+            compose.onNodeWithText(if (en) "Done" else "完成").performClick()
+            if (!wide) compose.onNodeWithContentDescription(if (en) "Back" else "返回").performClick()
+        }
+    }
+
     @Test fun storageBreakdownUsesPaiTerminologyInBothLanguages() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -33,11 +64,15 @@ class NodeScreenUiTest {
             captureUxScreenshot("pai-storage-${language.name}")
             if (InstrumentationRegistry.getArguments().getString("viewport") != "tablet") {
                 compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
+                compose.runOnIdle { model.page = Page.Me }
+                compose.onNodeWithTag("storage-breakdown").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(if (english) "Free " else "闲置 ", substring = true).assertIsDisplayed()
+                captureUxScreenshot("profile-cloud-storage-${language.name}")
             }
         }
     }
 
-    @Test fun stageThreeNodesStorageAndBotSettings() {
+    @Test fun stageThreeNodesStorageAndReadOnlyBotSettings() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.enterPreviewIfSignedOut(model)
@@ -57,13 +92,8 @@ class NodeScreenUiTest {
             compose.runOnIdle { model.openChat("bot-1","s-1") }
             compose.openChatMemberDetails(if (en) "Details" else "详情")
             compose.onNodeWithText(if (en) "Info" else "信息").performClick()
-            val label = if (en) "Agent" else "智能体"
-            val select = compose.onNodeWithText(label + ": ", substring=true)
-            select.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(if (en) "Agent: " else "智能体: ", substring = true).assertDoesNotExist()
             captureUxScreenshot("stage3-${theme.name}-member")
-            select.performClick()
-            compose.onNodeWithText(if (en) "Agy" else "Pi").performClick()
-            compose.waitUntil(10_000) { !model.busy && model.workspace.bots.single { it.id=="bot-1" }.chat_engine == (if (en) "agy" else "pi") }
             compose.closeChatMemberDetails(if (en) "Close" else "收起")
         }
     }
@@ -88,7 +118,6 @@ class NodeScreenUiTest {
         compose.onNodeWithText("Online").assertDoesNotExist()
         compose.onNodeWithText("Offline").assertDoesNotExist()
         compose.onNodeWithText("Cloud Computer").performClick()
-        compose.onNodeWithText("Cloud-managed").assertDoesNotExist()
         compose.onNode(hasTestTag("storage-breakdown") and
             hasAnyAncestor(hasTestTag("resource-detail-pane"))).assertIsDisplayed()
         compose.onNodeWithText("CPU", substring = true).assertDoesNotExist()
@@ -115,25 +144,24 @@ class NodeScreenUiTest {
         backToList()
         compose.onNodeWithText("Mac Studio").performClick()
         compose.onNodeWithText("Agents").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("agent-name-default").assertTextEquals("Default")
-        compose.onNodeWithText("Default Agent", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("agent-name-codex").assertTextEquals("Codex")
         compose.onNodeWithText("Coming soon", substring = true).assertDoesNotExist()
         compose.onNodeWithText("MCP", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Transfers / This device's inbox").assertDoesNotExist()
-        compose.onNodeWithTag("agent-menu-default").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-menu-codex").performScrollTo().performClick()
         compose.onNodeWithText("Model").assertIsDisplayed()
-        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertIsDisplayed()
+        compose.onNodeWithText("Set as default").assertDoesNotExist()
         compose.onNodeWithText("Model").performClick()
         compose.onNodeWithText("Model").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithTag("agent-menu-codex").performScrollTo().performClick()
-        compose.onNodeWithText("Set as default").assertIsDisplayed()
+        compose.onNodeWithTag("agent-menu-agy").performScrollTo().performClick()
         compose.onNodeWithText("Delete").assertIsDisplayed()
-        compose.onNodeWithText("Set as default").performClick()
-        compose.waitUntil(5_000) { model.workspace.nodes.single { it.node_id == "demo-mac" }.default_worker_engine == "codex" }
-        compose.onNodeWithTag("agent-menu-default").performScrollTo().performClick()
         compose.onNodeWithText("Set as default").assertIsDisplayed().performClick()
-        compose.waitUntil(5_000) { model.workspace.nodes.single { it.node_id == "demo-mac" }.default_worker_engine == null }
+        compose.waitUntil(5_000) { model.workspace.nodes.single { it.node_id == "demo-mac" }.default_worker_engine == "agy" }
+        compose.onNodeWithTag("agent-menu-codex").performScrollTo().performClick()
+        compose.onNodeWithText("Set as default").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { model.workspace.nodes.single { it.node_id == "demo-mac" }.default_worker_engine == "codex" }
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
     }
 

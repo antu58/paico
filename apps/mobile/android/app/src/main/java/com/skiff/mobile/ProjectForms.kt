@@ -700,9 +700,7 @@ internal fun agentStatus(model: AppModel, agent: NodeAgent) = when {
 
 @Composable
 internal fun NodeAgentEditor(model: AppModel, node: Node, initial: NodeAgent, close: () -> Unit) {
-    val builtin = node.isBuiltin(initial)
-    if (builtin && model.managedModels == null) LaunchedEffect(node.node_id, initial.id) { model.loadManagedModels() }
-    val catalog = agentCatalog(node, initial, model.managedModels)
+    val catalog = agentCatalog(node, initial)
     var modelName by remember(catalog, initial.id) { mutableStateOf(effectiveModel(catalog, initial.model)) }
     var thinking by remember(catalog, initial.id) { mutableStateOf(effectiveThinking(catalog, modelName, initial.thinking)) }
     FormDialog(
@@ -711,7 +709,7 @@ internal fun NodeAgentEditor(model: AppModel, node: Node, initial: NodeAgent, cl
         save = { model.configureAgent(node, initial, modelName, thinking) }
     ) {
         if (catalog == null || catalog.ids.isEmpty()) {
-            LinearTextButton(onClick = { if (builtin) model.loadManagedModels() else model.refresh() }, enabled = !model.busy) {
+            LinearTextButton(onClick = { model.refresh() }, enabled = !model.busy) {
                 Text(model.t("重新加载", "Reload"))
             }
         }

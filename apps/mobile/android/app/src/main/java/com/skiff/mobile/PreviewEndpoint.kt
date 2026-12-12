@@ -20,24 +20,23 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun resetIn(hours: Long, minutes: Long = 0) =
         Instant.now().plusSeconds(hours * 3600 + minutes * 60).toString()
     private val agents = mutableListOf(
-        Node("cloud", t("云电脑", "Cloud Computer"), true, listOf("pi", "agy"), owned = true, storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
+        Node("cloud", t("云电脑", "Cloud Computer"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), scope = "shared"),
-            agents = listOf(NodeAgent("cloud-pi", "pi", "Pi", is_builtin = true, ready = true,
+            agents = listOf(NodeAgent("cloud-codex", "codex", "Codex", ready = true,
                 quota = AgentQuota(scope = "shared", windows = listOf(QuotaWindow("7天窗口", 10.0, resetIn(120))))),
                 NodeAgent("cloud-agy", "agy", "Agy", ready = true, quota = AgentQuota(scope = "shared", windows = listOf(
                     QuotaWindow("7天窗口", 11.0, resetIn(152), "Gemini Models"),
                     QuotaWindow("5小时窗口", 4.0, resetIn(3, 25), "Gemini Models"),
                     QuotaWindow("7天窗口", 0.0, resetIn(150), "Claude and GPT models"),
                     QuotaWindow("5小时窗口", 0.0, group = "Claude and GPT models"))))),
-            agent_probes = listOf(AgentProbe("agy", true, true, models = listOf(
+            agent_probes = listOf(chatCodexProbe(), AgentProbe("agy", true, true, models = listOf(
                 ModelCapability("gemini-3", is_default = true, supported_thinking_levels = listOf("low", "high"), default_thinking = "high"),
                 ModelCapability("claude-sonnet-4.6", supported_thinking_levels = listOf("medium", "high"), default_thinking = "medium")),
                 default_model = "gemini-3", default_thinking = "high"))),
-        Node("demo-mac", "Mac Studio", true, listOf("codex", "agy"), "desktop", true, true, true, true, owned = true,
+        Node("demo-mac", "Mac Studio", true, listOf("codex"), "desktop", true, true, true, true, owned = true, default_worker_engine = "codex",
             osVersion = "macOS 15.4",
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), memory_used_bytes = gib(16), memory_total_bytes = gib(32), scope = "user"),
-            agents = listOf(NodeAgent("default", "pi", t("默认", "Default"), is_builtin = true),
-                NodeAgent("codex", "codex", "Codex", ready = true, quota = AgentQuota(scope = "user", label = "Codex",
+            agents = listOf(NodeAgent("codex", "codex", "Codex", ready = true, quota = AgentQuota(scope = "user", label = "Codex",
                     windows = listOf(QuotaWindow("5小时窗口", 22.0, resetIn(3)), QuotaWindow("7天窗口", 54.0, resetIn(113))))),
                 NodeAgent("agy", "agy", "Agy · Research and Development Assistant for Cross-platform Product Engineering and Testing",
                     auth_status = "unauthenticated", quota = AgentQuota(scope = "user", windows = listOf(
@@ -53,9 +52,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 AgentProbe("agy", true, true, models = listOf(ModelCapability("gemini-3", is_default = true,
                     supported_thinking_levels = listOf("low", "high"), default_thinking = "high")), default_model = "gemini-3"),
                 AgentProbe("claude", true, false, status = "unavailable"),
-                AgentProbe("pi", true, true, models = listOf(ModelCapability("pi-model", is_default = true,
-                    supported_thinking_levels = listOf("off", "medium"), default_thinking = "medium")), default_model = "pi-model"),
+                AgentProbe("gemini", false, false, status = "not_installed"),
                 AgentProbe("zcode", false, false, status = "not_installed"))),
+        Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true),
         Node("demo-linux", "Linux", false, listOf("codex"), "server", true, true, true, owned = true,
             osVersion = "Ubuntu 24.04 LTS", metrics = NodeMetrics(cpu_percent = 85.0, gpu_percent = 42.0, gpu_name = "NVIDIA GPU",
                 disk_used_bytes = gib(90), disk_total_bytes = gib(100), scope = "user"),
@@ -280,7 +279,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         conversations = SessionBook(listOf(
             Conversation("s-1", "bot-1", t("移动端规划", "Mobile planning"),
                 listOf(Message.from(json("id" to "m-1", "role" to "user", "content" to t("设计草图", "Design draft"), "attachments" to listOf(image))),
-                    Message("system", "Historical engine switch", id = "m-old-switch", engineSwitch = EngineSwitch("pi", "agy", "legacy")),
+                    Message("system", "Historical engine switch", id = "m-old-switch", engineSwitch = EngineSwitch("codex", "agy", "legacy")),
                     Message("assistant", t("准备好开始协作。", "Ready to collaborate."), id = "m-2"),
                     Message("assistant", "😀 搜索 Search · 近期发布计划 / Recent release plan", id = "m-search-recent")), lastMessageAt = old(1), connectorKind = "feishu", connectorId = "c-1", externalChatId = "chat-project"),
             Conversation("s-2", "bot-1", t("需求确认", "Requirements review"),
@@ -525,7 +524,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         conversations = conversations.copy(sessions = conversations.sessions + listOf(stage2Session, stage2DeleteSession, stage2DisableSession))
 
         conversations = conversations.copy(sessions = conversations.sessions.map { session ->
-            if (session.realMessages.isNotEmpty() || session.preview.isNotBlank()) session.copy(chatEngine = "pi") else session
+            if (session.realMessages.isNotEmpty() || session.preview.isNotBlank()) session.copy(chatEngine = previewChatEngine) else session
         })
         refreshStorage()
     }
@@ -571,15 +570,17 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun drafts(id: String) = attachments.values.filter { it.session == id && it.messageId == null }
         .map { it.metadata.deepCopy().decode<Attachment>() }
     private fun sessionWire(session: Conversation) = session.copy(draft_attachments = drafts(session.id)).wire()
-    private fun chatAgents():List<AgentProbe> {
-        val pi = AgentProbe("pi",true,true,models=managedIds.mapIndexed { i,id ->
-            ModelCapability(id,is_default=i==0,supported_thinking_levels=if (i==0) listOf("low","medium","high") else listOf("medium","high","max"),
-                default_thinking=if (i==0) "medium" else "high")
-        },default_model=managedIds.first())
+    private val previewChatEngine get() = cloud?.catalog()?.setup?.chat?.engine ?: "codex"
+    private fun chatCodexProbe() = AgentProbe("codex", true, true, models = listOf(
+        ModelCapability("codex/standard", is_default = true,
+            supported_thinking_levels = listOf("off", "low", "medium", "high"), default_thinking = "medium"),
+        ModelCapability("codex/reasoning", supported_thinking_levels = listOf("medium", "high", "xhigh"),
+            default_thinking = "high")), default_model = "codex/standard")
+    private fun chatAgents(): List<AgentProbe> {
         val agy = AgentProbe("agy",true,true,models=listOf(
             ModelCapability("gemini-3",supported_thinking_levels=listOf("low","high"),default_thinking="high"),
             ModelCapability("claude-sonnet-4.6",supported_thinking_levels=listOf("medium","high"),default_thinking="medium")),default_model="gemini-3")
-        return listOf(pi,agy,AgentProbe("claude",true,false))
+        return listOf(chatCodexProbe(), agy, AgentProbe("claude", true, false))
     }
     private fun settleCard(session: String, status: String, predicate: (Message) -> Boolean) {
         conversations = conversations.copy(sessions = conversations.sessions.map { s ->
@@ -779,24 +780,27 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (grouped) saved.addProperty("updated_at", Instant.now().toString())
         return entityRow(saved, grouped)
     }
-    private val managedIds = listOf("preview/default", "preview/alternative")
     private fun previewRoute(botId: String, nodeId: String): ExecutionRoute {
         val bot = list("bots").first { it.str("id") == botId }
         val nodes = agents.filter { (it.isCloud || it.supports_agents) && !it.isTemporary && it.device_type !in setOf("ios", "android") }
-        fun ready(n: Node) = n.agents.filter { n.online && it.enabled && it.ready && it.engine in n.engines }
+        fun ready(n: Node) = n.detailAgents.filter { n.online && it.ready && it.engine in n.engines }
+        fun target(n: Node): String? = if (n.isCloud && cloud != null) cloud.catalog().setup.exec?.engine else n.readyWorkerEngine
+        val options = nodes.filter { n -> ready(n).any { it.engine == target(n) } }
+            .map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) }
         val node = (if (nodeId.isNotBlank()) nodes.firstOrNull { it.node_id == nodeId }
             else nodes.singleOrNull() ?: nodes.firstOrNull { it.node_id == bot.str("last_node_id") })
             ?: return ExecutionRoute("select_node", t("请选择本次设备。", "Choose the device."),
-                options = nodes.map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) })
-        val target = node.default_worker_engine.orEmpty().ifBlank { if (node.isCloud) "pi" else if (node.device_type == "desktop") "pi" else "" }
+                options = options)
+        val target = target(node)
+        val selection = cloud?.catalog()?.setup?.exec?.takeIf { node.isCloud }
         val configured = node.agents.find { it.engine == target }
         val route = ExecutionRoute("ready", t("已选设备", "Selected device") + " ${node.displayName}",
-            node.node_id, node.displayName, target.ifBlank { null }, model = configured?.model, thinking = configured?.thinking)
+            node.node_id, node.displayName, target, model = selection?.model ?: configured?.model, thinking = selection?.thinking ?: configured?.thinking)
         if (!node.online) return route.copy(status = "node_offline", message = t("设备不在线。", "The device is offline."),
-            options = nodes.filter { it.online && ready(it).isNotEmpty() }.map { RouteOption(it.node_id, it.displayName, true, ready(it).map(NodeAgent::engine)) })
+            options = options)
         if (ready(node).none { it.engine == target }) return route.copy(status = "agent_unavailable",
             message = t("默认智能体暂不可用。", "The default agent is unavailable."),
-            options = nodes.map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) })
+            options = options)
         return route
     }
     private fun createPreviewPai(description: String): JsonObject {
@@ -916,7 +920,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             else if (input.isBlank()) t("我先查看你提供的附件。", "I’ll review the attachments first.")
             else t("先整理「${input.take(40)}」的重点。", "I’ll start with the key points of “${input.take(40)}”.")
         updatePreviewSession(session.copy(
-            activeTurnId = turn, status = "running", chatEngine = "pi", chat_model = "", chat_thinking = "",
+            activeTurnId = turn, status = "running", chatEngine = previewChatEngine, chat_model = "", chat_thinking = "",
             messages = session.messages.map { if (it.id == messageId) it.copy(status = "sending", turnId = turn) else it }))
         val job = scope.launch {
             delay(chatDelayMillis)
@@ -1176,11 +1180,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 val used = it.storage_used_bytes ?: 0
                 val worker = storageBaseline / 3
                 CloudUsage(gib(5),used-worker,worker,used,(gib(5)-used).coerceAtLeast(0))
-            }, "llm_usage" to LlmUsage(1200, 56000, 100000, null, true))
-        if (path == "/api/v1/llm/v1/models" && method == "GET")
-            return json("object" to "list", "data" to managedIds.mapIndexed { i, id -> json("id" to id, "is_default" to (i == 0),
-                "supported_thinking_levels" to if (i == 0) listOf("off", "minimal", "low", "medium", "high") else listOf("medium", "high", "max"),
-                "default_thinking" to if (i == 0) "medium" else "high") }, "default_model" to managedIds.first(), "default_thinking" to "medium")
+            })
         if (path == "/api/v1/nodes/register-device") {
             val node = Node.from((body ?: throw ApiFailure(400)).deepCopy().apply {
                 addProperty("online", true); addProperty("owned", true)
@@ -1266,7 +1266,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         if (it.botId != id || visibleSession(it)) throw ApiFailure(409)
                         return sessionWire(it)
                     }
-                    val locked = Conversation(id = sessionId, botId = id, chatEngine = "pi")
+                    val locked = Conversation(id = sessionId, botId = id, chatEngine = previewChatEngine)
                     explicitShells.add(sessionId)
                     conversations = conversations.copy(sessions = conversations.sessions + locked)
                     return locked.wire()
@@ -1311,7 +1311,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 if (input.str("execute") == "true" && ids.isNotEmpty()) throw ApiFailure(400)
                 if (lazy) {
                     explicitShells.add(session)
-                    conversations = conversations.copy(sessions = conversations.sessions + Conversation(id = session, botId = id, chatEngine = "pi"))
+                    conversations = conversations.copy(sessions = conversations.sessions + Conversation(id = session, botId = id, chatEngine = previewChatEngine))
                 }
                 if (clientId.isNotEmpty()) intentFingerprints[intent] = signature
                 if (input.str("execute") == "true") {
@@ -1832,15 +1832,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (n.isCloud && (method != "PATCH" || input.keySet().any { it !in setOf("model", "thinking") }))
                 throw ApiFailure(409, json("code" to "CLOUD_AGENT_PROTECTED"))
             val updated = when {
-                old != null && n.isBuiltin(old) -> {
-                    if (method == "DELETE" || input.keySet().any { it !in setOf("model", "thinking") })
-                        throw ApiFailure(409, json("code" to "BUILTIN_AGENT_PROTECTED"))
-                    val model = input.str("model", old.model.orEmpty())
-                    if (model.isNotBlank() && model !in managedIds) throw ApiFailure(400)
-                    old.copy(model = model, thinking = input.str("thinking", old.thinking.orEmpty()))
-                }
                 n.isCloud && old != null -> {
-                    val catalog = agentCatalog(n, old, null)
+                    val catalog = agentCatalog(n, old)
                     val model = input.str("model", old.model.orEmpty())
                     val thinking = input.str("thinking", old.thinking.orEmpty())
                     if (model.isNotBlank() && model !in catalog?.ids.orEmpty()) throw ApiFailure(400)
@@ -1862,7 +1855,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 }
             }
             val rows = n.agents.filterNot { it.id == old?.id } + listOfNotNull(updated)
-            agents[index] = n.copy(agents = rows, engines = (n.engines + rows.filter { it.enabled && it.ready && !n.isBuiltin(it) }.map { it.engine }).distinct(), default_worker_engine = n.default_worker_engine
+            agents[index] = n.copy(agents = rows, engines = rows.filter { it.enabled && it.ready }.map { it.engine }.distinct(), default_worker_engine = n.default_worker_engine
                 ?.takeIf { target -> rows.any { it.engine == target && it.enabled } })
             return updated?.let { gson.toJsonTree(it) } ?: empty
         }

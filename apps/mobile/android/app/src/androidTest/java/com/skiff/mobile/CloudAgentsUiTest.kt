@@ -59,7 +59,7 @@ class CloudAgentsUiTest {
             }
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme) }
             tag(card).performScrollTo().assertIsDisplayed()
-            tag("agent-card-cloud-pi").assertIsDisplayed()
+            tag("agent-card-cloud-codex").assertIsDisplayed()
             tag("manage-agents").assertDoesNotExist()
             tag("node-more-menu").assertIsDisplayed()
             singleLine(tag("agent-name-cloud-agy"))
@@ -87,7 +87,7 @@ class CloudAgentsUiTest {
                 inside(groupTag, hasTestTag("quota-window-$label"))
                     .assert(hasContentDescription(shared, substring = true))
             }
-            inside("agent-card-cloud-pi", hasText(defaultWorker) and hasTestTag("agent-badge")).assertIsDisplayed()
+            inside("agent-card-cloud-codex", hasText(defaultWorker) and hasTestTag("agent-badge")).assertIsDisplayed()
             shot("card")
 
             // Both tap and long press open the same complete grouped quota bubble.
@@ -111,7 +111,7 @@ class CloudAgentsUiTest {
             text(setDefault).performClick()
             compose.waitUntil(10_000) { !model.busy && cloud().default_worker_engine == "agy" }
             inside(card, hasText(defaultWorker) and hasTestTag("agent-badge")).assertIsDisplayed()
-            inside("agent-card-cloud-pi", hasText(defaultWorker) and hasTestTag("agent-badge")).assertDoesNotExist()
+            inside("agent-card-cloud-codex", hasText(defaultWorker) and hasTestTag("agent-badge")).assertDoesNotExist()
 
             openMenu("cloud-agy")
             text(delete).assertDoesNotExist()
@@ -123,8 +123,8 @@ class CloudAgentsUiTest {
             val target = if (old == "gemini-3") "claude-sonnet-4.6" else "gemini-3"
             text("$modelLabel: $old").performClick()
             option(target).assertIsDisplayed()
-            option("preview/default").assertDoesNotExist()
-            option("preview/alternative").assertDoesNotExist()
+            option("codex/standard").assertDoesNotExist()
+            option("codex/reasoning").assertDoesNotExist()
             option(target).performClick()
             // The previous value can be preserved if supported on the new model.
             compose.onNode(hasText("$thinkingLabel:", substring = true)).performClick()
@@ -142,20 +142,20 @@ class CloudAgentsUiTest {
             inside(card, hasText(defaultWorker) and hasTestTag("agent-badge")).assertIsDisplayed()
             shot("preferences")
 
-            // Built-in Pi uses the separate managed catalog and can become the default again.
-            openMenu("cloud-pi")
+            // Codex uses its own probe catalog and can become the default again.
+            openMenu("cloud-codex")
             text(delete).assertDoesNotExist()
             text(setModel).performClick()
-            text("$modelLabel: preview/default").performClick()
-            option("preview/alternative").assertIsDisplayed()
+            text("$modelLabel: codex/standard").performClick()
+            option("codex/reasoning").assertIsDisplayed()
             option("gemini-3").assertDoesNotExist()
             option("claude-sonnet-4.6").assertDoesNotExist()
-            option("preview/default").performClick()
+            option("codex/standard").performClick()
             text(t("取消", "Cancel")).performClick()
-            openMenu("cloud-pi")
+            openMenu("cloud-codex")
             text(setDefault).performClick()
-            compose.waitUntil(10_000) { !model.busy && cloud().default_worker_engine == null }
-            inside("agent-card-cloud-pi", hasText(defaultWorker) and hasTestTag("agent-badge")).assertIsDisplayed()
+            compose.waitUntil(10_000) { !model.busy && cloud().default_worker_engine == "codex" }
+            inside("agent-card-cloud-codex", hasText(defaultWorker) and hasTestTag("agent-badge")).assertIsDisplayed()
             tag("manage-agents").assertDoesNotExist()
         }
     }

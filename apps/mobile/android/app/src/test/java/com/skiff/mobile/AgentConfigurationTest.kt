@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentConfigurationTest {
-    @Test fun nodeDetailsOnlyShowBuiltinOrEnabledAgentsWhileManagementCanReenable() = runBlocking {
+    @Test fun nodeDetailsShowOnlyEnabledExternalAgents() = runBlocking {
         val repository = Repository(PreviewEndpoint(true), "preview")
         suspend fun current() = repository.load().nodes.single { it.node_id == "demo-mac" }
         val initial = current()
@@ -16,16 +16,19 @@ class AgentConfigurationTest {
         val disabled = current()
         assertFalse(disabled.detailAgents.any { it.engine == "codex" })
         assertFalse(disabled.agents.single { it.id == codex.id }.enabled)
-        assertTrue(disabled.detailAgents.any(disabled::isBuiltin))
         assertTrue(disabled.detailAgents.any { it.engine == "agy" && !it.ready })
         assertEquals(AgentAvailability.Available, disabled.agentAvailability("codex"))
         repository.toggleAgent(disabled, "codex", true)
         assertTrue(current().detailAgents.any { it.engine == "codex" && it.enabled })
-        val builtinDisabled = initial.copy(agents = initial.agents.map { it.copy(enabled = false) })
-        assertEquals(listOf("pi"), builtinDisabled.detailAgents.map { it.engine })
-        val cloud = Node("cloud", "Cloud", true, listOf("pi"), agents = listOf(
-            NodeAgent(engine = "pi", enabled = false), NodeAgent(engine = "codex", enabled = false)))
-        assertEquals(listOf("pi"), cloud.detailAgents.map { it.engine })
+        val allDisabled = initial.copy(agents = initial.agents.map { it.copy(enabled = false) })
+        assertTrue(allDisabled.detailAgents.isEmpty())
+        assertEquals(setOf("codex", "agy"), allDisabled.externalRegistrations.map { it.engine }.toSet())
+        val empty = repository.load().nodes.single { it.node_id == "demo-no-cli" }
+        assertTrue(empty.online && empty.canManageExternalAgents())
+        assertTrue(empty.detailAgents.isEmpty())
+        assertNull(empty.readyWorkerEngine)
+        assertEquals(listOf("codex", "claude", "gemini", "agy", "zcode"), externalAgents.map { it.first })
+        assertTrue(externalAgents.all { empty.agentAvailability(it.first) == AgentAvailability.NotInstalled })
     }
 
     private data class Call(val path: String, val method: String, val body: JsonObject?)
@@ -59,15 +62,16 @@ class AgentConfigurationTest {
         assertEquals(AgentAvailability.Available, offline.agentAvailability("codex"))
         assertTrue(runCatching { repo.probeAgents(offline) }.isFailure)
         assertTrue(runCatching { repo.toggleAgent(offline, "codex", true) }.isFailure)
+        assertEquals(AgentAvailability.Unavailable, mac.agentAvailability("claude"))
+        val previous = endpoint.calls.size
         assertTrue(runCatching { repo.toggleAgent(mac, "claude", true) }.isFailure)
+        assertEquals("An unauthenticated CLI cannot be enabled", previous, endpoint.calls.size)
         repo.toggleAgent(mac, "codex", false)
         assertEquals(Call("/api/v1/nodes/demo-mac/agents/codex", "PATCH", json("enabled" to false)), endpoint.lastWrite())
         assertFalse(node("demo-mac").detailAgents.any { it.engine == "codex" })
         repo.toggleAgent(node("demo-mac"), "codex", true)
         assertEquals(Call("/api/v1/nodes/demo-mac/agents", "POST", json("engine" to "codex", "enabled" to true)), endpoint.lastWrite())
         assertTrue(node("demo-mac").detailAgents.any { it.engine == "codex" })
-        assertTrue(runCatching { repo.toggleAgent(node("demo-mac"), "pi", true) }.isFailure)
-        assertTrue(node("demo-mac").agents.any { it.engine == "pi" && it.builtIn })
         repo.deleteAgent(mac.node_id, mac.externalAgent("codex")!!)
         repo.toggleAgent(node("demo-mac"), "codex", true)
         assertTrue(node("demo-mac").detailAgents.any { it.engine == "codex" && it.ready })
@@ -113,9 +117,8 @@ class AgentConfigurationTest {
         val repo = Repository(endpoint, "test@preview")
         suspend fun current() = repo.load().nodes.single { it.node_id == "demo-mac" }
         var node = current()
-        val builtin = node.agents.first { it.builtIn }
         assertEquals(listOf("codex", "agy"), node.defaultWorkerCandidates.map { it.engine })
-        assertTrue(runCatching { repo.setDefaultWorker(node, builtin.engine) }.isFailure)
+        assertTrue(runCatching { repo.setDefaultWorker(node, "gemini") }.isFailure)
         repo.setDefaultWorker(node, "codex")
         assertEquals(Call("/api/v1/nodes/demo-mac", "PATCH", json("default_worker_engine" to "codex")), endpoint.lastWrite())
         node = current()
@@ -134,42 +137,20 @@ class AgentConfigurationTest {
         assertTrue(current().defaultWorkerCandidates.any { it.engine == "claude" }) // configured but not ready is valid
     }
 
-    @Test fun managedCatalogAndBuiltinPatchesAreStrictForBothDesktopAndCloud() = runBlocking {
+    @Test fun desktopModelEditSendsOnlyConfigurationFromItsProbe() = runBlocking {
         val endpoint = RecordingEndpoint()
-        val repo = Repository(endpoint, "test@preview")
-        val catalog = repo.managedModels()
-        assertEquals("/api/v1/llm/v1/models", endpoint.calls.last().path)
-        assertEquals("preview/default", catalog.defaultModel)
-        assertEquals(listOf("preview/default", "preview/alternative"), catalog.ids)
-        assertEquals(listOf("preview/default", "preview/alternative"), managedModelOptions(catalog, false).map { it.first })
-        assertEquals("preview/default", managedModelOptions(catalog, true).first().second)
-        for (node in repo.load().nodes.filter { it.node_id in setOf("demo-mac", "cloud") }) {
-            val agent = node.agents.single { node.isBuiltin(it) }
-            repo.saveAgent(node.node_id, agent.copy(name = "not sent", command = "not sent", enabled = false,
-                model = "preview/alternative", thinking = "max"))
-            assertEquals(Call("/api/v1/nodes/${node.node_id}/agents/${agent.id}", "PATCH",
-                json("model" to "preview/alternative", "thinking" to "max")), endpoint.lastWrite())
-            val updated = repo.load().nodes.single { it.node_id == node.node_id }.agents.single { it.id == agent.id }
-            assertEquals(agent.name, updated.name)
-            assertEquals(agent.engine, updated.engine)
-            assertTrue(updated.enabled)
-            assertEquals(agent.command, updated.command)
-            assertEquals("preview/alternative", updated.model)
-            assertEquals("max", updated.thinking)
-            repo.saveAgent(node.node_id, updated.copy(model = "", thinking = ""))
-            assertEquals(json("model" to "", "thinking" to ""), endpoint.lastWrite().body)
-            assertTrue(runCatching { repo.deleteAgent(node.node_id, agent) }.isFailure)
-        }
-        val manual = NodeAgent(name = "Claude", engine = "claude", command = "description", model = "external/model", thinking = "xhigh")
-        repo.saveAgent("demo-mac", manual)
-        assertEquals(Call("/api/v1/nodes/demo-mac/agents", "POST", json("name" to "Claude", "engine" to "claude",
-            "command" to "description", "enabled" to true, "model" to "external/model", "thinking" to "xhigh")), endpoint.lastWrite())
-        val saved = repo.load().nodes.single { it.node_id == "demo-mac" }.agents.single { it.engine == "claude" }
-        repo.saveAgent("demo-mac", saved.copy(model = "", thinking = "off"))
-        assertEquals("PATCH", endpoint.lastWrite().method)
-        assertEquals("", endpoint.lastWrite().body!!.str("model"))
-        assertEquals("off", endpoint.lastWrite().body!!.str("thinking"))
-        assertEquals(listOf("off", "minimal", "low", "medium", "high", "xhigh", "max"), thinkingOptions(true).map { it.first })
+        val repo = Repository(endpoint, "preview")
+        val node = repo.load().nodes.single { it.node_id == "demo-mac" }
+        val codex = requireNotNull(node.externalAgent("codex"))
+        val catalog = requireNotNull(agentCatalog(node, codex))
+        assertEquals("gpt-5.4", catalog.defaultModel)
+        assertEquals(listOf("gpt-5.4", "gpt-5.4-mini"), catalog.ids)
+        assertEquals(listOf("low", "medium"), supportedThinking(catalog, "gpt-5.4-mini", true).map { it.first })
+        repo.configureAgent(node, codex, "gpt-5.4-mini", "low")
+        assertEquals(Call("/api/v1/nodes/demo-mac/agents/codex", "PATCH",
+            json("model" to "gpt-5.4-mini", "thinking" to "low")), endpoint.lastWrite())
+        assertEquals(codex.copy(model = "gpt-5.4-mini", thinking = "low"),
+            repo.load().nodes.single { it.node_id == node.node_id }.externalAgent("codex"))
     }
 
     @Test fun cloudExternalAgentsHaveIndependentPreferencesAndCannotBeManaged() = runBlocking {
@@ -177,30 +158,27 @@ class AgentConfigurationTest {
         val repo = Repository(endpoint, "test@preview")
         suspend fun current() = repo.load().nodes.single { it.isCloud }
         val cloud = current()
-        val builtin = cloud.agents.single(cloud::isBuiltin)
+        val codex = cloud.agents.single { it.engine == "codex" }
         val agy = cloud.agents.single { it.engine == "agy" }
-        assertEquals(listOf("pi", "agy"), cloud.detailAgents.map { it.engine })
-        assertEquals(listOf(agy), cloud.defaultWorkerCandidates)
-        // Legacy servers can omit is_builtin on the cloud Pi; it is still the built-in.
-        assertEquals(listOf(agy), cloud.copy(agents = listOf(builtin.copy(is_builtin = false), agy)).defaultWorkerCandidates)
-        assertTrue(cloud.copy(agents = listOf(builtin, agy.copy(enabled = false))).defaultWorkerCandidates.isEmpty())
+        assertEquals(listOf("codex", "agy"), cloud.detailAgents.map { it.engine })
+        assertEquals(listOf(codex, agy), cloud.defaultWorkerCandidates)
+        assertTrue(cloud.copy(agents = cloud.agents.map { it.copy(enabled = false) }).defaultWorkerCandidates.isEmpty())
         assertFalse(cloud.canManageExternalAgents())
-        assertTrue(runCatching { repo.setDefaultWorker(cloud, "pi") }.isFailure)
+        assertTrue(runCatching { repo.setDefaultWorker(cloud, "gemini") }.isFailure)
         repo.setDefaultWorker(cloud, "agy")
         assertEquals(Call("/api/v1/nodes/cloud", "PATCH", json("default_worker_engine" to "agy")), endpoint.lastWrite())
         assertEquals("agy", current().default_worker_engine)
-        val managed = repo.managedModels()
-        assertEquals(managed, agentCatalog(cloud, builtin, managed))
-        val external = agentCatalog(cloud, agy, managed)
+        assertEquals("codex/standard", agentCatalog(cloud, codex)?.defaultModel)
+        val external = agentCatalog(cloud, agy)
         assertEquals(listOf("gemini-3", "claude-sonnet-4.6"), external!!.ids)
         assertEquals("gemini-3", effectiveModel(external, null))
         assertEquals(listOf("low", "high"), supportedThinking(external, "gemini-3", true).map { it.first })
         assertEquals(listOf("medium", "high"), supportedThinking(external, "claude-sonnet-4.6", true).map { it.first })
-        for (engine in listOf("codex", "claude", "agy", "zcode")) {
+        for ((engine, _) in externalAgents) {
             val capability = ModelCapability("$engine-model", supported_thinking_levels = listOf("high"))
             val node = cloud.copy(agent_probes = listOf(AgentProbe(engine, true, true, models = listOf(capability))))
-            assertEquals(listOf(capability), agentCatalog(node, NodeAgent(engine = engine), managed)!!.models)
-            assertNull(agentCatalog(cloud.copy(agent_probes = emptyList()), NodeAgent(engine = engine), managed))
+            assertEquals(listOf(capability), agentCatalog(node, NodeAgent(engine = engine))!!.models)
+            assertNull(agentCatalog(cloud.copy(agent_probes = emptyList()), NodeAgent(engine = engine)))
         }
         repo.configureAgent(cloud, agy, "claude-sonnet-4.6", "medium")
         assertEquals(Call("/api/v1/nodes/cloud/agents/cloud-agy", "PATCH",
@@ -225,19 +203,16 @@ class AgentConfigurationTest {
         repo.setDefaultWorker(current(), null)
         assertEquals(json("default_worker_engine" to null), endpoint.lastWrite().body)
         assertNull(current().default_worker_engine)
-        assertEquals(listOf("pi", "agy"), current().detailAgents.map { it.engine })
+        assertEquals(listOf("codex", "agy"), current().detailAgents.map { it.engine })
     }
 
-    @Test fun managedCatalogOnlyConsumesPublicIdsAndDefault() = runBlocking {
-        val repo = Repository(object : Endpoint {
-            override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
-                assertEquals("/api/v1/llm/v1/models", path)
-                return json("data" to listOf(json("id" to "provider/model", "owned_by" to "Provider", "metadata" to "ignored"),
-                    json("id" to "provider/model"), json("id" to ""), json("name" to "missing id")),
-                    "default_model" to "provider/model")
-            }
-        }, "test")
-        assertEquals(ManagedModels(listOf("provider/model"), "provider/model", listOf(ModelCapability("provider/model"))), repo.managedModels())
+    @Test fun probeCatalogKeepsUniqueModelIdsAndValidDefault() {
+        val models = listOf(ModelCapability("provider/model", is_default = true), ModelCapability("provider/model"), ModelCapability(""))
+        val node = Node("d", "Desktop", true, listOf("codex"),
+            agent_probes = listOf(AgentProbe("codex", true, true, models = models, default_model = "stale")))
+        val catalog = requireNotNull(agentCatalog(node, NodeAgent(engine = "codex")))
+        assertEquals(listOf("provider/model"), catalog.ids)
+        assertEquals("provider/model", catalog.defaultModel)
     }
 
     @Test fun memberPatchExcludesWorkerOverridesAndExecutionMemory() = runBlocking {
@@ -258,25 +233,24 @@ class AgentConfigurationTest {
         val endpoint = RecordingEndpoint()
         val repo = Repository(endpoint, "test@preview")
         val mac = repo.load().nodes.single { it.node_id == "demo-mac" }
-        val builtin = mac.agents.first { it.builtIn }
-        repo.saveAgent(mac.node_id, builtin.copy(model = "preview/default", thinking = "low"))
+        val codex = requireNotNull(mac.externalAgent("codex"))
+        repo.toggleAgent(mac, "codex", false)
         val session = repo.createConversation("bot-1")
         repo.chat("bot-1", "Review release notes", session.id, execute = true)
         val choice = repo.conversationMessages(session.id).last().execution_route!!
         assertEquals("select_node", choice.status)
-        assertTrue(choice.options!!.none { it.id in setOf("demo-ios", "browser-preview") })
+        assertTrue(choice.options!!.none { it.id in setOf("demo-ios", "browser-preview", "demo-no-cli") })
         val picked = ExecutionConfirmation("demo-mac", engine = "agy", model = "not-sent", thinking = "max")
         val route = repo.confirmExecution(session.id, picked)!!
         assertEquals(Call("/api/v1/sessions/${session.id}/execution", "POST",
             json("confirm" to true, "node_id" to "demo-mac")), endpoint.lastWrite())
         assertEquals("agent_unavailable", route.status)
-        assertEquals("pi", route.engine)
-        assertEquals("preview/default", route.model)
-        assertEquals("low", route.thinking)
+        assertNull(route.engine)
+        assertNull(route.model)
+        assertNull(route.thinking)
         val optimistic = SessionBook(listOf(session)).executionQuestion(session.id, route).sessions.single()
         assertTrue(optimistic.needsYou)
         assertEquals(route, optimistic.messages.last().execution_route)
-        val codex = mac.agents.single { it.engine == "codex" }
         repo.saveAgent(mac.node_id, codex.copy(model = "external/model", thinking = "off"))
         repo.setDefaultWorker(repo.load().nodes.single { it.node_id == mac.node_id }, "codex")
         assertNull(repo.confirmExecution(session.id, ExecutionConfirmation("demo-mac")))
@@ -298,50 +272,23 @@ class AgentConfigurationTest {
         assertEquals("demo-mac", endpoint.lastWrite().body!!.str("node_id"))
         val route = repo.conversationMessages(session.id).last().execution_route!!
         assertEquals("agent_unavailable", route.status)
-        assertEquals("pi", route.engine)
+        assertNull(route.engine)
     }
 
-    @Test fun usageIsOptionalReadOnlyAndUsesLongCountsAndLocalizedErrors() = runBlocking {
-        val usage = json("subject" to "s", "user_id" to "u", "llm_usage" to json("today_tokens" to 3_000_000_000L,
-            "month_tokens" to 4_000_000_000L, "daily_token_limit" to null, "monthly_token_limit" to 6_000_000_000L, "enabled" to false))
-            .decode<Account>().llm_usage!!
-        assertEquals(3_000_000_000L, usage.today_tokens)
-        assertEquals(4_000_000_000L, usage.month_tokens)
-        assertNull(usage.daily_token_limit)
-        assertEquals(6_000_000_000L, usage.monthly_token_limit)
-        assertFalse(usage.enabled)
-        assertNull(json("subject" to "s", "user_id" to "u").decode<Account>().llm_usage)
-        assertNull(json("subject" to "s", "llm_usage" to null).decode<Account>().llm_usage)
-        assertNotNull(Repository(PreviewEndpoint(true), "v").load().account!!.llm_usage)
-        val disabled = ApiFailure(403, json("code" to "LLM_ACCESS_DISABLED"))
-        assertEquals("云端托管模型访问已禁用，请联系管理员。", llmFailureText(disabled, false))
-        assertEquals("Cloud-managed model access is disabled. Contact your administrator.", llmFailureText(disabled, true))
-        val quota = ApiFailure(429, json("code" to "LLM_TOKEN_QUOTA_EXCEEDED", "window" to "daily", "used_tokens" to 12, "limit_tokens" to 10))
-        assertEquals("云端托管模型今日 Token 用量已达上限。 (12 / 10)", llmFailureText(quota, false))
-        assertEquals("Daily cloud-managed model token quota reached. (12 / 10)", llmFailureText(quota, true))
+    @Test fun cloudStorageUsageIsOptionalAndRefreshesFromAccount() = runBlocking {
+        assertNull(json("subject" to "s", "user_id" to "u").decode<Account>().cloud_storage)
         val delegate = PreviewEndpoint(true)
-        var tokens: Long? = 14
+        var used: Long? = 3_000_000_000L
         val refreshing = Repository(object : Endpoint {
             override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement =
                 if (path == "/api/me") json("subject" to "s", "user_id" to "u",
-                    "llm_usage" to tokens?.let { LlmUsage(it, it, enabled = true) })
+                    "cloud_storage" to used?.let { CloudUsage(6_000_000_000L, it - 1, 1, it, 6_000_000_000L - it) })
                 else delegate.request(path, method, body)
         }, "test")
-        assertEquals(14L, refreshing.load().account!!.llm_usage!!.today_tokens)
-        tokens = 22
-        assertEquals(22L, refreshing.load().account!!.llm_usage!!.today_tokens)
-        tokens = null
-        assertNull(refreshing.load().account!!.llm_usage)
-    }
-
-    @Test fun builtinStatusNeverShowsCredentialInstructionsAndRespectsNodePresence() {
-        val agent = NodeAgent(engine = "builtin_pi", is_builtin = true, ready = true)
-        val node = Node("desktop", "Desktop", true, listOf("builtin_pi"))
-        assertEquals("Default · Ready", builtinAgentStatus(node, agent, true))
-        assertEquals("默认 · 已就绪", builtinAgentStatus(node, agent, false))
-        assertEquals("Default · Offline", builtinAgentStatus(node.copy(online = false), agent, true))
-        assertEquals("默认 · 离线", builtinAgentStatus(node.copy(online = false), agent, false))
-        assertEquals("Default · Unavailable", builtinAgentStatus(node, agent.copy(ready = false), true))
-        assertEquals("默认 · 暂不可用", builtinAgentStatus(node, agent.copy(ready = false), false))
+        assertEquals(3_000_000_000L, refreshing.load().account!!.cloud_storage!!.used_bytes)
+        used = 4_000_000_000L
+        assertEquals(4_000_000_000L, refreshing.load().account!!.cloud_storage!!.used_bytes)
+        used = null
+        assertNull(refreshing.load().account!!.cloud_storage)
     }
 }

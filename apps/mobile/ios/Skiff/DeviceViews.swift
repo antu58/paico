@@ -153,7 +153,6 @@ struct NodeAgentRow: View {
     @EnvironmentObject private var p: Preferences
     let agent: NodeAgent
     var online = true
-    var cloud = false
     var selectedDefault = false
     var onEdit: (() -> Void)? = nil
     var onSelectDefault: (() -> Void)? = nil
@@ -162,14 +161,13 @@ struct NodeAgentRow: View {
     var resetCardsDisabled = false
 
     var body: some View {
-        let builtin = agent.builtIn(onCloud: cloud)
         let info = [agent.model ?? "", p.thinking(agent.thinking ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
         let windows = online ? agent.remainingQuotaWindows() : []
         let groups = RemainingQuotaGroup.grouped(windows)
         let sharedQuota = agent.quota?.scope == "shared"
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(builtin ? p.text("默认", "Default") : agent.name)
+                Text(agent.name.isEmpty ? AgentProbe.label(agent.engine) : agent.name)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(SkiffTheme.ink)
                     .lineLimit(1)
@@ -370,7 +368,6 @@ struct NodeDetail: View {
     @State private var editingAgent: NodeAgent?
     @State private var resetCardsAgent: NodeAgent?
     @State private var managingAgents = false
-    @State private var managedCatalog: ManagedModelList?
     @State private var deletingAgent: NodeAgent?
     @State private var confirmDeletion = false
     @State private var renaming = false
@@ -498,17 +495,35 @@ struct NodeDetail: View {
                                 }
                             }
 
+                            if node.visibleAgents.isEmpty {
+                                let noCLI = node.canManageExternalAgents && node.registeredAgents.isEmpty &&
+                                    AgentProbe.supportedEngines.allSatisfy { node.availability($0) == .notInstalled }
+                                SkiffCard {
+                                    VStack(spacing: 5) {
+                                        Text(noCLI ? p.text("未安装智能体", "No agents installed") : p.text("暂无智能体", "No agents"))
+                                            .font(.system(size: 14, weight: .medium))
+                                        if node.canManageExternalAgents {
+                                            Text(p.text("点按 + 查看可用的命令行工具", "Tap + to view supported CLI tools"))
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(SkiffTheme.muted)
+                                        }
+                                    }
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity, minHeight: 72)
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityIdentifier("skiff-device-agents-empty")
+                                }
+                            }
                             VStack(spacing: 10) {
                                 ForEach(node.visibleAgents) { agent in
-                                    let builtin = agent.builtIn(onCloud: node.isCloud)
-                                    let selected = node.default_worker_engine == agent.engine || (node.default_worker_engine == nil && builtin)
-                                    NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online, cloud: node.isCloud,
+                                    let selected = node.default_worker_engine == agent.engine
+                                    NodeAgentRow(agent: effectiveAgent(agent, node: node), online: node.online,
                                                  selectedDefault: selected && node.visibleAgents.count > 1,
                                                  onEdit: { editingAgent = agent },
                                                  onSelectDefault: node.visibleAgents.count > 1 && !selected && agent.enabled ? {
-                                                     Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: builtin ? nil : agent.engine) }
+                                                     Task { _ = await state.setDefaultWorker(nodeID: node.id, engine: agent.engine) }
                                                  } : nil,
-                                                 onDelete: (builtin || node.isCloud) ? nil : { deletingAgent = agent },
+                                                 onDelete: (node.isCloud || node.owned == false) ? nil : { deletingAgent = agent },
                                                  onResetCards: agent.engine == "codex" ? { resetCardsAgent = agent } : nil,
                                                  resetCardsDisabled: !state.preview && (!node.online || node.owned == false || !agent.enabled || !agent.ready || agent.auth_status == "unauthenticated"))
                                 }
@@ -542,12 +557,6 @@ struct NodeDetail: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $managingAgents) { ManageAgentsView(nodeID: node.id).presentationDetents([.large]) }
-        .task(id: node.id) {
-            if (!node.isCloud || state.workspace.cloudSetup == nil),
-               node.registeredAgents.contains(where: { $0.builtIn(onCloud: node.isCloud) }) {
-                managedCatalog = try? await state.loadManagedModels()
-            }
-        }
         .navigationDestination(isPresented: $desktop) { RemoteDesktopView(node: node) }
         .confirmationDialog(p.text("删除设备？", "Delete this device?"), isPresented: $confirmDeletion, titleVisibility: .visible) {
             Button(p.text("确认删除", "Delete"), role: .destructive) { Task { if await state.deleteNode(node) { dismiss() } } }
@@ -564,7 +573,7 @@ struct NodeDetail: View {
     }
 
     private func effectiveAgent(_ agent: NodeAgent, node: Node) -> NodeAgent {
-        let catalog = agent.builtIn(onCloud: node.isCloud) ? managedCatalog : node.probe(agent.engine)?.catalog
+        let catalog = node.probe(agent.engine)?.catalog
         var result = catalog?.resolve(agent) ?? agent
         if let probe = node.agent_probes?.first(where: { $0.engine == agent.engine }), !probe.runnable {
             result.ready = false
@@ -1010,11 +1019,10 @@ struct ManageAgentsView: View {
                     SkiffGroupedCard {
                         ForEach(Array(AgentProbe.supportedEngines.enumerated()), id: \.element) { index, engine in
                             if index > 0 { SkiffHairlineDivider() }
-                            let builtin = node?.builtinAgent(engine)
-                            let enabled = (builtin ?? node?.externalAgent(engine))?.enabled ?? false
+                            let enabled = node?.externalAgent(engine)?.enabled ?? false
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(AgentProbe.label(engine) + (builtin == nil ? "" : p.text(" · 内置", " · Built-in")))
+                                    Text(AgentProbe.label(engine))
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(SkiffTheme.ink)
                                     Text(status(engine))
@@ -1069,15 +1077,13 @@ struct NodeAgentEditor: View {
     @Environment(\.dismiss) private var dismiss
     let nodeID: String
     @State var agent: NodeAgent
-    @State private var catalog: ManagedModelList?
-    @State private var catalogFailed = false
+    @State private var catalog: AgentModelCatalog?
     private var node: Node? { state.workspace.nodes.first { $0.id == nodeID } }
-    private var builtin: Bool { agent.builtIn(onCloud: node?.isCloud == true) }
-    private var selected: ManagedModelList.Model? { catalog?.data.first { $0.id == agent.model } }
+    private var selected: AgentModelCatalog.Model? { catalog?.models.first { $0.id == agent.model } }
     private var model: Binding<String> {
         Binding(get: { agent.model ?? "" }, set: { value in
             agent.model = value
-            if let item = catalog?.data.first(where: { $0.id == value }) {
+            if let item = catalog?.models.first(where: { $0.id == value }) {
                 agent.thinking = item.resolvedThinking(agent.thinking, fallback: catalog?.default_thinking)
             }
         })
@@ -1101,14 +1107,14 @@ struct NodeAgentEditor: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let catalog, !catalog.data.isEmpty {
+                    if let catalog, !catalog.models.isEmpty {
                         SkiffGroupedCard {
                             Menu {
                                 Picker(p.text("模型", "Model"), selection: model) {
                                     if let model = agent.model, !model.isEmpty, selected == nil {
                                         Text(model + " · " + p.text("暂不可用", "Unavailable")).tag(model)
                                     }
-                                    ForEach(catalog.data) { item in Text(item.id).tag(item.id) }
+                                    ForEach(catalog.models) { item in Text(item.id).tag(item.id) }
                                 }
                             } label: {
                                 SkiffSurfaceRow(title: p.text("模型", "Model"), trailing: {
@@ -1148,7 +1154,7 @@ struct NodeAgentEditor: View {
                                 .accessibilityIdentifier("skiff-agent-thinking")
                             }
                         }
-                    } else if catalogFailed || catalog != nil {
+                    } else if catalog != nil {
                         SkiffCard {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(p.text("模型列表暂不可用", "Model list unavailable"))
@@ -1156,8 +1162,8 @@ struct NodeAgentEditor: View {
                                     .foregroundStyle(SkiffTheme.muted)
                                 SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) {
                                     Task {
-                                        if !builtin { await state.refresh() }
-                                        await loadCatalog()
+                                        await state.refresh()
+                                        loadCatalog()
                                     }
                                 }
                             }
@@ -1175,16 +1181,13 @@ struct NodeAgentEditor: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .task { await loadCatalog() }
+        .task { loadCatalog() }
     }
 
-    private func loadCatalog() async {
-        catalogFailed = false
-        do {
-            if builtin { catalog = try await state.loadManagedModels() }
-            else { catalog = node?.probe(agent.engine)?.catalog ?? .init(data: []) }
-            if let catalog { agent = catalog.resolve(agent) }
-        } catch { if !Task.isCancelled { catalogFailed = true } }
+    private func loadCatalog() {
+        let updated = node?.probe(agent.engine)?.catalog ?? .init(models: [])
+        catalog = updated
+        agent = updated.resolve(agent)
     }
 }
 

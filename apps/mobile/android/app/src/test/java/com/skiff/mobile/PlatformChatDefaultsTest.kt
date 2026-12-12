@@ -9,7 +9,7 @@ class PlatformChatDefaultsTest {
         val repo = Repository(PreviewEndpoint(true),"preview")
         val cloud = repo.load().nodes.single { it.isCloud }
         repo.setDefaultWorker(cloud,"agy")
-        assertEquals("pi",repo.createConversation("bot-1").chatEngine)
+        assertEquals("codex",repo.createConversation("bot-1").chatEngine)
         assertEquals("agy",repo.load().nodes.single { it.isCloud }.default_worker_engine)
     }
 
@@ -17,7 +17,7 @@ class PlatformChatDefaultsTest {
         val repo = Repository(PreviewEndpoint(true), "preview")
         val messages = repo.conversationMessages("s-1")
         val historical = messages.single { it.role == "system" }
-        assertEquals("pi", historical.engineSwitch?.from_engine)
+        assertEquals("codex", historical.engineSwitch?.from_engine)
         assertEquals(historical, Message.from(historical.wire()))
         val other = Message("system","Other system message","other")
         assertEquals(messages.filterNot { it.id == historical.id } + other, chatTimeline(messages + other, null))

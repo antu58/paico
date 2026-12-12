@@ -1154,10 +1154,8 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     HorizontalDivider(color = linear.border)
                     UserAvatarActionButtons(model, tagPrefix = "me-avatar")
                     val cloudNode = model.workspace.nodes.firstOrNull { it.isCloud }
-                    val llmUsage = model.workspace.account?.llm_usage
-                    if (cloudNode != null || llmUsage != null) HorizontalDivider(color = linear.border)
+                    if (cloudNode != null) HorizontalDivider(color = linear.border)
                     cloudNode?.let { CloudStorageUsage(model, it) }
-                    llmUsage?.let { LlmUsageLine(it, model.display.english()) }
                 }
                 Panel {
                     Heading(model.t("扩展", "Extensions"))

@@ -51,7 +51,7 @@ class WorkerDecisionUiTest {
         shot("manage-disabled")
         done()
         codexCard.assertDoesNotExist()
-        compose.onNodeWithTag("agent-card-default").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("agent-card-agy").performScrollTo().assertIsDisplayed()
         shot("node-agent-disabled")
         manage.performScrollTo().performClick()
         codexSwitch.assertIsOff().performClick()
@@ -71,7 +71,8 @@ class WorkerDecisionUiTest {
             val card = compose.onNodeWithTag("worker-decision-q-$kind-preview")
             card.assertIsDisplayed()
             compose.onNodeWithText(if (kind == "permission") t("权限受阻", "Permission blocked") else t("需要决策", "Decision required")).assertIsDisplayed()
-            compose.onNodeWithText("Mac Studio").assertIsDisplayed()
+            compose.onNode(hasText("Mac Studio") and hasAnyAncestor(hasTestTag("worker-decision-q-$kind-preview")))
+                .assertIsDisplayed()
             if (kind == "permission") {
                 compose.onNodeWithText("/Users/demo/Projects/skiff").assertIsDisplayed()
                 compose.onNodeWithText(t("在 Mac Studio 上检查目录权限，然后选择重试。", "Check folder access on Mac Studio, then retry.")).assertIsDisplayed()

@@ -4,7 +4,6 @@ struct Account: Codable, Equatable {
     var subject: String
     var user_id: String
     var cloud_storage: CloudUsage? = nil
-    var llm_usage: LLMUsage? = nil
     var name: String? = nil
     var email: String? = nil
 }
@@ -38,14 +37,7 @@ struct CloudUsage: Codable, Equatable {
     }
 }
 struct ChatResources: Codable, Equatable { var agents: [AgentProbe] }
-struct LLMUsage: Codable, Equatable {
-    var today_tokens: Int64
-    var month_tokens: Int64
-    var daily_token_limit: Int64?
-    var monthly_token_limit: Int64?
-    var enabled: Bool
-}
-struct ManagedModelList: Codable, Equatable {
+struct AgentModelCatalog {
     struct Model: Codable, Identifiable, Equatable {
         var id: String
         var name: String? = nil
@@ -60,20 +52,19 @@ struct ManagedModelList: Codable, Equatable {
             return levels.first ?? ""
         }
     }
-    var data: [Model]
+    var models: [Model]
     var default_model: String?
     var default_thinking: String? = nil
-    var effectiveDefault: Model? { data.first { $0.id == default_model } ?? data.first { $0.is_default == true } ?? data.first }
+    var effectiveDefault: Model? { models.first { $0.id == default_model } ?? models.first { $0.is_default == true } ?? models.first }
     func resolve(_ agent: NodeAgent) -> NodeAgent {
         var updated = agent
         let configured = agent.model?.isEmpty == false ? agent.model : nil
-        let selected = configured == nil ? effectiveDefault : data.first { $0.id == configured }
+        let selected = configured == nil ? effectiveDefault : models.first { $0.id == configured }
         guard let selected else { return updated }
         updated.model = selected.id
         updated.thinking = selected.resolvedThinking(agent.thinking, fallback: default_thinking)
         return updated
     }
-    func contains(_ model: String) -> Bool { model.isEmpty || data.contains { $0.id == model } }
 }
 enum NewPaiDelegation {
     static let chinesePrefix = "请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n"
@@ -376,24 +367,26 @@ struct Node: Codable, Identifiable, Equatable {
     var isBrowser: Bool { type == "browser" || ephemeral == true }
     var isOwnedPersistentDevice: Bool { !isBrowser && !node_id.hasPrefix("browser-") && (owned == true || (owned == nil && !isCloud)) }
     var visible: Bool { !isBrowser || online }
-    var registeredAgents: [NodeAgent] { agents ?? [] }
-    var visibleAgents: [NodeAgent] { registeredAgents.filter { $0.builtIn(onCloud: isCloud) || $0.enabled } }
+    var registeredAgents: [NodeAgent] { (agents ?? []).filter { AgentProbe.supportedEngines.contains($0.engine) } }
+    var visibleAgents: [NodeAgent] { registeredAgents.filter(\.enabled) }
+    var defaultWorkerCandidates: [NodeAgent] { visibleAgents }
+    var readyWorkerEngine: String? {
+        let ready = engines.filter { AgentProbe.supportedEngines.contains($0) }
+        if let preferred = default_worker_engine, ready.contains(preferred) { return preferred }
+        return ready.count == 1 ? ready.first : nil
+    }
     func probe(_ engine: String) -> AgentProbe? { agent_probes?.first { $0.engine == engine } }
     func availability(_ engine: String) -> AgentProbe.Availability { probe(engine)?.availability ?? .notInstalled }
     var supportsAgents: Bool { !isBrowser && ["cloud", "desktop", "server"].contains(type) && (supports_agents ?? true) }
     var canManageExternalAgents: Bool { supportsAgents && !isCloud && owned != false }
     func externalAgent(_ engine: String) -> NodeAgent? {
-        registeredAgents.first { $0.engine == engine && !$0.builtIn(onCloud: isCloud) }
-    }
-    func builtinAgent(_ engine: String) -> NodeAgent? {
-        registeredAgents.first { $0.engine == engine && $0.builtIn(onCloud: isCloud) }
+        registeredAgents.first { $0.engine == engine }
     }
     func canSetExternalAgent(_ engine: String, enabled: Bool) -> Bool {
-        guard canManageExternalAgents, AgentProbe.supportedEngines.contains(engine), builtinAgent(engine) == nil else { return false }
+        guard canManageExternalAgents, AgentProbe.supportedEngines.contains(engine) else { return false }
         if enabled { return online && availability(engine) == .available }
         return externalAgent(engine).map { $0.enabled && !$0.id.isEmpty } ?? false
     }
-    var defaultWorkerCandidates: [NodeAgent] { registeredAgents.filter { $0.enabled && !$0.builtIn(onCloud: isCloud) } }
     var isCloud: Bool { kind == "cloud" || device_type == "cloud" || node_id == "cloud" }
     // MCP capability objects are reserved by the backend; this release does not invoke them.
     var type: String { device_type ?? (isCloud ? "cloud" : "server") }
@@ -432,7 +425,7 @@ struct AgentProbe: Codable, Equatable {
     var available: Bool? = nil
     var status: String? = nil
     var version: String? = nil
-    var models: [ManagedModelList.Model]? = nil
+    var models: [AgentModelCatalog.Model]? = nil
     var default_model: String? = nil
     var default_thinking: String? = nil
     enum Availability: Equatable { case available, unavailable, notInstalled }
@@ -442,14 +435,14 @@ struct AgentProbe: Codable, Equatable {
         if status == "available" { return .available }
         return (available ?? runnable) ? .available : .unavailable
     }
-    var catalog: ManagedModelList { .init(data: models ?? [], default_model: default_model, default_thinking: default_thinking) }
-    static let supportedEngines = ["codex", "claude", "agy", "pi", "zcode"]
+    var catalog: AgentModelCatalog { .init(models: models ?? [], default_model: default_model, default_thinking: default_thinking) }
+    static let supportedEngines = ["codex", "claude", "gemini", "agy", "zcode"]
     static func label(_ engine: String) -> String {
         switch engine {
         case "codex": "Codex"
         case "claude": "Claude Code"
         case "agy": "Agy"
-        case "pi": "Pi"
+        case "gemini": "Gemini"
         case "zcode": "ZCode"
         default: engine
         }
@@ -468,14 +461,12 @@ struct NodeAgent: Codable, Identifiable, Equatable {
     var name = ""
     var command = ""
     var enabled = true
-    var is_builtin = false
     var auth_status = "not_required"
     var ready = false
     var reason: String? = nil
     var quota: AgentQuota? = nil
     var model: String? = nil
     var thinking: String? = nil
-    func builtIn(onCloud: Bool = false) -> Bool { is_builtin || engine == "builtin_pi" || (onCloud && engine == "pi") }
     var modelFields: [String: Any] { ["model": (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines), "thinking": thinking ?? ""] }
     var fields: [String: Any] {
         var result = modelFields
@@ -495,11 +486,6 @@ struct NodeAgent: Codable, Identifiable, Equatable {
         default: ""
         }
     }
-    @MainActor func managedStatus(online: Bool, _ p: Preferences) -> String {
-        p.text("默认 Agent", "Default Agent") + " · " + p.text("云端托管模型", "Cloud-managed model") + " · " +
-            (!online ? p.text("离线", "Offline") : ready ? p.text("已就绪", "Ready") : p.text("暂不可用", "Unavailable"))
-    }
-    static let externalEngines = ["pi", "codex", "claude", "custom", "agy", "zcode"]
 }
 
 // Optional snapshots from the node runner. Missing values are distinct from
@@ -1760,7 +1746,7 @@ struct Workspace: Equatable {
     }
     var agentChoices: [AgentChoice] {
         projectNodes.flatMap { node in
-            Set(node.engines + node.registeredAgents.filter(\.enabled).map(\.engine)).sorted().map { AgentChoice(node: node.id, engine: $0) }
+            Set(node.engines.filter { AgentProbe.supportedEngines.contains($0) } + node.visibleAgents.map(\.engine)).sorted().map { AgentChoice(node: node.id, engine: $0) }
         }
     }
     var secretary: Bot? { bots.first { ($0.is_protected == true || $0.kind == "secretary") && $0.deleting_at == nil } }
@@ -1778,7 +1764,7 @@ struct Workspace: Equatable {
     static func preview(chinese: Bool) -> Workspace {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         var w = Workspace()
-        w.account = .init(subject: "preview", user_id: "preview", llm_usage: .init(today_tokens: 12800, month_tokens: 256000, daily_token_limit: 100000, monthly_token_limit: 1000000, enabled: true), name: t("离线预览", "Offline preview"), email: "preview@example.test")
+        w.account = .init(subject: "preview", user_id: "preview", name: t("离线预览", "Offline preview"), email: "preview@example.test")
         w.profile = UserProfile(user_id: "preview")
         let bot = Bot(id: "preview-bot", name: "艾拉", kind: "secretary", is_protected: true, avatar: SoftAvatarCatalog.ellaID, summary: t("整理日程与行动事项", "Organize schedules and action items"))
         w.bots = [bot,
@@ -1802,21 +1788,24 @@ struct Workspace: Equatable {
         ], updated_at: iso.string(from: now))
         var sharedAgyQuota = agyQuota
         sharedAgyQuota.scope = "shared"
-        w.nodes = [.init(node_id: "cloud", name: "云电脑", online: true, engines: ["pi", "agy"],
-                         agents: [.init(id: "cloud-pi", engine: "pi", name: "Pi", is_builtin: true, auth_status: "not_required", ready: true),
+        w.nodes = [.init(node_id: "cloud", name: "云电脑", online: true, engines: ["codex", "agy"],
+                         agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
                                   .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],
                          storage_used_bytes: 512_000_000, storage_quota_bytes: 5 * Int64(gib), kind: "cloud",
                          metrics: .init(cpu_percent: 23, disk_used_bytes: 86 * gib, disk_total_bytes: 117 * gib, scope: "shared", sampled_at: iso.string(from: now)),
-                         agent_probes: [.preview("agy", found: true, available: true)]),
+                         default_worker_engine: "codex",
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("agy", found: true, available: true)]),
                    .init(node_id: "preview-mac", name: "Mac Studio", online: true, engines: ["agy", "codex", "claude"],
                          alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
                                   .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
                                   .init(id: "preview-claude", engine: "claude", name: "Claude", ready: true),
-                                  .init(id: "preview-default", engine: "pi", name: t("默认 Agent", "Default Agent"), is_builtin: true, auth_status: "unauthenticated")],
+                                  .init(id: "preview-gemini", engine: "gemini", name: "Gemini", auth_status: "unauthenticated")],
                          metrics: .init(cpu_percent: 87, disk_used_bytes: 186 * gib, disk_total_bytes: 256 * gib, memory_used_bytes: 18 * gib, memory_total_bytes: 32 * gib, scope: "user", sampled_at: iso.string(from: now)),
                          default_worker_engine: "codex",
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: true), .preview("agy", found: true, available: true), .preview("pi", found: true, available: false), .preview("zcode", found: false, available: false)]),
+                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: true), .preview("agy", found: true, available: true), .preview("gemini", found: true, available: false), .preview("zcode", found: false, available: false)]),
+                   .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],
+                         device_type: "desktop", supports_agents: true, owned: true),
                    .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],
                          device_type: "ios", osVersion: "iOS 18.4", supports_file_transfer: true, owned: true),
                    .init(node_id: "preview-android", name: "Android — Long-name portable development device", online: false, engines: [], device_type: "android", osVersion: "Android 15", supports_file_transfer: true, owned: true),

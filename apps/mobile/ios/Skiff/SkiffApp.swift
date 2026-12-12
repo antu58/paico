@@ -1492,14 +1492,6 @@ struct ProfileView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 12)
                             }
-                            if let usage = state.workspace.account?.llm_usage {
-                                SkiffHairlineDivider()
-                                SkiffLabeledValueRow(label: p.text("今日 Token", "Today’s tokens"),
-                                                     value: tokenUsage(usage.today_tokens, limit: usage.daily_token_limit))
-                                SkiffHairlineDivider()
-                                SkiffLabeledValueRow(label: p.text("本月 Token", "This month’s tokens"),
-                                                     value: tokenUsage(usage.month_tokens, limit: usage.monthly_token_limit))
-                            }
                         }
                     }
 
@@ -1690,10 +1682,6 @@ struct ProfileView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .contentShape(Rectangle())
-    }
-
-    private func tokenUsage(_ used: Int64, limit: Int64?) -> String {
-        used.formatted() + " / " + (limit?.formatted() ?? p.text("不限额", "Unlimited"))
     }
 }
 

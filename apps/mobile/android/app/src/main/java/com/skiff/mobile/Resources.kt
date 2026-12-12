@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -566,18 +567,34 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         else PlatformCloudModels(model, setup)
                                     }
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (n.agents.any(n::isBuiltin) && model.managedModels == null) {
-                                        LaunchedEffect(n.node_id) { model.loadManagedModels() }
-                                    }
                                     Heading(model.t("智能体", "Agents")) {
                                         if (n.canManageExternalAgents()) ManageAgentsAction(model.display.english()) { manageAgents = true }
                                     }
                                     val detailAgents = n.detailAgents
-                                    if (detailAgents.isEmpty()) SectionEmptyState(model.t("暂无智能体", "No agents"))
+                                    if (detailAgents.isEmpty()) {
+                                        val noCLI = n.canManageExternalAgents() && n.externalRegistrations.isEmpty() &&
+                                            externalAgents.all { n.agentAvailability(it.first) == AgentAvailability.NotInstalled }
+                                        Surface(
+                                            Modifier.fillMaxWidth().testTag("device-agents-empty"),
+                                            shape = LinearTokens.lg, color = linear.panel, border = linearBorder
+                                        ) {
+                                            Column(
+                                                Modifier.heightIn(min = 72.dp).padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(if (noCLI) model.t("未安装智能体", "No agents installed") else model.t("暂无智能体", "No agents"),
+                                                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                                                if (n.canManageExternalAgents()) Text(
+                                                    model.t("点按 + 查看可用的命令行工具", "Tap + to view supported CLI tools"),
+                                                    style = MaterialTheme.typography.bodySmall, color = linear.secondary, textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+                                    }
                                     detailAgents.forEach { agent ->
-                                        val builtin = n.isBuiltin(agent)
-                                        val current = n.default_worker_engine?.let { it == agent.engine } ?: builtin
-                                        val catalog = agentCatalog(n, agent, model.managedModels)
+                                        val current = n.default_worker_engine == agent.engine
+                                        val catalog = agentCatalog(n, agent)
                                         val effective = effectiveModel(catalog, agent.model)
                                         val thinking = thinkingLabel(effectiveThinking(catalog, effective, agent.thinking), model.display.english())
                                         val badges = buildList {
@@ -585,7 +602,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             if (!agent.ready || !agent.enabled || agent.auth_status == "unauthenticated") add(agentStatus(model, agent))
                                         }
                                         NodeAgentCard(
-                                            agent, if (builtin) model.t("默认", "Default") else agent.name.ifBlank { agent.engine },
+                                            agent, agent.name.ifBlank { externalAgents.firstOrNull { it.first == agent.engine }?.second ?: agent.engine },
                                             effective.ifBlank { "—" }, thinking,
                                             badges, model.display.english(), true
                                         ) { close ->
@@ -600,9 +617,9 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             )
                                             if (n.owned == true && detailAgents.size > 1 && !current && agent.enabled) LinearDropdownItem(
                                                 text = model.t("设为默认", "Set as default"), enabled = !model.busy,
-                                                onClick = { close(); model.setDefaultWorker(n, if (builtin) null else agent.engine) }
+                                                onClick = { close(); model.setDefaultWorker(n, agent.engine) }
                                             )
-                                            if (n.owned == true && !builtin && !n.isCloud) {
+                                            if (n.owned == true && !n.isCloud) {
                                                 HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
                                                 LinearDropdownItem(
                                                     text = model.t("删除", "Delete"), enabled = !model.busy, danger = true,
@@ -652,15 +669,14 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                             externalAgents.forEachIndexed { idx, (engine, label) ->
                                 if (idx > 0) HorizontalDivider(color = linear.floatingDivider)
                                 val state = n.agentAvailability(engine)
-                                val builtin = n.builtinAgent(engine)
-                                val enabled = (builtin ?: n.externalAgent(engine))?.enabled == true
+                                val enabled = n.externalAgent(engine)?.enabled == true
                                 Row(
                                     Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(if (builtin != null) label + model.t(" · 内置", " · Built-in") else label,
+                                        Text(label,
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = linear.ink)
                                         Text(when (state) {
                                             AgentAvailability.Available -> model.t("已安装 · 可用", "Installed · Available")

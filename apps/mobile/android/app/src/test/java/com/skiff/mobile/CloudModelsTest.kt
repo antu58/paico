@@ -74,7 +74,8 @@ class CloudModelsTest {
         val setup = requireNotNull(platform.load().cloudSetup)
         assertFalse(setup.needsSetup)
         assertFalse(setup.userManagedModels)
-        assertEquals("pi", setup.chat?.engine)
+        assertEquals(CloudSelection("codex", "preview-fast", "low"), setup.chat)
+        assertEquals(CloudSelection("agy", "preview-pro", "high"), setup.exec)
         assertTrue(platform.cloudAgents().installed.isEmpty())
         try {
             platform.startCloudLogin(CloudEngine.Codex)

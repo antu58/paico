@@ -73,14 +73,14 @@ struct CloudAgent: Decodable, Identifiable {
     var version: String?
     var default_model: String?
     var default_thinking: String?
-    var models: [ManagedModelList.Model]
+    var models: [AgentModelCatalog.Model]
     var recommended_chat: CloudSelection?
     var recommended_exec: CloudSelection?
 
     var id: CloudEngine { engine }
     var title: String { name.isEmpty ? engine.title : name }
 
-    func selection(for model: ManagedModelList.Model, keeping thinking: String? = nil) -> CloudSelection {
+    func selection(for model: AgentModelCatalog.Model, keeping thinking: String? = nil) -> CloudSelection {
         let levels = model.supported_thinking_levels ?? []
         let resolved = [thinking, model.default_thinking, default_thinking].compactMap { $0 }
             .first(where: levels.contains) ?? levels.first ?? ""
@@ -254,7 +254,8 @@ extension Repository: CloudClient {
 
     var catalog: CloudCatalog {
         let platform = mode == .platform
-        let platformSelection = CloudSelection(engine: "pi", model: "preview-platform", thinking: "")
+        let platformChat = CloudSelection(engine: "codex", model: "preview-fast", thinking: "low")
+        let platformExec = CloudSelection(engine: "agy", model: "preview-pro", thinking: "high")
         let agents: [CloudAgent] = platform ? [] : CloudEngine.allCases.map { engine in
             let logged = loggedIn.contains(engine)
             func recommendation(_ model: String, _ thinking: String) -> CloudSelection? {
@@ -271,7 +272,7 @@ extension Repository: CloudClient {
         return CloudCatalog(setup: .init(auth_mode: platform ? "platform_managed" : "user_cli", user_managed_models: !platform,
             auth_kind: platform ? nil : "cli_login", setup_required: !platform && (!completed || chat == nil || exec == nil),
             onboarding_completed: platform || completed, logged_in_count: loggedIn.count,
-            chat_selection: platform ? platformSelection : chat, exec_selection: platform ? platformSelection : exec),
+            chat_selection: platform ? platformChat : chat, exec_selection: platform ? platformExec : exec),
             engines: agents, chat: agents.compactMap(\.recommended_chat).first, exec: agents.compactMap(\.recommended_exec).first)
     }
 

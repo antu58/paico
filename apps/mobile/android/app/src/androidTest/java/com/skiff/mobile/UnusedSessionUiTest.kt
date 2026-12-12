@@ -57,7 +57,7 @@ class UnusedSessionUiTest {
         compose.runOnIdle { model.openChat("secretary") }
         compose.onNodeWithTag("chat-composer").assertDoesNotExist()
         compose.onNodeWithTag("guide-new-chat").performClick()
-        ready(model) { model.activeSessionDraft != null && model.managedModels != null }
+        ready(model) { model.activeSessionDraft != null }
         val first = model.selection
         assertTrue(first.conversation.matches(Regex("[0-9a-f]{32}")))
         repeat(3) { plus(wide).performClick() }
@@ -146,6 +146,7 @@ class UnusedSessionUiTest {
             model.book.sessions.any { it.id == chosen.conversation && it.messages.any { m -> m.text == "accepted first 226" } } }
         assertEquals(chosen, model.selection)
         assertEquals(history.size + 1, model.book.sessions.size)
+        assertEquals("codex", model.book.sessions.single { it.id == chosen.conversation }.chatEngine)
         assertEquals("", model.composerText(chosen))
         input.performTextInput("queued second 226")
         compose.onNodeWithTag("composer-send").performClick()
@@ -176,6 +177,8 @@ class UnusedSessionUiTest {
         val posts = mutableListOf<Pair<String, JsonObject>>()
         val admitted = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
+        val attachmentAdmitted = CompletableDeferred<Unit>()
+        val releaseAttachment = CompletableDeferred<Unit>()
         var reject = false
         var hold = false
         var priorVisible = emptySet<String>()
@@ -201,6 +204,9 @@ class UnusedSessionUiTest {
                 if (path.endsWith("/chat") && reject) {
                     reject = false
                     throw ApiFailure(503, json("code" to "CHAT_ENGINE_UNAVAILABLE"))
+                }
+                if (method == "POST" && path.endsWith("/sessions") && attachmentAdmitted.complete(Unit)) {
+                    releaseAttachment.await()
                 }
                 val result = preview.request(path, method, body)
                 if (path.endsWith("/chat") && hold) {
@@ -229,7 +235,10 @@ class UnusedSessionUiTest {
             assertEquals(selected, model.selection)
             assertFalse(model.book.sessions.any { it.id == selected.conversation })
             compose.runOnIdle { model.clearError(); model.updateComposerText(selected, "retained text") }
-            compose.runOnIdle { model.addAttachments(listOf(uri(valid))); model.addAttachments(listOf(uri(valid))) }
+            compose.runOnIdle { model.addAttachments(listOf(uri(valid))) }
+            compose.waitUntil(10_000) { attachmentAdmitted.isCompleted }
+            compose.runOnIdle { model.addAttachments(listOf(uri(valid))) }
+            releaseAttachment.complete(Unit)
             ready(model) { model.error != null || (model.activeSessionDraft == null && model.drafts(selected.conversation).singleOrNull()?.attachment != null) }
             assertNull("Valid attachment upload failed: ${model.error?.stackTraceToString()}", model.error)
             assertEquals(1, posts.count { it.first.endsWith("/sessions") })
@@ -291,6 +300,7 @@ class UnusedSessionUiTest {
             ready(model) { model.workspace.bots.none { it.id == fresh.bot } }
             assertNull(model.sessionDraft(fresh))
         } finally {
+            releaseAttachment.complete(Unit)
             release.complete(Unit)
             root.deleteRecursively()
         }

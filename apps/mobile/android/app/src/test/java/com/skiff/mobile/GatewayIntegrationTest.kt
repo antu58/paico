@@ -189,8 +189,9 @@ class GatewayIntegrationTest {
         val initial = repository.load()
         assertNotNull(initial.account)
         assertTrue(initial.account!!.user_id.isNotBlank())
-        assertTrue(initial.nodes.single { it.isCloud }.agents.any { it.engine == "pi" && it.is_builtin })
-        assertEquals("pi",repository.chatResources().first().engine)
+        val engines = externalAgents.map { it.first }.toSet()
+        assertTrue(initial.nodes.single { it.isCloud }.agents.all { it.engine in engines })
+        assertTrue(repository.chatResources().all { it.engine in engines })
         val local = device.id(initial.account!!.subject)
         val registered = initial.nodes.single { it.node_id == local }
         assertTrue(registered.canTransfer)
@@ -297,7 +298,7 @@ class GatewayIntegrationTest {
         val repo = Repository(client, agentDefaultsEmail)
         val initial = repo.load()
         val account = requireNotNull(initial.account)
-        assertNotNull(account.llm_usage)
+        assertNotNull(account.cloud_storage)
         val nodeId = "android-agent-defaults-" + UUID.randomUUID().toString().take(12)
         val frames = LinkedBlockingQueue<com.google.gson.JsonObject>()
         val http = OkHttpClient()
@@ -308,6 +309,7 @@ class GatewayIntegrationTest {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(json("type" to "register", "user_id" to account.user_id, "node_id" to nodeId,
                             "name" to "Agent defaults fixture", "engines" to listOf("codex", "agy"), "detected_engines" to listOf("codex", "agy"),
+                            "agent_probes" to listOf("codex", "agy").map { json("engine" to it, "found" to true, "runnable" to true) },
                             "capabilities" to json("device_type" to "desktop", "supports_agents" to true,
                                 "mcp_capabilities" to emptyList<String>())).toString())
                     }
@@ -352,20 +354,13 @@ class GatewayIntegrationTest {
         try {
             assertEquals("registered", frames.poll(10, TimeUnit.SECONDS)?.str("type"))
             awaitSnapshot { it.nodes.any { n -> n.node_id == nodeId && n.online } }
-            val node = currentNode()
-            val builtin = node.agents.single { it.engine == "pi" }
-            assertFalse(builtin.ready)
-            val managedModel = try { repo.managedModels().defaultModel.orEmpty() }
-                catch (e: ApiFailure) { assertEquals(503, e.status); "" }
-            repo.saveAgent(nodeId, builtin.copy(name = "Do not change", model = managedModel, thinking = "high"))
-            awaitEvent { it.type == "node.agent.updated" && it.payload.str("node_id") == nodeId &&
-                it.payload.str("engine") == "pi" && it.payload.str("thinking") == "high" }
-            val configured = awaitSnapshot { w -> w.nodes.any { n -> n.node_id == nodeId &&
-                n.agents.any { a -> a.id == builtin.id && a.thinking == "high" } } }.nodes.single { it.node_id == nodeId }
-            assertEquals(builtin.name, configured.agents.single { it.id == builtin.id }.name)
-            assertEquals(managedModel, configured.agents.single { it.id == builtin.id }.model)
+            assertTrue(currentNode().agents.isEmpty())
             repo.saveAgent(nodeId, NodeAgent(engine = "codex", name = "Codex", model = "fixture/codex", thinking = "low"))
             repo.saveAgent(nodeId, NodeAgent(engine = "agy", name = "Agy", model = "fixture/agy", thinking = "medium"))
+            awaitEvent { it.type == "node.agent.updated" && it.payload.str("node_id") == nodeId &&
+                it.payload.str("engine") == "agy" }
+            awaitSnapshot { w -> w.nodes.any { n -> n.node_id == nodeId &&
+                n.agents.any { a -> a.engine == "agy" && a.model == "fixture/agy" } } }
             repo.setDefaultWorker(currentNode(), "codex")
             awaitEvent { it.type == "node.updated" && it.resourceId == nodeId && it.payload.str("default_worker_engine") == "codex" }
             val withDefault = awaitSnapshot { it.nodes.any { n -> n.node_id == nodeId && n.default_worker_engine == "codex" } }
@@ -385,7 +380,7 @@ class GatewayIntegrationTest {
             else select // A single eligible device may be selected automatically by the server.
             assertEquals("agent_unavailable", conflict.status)
             assertEquals(nodeId, conflict.node_id)
-            assertEquals("pi", conflict.engine)
+            assertTrue(conflict.engine.isNullOrEmpty())
             assertTrue(repo.load().workers.none { it.bot_id == bot.id })
             repo.setDefaultWorker(currentNode(), "agy")
             assertNull(repo.confirmExecution(session.id, ExecutionConfirmation(nodeId)))
@@ -624,16 +619,11 @@ class GatewayIntegrationTest {
             nextNode("registered")
             val repo = Repository(client, "fixture")
             val desktopNode = repo.load().nodes.single { it.node_id == desktop }
-            val builtin = desktopNode.agents.single { it.engine == "pi" }
-            assertTrue(builtin.is_builtin)
-            assertEquals("unauthenticated", builtin.auth_status)
-            assertFalse(builtin.ready)
-            assertTrue(runCatching { repo.deleteAgent(desktop, builtin) }.isFailure)
-            try { client.request("/api/v1/nodes/$desktop/agents/${builtin.id}", "DELETE"); fail("Built-in agent deletion accepted") }
-            catch (e: ApiFailure) { assertEquals(409, e.status) }
+            assertTrue(desktopNode.canManageExternalAgents())
+            assertTrue(desktopNode.agents.isEmpty())
+            assertNull(desktopNode.readyWorkerEngine)
             repo.saveAgent(desktop, NodeAgent(name = "External Claude", engine = "claude"))
             val external = repo.load().nodes.single { it.node_id == desktop }.agents.single { it.engine == "claude" }
-            assertFalse(external.is_builtin)
             repo.saveAgent(desktop, external.copy(name = "Updated Claude", enabled = false))
             assertFalse(repo.load().nodes.single { it.node_id == desktop }.agents.single { it.engine == "claude" }.enabled)
             repo.deleteAgent(desktop, external)
@@ -643,7 +633,7 @@ class GatewayIntegrationTest {
             repo.chat(member.id, "Check availability", chat.id, execute = true)
             val route = repo.confirmExecution(chat.id, ExecutionConfirmation(desktop))
             assertEquals("agent_unavailable", route?.status)
-            assertEquals("pi", route!!.engine)
+            assertTrue(route!!.engine.isNullOrEmpty())
             repo.deleteBot(member)
             val wire = LinkedBlockingQueue<ByteArray>()
             val terminalTicket = api.ticket(desktop, "terminal")

@@ -108,7 +108,6 @@ internal fun ChatComposer(
     val submitting = draft?.submitting == true
     val preparing = draft?.preparingAttachments == true
     val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
-    if (draft != null) LaunchedEffect(draft.key.accountScope) { model.loadManagedModels(quiet = true) }
     val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
     val target = Selection(conversation.botId, conversation.id)
     val interactions = remember(target) { MutableInteractionSource() }

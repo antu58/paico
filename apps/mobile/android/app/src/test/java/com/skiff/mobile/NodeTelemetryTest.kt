@@ -26,7 +26,7 @@ class NodeTelemetryTest {
         assertEquals(NodeMetrics(0.0, 80.5, "GPU", 256, 1024, 500, 1000, 100, 200, "user", now.toString()), node.metrics)
         assertEquals(AgentQuota("shared", "Plan", listOf(QuotaWindow("7天窗口", 12.3, "2026-01-02T12:00:00Z"),
             QuotaWindow("5小时窗口", 0.0)), "Summary", now.toString()), node.agents.single().quota)
-        val legacy = Node.from(JsonParser.parseString("""{"node_id":"legacy","agents":[{"id":"old","engine":"pi"}]}""").asJsonObject)
+        val legacy = Node.from(JsonParser.parseString("""{"node_id":"legacy","agents":[{"id":"old","engine":"codex"}]}""").asJsonObject)
         assertNull(legacy.metrics)
         assertNull(legacy.agents.single().quota)
         val malformed = Node.from(JsonParser.parseString("""{"node_id":"fixture","device_type":"desktop",
@@ -189,7 +189,7 @@ class NodeTelemetryTest {
         assertEquals(listOf(NodeDetailSection.DeviceInfo),
             nodeDetailSections(node.copy(device_type = "android", supports_agents = false, supports_file_transfer = true)))
         assertEquals(listOf(NodeDetailSection.DeviceInfo, NodeDetailSection.Agents),
-            nodeDetailSections(Node("cloud", "Cloud", true, listOf("pi"))))
+            nodeDetailSections(Node("cloud", "Cloud", true, listOf("codex"))))
     }
 
     @Test fun detailActionsFollowAvailableCapabilitiesAndKeepDeleteLast() {
@@ -227,7 +227,7 @@ class NodeTelemetryTest {
             assertEquals(5 * gib, cloud.storage_quota_bytes)
             assertNotNull(cloudStorageFraction(cloud))
             assertNull(hardwareLine(cloud, english))
-            assertTrue(remainingQuotaWindows(cloud.agents.single(cloud::isBuiltin), english).isNotEmpty())
+            assertTrue(remainingQuotaWindows(cloud.agents.single { it.engine == "codex" }, english).isNotEmpty())
             val cloudAgy = cloud.agents.single { it.engine == "agy" }
             assertTrue(cloudAgy.enabled && cloudAgy.ready)
             assertEquals("shared", cloudAgy.quota!!.scope)

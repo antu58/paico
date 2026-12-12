@@ -610,9 +610,6 @@ struct Repository {
         let response: Response = try await write(Self.base + "/nodes/" + HTTPClient.segment(nodeID) + "/probe-agents", "POST")
         return response.agent_probes
     }
-    func managedModels() async throws -> ManagedModelList {
-        try await get(Self.base + "/llm/v1/models")
-    }
     private func resetCreditsPath(_ node: String, _ agent: String) -> String {
         Self.base + "/nodes/" + HTTPClient.segment(node) + "/agents/" + HTTPClient.segment(agent) + "/reset-credits"
     }
