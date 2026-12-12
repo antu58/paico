@@ -2,6 +2,9 @@
 set -eu
 cd "$(dirname "$0")"
 python3 render.py
+if [ "$(uname -s)" = Linux ]; then
+    export SKIFF_DOCKER_SOCKET_GID="${SKIFF_DOCKER_SOCKET_GID:-$(stat -c %g /var/run/docker.sock)}"
+fi
 # Build a separate copy of network-base/web, never write to its checkout.
 NETWORK_BASE_DIR=${NETWORK_BASE_DIR:-$(sed -n 's/^NETWORK_BASE_DIR=//p' .env)}
 export NETWORK_BASE_DIR
@@ -19,6 +22,7 @@ export SKIFF_IDENTITY_WEB_CONTEXT="$identity_context"
 compose() { docker compose -p skiff-local -f docker-compose.yml --env-file .env "$@"; }
 . ../events/prepare.sh
 prepare_event_broker
+compose build skiff-user-cloud
 # Explicit project name and compose file; no global cleanup, and never touch
 # the existing feishu-orca-bridge or orca-frpc containers/networks/images.
 docker compose -p skiff-local -f docker-compose.yml --env-file .env up -d --build --remove-orphans --wait --wait-timeout 180

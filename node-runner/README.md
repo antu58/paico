@@ -90,12 +90,41 @@ REST 与 WebSocket 协议及本机验证入口见 [server/README.md](../server/R
 
 ## 共享云宿主
 
-`skiff-cloud-node` 与电脑、服务器运行同一执行器和节点协议。云节点使用独立的 `worker-workspaces` 持久卷，不挂载派派的 `bot-workspaces`；按账号独立保存设备记忆与任务目录。
+`skiff-cloud-node` 是受信任的编排器。用 `CORE_SERVICE_URL`、`CLOUD_NODE_SECRET`、`WORKER_WORKSPACES_DIR` 启动后，它为每个账号保持独立的 `/ws/node` 连接，处理注册、心跳、派工、取消、实时进度、写入租约和用量报告。用户容器休眠时，云电脑仍然在线。云端不使用个人设备的 PATH 回退，不接受远程选择可执行文件；Docker 模式只在编排器内读取安装元数据，不在持有 Docker Socket 的进程空间运行外部 CLI。
 
-云电脑不声明远程探测能力、不使用个人设备的 PATH 自动回退。共享宿主使用只读管理员 CLI 挂载 `/data/cloud-agents/bin` 中的标准适配器，可由本机运营配置 `SKIFF_AGENT_CONFIG` 覆盖外部适配器；统一模式须通过平台开放校验。两种模式都使用原有任务沙箱。
+### 每用户轻容器
 
-云节点声明 `user_cli_supported=true`。个人模式下 Core 按用户的执行选择派工，任务及续跑命令携带 `auth_kind=cli_login`，不从管理员登录状态推断个人可用性。按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装 codex、claude、gemini、agy、zcode。云节点以只读方式挂载 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`），核验用户、引擎与目录后复制该引擎白名单文件到本轮私有 HOME。子进程不可读源卷或相邻账户目录，发布续跑状态前清理认证文件。Gemini CLI 使用 stream-json、指定模型和受支持的思考强度。删除凭据或切换模式后，尚未启动的任务须重新通过 Core 准入。
+Compose 的 `up.sh` 先构建 `skiff-user-cloud` 镜像，不启动常驻用户实例。首个已获 Core 准入的任务触发创建 `skiff-user-cloud-<hash>`；运行中复用 `docker exec`，空闲后 `docker stop`，下次 `docker start`。不同账号并行，同一账号一次只有一个写入者，其余任务排队。取消会终止本轮容器内进程组并清理残留子进程；无法回收时仅停止该账号容器。宿主正常退出回收受管实例，重启时按 Worker 根目录锁与专属标签清理上次中断的实例。不要让多个编排器共管同一份 Worker 数据。
 
-设置 CORE_SERVICE_URL、CLOUD_NODE_SECRET 和 WORKER_WORKSPACES_DIR 后启动 node-runner。宿主为每个账号建立一条标准节点 WebSocket 连接。每个任务使用独立的 jobs/<worker_id>/workspace，节点状态、技能缓存和任务目录均位于对应用户根目录。执行器只能读取本次授权的技能文件。Linux 文件系统沙箱限制任务的可见目录。两层设备记忆持久化于各账号根目录的 `router-bot/`，与任务临时状态分离，并纳入账号云空间计量。沙箱保持规则目录只读，单独授权主题目录读写。外部 CLI 的索引写入依原生文件行为。与派派个人记忆完全独立，其规则、记忆和技能访问权限见[设备节点与Agent执行器](../docs/okf/services/设备节点与Agent执行器.md#两层设备记忆)。
+| 环境变量 | 默认值及用途 |
+| --- | --- |
+| `SKIFF_CLOUD_USER_CONTAINER_MODE` | Compose 为 `docker`。单独启动发现 Docker CLI 时使用 Docker；明确选择 Docker 或已提供引擎但不可用时不降级。`local` 仅供可信本地测试，沿用 Linux `skiff-sandbox`，没有容器级隔离。 |
+| `SKIFF_CLOUD_USER_CONTAINER_IMAGE` | 裸跑 `skiff-user-cloud:local`；Compose 为 `<project>-user-cloud:local`，需预先构建，不在派工时拉取。 |
+| `SKIFF_CLOUD_USER_CONTAINER_CPUS`、`SKIFF_CLOUD_USER_CONTAINER_MEMORY`、`SKIFF_CLOUD_USER_CONTAINER_PIDS` | 每账号 `2` CPU、`2g` 内存、`256` 个进程。 |
+| `SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS` | 最后一轮清理完成后 `900` 秒。 |
 
-Core 根据派单校验用户、模式与引擎。宿主在派单执行前预检、每次 CLI 运行在临时目录处理产物。退出后先检查产物的真实增量，再替换持久工作区并报告文件字节。超额时保留上一轮已提交的文件。终态清理临时运行状态，删除任务记录时通过带确认的节点消息回收工作目录。
+**安全边界**：Docker Socket 等同宿主控制权，仅编排器挂载。Linux 的 `up.sh` 读取 Socket 所属组，可通过 `SKIFF_DOCKER_SOCKET_GID` 指定。用户镜像只含基础开发工具，UID/GID 为 `1000:1000`、只读根文件系统，启用 `--cap-drop=ALL` 与 `--security-opt=no-new-privileges:true`。用户容器不挂载 Socket、其他用户目录、登录源卷、`bot-workspaces` 或编排器的配置。只使用受信任的本地 Docker 引擎和镜像，不向容器网络暴露 Docker API。
+
+### 卷映射与配额
+
+编排器看到的 Worker 根为 `WORKER_WORKSPACES_DIR`（Compose：`/data/worker-workspaces`）。默认复用 `<project>_worker-workspaces` 命名卷，Docker 必须支持 `volume-subpath`；只挂子目录，不把整卷交给用户。改用 bind 时，`SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 必须是 **Docker 守护进程所在宿主机上同一 Worker 根的绝对路径**，预先准备好 UID/GID 1000 可写目录。例：设为 `/srv/worker-data` 时，编排器的 `/data/worker-workspaces/.sandboxes/<user>/workspace` 对应宿主的 `/srv/worker-data/.sandboxes/<user>/workspace`。切换挂载前先停写、备份并迁移已有数据，设置变量不会搬运旧卷。
+
+| 来源 | 用户容器内路径 | 权限与生命周期 |
+| --- | --- | --- |
+| Worker 根下 `.sandboxes/<user>/workspace` | `/workspace` | 可读写的工作区副本，默认工作目录；`uploads/` 与普通工作文件同样计量。 |
+| `.sandboxes/<user>/runtime`、`tmp` | `/run/skiff`、`/tmp` | 本轮私有 HOME、设备记忆索引与主题、临时文件；回合结束移出或清除。 |
+| `.sandboxes/<user>/skills` | `/run/skills` | 本轮已验证技能，只读，提示词使用 `SKIFF_TASK_SKILL_*` 绑定。 |
+| Worker 根下 `user-tool-homes/<user>` | `/data/user-tool-home` | 只读预留，供账号级工具配置复用。 |
+| 本地 `<project>_cloud-agents` 卷的 `bin` 子目录，或 dev 的 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 下的 `bin` | `/data/cloud-agents/bin` | 只读公共适配器；工具及依赖应包含在该目录或镜像中。 |
+
+按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装标准 CLI；运营配置 `SKIFF_AGENT_CONFIG` 的适配器在容器内也必须可执行。云节点声明 `user_cli_supported=true`。个人模式的任务与续跑携带 `auth_kind=cli_login`；编排器从只读 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`）复制当前用户、当前引擎的白名单文件。统一模式使用运营预设。启动前按账号、模式和引擎复核准入，持久化续跑状态前清除登录文件。
+
+账号已提交的工作区、[两层设备记忆](../docs/okf/services/设备节点与Agent执行器.md#两层设备记忆)和任务状态分别在 Worker 根下的 `<user>/workspace`、`<user>/router-bot`、`<user>/jobs/<worker>/state`。每轮从已提交版本准备副本，CLI 退出后在 Core 短写租约内按净增量复核配额，原子替换并上报绝对占用；超额保留旧版本，临时副本不重复计量。对外只显示虚拟根 `/`。删除任务不会删除共享的账号文件；升级前已有的 `jobs/<worker>/workspace` 仍按原任务续跑和清理。
+
+从仓库根目录验证（使用未占用的临时镜像标签，测试用合成 CLI 和隔离目录）：
+
+```sh
+docker build -t skiff-user-cloud:fixture -f node-runner/user-sandbox.Dockerfile node-runner
+SKIFF_TEST_USER_CONTAINER_IMAGE=skiff-user-cloud:fixture go test -race -count=1 -run TestDockerUserContainerLifecycle ./node-runner
+docker image rm skiff-user-cloud:fixture
+```

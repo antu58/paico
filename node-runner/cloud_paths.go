@@ -57,11 +57,16 @@ func newCloudPathBoundary(c config, w sharedWorkspace, additional ...string) *cl
 	}
 	add(w.work, true)
 	add(w.saved, true)
+	add(containerWork, true)
+	if box := c.shared.box; box != nil {
+		add(box.manager.workers.host, false)
+		add(box.manager.agents.host, false)
+	}
 	internal := []string{
 		c.StateDir, c.shared.root, filepath.Dir(c.shared.root), os.Getenv("HOME"),
 		filepath.Join(os.TempDir(), "skiff-worker-turns"), "/tmp/skiff-worker-turns",
 		"/data/cloud-agents", "/data/cloud-workspaces", "/data/worker-workspaces",
-		"/opt/skiff", "/usr/local/bin/skiff-sandbox", "/Volumes",
+		"/opt/skiff", "/usr/local/bin/skiff-sandbox", "/Volumes", "/tmp", "/data/user-tool-home", "/data/user-cli-homes", "/data/user-tool-homes",
 		"/proc", "/sys", "/dev", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64",
 		"/var", "/run", "/root", "/home",
 	}
@@ -295,7 +300,7 @@ func (b *cloudPathBoundary) permissionQuestion(diagnostic, fallback string) *pro
 		}
 	}
 	summary := "操作触发了受限路径或缺少所需权限。"
-	if blocked != "" && blocked != redactedCloudPath {
+	if blocked != "" && blocked != "/" && blocked != redactedCloudPath {
 		summary = "云电脑执行器无法访问 " + blocked + "。"
 	}
 	return &protocol.WorkerQuestionPayload{

@@ -736,7 +736,16 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		log.Printf("event=worker_failure class=%s worker_id=%s elapsed_ms=%d attempt=1", category, j.ID, time.Since(started).Milliseconds())
 		finish("failed", paths.clean(reason))
 	}
+	var box *userContainer
 	if c.shared != nil {
+		box = c.shared.box
+		if box != nil {
+			if err := box.begin(c); err != nil {
+				fail("云电脑运行环境不可用")
+				return
+			}
+			defer box.end()
+		}
 		// Preflight is advisory. The CLI only sees private copies; admit the
 		// measured changes under the writer lease immediately before publish.
 		incoming := int64(len(j.Task) + 2*len(cloudRouterRules) + len(routerMemory))
@@ -804,7 +813,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		workspace, err = prepareSharedWorkspace(ctx, c, j.ID)
 		paths = newCloudPathBoundary(c, workspace, e.Executable)
 		approved = workspace.work
-		if err == nil {
+		if err == nil && box == nil {
 			defer os.RemoveAll(approved)
 		}
 	} else {
@@ -900,14 +909,18 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if j.Engine == "agy" {
 		args = project.agyArguments(args, promptJob.SessionRef)
 	}
+	executionRoot := approved
+	if box != nil {
+		executionRoot = containerWork
+	}
 	if j.Engine == "codex" && approved != routerDir && promptJob.SessionRef != "" {
-		extra := []string{"-c", "sandbox_workspace_write.writable_roots=[" + strconv.Quote(approved) + "]"}
+		extra := []string{"-c", "sandbox_workspace_write.writable_roots=[" + strconv.Quote(executionRoot) + "]"}
 		args = append(append(append([]string{}, args[:len(args)-2]...), extra...), args[len(args)-2:]...)
 	}
 	if j.Engine == "agy" && approved != routerDir && promptJob.SessionRef != "" {
 		// On resume, explicitly include the checked target workspace only;
 		// never grant the shared skill cache or state directory.
-		args = append(append(append([]string{}, args[:len(args)-1]...), "--add-dir", approved), args[len(args)-1:]...)
+		args = append(append(append([]string{}, args[:len(args)-1]...), "--add-dir", executionRoot), args[len(args)-1:]...)
 	}
 	if firstLaunch {
 		if err := consumePreLaunchSession(c, j.ID); err != nil {
@@ -915,23 +928,35 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	cmd := exec.CommandContext(ctx, e.Executable, args...)
 	if c.shared != nil {
 		if err := hostCall(ctx, "POST", c.Server+"/internal/cloud-node/workers/"+j.ID+"/admit", cache.bearer(), map[string]string{"auth_kind": j.AuthKind}, &struct{}{}); err != nil {
 			fail("云电脑执行引擎未开放或不可用")
 			return
 		}
-		cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
 	}
-	cmd.Dir = project.dir
-	cmd.Env = agentEnv
-	configureProcess(cmd)
-	cmd.WaitDelay = 5 * time.Second
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
 	result.paths = paths
-	if c.shared != nil && j.AuthKind == "cli_login" {
+	if c.shared != nil {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
 	}
+	var cmd *exec.Cmd
+	if box != nil {
+		cmd, err = box.command(ctx, c, e.Executable, args, files, agentEnv)
+		if err != nil {
+			fail("云电脑执行环境启动失败")
+			return
+		}
+	} else {
+		if c.shared != nil {
+			cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
+		} else {
+			cmd = exec.CommandContext(ctx, e.Executable, args...)
+		}
+		cmd.Dir = project.dir
+		cmd.Env = agentEnv
+		configureProcess(cmd)
+	}
+	cmd.WaitDelay = 5 * time.Second
 	result.live = &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}
 	if conn.progress {
 		result.firstOutput = func() { _ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
@@ -955,10 +980,20 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	result.flush()
 	stderrProgress.flush()
 	conn.liveProgress.phase(j.ID, "finishing", "正在整理执行结果")
+	if box != nil {
+		box.uncertain = box.drain() != nil
+		if box.uncertain || ctx.Err() != nil || box.transfer(c, true) != nil {
+			fail("云电脑任务已中断")
+			return
+		}
+	}
 	if c.shared != nil {
 		if e := workspace.publish(ctx, c, cache.bearer()); e != nil {
 			fail(storageReason(e))
 			return
+		}
+		if box != nil {
+			box.published = true
 		}
 	}
 	sessionRef := result.sessionRef
@@ -977,7 +1012,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	suspend := func(q *protocol.WorkerQuestionPayload) *protocol.WorkerQuestionPayload {
 		if c.shared != nil {
-			if j.AuthKind == "cli_login" {
+			if box != nil || j.AuthKind == "cli_login" {
 				if err := removeProfile(c.StateDir, j.Engine); err != nil {
 					fail("task login cleanup failed")
 					return nil

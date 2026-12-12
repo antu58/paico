@@ -1,7 +1,7 @@
 ---
 type: Deployment
 title: "dev 服务器部署与统一登录"
-description: "独立 skiff-dev Compose、公开源站与可选站点隔离、HTTPS 网关路由和统一登录。"
+description: "skiff-dev Compose、云电脑宿主安全边界、HTTPS 网关路由和统一登录。"
 tags: [部署, SSO, OIDC, Docker, dev]
 status: draft
 sources:
@@ -31,7 +31,7 @@ sources:
     title: "新包推送配置与切换窗口"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T17:35:26Z"
+  at: "2026-12-12T18:25:16Z"
 ---
 
 # 部署形态与路由
@@ -59,7 +59,9 @@ generated:
 
 默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../deploy/operations-overlay/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
 
-Core 与派派运行时共享 `bot-workspaces`。共享节点独占 `worker-workspaces`，按用户向 Core 上报绝对占用。运行时和节点共用外部 CLI 安装目录，个人登录按用户与引擎隔离。私密材料由部署机保管，密钥文件权限为 `0600`。[^dev]
+Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worker-workspaces` 的完整视图，按用户向 Core 上报绝对占用。运行时和节点共用外部 CLI 安装目录，个人登录按用户与引擎隔离。私密材料由部署机保管，密钥文件权限为 `0600`。[^dev]
+
+部署脚本预构建用户基础镜像。只有 `skiff-cloud-node` 需要 Docker Socket，Linux 按 Socket 的 GID 设置 `SKIFF_DOCKER_SOCKET_GID`。该权限等同宿主管理权，禁止将 Socket 或登录源卷转挂给账号容器。Worker 卷及可选 `SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 换算与[本机部署](本机后端MVP部署与验收.md#云电脑卷映射)一致；dev 用 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 指定宿主外部 CLI 根，只将 `bin` 子目录只读挂给[用户容器](../services/设备节点与Agent执行器.md#云电脑独立容器)。[^dev]
 
 `SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。[^dev]
 

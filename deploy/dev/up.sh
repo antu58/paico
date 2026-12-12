@@ -5,6 +5,9 @@ export SKIFF_SECRETS_DIR="${SKIFF_SECRETS_DIR:-$HOME/services/skiff/secrets}"
 export NETWORK_BASE_DIR="${NETWORK_BASE_DIR:-$(dirname "$SKIFF_SECRETS_DIR")/network-base}"
 test "$(uname -m)" = x86_64 || { echo "Run natively on the amd64 dev server" >&2; exit 1; }
 python3 render.py
+if [ "$(uname -s)" = Linux ]; then
+    export SKIFF_DOCKER_SOCKET_GID="${SKIFF_DOCKER_SOCKET_GID:-$(stat -c %g /var/run/docker.sock)}"
+fi
 # Assemble the identity web build context outside the shared checkout. Do not
 # write overlay files, generated Dockerfiles or configs into network-base.
 identity_context=$(mktemp -d "${TMPDIR:-/tmp}/skiff-identity-web.XXXXXXXX")
@@ -33,6 +36,7 @@ compose build release-service
 compose build identity-login
 compose build skiff-web
 compose build skiff-bot-runtime
+compose build skiff-user-cloud
 compose build skiff-cloud-node
 # Remove obsolete service containers within skiff-dev only; keep all volumes.
 compose up -d --no-build --remove-orphans --wait --wait-timeout 300

@@ -21,6 +21,14 @@ func prepareSharedWorkspace(ctx context.Context, c config, id string) (sharedWor
 		work:  filepath.Join(os.TempDir(), "skiff-worker-turns", c.UserID, id),
 		saved: filepath.Join(sharedJobDir(c, id), "workspace"),
 	}
+	if box := c.shared.box; box != nil {
+		// Keep pre-upgrade worker turns resumable in their own legacy tree.
+		// New tasks share the account workspace, independent of task cleanup.
+		if _, err := os.Lstat(w.saved); os.IsNotExist(err) {
+			w.saved = filepath.Join(c.shared.root, "workspace")
+		}
+		w.work = filepath.Join(box.dir, "workspace")
+	}
 	// Recover either side of an interrupted publish before opening the next turn.
 	if _, err := os.Stat(w.saved + ".previous"); err == nil {
 		if _, err = os.Stat(w.saved); errors.Is(err, os.ErrNotExist) {
@@ -39,18 +47,23 @@ func prepareSharedWorkspace(ctx context.Context, c config, id string) (sharedWor
 	if err := os.MkdirAll(w.saved, 0700); err != nil {
 		return w, err
 	}
-	if err := os.RemoveAll(w.work); err != nil {
-		return w, err
+	if info, err := os.Lstat(w.saved); err != nil || !info.IsDir() {
+		return w, errors.New("invalid cloud workspace")
 	}
-	if err := os.MkdirAll(w.work, 0700); err != nil {
-		return w, err
+	if c.shared.box == nil {
+		if err := os.RemoveAll(w.work); err != nil {
+			return w, err
+		}
+		if err := os.MkdirAll(w.work, 0700); err != nil {
+			return w, err
+		}
 	}
 	var err error
 	w.previousBytes, err = storageusage.FileBytes(ctx, w.saved)
 	if err == nil {
 		err = os.CopyFS(w.work, os.DirFS(w.saved))
 	}
-	if err != nil {
+	if err != nil && c.shared.box == nil {
 		_ = os.RemoveAll(w.work)
 	}
 	return w, err

@@ -118,6 +118,19 @@ func runSharedHost(ctx context.Context) error {
 	if len(secret) < 32 || !filepath.IsAbs(root) {
 		return errors.New("shared node credential and absolute Worker root required")
 	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	containers, err := containerSettings(root)
+	if err != nil {
+		return err
+	}
+	if containers != nil {
+		if err := containers.recover(ctx); err != nil {
+			return err
+		}
+		defer containers.close()
+	}
 	health := &sharedHostHealth{}
 	listener, err := net.Listen("tcp4", "127.0.0.1:8091")
 	if err != nil {
@@ -155,12 +168,12 @@ func runSharedHost(ctx context.Context) error {
 					continue
 				}
 				dir := filepath.Join(root, user)
-				if err := os.MkdirAll(dir, 0700); err != nil {
+				if err := ensureRouterDirectory(dir); err != nil {
 					return err
 				}
 				child, cancel := context.WithCancel(ctx)
 				running[user] = cancel
-				cfg := config{Server: server, NodeID: "cloud", Name: "云电脑", UserID: user, DeviceType: "server", StateDir: dir, DisableTerminal: true, Engines: sharedHostEngines(), shared: &sharedTenant{root: dir}}
+				cfg := config{Server: server, NodeID: "cloud", Name: "云电脑", UserID: user, DeviceType: "server", StateDir: dir, DisableTerminal: true, Engines: sharedHostEngines(), shared: &sharedTenant{root: dir, box: containers.forUser(user)}}
 				wg.Go(func() {
 					samples := &nodeTelemetry{}
 					for child.Err() == nil {
@@ -191,6 +204,7 @@ func runSharedHost(ctx context.Context) error {
 
 type sharedTenant struct {
 	root     string
+	box      *userContainer
 	reportMu sync.Mutex
 }
 

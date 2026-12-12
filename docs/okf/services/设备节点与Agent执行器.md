@@ -1,7 +1,7 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "同构设备执行器、两层设备记忆、决策卡、智能体配置与远程能力。"
+description: "同构设备执行器、云电脑独立容器、两层设备记忆、决策卡与远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
@@ -11,6 +11,9 @@ sources:
   - id: runner
     resource: "https://github.com/antu58/skiff/tree/main/node-runner"
     title: "Go 设备节点执行器"
+  - id: container
+    resource: "本仓库 node-runner/user_container.go、node-runner/container_turn.go、node-runner/shared_workspace.go、node-runner/user-sandbox.Dockerfile、node-runner/user_container_test.go"
+    title: "用户容器编排、挂载、任务执行与生命周期测试"
   - id: notify
     resource: "/services/工作台事件广播与通知服务.md"
     title: "实时节点广播与生命周期同步"
@@ -25,17 +28,25 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T17:35:26Z"
+  at: "2026-12-12T18:25:16Z"
 ---
 
 # 节点体系与生命周期
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 秒级同步给同账号其他在线端：[^devices][^notify]
 
-- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户和任务分目录执行。宿主上报已安装的外部 Agent，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。个人任务标记 `auth_kind=cli_login`，按用户与引擎从只读卷复制到私有 HOME，续跑前再次校验。统一模式使用管理员预设。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。客户端按工作台顺序列出云节点和其他节点。[^devices][^runner]
+- **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主上报已安装的外部 Agent，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。个人任务标记 `auth_kind=cli_login`，按用户与引擎从只读卷复制到私有 HOME，续跑前再次校验。统一模式使用管理员预设。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。客户端按工作台顺序列出云节点和其他节点。[^devices][^runner]
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
 - **节点删除与重登回归**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
+
+## 云电脑独立容器
+
+`skiff-cloud-node` 保持各账号的 `/ws/node` 连接，在编排器内处理任务队列、实时进度、取消和存储上报。只有通过 Core 准入的作业才拉起该用户的 `skiff-user-cloud-<hash>`。不同账号并发，同一账号顺序使用 `docker exec`，防止两个引擎同时接触私有登录态或覆盖工作区。每轮使用独立进程组；取消和结束时清理残留进程，回收失败时只停止本账号容器。空闲默认 900 秒后 `docker stop`，新作业复启。宿主退出回收受管容器，重启后按卷锁与管理标签处理遗留实例。[^container][^runner]
+
+用户进程以 `1000:1000` 运行，移除全部 capabilities、启用 no-new-privileges 和只读根文件系统；默认上限为 2 CPU、2 GiB 内存、256 个进程。编排器只读登录源卷，容器仅接收本轮 HOME、临时目录、记忆副本、只读技能、本账号工具目录和公共只读 CLI。Docker Socket 只交给编排器。挂载换算见[本机部署](../deployment/本机后端MVP部署与验收.md#云电脑卷映射)。[^container]
+
+账号的持久工作区为 `WORKER_WORKSPACES_DIR/<user>/workspace`。每轮把副本挂入容器的 `/workspace`，包括其中的 `uploads/`；摘要、确认卡与实时进度仅显示虚拟根 `/` 下的位置。发布时在 Core 短写租约内按净增量复核配额，替换成功后报告账户实际字节数，失败保留上一版。回收任务只清除任务私有数据，不删除账号公共文件；旧任务已有的 `jobs/<worker>/workspace` 仍按原任务续用和回收。[^container][^runner]
 
 ## 对话式设备配置
 
@@ -77,7 +88,7 @@ generated:
 
 ## 本机原生项目归属
 
-Core 独立于自身操作系统验证设备绝对路径的语法（包含 Windows 盘符路径），实际路径存在性和授权由设备检查。电脑节点的 Codex、Agy 根据批准目录定位项目主目录：规范化真实路径，排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录，不将其登记为原生项目。Codex 只读匹配 `$HOME/.codex/config.toml` 已登记项目最深根，未命中则取最近 Git 根；Agy 只读匹配 `$HOME/.gemini/config/projects/*.json` 的 `folderUri` 或 `gitFolder.folderUri`（支持多目录和百分比编码），首次会话传 `--project <id>`，未命中取 Git 根或有效批准目录并传 `--new-project`。配置缺损安全降级。若项目根是批准目录的父级，提示同时附上实际子目录焦点；已建立的会话通过持久化 ID 续跑，Agy 的 `--resume` 不与新项目参数同传。共享云宿主保留原沙箱工作目录，不读取宿主项目配置或向上查找宿主项目。发现多个候选项目先列清单请主人选择。[^runner]
+Core 独立于自身操作系统验证设备绝对路径的语法（包含 Windows 盘符路径），实际路径存在性和授权由设备检查。电脑节点的 Codex、Agy 根据批准目录定位项目主目录：规范化真实路径，排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录，不将其登记为原生项目。Codex 只读匹配 `$HOME/.codex/config.toml` 已登记项目最深根，未命中则取最近 Git 根；Agy 只读匹配 `$HOME/.gemini/config/projects/*.json` 的 `folderUri` 或 `gitFolder.folderUri`（支持多目录和百分比编码），首次会话传 `--project <id>`，未命中取 Git 根或有效批准目录并传 `--new-project`。配置缺损安全降级。若项目根是批准目录的父级，提示同时附上实际子目录焦点；已建立的会话通过持久化 ID 续跑，Agy 的 `--resume` 不与新项目参数同传。云电脑只使用当轮工作区，不读取宿主项目配置或向上查找宿主项目。发现多个候选项目先列清单请主人选择。[^runner]
 
 ## 两层设备记忆
 
@@ -85,7 +96,7 @@ Core 独立于自身操作系统验证设备绝对路径的语法（包含 Windo
 
 - `MEMORY.md` 是启动时载入的事实索引（上限 64 KiB），一行一事实、带 `YYYY-MM-DD` 日期、新事实在前，及时清理过时条目。
 - `memory/<topic>.md` 是按需读写的详细笔记，目录权限 0700；索引及主题内容不随规则刷新覆盖。两层只记录本机项目路径、环境依赖与排障经验，严禁保存密钥、令牌或凭据。
-- 云节点 Linux 沙箱保持规则目录只读，单独授权主题目录读写。外部 CLI 遵循原生权限和沙箱。
+- 云电脑容器只接收可写的索引和主题目录，不挂载宿主管理的规则文件。[^container]
 
 # Worker 生命周期、挂起决策与结果
 
@@ -144,7 +155,8 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
-[^runner]: `node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/pi_guardrail.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`node-runner/worker_summary.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
+[^container]: `node-runner/user_container.go`、`node-runner/container_turn.go`、`node-runner/shared_workspace.go`、`node-runner/user-sandbox.Dockerfile`、`node-runner/user_container_test.go`。
+[^runner]: `node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`node-runner/worker_summary.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。

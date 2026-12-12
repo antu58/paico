@@ -390,8 +390,18 @@ services:
     cpus: 2
     pids_limit: 256
 
+  # Build target only; the supervisor creates and stops per-account siblings.
+  skiff-user-cloud:
+    profiles: [build]
+    image: ${SKIFF_CLOUD_USER_CONTAINER_IMAGE:-${COMPOSE_PROJECT_NAME}-user-cloud:local}
+    build:
+      context: ../../node-runner
+      dockerfile: user-sandbox.Dockerfile
+
   skiff-cloud-node:
     restart: unless-stopped
+    stop_grace_period: 90s
+    group_add: ["${SKIFF_DOCKER_SOCKET_GID:-0}"]
     build:
       context: ../..
       dockerfile: node-runner/Dockerfile
@@ -400,8 +410,18 @@ services:
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       WORKER_WORKSPACES_DIR: /data/worker-workspaces
       SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
+      SKIFF_CLOUD_USER_CONTAINER_MODE: ${SKIFF_CLOUD_USER_CONTAINER_MODE:-docker}
+      SKIFF_CLOUD_USER_CONTAINER_IMAGE: ${SKIFF_CLOUD_USER_CONTAINER_IMAGE:-${COMPOSE_PROJECT_NAME}-user-cloud:local}
+      SKIFF_CLOUD_USER_CONTAINER_CPUS: ${SKIFF_CLOUD_USER_CONTAINER_CPUS:-2}
+      SKIFF_CLOUD_USER_CONTAINER_MEMORY: ${SKIFF_CLOUD_USER_CONTAINER_MEMORY:-2g}
+      SKIFF_CLOUD_USER_CONTAINER_PIDS: ${SKIFF_CLOUD_USER_CONTAINER_PIDS:-256}
+      SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS: ${SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS:-900}
+      SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT: ${SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT:-}
+      SKIFF_CLOUD_USER_CONTAINER_WORKER_VOLUME: ${COMPOSE_PROJECT_NAME}_worker-workspaces
+      SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS: ${SKIFF_SECRETS_DIR:?}/../cloud-agents
     volumes:
-      - worker-workspaces:/data/worker-workspaces
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT:-worker-workspaces}:/data/worker-workspaces
       - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents:ro
       - user-cli-homes:/data/user-cli-homes:ro
     networks: [runtime]

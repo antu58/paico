@@ -1,7 +1,7 @@
 ---
 type: Deployment
 title: "本机后端 MVP 部署与验收"
-description: "`skiff-local` 服务组成、启动方式与全链路验收脚本。"
+description: "`skiff-local` 服务组成、云电脑卷映射、启动方式与全链路验收脚本。"
 tags: [Docker, 后端, 联调, 验收]
 status: draft
 sources:
@@ -15,19 +15,25 @@ sources:
     resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
     title: "正式网关核心链路定向验收"
 generated:
-  by: "codex/gpt-6.2"
-  at: "2026-12-12T17:35:26Z"
+  by: "pi/gpt-6.3-astra"
+  at: "2026-12-12T18:25:16Z"
 ---
 
 # 本机服务栈（`skiff-local`）
 
-派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈（共 14 个常驻容器）：[^deploy]
+派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈：[^deploy]
 
 - **接入与认证**：`edge-nginx`（唯一入口 `http://127.0.0.1:28130`）、`gateway`（认证路由）、`identity-web`（账号及运维台）、`identity-provider`（OIDC 邮箱验证码登录，`IDENTITY_AUTO_REGISTRATION_ENABLED=false`）、`mailbox`（本机测试收件箱 `http://127.0.0.1:28135`）。
-- **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（与电脑同构的共享云节点执行器）。
+- **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（云电脑编排器）。
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
 派派工作区与云节点任务工作区分别挂载 `bot-workspaces` 与 `worker-workspaces`，由 Core 统一计量。云节点回环 `/healthz` 在 Core 鉴权与用户列表刷新成功后返回 200，刷新失败或超时转为未就绪。[^deploy]
+
+## 云电脑卷映射
+
+`up.sh` 单独构建 `skiff-user-cloud`，账号容器由 `skiff-cloud-node` 按需创建。默认 `SKIFF_CLOUD_USER_CONTAINER_MODE=docker`；Docker 引擎须支持 `volume-subpath`。编排器使用完整的 `<project>_worker-workspaces` 卷；[账号容器](../services/设备节点与Agent执行器.md#云电脑独立容器)只挂载该卷下 `.sandboxes/<user>/` 的 `workspace`、`runtime`、`tmp`、`skills`，分别映射为 `/workspace`、`/run/skiff`、`/tmp`、`/run/skills`。技能只读。另只读挂载 `user-tool-homes/<user>` 至 `/data/user-tool-home`，及 `<project>_cloud-agents` 卷的 `bin` 至 `/data/cloud-agents/bin`。[^deploy]
+
+使用 bind 时，`SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 是宿主机上与编排器 `/data/worker-workspaces` 对应的绝对目录，须允许 UID/GID 1000 读写；挂载给用户的源路径由此目录加相同用户子路径得到。切换前停写并迁移原卷，不能把编排器内部路径当作宿主路径。资源限制与本地回退见[执行器配置](../../../node-runner/README.md#每用户轻容器)。[^deploy]
 
 # 账号开通与云端空间
 

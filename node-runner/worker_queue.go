@@ -107,7 +107,12 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 }
 
 func (q *workerQueue) startLocked() {
-	for q.ctx.Err() == nil && len(q.running) < workerConcurrency && len(q.pending) > 0 {
+	limit := workerConcurrency
+	if q.config.shared != nil && q.config.shared.box != nil {
+		// One writable account workspace and one selected CLI profile at a time.
+		limit = 1
+	}
+	for q.ctx.Err() == nil && len(q.running) < limit && len(q.pending) > 0 {
 		next := q.pending[0]
 		q.pending = q.pending[1:]
 		j := next.job
