@@ -1,4 +1,5 @@
 import { ellaAvatarId, mascotAvatars } from "./avatars";
+import { previewGithub } from "./deviceTools";
 import { previewAgentProbes } from "./agentModels";
 import { defaultCloudQuotaBytes } from "./cloudStorage";
 import type { PreviewWorkspace } from "./previewAttachments";
@@ -423,6 +424,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
   nodes: [
     {
       node_id: "node-cloud",
+      tools:[previewGithub("logged_in")],
       cloud_storage: {bot_used_bytes:120*1024**2,worker_used_bytes:860*1024**2,free_bytes:defaultCloudQuotaBytes-980*1024**2,used_bytes:980*1024**2,quota_bytes:defaultCloudQuotaBytes},
       storage_used_bytes: 980*1024**2,
       storage_quota_bytes: defaultCloudQuotaBytes,
@@ -447,6 +449,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     {
       node_id: "node-mac",
+      tools:[previewGithub("logged_out")],
       name: "MacBook Pro",
       alias: "",
       type: "device",
@@ -467,6 +470,7 @@ export const previewSeed = (lang: "zh" | "en" = "zh"): PreviewWorkspace => ({
     },
     {
       node_id: "node-linux",
+      tools:[previewGithub("not_installed")],
       name: "Linux Server",
       alias: "",
       type: "device",

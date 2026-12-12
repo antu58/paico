@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot,type Root} from "react-dom/client";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {createPreviewApi} from "../api/preview";
+import {deviceChallenge,githubAuthorizationPage,type ToolLogin} from "../api/deviceTools";
+import {DeviceToolsSection} from "./DeviceToolsSection";
+
+let host: HTMLDivElement, root: Root;
+beforeEach(()=>{
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const memory:Record<string,string>={};
+  vi.stubGlobal("localStorage",{memory,getItem:(k:string)=>memory[k]??null,setItem:(k:string,v:string)=>{memory[k]=v;}});
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  host=document.createElement("div"); document.body.append(host); root=createRoot(host);
+});
+afterEach(()=>{
+  act(()=>root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
+});
+
+it.each(["node-cloud","node-mac"])("isolates and cancels a pending authorization on %s",async id=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id===id)!;
+  const cancel=vi.spyOn(client,"cancelDeviceToolLogin");
+  await act(async()=>root.render(<DeviceToolsSection node={node} client={client} lang="en"/>));
+  const click=async(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
+  if(node.type==="cloud") {
+    expect(host.textContent).toContain("@octocat"); await click(".device-tool button");
+    expect((await client.listDeviceTools(id)).tools[0].logged_in).toBe(true);
+    await click("dialog .danger");
+  }
+  await click(".device-tool button");
+  expect(document.querySelector("dialog a")?.getAttribute("href")).toBe(githubAuthorizationPage);
+  expect(document.querySelector("dialog code")?.textContent).toBe("DEMO-1234");
+  expect(JSON.stringify(localStorage)).not.toMatch(/login\/device|DEMO-1234/);
+  await act(async()=>{window.dispatchEvent(new Event("pagehide"));});
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("dialog")).toBeNull();
+  await click(".device-tool button");
+  await act(async()=>vi.advanceTimersByTimeAsync(6000).then(()=>{}));
+  expect(host.textContent).toContain("@octocat");
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(localStorage)).not.toMatch(/login\/device|DEMO-1234/);
+  const other=id==="node-cloud"?"node-mac":"node-cloud";
+  expect((await client.listDeviceTools(other)).tools[0].logged_in).toBe(other==="node-cloud");
+});
+
+it("cancels a delayed start on unmount, and refuses other origins and URL parameters",async()=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;
+  const session=await client.startDeviceToolLogin(node.node_id,"github");
+  let resolve!:(value:ToolLogin)=>void;
+  vi.spyOn(client,"startDeviceToolLogin").mockReturnValue(new Promise(done=>{resolve=done;}));
+  const cancel=vi.spyOn(client,"cancelDeviceToolLogin");
+  await act(async()=>root.render(<DeviceToolsSection node={node} client={client} lang="zh"/>));
+  act(()=>host.querySelector("button")!.click());
+  act(()=>root.render(null));
+  await act(async()=>resolve(session));
+  expect(cancel).toHaveBeenCalledWith(node.node_id,session.session_id);
+  for(const url of ["https://example.org/login/device",githubAuthorizationPage+"?code=example"]) {
+    expect(deviceChallenge({...session,auth_url:url})).toBeUndefined();
+  }
+});
+
+it("does not offer a sign-in for a missing CLI",async()=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-linux")!;
+  await act(async()=>root.render(<DeviceToolsSection node={{...node,online:true}} client={client} lang="zh"/>));
+  expect(host.textContent).toContain("未安装");
+  expect(host.querySelector("button")).toBeNull();
+});

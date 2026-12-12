@@ -411,12 +411,12 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 
 | 方法/路径 | 契约 |
 | --- | --- |
-| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"cloud"|"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,default_worker_engine?,metrics?`；云电脑另含 `storage_used_bytes,storage_quota_bytes`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
+| GET /nodes | Node[]：`user_id,node_id,name,alias,kind:"cloud"|"device",online,last_seen,created_at,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,owned,engines:string[],agents:NodeAgent[],agent_probes?,tools?:DeviceTool[],default_worker_engine?,metrics?`；云电脑另含 `storage_used_bytes,storage_quota_bytes`，在线浏览器带 `ephemeral:true,device_type:"browser"`，四项远程能力均 false |
 | POST /nodes/register-device | `{node_id,name,device_type:"desktop"|"server"|"ios"|"android",supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities?}`；200 Node，不含 engines/agents/owned；同账户同 ID 刷新上报名称且保留别名，桌面在线依 WS，移动 90s 未刷新显示离线 |
 | PATCH /nodes/{nodeId} | `{alias?: string,default_worker_engine?: string|null}`；200 Node，两字段独立可选。别名 trim 后 0–60 Unicode 字，禁止控制字符及换行，空字符串清除；当前账户持久节点均可修改，临时浏览器不可修改。默认引擎 null/空字符串清空默认项，指定引擎必须是节点已登记且启用的 Agent，禁用或删除时重置。提交后发 `node.updated`，若有活动项目任务同时发 `project.updated`。 |
 | DELETE /nodes/{nodeId} | 204；云节点保护，禁止删除有活动任务/传输的节点；允许在线硬删 |
 | GET/POST /nodes/{nodeId}/agents；PATCH/DELETE /nodes/{nodeId}/agents/{agentId} | `{id,user_id,node_id,engine,name,enabled,auth_status,ready,model?,thinking?,quota?}`。物理节点每种引擎唯一，启用前检查节点在线、安装状态与就绪状态。模型与思考档位由探针提供，停用或删除时清空相关默认选择。云电脑反映当前执行选择。 |
-| POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[]}`，清洗后的探测结果和外部 Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者或云电脑，409 离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
+| POST /nodes/{nodeId}/probe-agents | 本人在线电脑/服务器远程按需扫描 Agent，无需请求体；设备须声明 supports_agents 和 probe_agents_supported。200 `{node_id,agent_probes:AgentProbeStatus[],tools:DeviceTool[]}`，清洗后的探测结果和外部 Agent 就绪状态同事务更新，由既有节点事件跨端同步；404 不存在，403 非所有者或云电脑，409 离线、能力不支持或忙，504 超时，502 其他扫描失败。 |
 | GET /nodes/{nodeId}/agents/{agentId}/reset-credits | 查询该节点 Codex 账号的重置卡：`{available_count,credits,quota?}`，其中 `credits:null` 表示仅知张数。 |
 | POST /nodes/{nodeId}/agents/{agentId}/reset-credits/consume | `{credit_id?:string\|null,idempotency_key?:string}`；缺少幂等键时服务端生成 UUID。返回 `{outcome,available_count?,credits?,quota?}`，outcome 为 reset/nothingToReset/noCredit/alreadyRedeemed。 |
 | GET /transfers?node_id= | 当前内存 Transfer[]（可选节点过滤，终态最多保留 2 分钟供确认） |
@@ -436,6 +436,23 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 设备可在没有 CLI 时上线并提供已声明的非执行能力。执行前须启用已就绪的外部 CLI。
 
 设备删除为硬删除，不拉黑设备 ID，同步删除该设备智能体；项目与设备独立。在线设备也可删除，但云节点、活动 Worker 和未完成传输（NODE_BUSY）受保护。旧 WS 登录自动重连不能使节点复活（仅在其令牌有效期内保留重连标记，过期或显式注册即清除）；下次登录调用 register-device，即使用同 ID，也创建全新记录和 `created_at`（GET /nodes、register-device 返回此字段）。原设备本地文件不受影响。实时订阅端会先收到 node.deleted，再在注册成功后收到 node.registered。
+
+### 第三方工具
+
+仅网关认证的工作台主人可操作名下电脑，不提供派派、IM 或 Webhook 工具。统一前缀 `/api/v1/nodes/{node_id}/tools`，`node_id` 取 `cloud` 或实体设备 ID。响应均为 `no-store`。
+
+| 方法及相对路径 | 结果 |
+| --- | --- |
+| GET 根路径 | `{node_id,tools:DeviceTool[]}` |
+| POST `/{tool}/login/start` | 无请求体，返回登录会话。首批 `tool=github`。 |
+| GET `/login/{session_id}` | 查询本次会话；只有 pending 可能返回授权链接和设备码。 |
+| POST `/login/{session_id}/callback` | 保留给回调型工具；GitHub 返回 409 `DEVICE_TOOL_CALLBACK_UNSUPPORTED`，不接收回调。 |
+| POST `/login/{session_id}/cancel` | 无请求体，取消并返回会话状态。 |
+| DELETE `/{tool}` | 退出该设备上的工具，返回最新工具列表。 |
+
+会话为 `{session_id,node_id,tool,status,flow,expires_at,auth_url?,user_code?,tools?}`。状态为 `pending/completed/failed/expired/canceled`，有效期 5 分钟；GitHub 使用 `device_code`。起始响应可能尚无挑战。仅接受完整的 GitHub 官方设备页和一次性设备码，完成后读取 `tools`。离线或忙返回 409，会话不存在返回 404，节点异常返回 502/504，运行时不可用返回 503。
+
+[DeviceTool](../packages/protocol/device_tools.go) 仅含安装、登录、显示账号与能力信息。Core 清洗快照后写入既有 `agent_nodes.metrics.tools`，对外作为 `nodes[].tools` 返回，覆盖工作台全量与增量。实体电脑经注册、心跳和扫描更新，云电脑连接或收到 Runtime 内部完成通知时刷新。状态变化沿用 `node.updated`；挑战、授权链接和 CLI 输出不得进入数据库、事件或日志。
 
 ### 节点与 Agent 用量快照
 

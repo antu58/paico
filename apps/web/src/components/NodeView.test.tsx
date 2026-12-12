@@ -68,7 +68,7 @@ it("renders only real device capabilities and independent agent cards in the req
  await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
  expect(host.textContent).toContain("macOS 15.4");
- expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体"]);
+ expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体","第三方工具"]);
  expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
  expect(host.querySelector(".device-delete")).toBeNull();
  expect(host.querySelector(".node-title-row .toggle")).toBeNull();
@@ -88,7 +88,7 @@ it("renders only real device capabilities and independent agent cards in the req
  expect(cards[1].querySelectorAll(".quota-reset")).toHaveLength(3);
  expect(host.textContent).not.toContain("默认 Worker Agent");expect(host.textContent).not.toContain("文件传输记录");expect(host.textContent).not.toContain("即将支持");expect(host.querySelectorAll(".agent-more")).toHaveLength(online.agents.length);
  await act(async()=>root.render(<NodeView node={seed.nodes.find(n=>n.device_type==="browser")!} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
- expect(host.textContent).toContain("设备在线");expect(host.textContent).not.toContain("设备能力");expect(host.textContent).not.toContain("删除设备");
+ expect(host.textContent).not.toContain("第三方工具");expect(host.textContent).toContain("设备在线");expect(host.textContent).not.toContain("设备能力");expect(host.textContent).not.toContain("删除设备");
  expect(host.querySelector(".node-title-row .node-more,.node-add-agent,.node-title-row .toggle")).toBeNull();
 });
 

@@ -155,6 +155,16 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	var typ string
 	var metrics *protocol.NodeMetrics
 	_ = json.Unmarshal(row["device_type"], &typ)
+	if hardwareDevice(typ) {
+		var snapshot struct {
+			Tools []protocol.DeviceTool `json:"tools"`
+		}
+		_ = json.Unmarshal(row["metrics"], &snapshot)
+		row["tools"] = json.RawMessage("[]")
+		if len(snapshot.Tools) > 0 {
+			row["tools"] = mustJSON(protocol.PublicTools(snapshot.Tools, string(row["online"]) == "true"))
+		}
+	}
 	_ = json.Unmarshal(row["metrics"], &metrics)
 	delete(row, "metrics")
 	if value := cleanMetrics(metrics, typ); value != nil {

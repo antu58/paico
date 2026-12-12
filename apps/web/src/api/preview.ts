@@ -1,3 +1,4 @@
+import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
 import { nodeDisplayName, nodeNameForId, aliasValidationError } from "./nodeNames";
 import { RemoteRequestError } from "./remote";
@@ -854,6 +855,12 @@ export function createPreviewApi(
   }
   const api:PreviewApi = {
     ...cloud.api,
+    ...previewDeviceTools(id => load().nodes.find(n=>n.node_id===id)?.tools ?? [], (id,tools) => {
+      const state=load();
+      save({...state,nodes:state.nodes.map(n=>n.node_id===id ? {...n,tools} : n)});
+      if (state.account) listeners.forEach(listener=>listener({event_id:uid("event"),type:"node.updated",user_id:state.account!.user_id,
+        resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
+    }),
     mode: "preview",
     ...(scenario ? {sync: async ({signal}: {signal?:AbortSignal} = {}) => {signal?.throwIfAborted();return api.load(signal);}} : {}),
     async search(options, signal) {

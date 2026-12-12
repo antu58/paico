@@ -16,6 +16,7 @@ import { api } from "../api";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
 import { deviceType, NodeActions } from "./NodeActions";
+import { DeviceToolsSection } from "./DeviceToolsSection";
 import { CloudStorage } from "./CloudStorage";
 import { AgentQuotaLine, DeviceRuntime } from "./NodeTelemetry";
 import { DetailHeader } from "./DetailHeader";
@@ -155,6 +156,8 @@ export function NodeView({
                 })}
                 {!visibleAgents.length && <p className="section-empty">{manageable?t("点击 + 查看并启用已安装的智能体","Click + to view and enable installed agents"):t("暂无智能体","No agents")}</p>}
               </Section>}
+              {!node.ephemeral && node.owned!==false && ["cloud","server","desktop"].includes(deviceType(node)) &&
+                <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
             </div>}
           </NodeActions>
           {manageable && probeOpen && <ProbeAgentsDialog key={"probe-"+node.node_id} node={node} lang={lang} readOnly={state.offline} localScan={localScan} close={()=>setProbeOpen(false)} scan={localScan?options=>desktop!.probeLocalAgents!(options):()=>api.probeNodeAgents(node.node_id)} save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>}

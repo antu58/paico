@@ -34,7 +34,7 @@ async function serial(key, task){
   locks.set(key,next);
   try{return await next}finally{if(locks.get(key)===next)locks.delete(key)}
 }
-async function privateDir(path){
+export async function privateDir(path){
   await mkdir(path,{mode:0o700}).catch(e=>{if(e.code!=="EEXIST")throw e});
   const info=await lstat(path);
   if(!info.isDirectory()||info.uid!==process.getuid()||await realpath(path)!==path)reject(503);

@@ -86,6 +86,26 @@ func TestContainerMountTranslation(t *testing.T) {
 	}
 }
 
+func TestToolMountFences(t *testing.T) {
+	root := t.TempDir()
+	m := &userContainers{tools: mountRoot{host: root, volume: "test_user-tool-homes"}, users: map[string]*userContainer{}}
+	box := m.forUser(strings.Repeat("a", 32))
+	box.toolMount = true
+	args := strings.Join(box.createArgs(), " ")
+	if !strings.Contains(args, "src=test_user-tool-homes,volume-nocopy,volume-subpath="+box.user+",readonly,dst=/data/user-tool-home") {
+		t.Fatal("missing private subpath")
+	}
+	if ok, err := box.githubReady(); ok || err != nil {
+		t.Fatal("missing profile should not be injected")
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, box.user)); err != nil {
+		t.Skip("symlink unavailable")
+	}
+	if ok, err := box.githubReady(); ok || err == nil {
+		t.Fatal("tool root symlink accepted")
+	}
+}
+
 // Run with SKIFF_TEST_USER_CONTAINER_IMAGE set to a local sandbox image. No
 // real CLI account or Core instance is used. All mounts live under t.TempDir.
 func TestDockerUserContainerLifecycle(t *testing.T) {
@@ -105,6 +125,9 @@ func TestDockerUserContainerLifecycle(t *testing.T) {
 	check(os.MkdirAll(filepath.Join(agents, "bin"), 0700))
 	check(os.MkdirAll(workers, 0700))
 	t.Setenv("SKIFF_USER_CLI_HOMES_DIR", profiles)
+	tools := filepath.Join(base, "tools")
+	t.Setenv("SKIFF_USER_TOOL_HOMES_DIR", tools)
+	t.Setenv(containerEnv+"TOOLS_VOLUME", "")
 	for k, v := range map[string]string{"MODE": "docker", "HOST_ROOT": workers, "HOST_AGENTS": agents, "WORKER_VOLUME": "", "AGENTS_VOLUME": "", "IMAGE": image, "IDLE_SECONDS": "2", "CPUS": "", "MEMORY": "", "PIDS": ""} {
 		t.Setenv(containerEnv+k, v)
 	}
@@ -130,6 +153,9 @@ case "$*" in
  *fixture-alpha*) owner=alpha; other=bravo;;
  *fixture-bravo*) owner=bravo; other=alpha;;
 esac
+[[ ! -e /data/user-tool-homes && ! -w "$GH_CONFIG_DIR" && ! -w "$GIT_CONFIG_GLOBAL" ]]
+[[ $(git config --global user.name) == "$owner" && $(gh config get user --host github.com) == "$owner" ]]
+[[ -e "$GH_CONFIG_DIR/$owner" && ! -e "$GH_CONFIG_DIR/$other" ]]
 grep -q "$owner" "$HOME/.zcode/auth.json"
 [[ ! -w $SKIFF_TASK_SKILL_1 && $(<"$SKIFF_TASK_SKILL_1") == "skill-$owner" ]]
 [[ ! -e "$HOME/.codex/auth.json" && ! -e "$other" ]]
@@ -156,6 +182,12 @@ printf '{"type":"worker_result","summary":"done /workspace/%s /run/skiff/home/pr
 	}
 	makeAccount := func(letter, name string) *account {
 		user := strings.Repeat(letter, 32)
+		github := filepath.Join(tools, user, "github")
+		check(os.MkdirAll(filepath.Join(github, "gh"), 0700))
+		check(os.WriteFile(filepath.Join(github, "gh", "hosts.yml"), []byte("github.com:\n    user: "+name+"\n"), 0600))
+		check(os.WriteFile(filepath.Join(github, "gh", name), nil, 0600))
+		check(os.WriteFile(filepath.Join(github, "account"), []byte(name), 0600))
+		check(os.WriteFile(filepath.Join(github, ".gitconfig"), []byte("[user]\nname = "+name+"\n"), 0600))
 		profile := filepath.Join(profiles, user, "zcode", ".zcode")
 		check(os.MkdirAll(profile, 0700))
 		check(os.WriteFile(filepath.Join(profile, "auth.json"), []byte(`{"fixture":"`+name+`"}`), 0600))

@@ -1,7 +1,7 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "同构设备执行器、云电脑独立容器、两层设备记忆、决策卡与远程能力。"
+description: "设备执行器、云电脑独立容器、第三方工具登录、设备记忆、决策卡与远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
@@ -20,6 +20,9 @@ sources:
   - id: live-progress
     resource: "本仓库 packages/protocol/protocol.go、node-runner/worker_live_progress.go、node-runner/worker_summary.go、server/worker_live_progress.go"
     title: "设备实时进度快照协议与观察器"
+  - id: device-tools
+    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx"
+    title: "第三方工具注册表、主人接口与受控授权"
   - id: agent-probe
     resource: "本仓库 server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"
     title: "设备远程扫描与引擎就绪契约"
@@ -28,7 +31,7 @@ sources:
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T18:25:16Z"
+  at: "2026-12-12T19:01:25Z"
 ---
 
 # 节点体系与生命周期
@@ -47,6 +50,14 @@ generated:
 用户进程以 `1000:1000` 运行，移除全部 capabilities、启用 no-new-privileges 和只读根文件系统；默认上限为 2 CPU、2 GiB 内存、256 个进程。编排器只读登录源卷，容器仅接收本轮 HOME、临时目录、记忆副本、只读技能、本账号工具目录和公共只读 CLI。Docker Socket 只交给编排器。挂载换算见[本机部署](../deployment/本机后端MVP部署与验收.md#云电脑卷映射)。[^container]
 
 账号的持久工作区为 `WORKER_WORKSPACES_DIR/<user>/workspace`。每轮把副本挂入容器的 `/workspace`，包括其中的 `uploads/`；摘要、确认卡与实时进度仅显示虚拟根 `/` 下的位置。发布时在 Core 短写租约内按净增量复核配额，替换成功后报告账户实际字节数，失败保留上一版。回收任务只清除任务私有数据，不删除账号公共文件；旧任务已有的 `jobs/<worker>/workspace` 仍按原任务续用和回收。[^container][^runner]
+
+## 第三方工具登录
+
+工作台主人在 Web 或桌面选择云电脑、桌面电脑或服务器，查看 `nodes[].tools`。首批 GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
+
+统一入口 `/api/v1/nodes/{node_id}/tools`，云电脑用 `cloud`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，离开时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
+
+实体电脑由节点经当前连接运行固定命令；云电脑由 Runtime 按账号隔离登录，原子发布 `github/`，退出清空本账号配置。Git 使用 gh 凭据助手；云电脑提交身份为用户名和 noreply 邮箱。账号容器只读挂载本用户工具子目录，工具配置不随执行记录持久化。[^device-tools][^container]
 
 ## 对话式设备配置
 
@@ -159,4 +170,5 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^runner]: `node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`node-runner/worker_summary.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
+[^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。

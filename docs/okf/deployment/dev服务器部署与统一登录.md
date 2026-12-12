@@ -31,7 +31,7 @@ sources:
     title: "新包推送配置与切换窗口"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T18:25:16Z"
+  at: "2026-12-12T19:01:25Z"
 ---
 
 # 部署形态与路由
@@ -61,7 +61,7 @@ generated:
 
 Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worker-workspaces` 的完整视图，按用户向 Core 上报绝对占用。运行时和节点共用外部 CLI 安装目录，个人登录按用户与引擎隔离。私密材料由部署机保管，密钥文件权限为 `0600`。[^dev]
 
-部署脚本预构建用户基础镜像。只有 `skiff-cloud-node` 需要 Docker Socket，Linux 按 Socket 的 GID 设置 `SKIFF_DOCKER_SOCKET_GID`。该权限等同宿主管理权，禁止将 Socket 或登录源卷转挂给账号容器。Worker 卷及可选 `SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 换算与[本机部署](本机后端MVP部署与验收.md#云电脑卷映射)一致；dev 用 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 指定宿主外部 CLI 根，只将 `bin` 子目录只读挂给[用户容器](../services/设备节点与Agent执行器.md#云电脑独立容器)。[^dev]
+部署脚本预构建用户基础镜像。只有 `skiff-cloud-node` 需要 Docker Socket，Linux 按 Socket 的 GID 设置 `SKIFF_DOCKER_SOCKET_GID`。该权限等同宿主管理权，禁止将 Socket 或完整登录源卷转挂给账号容器。`user-tool-homes` 工具卷由 Runtime 读写、编排器只读；[第三方工具](../services/设备节点与Agent执行器.md#第三方工具登录)只读挂载本用户子目录。Worker 卷及可选 `SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 换算与[本机部署](本机后端MVP部署与验收.md#云电脑卷映射)一致；dev 用 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 指定宿主外部 CLI 根，只将 `bin` 子目录只读挂给[用户容器](../services/设备节点与Agent执行器.md#云电脑独立容器)。[^dev]
 
 `SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。[^dev]
 

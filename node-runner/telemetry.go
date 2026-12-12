@@ -164,9 +164,13 @@ func (s *nodeTelemetry) nodeSnapshot(ctx context.Context, c config, localOnly bo
 	var m protocol.Message
 	var wg sync.WaitGroup
 	wg.Go(func() { m = s.snapshot(ctx, c, true, localOnly) })
+	var tools []protocol.DeviceTool
+	if c.shared == nil && c.discovery != nil {
+		wg.Go(func() { tools = c.discovery.scanTools(ctx, localOnly) })
+	}
 	detected, probes := reportAgentProbesWithCache(ctx, c, localOnly, &s.agyModels)
 	wg.Wait()
-	m.DetectedEngines, m.AgentProbes = detected, probes
+	m.DetectedEngines, m.AgentProbes, m.Tools = detected, probes, tools
 	return m
 }
 

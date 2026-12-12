@@ -1,3 +1,5 @@
+import type { DeviceTool, DeviceToolsApi } from "./deviceTools";
+export type { DeviceTool, ToolLogin } from "./deviceTools";
 import type { CloudAgentsApi, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
@@ -45,6 +47,7 @@ export type Node = {
   local?: boolean;
   agents: Agent[];
   agent_probes?: AgentCapability[];
+  tools?: DeviceTool[];
   default_worker_engine?: AgentKind | null;
   device_type?: DeviceType;
   os_version?: string;
@@ -475,7 +478,7 @@ export type SendMessage = ({
 };
 export type WorkspaceSyncOptions = { signal?: AbortSignal; domains?: string[]; sessionIds?: string[] };
 export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
-export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi {
+export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceToolsApi {
   mode: "preview" | "remote";
   auth?: {
     beginLogin(): Promise<void>;

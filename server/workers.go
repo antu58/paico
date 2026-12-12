@@ -37,6 +37,7 @@ type nodeConn struct {
 	progressSending       int
 	probePending          map[string]*agentProbePending
 	probeSending          int
+	toolSupported         bool
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
 	liveProgressSupported bool
@@ -141,6 +142,7 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		userCLISupported:      sharedNodeRequest(r) && m.UserCLISupported,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
+		toolSupported:         m.NodeID != "cloud" && hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),
 	}
 	n.expiresAt.Store(p.Expires.UnixNano())
@@ -168,11 +170,14 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,allowed_repos,os_version)
 			 VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,'{}',$14) ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,online=true,last_seen=now(),connection_id=excluded.connection_id,connection_expires_at=excluded.connection_expires_at,
 			 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,supports_terminal=excluded.supports_terminal,
-			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=excluded.metrics,allowed_repos='{}',
+			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE WHEN excluded.id='cloud' THEN agent_nodes.metrics ELSE excluded.metrics END,allowed_repos='{}',
 			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
 				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
 			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
 			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", p.UserID, nid, pq.Array(detected), probeJSON(probes))
+			if n.toolSupported {
+				storeDeviceTools(ctx, t, p.UserID, nid, m.Tools)
+			}
 			readyEngines := []string{}
 			for engine := range seen {
 				readyEngines = append(readyEngines, engine)
@@ -282,6 +287,11 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Refresh the account-owned tool snapshot on connect, never on the
+	// hot workspace projection path or from a shared host's local account.
+	if n.userCLISupported {
+		a.cloudTools(ctx, p.UserID, true)
+	}
 	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
 	for {
 		deadline := heartbeatDeadline
@@ -308,6 +318,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
+		case protocol.ToolResult:
+			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
 			a.forwardAgentProbeResult(p, nid, n, m)
 		case "worker_workspace_cleaned":
@@ -492,7 +504,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
-		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN $5::jsonb ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
+		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ? 'tools' THEN COALESCE($5::jsonb,'{}') || jsonb_build_object('tools',metrics->'tools') ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), cleanOSVersion(m.OSVersion))
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)
@@ -500,6 +512,9 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			return
 		}
 		updated = true
+		if n.toolSupported {
+			storeDeviceTools(ctx, t, user, node, m.Tools)
+		}
 		if m.DetectedEngines != nil || m.AgentProbes != nil {
 			exec(ctx, t, "UPDATE agent_nodes SET detected_engines=$3,agent_probes=$4::jsonb WHERE user_id=$1 AND id=$2", user, node, pq.Array(detected), probeJSON(probes))
 		}
@@ -583,13 +598,16 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	defer a.cloudAgentSyncMu.RUnlock()
 	snapshot := a.cloudAgentSnapshot()
 	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.id='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
- CASE WHEN n.id='cloud' THEN NULL ELSE n.metrics END AS metrics,
+ CASE WHEN n.id='cloud' THEN jsonb_build_object('tools',n.metrics->'tools') ELSE n.metrics END AS metrics,
  CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $9::bigint END AS free_bytes,
  COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready AND (n.id<>'cloud' OR na.engine=ANY($6::text[]))),'[]') AS engines,
  COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND (n.id<>'cloud' OR (na.enabled AND na.ready AND na.engine=ANY($6::text[])))),'[]') AS agents
  FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, pq.Array(snapshot.activeEngines()), storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
 		cleanCloudNodeRow(row, snapshot)
+		if bot != "" || string(row["owned"]) != "true" {
+			delete(row, "tools")
+		}
 		a.projectSelection(ctx, a.db, p.UserID, row)
 	})
 	if bot != "" {

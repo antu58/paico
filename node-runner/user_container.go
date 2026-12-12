@@ -44,7 +44,7 @@ func (r mountRoot) mount(sub, dest string, readOnly bool) string {
 
 type userContainers struct {
 	root, docker, image, cpus, memory, pids, scope string
-	workers, agents                                mountRoot
+	workers, agents, tools                         mountRoot
 	idle                                           time.Duration
 	lock                                           *os.File
 	// Owned by the shared host inventory loop; reuse across WS reconnects.
@@ -81,7 +81,11 @@ func containerSettings(root string) (*userContainers, error) {
 		image: containerSetting("IMAGE", "skiff-user-cloud:local"),
 		cpus:  containerSetting("CPUS", "2"), memory: containerSetting("MEMORY", "2g"), pids: containerSetting("PIDS", "256"),
 		workers: mountRoot{host: containerSetting("HOST_ROOT", root), volume: os.Getenv(containerEnv + "WORKER_VOLUME")},
+		tools:   mountRoot{host: os.Getenv("SKIFF_USER_TOOL_HOMES_DIR"), volume: os.Getenv(containerEnv + "TOOLS_VOLUME")},
 		agents:  mountRoot{host: containerSetting("HOST_AGENTS", "/data/cloud-agents"), volume: os.Getenv(containerEnv + "AGENTS_VOLUME")},
+	}
+	if m.tools.host == "" {
+		m.tools.host = "/data/user-tool-homes"
 	}
 	if os.Getenv(containerEnv+"HOST_ROOT") != "" {
 		m.workers.volume = ""
@@ -94,7 +98,7 @@ func containerSettings(root string) (*userContainers, error) {
 		return nil, errors.New("invalid cloud user container settings")
 	}
 	m.idle = time.Duration(seconds) * time.Second
-	for _, r := range []mountRoot{m.workers, m.agents} {
+	for _, r := range []mountRoot{m.workers, m.agents, m.tools} {
 		if !filepath.IsAbs(r.host) || filepath.Clean(r.host) == "/" || strings.ContainsAny(r.host, ",\"\r\n") ||
 			r.volume != "" && !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`).MatchString(r.volume) {
 			return nil, errors.New("invalid cloud user container mount")
@@ -190,6 +194,7 @@ type userContainer struct {
 	id        string
 	timer     *time.Timer
 	uncertain bool // don't touch any mounted files until all writers are gone
+	toolMount bool // bind this user only, never the shared tool volume root
 	published bool // keep a committed view visible while the container is warm
 }
 
@@ -241,7 +246,11 @@ func (b *userContainer) createArgs() []string {
 	} {
 		args = append(args, "--mount", m.workers.mount(".sandboxes/"+b.user+"/"+mount.dir, mount.dest, mount.ro))
 	}
-	return append(args, "--mount", m.workers.mount("user-tool-homes/"+b.user, "/data/user-tool-home", true),
+	tools := m.workers.mount("user-tool-homes/"+b.user, "/data/user-tool-home", true)
+	if b.toolMount {
+		tools = m.tools.mount(b.user, "/data/user-tool-home", true)
+	}
+	return append(args, "--mount", tools,
 		"--mount", m.agents.mount("bin", containerBin, true), "--entrypoint=/bin/sleep", m.image, "infinity")
 }
 

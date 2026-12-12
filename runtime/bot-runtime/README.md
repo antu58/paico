@@ -40,6 +40,12 @@ Core 核实主人的直发消息。其个人会话内的设备回执须能追溯
 
 获准主人轮次用 `project_tasks(action="create",project_code,title,description?,summary?)` 开始任务，负责派派持续 `project_tasks(action="update",task_id,title?,description?,summary?,status?)`，完成或取消后结项。主人同会话补充、返工或追问原任务时重开原任务为 `doing`；无关新事项另建任务。多个任务可共用会话；`device_tasks.dispatch` 与 `collaborations.send` 的 `task_id` 指定所属任务，单次动态完成不结束父任务。相关来信用 `collaborations.send` 或 `collaborations.forward` 的 `target_task_id` 定向送达原活跃任务会话，即使无活跃设备。`collaborations.send` 的 `expect_reply` 默认 `true`；单向移交或补充任务动态且无需回报时传 `false`。追加沿用原设置，也可显式切换。Core 将 `task_write_allowed` 连同根源和权限注入 MCP 会话签名，只有有效主人直发或主人源受控协作/回执开放任务写工具；外部源只按授权读、转发、派工。Core 独立复核账号、项目、负责派派和当前轮次。[接口契约](../../server/README.md#项目任务task与动态activity)。
 
+## 云电脑第三方工具
+
+Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 ID 和固定操作。与模型授权模式无关。GitHub 使用镜像内预装的 Git 和 GitHub CLI（`gh`），不继承宿主账号、密钥或调试开关。每用户只允许一个待授权会话，5 分钟超时；只回传官方设备页和一次性设备码，取消与失败清理暂存目录。
+
+`SKIFF_USER_TOOL_HOMES_DIR` 默认 `/data/user-tool-homes`，目录 `0700`。在挂载给 Worker 的账号目录外完成授权和 Git 配置后，原子发布到 `<user_id>/github/`。其中 `gh/` 是独立配置，`.gitconfig` 使用 gh 凭据助手及用户名、noreply 提交邮箱，`account` 只记录已验证显示名。成功后只用用户 ID 通知 Core 刷新。退出清空该账号的 `github/`。Runtime 读写工具卷，编排器只读，账号容器仅只读挂载该用户子目录。
+
 ## 用户登录目录与安装
 
 Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIFF_USER_CLI_HOMES_DIR=/data/user-cli-homes`，根、用户和引擎目录属 UID 1000、权限 0700；只有 Runtime 可写。不要把卷放入工作区、静态目录或版本库。登录管理器使用单个 Runtime 进程，重启后应重新发起未完成的会话。

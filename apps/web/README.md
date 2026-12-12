@@ -51,6 +51,12 @@ VITE_MODE=preview npm run build
 
 每项为对象，必填 `url`，可选 `version`、`filename`、`size_bytes`、`sha256`、`sha512`。iOS/iPadOS 仅接受对应官方 App Store / TestFlight 域名。移除覆盖项即可恢复动态发布结果；静态清单变更需要重新构建 Web。相关契约见 [公开下载页](../../docs/okf/services/公开下载页.md)。Chrome 验收脚本为 `test/download-browser.audit.cjs`，通过 `SKIFF_QA_URL`、`SKIFF_QA_DIR` 指定地址和截图目录；`SKIFF_QA_FIXTURE=1` 仅用于本机模拟已发布包。
 
+## 设备第三方工具
+
+Web 与桌面在云电脑、桌面电脑和服务器详情中共用「第三方工具」专栏。GitHub 支持未安装提示、登录和带确认的断开。登录时在本机浏览器打开 GitHub 官方授权页并输入设备码；离开设备页、关闭弹窗或窗口隐藏时取消待授权会话。只在弹窗内短时查询当前会话，列表通过 `node.updated` 跨端同步。授权材料不写入工作台、本地存储或通知。
+
+离线预览中云电脑初始已登录，研发 Mac 可模拟登录，Linux Server 展示未安装。模拟会话在内存中完成，不访问 GitHub。验收可运行 `npm test -- src/components/DeviceToolsSection.test.tsx`。
+
 ## 核心体验与能力
 
 - **自适应多端布局**：桌面与 iPad（≥768px）采用对话三栏工作台与可折叠派派详情；手机竖屏（<768px）采用底部「对话 / 项目 / 设备 / 搜索 / 我的」五栏导航；支持深色/浅色/跟随系统与中英文即时切换。

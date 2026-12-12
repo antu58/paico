@@ -19,9 +19,11 @@ type agentDiscovery struct {
 
 	// Keep the newest completed probe for heartbeats too; a slow background
 	// scan must not overwrite a newer explicit scan.
-	reportSeq uint64
-	detected  *[]string
-	probes    *[]protocol.AgentProbeStatus
+	tools                  []protocol.DeviceTool
+	toolSeq, toolPublished uint64
+	reportSeq              uint64
+	detected               *[]string
+	probes                 *[]protocol.AgentProbeStatus
 }
 
 func (d *agentDiscovery) scan(c config) (map[string]engine, uint64) {
@@ -58,6 +60,9 @@ func (d *agentDiscovery) publish(seq uint64, detected *[]string, probes *[]proto
 func (d *agentDiscovery) applyLatest(m *protocol.Message) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.tools != nil {
+		m.Tools = d.tools
+	}
 	if d.probes != nil {
 		m.DetectedEngines, m.AgentProbes = d.detected, d.probes
 	}

@@ -99,6 +99,8 @@ type deviceOperations struct {
 	transfers       map[string]chan protocol.Signal
 	wg              sync.WaitGroup
 	telemetry       *nodeTelemetry
+	github          *githubSession
+	toolBusy        bool
 	codexBusy       bool
 	progressReaders chan struct{}
 	probeReaders    chan struct{}
@@ -119,6 +121,10 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 
 func (d *deviceOperations) handle(m protocol.Message) bool {
 	switch m.Type {
+	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout:
+		if validID.MatchString(m.RequestID) && d.config.shared == nil && m.Tool == "github" {
+			d.handleGithub(m)
+		}
 	case protocol.ProbeAgentsRequest:
 		if validID.MatchString(m.RequestID) {
 			d.handleProbeAgents(m.RequestID)
@@ -202,6 +208,7 @@ func (d *deviceOperations) handleProbeAgents(requestID string) {
 				// Bypass the periodic model TTL for explicit rescans.
 				cache.invalidate()
 			}
+			response.Tools = d.config.discovery.scanTools(ctx, false)
 			response.DetectedEngines, response.AgentProbes = reportAgentProbesWithCache(ctx, d.config, false, cache)
 			if d.ctx.Err() != nil {
 				return

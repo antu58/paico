@@ -2,6 +2,8 @@
 
 ## 2026-12-12
 
+- [设备第三方工具](services/设备节点与Agent执行器.md#第三方工具登录)统一 GitHub 设备码授权、断开与状态同步，说明[云电脑账号工具卷](deployment/本机后端MVP部署与验收.md#云电脑卷映射)的挂载边界。
+
 - [云电脑](services/设备节点与Agent执行器.md#云电脑独立容器)按账号隔离、按需启动与空闲休眠，说明[本机卷映射](deployment/本机后端MVP部署与验收.md#云电脑卷映射)和 [dev 宿主边界](deployment/dev服务器部署与统一登录.md)。
 
 - [云空间](services/云端大脑与调度服务.md)由 Core 统一计量，管理员可调默认值及用户覆盖；[设备](services/设备节点与Agent执行器.md)与[云端](services/云端模型与受控登录.md)使用外部 CLI。

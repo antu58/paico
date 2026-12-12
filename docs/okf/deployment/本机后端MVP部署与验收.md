@@ -1,7 +1,7 @@
 ---
 type: Deployment
 title: "本机后端 MVP 部署与验收"
-description: "`skiff-local` 服务组成、云电脑卷映射、启动方式与全链路验收脚本。"
+description: "`skiff-local` 服务组成、云电脑与工具卷映射、启动方式与全链路验收脚本。"
 tags: [Docker, 后端, 联调, 验收]
 status: draft
 sources:
@@ -16,7 +16,7 @@ sources:
     title: "正式网关核心链路定向验收"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T18:25:16Z"
+  at: "2026-12-12T19:01:25Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -31,7 +31,7 @@ generated:
 
 ## 云电脑卷映射
 
-`up.sh` 单独构建 `skiff-user-cloud`，账号容器由 `skiff-cloud-node` 按需创建。默认 `SKIFF_CLOUD_USER_CONTAINER_MODE=docker`；Docker 引擎须支持 `volume-subpath`。编排器使用完整的 `<project>_worker-workspaces` 卷；[账号容器](../services/设备节点与Agent执行器.md#云电脑独立容器)只挂载该卷下 `.sandboxes/<user>/` 的 `workspace`、`runtime`、`tmp`、`skills`，分别映射为 `/workspace`、`/run/skiff`、`/tmp`、`/run/skills`。技能只读。另只读挂载 `user-tool-homes/<user>` 至 `/data/user-tool-home`，及 `<project>_cloud-agents` 卷的 `bin` 至 `/data/cloud-agents/bin`。[^deploy]
+`up.sh` 单独构建 `skiff-user-cloud`，账号容器由 `skiff-cloud-node` 按需创建。默认 `SKIFF_CLOUD_USER_CONTAINER_MODE=docker`；Docker 引擎须支持 `volume-subpath`。编排器使用完整的 `<project>_worker-workspaces` 卷；[账号容器](../services/设备节点与Agent执行器.md#云电脑独立容器)只挂载该卷下 `.sandboxes/<user>/` 的 `workspace`、`runtime`、`tmp`、`skills`，分别映射为 `/workspace`、`/run/skiff`、`/tmp`、`/run/skills`。技能只读。Runtime 读写独立 `<project>_user-tool-homes` 卷，编排器在 `/data/user-tool-homes` 只读访问。账号容器只读挂载该卷的 `<user>` 子目录至 `/data/user-tool-home`（未登录时为空占位），以及 `<project>_cloud-agents` 卷的 `bin` 至 `/data/cloud-agents/bin`。[^deploy]
 
 使用 bind 时，`SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 是宿主机上与编排器 `/data/worker-workspaces` 对应的绝对目录，须允许 UID/GID 1000 读写；挂载给用户的源路径由此目录加相同用户子路径得到。切换前停写并迁移原卷，不能把编排器内部路径当作宿主路径。资源限制与本地回退见[执行器配置](../../../node-runner/README.md#每用户轻容器)。[^deploy]
 

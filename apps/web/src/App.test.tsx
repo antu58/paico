@@ -2632,7 +2632,7 @@ it("removes work directory management and duplicate detail headers without losin
   expect(host.querySelector(".detail-view > header")).toBeNull();
   expect(host.querySelector(".work-directory-list")).toBeNull();
   expect(host.textContent).not.toContain("在设置中管理");
-  expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体"]);
+  expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","智能体","第三方工具"]);
   expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");

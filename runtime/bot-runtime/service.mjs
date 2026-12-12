@@ -1,6 +1,14 @@
 import http from "node:http";
 import { LoginManager } from "./user-cli.mjs";
+import { DeviceToolManager } from "./device-tools.mjs";
 const userCLI = new LoginManager();
+const deviceTools=new DeviceToolManager(process.env,async user_id=>{
+  const res=await fetch(process.env.SKIFF_CALLBACK_URL+"/internal/v1/device-tools/updated",{
+    method:"POST",headers:{"Authorization":"Bearer "+secret,"Content-Type":"application/json"},
+    body:JSON.stringify({user_id}),signal:AbortSignal.timeout(5000),redirect:"error"
+  });
+  await res.body?.cancel();
+});
 import { mkdir, open, readdir, lstat, rm, rename, mkdtemp, cp, realpath } from "node:fs/promises";
 import { constants, unlinkSync, createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -422,7 +430,8 @@ const server=http.createServer(async(req,res)=>{
   if(req.url.startsWith("/internal/user-cli/")){
     try{
       const {body}=await readBody(req,16384,true);
-      output(res,200,await userCLI.handle(req.method,req.url.slice("/internal/user-cli".length),body));
+      if(req.method==="POST"&&req.url==="/internal/user-cli/device-tools")output(res,200,await deviceTools.handle(body));
+      else output(res,200,await userCLI.handle(req.method,req.url.slice("/internal/user-cli".length),body));
     }catch(e){output(res,e.status||400,{error:"Login unavailable"})}
     return;
   }

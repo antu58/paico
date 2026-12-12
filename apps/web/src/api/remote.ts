@@ -136,7 +136,7 @@ export function createRemoteApi(base: string): SkiffApi {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
-    const personalCloud = /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
+    const personalCloud = /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path) || /^\/api\/v1\/cloud\/(?:agents(?:\/|\?|$)|preferences$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
@@ -162,6 +162,7 @@ export function createRemoteApi(base: string): SkiffApi {
     }
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
+  const toolPath = (node:string) => "/api/v1/nodes/"+encodeURIComponent(node)+"/tools";
   const path = (part: string) => "/api/v1" + part;
   const connectorPath = (botId: string, id?: string) =>
     path("/bots/" + encodeURIComponent(botId) + "/connectors" + (id === undefined ? "" : "/" + encodeURIComponent(id)));
@@ -383,6 +384,7 @@ export function createRemoteApi(base: string): SkiffApi {
       storage_quota_bytes: typeof n.storage_quota_bytes === "number" ? n.storage_quota_bytes : undefined,
       metrics: n.metrics ?? undefined,
       default_worker_engine: n.default_worker_engine || null,
+      tools:Array.isArray(n.tools) ? n.tools : undefined,
       agent_probes:publicAgentProbes(n.agent_probes),
       agents: (n.agents || []).map((a: Row) => ({
         agent_id:agentId(n.node_id,a.engine),record_id:a.id,kind:a.engine,name:a.name,enabled:a.enabled,auth_status:a.auth_status,ready:a.ready,runnable:a.runnable??n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.runnable,reason:a.reason||n.agent_probes?.find((p:Row)=>p.engine===a.engine)?.reason,quota:a.quota??undefined,model:a.model??null,thinking:a.thinking??null,
@@ -788,6 +790,11 @@ export function createRemoteApi(base: string): SkiffApi {
       cache=publicWorkspace(unfilteredCache);
       return skill;
     },
+    listDeviceTools: (node,signal) => request(toolPath(node),"GET",undefined,signal),
+    startDeviceToolLogin: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool)+"/login/start","POST"),
+    getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
+    cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
+    logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
     listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
     startCloudLogin: engine => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}/login/start`,"POST"),
     getCloudLogin: (id,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}`,"GET",undefined,signal),

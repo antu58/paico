@@ -2,6 +2,12 @@
 
 存放 `server/`、`node-runner/`、`runtime/bot-runtime/` 与 `apps/web/` 共享的消息信封、节点注册、派工指令、Skill 缓存校验、流式事件与错误码契约定义。
 
+## 设备第三方工具
+
+[DeviceTool](device_tools.go) 是注册、心跳、扫描和工作台共用的公开快照：`status` 仅取 `not_installed/logged_out/logged_in`，未登录时账号字段为空，离线时不允许远程登录。首批注册 GitHub。
+
+实体电脑的 `tool_login_start/tool_login_status/tool_login_cancel/tool_logout` 使用连接内 `request_id` 与 `tool_result` 配对。状态查询及取消另带 `session_id`。一次性挑战仅位于 `tool_login`，不属于 `tools`；终态清除挑战，登录或退出后主动更新心跳。云电脑同一 HTTP 契约由 Runtime 执行，不使用共享宿主账号。
+
 ## Worker 节点消息
 
 | 类型 | 载荷 |

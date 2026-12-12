@@ -370,12 +370,14 @@ services:
       SKIFF_CALLBACK_URL: http://skiff-server:8080
       BOT_WORKSPACES_DIR: /data/bot-workspaces
       CLOUD_AGENTS_DIR: /data/cloud-agents
+      SKIFF_USER_TOOL_HOMES_DIR: /data/user-tool-homes
       SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
       BOT_RUNTIME_TURN_SECONDS: ${BOT_RUNTIME_TURN_SECONDS:-480}
     volumes:
       - bot-workspaces:/data/bot-workspaces
       - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents
       - user-cli-homes:/data/user-cli-homes
+      - user-tool-homes:/data/user-tool-homes
     networks: [runtime]
     healthcheck:
       test: [CMD, env, -u, http_proxy, -u, HTTP_PROXY, -u, https_proxy, -u, HTTPS_PROXY, -u, all_proxy, -u, ALL_PROXY, wget, -qO-, "http://127.0.0.1:8090/healthz"]
@@ -409,6 +411,7 @@ services:
       CORE_SERVICE_URL: http://skiff-server:8080
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       WORKER_WORKSPACES_DIR: /data/worker-workspaces
+      SKIFF_USER_TOOL_HOMES_DIR: /data/user-tool-homes
       SKIFF_USER_CLI_HOMES_DIR: /data/user-cli-homes
       SKIFF_CLOUD_USER_CONTAINER_MODE: ${SKIFF_CLOUD_USER_CONTAINER_MODE:-docker}
       SKIFF_CLOUD_USER_CONTAINER_IMAGE: ${SKIFF_CLOUD_USER_CONTAINER_IMAGE:-${COMPOSE_PROJECT_NAME}-user-cloud:local}
@@ -417,6 +420,7 @@ services:
       SKIFF_CLOUD_USER_CONTAINER_PIDS: ${SKIFF_CLOUD_USER_CONTAINER_PIDS:-256}
       SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS: ${SKIFF_CLOUD_USER_CONTAINER_IDLE_SECONDS:-900}
       SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT: ${SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT:-}
+      SKIFF_CLOUD_USER_CONTAINER_TOOLS_VOLUME: ${COMPOSE_PROJECT_NAME}_user-tool-homes
       SKIFF_CLOUD_USER_CONTAINER_WORKER_VOLUME: ${COMPOSE_PROJECT_NAME}_worker-workspaces
       SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS: ${SKIFF_SECRETS_DIR:?}/../cloud-agents
     volumes:
@@ -424,6 +428,7 @@ services:
       - ${SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT:-worker-workspaces}:/data/worker-workspaces
       - ${SKIFF_SECRETS_DIR:?}/../cloud-agents:/data/cloud-agents:ro
       - user-cli-homes:/data/user-cli-homes:ro
+      - user-tool-homes:/data/user-tool-homes:ro
     networks: [runtime]
     depends_on:
       skiff-server: {condition: service_healthy}
@@ -626,6 +631,7 @@ networks:
 
 volumes:
   user-cli-homes:
+  user-tool-homes:
   event-data:
   event-config:
   postgres-data:

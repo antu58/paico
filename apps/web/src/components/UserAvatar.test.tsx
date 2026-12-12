@@ -10,6 +10,7 @@ import { clearUserAvatarCache, UserAvatarError } from "../api/userAvatar";
 import type { SkiffApi, UserProfile, Workspace } from "../api/models";
 import type { WorkspaceEvent } from "../api/notifications";
 import { previewSeed } from "../api/seed";
+import { previewDeviceTools } from "../api/deviceTools";
 import { createPreviewCloud } from "../api/previewCloud";
 
 const harness = vi.hoisted(() => ({
@@ -243,6 +244,7 @@ describe("App end-to-end user avatar synchronization", () => {
 
     harness.apiOverride = {
       ...createPreviewCloud(undefined,()=>{}).api,
+      ...previewDeviceTools(()=>[],()=>{}),
       mode: "remote",
       load: vi.fn(async () => currentState),
       sync: syncSpy,

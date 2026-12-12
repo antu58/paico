@@ -145,6 +145,30 @@ func (b *userContainer) drain() error {
 	return err
 }
 
+// Only the trusted runtime writes this volume. The stable <user> parent
+// remains mounted across atomic publication and removal of github/.
+// Never open or copy a credential file in the supervisor.
+func (b *userContainer) githubReady() (bool, error) {
+	root := b.manager.tools.host
+	github := filepath.Join(root, b.user, "github")
+	for _, entry := range []struct {
+		path string
+		dir  bool
+	}{
+		{root, true}, {filepath.Join(root, b.user), true}, {github, true}, {filepath.Join(github, "gh"), true},
+		{filepath.Join(github, "account"), false}, {filepath.Join(github, ".gitconfig"), false}, {filepath.Join(github, "gh", "hosts.yml"), false},
+	} {
+		info, err := os.Lstat(entry.path)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil || (!entry.dir && !info.Mode().IsRegular()) || (entry.dir && !info.IsDir()) {
+			return false, errors.New("invalid private tool home")
+		}
+	}
+	return true, nil
+}
+
 func (b *userContainer) command(ctx context.Context, c config, exe string, args, files, env []string) (*exec.Cmd, error) {
 	if err := b.transfer(c, false); err != nil {
 		return nil, err
@@ -170,6 +194,24 @@ func (b *userContainer) command(ctx context.Context, c config, exe string, args,
 		if strings.HasPrefix(item, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=") {
 			opts = append(opts, "--env", "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE="+containerHome+"/.zcode/v2/selection.json")
 		}
+	}
+	ready, err := b.githubReady()
+	if err != nil {
+		return nil, err
+	}
+	if ready != b.toolMount {
+		// A warm container created before the first login has an empty
+		// placeholder. Replace its mounts without touching another tenant.
+		if b.id != "" {
+			if _, err := b.manager.control(ctx, "rm", "-f", b.id); err != nil {
+				return nil, err
+			}
+			b.id = ""
+		}
+		b.toolMount = ready
+	}
+	if ready {
+		opts = append(opts, "--env", "GH_CONFIG_DIR=/data/user-tool-home/github/gh", "--env", "GIT_CONFIG_GLOBAL=/data/user-tool-home/github/.gitconfig", "--env", "GH_NO_UPDATE_NOTIFIER=1")
 	}
 	if err := b.start(ctx); err != nil {
 		return nil, err

@@ -15,6 +15,7 @@ import (
 const agentProbeTimeout = 15 * time.Second
 
 type agentProbePending struct {
+	kind     string
 	ctx      context.Context
 	replies  chan protocol.Message
 	received bool
@@ -39,10 +40,29 @@ func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
 	require(online && n != nil && n.generation == generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, "AGENT_PROBE_OFFLINE: 设备离线")
 	require(n.probeAgentsSupported, 409, "AGENT_PROBE_UNSUPPORTED: 设备当前版本暂不支持远程扫描")
 
-	ctx, cancel := context.WithTimeout(ctx, agentProbeTimeout)
+	m := n.deviceRPC(ctx, protocol.Message{Type: protocol.ProbeAgentsRequest}, agentProbeTimeout, "AGENT_PROBE")
+	switch m.Error {
+	case protocol.AgentProbeBusy:
+		fail(409, "AGENT_PROBE_BUSY: 正在扫描，请稍后重试")
+	case protocol.AgentProbeTimeout:
+		fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+	case "AGENT_PROBE_OFFLINE":
+		fail(409, "AGENT_PROBE_OFFLINE: 设备连接已变更")
+	case "":
+	default:
+		fail(502, "AGENT_PROBE_UNAVAILABLE: 未能获取设备扫描结果")
+	}
+	require(m.AgentProbes != nil, 502, "AGENT_PROBE_UNAVAILABLE: 设备返回无效扫描结果")
+	jsonOut(w, 200, map[string]any{"node_id": node, "agent_probes": *m.AgentProbes, "tools": protocol.PublicTools(m.Tools, true)})
+}
+
+// Share the bounded, connection-scoped request queue, never a session or
+// response payload. Each reply kind must match the initiating operation.
+func (n *nodeConn) deviceRPC(ctx context.Context, request protocol.Message, timeout time.Duration, prefix string) protocol.Message {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	request := protocol.Message{Type: protocol.ProbeAgentsRequest, RequestID: id()}
-	pending := &agentProbePending{ctx: ctx, replies: make(chan protocol.Message, 1)}
+	request.RequestID = id()
+	pending := &agentProbePending{kind: request.Type, ctx: ctx, replies: make(chan protocol.Message, 1)}
 	n.sessionMu.Lock()
 	connected := !n.disconnected
 	busy := len(n.probePending) >= 4 || n.probeSending >= 4
@@ -54,8 +74,8 @@ func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
 		n.probeSending++
 	}
 	n.sessionMu.Unlock()
-	require(connected, 409, "AGENT_PROBE_OFFLINE: 设备连接已断开")
-	require(!busy, 409, "AGENT_PROBE_BUSY: 正在扫描，请稍后重试")
+	require(connected, 409, prefix+"_OFFLINE: 设备连接已断开")
+	require(!busy, 409, prefix+"_BUSY: 正在扫描，请稍后重试")
 	defer func() {
 		n.sessionMu.Lock()
 		delete(n.probePending, request.RequestID)
@@ -87,30 +107,17 @@ func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-ctx.Done():
-			fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+			fail(504, prefix+"_TIMEOUT: 设备未及时响应")
 		case err := <-sent:
 			if ctx.Err() != nil {
-				fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
+				fail(504, prefix+"_TIMEOUT: 设备未及时响应")
 			}
-			require(err == nil, 409, "AGENT_PROBE_OFFLINE: 设备连接已断开")
+			require(err == nil, 409, prefix+"_OFFLINE: 设备连接已断开")
 			sent = nil
 		case m, ok := <-pending.replies:
-			require(ctx.Err() == nil, 504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
-			require(ok, 409, "AGENT_PROBE_OFFLINE: 设备连接已断开")
-			switch m.Error {
-			case protocol.AgentProbeBusy:
-				fail(409, "AGENT_PROBE_BUSY: 正在扫描，请稍后重试")
-			case protocol.AgentProbeTimeout:
-				fail(504, "AGENT_PROBE_TIMEOUT: 设备未及时返回扫描结果")
-			case "AGENT_PROBE_OFFLINE":
-				fail(409, "AGENT_PROBE_OFFLINE: 设备连接已变更")
-			case "":
-			default:
-				fail(502, "AGENT_PROBE_UNAVAILABLE: 未能获取设备扫描结果")
-			}
-			require(m.AgentProbes != nil, 502, "AGENT_PROBE_UNAVAILABLE: 设备返回无效扫描结果")
-			jsonOut(w, 200, map[string]any{"node_id": node, "agent_probes": *m.AgentProbes})
-			return
+			require(ctx.Err() == nil, 504, prefix+"_TIMEOUT: 设备未及时响应")
+			require(ok, 409, prefix+"_OFFLINE: 设备连接已断开")
+			return m
 		}
 	}
 }
@@ -121,7 +128,7 @@ func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {
 func (a *app) forwardAgentProbeResult(p actor, node string, n *nodeConn, m protocol.Message) {
 	n.sessionMu.Lock()
 	pending := n.probePending[m.RequestID]
-	if pending == nil || pending.received || pending.ctx.Err() != nil {
+	if pending == nil || pending.kind != protocol.ProbeAgentsRequest || pending.received || pending.ctx.Err() != nil {
 		n.sessionMu.Unlock()
 		return
 	}
@@ -133,7 +140,7 @@ func (a *app) forwardAgentProbeResult(p actor, node string, n *nodeConn, m proto
 		if !valid || !clean || m.DetectedEngines == nil || m.AgentProbes == nil {
 			m.Error = protocol.AgentProbeUnavailable
 		} else {
-			m.Error = a.storeAgentProbeResult(pending.ctx, p, node, n, probes)
+			m.Error = a.storeAgentProbeResult(pending.ctx, p, node, n, probes, m.Tools)
 			if m.Error == "" {
 				m.AgentProbes = &probes
 			}
@@ -149,7 +156,7 @@ func (a *app) forwardAgentProbeResult(p actor, node string, n *nodeConn, m proto
 	}
 }
 
-func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n *nodeConn, probes []protocol.AgentProbeStatus) (errorCode string) {
+func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n *nodeConn, probes []protocol.AgentProbeStatus, tools []protocol.DeviceTool) (errorCode string) {
 	// The waiting HTTP request can expire while the DB transaction is
 	// waiting for the account lock. Cancellation rolls it back; it must
 	// not terminate the live device socket.
@@ -183,6 +190,7 @@ func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n
 		if count != 1 {
 			return
 		}
+		storeDeviceTools(ctx, t, p.UserID, node, tools)
 		refreshExternalAgentReadiness(ctx, t, p.UserID, node, next)
 		notifyDeviceJoined(ctx, t, p.UserID, node)
 		updated = true

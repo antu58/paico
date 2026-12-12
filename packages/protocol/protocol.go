@@ -412,6 +412,9 @@ type Message struct {
 	AllowedRepos                *[]string           `json:"allowed_repos,omitempty"`
 	// Distinct from configured, enabled execution adapters.
 	DetectedEngines *[]string              `json:"detected_engines,omitempty"`
+	Tools           []DeviceTool           `json:"tools,omitempty"`
+	Tool            string                 `json:"tool,omitempty"`
+	ToolLogin       *DeviceToolLogin       `json:"tool_login,omitempty"`
 	AgentProbes     *[]AgentProbeStatus    `json:"agent_probes,omitempty"`
 	Question        *WorkerQuestionPayload `json:"question,omitempty"`
 	Decision        *WorkerDecisionPayload `json:"decision,omitempty"`

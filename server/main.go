@@ -40,7 +40,7 @@ type app struct {
 	platformSkillMu                                    sync.Mutex
 	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
 	nodesMu, callsMu                                   sync.Mutex
-	fileLocks, reportLocks                             accountLocks
+	fileLocks, reportLocks, toolLocks                  accountLocks
 	measureFiles                                       func(context.Context, string) (int64, error)
 	preferences                                        preferenceQueue
 	nodes                                              map[string]*nodeConn
@@ -575,6 +575,12 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/bot-avatars/{id}", "protectAvatarPreset", a.protectedAvatar)
 	add("GET", base+"/nodes/{nodeId}/agents", "listNodeAgents", a.nodeAgents)
 	add("POST", base+"/nodes/{nodeId}/agents", "createNodeAgent", a.nodeAgents)
+	add("GET", base+"/nodes/{nodeId}/tools", "listDeviceTools", a.deviceToolsAPI)
+	add("POST", base+"/nodes/{nodeId}/tools/{tool}/login/start", "startDeviceToolLogin", a.deviceToolsAPI)
+	add("GET", base+"/nodes/{nodeId}/tools/login/{session_id}", "getDeviceToolLogin", a.deviceToolsAPI)
+	add("POST", base+"/nodes/{nodeId}/tools/login/{session_id}/callback", "submitDeviceToolLogin", a.deviceToolsAPI)
+	add("POST", base+"/nodes/{nodeId}/tools/login/{session_id}/cancel", "cancelDeviceToolLogin", a.deviceToolsAPI)
+	add("DELETE", base+"/nodes/{nodeId}/tools/{tool}", "logoutDeviceTool", a.deviceToolsAPI)
 	add("POST", base+"/nodes/{nodeId}/probe-agents", "probeNodeAgents", a.probeNodeAgents)
 	add("PATCH", base+"/nodes/{nodeId}/agents/{agentId}", "updateNodeAgent", a.nodeAgents)
 	add("DELETE", base+"/nodes/{nodeId}/agents/{agentId}", "deleteNodeAgent", a.nodeAgents)
@@ -647,6 +653,7 @@ func (a *app) handler() http.Handler {
 	m.HandleFunc("POST /internal/cloud-node/storage/{action}", a.nodeAuth(a.workerStorage, nil))
 	m.HandleFunc("POST /internal/cloud-node/workers/{id}/admit", a.nodeAuth(a.admitCloudAgent, nil))
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
+	m.HandleFunc("POST /internal/v1/device-tools/updated", a.runtimeToolsUpdated)
 	m.HandleFunc("POST /internal/v1/cloud-storage/check", a.runtimeQuota)
 	m.HandleFunc("POST /internal/v1/cloud-storage/lease", a.runtimeQuotaLease)
 	m.HandleFunc("POST /internal/v1/cloud-storage/release", a.runtimeQuotaRelease)

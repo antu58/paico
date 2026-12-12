@@ -65,6 +65,14 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 模型与思考强度由调度下发：空值沿用对应 CLI 默认，Agy 家族变体按探测目录还原。Codex 的 `off` 映射为 `none`，`max` 映射为 `xhigh`。Agy 将探测到的档位变体（如 `gemini-4-neon-low` / `gemini-4-neon-high`）合并为家族 `gemini-4-neon`，清理显示名并按 `low`、`medium`、`high`、`xhigh`、`max` 顺序上报实际支持的档位，默认变体同时确定家族和强度。无档位后缀模型支持全档位；Orchestrator 模型保留原 ID 和显示名、不支持思考强度。执行按同账户最新模型缓存还原原始 `--model` ID 和匹配 `--effort`，使用 `--print=<prompt>`。带档位后缀的配置兼容原档位及已探测的同族切换；无缓存则透传模型（后缀与 effort 匹配），Orchestrator 不传 `--effort`。
 
+## 第三方工具
+
+实体电脑在 PATH 中安装 Git 与 GitHub CLI（`gh`）。注册只检查安装情况，后台心跳及远程扫描再用 `gh auth status` 检查 github.com；只在确认已登录但缺少公开用户名时读取 Git 全局用户名。Git 身份本身不代表登录。探测器不读取凭据文件、SSH 私钥，不要求 CLI 显示令牌。
+
+主人发起时只运行固定的 `gh auth login --hostname github.com --git-protocol https --web`，5 分钟超时，取消或断线终止进程组。成功后用 `gh auth setup-git` 生成独立 Git include，仅补缺失的提交身份。退出执行 `gh auth logout` 并移除受管 include，保留原有 Git 身份。工具操作不依赖远程终端。
+
+云电脑基础镜像预装 Git 与 `gh`；自定义镜像也须安装这两个命令。运行时负责登录，编排器不执行登录命令。每轮校验当前账号工具子目录，已发布的 GitHub 配置通过 `GH_CONFIG_DIR` 和 `GIT_CONFIG_GLOBAL` 生效。首次登录和退出后按需重建挂载不同的容器；不挂载其他账号或登录暂存目录。
+
 ## 设备能力
 
 `engines` 可以为空对象，设备仍然完成注册。默认类型为 server，Electron 使用 desktop，另可在本地 JSON 中指定 `device_type`。设备能力注册与三项用户主动发起的操作复用现有出站 WebSocket，远程桌面默认关闭。
@@ -114,7 +122,7 @@ Compose 的 `up.sh` 先构建 `skiff-user-cloud` 镜像，不启动常驻用户�
 | Worker 根下 `.sandboxes/<user>/workspace` | `/workspace` | 可读写的工作区副本，默认工作目录；`uploads/` 与普通工作文件同样计量。 |
 | `.sandboxes/<user>/runtime`、`tmp` | `/run/skiff`、`/tmp` | 本轮私有 HOME、设备记忆索引与主题、临时文件；回合结束移出或清除。 |
 | `.sandboxes/<user>/skills` | `/run/skills` | 本轮已验证技能，只读，提示词使用 `SKIFF_TASK_SKILL_*` 绑定。 |
-| Worker 根下 `user-tool-homes/<user>` | `/data/user-tool-home` | 只读预留，供账号级工具配置复用。 |
+| `SKIFF_CLOUD_USER_CONTAINER_TOOLS_VOLUME`（默认编排卷 `<project>_user-tool-homes`）的 `<user>` 子目录 | `/data/user-tool-home` | 只读；无登录时使用 Worker 根下空的 `user-tool-homes/<user>` 占位。 |
 | 本地 `<project>_cloud-agents` 卷的 `bin` 子目录，或 dev 的 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 下的 `bin` | `/data/cloud-agents/bin` | 只读公共适配器；工具及依赖应包含在该目录或镜像中。 |
 
 按 [Runtime 安装说明](../runtime/bot-runtime/README.md#用户登录目录与安装)预装标准 CLI；运营配置 `SKIFF_AGENT_CONFIG` 的适配器在容器内也必须可执行。云节点声明 `user_cli_supported=true`。个人模式的任务与续跑携带 `auth_kind=cli_login`；编排器从只读 `SKIFF_USER_CLI_HOMES_DIR`（默认 `/data/user-cli-homes`）复制当前用户、当前引擎的白名单文件。统一模式使用运营预设。启动前按账号、模式和引擎复核准入，持久化续跑状态前清除登录文件。

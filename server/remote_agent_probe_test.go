@@ -52,7 +52,7 @@ func (f *agentProbeFixture) call(subject, method, path, op, body string) *httpte
 	return w
 }
 
-func (f *agentProbeFixture) connect(node string, supported bool, engines []string, detected *[]string, probes *[]protocol.AgentProbeStatus) *websocket.Conn {
+func (f *agentProbeFixture) connect(node string, supported bool, engines []string, detected *[]string, probes *[]protocol.AgentProbeStatus, tools ...protocol.DeviceTool) *websocket.Conn {
 	f.t.Helper()
 	done := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +69,7 @@ func (f *agentProbeFixture) connect(node string, supported bool, engines []strin
 		<-done
 	})
 	must(ws.WriteJSON(protocol.Message{Type: "register", NodeID: node, UserID: f.p.UserID, Name: node,
-		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported,
+		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, Tools: tools,
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	if m := readAgentProbeFrame(f.t, ws); m.Type != "registered" {
 		f.t.Fatalf("register: %+v", m)

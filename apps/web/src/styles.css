@@ -3104,7 +3104,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .hardware-detail { flex-wrap:wrap; }
 .hardware-detail > span { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:5px; padding:5px 8px; }
 .device-status .status-dot { flex:none; }
-.agent-compact-row { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--sidebar); padding:7px 12px; margin-bottom:8px; }
+.agent-compact-row, .device-tool { min-width:0; border:1px solid var(--line); border-radius:10px; background:var(--sidebar); padding:7px 12px; margin-bottom:8px; }
 .agent-card-header { display:flex; align-items:center; gap:10px; min-width:0; }
 .agent-card-info { flex:1; min-width:0; overflow:hidden; }
 .agent-compact-row .agent-more,
