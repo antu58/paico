@@ -226,11 +226,13 @@ class UnusedSessionUiTest {
         assertTrue(posts.isEmpty())
         val root = File(model.storage.attachments, "unused-session-ui").apply { mkdirs() }
         val empty = File(root, "empty.txt").apply { writeText("") }
-        val valid = File(root, "valid.txt").apply { writeText("fixture bytes") }
+        val valid = File(root, "valid.png").apply {
+            writeBytes(android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jbc0AAAAASUVORK5CYII=", android.util.Base64.DEFAULT))
+        }
         fun uri(file: File) = FileProvider.getUriForFile(compose.activity, compose.activity.packageName + ".attachments", file)
         try {
             compose.runOnIdle { model.addAttachments(listOf(uri(empty))) }
-            ready(model) { model.error != null }
+            ready(model) { model.uploadError(selected.conversation) != null }
             assertTrue(posts.isEmpty())
             assertEquals(selected, model.selection)
             assertFalse(model.book.sessions.any { it.id == selected.conversation })
@@ -247,7 +249,7 @@ class UnusedSessionUiTest {
             compose.runOnIdle { model.openChat("bot-1"); model.selectBot("secretary"); model.addConversation() }
             assertEquals(selected, model.selection)
             // Removing the final unbound attachment hides the used row again.
-            compose.onNodeWithContentDescription("Remove attachment valid.txt").performClick()
+            compose.onNodeWithContentDescription("Remove attachment valid.png").performClick()
             ready(model) { model.book.sessions.none { it.id == selected.conversation } && model.activeSessionDraft != null }
             assertFalse(model.sessionShelf.reopened.contains(selected.conversation))
             assertTrue(hidAttachmentByDelta)

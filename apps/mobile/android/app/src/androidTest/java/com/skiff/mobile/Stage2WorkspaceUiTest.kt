@@ -147,7 +147,7 @@ class Stage2WorkspaceUiTest {
         fun uri(file: File) = FileProvider.getUriForFile(compose.activity, compose.activity.packageName + ".attachments", file)
         try {
             compose.runOnIdle { model.addAttachments(listOf(uri(note), uri(jpeg))) }
-            ready(model) { model.drafts(session).size == 2 && model.drafts(session).all { it.attachment != null } }
+            ready(model) { model.drafts(session).size == 2 && model.drafts(session).all { it.attachment != null || it.deviceFile != null } }
             assertEquals(listOf("note.txt", "photo.png"), model.drafts(session).map { it.filename })
             compose.onNodeWithContentDescription("Remove attachment photo.png").assertIsDisplayed()
             try {
@@ -157,7 +157,7 @@ class Stage2WorkspaceUiTest {
                 throw failure
             }
             ready(model) { model.drafts(session).singleOrNull()?.attachment?.kind == "image" &&
-                model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + jpeg.length() }
+                model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + jpeg.length() + note.length() }
             compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
             ready(model) { model.book.sessions.single { it.id == session }.messages.any { it.attachments.isNotEmpty() } }
             compose.onNodeWithContentDescription("Preview image photo.png").assertIsDisplayed().performClick()
@@ -166,7 +166,7 @@ class Stage2WorkspaceUiTest {
             compose.onNodeWithTag("session-delete-$session").performScrollTo().performClick()
             compose.onNodeWithText("Conversation attachments will also be deleted, freeing cloud storage.", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Confirm").performClick()
-            ready(model) { model.book.sessions.none { it.id == session } && model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline }
+            ready(model) { model.book.sessions.none { it.id == session } && model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + note.length() }
             assertTrue(model.drafts(session).isEmpty())
         } finally { folder.deleteRecursively() }
     }

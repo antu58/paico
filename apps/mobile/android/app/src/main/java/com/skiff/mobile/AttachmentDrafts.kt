@@ -14,7 +14,7 @@ internal const val MAX_CHAT_ATTACHMENTS = 5
 
 data class AttachmentDraft(val localId: String, val filename: String, val sizeBytes: Long,
                            val attachment: Attachment? = null, val uploading: Boolean = true,
-                           val error: String? = null, val sourceUri: Uri? = null)
+                           val error: String? = null, val sourceUri: Uri? = null, val deviceFile: DeviceFileRef? = null)
 
 internal data class IncomingAttachment(val localId: String = UUID.randomUUID().toString(), val uri: Uri,
                                        val filename: String, val size: Long, val mime: String)
@@ -70,8 +70,7 @@ internal suspend fun inspectAttachments(context: Context, uris: List<Uri>): List
                 if (s >= 0 && !cursor.isNull(s)) size = cursor.getLong(s)
             }
         }
-        if (size > MAX_ATTACHMENT_BYTES) throw attachmentLimit("ATTACHMENT_TOO_LARGE")
-        IncomingAttachment(uri = uri, filename = name.substringAfterLast('/').ifBlank { "attachment" },
+        IncomingAttachment(uri = uri, filename = name,
             size = size, mime = context.contentResolver.getType(uri) ?: "application/octet-stream")
     }
 }

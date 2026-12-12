@@ -275,6 +275,7 @@ struct HTTPClient {
                   headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
+        let cloudUpload = url.path == "/api/v1/cloud/uploads"
         let pathParts = path.split(separator: "/")
         let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
         var req = URLRequest(url: url)
@@ -301,7 +302,7 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await transport.data(for: req, delegate: deviceTools ? NoRedirect() : nil)
+            (data, response) = try await transport.data(for: req, delegate: deviceTools || cloudUpload ? NoRedirect() : nil)
         } catch {
             let idempotent = !deviceTools && (method == "GET" ||
                 (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
@@ -320,7 +321,7 @@ struct HTTPClient {
                 if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
                 throw DeviceToolFailure.http(http.statusCode, code: failure?.code ?? failure?.error)
             }
-            if url.path.hasPrefix("/api/v1/cloud/"), http.statusCode != 401 {
+            if url.path.hasPrefix("/api/v1/cloud/"), !cloudUpload, http.statusCode != 401 {
                 // Never pass login endpoint diagnostics or user input into a presentable error.
                 throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
             }
@@ -679,6 +680,7 @@ struct Repository {
         var schedules: [ScheduledTask]?
         var schedule_limits: ScheduleLimits?
         var profile: UserProfile?
+        var default_upload_node_id: String?
         var cloud_setup: CloudSetupPatch = .absent
 
         var isFull: Bool {
@@ -723,6 +725,7 @@ struct Repository {
             if let schedules { w.schedules = schedules }
             if let schedule_limits { w.scheduleLimits = schedule_limits }
             if let profile { w.profile = profile }
+            if let target = default_upload_node_id, !target.isEmpty { w.defaultUploadNodeID = target }
             w.cloudSetup = cloud_setup.applying(to: w.cloudSetup)
             w.hideSystemSkills()
             return w
@@ -898,10 +901,30 @@ struct Repository {
         guard accepted.status == "accepted", accepted.bot_id == id else { throw SkiffError.invalidResponse }
     }
     func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
+        let (bytes, _) = try await uploadMultipart("/attachments", data: data, filename: filename, mime: mime,
+                                                   botID: botID, sessionID: sessionID, clientUploadID: clientUploadID)
+        return try JSONDecoder().decode(Attachment.self, from: bytes)
+    }
+    func uploadCloudFile(data: Data, filename: String, botID: String, sessionID: String, clientUploadID: String) async throws -> DeviceFileRef {
+        guard DeviceFileRef.validName(filename) else { throw SkiffError.invalidInput }
+        let (bytes, response) = try await uploadMultipart("/cloud/uploads", data: data, filename: filename, mime: "application/octet-stream",
+                                                          botID: botID, sessionID: sessionID, clientUploadID: clientUploadID)
+        guard response.statusCode == 201 else { throw SkiffError.invalidResponse }
+        return try JSONDecoder().decode(DeviceFileRef.self, from: bytes).validatedCloud(sessionID: sessionID, size: Int64(data.count))
+    }
+    func updateUploadTarget(_ id: String) async throws -> String {
+        struct Receipt: Decodable { var default_upload_node_id: String }
+        let result: Receipt = try await write(Self.base + "/account/upload-target", "PATCH", ["node_id": id])
+        guard result.default_upload_node_id == id else { throw SkiffError.invalidResponse }
+        return result.default_upload_node_id
+    }
+    private func uploadMultipart(_ path: String, data: Data, filename: String, mime: String, botID: String,
+                                 sessionID: String, clientUploadID: String) async throws -> (Data, HTTPURLResponse) {
         guard !sessionID.isEmpty, !clientUploadID.isEmpty, clientUploadID.utf8.count <= 128 else { throw SkiffError.invalidInput }
         guard !data.isEmpty, data.count <= 20 * 1024 * 1024 else { throw SkiffError.http(413, "ATTACHMENT_TOO_LARGE") }
         let boundary = "Skiff-" + UUID().uuidString
-        let cleanName = filename.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\"", with: "'")
+        let cleanName = filename.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\"", with: "\\\"")
         var body = Data()
         func append(_ value: String) { body.append(Data(value.utf8)) }
         for (key, value) in [("bot_id", botID), ("session_id", sessionID), ("client_upload_id", clientUploadID)] {
@@ -910,8 +933,7 @@ struct Repository {
         append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(cleanName)\"\r\nContent-Type: \(mime)\r\n\r\n")
         body.append(data)
         append("\r\n--\(boundary)--\r\n")
-        let (bytes, _) = try await auth.binary(Self.base + "/attachments", method: "POST", body: body, contentType: "multipart/form-data; boundary=\(boundary)")
-        return try JSONDecoder().decode(Attachment.self, from: bytes)
+        return try await auth.binary(Self.base + path, method: "POST", body: body, contentType: "multipart/form-data; boundary=\(boundary)")
     }
     func attachmentBytes(_ attachment: Attachment) async throws -> Data {
         guard attachment.deleting != true else { throw SkiffError.invalidInput }

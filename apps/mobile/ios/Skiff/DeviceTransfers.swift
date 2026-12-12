@@ -126,6 +126,10 @@ struct DeviceAPI {
         if !canceled { fields["reason"] = reason ?? TransferError.connectionFailed.localizedDescription }
         try await repository.change(path(id) + "/fail", "POST", fields)
     }
+    func failReceipt(_ id: String, reason: String, canceled: Bool) async throws -> FileTransfer {
+        let fields: [String: Any] = canceled ? ["canceled": true] : ["canceled": false, "reason": reason]
+        return try await repository.write(path(id) + "/fail", "POST", fields)
+    }
     func renew(nodeID: String, connectionID: String) async throws {
         try await repository.change("/api/v1/nodes/" + HTTPClient.segment(nodeID) + "/renew-connection", "POST", ["connection_id": connectionID])
     }
@@ -615,6 +619,7 @@ final class DeviceTransferController: ObservableObject {
     private var syncing = false
     private var refreshPending = false
     private var sendTask: Task<Void, Never>?
+    private var chatCompletions: [String: CheckedContinuation<Void, Error>] = [:]
     private var toastTask: Task<Void, Never>?
     private var snapshotRevision = 0
     private var activeRegistration = false
@@ -833,7 +838,9 @@ final class DeviceTransferController: ObservableObject {
         peer.finished = { [weak self] path, error in
             guard let self else { return }
             if let error {
-                if case TransferError.remoteCancelled = error {} else { self.reportFailure(id, error: error) }
+                if self.chatCompletions[id] == nil {
+                    if case TransferError.remoteCancelled = error {} else { self.reportFailure(id, error: error) }
+                }
                 self.finish(id, error: error)
             } else {
                 if source == nil { self.enqueueStatus(id, status: "completed", path: path) }
@@ -1020,6 +1027,11 @@ final class DeviceTransferController: ObservableObject {
         cursors.removeValue(forKey: id)
         if let file = outgoingFiles.removeValue(forKey: id) { try? FileManager.default.removeItem(at: file) }
         if let task = outgoingSignals.removeValue(forKey: id) { Task { await task.value } }
+        if let completion = chatCompletions.removeValue(forKey: id) {
+            if let error { completion.resume(throwing: error) }
+            else { completion.resume() }
+            return
+        }
         guard !silent, let row else { return }
         if let error { rememberFailure(row, error: error) }
         else if claimCompletionToast(id) {
@@ -1033,6 +1045,79 @@ final class DeviceTransferController: ObservableObject {
             else { peers[id]?.fail(error) }
         }
     }
+    nonisolated private static func stagedSource(_ url: URL, disk: TransferDisk) throws -> (URL, Int64, String) {
+        try disk.prepare()
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let file = disk.staged(UUID().uuidString)
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in
+            do { try FileManager.default.copyItem(at: coordinated, to: file) } catch { copyError = error }
+        }
+        do {
+            if let error = coordinationError ?? copyError as NSError? { throw error }
+            let meta = try TransferDisk.metadata(file)
+            return (file, meta.0, meta.1)
+        } catch { try? FileManager.default.removeItem(at: file); throw error }
+    }
+
+    /// Await the existing direct peer, then require the receiver's authoritative terminal receipt.
+    func sendChatFile(_ url: URL, filename: String, target: Node) async throws -> DeviceFileRef {
+        guard connected, let api, let disk, target.id != nodeID else { throw TransferError.connectionFailed }
+        let epoch = generation, sourceID = nodeID
+        let (file, size, hash) = try await Task.detached { try Self.stagedSource(url, disk: disk) }.value
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Task.checkCancellation()
+        guard size > 0, epoch == generation else { throw TransferError.invalidFile }
+        // Do not cancel admission in mid-flight: we need the ID to cancel the
+        // server record if the draft disappears before the response comes back.
+        let record = try await Task { try await api.create(source: sourceID, target: target.id, name: filename, size: size, hash: hash) }.value
+        let id = record.id
+        do {
+            try Task.checkCancellation()
+            guard epoch == generation else { throw CancellationError() }
+            try addPeer(record, disk: disk, source: file)
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+                    chatCompletions[id] = completion
+                    Task {
+                        guard let peer = peers[id] else { finish(id, error: TransferError.connectionFailed); return }
+                        do { try await peer.offer(); await signalAvailable(id) }
+                        catch { peer.fail(error) }
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor in
+                    self.peers[id]?.shutdown()
+                    self.finish(id, error: CancellationError(), silent: true)
+                }
+            }
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(60))
+            repeat {
+                try Task.checkCancellation()
+                let receipt = try await api.get(id)
+                if !receipt.active {
+                    return try DeviceFileRef.received(receipt, nodeID: target.id, deviceName: target.displayName, size: size)
+                }
+                try await Task.sleep(for: .milliseconds(400))
+            } while clock.now < deadline
+            throw TransferError.stalled
+        } catch {
+            // Use an independent task so a canceled composer can still terminate
+            // the transfer. Cloud upload is never a fallback.
+            let canceled = error is CancellationError || Task.isCancelled
+            if epoch == generation,
+               let receipt = try? await Task(operation: { try await api.failReceipt(id, reason: "Chat file transfer failed", canceled: canceled) }).value,
+               !canceled, receipt.id == id, receipt.status == "completed",
+               let ref = try? DeviceFileRef.received(receipt, nodeID: target.id, deviceName: target.displayName, size: size) {
+                return ref
+            }
+            throw error
+        }
+    }
+
     func send(_ url: URL, target: String, targetName: String? = nil) {
         guard !working, let disk, target != nodeID else { return }
         working = true
@@ -1053,22 +1138,7 @@ final class DeviceTransferController: ObservableObject {
                     self.finish(record.id); return
                 }
                 guard self.connected, let api = self.api else { throw TransferError.connectionFailed }
-                let source = try await Task.detached {
-                    try disk.prepare()
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    let file = disk.staged(UUID().uuidString)
-                    var coordinationError: NSError?
-                    var copyError: Error?
-                    NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in
-                        do { try FileManager.default.copyItem(at: coordinated, to: file) } catch { copyError = error }
-                    }
-                    do {
-                        if let error = coordinationError ?? copyError as NSError? { throw error }
-                        let meta = try TransferDisk.metadata(file)
-                        return (file, meta.0, meta.1)
-                    } catch { try? FileManager.default.removeItem(at: file); throw error }
-                }.value
+                let source = try await Task.detached { try Self.stagedSource(url, disk: disk) }.value
                 var adopted = false
                 defer { if !adopted { try? FileManager.default.removeItem(at: source.0) } }
                 guard self.generation == epoch, !Task.isCancelled else { return }

@@ -297,6 +297,7 @@ struct BotChat: View {
     @State private var importing = false
     @State private var camera = false
     @State private var preparing = false
+    @State private var pickerScope: AppState.UploadSelection?
     @State private var visible = false
     @State private var activationOwner = UUID()
     @State private var hasAppeared = false
@@ -316,7 +317,7 @@ struct BotChat: View {
     var canSend: Bool {
         guard current != nil else { return false }
         return !preparing && state.newChatDraft(for: selected)?.submitting != true &&
-        !drafts.contains { $0.attachment == nil || $0.attachment?.deleting == true } &&
+        !drafts.contains { $0.pending || $0.attachment?.deleting == true } &&
         (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.isEmpty)
     }
     private var headerTitle: String {
@@ -379,6 +380,12 @@ struct BotChat: View {
                 ChatEmptyGuide(bot: bot, canCreate: !state.busy && !preparing, create: createConversation)
             }
             if Self.showsComposer(for: current) {
+                if let uploadError = state.fileUploadError(selected) {
+                    Text(uploadError)
+                        .font(.system(size: 12)).foregroundStyle(SkiffTheme.danger)
+                        .frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 16)
+                        .accessibilityIdentifier("skiff-chat-file-upload-error")
+                }
                 if !drafts.isEmpty { draftBar }
                 composer
                     .task(id: state.draftFocusRequest?.targetDraftID == selected ? state.draftFocusRequest?.token : nil) {
@@ -419,9 +426,10 @@ struct BotChat: View {
             .toolbar(.hidden, for: .navigationBar)
             .skiffNavigationChrome()
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, 5 - drafts.count), matching: .images)
+        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, 5 - drafts.filter { $0.deviceFile == nil }.count), matching: .images)
         .onChange(of: photos) { _, items in
-            guard !items.isEmpty else { return }
+            guard !items.isEmpty, let picked = pickerScope else { return }
+            pickerScope = nil
             Task {
                 preparing = true
                 defer { preparing = false; photos = [] }
@@ -438,26 +446,26 @@ struct BotChat: View {
                             files.append(.init(bytes: jpeg, filename: "Image-\(index + 1).jpg", mime: "image/jpeg"))
                         }
                     }
-                    await add(files)
-                } catch { state.error = error }
+                    await add(files, picked: picked)
+                } catch { state.showUploadError(p.message(error), picked: picked) }
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard let picked = pickerScope else { return }
+            pickerScope = nil
             Task {
                 preparing = true; defer { preparing = false }
-                do {
-                    let urls = try result.get()
-                    guard urls.count + drafts.count <= 5 else { throw SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED") }
-                    await add(try urls.map(readFile))
-                } catch { state.error = error }
+                do { await state.uploadPickedFiles(try result.get(), picked: picked) }
+                catch { state.showUploadError(p.message(error), picked: picked) }
             }
         }
         .fullScreenCover(isPresented: $camera) {
             CameraCapture { image in
                 camera = false
-                if let data = image?.jpegData(compressionQuality: 0.9) {
-                    Task { await add([.init(bytes: data, filename: "Camera.jpg", mime: "image/jpeg")]) }
+                if let picked = pickerScope, let data = image?.jpegData(compressionQuality: 0.9) {
+                    Task { await add([.init(bytes: data, filename: "Camera.jpg", mime: "image/jpeg")], picked: picked) }
                 }
+                pickerScope = nil
             }
         }
         .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
@@ -478,6 +486,7 @@ struct BotChat: View {
         .onDisappear {
             visible = false
             if let selected {
+                if !camera && !showPhotos && !importing { state.invalidateUpload(sessionID: selected) }
                 state.cancelDraftFocus(for: selected)
                 state.leaveConversation(selected, owner: activationOwner)
             }
@@ -501,6 +510,7 @@ struct BotChat: View {
             highlightedMessage = nil
             searchHighlight = nil
             if let old = selected {
+                state.invalidateUpload(sessionID: old)
                 state.cancelDraftFocus(for: old)
                 state.leaveConversation(old, owner: activationOwner)
             }
@@ -518,45 +528,43 @@ struct BotChat: View {
             await state.activateConversation(id, owner: activationOwner)
         }
     }
-    private func add(_ files: [AppState.UploadInput]) async {
-        guard !files.isEmpty, let id = current?.id else { return }
-        await state.uploadAttachments(files, botID: bot.id, sessionID: id)
-    }
-    private func readFile(_ url: URL) throws -> AppState.UploadInput {
-        let granted = url.startAccessingSecurityScopedResource()
-        defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey])
-        guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= 20 * 1024 * 1024 else { throw SkiffError.http(413, "ATTACHMENT_TOO_LARGE") }
-        return .init(bytes: try Data(contentsOf: url), filename: url.lastPathComponent, mime: values.contentType?.preferredMIMEType ?? "application/octet-stream")
+    private func add(_ files: [AppState.UploadInput], picked: AppState.UploadSelection) async {
+        await state.uploadAttachments(files, botID: picked.botID, sessionID: picked.sessionID, picked: picked)
     }
     private func addProviders(_ providers: [NSItemProvider]) {
+        guard let picked = state.captureUpload(botID: bot.id, sessionID: selected), !preparing else { return }
         Task {
             preparing = true; defer { preparing = false }
             do {
-                guard providers.count + drafts.count <= 5 else { throw SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED") }
-                var files: [AppState.UploadInput] = []
-                for provider in providers {
-                    let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) }) ?? .fileURL
-                    if type == .fileURL {
+                var urls: [URL] = [], files: [AppState.UploadInput] = []
+                for provider in providers.prefix(16) {
+                    if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                         let url: URL = try await withCheckedThrowingContinuation { continuation in
                             _ = provider.loadObject(ofClass: URL.self) { url, error in
                                 if let url { continuation.resume(returning: url) }
                                 else { continuation.resume(throwing: error ?? SkiffError.invalidInput) }
                             }
                         }
-                        files.append(try readFile(url))
-                    } else {
+                        if url.isFileURL { urls.append(url) }
+                    } else if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) }) {
                         let data: Data = try await withCheckedThrowingContinuation { continuation in
                             provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
                                 if let data { continuation.resume(returning: data) }
                                 else { continuation.resume(throwing: error ?? SkiffError.invalidInput) }
                             }
                         }
-                        files.append(.init(bytes: data, filename: (provider.suggestedName ?? "Image") + "." + (type.preferredFilenameExtension ?? "png"), mime: type.preferredMIMEType ?? "image/png"))
+                        let mime = type.preferredMIMEType ?? ""
+                        if ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(mime) {
+                            files.append(.init(bytes: data, filename: (provider.suggestedName ?? "Image") + "." +
+                                               (type.preferredFilenameExtension ?? "png"), mime: mime))
+                        } else if let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) {
+                            files.append(.init(bytes: jpeg, filename: "Image.jpg", mime: "image/jpeg"))
+                        }
                     }
                 }
-                await add(files)
-            } catch { state.error = error }
+                await state.uploadPickedFiles(urls, picked: picked)
+                await add(files, picked: picked)
+            } catch { state.showUploadError(p.message(error), picked: picked) }
         }
     }
 
@@ -629,6 +637,7 @@ struct BotChat: View {
                                             .foregroundStyle(SkiffTheme.ink)
                                     }
                                     ForEach(message.attachments ?? []) { AttachmentRow(attachment: $0) }
+                                    ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
                                     if let embedded = message.question_card?.collaboration {
                                         CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded)
                                     } else if let action = message.workspaceAction, let card = message.question_card {
@@ -801,23 +810,27 @@ struct BotChat: View {
             HStack(spacing: 8) {
                 ForEach(drafts) { slot in
                     HStack(spacing: 8) {
-                        if slot.attachment?.deleting == true {
-                            Image(systemName: "trash").foregroundStyle(SkiffTheme.muted)
-                        } else if let attachment = slot.attachment, attachment.isImage {
-                            AttachmentThumbnail(attachment: attachment, size: 36)
-                        } else if slot.attachment == nil {
-                            ProgressView().controlSize(.small)
+                        if let file = slot.deviceFile {
+                            DeviceFileChip(file: file, embedded: true)
                         } else {
-                            Image(systemName: "doc").foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 32, height: 32)
-                                .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 6))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(slot.filename).lineLimit(1).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.ink)
-                            Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
-                                .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
                             if slot.attachment?.deleting == true {
-                                Text(p.text("删除中", "Deleting")).font(.system(size: 10.5)).foregroundStyle(SkiffTheme.muted)
+                                Image(systemName: "trash").foregroundStyle(SkiffTheme.muted)
+                            } else if let attachment = slot.attachment, attachment.isImage {
+                                AttachmentThumbnail(attachment: attachment, size: 36)
+                            } else if slot.attachment == nil {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "doc").foregroundStyle(SkiffTheme.muted)
+                                    .frame(width: 32, height: 32)
+                                    .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(slot.filename).lineLimit(1).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.ink)
+                                Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
+                                    .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                                if slot.attachment?.deleting == true {
+                                    Text(p.text("删除中", "Deleting")).font(.system(size: 10.5)).foregroundStyle(SkiffTheme.muted)
+                                }
                             }
                         }
                         Button(role: .destructive) {
@@ -831,10 +844,10 @@ struct BotChat: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("取消附件", "Remove attachment"))
-                        .disabled(state.busy)
+                        .disabled(state.busy || state.newChatDraft(for: selected)?.submitting == true)
                     }
                     .padding(7)
-                    .frame(maxWidth: 200)
+                    .frame(maxWidth: slot.deviceFile == nil ? 166 : 188)
                     .linearPanel(SkiffTheme.canvas, radius: 8)
                 }
             }
@@ -873,20 +886,29 @@ struct BotChat: View {
             VStack(spacing: 6) {
                 HStack(alignment: .center, spacing: 4) {
                     Menu {
-                        Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") { showPhotos = true }
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            Button(p.text("拍照", "Take photo"), systemImage: "camera") { camera = true }
+                        Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") {
+                            pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
+                            showPhotos = pickerScope != nil
                         }
-                        Button(p.text("选取文件", "Choose files"), systemImage: "document") { importing = true }
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button(p.text("拍照", "Take photo"), systemImage: "camera") {
+                                pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
+                                camera = pickerScope != nil
+                            }
+                        }
+                        Button(p.text("选取文件", "Choose files"), systemImage: "document") { chooseFiles() }
                         Button(p.text("粘贴图片", "Paste image"), systemImage: "doc.on.clipboard") {
+                            guard let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return }
                             Task {
                                 let images = UIPasteboard.general.images ?? []
                                 guard !images.isEmpty else { return }
-                                guard images.count + drafts.count <= 5 else { state.error = SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED"); return }
+                                guard images.count <= 5 else {
+                                    state.showUploadError(p.message(SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED")), picked: picked); return
+                                }
                                 let files = images.enumerated().compactMap { index, image in
                                     image.pngData().map { AppState.UploadInput(bytes: $0, filename: "Clipboard-\(index + 1).png", mime: "image/png") }
                                 }
-                                await add(files)
+                                await add(files, picked: picked)
                             }
                         }
                     } label: {
@@ -900,7 +922,7 @@ struct BotChat: View {
                                 .contentShape(Rectangle())
                         }
                     }
-                    .disabled(state.busy || preparing || drafts.count >= 5 || state.newChatDraft(for: selected)?.submitting == true)
+                    .disabled(state.busy || preparing || state.pickingChatFiles || state.newChatDraft(for: selected)?.submitting == true)
                     .accessibilityLabel(p.text("添加附件", "Add attachments"))
                     .accessibilityIdentifier("skiff-composer-attachments")
 
@@ -985,6 +1007,34 @@ struct BotChat: View {
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
         .background(SkiffTheme.canvas)
+    }
+
+    private func chooseFiles() {
+        guard let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return }
+        #if DEBUG
+        if state.preview, state.storage.isIsolated, ProcessInfo.processInfo.arguments.contains("--preview-upload-fixture") {
+            Task {
+                preparing = true
+                let folder = state.storage.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                defer { preparing = false; try? FileManager.default.removeItem(at: folder) }
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let file = folder.appendingPathComponent("Brief.txt")
+                    let photo = folder.appendingPathComponent("Sample.png")
+                    try Data("Offline file fixture".utf8).write(to: file)
+                    let png = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24)).image { context in
+                        UIColor(red: 0.37, green: 0.42, blue: 0.82, alpha: 1).setFill()
+                        context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+                    }.pngData()
+                    try png?.write(to: photo)
+                    await state.uploadPickedFiles([file, photo], picked: picked)
+                } catch { state.showUploadError(p.message(error), picked: picked) }
+            }
+            return
+        }
+        #endif
+        pickerScope = picked
+        importing = true
     }
 
     private func submit(interrupt: Bool) {
@@ -1227,6 +1277,29 @@ private struct ChatThinkingLabel: View {
 
 enum ChatThinking {
     static func dots(elapsed: TimeInterval) -> Int { Int(max(0, elapsed) / 0.45) % 3 + 1 }
+}
+
+struct DeviceFileChip: View {
+    @EnvironmentObject private var p: Preferences
+    let file: DeviceFileRef
+    var embedded = false
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "doc").font(.system(size: 14)).foregroundStyle(SkiffTheme.muted)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.ink)
+                Text(file.displayDevice(chinese: p.chinese) + " · " + ByteCountFormatter.string(fromByteCount: file.size_bytes, countStyle: .file))
+                    .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                Text(file.path).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted).truncationMode(.middle)
+            }
+            .lineLimit(1)
+        }
+        .padding(embedded ? 0 : 7)
+        .background(embedded ? Color.clear : SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 7))
+        .overlay { if !embedded { RoundedRectangle(cornerRadius: 7).strokeBorder(SkiffTheme.line, lineWidth: 1) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("skiff-device-file-chip")
+    }
 }
 
 struct AttachmentThumbnail: View {

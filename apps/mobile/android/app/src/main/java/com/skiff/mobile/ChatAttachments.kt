@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,15 +46,16 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
     var menu by remember { mutableStateOf(false) }
     var cameraPath by rememberSaveable { mutableStateOf("") }
     var cameraUri by rememberSaveable { mutableStateOf("") }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)) { uris ->
+    fun picked(uris: List<Uri>, imageOnly: Boolean = false) {
         val target = model.attachmentPickerTarget
         model.attachmentPickerTarget = null
-        if (uris.isNotEmpty() && target != null) model.addAttachments(uris, target.bot, target.conversation)
+        if (uris.isNotEmpty() && target != null) model.addAttachments(uris, target, imageOnly)
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)) { uris ->
+        picked(uris, imageOnly = true)
     }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val target = model.attachmentPickerTarget
-        model.attachmentPickerTarget = null
-        if (uris.isNotEmpty() && target != null) model.addAttachments(uris, target.bot, target.conversation)
+        picked(uris)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val file = cameraPath
@@ -61,7 +63,7 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
         cameraPath = ""; cameraUri = ""
         val target = model.attachmentPickerTarget
         model.attachmentPickerTarget = null
-        if (success && uri.isNotBlank() && target != null) model.addAttachments(listOf(Uri.parse(uri)), target.bot, target.conversation)
+        if (success && uri.isNotBlank() && target != null) model.addAttachments(listOf(Uri.parse(uri)), target, imageOnly = true)
         else if (file.isNotBlank()) File(file).delete()
     }
 
@@ -117,29 +119,34 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
         items(drafts, key = { it.localId }) { draft ->
             Surface(shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp) {
                 Row(
-                    Modifier.widthIn(min = 148.dp, max = 188.dp).padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
+                    Modifier.widthIn(min = 147.dp, max = if (draft.deviceFile == null) 168.dp else 189.dp)
+                        .padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val image = draft.attachment?.takeIf { it.kind == "image" && !it.deleting }
-                    Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
-                        if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize(), false)
-                        else if (draft.sourceUri != null && draft.uploading) LocalDraftImage(draft.sourceUri, Modifier.fillMaxSize())
-                        else if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
-                        else Text("▤", color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(draft.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
-                        Text(
-                            when {
-                                draft.error != null -> draft.error
-                                draft.attachment?.deleting == true -> model.t("删除未完成，可重试", "Deletion incomplete; retry")
-                                draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + cloudStorageBytes(draft.sizeBytes) else ""
-                                else -> cloudStorageBytes(draft.sizeBytes)
-                            },
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (draft.error != null) linear.danger else linear.secondary
-                        )
+                    if (draft.deviceFile != null) {
+                        DeviceFileChip(model, draft.deviceFile, Modifier.weight(1f), embedded = true)
+                    } else {
+                        val image = draft.attachment?.takeIf { it.kind == "image" && !it.deleting }
+                        Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
+                            if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize(), false)
+                            else if (draft.sourceUri != null && draft.uploading) LocalDraftImage(draft.sourceUri, Modifier.fillMaxSize())
+                            else if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+                            else Text("▤", color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(draft.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
+                            Text(
+                                when {
+                                    draft.error != null -> draft.error
+                                    draft.attachment?.deleting == true -> model.t("删除未完成，可重试", "Deletion incomplete; retry")
+                                    draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + cloudStorageBytes(draft.sizeBytes) else ""
+                                    else -> cloudStorageBytes(draft.sizeBytes)
+                                },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (draft.error != null) linear.danger else linear.secondary
+                            )
+                        }
                     }
                     LinearIconAction(
                         glyph = "×",
@@ -150,6 +157,23 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun DeviceFileChip(model: AppModel, file: DeviceFileRef, modifier: Modifier = Modifier, embedded: Boolean = false) {
+    val label = file.label(model.display.english())
+    val outline = if (embedded) modifier else modifier.clip(LinearTokens.md).background(linear.canvas)
+        .then(Modifier.padding(7.dp))
+    Row(outline.testTag("device-file-chip").semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text("▤", color = linear.secondary)
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
+            Text("$label · ${cloudStorageBytes(file.size_bytes)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+            Text(file.path, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
         }
     }
 }

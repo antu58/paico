@@ -20,6 +20,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -348,7 +352,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private val draftAccountScope get() = "${gateway.canonical}|${workspace.account?.subject.orEmpty()}"
     internal val activeSessionDraft get() = newSessionDrafts.find(selection)
     internal fun sessionDraft(target: Selection) = newSessionDrafts.find(target)
-    internal var attachmentPickerTarget: Selection? = null
+    internal data class UploadSelection(val selection: Selection, val account: String?, val epoch: Long, val nodeId: String)
+    internal var attachmentPickerTarget: UploadSelection? = null
+    private var uploadEpoch = 0L
+    private val outgoingChatTransfers = mutableMapOf<String, Job>()
+    private var uploadingSessions by mutableStateOf(emptySet<String>())
+    private var uploadErrors by mutableStateOf<Map<String, String>>(emptyMap())
+    internal fun uploadError(id: String) = uploadErrors[id]
+    internal fun uploadingFiles(id: String) = id in uploadingSessions
+    internal var uploadPreferenceError by mutableStateOf<String?>(null)
+        private set
     private val pendingLazyIds = mutableSetOf<String>()
     private val promotedDraftIds = mutableSetOf<String>()
     // An uploaded attachment projects a server row, but does not admit a message.
@@ -422,7 +435,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun discardDraft(draft: NewSessionDraft) {
         newSessionDrafts = newSessionDrafts.remove(draft)
         clearSessionAttachments(draft.draftSessionId)
-        if (attachmentPickerTarget == draft.selection) attachmentPickerTarget = null
+        if (attachmentPickerTarget?.selection == draft.selection) attachmentPickerTarget = null
     }
     private fun promoteDraft(session: Conversation) {
         if (session.id in pendingLazyIds) promotedDraftIds.add(session.id)
@@ -1009,6 +1022,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         workspace.account?.let { account -> if (!preview) draftStore.clear(gateway.canonical, account.subject) }
         attachmentDrafts = emptyMap()
         cancelledUploads.clear(); deletingAttachments = emptySet(); pendingAttachmentSync = emptySet()
+        uploadEpoch++; outgoingChatTransfers.values.toList().forEach(Job::cancel)
+        uploadingSessions = emptySet(); uploadErrors = emptyMap(); uploadPreferenceError = null
         storage.attachments.deleteRecursively()
         userAvatarCache.clearAll()
         userAvatarBusy = false; userAvatarError = ""; userAvatarVersion++
@@ -1404,6 +1419,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun updateSelection(next: Selection) {
         if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
         if (composerFocusRequest?.target != next) composerFocusRequest = null
+        if (next != selection) invalidateChatUpload()
         selection = next
     }
 
@@ -1454,7 +1470,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             syncAfterWrite(repo)
         }
     }
+    private fun invalidateChatUpload() {
+        uploadEpoch++
+        attachmentPickerTarget = null
+        outgoingChatTransfers.values.toList().forEach(Job::cancel)
+    }
     fun viewConversation(id: String) {
+        if (id != viewedConversation && viewedConversation.isNotEmpty()) invalidateChatUpload()
         viewedConversation = id
         pendingConversationView = id.isNotBlank()
         loadViewedConversation()
@@ -2056,12 +2078,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun drafts(sessionId: String): List<AttachmentDraft> = attachmentDrafts[sessionId].orEmpty()
     fun hasDrafts(sessionId: String) = drafts(sessionId).isNotEmpty()
-    fun canSendAttachments(sessionId: String) = sessionId !in pendingAttachmentSync && drafts(sessionId).none {
-        it.uploading || it.error != null || it.attachment == null || it.attachment.deleting || it.localId in deletingAttachments
-    }
-    fun canCancelAttachment(localId: String): Boolean {
-        return localId !in deletingAttachments
-    }
+    fun canSendAttachments(sessionId: String) = sessionId !in pendingAttachmentSync &&
+        sessionId !in uploadingSessions && drafts(sessionId).none {
+            it.uploading || it.error != null || (it.attachment == null && it.deviceFile == null) ||
+                it.attachment?.deleting == true || it.localId in deletingAttachments
+        }
+    fun canCancelAttachment(localId: String): Boolean =
+        localId !in deletingAttachments &&
+            (activeSessionDraft?.takeIf { it.submitting }?.let { draft -> drafts(draft.draftSessionId).none { it.localId == localId } } != false)
     private fun setDrafts(sessionId: String, entries: List<AttachmentDraft>) {
         attachmentDrafts = if (entries.isEmpty()) attachmentDrafts - sessionId
             else attachmentDrafts + (sessionId to entries)
@@ -2071,7 +2095,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (updated != attachmentDrafts) attachmentDrafts = updated
     }
     private fun clearSessionAttachments(sessionId: String) {
-        drafts(sessionId).filter { it.uploading }.forEach { cancelledUploads.add(it.localId) }
+        drafts(sessionId).filter { it.uploading }.forEach {
+            cancelledUploads.add(it.localId)
+            outgoingChatTransfers[it.localId]?.cancel()
+        }
+        uploadErrors = uploadErrors - sessionId
         setDrafts(sessionId, emptyList())
         workspace.account?.let { draftStore.clearSession(gateway.canonical, it.subject, sessionId) }
     }
@@ -2082,101 +2110,181 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removed.forEach(::clearSessionAttachments)
         attachmentDrafts = (attachmentDrafts.filterKeys { it in localIds } + sessions.associate { session ->
             val local = drafts(session.id)
-            val unresolved = local.filter { it.attachment == null }
-            val authoritative = session.draft_attachments.filterNot { it.id in submittedAttachmentIds }.map { attachment ->
-                val prior = local.firstOrNull { it.attachment?.id == attachment.id }
-                AttachmentDraft(prior?.localId ?: attachment.id, attachment.filename, attachment.size_bytes,
-                    attachment, uploading = false)
+            val authoritative = session.draft_attachments.filterNot { it.id in submittedAttachmentIds }
+                .associateBy { it.id }.toMutableMap()
+            fun slot(attachment: Attachment, key: String) =
+                AttachmentDraft(key, attachment.filename, attachment.size_bytes, attachment, uploading = false)
+            val ordered = local.mapNotNull { draft ->
+                val id = draft.attachment?.id
+                if (id == null) draft else authoritative.remove(id)?.let { slot(it, draft.localId) }
             }
-            session.id to (authoritative + unresolved)
+            session.id to (ordered + authoritative.values.map { slot(it, it.id) })
         }).filterValues { it.isNotEmpty() }
         pendingAttachmentSync = emptySet()
     }
-    fun ensureAttachmentSession(onReady: () -> Unit) {
-        if (selection.bot.isBlank() || selection.conversation.isBlank()) return
-        attachmentPickerTarget = selection
+    internal fun captureUploadSelection(): UploadSelection? =
+        selection.takeIf { it.bot.isNotBlank() && it.conversation.isNotBlank() }
+            ?.let { UploadSelection(it, workspace.account?.user_id, uploadEpoch, workspace.defaultUploadNodeId) }
+    internal fun ensureAttachmentSession(onReady: () -> Unit) {
+        attachmentPickerTarget = captureUploadSelection() ?: return
         onReady()
     }
-    fun addAttachments(uris: List<Uri>, botId: String = selection.bot, sessionId: String = selection.conversation) = launchAction {
-        if (uris.isEmpty() || botId.isBlank()) return@launchAction
+    internal fun changeUploadTarget(id: String) {
+        if (id != CLOUD_UPLOAD_TARGET && workspace.nodes.none { it.node_id == id && it.isUploadComputer }) return
+        val repo = repository ?: return
+        val account = workspace.account?.user_id
+        uploadPreferenceError = null
+        launchAction(onFailure = {
+            uploadPreferenceError = t("无法更改接收设备，请重试。", "Could not change the receiving device. Try again.")
+        }) {
+            val value = repo.updateUploadTarget(id)
+            if (repository === repo && workspace.account?.user_id == account) workspace = workspace.copy(defaultUploadNodeId = value)
+        }
+    }
+
+    internal fun addAttachments(uris: List<Uri>, picked: UploadSelection? = captureUploadSelection(),
+                                imageOnly: Boolean = false) = launchAction {
+        picked ?: return@launchAction
         val repo = repository ?: return@launchAction
+        val target = picked.selection
+        val session = target.conversation
         val context = getApplication<Application>()
+        fun current() = repository === repo && picked.account == workspace.account?.user_id &&
+            picked.epoch == uploadEpoch && selection == target &&
+            (sessionDraft(target) != null || book.sessions.any { it.id == session && it.botId == target.bot && it.closedAt.isEmpty() })
+        fun fail(message: String) { if (current()) uploadErrors = uploadErrors + (session to message) }
         try {
-            val target = Selection(botId, sessionId)
-            val session = target.conversation
-            val localDraft = sessionDraft(target)
-            if (localDraft?.submitting == true || localDraft?.preparingAttachments == true) return@launchAction
-            if (localDraft == null && book.sessions.none { it.id == session && it.botId == botId }) return@launchAction
-            if (localDraft != null) newSessionDrafts = newSessionDrafts.put(localDraft.copy(preparingAttachments = true))
-            val existing = drafts(session)
-            if (existing.size + uris.size > MAX_CHAT_ATTACHMENTS) throw attachmentLimit("CHAT_ATTACHMENT_LIMIT")
-            val incoming = inspectAttachments(context, uris)
-            // Providers may lie about type or size. Read and bound all selected
-            // files before creating the shell, so invalid selections never create it.
-            val prepared = incoming.map { it to readAttachment(context, it.uri) }
-            fun imageBytes() = drafts(session).mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes }
-            if (imageBytes() + prepared.filter { (file, bytes) -> isChatImageMime(file.mime) || isChatImage(bytes) }
-                    .sumOf { (_, bytes) -> bytes.size.toLong() } > MAX_CHAT_IMAGE_BYTES)
-                throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
-            if (repository !== repo) return@launchAction
+            if (uris.isEmpty() || !current() || sessionDraft(target)?.submitting == true) return@launchAction
+            uploadingSessions = uploadingSessions + session
+            uploadErrors = uploadErrors - session
             var shell: Conversation? = null
-            if (localDraft != null) {
-                val current = sessionDraft(target) ?: return@launchAction
-                // Mark before sending: even a lost response may have created a hidden shell.
-                newSessionDrafts = newSessionDrafts.put(current.copy(shellCreated = true))
-                // A single launchAction owns preflight and shell creation; retries
-                // reuse the same ID, including after an ambiguous transport failure.
-                shell = repo.createConversation(botId, session)
-                if (repository !== repo || sessionDraft(target) == null) return@launchAction
-            }
-            setDrafts(session, existing + prepared.map { (file, bytes) ->
-                AttachmentDraft(file.localId, file.filename, bytes.size.toLong(), sourceUri = file.uri)
-            })
-            var failed: Exception? = null
-            for ((file, bytes) in prepared) {
-                if (cancelledUploads.remove(file.localId)) continue
-                try {
-                    if (isChatImage(bytes) && imageBytes() + bytes.size > MAX_CHAT_IMAGE_BYTES)
-                        throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
-                    val uploaded = repo.uploadAttachment(botId, session, file.filename, file.mime, bytes, file.localId)
-                    if (repository !== repo) return@launchAction
-                    // Publish the returned ID before issuing any further network request.
-                    val completed = AttachmentDraft(file.localId, uploaded.filename, uploaded.size_bytes, uploaded, uploading = false)
-                    val cancelled = cancelledUploads.remove(file.localId)
-                    // Keep picker order stable as each upload finishes. Moving a
-                    // LazyRow item's key to the end also moves its scroll anchor.
-                    val visible = drafts(session)
-                    setDrafts(session, if (visible.any { it.localId == file.localId })
-                        visible.map { if (it.localId == file.localId) completed else it }
-                        else visible + completed)
-                    if (!cancelled && shell != null && book.sessions.none { it.id == session }) {
-                        val used = shell.copy(draft_attachments = listOf(uploaded))
-                        book = book.copy(sessions = book.sessions + used)
-                        promoteDraft(used)
-                    }
-                    if (cancelled || (uploaded.kind == "image" && imageBytes() > MAX_CHAT_IMAGE_BYTES)) {
-                        repo.deleteAttachment(uploaded.id)
-                        removeDraftReference(uploaded.id)
-                        if (!cancelled) failed = attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
+            for (uri in uris.take(MAX_CHAT_ATTACHMENTS + MAX_CHAT_DEVICE_FILES + 1)) {
+                if (!current()) break
+                val file = try { inspectAttachments(context, listOf(uri)).single() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    fail(t("无法读取所选文件，请重新选择。", "Could not read the selected file. Choose it again."))
+                    continue
+                }
+                if (!validUploadName(file.filename)) {
+                    fail(t("请缩短文件名或移除特殊字符。", "Shorten the file name or remove special characters."))
+                    continue
+                }
+                val image = try {
+                    withContext(Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openInputStream(file.uri)).use { stream ->
+                            val bytes = ByteArray(12)
+                            var length = 0
+                            while (length < bytes.size) {
+                                val count = stream.read(bytes, length, bytes.size - length)
+                                if (count <= 0) break
+                                length += count
+                            }
+                            isChatImage(bytes.copyOf(length))
+                        }
                     }
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    if (!cancelledUploads.remove(file.localId)) {
-                        // Keep a returned ID visible if cancellation itself failed.
-                        setDrafts(session, drafts(session).map { draft ->
-                            if (draft.localId == file.localId) draft.copy(uploading = false, error = if (draft.attachment == null) errorText(e) else null) else draft
-                        })
-                        failed = e
+                catch (_: Exception) {
+                    fail(t("无法读取所选文件，请重新选择。", "Could not read the selected file. Choose it again."))
+                    continue
+                }
+                if (imageOnly && !image) {
+                    fail(t("请选择 PNG、JPEG、WebP 或 GIF 图片。", "Choose a PNG, JPEG, WebP, or GIF image."))
+                    continue
+                }
+                val cloud = picked.nodeId == CLOUD_UPLOAD_TARGET
+                val computer = workspace.nodes.find { it.node_id == picked.nodeId && it.isUploadComputer }
+                if (!image && !cloud && computer?.online != true) {
+                    fail(if (computer == null) t("接收设备不可用，无法上传文件。", "The receiving computer is unavailable.")
+                        else t("${computer.displayName} 已离线，无法上传文件。", "${computer.displayName} is offline. Could not upload the file."))
+                    continue
+                }
+                val existing = drafts(session)
+                if (image && existing.count { it.attachment != null } >= MAX_CHAT_ATTACHMENTS ||
+                    !image && existing.count { it.deviceFile != null } >= MAX_CHAT_DEVICE_FILES) {
+                    fail(if (image) t("每条消息最多添加 5 张图片。", "Add up to 5 images per message.")
+                        else t("每条消息最多添加 10 个文件。", "Add up to 10 files per message."))
+                    continue
+                }
+                if (!current()) break
+                setDrafts(session, existing + AttachmentDraft(file.localId, file.filename, file.size, sourceUri = file.uri.takeIf { image }))
+                try {
+                    val completed = if (image || cloud) {
+                        val bytes = readAttachment(context, file.uri)
+                        require(isChatImage(bytes) == image) { "The selected file changed" }
+                        if (image && existing.mapNotNull { it.attachment }.filter { it.kind == "image" }.sumOf { it.size_bytes } +
+                            bytes.size > MAX_CHAT_IMAGE_BYTES) throw attachmentLimit("CHAT_IMAGE_SIZE_EXCEEDED")
+                        if (!current() || file.localId in cancelledUploads) continue
+                        if (shell == null) sessionDraft(target)?.let { local ->
+                            newSessionDrafts = newSessionDrafts.put(local.copy(shellCreated = true))
+                            shell = repo.createConversation(target.bot, session)
+                            sessionDraft(target)?.let { newSessionDrafts = newSessionDrafts.put(it.copy(shellReady = true)) }
+                        }
+                        if (!current() || file.localId in cancelledUploads) continue
+                        if (image) {
+                            val uploaded = repo.uploadAttachment(target.bot, session, file.filename, file.mime, bytes, file.localId)
+                            if (!current() || file.localId in cancelledUploads) {
+                                runCatching { repo.deleteAttachment(uploaded.id) }
+                                continue
+                            }
+                            if (shell != null && book.sessions.none { it.id == session }) {
+                                val used = requireNotNull(shell).copy(draft_attachments = listOf(uploaded))
+                                book = book.copy(sessions = book.sessions + used)
+                                promoteDraft(used)
+                            }
+                            AttachmentDraft(file.localId, uploaded.filename, uploaded.size_bytes, uploaded, uploading = false)
+                        } else {
+                            val ref = repo.uploadCloudFile(target.bot, session, file, bytes, preview = preview)
+                            AttachmentDraft(file.localId, ref.name, ref.size_bytes, uploading = false, deviceFile = ref)
+                        }
+                    } else {
+                        val node = requireNotNull(computer)
+                        val ref = if (preview) {
+                            val size = withContext(Dispatchers.IO) {
+                                requireNotNull(context.contentResolver.openInputStream(file.uri)).use { stream ->
+                                    val buffer = ByteArray(CHUNK_SIZE)
+                                    var total = 0L
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val count = stream.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                    }
+                                    total
+                                }
+                            }
+                            requireNotNull(previewChatEndpoint).receiveDeviceFile(node, file.filename, size)
+                        } else coroutineScope {
+                            val job = async { requireNotNull(nodeOperations).sendChatFile(node, file) }
+                            outgoingChatTransfers[file.localId] = job
+                            try { job.await() } finally { outgoingChatTransfers.remove(file.localId) }
+                        }
+                        AttachmentDraft(file.localId, ref.name, ref.size_bytes, uploading = false, deviceFile = ref)
                     }
+                    if (current() && file.localId !in cancelledUploads) setDrafts(session, drafts(session).map {
+                        if (it.localId == file.localId) completed else it
+                    }.distinctBy { it.deviceFile?.key ?: it.localId })
+                } catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
+                catch (e: SessionExpired) { throw e }
+                catch (e: Exception) {
+                    fail(when {
+                        image -> errorText(e)
+                        cloud -> cloudUploadError(e, display.english())
+                        else -> t("上传到 ${computer?.displayName} 失败，请检查网络和磁盘空间。",
+                            "Upload to ${computer?.displayName} failed. Check the connection and disk space.")
+                    })
+                } finally {
+                    cancelledUploads.remove(file.localId)
+                    if (repository === repo) setDrafts(session, drafts(session).filterNot { it.localId == file.localId && it.uploading })
                 }
             }
-            syncWorkspace(repo)
-            failed?.let { throw it }
-        } finally {
-            sessionDraft(Selection(botId, sessionId))?.let {
-                newSessionDrafts = newSessionDrafts.put(it.copy(preparingAttachments = false))
-            }
-            // This only removes our own temporary camera capture, never a picked user's file.
+            if (repository === repo && preview) syncWorkspace(repo)
+        } catch (e: CancellationException) { throw e }
+        catch (e: SessionExpired) { throw e }
+        catch (_: Exception) { fail(t("无法读取所选文件，请重新选择。", "Could not read the selected files. Choose them again.")) }
+        finally {
+            uploadingSessions = uploadingSessions - session
+            // Only remove the app's temporary camera capture, not a user-selected file.
             uris.filter { it.authority == context.packageName + ".attachments" &&
                 it.lastPathSegment?.matches(Regex("photo-[A-Za-z0-9_-]+\\.jpg")) == true }.forEach {
                 val file = File(storage.attachments, "camera/${it.lastPathSegment}")
@@ -2192,11 +2300,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } ?: return
         if (entry.uploading) {
             cancelledUploads.add(localId)
+            outgoingChatTransfers[localId]?.let {
+                it.cancel()
+                uploadErrors = uploadErrors + (sessionId to t("已取消文件上传。", "File upload canceled."))
+            }
             setDrafts(sessionId, drafts(sessionId).filterNot { it.localId == localId })
             return
         }
         val attachment = entry.attachment
         if (attachment == null) {
+            sendIntents.remove(sessionId)
+            sessionDraft(Selection(selection.bot, sessionId))?.let { newSessionDrafts = newSessionDrafts.put(it.copy(clientMessageId = newDraftSessionId())) }
             setDrafts(sessionId, drafts(sessionId).filterNot { it.localId == localId })
             return
         }
@@ -2324,31 +2438,34 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false,
              accepted: () -> Unit = {}, restoreDraft: () -> Unit = {}) {
         if (repository == null) return
-        var target = selection
-        var firstDraft = sessionDraft(target)
+        val target = selection
+        val firstDraft = sessionDraft(target)
+        val localFiles = drafts(target.conversation).mapNotNull { it.deviceFile }
+        if (!canSendAttachments(target.conversation) || execute && localFiles.isNotEmpty()) return
+        val fileSignature = localFiles.map { gson.toJson(it) }
         if (firstDraft != null) {
-            if (firstDraft.submitting || firstDraft.preparingAttachments || input.isBlank() ||
-                !canSendAttachments(target.conversation)) return
-            // The backend rejects lazy admission on an existing shell. If a prior
-            // valid picker selection allocated one but no upload succeeded, send
-            // through a fresh ID rather than ever promoting the unused shell.
-            if (firstDraft.shellCreated) {
-                val replacement = firstDraft.copy(draftSessionId = newDraftSessionId(), shellCreated = false)
-                newSessionDrafts = newSessionDrafts.put(replacement)
-                target = replacement.selection
-                updateSelection(target)
-                firstDraft = replacement
-            }
+            if (firstDraft.submitting || firstDraft.preparingAttachments || (input.isBlank() && localFiles.isEmpty())) return
+            val signature = listOf(input, execute.toString(), "false", if (execute) agent?.node.orEmpty() else "") + fileSignature
+            val previous = sendIntents[target.conversation]
+            val intent = previous?.takeIf { it.signature == signature }
+                ?: SendIntent(if (previous == null) firstDraft.clientMessageId else newDraftSessionId(), signature)
             val first = (if (firstDraft.text.trim() == input) firstDraft else firstDraft.edit(input))
                 .copy(submitting = true, submittedText = input)
+            sendIntents[target.conversation] = intent
             newSessionDrafts = newSessionDrafts.put(first)
             pendingLazyIds.add(first.draftSessionId)
             launchChat(target) { repo, sessionId ->
+                fun finish() {
+                    setDrafts(sessionId, drafts(sessionId).filterNot { it.deviceFile in localFiles })
+                    sendIntents.remove(sessionId, intent)
+                }
                 try {
-                    val reply = repo.chatDelivery(target.bot, input, "", execute, agent,
-                        newSessionId = sessionId, clientMessageId = first.clientMessageId)
+                    if (first.shellCreated && !first.shellReady) repo.createConversation(target.bot, sessionId)
+                    val reply = repo.chatDelivery(target.bot, input, if (first.shellCreated) sessionId else "", execute, agent,
+                        newSessionId = sessionId.takeUnless { first.shellCreated }, clientMessageId = intent.key, localFiles = localFiles)
                     if (repository !== repo) return@launchChat
                     mergeChatReceipt(repo, reply, first)
+                    finish()
                     try { refreshChatMutation(repo, sessionId) }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { /* Successful receipt is authoritative. */ }
@@ -2358,7 +2475,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     try { refreshChatMutation(repo, sessionId) }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { /* No authoritative row yet; retain the retry key. */ }
-                    if (book.sessions.any { it.id == sessionId }) return@launchChat
+                    val saved = book.sessions.firstOrNull { it.id == sessionId }?.messages?.any { it.clientMessageId == intent.key } == true
+                    if (saved || (e as? ApiFailure)?.body?.str("message_id").orEmpty().isNotEmpty()) {
+                        finish()
+                        if (saved) return@launchChat
+                    }
                     throw e
                 } finally {
                     if (repository === repo) {
@@ -2376,17 +2497,18 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val submitted = drafts(target.conversation)
         val attachmentIds = submitted.mapNotNull { it.attachment?.id }
         if (!canSendAttachments(target.conversation) || target.bot.isBlank() ||
-            (input.isBlank() && attachmentIds.isEmpty())) return
-        val signature = listOf(input, execute.toString(), interrupt.toString(), if (execute) agent?.node.orEmpty() else "") + attachmentIds
+            (input.isBlank() && attachmentIds.isEmpty() && localFiles.isEmpty())) return
+        val signature = listOf(input, execute.toString(), interrupt.toString(), if (execute) agent?.node.orEmpty() else "") + attachmentIds + fileSignature
         val intent = sendIntents[target.conversation]?.takeIf { it.signature == signature } ?: SendIntent(newDraftSessionId(), signature)
         sendIntents[target.conversation] = intent
         launchChat(target, accepted = {
             submittedAttachmentIds.addAll(attachmentIds)
             attachmentIds.forEach(::removeDraftReference)
+            setDrafts(target.conversation, drafts(target.conversation).filterNot { it.deviceFile in localFiles })
             accepted()
         }) { repo, sessionId ->
             try {
-                val reply = repo.chatDelivery(target.bot, input, sessionId, execute, agent, attachmentIds, interrupt, clientMessageId = intent.key)
+                val reply = repo.chatDelivery(target.bot, input, sessionId, execute, agent, attachmentIds, interrupt, clientMessageId = intent.key, localFiles = localFiles)
                 if (repository !== repo) return@launchChat
                 mergeChatReceipt(repo, reply)
                 sendIntents.remove(sessionId, intent)

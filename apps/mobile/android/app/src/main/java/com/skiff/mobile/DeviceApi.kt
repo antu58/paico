@@ -73,8 +73,12 @@ class DeviceApi(internal val auth: AuthClient) {
     suspend fun signals(id: String, after: Int) = auth.request(path(id) + "/signals?after=$after").asJsonArray
         .map { it.asJsonObject.decode<TransferSignal>() }.sortedBy { it.seq }
     suspend fun fail(id: String, reason: String? = null, canceled: Boolean) {
-        auth.request(path(id) + "/fail", "POST", transferFailurePayload(reason, canceled))
+        failRequest(id, reason, canceled)
     }
+    internal suspend fun failReceipt(id: String, reason: String, canceled: Boolean): TransferRecord =
+        failRequest(id, reason, canceled).asJsonObject.decode<TransferRecord>()
+    private suspend fun failRequest(id: String, reason: String?, canceled: Boolean) =
+        auth.request(path(id) + "/fail", "POST", transferFailurePayload(reason, canceled))
     suspend fun renew(node: String, connection: String) {
         auth.request("/api/v1/nodes/${enc(node)}/renew-connection", "POST", json("connection_id" to connection))
     }

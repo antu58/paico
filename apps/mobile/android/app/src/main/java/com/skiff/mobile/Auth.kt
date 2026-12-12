@@ -247,6 +247,8 @@ class HttpTransport(private val gateway: Gateway) : Transport {
 }
 
 interface Endpoint {
+    suspend fun uploadCloudFile(bot: String, session: String, filename: String, bytes: ByteArray, clientId: String): JsonObject =
+        throw UnsupportedOperationException()
     suspend fun request(path: String, method: String = "GET", body: JsonObject? = null): JsonElement
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
                                  clientUploadId: String = java.util.UUID.randomUUID().toString()): JsonObject =
@@ -473,12 +475,22 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         Request.Builder().url(gateway.transport + path).header("Authorization", "Bearer $token").header("Accept-Language", acceptLanguage()).header("X-Skiff-Client", "android").apply {
             gateway.hostHeader?.let { header("Host", it) }
         }
+    private val cloudUploadHttp by lazy { attachmentHttp.newBuilder().retryOnConnectionFailure(false).build() }
     private fun attachmentFailure(response: okhttp3.Response): ApiFailure {
         val body = runCatching { JsonParser.parseString(response.body?.string().orEmpty()).asJsonObject }.getOrDefault(JsonObject())
         return ApiFailure(response.code, body)
     }
     override suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray,
-                                          clientUploadId: String): JsonObject {
+                                          clientUploadId: String): JsonObject =
+        uploadMultipart("/api/v1/attachments", botId, sessionId, filename, mimeType, bytes, clientUploadId)
+
+    override suspend fun uploadCloudFile(bot: String, session: String, filename: String, bytes: ByteArray, clientId: String): JsonObject {
+        require(validUploadName(filename))
+        return uploadMultipart("/api/v1/cloud/uploads", bot, session, filename, "application/octet-stream", bytes, clientId)
+    }
+
+    private suspend fun uploadMultipart(path: String, botId: String, sessionId: String, filename: String,
+                                        mimeType: String, bytes: ByteArray, clientUploadId: String): JsonObject {
         require(botId.isNotBlank() && sessionId.isNotBlank())
         require(clientUploadId.isNotBlank() && clientUploadId.length <= 128)
         require(bytes.size in 1..MAX_ATTACHMENT_BYTES)
@@ -488,9 +500,11 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             .addFormDataPart("file", filename, bytes.toRequestBody(mimeType.toMediaTypeOrNull()))
             .build()
         return authorized { token -> withContext(Dispatchers.IO) {
-            val request = attachmentRequest("/api/v1/attachments", token).post(multipart).build()
-            attachmentHttp.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw attachmentFailure(response)
+            val request = attachmentRequest(path, token).post(multipart).build()
+            val client = if (path.endsWith("/cloud/uploads")) cloudUploadHttp else attachmentHttp
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful || (path.endsWith("/cloud/uploads") && response.code != 201))
+                    throw attachmentFailure(response)
                 JsonParser.parseString(requireNotNull(response.body).string()).asJsonObject
             }
         } }

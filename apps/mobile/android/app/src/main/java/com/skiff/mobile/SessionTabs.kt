@@ -48,6 +48,7 @@ internal data class NewSessionDraft(
     val submitting: Boolean = false,
     val clientMessageId: String = newDraftSessionId(),
     val shellCreated: Boolean = false,
+    val shellReady: Boolean = false,
     val preparingAttachments: Boolean = false,
     val submittedText: String? = null
 ) {

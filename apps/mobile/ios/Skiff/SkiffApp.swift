@@ -1580,6 +1580,8 @@ struct ProfileView: View {
                                 })
                             }
                             .buttonStyle(.plain)
+                            SkiffHairlineDivider()
+                            UploadTargetSetting()
                         }
                     }
 
@@ -1750,6 +1752,64 @@ struct TabletUserMenu: View {
     }
 }
 
+private struct UploadTargetSetting: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @State private var saving = false
+
+    private var computers: [Node] { state.workspace.nodes.filter(\.isUploadComputer) }
+    private var cloud: String { p.text("云电脑", "Cloud Computer") }
+    private func title(_ node: Node) -> String {
+        node.displayName + " · " + (node.online ? p.text("在线", "Online") : p.text("离线", "Offline"))
+    }
+
+    var body: some View {
+        let selected = state.workspace.defaultUploadNodeID
+        let current = computers.first { $0.id == selected }
+        VStack(alignment: .leading, spacing: 0) {
+            Menu {
+                option(DeviceFileRef.cloud, cloud, selected: selected)
+                ForEach(computers) { node in option(node.id, title(node), selected: selected) }
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(p.text("文件上传默认接收设备", "Default file receiving device"))
+                            .font(.system(size: 14)).foregroundStyle(SkiffTheme.ink)
+                        Text(selected == DeviceFileRef.cloud ? cloud : current.map(title) ?? p.text("设备不可用", "Device unavailable"))
+                            .font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if saving { ProgressView().controlSize(.mini) }
+                    else {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(saving)
+            .accessibilityIdentifier("skiff-upload-target-picker")
+            if let error = state.uploadPreferenceError {
+                Text(error).font(.system(size: 12)).foregroundStyle(SkiffTheme.danger)
+                    .padding(.horizontal, 12).padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func option(_ id: String, _ label: String, selected: String) -> some View {
+        Button {
+            saving = true
+            Task { await state.changeUploadTarget(id); saving = false }
+        } label: {
+            if id == selected { Label(label, systemImage: "checkmark") }
+            else { Text(label) }
+        }
+        .accessibilityIdentifier("skiff-upload-target-" + id)
+    }
+}
+
 struct TabletSettingsView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -1802,6 +1862,8 @@ struct TabletSettingsView: View {
                                 })
                             }
                             .buttonStyle(.plain)
+                            SkiffHairlineDivider()
+                            UploadTargetSetting()
                         }
                     }
 

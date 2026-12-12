@@ -402,6 +402,10 @@ struct Node: Codable, Identifiable, Equatable {
         default: "server.rack"
         }
     }
+    var isUploadComputer: Bool {
+        owned == true && !isCloud && !isBrowser && !id.hasPrefix("browser-") && supports_file_transfer == true &&
+        (device_type == "desktop" || device_type == "server")
+    }
     var canTransfer: Bool { !isBrowser && online && owned == true && supports_file_transfer == true }
     var canTerminal: Bool { !isBrowser && online && owned == true && supports_terminal == true }
     var canDesktop: Bool { !isBrowser && online && owned == true && supports_remote_desktop == true }
@@ -1338,6 +1342,56 @@ struct EngineSwitch: Codable, Equatable {
         return chinese ? "已从 \(from) 切换为 \(to)" : "Switched from \(from) to \(to)"
     }
 }
+struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
+    static let cloud = "cloud"
+    static let maximum = 10
+    var node_id: String
+    var device_name: String
+    var name: String
+    var path: String
+    var size_bytes: Int64
+    var is_directory: Bool
+    var id: String { node_id + "\u{0}" + path }
+    var fields: [String: Any] {
+        ["node_id": node_id, "device_name": device_name, "name": name, "path": path,
+         "size_bytes": size_bytes, "is_directory": is_directory]
+    }
+    func displayDevice(chinese: Bool) -> String {
+        node_id == Self.cloud ? (chinese ? "云电脑" : "Cloud Computer") : device_name
+    }
+    static func validName(_ name: String) -> Bool {
+        !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
+        name != "." && name != ".." && name.utf8.count <= 255 && !name.contains("/") && !name.contains("\\") &&
+        name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+    func validatedCloud(sessionID: String, size: Int64) throws -> Self {
+        guard node_id == Self.cloud, !is_directory, validCloudDeviceName,
+              sessionID.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
+              Self.validName(name), path == "/uploads/\(sessionID)/\(name)", size > 0, size_bytes == size else {
+            throw SkiffError.invalidResponse
+        }
+        return self
+    }
+    private var validCloudDeviceName: Bool {
+        !device_name.isEmpty && device_name.count <= 128 && device_name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+    static func received(_ row: FileTransfer, nodeID: String, deviceName: String, size: Int64) throws -> Self {
+        guard row.status == "completed", row.target_node_id == nodeID, row.file_size == size, size > 0,
+              let path = row.saved_path, path.count <= 2048, path.rangeOfCharacter(from: .controlCharacters) == nil,
+              path.hasPrefix("/") || path.range(of: #"^[A-Za-z]:[/\\]"#, options: .regularExpression) != nil,
+              let name = path.components(separatedBy: CharacterSet(charactersIn: "/\\")).last,
+              validName(name) else { throw SkiffError.invalidResponse }
+        return Self(node_id: nodeID, device_name: deviceName, name: name, path: path, size_bytes: size, is_directory: false)
+    }
+    static func uniqueName(_ name: String, exists: (String) -> Bool) -> String {
+        let dot = name.lastIndex(of: ".").flatMap { $0 == name.startIndex ? nil : $0 } ?? name.endIndex
+        let stem = name[..<dot], ext = name[dot...]
+        var next = name, counter = 1
+        while exists(next) { next = "\(stem) (\(counter))\(ext)"; counter += 1 }
+        return next
+    }
+}
+
 struct ChatMessage: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var client_message_id: String? = nil
@@ -1353,6 +1407,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var created_group_id: String? = nil
     var item_id: String? = nil
     var attachments: [Attachment]? = nil
+    var local_files: [DeviceFileRef]? = nil
     var worker_ids: [String]? = nil
     var workers: [SessionWorker]? = nil
     var card_status: String? = nil
@@ -1685,6 +1740,7 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
 }
 
 struct Workspace: Equatable {
+    var defaultUploadNodeID = DeviceFileRef.cloud
     var account: Account?
     var profile: UserProfile?
     var cloudSetup: CloudSetup?
@@ -1812,7 +1868,7 @@ struct Workspace: Equatable {
                    .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],
                          device_type: "ios", osVersion: "iOS 18.4", supports_file_transfer: true, owned: true),
                    .init(node_id: "preview-android", name: "Android — Long-name portable development device", online: false, engines: [], device_type: "android", osVersion: "Android 15", supports_file_transfer: true, owned: true),
-                   .init(node_id: "preview-server", name: "Linux", online: false, engines: ["codex"], device_type: "server", osVersion: "Ubuntu 24.04 LTS", supports_agents: true, supports_terminal: true, owned: true,
+                   .init(node_id: "preview-server", name: "Linux", online: false, engines: ["codex"], device_type: "server", osVersion: "Ubuntu 24.04 LTS", supports_agents: true, supports_file_transfer: true, supports_terminal: true, owned: true,
                          metrics: .init(cpu_percent: 18, gpu_percent: 91, gpu_name: "NVIDIA", disk_used_bytes: 470 * gib, disk_total_bytes: 512 * gib, scope: "user"),
                          agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: false)], tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-browser", name: "Safari", online: true, engines: [], device_type: "browser", osVersion: "iPadOS · Safari", ephemeral: true)]

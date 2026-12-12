@@ -79,6 +79,7 @@ class NodeOperations internal constructor(
     private var factory: RtcFactory? = null
     private val peers = mutableMapOf<String, P2pPeer>()
     private val finishing = mutableSetOf<P2pPeer>()
+    private val chatCompletions = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val failureJobs = mutableSetOf<Job>()
     private val signalJobs = mutableMapOf<String, Job>()
     private val signalWaiters = mutableMapOf<String, Channel<Unit>>()
@@ -391,6 +392,66 @@ class NodeOperations internal constructor(
             } finally { file?.delete(); uploading = false }
         }
     }
+    /** Same direct peer as device management, but return a verified server receipt to chat. */
+    internal suspend fun sendChatFile(target: Node, input: IncomingAttachment): DeviceFileRef {
+        val api = remote ?: throw TransferException(TransferProblem.NodeDisconnected)
+        check(!closed && connected && target.node_id != localNode)
+        val staged = File.createTempFile("outgoing-", ".part", root)
+        var row: TransferRecord? = null
+        var sentSize = 0L
+        try {
+            val digest = withContext(Dispatchers.IO) {
+                requireNotNull(resolver.openInputStream(input.uri)).use { source ->
+                    staged.outputStream().use { destination ->
+                        val buffer = ByteArray(CHUNK_SIZE)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            destination.write(buffer, 0, count)
+                        }
+                    }
+                }
+                require(staged.length() > 0)
+                staged.sha256()
+            }
+            val size = staged.length()
+            sentSize = size
+            val created = withContext(NonCancellable) {
+                api.create(localNode, target.node_id, input.filename, size, digest).also { row = it }
+            }
+            val completion = CompletableDeferred<Unit>()
+            chatCompletions[created.id] = completion
+            createPeer(created, staged)
+            requestSync()
+            completion.await()
+            // Receiver acknowledgement can race the server's final status write.
+            return withTimeout(60_000) {
+                var receipt = api.get(created.id)
+                while (receipt.active) {
+                    delay(400)
+                    receipt = api.get(created.id)
+                }
+                computerFileReceipt(receipt, target, size)
+            }
+        } catch (e: Exception) {
+            row?.let {
+                terminate(it.id, null, e, report = false, canceled = true)
+                val canceled = e is CancellationException && e !is TimeoutCancellationException
+                val receipt = if (closed) null else withContext(NonCancellable) {
+                    runCatching { api.failReceipt(it.id, reason = TransferProblem.Failed.text(english()), canceled = canceled) }.getOrNull()
+                }
+                if (!canceled && receipt?.id == it.id && receipt.status == "completed") {
+                    runCatching { computerFileReceipt(receipt, target, sentSize) }.getOrNull()?.let { ref -> return ref }
+                }
+            }
+            if (e is TimeoutCancellationException) throw TransferException(TransferProblem.Timeout, e)
+            throw e
+        } finally {
+            row?.let { chatCompletions.remove(it.id) }
+            staged.delete()
+        }
+    }
     fun cancel(id: String) = terminate(id, null, null, report = true, canceled = true)
     private fun terminate(id: String, path: String?, failure: Throwable?, report: Boolean,
                           canceled: Boolean = false, remoteReason: String? = null) {
@@ -401,18 +462,23 @@ class NodeOperations internal constructor(
         val incoming = peer.record.target_node_id == localNode
         val success = !canceled && failure == null && path != null
         val problem = transferProblem(failure ?: TransferException(TransferProblem.RemoteEnded), current.status == "connecting")
-        if (report) {
+        val chatCompletion = chatCompletions[id]
+        if (chatCompletion != null) {
+            if (success) chatCompletion.complete(Unit)
+            else chatCompletion.completeExceptionally(if (canceled) CancellationException() else failure ?: TransferException(problem))
+        }
+        if (report && chatCompletion == null) {
             if (incoming && success) status(id, "completed", peer.record.file_size, path)
             else if (!success) reportFailure(id, problem, canceled)
         }
-        if (success) {
+        if (success && chatCompletion == null) {
             if (!closed && !demo) {
                 onCompleted(current)
                 val message = transferCompletedEvent(current, localNode).payload
                     .str(if (english()) "title_en" else "title")
                 postBackgroundNotice(message, "")
             }
-        } else if (!canceled) recordIssue(current, problem, remoteReason)
+        } else if (!success && chatCompletion == null && !canceled) recordIssue(current, problem, remoteReason)
         // Let the recipient's final DataChannel acknowledgement drain briefly.
         if (incoming && success && !closed) {
             finishing.add(peer)
@@ -461,6 +527,7 @@ class NodeOperations internal constructor(
         syncJob?.cancel(); syncJob = null
         actionJob?.cancel(); actionJob = null
         socket?.cancel(); socket = null; connectionId = null; connected = false
+        chatCompletions.values.forEach { it.completeExceptionally(TransferException(TransferProblem.NodeDisconnected)) }
         peers.values.toList().forEach(P2pPeer::close); peers.clear(); records = emptyList()
         finishing.toList().forEach(P2pPeer::close); finishing.clear()
         signalJobs.keys.toList().forEach(::stopSignalLoop)

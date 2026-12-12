@@ -774,6 +774,14 @@ final class AppState: ObservableObject {
             var initialWorkspace = Workspace.preview(chinese: preferences.chinese)
             #if DEBUG
             let cloudArgs = ProcessInfo.processInfo.arguments
+            if cloudArgs.contains("--preview-upload-quota-full"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud) {
+                initialWorkspace.nodes[index].storage_quota_bytes = initialWorkspace.nodes[index].storage_used_bytes
+                if var usage = initialWorkspace.account?.cloud_storage {
+                    usage.quota_bytes = usage.used_bytes
+                    usage.free_bytes = 0
+                    initialWorkspace.account?.cloud_storage = usage
+                }
+            }
             if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding) }
             else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
             else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
@@ -1442,7 +1450,7 @@ final class AppState: ObservableObject {
     func refresh(automatic: Bool = false) async {
         await perform(automatic: automatic) { try await reload(refreshNodes: true, refreshProjects: true) }
     }
-    private func reload(refreshNodes: Bool = false, refreshProjects: Bool = false, sessionIDs: Set<String> = []) async throws {
+    private func reload(refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, sessionIDs: Set<String> = []) async throws {
         if !preview {
             let account: Account = try await repository.get("/api/me")
             try await registerDevice(account)
@@ -1458,7 +1466,7 @@ final class AppState: ObservableObject {
                     base = workspace
                     baseTools = Self.deviceToolSnapshots(base.nodes)
                     historyRevision = projectHistoryRevision
-                    fresh = try await repository.loadChanges(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, sessionIDs: Set(ended.keys).union(sessionIDs))
+                    fresh = try await repository.loadChanges(from: base, refreshNodes: refreshNodes, refreshProjects: refreshProjects, refreshProfile: refreshProfile, sessionIDs: Set(ended.keys).union(sessionIDs))
                     guard workspace.account?.user_id == account.user_id else { return }
                 } while historyRevision != projectHistoryRevision || (workspace.cursor != base.cursor && workspace.cursor != fresh.cursor)
                 fresh.account = account
@@ -1872,10 +1880,19 @@ final class AppState: ObservableObject {
         var size: Int64
         var image: Bool
         var attachment: Attachment?
+        var deviceFile: DeviceFileRef?
+        var pending: Bool { attachment == nil && deviceFile == nil }
     }
     struct UploadInput {
         var bytes: Data; var filename: String; var mime: String
         var isImage: Bool { ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(mime) }
+        nonisolated static func rasterMIME(_ bytes: Data) -> String? {
+            if bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) { return "image/png" }
+            if bytes.starts(with: [255, 216, 255]) { return "image/jpeg" }
+            if bytes.starts(with: "GIF87a".utf8) || bytes.starts(with: "GIF89a".utf8) { return "image/gif" }
+            if bytes.starts(with: "RIFF".utf8), bytes.dropFirst(8).starts(with: "WEBP".utf8) { return "image/webp" }
+            return nil
+        }
     }
     // One unused chat per member in the current account. Its preallocated ID is
     // also the server ID after admission, so navigation and stream ownership
@@ -1889,7 +1906,7 @@ final class AppState: ObservableObject {
         let createdAt = Conversation.now()
         var text = ""
         var submitting = false
-        let clientMessageId = UUID().uuidString.lowercased()
+        var clientMessageId = UUID().uuidString.lowercased()
         var submittedText: String?
         var shell: Conversation?
         var shellRequested = false
@@ -1968,6 +1985,7 @@ final class AppState: ObservableObject {
     func discardNewChat(_ id: String) {
         guard let draft = newChatDraft(for: id) else { return }
         cancelDraftFocus(for: id)
+        invalidateUpload(sessionID: id)
         newChatDrafts.removeValue(forKey: draft.storageKey)
         shellRequests.removeValue(forKey: id)?.task.cancel()
         attachmentDrafts.removeValue(forKey: id)
@@ -2050,12 +2068,16 @@ final class AppState: ObservableObject {
     private var sendIntents: [String: SendIntent] = [:]
     private var draftScope: String?
     private var previewAttachmentBytes: [String: Data] = [:]
+    private var previewCloudFiles: [String: Int64] = [:]
+    private var previewComputerPaths: [String: Set<String>] = [:]
     private func updatePreviewStorage() {
         if preview, let i = workspace.nodes.firstIndex(where: \.isCloud) {
             let added = previewAttachmentBytes.values.reduce(Int64(0)) { $0 + Int64($1.count) }
-            workspace.nodes[i].storage_used_bytes = 512_000_000 + added
+            let worker = previewCloudFiles.values.reduce(0, +)
+            workspace.nodes[i].storage_used_bytes = 512_000_000 + added + worker
             if var usage = workspace.account?.cloud_storage {
                 usage.bot_used_bytes = 120_000_000 + added
+                usage.worker_used_bytes = 392_000_000 + worker
                 usage.used_bytes = usage.bot_used_bytes + usage.worker_used_bytes
                 usage.free_bytes = max(0, usage.quota_bytes - usage.used_bytes)
                 workspace.account?.cloud_storage = usage
@@ -2065,11 +2087,12 @@ final class AppState: ObservableObject {
     func drafts(for sessionID: String?) -> [PendingAttachment] { sessionID.flatMap { attachmentDrafts[$0] } ?? [] }
     func requiresDeleteConfirmation(_ c: Conversation) -> Bool {
         let current = chatConversation(c.id) ?? c
-        return current.requiresDeleteConfirmation || hasAttachments(current) || hasTextDraft(current)
+        return current.requiresDeleteConfirmation || hasAttachments(current) || hasTextDraft(current) ||
+            drafts(for: c.id).contains { $0.deviceFile != nil }
     }
     func hasAttachments(_ c: Conversation) -> Bool {
         let current = chatConversation(c.id) ?? c
-        return !(current.draft_attachments ?? []).isEmpty || !drafts(for: c.id).isEmpty ||
+        return !(current.draft_attachments ?? []).isEmpty || drafts(for: c.id).contains { $0.attachment != nil || $0.image } ||
             current.messages.contains { !($0.attachments ?? []).isEmpty }
     }
     private func hasTextDraft(_ c: Conversation) -> Bool { !draftText(for: c.id).isEmpty }
@@ -2130,14 +2153,22 @@ final class AppState: ObservableObject {
         guard let attachments else { return }
         let inFlight = sendingAttachmentIDs[sessionID] ?? []
         let existing = drafts(for: sessionID)
-        var next = attachments.filter { !inFlight.contains($0.id) }.map { attachment in
-            PendingAttachment(id: existing.first { $0.attachment?.id == attachment.id }?.id ?? attachment.id,
-                              filename: attachment.filename, size: attachment.size_bytes, image: attachment.isImage, attachment: attachment)
+        let available = attachments.filter { !inFlight.contains($0.id) }
+        var remaining = Set(available.map(\.id))
+        func slot(_ attachment: Attachment, key: String) -> PendingAttachment {
+            PendingAttachment(id: key, filename: attachment.filename, size: attachment.size_bytes,
+                              image: attachment.isImage, attachment: attachment)
         }
-        next.append(contentsOf: existing.filter { $0.attachment == nil })
+        var next = existing.compactMap { draft -> PendingAttachment? in
+            guard let id = draft.attachment?.id else { return draft }
+            guard remaining.remove(id) != nil, let item = available.first(where: { $0.id == id }) else { return nil }
+            return slot(item, key: draft.id)
+        }
+        next.append(contentsOf: available.filter { remaining.contains($0.id) }.map { slot($0, key: $0.id) })
         if existing != next { attachmentDrafts[sessionID] = next }
     }
     private func clearDrafts(sessionID: String) {
+        invalidateUpload(sessionID: sessionID)
         for item in drafts(for: sessionID) { if let id = item.attachment?.id { previewAttachmentBytes.removeValue(forKey: id) } }
         for message in conversations.first(where: { $0.id == sessionID })?.messages ?? [] {
             for attachment in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: attachment.id) }
@@ -2157,12 +2188,20 @@ final class AppState: ObservableObject {
         unsentMessages = [:]
         sendingAttachmentIDs = [:]
         previewAttachmentBytes = [:]
+        previewCloudFiles = [:]; previewComputerPaths = [:]
+        uploadScopes = [:]; uploadErrors = [:]; attachmentBatch = nil
+        let pendingTransfers = outgoingChatTransfers.values
+        outgoingChatTransfers = [:]
+        for transfer in pendingTransfers { transfer.cancel() }
     }
     func setDraftText(_ value: String, sessionID: String, preservingIntent: Bool = false) {
         if !preservingIntent { sendIntents.removeValue(forKey: sessionID) }
         if let draft = newChatDraft(for: sessionID) {
             guard !draft.submitting else { return }
-            if draft.text != value { newChatDrafts[draft.storageKey]?.text = value }
+            if draft.text != value {
+                newChatDrafts[draft.storageKey]?.text = value
+                if !preservingIntent { newChatDrafts[draft.storageKey]?.clientMessageId = UUID().uuidString.lowercased() }
+            }
             return
         }
         guard let row = conversations.first(where: { $0.id == sessionID }) else { return }
@@ -2170,24 +2209,239 @@ final class AppState: ObservableObject {
         if value.isEmpty { unsentMessages.removeValue(forKey: sessionID) } else { unsentMessages[sessionID] = value }
         persistDrafts()
     }
-    func uploadAttachments(_ files: [UploadInput], botID: String, sessionID: String) async {
-        guard !files.isEmpty else { return }
-        guard chatConversation(sessionID)?.botID == botID, newChatDraft(for: sessionID)?.submitting != true else { error = SkiffError.invalidInput; return }
-        let current = drafts(for: sessionID)
-        guard current.count + files.count <= 5 else { error = SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED"); return }
-        guard files.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= 20 * 1024 * 1024 }) else { error = SkiffError.http(413, "ATTACHMENT_TOO_LARGE"); return }
+    struct UploadSelection {
+        let account: String
+        let generation: UUID
+        let scope: UUID
+        let botID: String
+        let sessionID: String
+        let target: String
+    }
+    private var uploadScopes: [String: UUID] = [:]
+    private var outgoingChatTransfers: [String: Task<DeviceFileRef, Error>] = [:]
+    @Published private var uploadErrors: [String: String] = [:]
+    @Published private var attachmentBatch: UUID?
+    var pickingChatFiles: Bool { attachmentBatch != nil }
+    func fileUploadError(_ sessionID: String?) -> String? { sessionID.flatMap { uploadErrors[$0] } }
+
+    func captureUpload(botID: String, sessionID: String?) -> UploadSelection? {
+        guard let sessionID, let account = workspace.account?.user_id,
+              let row = chatConversation(sessionID), row.botID == botID, row.closed_at == nil else { return nil }
+        let scope = uploadScopes[sessionID] ?? UUID()
+        uploadScopes[sessionID] = scope
+        return .init(account: account, generation: draftGeneration, scope: scope, botID: botID, sessionID: sessionID,
+                     target: workspace.defaultUploadNodeID)
+    }
+    func invalidateUpload(sessionID: String) {
+        uploadScopes.removeValue(forKey: sessionID)
+        uploadErrors.removeValue(forKey: sessionID)
+        for slot in drafts(for: sessionID) where slot.pending { outgoingChatTransfers[slot.id]?.cancel() }
+    }
+    private func validUpload(_ picked: UploadSelection) -> Bool {
+        picked.generation == draftGeneration && picked.account == workspace.account?.user_id &&
+        picked.scope == uploadScopes[picked.sessionID] &&
+        chatConversation(picked.sessionID).map { $0.botID == picked.botID && $0.closed_at == nil } == true
+    }
+    func showUploadError(_ message: String, picked: UploadSelection) {
+        if validUpload(picked) { uploadErrors[picked.sessionID] = message }
+    }
+    @Published private(set) var uploadPreferenceError: String?
+    func changeUploadTarget(_ id: String) async {
+        guard id == DeviceFileRef.cloud || workspace.nodes.contains(where: { $0.id == id && $0.isUploadComputer }) else { return }
+        uploadPreferenceError = nil
+        let account = workspace.account?.user_id, generation = draftGeneration
+        do {
+            let value = preview ? id : try await repository.updateUploadTarget(id)
+            guard generation == draftGeneration, workspace.account?.user_id == account else { return }
+            revision += 1
+            workspace.defaultUploadNodeID = value
+        } catch SkiffError.expired {
+            if generation == draftGeneration, let session { await expireSession(session) }
+        } catch {
+            guard generation == draftGeneration else { return }
+            uploadPreferenceError = preferences.text("无法更改接收设备，请重试。", "Could not change the receiving device. Try again.")
+        }
+    }
+    static func cloudUploadMessage(_ error: Error, chinese: Bool) -> String {
+        func text(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        if case SkiffError.http(let status, let raw) = error {
+            if raw.hasPrefix("CLOUD_STORAGE_QUOTA_EXCEEDED") || status == 507 {
+                return text("云空间不足，无法上传文件。", "Cloud storage is full. Could not upload the file.")
+            }
+            switch status {
+            case 413: return text("单个文件不能超过 20 MB。", "Files must be 20 MB or smaller.")
+            case 429: return text("云电脑正忙，请稍后重试。", "Cloud Computer is busy. Try again shortly.")
+            case 503: return text("云电脑暂时不可用，请稍后重试。", "Cloud Computer is unavailable. Try again shortly.")
+            case 400: return text("无法上传此文件，请重新选择。", "Could not upload this file. Choose it again.")
+            default: break
+            }
+        }
+        return text("上传到云电脑失败，请稍后重试。", "Upload to Cloud Computer failed. Try again shortly.")
+    }
+    nonisolated private static func accessFile<T>(_ url: URL, _ work: (URL) throws -> T) throws -> T {
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        var result: Result<T, Error>?, coordinationError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in
+            result = Result { try work(coordinated) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw SkiffError.invalidInput }
+        return try result.get()
+    }
+
+    // One file selection globally, including across tabs, keeps cloud writes sequential.
+    func uploadPickedFiles(_ urls: [URL], picked: UploadSelection) async {
+        guard !urls.isEmpty, validUpload(picked), attachmentBatch == nil,
+              newChatDraft(for: picked.sessionID)?.submitting != true else { return }
+        let batch = UUID(), sessionID = picked.sessionID
+        attachmentBatch = batch
+        uploadErrors.removeValue(forKey: sessionID)
+        defer { if attachmentBatch == batch { attachmentBatch = nil } }
+        let repo = repository
+        for url in urls.prefix(16) {
+            guard validUpload(picked) else { return }
+            let name = url.lastPathComponent
+            guard DeviceFileRef.validName(name) else {
+                showUploadError(preferences.text("请缩短文件名或移除特殊字符。", "Shorten the file name or remove special characters."), picked: picked)
+                continue
+            }
+            let size: Int64, imageMIME: String?
+            do {
+                (size, imageMIME) = try await Task.detached {
+                    try Self.accessFile(url) { file in
+                        let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                        guard info.isRegularFile == true, let count = info.fileSize, count > 0 else { throw SkiffError.invalidInput }
+                        let handle = try FileHandle(forReadingFrom: file)
+                        defer { try? handle.close() }
+                        return (Int64(count), UploadInput.rasterMIME(try handle.read(upToCount: 12) ?? Data()))
+                    }
+                }.value
+            } catch {
+                showUploadError(preferences.text("无法读取所选文件或文件为空。", "The selected file is empty or unreadable."), picked: picked)
+                continue
+            }
+            guard validUpload(picked) else { return }
+            let image = imageMIME != nil
+            let cloud = picked.target == DeviceFileRef.cloud
+            let computer = workspace.nodes.first { $0.id == picked.target && $0.isUploadComputer }
+            if !image && !cloud && computer?.online != true {
+                let device = computer?.displayName
+                showUploadError(device.map {
+                    preferences.text("\($0) 已离线，无法上传文件。", "\($0) is offline. Could not upload the file.")
+                } ?? preferences.text("接收设备不可用，无法上传文件。", "The receiving computer is unavailable."), picked: picked)
+                continue
+            }
+            if (image || cloud) && size > 20 * 1024 * 1024 {
+                showUploadError(preferences.text("单个文件不能超过 20 MB。", "Files must be 20 MB or smaller."), picked: picked)
+                continue
+            }
+            if let imageMIME {
+                do {
+                    let data = try await Self.readPickedFile(url, size: size)
+                    guard validUpload(picked) else { return }
+                    guard UploadInput.rasterMIME(data) == imageMIME else { throw SkiffError.invalidInput }
+                    await uploadAttachments([.init(bytes: data, filename: name, mime: imageMIME)], botID: picked.botID, sessionID: sessionID, picked: picked)
+                } catch {
+                    showUploadError(preferences.text("无法读取所选文件，请重新选择。", "Could not read the selected file. Choose it again."), picked: picked)
+                }
+                continue
+            }
+            if drafts(for: sessionID).filter({ $0.deviceFile != nil }).count >= DeviceFileRef.maximum {
+                showUploadError(preferences.text("每条消息最多添加 10 个文件。", "Add up to 10 files per message."), picked: picked)
+                continue
+            }
+            let slot = PendingAttachment(filename: name, size: size, image: false)
+            attachmentDrafts[sessionID, default: []].append(slot)
+            defer { attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id && $0.pending } }
+            func stillPending() -> Bool { validUpload(picked) && drafts(for: sessionID).contains { $0.id == slot.id } }
+            do {
+                let file: DeviceFileRef
+                if cloud {
+                    let bytes = try await Self.readPickedFile(url, size: size)
+                    guard UploadInput.rasterMIME(bytes) == nil else { throw SkiffError.invalidInput }
+                    guard stillPending() else { continue }
+                    try await ensureAttachmentShell(botID: picked.botID, sessionID: sessionID)
+                    guard stillPending() else { continue }
+                    if preview {
+                        let node = workspace.nodes.first(where: \.isCloud)
+                        if let used = node?.storage_used_bytes, let quota = node?.storage_quota_bytes, used + size > quota {
+                            throw SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")
+                        }
+                        let dir = "/uploads/\(sessionID)/"
+                        let final = DeviceFileRef.uniqueName(name) { previewCloudFiles[dir + $0] != nil }
+                        file = .init(node_id: DeviceFileRef.cloud, device_name: "云电脑", name: final, path: dir + final, size_bytes: size, is_directory: false)
+                        previewCloudFiles[file.path] = size
+                        updatePreviewStorage()
+                    } else {
+                        file = try await repo.uploadCloudFile(data: bytes, filename: name, botID: picked.botID, sessionID: sessionID, clientUploadID: slot.id)
+                    }
+                } else if let computer {
+                    if preview {
+                        let dir = "/Downloads/"
+                        let final = DeviceFileRef.uniqueName(name) { previewComputerPaths[computer.id]?.contains(dir + $0) == true }
+                        file = .init(node_id: computer.id, device_name: computer.displayName, name: final,
+                                     path: dir + final, size_bytes: size, is_directory: false)
+                        previewComputerPaths[computer.id, default: []].insert(file.path)
+                    } else {
+                        let task = Task { try await transfers.sendChatFile(url, filename: name, target: computer) }
+                        outgoingChatTransfers[slot.id] = task
+                        defer { outgoingChatTransfers.removeValue(forKey: slot.id) }
+                        file = try await task.value
+                    }
+                } else { throw SkiffError.invalidInput }
+                guard stillPending(), let index = attachmentDrafts[sessionID]?.firstIndex(where: { $0.id == slot.id }),
+                      !drafts(for: sessionID).contains(where: { $0.deviceFile?.id == file.id }) else { continue }
+                attachmentDrafts[sessionID]?[index].filename = file.name
+                attachmentDrafts[sessionID]?[index].size = file.size_bytes
+                attachmentDrafts[sessionID]?[index].deviceFile = file
+            } catch is CancellationError { }
+            catch SkiffError.expired {
+                if validUpload(picked), let session { await expireSession(session) }
+                return
+            } catch {
+                let device = computer?.displayName ?? ""
+                showUploadError(cloud ? Self.cloudUploadMessage(error, chinese: preferences.chinese) :
+                    preferences.text("上传到 \(device) 失败，请检查网络和磁盘空间。",
+                                     "Upload to \(device) failed. Check the connection and disk space."), picked: picked)
+            }
+        }
+    }
+    nonisolated private static func readPickedFile(_ url: URL, size: Int64) async throws -> Data {
+        try await Task.detached {
+            try Self.accessFile(url) { file in
+                let handle = try FileHandle(forReadingFrom: file)
+                defer { try? handle.close() }
+                let bytes = try handle.read(upToCount: 20 * 1024 * 1024 + 1) ?? Data()
+                guard bytes.count == size, bytes.count <= 20 * 1024 * 1024 else { throw SkiffError.invalidInput }
+                return bytes
+            }
+        }.value
+    }
+
+    func uploadAttachments(_ files: [UploadInput], botID: String, sessionID: String, picked: UploadSelection? = nil) async {
+        guard !files.isEmpty, picked.map(validUpload) != false else { return }
+        func fail(_ reason: Error) {
+            if let picked { showUploadError(preferences.message(reason), picked: picked) }
+            else { reportActionError(reason) }
+        }
+        guard chatConversation(sessionID)?.botID == botID, newChatDraft(for: sessionID)?.submitting != true else { fail(SkiffError.invalidInput); return }
+        let current = drafts(for: sessionID).filter { $0.deviceFile == nil }
+        guard current.count + files.count <= 5 else { fail(SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED")); return }
+        guard files.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= 20 * 1024 * 1024 }) else { fail(SkiffError.http(413, "ATTACHMENT_TOO_LARGE")); return }
         guard files.allSatisfy({ file in
             let name = file.filename.trimmingCharacters(in: .whitespacesAndNewlines)
             return !name.isEmpty && name != "." && name != ".." && name.utf8.count <= 255 &&
                 !name.contains("/") && !name.contains("\\") && name.rangeOfCharacter(from: .controlCharacters) == nil
-        }) else { error = SkiffError.invalidInput; return }
-        guard current.filter(\.image).reduce(0, { $0 + $1.size }) + files.filter(\.isImage).reduce(0, { $0 + Int64($1.bytes.count) }) <= 40 * 1024 * 1024 else { error = SkiffError.http(413, "CHAT_IMAGE_SIZE_EXCEEDED"); return }
+        }) else { fail(SkiffError.invalidInput); return }
+        guard current.filter(\.image).reduce(0, { $0 + $1.size }) + files.filter(\.isImage).reduce(0, { $0 + Int64($1.bytes.count) }) <= 40 * 1024 * 1024 else { fail(SkiffError.http(413, "CHAT_IMAGE_SIZE_EXCEEDED")); return }
         let repo = repository
         let scope = workspace.account?.user_id
         let generation = draftGeneration
         let isPreview = preview
         let queued = files.map { PendingAttachment(filename: $0.filename, size: Int64($0.bytes.count), image: $0.isImage) }
         attachmentDrafts[sessionID, default: []].append(contentsOf: queued)
+        defer { attachmentDrafts[sessionID]?.removeAll { entry in entry.pending && queued.contains { $0.id == entry.id } } }
         do { try await ensureAttachmentShell(botID: botID, sessionID: sessionID) }
         catch SkiffError.expired {
             if generation == draftGeneration, let session { await expireSession(session) }
@@ -2196,12 +2450,12 @@ final class AppState: ObservableObject {
         catch {
             if generation == draftGeneration {
                 attachmentDrafts[sessionID]?.removeAll { slot in queued.contains(where: { $0.id == slot.id }) }
-                reportActionError(error)
+                fail(error)
             }
             return
         }
         for (file, slot) in zip(files, queued) {
-            guard generation == draftGeneration, workspace.account?.user_id == scope, preview == isPreview, drafts(for: sessionID).contains(where: { $0.id == slot.id }) else { continue }
+            guard generation == draftGeneration, workspace.account?.user_id == scope, preview == isPreview, picked.map(validUpload) != false, drafts(for: sessionID).contains(where: { $0.id == slot.id }) else { continue }
             do {
                 let uploaded: Attachment
                 if isPreview {
@@ -2211,7 +2465,7 @@ final class AppState: ObservableObject {
                 } else {
                     uploaded = try await repo.uploadAttachment(data: file.bytes, filename: file.filename, mime: file.mime, botID: botID, sessionID: sessionID, clientUploadID: slot.id)
                 }
-                if generation == draftGeneration, workspace.account?.user_id == scope, preview == isPreview,
+                if generation == draftGeneration, workspace.account?.user_id == scope, preview == isPreview, picked.map(validUpload) != false,
                    let i = attachmentDrafts[sessionID]?.firstIndex(where: { $0.id == slot.id }) {
                     attachmentDrafts[sessionID]?[i].attachment = uploaded
                     attachmentDrafts[sessionID]?[i].image = uploaded.isImage
@@ -2233,7 +2487,7 @@ final class AppState: ObservableObject {
                     else {
                         do { try await repo.deleteAttachment(uploaded.id) }
                         catch {
-                            if generation == draftGeneration, workspace.account?.user_id == scope, conversations.contains(where: { $0.id == sessionID }) {
+                            if generation == draftGeneration, workspace.account?.user_id == scope, picked.map(validUpload) != false, conversations.contains(where: { $0.id == sessionID }) {
                                 var retry = slot; retry.attachment = uploaded
                                 attachmentDrafts[sessionID, default: []].append(retry); persistDrafts(); reportActionError(error)
                             }
@@ -2246,16 +2500,26 @@ final class AppState: ObservableObject {
             } catch {
                 if generation == draftGeneration, workspace.account?.user_id == scope {
                     attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id }
-                    if !preview { try? await reload() }
-                    reportActionError(error)
+                    if !preview && picked == nil { try? await reload() }
+                    fail(error)
                 }
             }
         }
     }
     func cancelAttachment(_ slot: PendingAttachment, sessionID: String) async {
-        guard drafts(for: sessionID).contains(where: { $0.id == slot.id }) else { return }
+        guard newChatDraft(for: sessionID)?.submitting != true,
+              drafts(for: sessionID).contains(where: { $0.id == slot.id }) else { return }
         guard let attachment = drafts(for: sessionID).first(where: { $0.id == slot.id })?.attachment else {
-            attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id }; return
+            if let transfer = outgoingChatTransfers[slot.id] {
+                transfer.cancel()
+                uploadErrors[sessionID] = preferences.text("已取消文件上传。", "File upload canceled.")
+            }
+            attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id }
+            sendIntents.removeValue(forKey: sessionID)
+            if let draft = newChatDraft(for: sessionID) {
+                newChatDrafts[draft.storageKey]?.clientMessageId = UUID().uuidString.lowercased()
+            }
+            return
         }
         await perform {
             if preview { previewAttachmentBytes.removeValue(forKey: attachment.id); updatePreviewStorage() }
@@ -4210,11 +4474,12 @@ final class AppState: ObservableObject {
             if preview {
                 workspace.nodes.removeAll { $0.id == node.id }
                 workspace.workers.removeAll { $0.node_id == node.id }
+                if workspace.defaultUploadNodeID == node.id { workspace.defaultUploadNodeID = DeviceFileRef.cloud }
             } else {
                 try await DeviceAPI(repository: repository).delete(nodeID: node.id)
             }
             if node.id == localNodeID { deviceRemoved = true; transfers.stopConnection() }
-            try await reload()
+            try await reload(refreshNodes: true, refreshProfile: true)
         }
     }
     func renameNode(nodeID: String, alias: String) async -> Bool {
@@ -4588,9 +4853,12 @@ final class AppState: ObservableObject {
         (conversations.first { $0.id == conversation.id } ?? conversation).foregroundBusy
     }
 
-    private func consumeDraft(sessionID: String, message: String, attachments: [Attachment]) {
+    private func consumeDraft(sessionID: String, message: String, attachments: [Attachment], localFiles: [DeviceFileRef]) {
         let ids = Set(attachments.map(\.id))
-        attachmentDrafts[sessionID]?.removeAll { entry in entry.attachment.map { ids.contains($0.id) } ?? false }
+        attachmentDrafts[sessionID]?.removeAll { entry in
+            entry.attachment.map { ids.contains($0.id) } == true ||
+            entry.deviceFile.map { localFiles.contains($0) } == true
+        }
         if let index = conversations.firstIndex(where: { $0.id == sessionID }) {
             conversations[index].draft_attachments?.removeAll { ids.contains($0.id) }
         }
@@ -4603,7 +4871,7 @@ final class AppState: ObservableObject {
         }
         if !attachments.isEmpty {
             var current = attachmentDrafts[sessionID] ?? []
-            for slot in attachments where !current.contains(where: { $0.attachment?.id == slot.attachment?.id }) {
+            for slot in attachments where !current.contains(where: { $0.id == slot.id || ($0.attachment != nil && $0.attachment?.id == slot.attachment?.id) }) {
                 current.append(slot)
             }
             attachmentDrafts[sessionID] = current
@@ -4621,29 +4889,33 @@ final class AppState: ObservableObject {
     // Do not insert a speculative bubble: SSE and the server-assigned message ID
     // are the only owners of a durable message.
     func send(bot: Bot, conversation: String, message: String, dispatch: Bool, agent: AgentChoice?, attachmentIDs: [String]? = nil, interrupt: Bool = false) async -> Bool {
+        let localFiles = drafts(for: conversation).compactMap(\.deviceFile)
+        guard localFiles.count <= DeviceFileRef.maximum, !dispatch || localFiles.isEmpty,
+              !drafts(for: conversation).contains(where: \.pending) else { return false }
         if let draft = newChatDraft(for: conversation) {
             guard draft.botID == bot.id, !draft.submitting, !interrupt,
-                  drafts(for: conversation).isEmpty, attachmentIDs?.isEmpty != false,
-                  !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                  drafts(for: conversation).allSatisfy({ $0.deviceFile != nil }), attachmentIDs?.isEmpty != false,
+                  !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !localFiles.isEmpty else { return false }
             if preview {
                 var row = Conversation(id: conversation, botID: bot.id)
                 row.chatEngine = workspace.cloudSetup?.chat_selection?.engine ?? "codex"
                 promoteNewChat(row, admittedMessage: false)
             } else {
-                return await sendFirstMessage(draft: draft, bot: bot, message: message, dispatch: dispatch, agent: agent)
+                return await sendFirstMessage(draft: draft, bot: bot, message: message, dispatch: dispatch, agent: agent, localFiles: localFiles)
             }
         }
         var admitted = true
         let succeeded = await perform(chatSession: conversation, concurrentChat: true) {
             let attachments = drafts(for: conversation).compactMap(\.attachment)
-            guard !drafts(for: conversation).contains(where: { $0.attachment == nil || $0.attachment?.deleting == true }),
-                  (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty), !dispatch || attachments.isEmpty,
+            guard !drafts(for: conversation).contains(where: { $0.pending || $0.attachment?.deleting == true }),
+                  (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !localFiles.isEmpty),
+                  !dispatch || attachments.isEmpty,
                   let index = conversations.firstIndex(where: { $0.id == conversation && $0.botID == bot.id && $0.closed_at == nil }) else { throw SkiffError.invalidInput }
             guard attachmentIDs == nil || attachmentIDs == attachments.map(\.id) else { throw SkiffError.invalidInput }
             guard !dispatch || conversations[index].pendingCard == nil else { throw SkiffError.http(409, "PENDING_CONFIRMATION") }
             let previous = conversations[index]
             let intentParts = [message, String(dispatch), String(interrupt), dispatch ? agent?.node ?? "" : ""] + attachments.map(\.id)
-            let signature = SHA256.hash(data: try JSONEncoder().encode(intentParts)).map { String(format: "%02x", $0) }.joined()
+            let signature = try Self.sendSignature(intentParts, localFiles: localFiles)
             let intent = sendIntents[conversation].flatMap { $0.signature == signature ? $0 : nil } ?? SendIntent(key: UUID().uuidString.lowercased(), signature: signature)
             sendIntents[conversation] = intent
             persistDrafts()
@@ -4654,7 +4926,8 @@ final class AppState: ObservableObject {
             let submittedAttachmentIDs = Set(attachments.map(\.id))
             let clearedDraftText = (!message.isEmpty && unsentMessages[conversation] == message) ? message : nil
             let clearedAttachmentSlots = drafts(for: conversation).filter { slot in
-                slot.attachment.map { submittedAttachmentIDs.contains($0.id) } ?? false
+                slot.attachment.map { submittedAttachmentIDs.contains($0.id) } == true ||
+                slot.deviceFile.map { localFiles.contains($0) } == true
             }
             let account = workspace.account?.user_id
             sendingAttachmentIDs[conversation, default: []].formUnion(submittedAttachmentIDs)
@@ -4662,16 +4935,17 @@ final class AppState: ObservableObject {
                 sendingAttachmentIDs[conversation]?.subtract(submittedAttachmentIDs)
                 if sendingAttachmentIDs[conversation]?.isEmpty == true { sendingAttachmentIDs.removeValue(forKey: conversation) }
             }
-            consumeDraft(sessionID: conversation, message: message, attachments: attachments)
+            consumeDraft(sessionID: conversation, message: message, attachments: attachments, localFiles: localFiles)
             var userMessage = ChatMessage(user: true, content: message)
             userMessage.client_message_id = intent.key
             userMessage.attachments = attachments
+            userMessage.local_files = localFiles
             if preview {
                 conversations[index].chatEngine = workspace.cloudSetup?.chat_selection?.engine ?? "codex"
                 conversations[index].chat_model = nil
                 conversations[index].chat_thinking = nil
                 conversations[index].last_message_at = Conversation.now()
-                if conversations[index].title.isEmpty { conversations[index].title = String(message.prefix(24)) }
+                if conversations[index].title.isEmpty { conversations[index].title = String((message.isEmpty ? localFiles.first?.name ?? attachments.first?.filename ?? "" : message).prefix(24)) }
                 userMessage.status = "queued"
                 conversations[index].messages.append(userMessage)
                 if dispatch && !previous.foregroundBusy && !interrupt {
@@ -4693,6 +4967,7 @@ final class AppState: ObservableObject {
             do {
                 var fields: [String: Any] = ["message": message, "session_id": conversation, "client_message_id": intent.key, "execute": dispatch,
                                               "attachment_ids": attachments.map(\.id), "delivery": interrupt ? "interrupt" : "queue"]
+                if !localFiles.isEmpty { fields["local_files"] = localFiles.map(\.fields) }
                 if dispatch, let agent { fields["node_id"] = agent.node }
                 let result: ChatResponse = try await repository.write(path("bots", bot.id) + "/chat", "POST", fields)
                 guard workspace.account?.user_id == account else { return }
@@ -4771,8 +5046,25 @@ final class AppState: ObservableObject {
         return succeeded && admitted
     }
 
-    private func sendFirstMessage(draft: NewChatDraft, bot: Bot, message: String, dispatch: Bool, agent: AgentChoice?) async -> Bool {
+    private static func sendSignature(_ fields: [String], localFiles: [DeviceFileRef]) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var data = try encoder.encode(fields)
+        data.append(try encoder.encode(localFiles))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    private func sendFirstMessage(draft: NewChatDraft, bot: Bot, message: String, dispatch: Bool, agent: AgentChoice?,
+                                  localFiles: [DeviceFileRef]) async -> Bool {
         let id = draft.draftSessionId, generation = draftGeneration
+        guard let signature = try? Self.sendSignature([message, String(dispatch), "false", dispatch ? agent?.node ?? "" : ""],
+                                                      localFiles: localFiles) else { return false }
+        let intent = sendIntents[id].flatMap { $0.signature == signature ? $0 : nil }
+            ?? SendIntent(key: sendIntents[id] == nil ? draft.clientMessageId : UUID().uuidString.lowercased(), signature: signature)
+        sendIntents[id] = intent
+        func consumeFiles() {
+            attachmentDrafts[id]?.removeAll { $0.deviceFile.map { localFiles.contains($0) } == true }
+            sendIntents.removeValue(forKey: id)
+        }
         newChatDrafts[draft.storageKey]?.submitting = true
         newChatDrafts[draft.storageKey]?.submittedText = message
         newChatDrafts[draft.storageKey]?.text = message
@@ -4792,9 +5084,10 @@ final class AppState: ObservableObject {
                 let existingShell = draft.shell != nil || draft.shellRequested ||
                     newChatDraft(for: id)?.shell != nil || conversations.contains(where: { $0.id == id })
                 var fields: [String: Any] = ["message": message, "execute": dispatch, "delivery": "queue"]
-                if existingShell { fields["session_id"] = id; fields["client_message_id"] = draft.clientMessageId }
-                else { fields["new_session_id"] = id; fields["client_message_id"] = draft.clientMessageId }
+                fields[existingShell ? "session_id" : "new_session_id"] = id
+                fields["client_message_id"] = intent.key
                 if dispatch, let agent { fields["node_id"] = agent.node }
+                if !localFiles.isEmpty { fields["local_files"] = localFiles.map(\.fields) }
                 let result: ChatResponse = try await repository.write(path("bots", bot.id) + "/chat", "POST", fields)
                 guard generation == draftGeneration, workspace.account?.user_id == draft.accountID,
                       !deletingBotIDs.contains(bot.id),
@@ -4815,6 +5108,7 @@ final class AppState: ObservableObject {
                     row.messages = result.messages ?? []
                     promoteNewChat(row, admittedMessage: true, admittedText: message)
                 } else if !existingShell { throw SkiffError.invalidResponse }
+                consumeFiles()
                 do { try await reload(sessionIDs: [id]) } catch {
                     if MobileConnectionFailure.isTransient(error) {
                         requestSync(workspace: true, transfers: false, sessionIDs: [id])
@@ -4826,7 +5120,11 @@ final class AppState: ObservableObject {
                 // early stream wins; otherwise retain the same text and client
                 // message ID for an idempotent retry.
                 try? await reload(sessionIDs: [id])
-                if conversations.contains(where: { $0.id == id }) { return }
+                if conversations.first(where: { $0.id == id })?.messages.contains(where: { $0.client_message_id == intent.key }) == true {
+                    consumeFiles()
+                    return
+                }
+                if case SkiffError.persistedMessageFailure(_, _, let sid, _) = error, sid == id { consumeFiles() }
                 throw error
             }
         }

@@ -235,7 +235,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     }
     pendingDelete?.let { initial ->
         val session = model.book.sessions.find { it.id == initial.id } ?: initial
-        val hasAttachments = session.hasAttachments || model.hasDrafts(session.id)
+        val hasAttachments = session.hasAttachments || model.drafts(session.id).any { it.attachment != null || it.sourceUri != null }
         val warning = (sessionWarnings(model, session) + listOfNotNull(
             model.t("此会话将永久删除。", "This conversation will be permanently deleted."),
             if (hasAttachments) model.t("会话附件也将删除，并释放云空间。", "Conversation attachments will also be deleted, freeing cloud storage.") else null
@@ -791,6 +791,7 @@ private fun Chat(
                                     Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (message.text.isNotBlank()) SharedMarkdown(message.text)
                                         MessageAttachments(model, conversation.id, message.attachments)
+                                        message.localFiles.forEach { DeviceFileChip(model, it) }
                                         MessageStatusFooter(model, conversation, message, user = true)
                                     }
                                 }
@@ -820,6 +821,7 @@ private fun Chat(
                                     )
                                     if (message.text.isNotBlank()) SharedMarkdown(message.text)
                                     MessageAttachments(model, conversation.id, message.attachments)
+                                    message.localFiles.forEach { DeviceFileChip(model, it) }
                                     MessageStatusFooter(model, conversation, message, user = false)
                                     message.question_card?.let { card ->
                                         when {

@@ -3456,6 +3456,91 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
     }
 }
 
+final class ChatDeviceFilesUITests: XCTestCase {
+    @MainActor func testOfflineFileRoutingMatrix() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let old = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = old } }
+        for (language, theme) in [("en", "light"), ("zh", "dark")] {
+            let zh = language == "zh"
+            func t(_ chinese: String, _ english: String) -> String { zh ? chinese : english }
+            func shot(_ scene: String) {
+                let attachment = XCTAttachment(screenshot: phone ? app.screenshot() : XCUIScreen.main.screenshot())
+                attachment.name = "files391-\(phone ? "phone" : "tablet")-\(language)-\(theme)-\(scene)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            let settings = app.buttons["skiff-upload-target-picker"].firstMatch
+            let plus = app.buttons["skiff-composer-attachments"].firstMatch
+            let send = app.buttons["skiff-send-message"].firstMatch
+            let member = app.buttons["skiff-member-row-preview-member"].firstMatch
+            let chips = app.descendants(matching: .any).matching(identifier: "skiff-device-file-chip")
+            func openSettings() {
+                if phone {
+                    app.buttons["skiff-phone-tab-me"].tap()
+                    if settings.exists && !settings.isHittable { app.swipeUp() }
+                } else {
+                    app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
+                    app.buttons[t("设置", "Settings")].firstMatch.tap()
+                }
+                XCTAssertTrue(settings.waitForExistence(timeout: 8))
+                if !settings.isHittable { app.swipeUp() }
+            }
+            func closeSettings() {
+                if phone { app.buttons["skiff-phone-tab-bots"].tap() }
+                else { app.buttons[t("完成", "Done")].tap() }
+            }
+            func upload() {
+                XCTAssertTrue(plus.waitForExistence(timeout: 8)); plus.tap()
+                let choice = app.buttons[t("选取文件", "Choose files")].firstMatch
+                XCTAssertTrue(choice.waitForExistence(timeout: 5)); choice.tap()
+            }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-upload-fixture", "--preview-" + language,
+                                   "--preview-" + theme, "-AppleLanguages", zh ? "(zh-Hans)" : "(en)",
+                                   "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            openSettings()
+            XCTAssertTrue(settings.label.contains(t("云电脑", "Cloud Computer")))
+            settings.tap()
+            let offline = app.buttons["skiff-upload-target-preview-server"].firstMatch
+            XCTAssertTrue(offline.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["skiff-upload-target-preview-ios"].exists)
+            shot("choices")
+            offline.tap()
+            XCTAssertTrue(settings.label.contains(t("离线", "Offline")))
+            closeSettings()
+            XCTAssertTrue(member.waitForExistence(timeout: 8)); member.tap()
+            upload()
+            let error = app.staticTexts["skiff-chat-file-upload-error"]
+            XCTAssertTrue(error.waitForExistence(timeout: 8))
+            XCTAssertTrue(error.label.contains(t("已离线", "is offline")))
+            XCTAssertFalse(chips.firstMatch.exists)
+            XCTAssertFalse(app.alerts.firstMatch.exists)
+            shot("offline")
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            XCTAssertTrue(member.waitForExistence(timeout: 8)); member.tap()
+            upload()
+            let draft = app.descendants(matching: .any)["skiff-chat-attachment-drafts"].firstMatch
+            XCTAssertTrue(draft.descendants(matching: .any)["skiff-device-file-chip"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)], timeout: 8), .completed)
+            shot("mixed-draft")
+            send.tap()
+            XCTAssertTrue(draft.waitForNonExistence(timeout: 12))
+            XCTAssertTrue(chips.firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(chips.firstMatch.label.contains("Brief.txt"))
+            XCTAssertTrue(chips.firstMatch.label.contains(t("云电脑", "Cloud Computer")))
+            shot("mixed-history")
+            app.terminate()
+        }
+    }
+}
+
 final class Stage2TasksWorkspaceUITests: XCTestCase {
     @MainActor func testStage2WorkspaceActionTasksAndDevicePurpose() throws {
         continueAfterFailure = false

@@ -362,7 +362,8 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
                      val cursor: String? = null, val sessionChanges: Set<String>? = null,
                      val collaborations: List<BotCollaboration> = emptyList(),
                      val tasks: List<ProjectTask>? = null, val activities: List<ProjectActivity>? = null,
-                     val profile: UserProfile? = null, val cloudSetup: CloudSetup? = null) {
+                     val profile: UserProfile? = null, val cloudSetup: CloudSetup? = null,
+                     val defaultUploadNodeId: String = CLOUD_UPLOAD_TARGET) {
     val userSkills get() = skills.filterNot { it.builtin }
     val scheduleSnapshot get() = ScheduleSnapshot(schedules, scheduleLimits)
     val workNodes get() = nodes.filterNot { it.isTemporary }
@@ -508,7 +509,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val card_status: String? = null, val status: String = "sent", val error: String = "",
                    val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
-                   val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null) {
+                   val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
+                   val localFiles: List<DeviceFileRef> = emptyList()) {
     val managedByCollaboration get() = source?.kind == "collaboration"
     val canManageQueue get() = role == "user" && status == "queued" && !managedByCollaboration
     val canRetryDelivery get() = status == "failed" && !managedByCollaboration
@@ -521,7 +523,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "worker_ids" to worker_ids, "workers" to workers, "attachment_count" to attachment_count,
-        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch)
+        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
@@ -531,7 +533,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.strings("worker_ids"), row.rows("workers").map(SessionWorker::from),
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
-            row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null })
+            row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from))
     }
 }
 /** Queue items can be saved before their predecessor's reply. Associate
@@ -709,7 +711,8 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         scheduleLimits = if (snapshot.has("schedule_limits")) ScheduleLimits.from(snapshot.obj("schedule_limits")) else previous.scheduleLimits,
         cloudSetup = if (snapshot.has("cloud_setup")) snapshot.obj("cloud_setup")?.let(CloudSetup::from)
             else if (full) null else previous.cloudSetup,
-        profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile)
+        profile = if (snapshot.has("profile")) snapshot.obj("profile")?.let(UserProfile::from) else if (full) null else previous.profile,
+        defaultUploadNodeId = projectedUploadTarget(snapshot, previous.defaultUploadNodeId, full))
 }
 
 class Repository(
@@ -998,6 +1001,11 @@ class Repository(
         objectAt("/sessions/${enc(sessionId)}/project-relation", "POST", json("proposal_id" to proposalId, "choice" to choice))
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
         endpoint.uploadAttachment(botId, sessionId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
+    internal suspend fun updateUploadTarget(nodeId: String): String =
+        objectAt("/account/upload-target", "PATCH", json("node_id" to nodeId)).str("default_upload_node_id")
+            .also { require(it == nodeId) }
+    internal suspend fun uploadCloudFile(bot: String, session: String, file: IncomingAttachment, bytes: ByteArray, preview: Boolean) =
+        cloudFileReceipt(endpoint.uploadCloudFile(bot, session, file.filename, bytes, file.localId), session, bytes.size.toLong(), preview)
     suspend fun deleteAttachment(id: String) = delete("attachments", id)
     suspend fun attachmentContent(attachment: Attachment): ByteArray {
         require(!attachment.deleting)
@@ -1063,13 +1071,16 @@ class Repository(
     internal suspend fun chatDelivery(bot: String, message: String, conversation: String, execute: Boolean = false,
                                       agent: Agent? = null, attachmentIds: List<String> = emptyList(),
                                       interrupt: Boolean = false, newSessionId: String? = null,
-                                      clientMessageId: String? = newDraftSessionId()): JsonObject {
-        require(!execute || attachmentIds.isEmpty())
+                                      clientMessageId: String? = newDraftSessionId(),
+                                      localFiles: List<DeviceFileRef> = emptyList()): JsonObject {
+        require(!execute || (attachmentIds.isEmpty() && localFiles.isEmpty()))
+        require(localFiles.size <= MAX_CHAT_DEVICE_FILES)
         require(newSessionId == null || (conversation.isBlank() && attachmentIds.isEmpty() &&
             newSessionId.matches(Regex("[0-9a-f]{32}")) && !clientMessageId.isNullOrBlank() &&
             clientMessageId.toByteArray(Charsets.UTF_8).size <= 128))
         val payload = json("message" to message, "execute" to execute, "attachment_ids" to attachmentIds,
             "delivery" to if (interrupt) "interrupt" else "queue")
+        if (localFiles.isNotEmpty()) payload.add("local_files", gson.toJsonTree(localFiles.distinctBy(DeviceFileRef::key)))
         payload.addProperty("client_message_id", clientMessageId ?: newDraftSessionId())
         if (newSessionId != null) {
             payload.addProperty("new_session_id", newSessionId)

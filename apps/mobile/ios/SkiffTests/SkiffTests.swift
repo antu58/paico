@@ -6,6 +6,128 @@ import CryptoKit
 import ImageIO
 @testable import Skiff
 
+final class ChatDeviceFilesTests: XCTestCase {
+    @MainActor func testTopLevelPreferenceAndComputerEligibility() throws {
+        let decoder = JSONDecoder()
+        func apply(_ json: String, to previous: Workspace = Workspace()) throws -> Workspace {
+            try decoder.decode(Repository.Snapshot.self, from: Data(json.utf8)).applying(to: previous)
+        }
+        XCTAssertEqual(try apply("{}").defaultUploadNodeID, "cloud")
+        let unavailable = try apply(#"{"default_upload_node_id":"missing"}"#)
+        XCTAssertEqual(try apply(#"{"cursor":"c-2"}"#, to: unavailable).defaultUploadNodeID, "missing")
+        XCTAssertEqual(try apply(#"{"default_upload_node_id":"cloud"}"#, to: unavailable).defaultUploadNodeID, "cloud")
+        let nodes = Workspace.preview(chinese: false).nodes
+        XCTAssertEqual(Set(nodes.filter(\.isUploadComputer).map(\.id)), ["preview-mac", "preview-server"])
+    }
+
+    @MainActor func testStrictReceiptsWindowsAndLocalizedErrors() throws {
+        let sid = "0123456789abcdef0123456789abcdef"
+        let file = DeviceFileRef(node_id: "cloud", device_name: "云电脑", name: "Notes (1).txt",
+                                 path: "/uploads/\(sid)/Notes (1).txt", size_bytes: 12, is_directory: false)
+        XCTAssertEqual(try file.validatedCloud(sessionID: sid, size: 12), file)
+        XCTAssertThrowsError(try file.validatedCloud(sessionID: sid, size: 13))
+        var invalid = file; invalid.name = "../x"
+        XCTAssertThrowsError(try invalid.validatedCloud(sessionID: sid, size: 12))
+        var peer = FileTransfer(id: "peer", target_node_id: "desk", file_size: 12, status: "completed", saved_path: #"C:\Downloads\Notes (1).txt"#)
+        let received = try DeviceFileRef.received(peer, nodeID: "desk", deviceName: "Studio", size: 12)
+        XCTAssertEqual(received.path, peer.saved_path)
+        XCTAssertEqual(received.name, "Notes (1).txt")
+        XCTAssertEqual(received.fields["node_id"] as? String, "desk")
+        XCTAssertThrowsError(try DeviceFileRef.received(peer, nodeID: "different", deviceName: "Studio", size: 12))
+        peer.saved_path = "Downloads/relative.txt"
+        XCTAssertThrowsError(try DeviceFileRef.received(peer, nodeID: "desk", deviceName: "Studio", size: 12))
+        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"), chinese: true).contains("云空间不足"))
+        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(413, "ATTACHMENT_TOO_LARGE"), chinese: false).contains("20 MB"))
+        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(429, ""), chinese: false).contains("busy"))
+        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(503, ""), chinese: false).contains("unavailable"))
+        XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(507, ""), chinese: false).contains("full"))
+    }
+
+    func testGatewayUploadTargetAndMultipartStatus() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture,
+                              origin: gateway.origin, refreshToken: "refresh", clientID: gateway.clientID)
+        let sid = "0123456789abcdef0123456789abcdef", bytes = Data("fixture".utf8)
+        var status = 201
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            switch request.url?.path {
+            case "/api/v1/account/upload-target":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], ["node_id": "desk"])
+                return (200, MockProtocol.json(["default_upload_node_id": "desk"]))
+            case "/api/v1/cloud/uploads":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let multipart = String(decoding: body(request), as: UTF8.self)
+                for part in [#"name="file""#, #"filename="Brief.txt""#, #"name="session_id""#, sid, #"name="bot_id""#, "fixture"] {
+                    XCTAssertTrue(multipart.contains(part))
+                }
+                if status != 201 { return (status, MockProtocol.json(["code": "CLOUD_STORAGE_QUOTA_EXCEEDED"])) }
+                return (201, MockProtocol.json(DeviceFileRef(node_id: "cloud", device_name: "云电脑", name: "Brief.txt",
+                    path: "/uploads/\(sid)/Brief.txt", size_bytes: Int64(bytes.count), is_directory: false).fields))
+            default: XCTFail("Unexpected request"); return (500, Data())
+            }
+        }
+        let auth = AuthService(gateway: gateway, store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let repo = Repository(auth: auth)
+        let pref = try await repo.updateUploadTarget("desk")
+        XCTAssertEqual(pref, "desk")
+        let ref = try await repo.uploadCloudFile(data: bytes, filename: "Brief.txt", botID: "bot", sessionID: sid, clientUploadID: "one")
+        XCTAssertEqual(ref.path, "/uploads/\(sid)/Brief.txt")
+        status = 413
+        do {
+            _ = try await repo.uploadCloudFile(data: bytes, filename: "Brief.txt", botID: "bot", sessionID: sid, clientUploadID: "two")
+            XCTFail("Expected a typed quota error")
+        } catch { XCTAssertEqual(error as? SkiffError, .http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED")) }
+    }
+
+    @MainActor func testPreviewFrozenTargetNoFallbackCollisionsAndLocalFilesOnly() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        let sid = try XCTUnwrap(app.newChat(bot.id))
+        try FileManager.default.createDirectory(at: storage.temporaryDirectory, withIntermediateDirectories: true)
+        let file = storage.temporaryDirectory.appendingPathComponent("Brief.txt")
+        try Data("fixture".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let initial = app.workspace.account?.cloud_storage?.worker_used_bytes ?? 0
+
+        await app.changeUploadTarget("preview-server")
+        let offline = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
+        await app.changeUploadTarget("cloud")
+        await app.uploadPickedFiles([file], picked: offline)
+        XCTAssertNotNil(app.fileUploadError(sid))
+        XCTAssertTrue(app.drafts(for: sid).isEmpty)
+        XCTAssertNil(app.newChatDraft(for: sid)?.shell)
+        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial)
+
+        let cloud = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
+        await app.uploadPickedFiles([file, file], picked: cloud)
+        XCTAssertEqual(app.drafts(for: sid).compactMap(\.deviceFile).map(\.name), ["Brief.txt", "Brief (1).txt"])
+        XCTAssertNotNil(app.newChatDraft(for: sid)?.shell)
+        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial + 14)
+        await app.changeUploadTarget("preview-mac")
+        let online = try XCTUnwrap(app.captureUpload(botID: bot.id, sessionID: sid))
+        await app.uploadPickedFiles([file], picked: online)
+        XCTAssertEqual(app.drafts(for: sid).last?.deviceFile?.path, "/Downloads/Brief.txt")
+        XCTAssertEqual(app.workspace.account?.cloud_storage?.worker_used_bytes, initial + 14)
+
+        let desktop = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+        let deleted = await app.deleteNode(desktop)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(app.workspace.defaultUploadNodeID, "cloud")
+        let sent = await app.send(bot: bot, conversation: sid, message: "", dispatch: false, agent: nil)
+        XCTAssertTrue(sent)
+        XCTAssertTrue(app.drafts(for: sid).isEmpty)
+        let message = try XCTUnwrap(app.chatConversation(sid)?.messages.first { $0.user })
+        XCTAssertEqual(message.local_files?.count, 3)
+        XCTAssertEqual(message.local_files?.last?.node_id, "preview-mac")
+    }
+}
+
 final class CloudPreferencesTests: XCTestCase {
     func testWorkspaceCloudProjectionPreservesMissingAndClearsExplicitNull() throws {
         let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"auth_kind":"cli_login","setup_required":true,"onboarding_completed":false,"logged_in_count":0,"chat_selection":null,"exec_selection":null}}"#.utf8)

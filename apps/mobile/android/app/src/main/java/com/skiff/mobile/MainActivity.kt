@@ -1096,6 +1096,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                     else {
                         Text(model.t("通用", "General"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
                         DisplayControls(model)
+                        UploadTargetSetting(model)
                         HorizontalDivider(color = linear.floatingDivider)
                         Text(model.t("关于", "About"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
                         Row(
@@ -1113,6 +1114,39 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun UploadTargetSetting(model: AppModel) {
+    var expanded by remember { mutableStateOf(false) }
+    val id = model.workspace.defaultUploadNodeId
+    val nodes = model.workspace.nodes.filter { it.isUploadComputer }.distinctBy { it.node_id }
+    val cloud = model.t("云电脑", "Cloud Computer")
+    fun label(node: Node) = "${node.displayName} · " + if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
+    val selected = if (id == CLOUD_UPLOAD_TARGET) cloud else nodes.find { it.node_id == id }?.let(::label)
+        ?: model.t("设备不可用", "Device unavailable")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(model.t("文件上传默认接收设备", "Default file receiving device"), color = linear.ink,
+            style = MaterialTheme.typography.bodyMedium)
+        Box {
+            Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(LinearTokens.md)
+                .border(1.dp, linear.border, LinearTokens.md)
+                .clickable(enabled = !model.busy) { expanded = true }.testTag("upload-target-picker")
+                .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(selected, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                LinearChevronDown()
+            }
+            LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                (listOf(CLOUD_UPLOAD_TARGET to cloud) + nodes.map { it.node_id to label(it) }).forEach { (target, name) ->
+                    LinearDropdownItem(text = if (target == id) "✓  $name" else name,
+                        modifier = Modifier.testTag("upload-target-$target"),
+                        onClick = { expanded = false; model.changeUploadTarget(target) })
+                }
+            }
+        }
+        model.uploadPreferenceError?.let { Text(it, color = linear.danger, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -1175,6 +1209,8 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 if (!wide) Panel {
                     Heading(model.t("偏好设置", "Preferences"))
                     DisplayControls(model)
+                    HorizontalDivider(color = linear.border)
+                    UploadTargetSetting(model)
                 }
                 Panel {
                     Heading(model.t("关于与合规", "About"))

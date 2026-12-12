@@ -103,10 +103,10 @@ internal fun ChatComposer(
     var showAttention by remember(conversation.id, model.pushNavigationVersion) { mutableStateOf(false) }
     var showRunning by remember(conversation.id, model.pushNavigationVersion) { mutableStateOf(false) }
     val activeTurn = conversation.activeTurnId?.takeIf { it.isNotBlank() }
-    val hasContent = input.isNotBlank() || drafts.any { it.attachment != null }
+    val hasContent = input.isNotBlank() || drafts.any { it.attachment != null || it.deviceFile != null }
     val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
     val submitting = draft?.submitting == true
-    val preparing = draft?.preparingAttachments == true
+    val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
     val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
     val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
     val target = Selection(conversation.botId, conversation.id)
@@ -179,6 +179,10 @@ internal fun ChatComposer(
                 tonalElevation = 0.dp
             ) {
                 Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    model.uploadError(conversation.id)?.let {
+                        Text(it, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
+                            .testTag("chat-file-upload-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
+                    }
                     DraftAttachmentStrip(model, conversation.id, drafts)
                     Row(
                         Modifier.fillMaxWidth(),

@@ -213,6 +213,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun visibleSession(session: Conversation) = session.id !in explicitShells ||
         session.messages.isNotEmpty() || drafts(session.id).isNotEmpty() || session.lastMessageAt.isNotBlank()
     private fun visibleSessions() = conversations.sessions.filter(::visibleSession)
+    private var uploadTarget = CLOUD_UPLOAD_TARGET
+    private val cloudFiles = mutableMapOf<String, Long>()
+    private val receivedFiles = mutableMapOf<String, MutableSet<String>>()
     init {
         seed("bots", member("secretary", "艾拉", t("协调工作与日程", "Coordinates work and schedules"), true),
             member("bot-1", t("项目协调员", "Project lead"), t("规划工作并检查交付", "Plans work and reviews delivery")),
@@ -541,9 +544,35 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         refreshStorage()
     }
     private fun array(rows: Iterable<Any>) = gson.toJsonTree(rows.toList())
+    private fun uploadEvent(type: String, resource: String) {
+        chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), type, "preview", json("operation" to "update"), resource))
+    }
+    internal fun receiveDeviceFile(node: Node, filename: String, size: Long): DeviceFileRef {
+        val current = agents.find { it.node_id == node.node_id && it.isUploadComputer && it.online } ?: throw ApiFailure(409)
+        require(validUploadName(filename) && size > 0)
+        val paths = receivedFiles.getOrPut(node.node_id) { mutableSetOf() }
+        val final = uniqueUploadName(filename) { "/Downloads/$it" in paths }
+        val path = "/Downloads/$final"
+        paths.add(path)
+        return DeviceFileRef(current.node_id, current.displayName, final, path, size)
+    }
+    override suspend fun uploadCloudFile(bot: String, session: String, filename: String, bytes: ByteArray, clientId: String): JsonObject {
+        if (conversations.sessions.none { it.id == session && it.botId == bot }) throw ApiFailure(404)
+        if (!validUploadName(filename) || bytes.isEmpty()) throw ApiFailure(400)
+        if (bytes.size > MAX_ATTACHMENT_BYTES) throw attachmentLimit("ATTACHMENT_TOO_LARGE")
+        val cloudNode = agents.first { it.isCloud }
+        if ((cloudNode.storage_used_bytes ?: 0) + bytes.size > (cloudNode.storage_quota_bytes ?: 0))
+            throw attachmentLimit("CLOUD_STORAGE_QUOTA_EXCEEDED")
+        val folder = "/uploads/$session/"
+        val final = uniqueUploadName(filename) { folder + it in cloudFiles }
+        cloudFiles[folder + final] = bytes.size.toLong()
+        refreshStorage()
+        uploadEvent("cloud_storage.updated", "workspace")
+        return gson.toJsonTree(DeviceFileRef(CLOUD_UPLOAD_TARGET, "云电脑", final, folder + final, bytes.size.toLong())).asJsonObject
+    }
     private fun refreshStorage() {
         val index = agents.indexOfFirst { it.isCloud }
-        agents[index] = agents[index].copy(storage_used_bytes = storageBaseline + attachments.values.sumOf { it.bytes.size.toLong() })
+        agents[index] = agents[index].copy(storage_used_bytes = storageBaseline + attachments.values.sumOf { it.bytes.size.toLong() } + cloudFiles.values.sum())
     }
     private fun storeAttachment(bot: String, session: String, filename: String, mimeType: String, bytes: ByteArray): JsonObject {
         val id = UUID.randomUUID().toString()
@@ -848,7 +877,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         "sessions" to visibleSessions().map(::sessionWire),
         "notifications" to list("notifications").filter { it.str("status") == "pending" },
         "schedules" to list("schedules"), "schedule_limits" to scheduleLimits,
-        "profile" to previewProfile).apply {
+        "profile" to previewProfile, "default_upload_node_id" to uploadTarget).apply {
         cloud?.let { add("cloud_setup", it.catalog().setup.wire()) }
     }
     private fun bootstrap(input: JsonObject, group: Boolean): JsonObject {
@@ -976,10 +1005,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (session.activeTurnId == null) session.messages.firstOrNull { it.status == "queued" }?.let { startPreviewTurn(id, it.id) }
     }
     private suspend fun enqueuePreviewChat(id: String, input: String, files: List<JsonObject>, reply: String,
-                                           card: JsonObject?, interrupt: Boolean, lazyFirst: Boolean = false, clientId: String? = null): JsonObject {
+                                           card: JsonObject?, interrupt: Boolean, lazyFirst: Boolean = false, clientId: String? = null,
+                                           refs: List<JsonObject> = emptyList()): JsonObject {
         val session = previewSession(id)
         val user = Message.from(json("id" to UUID.randomUUID().toString(), "role" to "user", "content" to input,
-            "attachments" to files, "client_message_id" to clientId, "status" to "queued"))
+            "attachments" to files, "local_files" to refs, "client_message_id" to clientId, "status" to "queued"))
         val immediate = !interrupt && session.activeTurnId == null && session.messages.none { it.status == "queued" }
         val waiter = if (immediate && !lazyFirst) CompletableDeferred<JsonObject>() else null
         queuedReplies[user.id] = PreviewReply(reply, card, waiter)
@@ -1004,10 +1034,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         return waiter?.await() ?: previewReceipt(id, user.id)
     }
     private fun appendTurn(session: String, message: String, reply: String, fileRows: List<JsonObject> = emptyList(),
-                           card: JsonObject? = null, route: ExecutionRoute? = null, clientId: String? = null) {
+                           card: JsonObject? = null, route: ExecutionRoute? = null, clientId: String? = null,
+                           refs: List<JsonObject> = emptyList()) {
         val userId = UUID.randomUUID().toString()
         val assistantId = UUID.randomUUID().toString()
-        val user = Message.from(json("id" to userId, "role" to "user", "content" to message, "client_message_id" to clientId, "attachments" to fileRows))
+        val user = Message.from(json("id" to userId, "role" to "user", "content" to message, "client_message_id" to clientId, "attachments" to fileRows, "local_files" to refs))
         val assistant = Message.from(json("id" to assistantId, "role" to "assistant", "content" to reply,
             "question_card" to card, "execution_route" to route))
         fileRows.forEach { attachments.getValue(it.str("id")).messageId = userId }
@@ -1186,12 +1217,23 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             cloud?.request(path, method, body) ?: throw ApiFailure(404)
         }
         if (path.substringBefore('?') == "/api/v1/search" && method == "GET") return synchronized(this) { previewSearch(path) }
+        if (path == "/api/v1/account/upload-target" && method == "PATCH") {
+            val selected = body?.str("node_id").orEmpty()
+            if (body?.keySet() != setOf("node_id") || selected.isBlank()) throw ApiFailure(400)
+            if (selected != CLOUD_UPLOAD_TARGET && agents.none { it.node_id == selected && it.isUploadComputer }) throw ApiFailure(404)
+            if (selected != uploadTarget) {
+                uploadTarget = selected
+                uploadEvent("profile.updated", "profile")
+            }
+            return json("default_upload_node_id" to uploadTarget)
+        }
         if (path == "/api/v1/chat-resources") return json("agents" to chatAgents())
         if (path == "/api/me") return json("subject" to "preview", "user_id" to "preview",
             "cloud_storage" to agents.first { it.isCloud }.let {
                 val used = it.storage_used_bytes ?: 0
-                val worker = storageBaseline / 3
-                CloudUsage(gib(5),used-worker,worker,used,(gib(5)-used).coerceAtLeast(0))
+                val worker = storageBaseline / 3 + cloudFiles.values.sum()
+                val quota = it.storage_quota_bytes ?: gib(5)
+                CloudUsage(quota,used-worker,worker,used,(quota-used).coerceAtLeast(0))
             })
         if (path == "/api/v1/nodes/register-device") {
             val node = Node.from((body ?: throw ApiFailure(400)).deepCopy().apply {
@@ -1291,7 +1333,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 val clientId = input.str("client_message_id")
                 val lazy = input.has("new_session_id")
                 val ids = input.strings("attachment_ids")
-                if (ids.size > 5 || ids.distinct().size != ids.size || (ids.isEmpty() && message.isBlank()) ||
+                val refs = input.rows("local_files")
+                if (refs.size > MAX_CHAT_DEVICE_FILES || ids.size > 5 || ids.distinct().size != ids.size ||
+                    (ids.isEmpty() && refs.isEmpty() && message.isBlank()) ||
                     message.toByteArray().size > 32 * 1024) throw ApiFailure(400)
                 if (lazy && (!lazyId.matches(Regex("[0-9a-f]{32}")) || clientId.isBlank() ||
                     clientId.toByteArray().size > 128 || input.str("session_id").isNotBlank() || ids.isNotEmpty()))
@@ -1308,7 +1352,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     if (used + message.toByteArray().size > gib(5)) throw ApiFailure(413, json("code" to "CLOUD_STORAGE_QUOTA_EXCEEDED"))
                 } else if (conversations.sessions.none { it.id == session && it.botId == id }) throw ApiFailure(404)
                 val intent = session to clientId
-                val signature = gson.toJson(listOf(message, input.str("execute"), input.str("delivery"), input.str("node_id"), ids))
+                val signature = gson.toJson(listOf(message, input.str("execute"), input.str("delivery"), input.str("node_id"), ids, refs))
                 if (!lazy && clientId.isNotEmpty() && intent in intentFingerprints) {
                     if (intentFingerprints[intent] != signature) throw ApiFailure(409)
                     val old = previewSession(session).messages.find { it.clientMessageId == clientId } ?: throw ApiFailure(409)
@@ -1341,14 +1385,14 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     name = t("新项目", "New project"), description = t("提供协作支持", "Provides collaboration support")) else null
                 val response = if (delegation != null && chatScope == null) createDelegatedPai(delegation)
                     else card?.str("title") ?: t("【预览】已收到：", "[Preview] Received: ") +
-                    message.ifBlank { files.joinToString(", ") { it.metadata.str("filename") } }
+                    message.ifBlank { (files.map { it.metadata.str("filename") } + refs.map { it.str("name") }).joinToString(", ") }
                 if (chatScope != null) {
                     val result = enqueuePreviewChat(session, message, files.map { it.metadata }, response, card,
-                        interrupt = input.str("delivery") == "interrupt" && !lazy, lazyFirst = lazy, clientId = clientId)
+                        interrupt = input.str("delivery") == "interrupt" && !lazy, lazyFirst = lazy, clientId = clientId, refs = refs)
                     if (lazy) lazyReceipts[session to clientId] = result.deepCopy()
                     return result
                 }
-                appendTurn(session, message, response, files.map { it.metadata }, card = card, clientId = clientId)
+                appendTurn(session, message, response, files.map { it.metadata }, card = card, clientId = clientId, refs = refs)
                 if (card != null) pendingRelations[session] = card else pendingRelations.remove(session)
                 if (lazy) return previewReceipt(session, previewSession(session).messages.first().id).apply {
                     addProperty("queued", true)
@@ -1795,6 +1839,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (id == "cloud") throw ApiFailure(409, json("code" to "CLOUD_NODE_PROTECTED"))
             if (agents.any { it.node_id == id && it.isTemporary }) throw ApiFailure(409)
             if (!agents.removeAll { it.node_id == id }) throw ApiFailure(404)
+            if (uploadTarget == id) {
+                uploadTarget = CLOUD_UPLOAD_TARGET
+                uploadEvent("profile.updated", "profile")
+            }
             list("bots").filter { it.str("last_node_id") == id }.forEach { bot ->
                 bot.add("last_node_id", com.google.gson.JsonNull.INSTANCE)
                 bot.add("last_engine", com.google.gson.JsonNull.INSTANCE)
