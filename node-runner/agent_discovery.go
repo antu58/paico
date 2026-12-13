@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // One cache per device connection. Only paths resolved from trusted local

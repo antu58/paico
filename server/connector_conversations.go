@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/antu58/skiff/server/internal/connector"
+	"github.com/antu58/paico/server/internal/connector"
 )
 
 type imDispatchContextKey struct{}

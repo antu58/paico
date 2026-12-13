@@ -6,7 +6,7 @@ tags: [Docker, 后端, 联调, 验收]
 status: draft
 sources:
   - id: deploy
-    resource: "https://github.com/antu58/skiff/tree/main/deploy/local"
+    resource: "https://github.com/antu58/paico/tree/main/deploy/local"
     title: "skiff-local Compose 编排与验收脚本"
   - id: avatars
     resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、deploy/local/verify.py"

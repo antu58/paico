@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/paico/server/eventbus"
 	pushsdk "github.com/hoewo/network-base/push-platform/sdk/go"
 	_ "github.com/lib/pq"
 )

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 func TestQuotaBusyBackoffAndCancellation(t *testing.T) {

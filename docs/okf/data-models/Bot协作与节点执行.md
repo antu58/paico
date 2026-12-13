@@ -5,13 +5,13 @@ description: "派派之间的协作单、单向交办、原会话回执和设备
 tags: [派派, Worker, 协作, 会话, MCP]
 sources:
   - id: db
-    resource: "https://github.com/antu58/skiff/blob/main/server/migrations/001_initial.sql"
+    resource: "https://github.com/antu58/paico/blob/main/server/migrations/001_initial.sql"
     title: "数据库约束与卡片同步"
   - id: api
-    resource: "https://github.com/antu58/skiff/blob/main/server/bot_collaborations.go"
+    resource: "https://github.com/antu58/paico/blob/main/server/bot_collaborations.go"
     title: "所有者协作工具与状态机"
   - id: queue
-    resource: "https://github.com/antu58/skiff/blob/main/server/bot_collaboration_queue.go"
+    resource: "https://github.com/antu58/paico/blob/main/server/bot_collaboration_queue.go"
     title: "接单执行与会话回执队列"
   - id: skills
     resource: "/data-models/技能资产与缓存模型.md"

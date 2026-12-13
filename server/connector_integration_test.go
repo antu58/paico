@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/server/internal/connector"
+	"github.com/antu58/paico/server/internal/connector"
 	"github.com/gorilla/websocket"
 )
 

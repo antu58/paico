@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	webhookdriver "github.com/antu58/skiff/server/internal/connector/webhook"
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 const webhookSampleBody = `{"event":"skiff.sample","message":"This is a sample webhook. Analyze the event only; do not execute any task."}`

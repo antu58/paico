@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // State sidecars must not follow an unexpected symlink left by an older

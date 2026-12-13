@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func (c *cache) workerPinPath(id string) string {

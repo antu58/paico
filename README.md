@@ -23,7 +23,7 @@ cp -n skiff.config.example.json skiff.local.json
 
 ## 当前架构
 
-软件展示名为派派协作（PaiCo），AI 协作角色称派派（Pai / Pais）。仓库名、Go module、容器及服务名、数据库表与字段、API 路由及已有包名等底层技术标识沿用 `skiff` 等既有命名。桌面端 macOS 构建输出为 `apps/desktop/dist-app/派派协作.app`。
+软件展示名为派派协作（PaiCo），AI 协作角色称派派（Pai / Pais）。开源仓库为 [`antu58/paico`](https://github.com/antu58/paico)，Go 模块为 `github.com/antu58/paico`；容器及服务名、数据库表与字段、API 路由及已有包名等底层技术标识沿用 `skiff` 等既有命名。桌面端 macOS 构建输出为 `apps/desktop/dist-app/派派协作.app`。
 
 默认安装标识为 Apple（iOS/iPadOS 与 macOS Electron）Bundle ID `com.paico.app`、Android `applicationId=com.paico.app`；Android 源码 `namespace=com.skiff.mobile` 不变。Apple 移动端通过 TestFlight/App Store 分发，macOS 通过 Developer ID 签名和公证分发，不启用 App Sandbox，以保留本机节点执行能力。同证书签名的旧桌面端首次换 ID 升级时，在 macOS 钥匙串弹窗选择「始终允许」即可继续使用原登录态；拒绝访问时保留旧密文。逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback` 和 `skiff://` 深链保持不变。正式切换新包推送时需在 `/skiff/operations/#push-panel` 安排通道配置切换窗口，详见 [消息推送配置](./deploy/dev/README.md#消息推送配置)。
 
@@ -40,7 +40,7 @@ Core 用 PostgreSQL 主锁保证同一时间只有一个实例接单。前台队
 ## 仓库结构
 
 ```text
-skiff/
+./
 ├── server/               # Go 云端业务服务（skiff-server）与独立 SSE 通知服务（skiff-notification）
 ├── node-runner/          # 桌面、独立电脑与共享云宿主共用的 Go 设备执行器
 ├── runtime/bot-runtime/  # 外部 CLI 对话、受控登录和内部 MCP

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func hardwareDevice(deviceType string) bool {

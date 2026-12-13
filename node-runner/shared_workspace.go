@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 // CLI output stays on the host's temporary filesystem until Core admits

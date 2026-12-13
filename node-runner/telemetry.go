@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	"github.com/antu58/skiff/packages/protocol/telemetry"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/packages/protocol/telemetry"
 )
 
 const codexQuotaInterval = time.Minute

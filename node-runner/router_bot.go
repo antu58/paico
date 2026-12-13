@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const routerRules = `# 本设备后台任务执行规则

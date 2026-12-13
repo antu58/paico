@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 func TestLocalFileRefValidation(t *testing.T) {

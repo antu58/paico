@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // Only immutable skill packages are disposable. All other state, including

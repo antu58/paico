@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/antu58/skiff/packages/soft-avatars"
+	"github.com/antu58/paico/packages/soft-avatars"
 )
 
 const avatarPrefix = "mascot:"

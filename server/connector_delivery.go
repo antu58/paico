@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	webhookdriver "github.com/antu58/skiff/server/internal/connector/webhook"
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 // Test seams are per application instance, never configurable by a request.

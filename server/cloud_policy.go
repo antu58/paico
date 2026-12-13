@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const platformModelRequired = "PLATFORM_MODEL_REQUIRED: 请先在后台至少配置一个可用模型或智能体，并设置可用的对话和执行模型，再开启平台统一配置"

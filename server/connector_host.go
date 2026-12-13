@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"log"
 
-	"github.com/antu58/skiff/server/internal/connector"
+	"github.com/antu58/paico/server/internal/connector"
 )
 
 // The server owns encrypted storage and event publication. The manager and

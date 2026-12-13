@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/eventbus"
 )
 
 func waitChatStream(t *testing.T, ch <-chan eventbus.Event, kind string) chatStreamPayload {

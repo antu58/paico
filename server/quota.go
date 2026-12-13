@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 const quotaExceededCode = "CLOUD_STORAGE_QUOTA_EXCEEDED"

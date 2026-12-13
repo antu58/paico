@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func localFixture(t *testing.T, kind, script string) (config, protocol.Job, string) {

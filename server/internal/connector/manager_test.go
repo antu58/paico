@@ -80,7 +80,7 @@ func TestTransportPackageBoundary(t *testing.T) {
 		}
 		for _, imp := range src.Imports {
 			path, _ := strconv.Unquote(imp.Path.Value)
-			if path == "database/sql" || path == "github.com/lib/pq" || strings.HasPrefix(path, "github.com/antu58/skiff/server") && !strings.HasPrefix(path, "github.com/antu58/skiff/server/internal/connector/") {
+			if path == "database/sql" || path == "github.com/lib/pq" || strings.HasPrefix(path, "github.com/antu58/paico/server") && !strings.HasPrefix(path, "github.com/antu58/paico/server/internal/connector/") {
 				t.Errorf("transport in %s depends on host implementation %s", file, path)
 			}
 		}

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 func TestUserContainerSettings(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/paico/server/eventbus"
 )
 
 const (

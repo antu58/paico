@@ -6,10 +6,10 @@ tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
   - id: devices
-    resource: "https://github.com/antu58/skiff/tree/main/server"
+    resource: "https://github.com/antu58/paico/tree/main/server"
     title: "服务端节点、Agent、传输与设备会话实现"
   - id: runner
-    resource: "https://github.com/antu58/skiff/tree/main/node-runner"
+    resource: "https://github.com/antu58/paico/tree/main/node-runner"
     title: "Go 设备节点执行器"
   - id: container
     resource: "本仓库 node-runner/user_container.go、node-runner/container_turn.go、node-runner/shared_workspace.go、node-runner/user-sandbox.Dockerfile、node-runner/user_container_test.go"

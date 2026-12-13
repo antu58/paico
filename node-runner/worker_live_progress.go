@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // Owned by one authenticated connection, never written to disk. A snapshot

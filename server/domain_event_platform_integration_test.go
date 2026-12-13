@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
 	"github.com/nats-io/nats.go"
 )

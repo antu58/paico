@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	webhookdriver "github.com/antu58/skiff/server/internal/connector/webhook"
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 func validateWebhookCallback(ctx context.Context, url string) error {

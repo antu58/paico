@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestUserCLIWorkerProfiles(t *testing.T) {

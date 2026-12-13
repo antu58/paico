@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func personalFixture(t *testing.T) (*collaborationFixture, string, string) {

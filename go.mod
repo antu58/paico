@@ -1,4 +1,4 @@
-module github.com/antu58/skiff
+module github.com/antu58/paico
 
 go 1.26.0
 

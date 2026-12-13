@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const workerProgressTimeout = 5 * time.Second

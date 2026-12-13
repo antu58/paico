@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/antu58/skiff/server/internal/connector"
+	"github.com/antu58/paico/server/internal/connector"
 	"github.com/lib/pq"
 )
 

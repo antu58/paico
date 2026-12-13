@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func (a *app) cancelCollaboration(ctx context.Context, p actor, call *callContext, key string) json.RawMessage {

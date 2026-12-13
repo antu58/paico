@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	webhookdriver "github.com/antu58/skiff/server/internal/connector/webhook"
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 func TestUnifiedWebhookDirectionsPostgres(t *testing.T) {

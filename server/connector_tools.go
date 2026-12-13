@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/skiff/server/internal/connector"
+	"github.com/antu58/paico/server/internal/connector"
 )
 
 // A target is a live member session learned from an authenticated provider

@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 	"os"
 	"path/filepath"
 	"strings"

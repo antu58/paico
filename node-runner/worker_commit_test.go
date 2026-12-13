@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 func TestCloudWorkerShortCommitLeaseAndCombinedQuota(t *testing.T) {

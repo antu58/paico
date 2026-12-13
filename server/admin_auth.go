@@ -3,7 +3,7 @@ package main
 import (
 	"net/http"
 
-	"github.com/antu58/skiff/packages/gatewayauth"
+	"github.com/antu58/paico/packages/gatewayauth"
 )
 
 var singleHeader = gatewayauth.SingleHeader

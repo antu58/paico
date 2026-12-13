@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func confirmPreLaunch(t *testing.T, ctx context.Context, c config, cache *cache, conn *connection, frames <-chan protocol.Message, j protocol.Job, repo string) protocol.Job {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/eventbus"
 	"github.com/gorilla/websocket"
 )
 

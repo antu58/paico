@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/antu58/skiff/server/eventrouter"
+	"github.com/antu58/paico/server/eventrouter"
 	"github.com/lib/pq"
 	"github.com/nats-io/nats.go"
 )

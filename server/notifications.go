@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // asyncOperation describes an account-scoped job independently of HTTP and

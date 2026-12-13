@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	webhookdriver "github.com/antu58/skiff/server/internal/connector/webhook"
+	"github.com/antu58/paico/packages/protocol"
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 func TestRouteToActiveTaskSessionScope(t *testing.T) {

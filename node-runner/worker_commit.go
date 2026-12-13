@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
-	"github.com/antu58/skiff/packages/storageusage"
+	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/packages/storageusage"
 )
 
 var errCloudBusy = errors.New("云存储暂时繁忙，请稍后重试")

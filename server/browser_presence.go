@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/paico/server/eventbus"
 )
 
 const browserTTL = 45 * time.Second

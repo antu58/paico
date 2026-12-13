@@ -1,6 +1,6 @@
 # 派派协作开发规范
 
-- 用户可见的软件名统一为派派协作（PaiCo），业务文案和提示词直接使用定稿品牌名，AI 协作角色统一称派派（Pai / Pais），设备执行引擎（Agent / Worker）及人类用户、账号、管理员称谓不变。仓库名、Go module、容器与服务名、数据库表及字段、API 路由、既有源码包名等底层技术标识保留 `skiff` 等原名；macOS 打包输出为 `apps/desktop/dist-app/派派协作.app`。
+- 用户可见的软件名统一为派派协作（PaiCo），业务文案和提示词直接使用定稿品牌名，AI 协作角色统一称派派（Pai / Pais），设备执行引擎（Agent / Worker）及人类用户、账号、管理员称谓不变。开源仓库为 `antu58/paico`，Go 模块为 `github.com/antu58/paico`；容器与服务名、数据库表及字段、API 路由、既有源码包名等底层技术标识保留 `skiff` 等原名；macOS 打包输出为 `apps/desktop/dist-app/派派协作.app`。
 - Apple 全端 Bundle ID 默认 `com.paico.app`（iOS 单测 `.tests`、UI 测试 `.uitests`），Android 默认 `applicationId=com.paico.app`（隔离 UI 测试 `.uitest`、Instrumentation `.test`），Android `namespace=com.skiff.mobile`、源码路径与 FileProvider `${applicationId}.attachments` 保持不变。iOS/iPadOS 通过 TestFlight/App Store 分发；macOS 通过 Developer ID 签名和公证分发，保留本机节点执行能力，不启用 App Sandbox。逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback`、`skiff://` 深链不改；正式切新包推送在 `/skiff/operations/#push-panel` 安排切换窗口。
 - 以 `skiff.config.example.json` 为模板，网关、安装标识与部署地址只在忽略的 `skiff.local.json` 或构建参数中覆盖。iOS 用可选 `apps/mobile/ios/Config/Local.xcconfig`，额外反代用 `deploy/dev/nginx.extra.conf`。不得提交私有域名、内网地址、签名身份、Team 或凭据。
 

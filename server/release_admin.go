@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/skiff/packages/gatewayauth"
+	"github.com/antu58/paico/packages/gatewayauth"
 )
 
 // The operations frontend uses an Identity account token (not the Skiff

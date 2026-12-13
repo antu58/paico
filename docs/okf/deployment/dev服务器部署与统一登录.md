@@ -6,16 +6,16 @@ tags: [部署, SSO, OIDC, Docker, dev]
 status: draft
 sources:
   - id: dev
-    resource: "https://github.com/antu58/skiff/tree/main/deploy/dev"
+    resource: "https://github.com/antu58/paico/tree/main/deploy/dev"
     title: "dev Compose 和部署脚本"
   - id: web
-    resource: "https://github.com/antu58/skiff/tree/main/apps/web"
+    resource: "https://github.com/antu58/paico/tree/main/apps/web"
     title: "Web 单点登录及构建配置"
   - id: desktop
-    resource: "https://github.com/antu58/skiff/tree/main/apps/desktop"
+    resource: "https://github.com/antu58/paico/tree/main/apps/desktop"
     title: "Electron 内置网关与系统代理"
   - id: mobile
-    resource: "https://github.com/antu58/skiff/tree/main/apps/mobile"
+    resource: "https://github.com/antu58/paico/tree/main/apps/mobile"
     title: "iOS 与 Android 客户端源码"
   - id: avatars
     resource: "本仓库 deploy/dev/web.Dockerfile、server/Dockerfile、packages/flat-avatars/verify-assets.mjs、server/avatar_files.go"

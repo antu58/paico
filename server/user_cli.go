@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const setupRequired = "CLOUD_AGENT_SETUP_REQUIRED: 请先登录云电脑智能体，确认对话和执行模型"

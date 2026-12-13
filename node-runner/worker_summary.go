@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // Consume bounded JSONL locally. Unstructured stdout, stderr, tool payloads,

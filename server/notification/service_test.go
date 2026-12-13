@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antu58/skiff/server/eventbus"
+	"github.com/antu58/paico/server/eventbus"
 )
 
 func TestPushFailureLogsNoPrivatePayload(t *testing.T) {

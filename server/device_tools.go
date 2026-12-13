@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const toolUnavailable = "DEVICE_TOOL_UNAVAILABLE: 暂时无法连接第三方工具"

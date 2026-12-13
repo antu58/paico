@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/antu58/skiff/packages/protocol"
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/google/uuid"
 )
 
