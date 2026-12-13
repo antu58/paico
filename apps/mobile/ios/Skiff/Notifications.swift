@@ -440,7 +440,7 @@ struct NotificationBell: View {
                             .offset(x: 2, y: -2)
                     }
                 }
-                .frame(width: railStyle ? 44 : 34, height: railStyle ? 40 : 34)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

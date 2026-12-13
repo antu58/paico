@@ -106,7 +106,7 @@ internal val LinearDark = LinearPalette(
     canvas = Color(0xFF08090A), navigation = Color(0xFF0F1011), panel = Color(0xFF141517),
     raised = Color(0xFF191A1B), selected = Color(0xFF1F2023), border = Color(0xFF23252A),
     strongBorder = Color(0xFF34343A), tertiaryBorder = Color(0xFF3E3E44),
-    ink = Color(0xFFF7F8F8), muted = Color(0xFFD0D6E0), secondary = Color(0xFF8A8F98), weak = Color(0xFF62666D),
+    ink = Color(0xFFF7F8F8), muted = Color(0xFFD0D6E0), secondary = Color(0xFF8A8F98), weak = Color(0xFF7E838D),
     danger = Color(0xFFEC777C), dangerSurface = Color(0xFF352124), success = Color(0xFF52BF78),
     link = Color(0xFFA4AAFF), warning = Color(0xFFD5AF76), running = Color(0xFFE8A25C), completedRead = Color(0xFF8B8D92),
     runningBookmarkSurface = Color(0xFF221D15), runningBookmarkBorder = Color(0xFF423624), runningBookmarkInk = Color(0xFFE5C693),
@@ -124,7 +124,7 @@ internal val LinearLight = LinearPalette(
     canvas = Color.White, navigation = Color(0xFFF7F8F9), panel = Color(0xFFF7F8F9),
     raised = Color(0xFFF0F1F4), selected = Color(0xFFE9EBEF), border = Color(0xFFE4E6EB),
     strongBorder = Color(0xFFD2D5DC), tertiaryBorder = Color(0xFFBFC3CC),
-    ink = Color(0xFF111318), muted = Color(0xFF363B45), secondary = Color(0xFF5E6470), weak = Color(0xFF717782),
+    ink = Color(0xFF111318), muted = Color(0xFF363B45), secondary = Color(0xFF5E6470), weak = Color(0xFF686E79),
     danger = Color(0xFFD44750), dangerSurface = Color(0xFFFBEDEE), success = Color(0xFF268B49),
     link = Color(0xFF515DC4), warning = Color(0xFF916326), running = Color(0xFFC46B1E), completedRead = Color(0xFF6E7176),
     runningBookmarkSurface = Color(0xFFFAF4E8), runningBookmarkBorder = Color(0xFFE5D5B7), runningBookmarkInk = Color(0xFF6E4D1F),
@@ -250,8 +250,8 @@ internal fun LinearPrimaryButton(
                 else -> LinearTokens.accent
             },
             contentColor = Color.White,
-            disabledContainerColor = if (linear.dark) LinearTokens.accent.copy(alpha = 0.32f) else LinearTokens.accent.copy(alpha = 0.42f),
-            disabledContentColor = Color.White.copy(alpha = 0.72f)
+            disabledContainerColor = LinearTokens.accent.copy(alpha = if (linear.dark) 0.26f else 0.14f),
+            disabledContentColor = linear.secondary
         ),
         elevation = null,
         border = if (focused) BorderStroke(1.5.dp, LinearTokens.accentHover.copy(alpha = 0.6f)) else null,
@@ -367,7 +367,7 @@ internal fun LinearInput(
                     }
                     Row(
                         Modifier.fillMaxWidth()
-                            .heightIn(min = 42.dp)
+                            .heightIn(min = 48.dp)
                             .clip(LinearTokens.md)
                             .background(if (enabled) containerColor else linear.navigation)
                             .border(borderWidth, borderColor, LinearTokens.md)
@@ -470,7 +470,7 @@ internal fun LinearDropdownItem(
     DropdownMenuItem(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(text, style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
+                Text(text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
                     color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!subtitle.isNullOrBlank()) {
                     Text(subtitle, style = MaterialTheme.typography.labelSmall, color = linear.secondary,
@@ -479,7 +479,7 @@ internal fun LinearDropdownItem(
             }
         },
         onClick = onClick,
-        modifier = modifier.heightIn(min = 38.dp).clip(LinearTokens.md)
+        modifier = modifier.heightIn(min = 48.dp).clip(LinearTokens.md)
             .background(if (selected) linear.selected.copy(alpha = 0.7f) else Color.Transparent),
         enabled = enabled,
         leadingIcon = leadingIcon,
@@ -520,7 +520,7 @@ internal fun LinearTopBar(
 ) {
     Column(Modifier.fillMaxWidth().background(containerColor).windowInsetsPadding(windowInsets).testTag("page-top-bar")) {
         Row(
-            Modifier.fillMaxWidth().height(height).padding(horizontal = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = height).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -713,23 +713,23 @@ internal fun LinearIconAction(
 ) {
     val color = if (enabled) tint else linear.weak
     Box(
-        modifier = modifier.size(38.dp).clip(LinearTokens.sm)
+        modifier = modifier.size(44.dp).clip(LinearTokens.md)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
         when (glyph) {
-            "‹" -> Canvas(Modifier.size(18.dp)) {
+            "‹" -> Canvas(Modifier.size(22.dp)) {
                 val stroke = 1.6.dp.toPx()
                 drawLine(color, Offset(size.width * 0.62f, size.height * 0.20f), Offset(size.width * 0.32f, size.height * 0.50f), stroke, StrokeCap.Round)
                 drawLine(color, Offset(size.width * 0.32f, size.height * 0.50f), Offset(size.width * 0.62f, size.height * 0.80f), stroke, StrokeCap.Round)
             }
-            "+" -> Canvas(Modifier.size(17.dp)) {
+            "+" -> Canvas(Modifier.size(22.dp)) {
                 val stroke = 1.6.dp.toPx()
                 drawLine(color, Offset(size.width * 0.2f, size.height / 2), Offset(size.width * 0.8f, size.height / 2), stroke, StrokeCap.Round)
                 drawLine(color, Offset(size.width / 2, size.height * 0.2f), Offset(size.width / 2, size.height * 0.8f), stroke, StrokeCap.Round)
             }
-            "×" -> Canvas(Modifier.size(15.dp)) {
+            "×" -> Canvas(Modifier.size(20.dp)) {
                 val stroke = 1.6.dp.toPx()
                 drawLine(color, Offset(size.width * 0.22f, size.height * 0.22f), Offset(size.width * 0.78f, size.height * 0.78f), stroke, StrokeCap.Round)
                 drawLine(color, Offset(size.width * 0.78f, size.height * 0.22f), Offset(size.width * 0.22f, size.height * 0.78f), stroke, StrokeCap.Round)

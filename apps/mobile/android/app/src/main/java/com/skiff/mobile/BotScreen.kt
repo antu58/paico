@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -104,29 +106,38 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     }
     val chatVisible = (wide || phoneChat) && bot != null
     ReportDetailVisibility(!wide && phoneChat)
+    BackHandler(wide && details) { detailsMemberId = "" }
     BackHandler(!wide && phoneChat) { if (details) detailsMemberId = "" else phoneChat = false }
+    val membersState = rememberLazyListState()
     val now = rememberConversationTime(model.memberListCandidates(), model.foreground)
     BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas)) {
         val listWidth = when {
             maxWidth >= 1100.dp -> 268.dp
             maxWidth >= 900.dp -> 244.dp
-            else -> 216.dp
+            else -> 236.dp
         }
-        val detailsWidth = if (maxWidth >= 970.dp) 316.dp else (maxWidth * 0.30f).coerceIn(220.dp, 280.dp)
+        // On portrait tablets trade the member list for details before shrinking the conversation.
+        val detailsWidth = (maxWidth * 0.32f).coerceIn(284.dp, 324.dp)
+        val minChatWidth = 420.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+        val showMemberList = when {
+            !wide -> !phoneChat
+            !details -> true
+            else -> maxWidth >= listWidth + detailsWidth + minChatWidth + 2.dp
+        }
         val conversationVisible = chatVisible && (wide || !details)
         DisposableEffect(conversationVisible, realConversation?.id) {
             model.viewConversation(if (conversationVisible) realConversation?.id.orEmpty() else "")
             onDispose { model.viewConversation("") }
         }
         Row(Modifier.fillMaxSize()) {
-            if (wide || !phoneChat) {
+            if (showMemberList) {
                 Box(
                     if (wide) Modifier.width(listWidth).fillMaxHeight().background(linear.navigation)
                     else Modifier.fillMaxSize().background(linear.canvas)
                 ) {
                     MemberList(
                         model, wide, expandedIds, { expandedIds = it }, open = ::open,
-                        create = { createMember = true }, now = now
+                        create = { createMember = true }, now = now, listState = membersState
                     )
                 }
                 if (wide) VerticalDivider(Modifier.fillMaxHeight().testTag("member-list-divider"), color = linear.border)
@@ -311,7 +322,7 @@ private val SidebarTreeGap = 12.dp
 @Composable
 private fun MemberList(
     model: AppModel, wide: Boolean, expandedIds: List<String>, onExpandedChange: (List<String>) -> Unit,
-    open: (String, String) -> Unit, create: () -> Unit, now: Instant
+    open: (String, String) -> Unit, create: () -> Unit, now: Instant, listState: LazyListState
 ) {
     val avatarSize = if (wide) 32.dp else 36.dp
     val treeAxis = SidebarLeadingInset + avatarSize / 2
@@ -334,6 +345,7 @@ private fun MemberList(
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),
+                state = listState,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -452,7 +464,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
     val state = sidebarRingState(session, model.workspace)
     val emphasized = selected || state != SessionRingState.CompletedRead
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(LinearTokens.sm)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
             .background(if (selected) linear.selected else Color.Transparent)
             .testTag("conversation-row-${session.id}").clickable(onClick = open)
             .padding(start = 8.dp),
@@ -460,7 +472,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
     ) {
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
             Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall.copy(
+                style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal
                 ), color = if (emphasized) linear.ink else linear.secondary)
             val origin = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
@@ -523,7 +535,7 @@ private fun ConversationRow(
                 Text(
                     sessionTitle(model, session),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall.copy(
+                    style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = when {
                             session.unread -> FontWeight.SemiBold
                             selected -> FontWeight.Medium
@@ -736,7 +748,7 @@ private fun Chat(
                     horizontal = if (wide) 24.dp else 14.dp,
                     vertical = if (wide) 20.dp else 16.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 itemsIndexed(messages, key = { index, message -> message.id.ifBlank { "local-$index" } }) { _, message ->
@@ -781,7 +793,7 @@ private fun Chat(
                                     Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                                 }
                                 Surface(
-                                    shape = LinearTokens.md,
+                                    shape = LinearTokens.lg,
                                     color = linear.panel,
                                     border = if (highlighted == message.id) BorderStroke(1.5.dp, linear.link.copy(alpha = highlightPulse.value))
                                     else BorderStroke(1.dp, linear.hairline),
@@ -816,7 +828,7 @@ private fun Chat(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (workerOnly) 5.dp else 7.dp)) {
                                     if (!workerOnly) Text(
                                         model.memberName(member),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = linear.ink
                                     )
                                     if (message.text.isNotBlank()) SharedMarkdown(message.text)
@@ -1525,18 +1537,25 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
     val task = model.workspace.workers.firstOrNull { it.id == worker.id }
     val node = model.workspace.nodes.firstOrNull { it.node_id == task?.node_id }
     Panel {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (node != null) NodeTypeIcon(node, Modifier.size(18.dp))
-            Text(
-                node?.let(model::nodeDisplayName) ?: model.t("设备任务", "Task"),
-                Modifier.widthIn(max = 100.dp),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium
-            )
-            Text(
-                task?.task.orEmpty(), Modifier.weight(1f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall
-            )
-            WorkStatusLabel(worker.status, statusText(model, worker.status))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (node != null) NodeTypeIcon(node, Modifier.size(16.dp))
+                        Text(
+                            node?.let(model::nodeDisplayName) ?: model.t("设备任务", "Task"),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    WorkStatusLabel(worker.status, statusText(model, worker.status))
+                }
+                if (!task?.task.isNullOrBlank()) Text(
+                    task.task, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, color = linear.secondary
+                )
+            }
             if (worker.canCancel) {
                 LinearTextButton(
                     onClick = { model.cancelWorker(worker.id) },
@@ -1544,7 +1563,7 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
                     enabled = worker.id !in model.cancelingWorkers,
                     colors = ButtonDefaults.textButtonColors(contentColor = linear.danger, disabledContentColor = linear.weak),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                ) { Text(model.t("取消任务", "Cancel"), style = MaterialTheme.typography.labelSmall) }
+                ) { Text(model.t("取消任务", "Cancel"), style = MaterialTheme.typography.labelMedium) }
             }
         }
         val summary = worker.error.ifBlank { worker.summary.ifBlank { task?.log_summary.orEmpty() } }

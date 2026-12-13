@@ -17,7 +17,7 @@ import {
   MoreHorizontal,
   Square,
   Zap,
-  ChevronDown,
+  PanelLeftOpen,
   CircleCheck,
   Clock3,
   Forward,
@@ -531,6 +531,58 @@ export function BotView({
     if(switched)pinned.current=true;
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
   }, [session?.session_id,session?.messages.length,running?.reply]);
+  // Keep the tail visible as the keyboard, a wrapped draft or a side panel
+  // changes the space for messages. Respect a reader browsing older turns.
+  useEffect(() => {
+    const view = scroll.current;
+    if (!view) return;
+    let height = view.clientHeight, width = view.clientWidth;
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      height = view.clientHeight;
+      width = view.clientWidth;
+      if (pinned.current) view.scrollTop = view.scrollHeight;
+    });
+    const onScroll = () => {
+      // A queued scroll event can arrive after layout but before the observer.
+      if (resize && height > 0 && width > 0 && (height !== view.clientHeight || width !== view.clientWidth)) return;
+      pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 96;
+    };
+    resize?.observe(view);
+    view.addEventListener("scroll", onScroll);
+    return () => {
+      resize?.disconnect();
+      view.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const shell = scroll.current?.closest<HTMLElement>(".browser-shell");
+    if (!viewport || !shell) return;
+    // WebKit can pan the visual viewport above a keyboard without
+    // resizing the layout viewport. Leave pinch zoom under user control.
+    function clear() {
+      shell?.style.removeProperty("--chat-height");
+      shell?.style.removeProperty("--chat-offset");
+    }
+    const fit = () => {
+      if (viewport.scale !== 1 || innerHeight - viewport.height < 80 ||
+          document.activeElement !== composerInput.current) return clear();
+      shell.style.setProperty("--chat-height", viewport.height + "px");
+      shell.style.setProperty("--chat-offset", viewport.offsetTop + "px");
+    };
+    const input = composerInput.current;
+    input?.addEventListener("focus", fit);
+    input?.addEventListener("blur", clear);
+    viewport.addEventListener("resize", fit);
+    viewport.addEventListener("scroll", fit);
+    return () => {
+      clear();
+      input?.removeEventListener("focus", fit);
+      input?.removeEventListener("blur", clear);
+      viewport.removeEventListener("resize", fit);
+      viewport.removeEventListener("scroll", fit);
+    };
+  }, [Boolean(session)]);
   const attention = useMemo(() => attentionEntries(state, lang), [state, lang]);
   const [focusEntry, setFocusEntry] = useState<AttentionEntry>();
   useEffect(() => {
@@ -695,10 +747,10 @@ export function BotView({
         {mobile && <header className={"topbar compact-chat-heading" + (session?.connector_kind ? " connector-chat-heading" : composerDraft?.temporary ? " temporary-chat-heading" : "")}>
           <button
             className="mobile-list-button"
-            aria-label="打开 对话列表"
+            aria-label={lang==="zh"?"打开 对话列表":"Open chat list"}
             onClick={openList}
           >
-            <ChevronDown size={18} />
+            <PanelLeftOpen size={19} />
           </button>
           <Avatar bot={bot} size={34} />
           <div className="chat-heading">
@@ -740,7 +792,7 @@ export function BotView({
             </IconButton>
           </div>
         </header>}
-        <div className="chat-scroll" ref={scroll} onScroll={e=>{const el=e.currentTarget;pinned.current=el.scrollHeight-el.scrollTop-el.clientHeight<96;}}>
+        <div className="chat-scroll" ref={scroll}>
           <div className="chat-inner">
             {session && (session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running) ? (
               <div className="date-rule">

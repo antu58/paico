@@ -73,7 +73,7 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, bo
     val rendered = remember(node, link, inlineCode) { buildAnnotatedString { appendInline(node, link, inlineCode) } }
     Text(
         rendered, modifier,
-        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.5.sp),
+        style = MaterialTheme.typography.bodyLarge,
         color = linear.ink,
         fontWeight = if (bold) FontWeight.SemiBold else null
     )

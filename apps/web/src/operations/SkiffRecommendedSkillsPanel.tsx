@@ -1,6 +1,6 @@
 import { Plus, Upload, Pencil } from "lucide-react";
 import { Modal } from "../components/overlays";
-import { Button, Switch, Field, Refresh, PageHeader, ResponsiveTable, PaginatedList, ConfirmDialog } from "./ui";
+import { Button, Switch, Field, Refresh, PageHeader, ResponsiveTable, Status, PaginatedList, ConfirmDialog } from "./ui";
 import type { PanelProps } from "./api";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { t, ADMIN_SKILLS, commaList, resourcePath, writeJSON } from "./api";
@@ -68,6 +68,11 @@ function skillFilesPayload(form: SkillForm): SkillFile[] {
     ...form.originalPaths.filter(path => !names.has(path)).map(path => ({ path, delete: true })),
     ...form.files.filter(file => !file.originalPath || file.changed || file.originalPath !== file.path.trim()).map(file => ({ path: file.path.trim(), content: file.content }))
   ];
+}
+
+function fileCount(skill: Skill) {
+  const count = skill.reference_count ?? skill.references?.length ?? skill.files?.length ?? 0;
+  return count + " " + t("个参考文件", count === 1 ? "file" : "files");
 }
 
 export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelProps) {
@@ -158,16 +163,16 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
           <td data-label={t("技能", "Skill")}><div className="primary-cell"><span className="ops-strong">{skill.name}</span><span className="user-contact">{skill.slug}</span></div></td>
           <td data-label={t("描述", "Description")}><span title={skill.description}>{(skill.description || "").length > 80 ? `${skill.description.slice(0, 80)}…` : skill.description || "—"}</span></td>
           <td data-label={t("适用范围", "Scope")}>{scopeLabels[skill.scope] || "—"}</td>
-          <td data-label={t("附属文件", "Files")}>{skill.reference_count ?? skill.references?.length ?? skill.files?.length ?? 0} {t("个参考文件", "files")}</td>
+          <td data-label={t("附属文件", "Files")}>{fileCount(skill)}</td>
           <td data-label={t("来源", "Source")}>{sourceText(skill.source_type)}</td>
           <td data-label={t("排序", "Order")}>{skill.sort_order}</td>
-          <td data-label={t("状态", "Status")}>{skill.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}</td>
+          <td data-label={t("状态", "Status")}><Status active={skill.enabled}>{skill.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}</Status></td>
           <td data-label={t("操作", "Actions")} className="action-cell"><Switch aria-label={`${t("启用", "Enable")} ${skill.name}`} checked={skill.enabled} disabled={busy} onChange={enabled => void mutate(() => writeJSON(client, ADMIN_SKILLS, skill.id, { enabled }), undefined, enabled ? t("已启用", "Enabled") : t("已停用", "Disabled"))} /><Button appearance="quiet" icon={<Pencil />} disabled={busy} onClick={() => void edit(skill)}>{t("编辑", "Edit")}</Button><Button appearance="quiet" className="danger-text" disabled={busy} onClick={() => setDeleteTarget(skill)}>{t("删除", "Delete")}</Button></td>
         </tr>)}
       </ResponsiveTable>}
     </PaginatedList>
 
-    {form && <Modal className="ops-modal ops-wide" title={form?.id ? t("编辑推荐技能", "Edit skill") : t("新建推荐技能", "New skill")} close={() => !busy && setForm(null)} onSubmit={save} footer={<div className="actions"><Button type="button" disabled={busy} onClick={() => setForm(null)}>{t("取消", "Cancel")}</Button><Button appearance="primary" type="submit" disabled={busy || !formValid}>{busy ? t("保存中...", "Saving…") : t("保存", "Save")}</Button></div>}>
+    {form && <Modal closeLabel={t("关闭", "Close")} className="ops-modal ops-wide" title={form?.id ? t("编辑推荐技能", "Edit skill") : t("新建推荐技能", "New skill")} close={() => !busy && setForm(null)} onSubmit={save} footer={<div className="actions"><Button type="button" disabled={busy} onClick={() => setForm(null)}>{t("取消", "Cancel")}</Button><Button appearance="primary" type="submit" disabled={busy || !formValid}>{busy ? t("保存中...", "Saving…") : t("保存", "Save")}</Button></div>}>
       {form ? <div className="dialog-form form-grid">
         <Field label={t("名称", "Name")} required><input value={form.name} onChange={({target: data}) => change("name", data.value)} /></Field>
         <Field label="Slug" required><input value={form.slug} readOnly={Boolean(form.id)} placeholder="skill-name" onChange={({target: data}) => change("slug", data.value)} /></Field>
@@ -194,16 +199,19 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
       </div> : null}
     </Modal>}
 
-    {importForm && <Modal className="ops-modal" title={t("上传 / 导入", "Import")} close={() => !busy && setImportForm(null)}>
-      {importForm ? <form className="dialog-form" onSubmit={importSkill}>
-        <div className="actions">{(["local", "external"] as const).map(tab => <Button key={tab} aria-pressed={importForm.tab === tab} onClick={() => setImportForm({...importForm, tab, file: null})}>{tab === "local" ? t("本地上传", "Upload") : t("外部链接导入", "From URL")}</Button>)}</div>
+    {importForm && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={t("上传 / 导入", "Import")} close={() => !busy && setImportForm(null)}
+      onSubmit={importSkill} footer={<>
+        <Button type="button" disabled={busy} onClick={() => setImportForm(null)}>{t("取消", "Cancel")}</Button>
+        <Button appearance="primary" type="submit" disabled={busy || !importValid}>{busy ? t("导入中...", "Importing…") : t("导入", "Import")}</Button>
+      </>}>
+      <div className="dialog-form">
+        <div className="ops-import-mode">{(["local", "external"] as const).map(tab => <Button key={tab} aria-pressed={importForm.tab === tab} onClick={() => setImportForm({...importForm, tab, file: null})}>{tab === "local" ? t("本地上传", "Upload") : t("外部链接导入", "From URL")}</Button>)}</div>
         {importForm.tab === "local" ? <Field label={t("技能文件", "Skill file")} required validationMessage={importForm.file && !validLocalUpload(importForm.file) ? t("请选择不超过 1 MB 的 .md 或 12 MB 的 .zip 文件。", "Select a .md up to 1 MB or a .zip up to 12 MB.") : undefined}><div><input ref={fileInput} type="file" accept=".md,.zip" className="visually-hidden" tabIndex={-1} onChange={event => changeImport("file", event.target.files?.[0] || null)} /><Button type="button" icon={<Upload />} onClick={() => fileInput.current?.click()}>{t("选择文件", "Choose file")}</Button>{" "}<span title={importForm.file?.name}>{importForm.file ? (importForm.file.name.length > 50 ? `${importForm.file.name.slice(0, 50)}…` : importForm.file.name) : t("未选择文件", "No file selected")}</span></div></Field> : <Field label={t("公开 HTTPS 链接", "Public HTTPS URL")} required><input type="url" value={importForm.source_ref} placeholder="https://example.com/SKILL.md" onChange={({target: data}) => changeImport("source_ref", data.value)} /></Field>}
         <Field label="Slug" required={importForm.tab === "external"} hint={importForm.tab === "local" ? t("留空使用文件名", "Leave blank to use the filename") : undefined}><input value={importForm.slug} onChange={({target: data}) => changeImport("slug", data.value)} /></Field>
         <Field label={t("名称（可选）", "Name (optional)")}><input value={importForm.name} onChange={({target: data}) => changeImport("name", data.value)} /></Field>
         <Field label={t("描述（可选）", "Description (optional)")}><textarea value={importForm.description} onChange={({target: data}) => changeImport("description", data.value)} /></Field>
         <Field label={t("适用范围", "Scope")}>{scopeSelect(importForm.scope, value => changeImport("scope", value))}</Field>
-        <div className="actions"><Button type="button" disabled={busy} onClick={() => setImportForm(null)}>{t("取消", "Cancel")}</Button><Button appearance="primary" type="submit" disabled={busy || !importValid}>{busy ? t("导入中...", "Importing…") : t("导入", "Import")}</Button></div>
-      </form> : null}
+      </div>
     </Modal>}
     <ConfirmDialog open={Boolean(deleteTarget)} title={t("删除推荐技能", "Delete recommendation")} detail={t(`确认删除“${deleteTarget?.name}”？删除后将不再向用户推荐，不影响用户已复制的副本。`, `Stop recommending “${deleteTarget?.name}”? Existing copies are unaffected.`)} confirmLabel={t("删除", "Delete")} busy={busy} onCancel={() => !busy && setDeleteTarget(null)} onConfirm={() => { if (deleteTarget) void mutate(() => client.request(resourcePath(ADMIN_SKILLS, deleteTarget.id), { method: "DELETE" }), () => setDeleteTarget(null), t("已删除", "Deleted")); }} />
   </>;

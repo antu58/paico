@@ -625,15 +625,15 @@ private fun TaskSectionLabel(title: String) {
 
 @Composable
 private fun TaskTitle(task: ProjectTask) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
         if (task.code.isNotBlank()) Surface(
             shape = RoundedCornerShape(4.dp), color = linear.raised, border = linearBorder
         ) {
             Text(task.code, Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                 style = LinearTokens.mono, color = linear.secondary, maxLines = 1, softWrap = false)
         }
-        Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = linear.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

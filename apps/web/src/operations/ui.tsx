@@ -1,16 +1,16 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { RefreshCw } from "lucide-react";
+import { Inbox, LoaderCircle, RefreshCw } from "lucide-react";
 import { Modal } from "../components/overlays";
 import { Toggle } from "../components/ui";
 import { t } from "./api";
 
 export function Button({appearance = "secondary", icon, children, className, ...props}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  appearance?: "quiet" | "primary" | "secondary"; icon?: ReactNode;
+  appearance?: "quiet" | "primary" | "secondary" | "danger"; icon?: ReactNode;
 }) {
   return <button type="button" {...props} className={`${appearance === "quiet" ? "text-button" : appearance} ${className || ""}`}>{icon}{children}</button>;
 }
 export function Refresh(props: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <Button {...props} icon={<RefreshCw />} aria-label={t("刷新", "Refresh")} />;
+  return <Button {...props} className="ops-refresh" icon={<RefreshCw />} title={t("刷新", "Refresh")} aria-label={t("刷新", "Refresh")} />;
 }
 export function Switch({label, className, ...props}: {label?: string; className?: string; "aria-label"?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void}) {
   const toggle = <Toggle {...props} label={label || props["aria-label"]!} />;
@@ -25,6 +25,15 @@ export function Field({label, required, validationMessage, hint, children, class
 export function PageHeader({title, description, actions, loading}: {title: string; description?: string; actions: ReactNode; loading?: boolean}) {
   return <header className="ops-heading" aria-busy={loading}><div><h1>{title}</h1>{description && <small>{description}</small>}</div><div className="ops-actions">{actions}</div></header>;
 }
+export function Status({active, children}: {active: boolean; children: ReactNode}) {
+  return <span className="ops-badge" data-active={active}>{children}</span>;
+}
+export function EmptyList({loading, text}: {loading: boolean; text: string}) {
+  return <p className="ops-empty" role="status" aria-busy={loading}>
+    {loading ? <LoaderCircle aria-hidden /> : <Inbox aria-hidden />}
+    {loading ? t("加载中…", "Loading…") : text}
+  </p>;
+}
 export function ResponsiveTable({headers, children}: {headers: string[]; children: ReactNode}) {
   return <div className="ops-table"><table><thead><tr>{headers.map(name => <th key={name}>{name}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
 }
@@ -34,7 +43,7 @@ export function PaginatedList<T>({items, label, emptyText, loading, children, he
   const [cursor, setCursor] = useState({key: resetKey, page: 0});
   const page = cursor.key === resetKey ? Math.min(cursor.page, Math.max(0, Math.ceil(items.length / 20) - 1)) : 0;
   return <section className={className} aria-label={label} aria-busy={loading}>{header}
-    {items.length ? children(items.slice(page * 20, page * 20 + 20)) : <p className="ops-empty">{loading ? t("加载中…", "Loading…") : emptyText}</p>}
+    {items.length ? children(items.slice(page * 20, page * 20 + 20)) : <EmptyList loading={loading} text={emptyText} />}
     {items.length > 20 && <div className="ops-pages">
       <Button disabled={!page} onClick={() => setCursor({key: resetKey, page: page - 1})}>{t("上一页", "Previous")}</Button>
       {page + 1} / {Math.ceil(items.length / 20)}
@@ -45,9 +54,9 @@ export function PaginatedList<T>({items, label, emptyText, loading, children, he
 export function ConfirmDialog({open, title, detail, onCancel, onConfirm, busy, confirmLabel}: {
   open: boolean; title: string; detail: string; onCancel: () => void; onConfirm: () => void; busy: boolean; confirmLabel: string;
 }) {
-  return open && <Modal className="ops-modal" title={title} close={onCancel} dismissible={!busy} footer={<>
+  return open && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={title} close={onCancel} dismissible={!busy} footer={<>
     <Button disabled={busy} onClick={onCancel}>{t("取消", "Cancel")}</Button>
-    <Button appearance="primary" disabled={busy} onClick={onConfirm}>{confirmLabel}</Button></>}>{detail}</Modal>;
+    <Button appearance="danger" disabled={busy} onClick={onConfirm}>{confirmLabel}</Button></>}>{detail}</Modal>;
 }
 export function formatDate(value?: string) {
   return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "-";

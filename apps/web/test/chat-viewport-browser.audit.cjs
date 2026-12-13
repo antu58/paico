@@ -1,0 +1,79 @@
+// Run with SKIFF_QA_URL pointing to a VITE_MODE=preview dev server.
+// Disposable Chrome contexts only. Reduced heights model a docked keyboard.
+const assert = require("node:assert/strict");
+const {chromium} = require("playwright");
+const {join} = require("node:path");
+
+async function verify(browser, lang, theme) {
+  const page = await browser.newPage({
+    viewport: {width:390,height:844}, hasTouch:true, isMobile:true,
+    colorScheme:theme, locale:lang==="zh"?"zh-CN":"en-US", serviceWorkers:"block"
+  });
+  try {
+    page.setDefaultTimeout(6000);
+    await page.goto(process.env.SKIFF_QA_URL || "http://127.0.0.1:49385/");
+    const signedIn = page.locator('[data-auth-state="signed-in"]');
+    await signedIn.waitFor();
+    await page.evaluate(async lang => {
+      const {previewSeed} = await import("/src/api/seed.ts");
+      const state = previewSeed(lang);
+      const chat = state.sessions.find(s => s.session_id === "session-search-recent");
+      chat.bot_id = state.bots.find(b => b.kind === "secretary").bot_id;
+      chat.title = "Release · 项目发布验收记录 / Cross-platform acceptance and accessibility";
+      state.sessions = [chat];
+      state.workers = [];
+      localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
+    }, lang);
+    await page.reload();
+    const composer = page.locator(".composer textarea");
+    await composer.waitFor();
+    const draft = "确认上线前的设备与各平台负责人。\nPlease verify the full release checklist before publishing.";
+    await composer.fill(draft);
+    const inside = async locator => {
+      const {width,height} = page.viewportSize();
+      const box = await locator.boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0 && box.x >= -1 && box.y >= -1 &&
+        box.x+box.width <= width+1 && box.y+box.height <= height+1, JSON.stringify({width,height,box}));
+    };
+    const resize = async (width,height) => {
+      await page.setViewportSize({width,height});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    const scroll = page.locator(".chat-scroll");
+    for (const [width,height] of [[390,480],[320,320],[768,560],[1024,680],[390,844]]) {
+      await resize(width,height);
+      await page.waitForFunction(() => {
+        const list = document.querySelector(".chat-scroll");
+        return list.clientHeight > 0 && Math.abs(list.scrollHeight-list.scrollTop-list.clientHeight) < 2;
+      });
+      await inside(composer);
+      await inside(page.locator(".composer-attach"));
+      await inside(page.locator(".send-button"));
+      assert.equal(await composer.inputValue(), draft);
+      assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-search-recent");
+      if (process.env.SKIFF_QA_DIR)
+        await page.screenshot({path:join(process.env.SKIFF_QA_DIR,lang+"-"+width+"-"+height+".png")});
+    }
+    await scroll.evaluate(el => new Promise(resolve => {
+      el.addEventListener("scroll", () => resolve(), {once:true});
+      el.scrollTop = 0;
+    }));
+    await resize(390,500);
+    assert.equal(await scroll.evaluate(el=>el.scrollTop),0);
+    await resize(320,568);
+    await page.locator(".mobile-nav button").nth(1).click();
+    for(const button of await page.locator(".projects-top button").all()) await inside(button);
+    await page.locator(".projects-top .new-group").click();
+    await inside(page.locator("dialog[open]").last());
+    console.log("PASS", lang, theme);
+  } finally {
+    await page.context().close();
+  }
+}
+(async()=>{
+  const browser = await chromium.launch({channel:"chrome"});
+  try {
+    await verify(browser,"zh","dark");
+    await verify(browser,"en","light");
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1});

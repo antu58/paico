@@ -111,7 +111,7 @@ internal fun PhoneNumberField(
         ) {
             LinearSecondaryButton(
                 onClick = { pickerOpen = true },
-                modifier = Modifier.height(44.dp).testTag("phone-region-code")
+                modifier = Modifier.heightIn(min = 48.dp).testTag("phone-region-code")
                     .semantics { contentDescription = "$pickerTitle: ${current.name(locale)} ${current.prefix}" },
                 enabled = enabled,
                 contentPadding = PaddingValues(horizontal = 10.dp)

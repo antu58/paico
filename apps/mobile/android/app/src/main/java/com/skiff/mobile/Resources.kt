@@ -98,6 +98,7 @@ private fun Split(
 private fun ScrollPage(padding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp), content = content
     )
 }
@@ -411,7 +412,7 @@ internal fun NodeListCard(model: AppModel, node: Node, selected: Boolean, open: 
     val status = if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = 50.dp)
             .clip(LinearTokens.md)
             .background(if (selected) linear.selected else Color.Transparent)
             .testTag("node-row-${node.node_id}")
@@ -420,7 +421,7 @@ internal fun NodeListCard(model: AppModel, node: Node, selected: Boolean, open: 
         horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NodeTypeIcon(node, Modifier.size(18.dp))
+        NodeTypeIcon(node, Modifier.size(21.dp))
         Text(
             model.nodeDisplayName(node),
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),

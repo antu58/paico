@@ -95,7 +95,7 @@ async function run() {
         await page.locator(".device-node-card").filter({ hasText: t("研发 Mac", "Dev Mac") }).click();
         await page.locator(".agent-compact-row").first().locator(".agent-more").click();
         await page.locator(".agent-menu").getByRole("button", { name: t("模型设置", "Model") }).click();
-        await modal.getByLabel(t("模型", "Model"), { exact: true }).selectOption("preview/reasoning");
+        await modal.getByLabel(t("模型", "Model"), { exact: true }).selectOption("codex/standard");
         await shot("node-model", modal);
         await page.keyboard.press("Escape");
 

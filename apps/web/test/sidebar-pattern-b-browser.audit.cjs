@@ -52,7 +52,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
         messages:[{message_id:id+"-m",role:"user",content:lang==="zh"?"请同步最新的项目进度。":"Please send the latest project progress.",created_at:date}],...fields};
     };
     seed.bots=seed.bots.map(b=>({...b,
-      name:({"bot-web-manager":lang==="zh"?"视觉派":"Design Pai","bot-notes-manager":lang==="zh"?"测试助手":"Test Pai"})[b.bot_id]||b.name,
+      name:({"bot-orange":lang==="zh"?"开发派派":"Dev Pai","bot-server":lang==="zh"?"项目经理":"Project lead","bot-web-manager":lang==="zh"?"视觉派":"Design Pai","bot-notes-manager":lang==="zh"?"测试助手":"Test Pai"})[b.bot_id]||b.name,
       summary:({"bot-orange":lang==="zh"?"实现功能与交付验收":"Implementation and delivery review","bot-server":lang==="zh"?"负责项目目标与计划":"Project goals and planning","bot-research":lang==="zh"?"资料检索与调研":"Research and discovery"})[b.bot_id]||b.summary
     }));
     seed.sessions=[
@@ -75,7 +75,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   await loc(`html[data-theme="${theme}"]`).waitFor();
   await openList();
   assert.equal(await page.evaluate(()=>matchMedia("(hover: hover) and (pointer: fine)").matches),!touch);
-  const ella=t("艾拉","Ella"), orange=t("开发派派","Dev Pai"), manager="项目经理", research="研究员";
+  const ella=t("艾拉","Ella"), orange=t("开发派派","Dev Pai"), manager=t("项目经理","Project lead"), research="研究员";
   assert.equal(await main(ella).getAttribute("aria-expanded"),"true");
   assert.equal(await main(ella).locator("xpath=..").evaluate(el=>el.classList.contains("selected")),false);
   assert.equal(await main(ella).locator(".sidebar-chevron-slot, .sidebar-chevron, small, .sidebar-fold-count").count(),0);
@@ -174,7 +174,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.equal(scaleMetrics.avatarWidth,touch?36:32,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.headingDelta,0,JSON.stringify(scaleMetrics));
   assert.ok(scaleMetrics.memberMinHeight>=(touch?48:42),JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.nameSize,touch?"14.5px":"14px",JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.nameSize,touch?"15px":"14px",JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.summarySize,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.chevronWidth,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.penWidth,"15px",JSON.stringify(scaleMetrics));
@@ -239,7 +239,11 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   if(mobile)assert.equal(await sidebar.count(),0);
   await input().fill("Keep this draft");
   await openList();
-  assert.equal(await main(manager).getAttribute("aria-expanded"),"false");
+  if(mobile) {
+    assert.equal(await main(manager).getAttribute("aria-expanded"),null);
+    assert.equal(await main(manager).getAttribute("aria-label"),t("返回项目经理的草稿","Resume draft with Project lead"));
+  } else assert.equal(await main(manager).getAttribute("aria-expanded"),"false");
+  assert.equal(await pai(manager).locator(".sidebar-shortcuts").count(),0);
   assert.equal(await mainStatus.count(),0);
   if(!touch)await main(manager).hover();
   await composed.click();

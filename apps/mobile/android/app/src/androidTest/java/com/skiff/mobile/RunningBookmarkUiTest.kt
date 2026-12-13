@@ -3,6 +3,7 @@ package com.skiff.mobile
 import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -59,6 +60,21 @@ class RunningBookmarkUiTest {
         compose.waitUntil(5_000) { imeVisible() }
         input.assertIsFocused()
         shot("keyboard")
+        val longDraft = "Check the latest revision. 请保留未发送的草稿。\n".repeat(6)
+        input.performTextReplacement(longDraft)
+        input.assertTextContains(longDraft).assertIsFocused()
+        compose.waitForIdle()
+        shot("long-draft")
+        val keyboardTop = compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            view.height - view.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        }
+        compose.onNodeWithTag("chat-history").assertHeightIsAtLeast(72.dp)
+        val send = compose.onNodeWithTag("composer-send").assertIsDisplayed().assertIsEnabled()
+        for (control in listOf(input, send)) {
+            assertTrue(control.fetchSemanticsNode().boundsInWindow.bottom <= keyboardTop + 1f)
+        }
+        input.performTextReplacement("Check")
         compose.onNodeWithTag("chat-history").performTouchInput { click(Offset(3f, height * 0.5f)) }
         compose.waitUntil(5_000) { !imeVisible() }
         input.assertIsNotFocused().assertTextContains("Check")

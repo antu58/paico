@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -282,7 +283,7 @@ internal val railPages = listOf(Page.Bots, Page.Projects, Page.Nodes, Page.Skill
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
 
-private val LocalWide = compositionLocalOf { false }
+internal val LocalWide = compositionLocalOf { false }
 private val LocalDetailVisibility = compositionLocalOf<(Boolean) -> Unit> { {} }
 
 @Composable
@@ -312,7 +313,10 @@ fun AppShell(model: AppModel) {
     val holder = rememberSaveableStateHolder()
     val current = model.page
     var detail by remember(current) { mutableStateOf(false) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas).windowInsetsPadding(WindowInsets.statusBars)) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(linear.canvas)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+    ) {
         val wide = maxWidth >= 768.dp
         LaunchedEffect(wide, current) {
             if (wide && current == Page.Search) model.page = Page.Bots
@@ -367,7 +371,7 @@ fun AppShell(model: AppModel) {
                 if (!model.notificationOpen) NotificationToast(model, Modifier.align(Alignment.TopCenter))
             }
         }
-        if (wide) when (userDialog) {
+        when (userDialog) {
             TabletUserAction.Account -> AccountCenter(model, true) { userDialog = null }
             TabletUserAction.Settings -> TabletSettingsDialog(model) { userDialog = null }
             TabletUserAction.SignOut -> SignOutConfirmation(model) { userDialog = null }
@@ -428,7 +432,7 @@ private fun SkiffWebRail(
                 val selected = current == page
                 val title = pageTitle(model, page)
                 Box(
-                    Modifier.size(36.dp)
+                    Modifier.size(44.dp)
                         .clip(LinearTokens.md)
                         .background(if (selected) linear.selected else Color.Transparent)
                         .testTag("rail-${page.name}")
@@ -436,7 +440,7 @@ private fun SkiffWebRail(
                         .semantics { contentDescription = title },
                     contentAlignment = Alignment.Center
                 ) {
-                    PageGlyph(page, size = 18.dp, tint = if (selected) linear.ink else linear.secondary)
+                    PageGlyph(page, size = 21.dp, tint = if (selected) linear.link else linear.secondary)
                     if (page == Page.Bots && unreadChats > 0) {
                         Box(
                             Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)
@@ -466,14 +470,14 @@ private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page
     ) {
         HorizontalDivider(color = linear.border)
         Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             primaryPages.forEach { page ->
                 val selected = current == page
-                val tint = if (selected) linear.ink else linear.secondary
+                val tint = if (selected) linear.link else linear.secondary
                 Column(
-                    Modifier.weight(1f).fillMaxHeight()
+                    Modifier.weight(1f).heightIn(min = 60.dp)
                         .clip(LinearTokens.md)
                         .testTag("nav-${page.name}")
                         .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(page) })
@@ -482,7 +486,7 @@ private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        PageGlyph(page, size = 19.dp, tint = if (selected) linear.link else linear.secondary)
+                        PageGlyph(page, size = 22.dp, tint = tint)
                         if (page == Page.Bots && unreadChats > 0) {
                             Box(
                                 Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-2).dp)
@@ -498,7 +502,6 @@ private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         ),
                         color = tint
@@ -513,7 +516,11 @@ private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page
 fun ErrorBanner(model: AppModel, phoneLogin: Boolean = false) {
     model.error?.let { e ->
         Surface(
-            color = linear.dangerSurface, modifier = Modifier.fillMaxWidth(), shape = LinearTokens.md,
+            color = linear.dangerSurface,
+            modifier = Modifier.fillMaxWidth().then(
+                if (model.signedIn) Modifier.padding(horizontal = 12.dp, vertical = 6.dp) else Modifier
+            ),
+            shape = LinearTokens.md,
             border = BorderStroke(1.dp, linear.danger.copy(alpha = 0.28f)), tonalElevation = 0.dp
         ) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -526,7 +533,7 @@ fun ErrorBanner(model: AppModel, phoneLogin: Boolean = false) {
     }
 }
 
-/** Clean Skiff Web style login screen: pure canvas, compact top-right language switcher, centered hairline card. */
+/** Keep the sign-in form centered and scrollable above the keyboard. */
 @Composable
 fun LoginScreen(model: AppModel) {
     var email by rememberSaveable { mutableStateOf("") }
@@ -554,12 +561,10 @@ fun LoginScreen(model: AppModel) {
     }
     Column(
         Modifier.fillMaxSize().background(linear.canvas)
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .imePadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -571,7 +576,7 @@ fun LoginScreen(model: AppModel) {
                     tonalElevation = 0.dp
                 ) {
                     Row(
-                        Modifier.heightIn(min = 36.dp)
+                        Modifier.heightIn(min = 44.dp)
                             .clickable(enabled = !model.busy) { languageMenu = true }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -593,21 +598,22 @@ fun LoginScreen(model: AppModel) {
                 }
             }
         }
-        Box(
+        BoxWithConstraints(
             Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
+            val framed = maxWidth >= 460.dp
             Surface(
-                modifier = Modifier.widthIn(max = 396.dp).fillMaxWidth(),
-                shape = LinearTokens.lg,
-                color = linear.navigation,
-                border = linearBorder,
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                shape = LinearTokens.xl,
+                color = if (framed) linear.navigation else linear.canvas,
+                border = if (framed) linearBorder else null,
                 tonalElevation = 0.dp
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                    Modifier.fillMaxWidth().padding(if (framed) 28.dp else 0.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
@@ -615,7 +621,7 @@ fun LoginScreen(model: AppModel) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        BrandIcon(Modifier.size(48.dp))
+                        BrandIcon(Modifier.size(56.dp))
                         Text(model.t("派派协作", "PaiCo"), style = MaterialTheme.typography.headlineLarge, color = linear.ink)
                     }
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -629,7 +635,8 @@ fun LoginScreen(model: AppModel) {
                         } else {
                             LinearTextButton(
                                 onClick = { phoneLogin = !phoneLogin; clearCode() },
-                                modifier = Modifier.align(Alignment.End),
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                                colors = ButtonDefaults.textButtonColors(contentColor = linear.link),
                                 enabled = !model.busy
                             ) {
                                 Text(if (phoneLogin) model.t("邮箱登录", "Sign in with email")
@@ -680,7 +687,7 @@ fun LoginScreen(model: AppModel) {
                                     },
                                     enabled = !model.busy && remaining == 0 &&
                                         if (phoneLogin) phone.isNotBlank() else identifier.contains("@") && !identifier.contains(" "),
-                                    modifier = Modifier.height(42.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
@@ -708,7 +715,7 @@ fun LoginScreen(model: AppModel) {
                             LinearPrimaryButton(
                                 onClick = { model.login(identifier, code) },
                                 enabled = !model.busy && codeRequested && !verificationLimited && code.length == 6,
-                                modifier = Modifier.fillMaxWidth().height(44.dp)
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Text(model.t("登录", "Sign in"))
                             }
@@ -756,7 +763,7 @@ fun <T> Choice(
             tonalElevation = 0.dp
         ) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .clickable(enabled = enabled && options.isNotEmpty()) { expanded = true }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -948,7 +955,23 @@ private fun BrandIcon(modifier: Modifier) {
 
 @Composable
 private fun DisplayControls(model: AppModel) {
-    Choice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val paired = maxWidth >= 440.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            maxItemsInEachRow = if (paired) 2 else 1
+        ) {
+            Box(Modifier.weight(1f)) {
+                Choice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage)
+            }
+            Box(Modifier.weight(1f)) { AppearanceChoice(model) }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceChoice(model: AppModel) {
     Choice(
         model.t("主题", "Appearance"), model.display.appearance,
         listOf(
@@ -1060,7 +1083,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     fun back() { val previous = page.back(); if (previous == null) close() else page = previous }
     KeyboardDismissDialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            Modifier.widthIn(max = 600.dp).fillMaxWidth(0.88f).heightIn(max = 560.dp)
+            Modifier.widthIn(max = 608.dp).fillMaxWidth(0.92f).heightIn(max = 600.dp)
                 .testTag("tablet-settings-dialog"),
             shape = LinearTokens.floating,
             color = linear.floating,
@@ -1070,14 +1093,14 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
                     Text(
                         if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings"),
-                        modifier = Modifier.weight(1f).padding(start = if (privacy) 4.dp else 4.dp),
+                        modifier = Modifier.weight(1f).padding(start = 4.dp),
                         style = MaterialTheme.typography.titleLarge,
                         color = linear.ink
                     )
@@ -1090,11 +1113,11 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                 ) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
-                        Text(model.t("通用", "General"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+                        Text(model.t("通用", "General"), color = linear.ink, style = MaterialTheme.typography.titleSmall)
                         DisplayControls(model)
                         UploadTargetSetting(model)
                         HorizontalDivider(color = linear.floatingDivider)
-                        Text(model.t("关于", "About"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+                        Text(model.t("关于", "About"), color = linear.ink, style = MaterialTheme.typography.titleSmall)
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(LinearTokens.md)
                                 .clickable { page = TabletSettingsPage.Privacy }
@@ -1135,17 +1158,18 @@ internal fun UploadTargetSetting(model: AppModel) {
         Text(model.t("文件上传默认接收设备", "Default file receiving device"), color = linear.ink,
             style = MaterialTheme.typography.bodyMedium)
         Box {
-            Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(LinearTokens.md)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
+                .background(if (linear.dark) linear.panel else linear.canvas)
                 .border(1.dp, linear.border, LinearTokens.md)
                 .clickable(enabled = !model.busy) { expanded = true }.testTag("upload-target-picker")
                 .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(selected, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                    color = linear.ink, style = MaterialTheme.typography.bodyMedium)
                 LinearChevronDown()
             }
             LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 (listOf(CLOUD_UPLOAD_TARGET to cloud) + nodes.map { it.node_id to label(it) }).forEach { (target, name) ->
-                    LinearDropdownItem(text = if (target == id) "✓  $name" else name,
+                    LinearDropdownItem(text = name, selected = target == id,
                         modifier = Modifier.testTag("upload-target-$target"),
                         onClick = { expanded = false; model.changeUploadTarget(target) })
                 }
@@ -1170,7 +1194,7 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
         PageTopBar(model, pageTitle(model, Page.Me))
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.widthIn(max = 680.dp).fillMaxHeight().fillMaxWidth()
+                Modifier.widthIn(max = 560.dp).fillMaxHeight().fillMaxWidth()
                     .verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {

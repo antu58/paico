@@ -312,6 +312,8 @@ private struct BlankTapKeyboardDismissal: UIViewRepresentable {
 // MARK: - Login (1:1 aligned with Skiff Web LoginScreen)
 
 struct LoginView: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var wide: Bool { sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad }
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @State private var address = ""
@@ -361,7 +363,7 @@ struct LoginView: View {
                     }
                     .foregroundStyle(SkiffTheme.ink)
                     .padding(.horizontal, 11)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
                     .background(Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -391,7 +393,7 @@ struct LoginView: View {
                                         SkiffInputFrame(focused: focused == .code, minHeight: 44, fill: SkiffTheme.input) {
                                             TextField(p.text("六位验证码", "Six-digit code"), text: $code,
                                                       prompt: Text(p.text("六位验证码", "Six-digit code")).foregroundStyle(SkiffTheme.weak))
-                                                .font(.system(size: 15))
+                                                .font(.callout)
                                                 .monospacedDigit()
                                                 .foregroundStyle(SkiffTheme.ink)
                                                 .textFieldStyle(.plain)
@@ -448,9 +450,16 @@ struct LoginView: View {
                                 .padding(.top, 2)
                             }
                         }
-                        .padding(compactPhoneForm ? 16 : 28)
-                        .frame(maxWidth: 388)
-                        .linearPanel(SkiffTheme.sidebar, radius: 12)
+                        .padding(compactPhoneForm ? 16 : (wide ? 32 : 8))
+                        .frame(maxWidth: wide ? 428 : 396)
+                        .background {
+                            if wide {
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .fill(SkiffTheme.canvas)
+                                    .shadow(color: .black.opacity(0.06), radius: 18, y: 6)
+                                    .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(SkiffTheme.line) }
+                            }
+                        }
                         .padding(.horizontal, 16)
                         .padding(.vertical, compactPhoneForm ? 12 : 20)
                     }
@@ -461,7 +470,7 @@ struct LoginView: View {
                 .scrollIndicators(.hidden)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .background((wide ? SkiffTheme.sidebar : SkiffTheme.canvas).ignoresSafeArea())
         .foregroundStyle(SkiffTheme.ink)
         .onChange(of: identifier) { _, _ in code = ""; invalidPhone = false }
         .onChange(of: phone) { _, _ in invalidPhone = false }
@@ -470,18 +479,18 @@ struct LoginView: View {
     private var signInBrand: some View {
         let layout = compactPhoneForm ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 12))
         return layout {
-            SkiffMark(size: compactPhoneForm ? 24 : 46)
+            SkiffMark(size: compactPhoneForm ? 24 : 58)
             Text(p.text("派派协作", "PaiCo"))
-                .font(.system(size: compactPhoneForm ? 18 : 24, weight: .semibold))
+                .font(.system(size: compactPhoneForm ? 18 : 25, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(SkiffTheme.ink)
         }
         .frame(maxWidth: .infinity)
-        .padding(.bottom, compactPhoneForm ? 8 : 28)
+        .padding(.bottom, compactPhoneForm ? 4 : 20)
     }
 
     private var signInAddress: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 SkiffFieldLabel(phoneMode ? p.text("手机号", "Phone number") : p.text("邮箱", "Email"))
                 Spacer(minLength: 8)
@@ -516,7 +525,7 @@ struct LoginView: View {
                 SkiffInputFrame(focused: focused == .email) {
                     TextField("you@example.com", text: $address,
                               prompt: Text("you@example.com").foregroundStyle(SkiffTheme.weak))
-                        .font(.system(size: 15))
+                        .font(.callout)
                         .foregroundStyle(SkiffTheme.ink)
                         .textFieldStyle(.plain)
                         .textContentType(.emailAddress)
@@ -644,6 +653,37 @@ enum Area: String, CaseIterable, Identifiable {
 
 // MARK: - Unified Workbench Shell (iPad Web-Aligned 3-Pane / iPhone Minimal Shell)
 
+// A floating iPad window draws the system controls over the first custom
+// toolbar. Observe the actual scene so keyboard resizing does not move it.
+@available(iOS 26, *)
+private struct FloatingWindowProbe: UIViewRepresentable {
+    @Binding var floating: Bool
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        view.onChange = { floating = $0 }
+        return view
+    }
+
+    func updateUIView(_ uiView: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        var onChange: ((Bool) -> Void)?
+        private var lastValue: Bool?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let scene = window?.windowScene else { return }
+            let size = scene.effectiveGeometry.coordinateSpace.bounds.size
+            let full = scene.screen.bounds.size
+            let value = size.width < full.width - 1 || size.height < full.height - 1
+            guard value != lastValue else { return }
+            lastValue = value
+            DispatchQueue.main.async { [weak self] in self?.onChange?(value) }
+        }
+    }
+}
+
 struct Workbench: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -691,7 +731,17 @@ struct Workbench: View {
             SessionTab(botID: $0.botID, sessionID: $0.draftSessionId)
         })
     }
-    private var isTablet: Bool { UIDevice.current.userInterfaceIdiom == .pad && SessionTabs.showsTabBar(size: size) }
+    // Use the window's actual width in Stage Manager, including when it changes
+    // without a size-class transition. Reserve room for the composer and drawer.
+    @State private var floatingWindow = false
+    @State private var windowWidth: CGFloat = 0
+    private var isTablet: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && SessionTabs.showsTabBar(size: size)
+            && (windowWidth == 0 || windowWidth >= 700)
+    }
+    private var sidebarWidth: CGFloat {
+        min(304, max(232, (windowWidth * 0.27 + 40).rounded()))
+    }
     private var activePhoneTab: Area { Area.phoneTabs.contains(area) ? area : .me }
     private var showsPhoneTabBar: Bool {
         switch activePhoneTab {
@@ -710,6 +760,12 @@ struct Workbench: View {
                 tabletShell
             } else {
                 phoneShell
+            }
+        }
+        .padding(.top, floatingWindow ? 44 : 0)
+        .background {
+            if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .pad {
+                FloatingWindowProbe(floating: $floatingWindow)
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
@@ -750,8 +806,11 @@ struct Workbench: View {
                 }
             }
         }
-        .onChange(of: size) { _, size in
-            if UIDevice.current.userInterfaceIdiom == .pad && SessionTabs.showsTabBar(size: size) {
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { windowWidth = width }
+        }
+        .onChange(of: isTablet) { _, expanded in
+            if expanded {
                 if area == .me || area == .search { area = .bots }
                 if let destination = botPath.last {
                     let selected = state.chatConversation(state.activeConversation)
@@ -862,7 +921,7 @@ struct Workbench: View {
                 if sidebarOpen {
                     HStack(spacing: 4) {
                         Text(p.text("对话", "Chats"))
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.headline)
                             .foregroundStyle(SkiffTheme.ink)
                             .lineLimit(1)
                             .accessibilityIdentifier("skiff-workspace-title")
@@ -870,7 +929,7 @@ struct Workbench: View {
                         SkiffIconButton(symbol: "line.3.horizontal.decrease",
                                         label: p.text("筛选派派", "Filter Pais"),
                                         active: showsSidebarSearch,
-                                        size: 15, hitSize: 32) {
+                                        size: 15, hitSize: 40) {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 showsSidebarSearch.toggle()
                                 if !showsSidebarSearch { sidebarFilter = "" }
@@ -878,7 +937,7 @@ struct Workbench: View {
                         }
                         SkiffIconButton(symbol: "sidebar.left",
                                         label: p.text("收起左侧栏", "Collapse sidebar"),
-                                        size: 15, hitSize: 32) {
+                                        size: 15, hitSize: 40) {
                             withAnimation(.easeInOut(duration: 0.18)) { sidebarOpen = false }
                         }
                         .accessibilityIdentifier("skiff-toggle-sidebar")
@@ -892,7 +951,7 @@ struct Workbench: View {
                     }
                     .padding(.leading, 14)
                     .padding(.trailing, 8)
-                    .frame(width: 264, height: 48)
+                    .frame(width: sidebarWidth, height: 48)
                     .background(SkiffTheme.sidebar)
                     SkiffHairlineDivider(vertical: true)
                 }
@@ -901,7 +960,7 @@ struct Workbench: View {
                     if !sidebarOpen {
                         SkiffIconButton(symbol: "sidebar.left",
                                         label: p.text("展开左侧栏", "Expand sidebar"),
-                                        size: 15, hitSize: 32) {
+                                        size: 15, hitSize: 40) {
                             withAnimation(.easeInOut(duration: 0.18)) { sidebarOpen = true }
                         }
                         .accessibilityIdentifier("skiff-toggle-sidebar")
@@ -924,7 +983,7 @@ struct Workbench: View {
                     HStack(spacing: 2) {
                         SkiffIconButton(symbol: "plus",
                                         label: p.text("新建会话", "New conversation"),
-                                        size: 16, hitSize: 34) {
+                                        size: 16, hitSize: 44) {
                             if let bot = activeBot { createTabletSession(for: bot.id) }
                         }
                         .disabled(activeBot == nil || state.busy)
@@ -933,7 +992,7 @@ struct Workbench: View {
                         SkiffIconButton(symbol: "sidebar.right",
                                         label: p.text("派派详情", "Pai Details"),
                                         active: memberInspector,
-                                        size: 15, hitSize: 34) {
+                                        size: 15, hitSize: 44) {
                             withAnimation(.easeInOut(duration: 0.2)) { memberInspector.toggle() }
                         }
                         .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
@@ -968,7 +1027,7 @@ struct Workbench: View {
                                       embeddedSidebar: true,
                                       externalSearch: $sidebarFilter)
                     }
-                    .frame(width: 264)
+                    .frame(width: sidebarWidth)
                     .background(SkiffTheme.sidebar)
                     SkiffHairlineDivider(vertical: true)
                 }
@@ -988,10 +1047,10 @@ struct Workbench: View {
             VStack(spacing: 0) {
                 SkiffTopBar(background: SkiffTheme.sidebar, showsDivider: false, leading: {
                     Text(Area.nodes.label(p))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15, hitSize: 34) {
+                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15, hitSize: 44) {
                         Task { await state.refresh() }
                     }
                     .disabled(state.busy)
@@ -1001,7 +1060,7 @@ struct Workbench: View {
                               select: { id, _ in nodePath = [Destination(id: id, conversation: nil)] },
                               embeddedSidebar: true)
             }
-            .frame(width: 264)
+            .frame(width: sidebarWidth)
             .background(SkiffTheme.sidebar)
 
             SkiffHairlineDivider(vertical: true)
@@ -1026,10 +1085,10 @@ struct Workbench: View {
             VStack(spacing: 0) {
                 SkiffTopBar(background: SkiffTheme.sidebar, showsDivider: false, leading: {
                     Text(Area.skills.label(p))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    SkiffIconButton(symbol: "plus", label: p.text("添加技能", "Add skill"), size: 16, hitSize: 34) {
+                    SkiffIconButton(symbol: "plus", label: p.text("添加技能", "Add skill"), size: 16, hitSize: 44) {
                         tabletNewRecord = .skill
                     }
                     .disabled(state.busy)
@@ -1040,7 +1099,7 @@ struct Workbench: View {
                               select: { id, _ in skillSelection = id },
                               embeddedSidebar: true)
             }
-            .frame(width: 264)
+            .frame(width: sidebarWidth)
             .background(SkiffTheme.sidebar)
 
             SkiffHairlineDivider(vertical: true)
@@ -1053,7 +1112,7 @@ struct Workbench: View {
                         VStack(spacing: 0) {
                             SkiffTopBar(showsDivider: false, leading: {
                                 Text(p.text("平台推荐技能", "Recommended skills"))
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.headline)
                                     .foregroundStyle(SkiffTheme.ink)
                             })
                             RecommendedSkillsHome(embeddedHeaderHidden: true)
@@ -1164,14 +1223,26 @@ struct Workbench: View {
 
 private struct TabletIconRail: View {
     @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
     @Binding var area: Area
 
     var body: some View {
-        VStack(spacing: 6) {
+        // A docked keyboard can leave less space than the icon stack needs.
+        GeometryReader { proxy in
+            ScrollView {
+                column.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+        }
+        .frame(width: 60)
+        .background(SkiffTheme.sidebar.ignoresSafeArea(edges: [.top, .bottom, .leading]))
+    }
+
+    private var column: some View {
+        VStack(spacing: 4) {
             Button { area = .bots } label: {
                 SkiffMark(size: 28)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1189,11 +1260,11 @@ private struct TabletIconRail: View {
                 let active = area == entry
                 Button { area = entry } label: {
                     entry.icon.image()
-                        .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
-                        .frame(width: 34, height: 34)
-                        .background(active ? SkiffTheme.selected : Color.clear,
+                        .foregroundStyle(active ? SkiffTheme.accentText : SkiffTheme.muted)
+                        .frame(width: 38, height: 38)
+                        .background(active ? SkiffTheme.accent.opacity(0.12) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .frame(width: 44, height: 40)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1208,9 +1279,6 @@ private struct TabletIconRail: View {
             TabletUserMenu()
                 .padding(.bottom, 10)
         }
-        .frame(width: 52)
-        .frame(maxHeight: .infinity)
-        .background(SkiffTheme.sidebar.ignoresSafeArea(edges: [.top, .bottom, .leading]))
     }
 }
 
@@ -1233,11 +1301,12 @@ private struct PhoneTabBar: View {
                             tab.icon.image()
                                 .frame(height: 22)
                             Text(tab.label(p))
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .font(.caption2.weight(active ? .semibold : .medium))
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                         }
-                        .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
+                        .foregroundStyle(active ? SkiffTheme.accentText : SkiffTheme.muted)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
                         .contentShape(Rectangle())
@@ -1358,13 +1427,13 @@ struct SessionTabBar: View {
                                     HStack(spacing: 6) {
                                         if !temporary { SessionStatusRing(conversation: conversation) }
                                         Text([state.isPendingNewChat(tab.sessionID) ? p.text("草稿", "Draft") : conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
-                                            .font(.system(size: 12.5, weight: active || conversation.unread ? .semibold : .regular))
+                                            .font(.footnote.weight(active || conversation.unread ? .semibold : .regular))
                                             .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
                                             .lineLimit(1)
                                             .frame(maxWidth: 168, alignment: .leading)
                                     }
                                     .padding(.leading, 9)
-                                    .frame(minHeight: 32)
+                                    .frame(minHeight: 40)
                                     .contentShape(Rectangle())
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
@@ -1377,7 +1446,7 @@ struct SessionTabBar: View {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 26, height: 32)
+                                        .frame(width: 36, height: 40)
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel(p.text("关闭会话", "Close conversation") + " · " + conversation.displayTitle(chinese: p.chinese))
@@ -1396,7 +1465,7 @@ struct SessionTabBar: View {
                         }
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
             }
             .onChange(of: tabs.active, initial: true) { _, active in
                 if let active { proxy.scrollTo(active, anchor: .center) }
@@ -1543,48 +1612,7 @@ struct ProfileView: View {
                     // Preferences section
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("偏好设置", "Preferences"))
-                        SkiffGroupedCard {
-                            Menu { LanguagePicker() } label: {
-                                SkiffSurfaceRow(title: p.text("语言", "Language"), leading: {
-                                    Image(systemName: "globe")
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 22)
-                                }, trailing: {
-                                    HStack(spacing: 4) {
-                                        Text(languageLabel)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                        Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(SkiffTheme.weak)
-                                    }
-                                })
-                            }
-                            .buttonStyle(.plain)
-
-                            SkiffHairlineDivider()
-                            Menu { AppearancePicker() } label: {
-                                SkiffSurfaceRow(title: p.text("外观", "Appearance"), leading: {
-                                    Image(systemName: "circle.lefthalf.filled")
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 22)
-                                }, trailing: {
-                                    HStack(spacing: 4) {
-                                        Text(appearanceLabel)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                        Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(SkiffTheme.weak)
-                                    }
-                                })
-                            }
-                            .buttonStyle(.plain)
-                            SkiffHairlineDivider()
-                            UploadTargetSetting()
-                        }
+                        PreferenceRows()
                     }
 
                     // About section
@@ -1602,7 +1630,7 @@ struct ProfileView: View {
                             .buttonStyle(.plain)
 
                             SkiffHairlineDivider()
-                            SkiffLabeledValueRow(label: p.text("版本", "Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                            AppVersionRow()
                         }
                     }
 
@@ -1636,22 +1664,6 @@ struct ProfileView: View {
         .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
             Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
-        }
-    }
-
-    private var languageLabel: String {
-        switch p.language {
-        case .system: p.text("跟随系统", "System")
-        case .zh: "简体中文"
-        case .en: "English"
-        }
-    }
-
-    private var appearanceLabel: String {
-        switch p.appearance {
-        case .system: p.text("跟随系统", "System")
-        case .light: p.text("浅色", "Light")
-        case .dark: p.text("深色", "Dark")
         }
     }
 
@@ -1732,24 +1744,112 @@ struct TabletUserMenu: View {
                 identifierPrefix: "skiff-tablet-rail-avatar",
                 fallbackIcon: .me
             )
-            .frame(width: 44, height: 40)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
         .menuOrder(.fixed)
         .accessibilityLabel(identity)
         .accessibilityIdentifier("skiff-tablet-user-menu")
         .sheet(item: $destination) { selected in
-            NavigationStack {
-                switch selected {
-                case .account: AccountCenterView(sheet: true, showsWorkspaceUsage: true)
-                case .settings: TabletSettingsView()
+            switch selected {
+            case .account:
+                NavigationStack { AccountCenterView(sheet: true, showsWorkspaceUsage: true) }
+                    .presentationDetents([.large])
+            case .settings:
+                if #available(iOS 18, *) {
+                    NavigationStack { TabletSettingsView() }
+                        .presentationSizing(SettingsPresentation())
+                } else {
+                    NavigationStack { TabletSettingsView() }
                 }
             }
-            .presentationDetents([.large])
         }
         .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
             Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
+        }
+    }
+}
+
+private struct AppVersionRow: View {
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        SkiffSurfaceRow(title: p.text("版本", "Version"), leading: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(SkiffTheme.muted)
+                .frame(width: 22)
+        }, trailing: {
+            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(SkiffTheme.muted)
+        })
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PreferenceRows: View {
+    @EnvironmentObject private var p: Preferences
+
+    private var languageLabel: String {
+        switch p.language {
+        case .system: p.text("跟随系统", "System")
+        case .zh: "简体中文"
+        case .en: "English"
+        }
+    }
+
+    private var appearanceLabel: String {
+        switch p.appearance {
+        case .system: p.text("跟随系统", "System")
+        case .light: p.text("浅色", "Light")
+        case .dark: p.text("深色", "Dark")
+        }
+    }
+
+    var body: some View {
+        SkiffGroupedCard {
+            Menu { LanguagePicker() } label: {
+                SkiffSurfaceRow(title: p.text("语言", "Language"), leading: {
+                    Image(systemName: "globe")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .frame(width: 22)
+                }, trailing: {
+                    HStack(spacing: 4) {
+                        Text(languageLabel)
+                            .font(.system(size: 13))
+                            .foregroundStyle(SkiffTheme.muted)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(SkiffTheme.weak)
+                    }
+                })
+            }
+            .buttonStyle(.plain)
+
+            SkiffHairlineDivider()
+            Menu { AppearancePicker() } label: {
+                SkiffSurfaceRow(title: p.text("外观", "Appearance"), leading: {
+                    Image(systemName: "circle.lefthalf.filled")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .frame(width: 22)
+                }, trailing: {
+                    HStack(spacing: 4) {
+                        Text(appearanceLabel)
+                            .font(.system(size: 13))
+                            .foregroundStyle(SkiffTheme.muted)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(SkiffTheme.weak)
+                    }
+                })
+            }
+            .buttonStyle(.plain)
+            SkiffHairlineDivider()
+            UploadTargetSetting()
         }
     }
 }
@@ -1773,12 +1873,16 @@ private struct UploadTargetSetting: View {
                 option(DeviceFileRef.cloud, cloud, selected: selected)
                 ForEach(computers) { node in option(node.id, title(node), selected: selected) }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 11) {
+                    Image(systemName: "arrow.up.doc")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .frame(width: 22)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(p.text("文件上传默认接收设备", "Default file receiving device"))
-                            .font(.system(size: 14)).foregroundStyle(SkiffTheme.ink)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                         Text(selected == DeviceFileRef.cloud ? cloud : current.map(title) ?? p.text("设备不可用", "Device unavailable"))
-                            .font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                            .font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
                     }
                     Spacer(minLength: 4)
                     if saving { ProgressView().controlSize(.mini) }
@@ -1787,7 +1891,7 @@ private struct UploadTargetSetting: View {
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, 14).padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1795,7 +1899,7 @@ private struct UploadTargetSetting: View {
             .accessibilityIdentifier("skiff-upload-target-picker")
             if let error = state.uploadPreferenceError {
                 Text(error).font(.system(size: 12)).foregroundStyle(SkiffTheme.danger)
-                    .padding(.horizontal, 12).padding(.bottom, 8)
+                    .padding(.horizontal, 14).padding(.bottom, 8)
             }
         }
     }
@@ -1812,61 +1916,31 @@ private struct UploadTargetSetting: View {
     }
 }
 
+@available(iOS 18, *)
+private struct SettingsPresentation: PresentationSizing {
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        ProposedViewSize(width: 520, height: 432)
+    }
+}
+
 struct TabletSettingsView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
 
-    private var languageLabel: String {
-        switch p.language {
-        case .system: p.text("跟随系统", "System")
-        case .zh: "简体中文"
-        case .en: "English"
-        }
-    }
-    private var appearanceLabel: String {
-        switch p.appearance {
-        case .system: p.text("跟随系统", "System")
-        case .light: p.text("浅色", "Light")
-        case .dark: p.text("深色", "Dark")
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             SkiffSheetHeader(title: p.text("设置", "Settings"), trailing: {
                 Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
                     .foregroundStyle(SkiffTheme.accentText)
             })
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("通用", "General"))
-                        SkiffGroupedCard {
-                            Menu { LanguagePicker() } label: {
-                                SkiffSurfaceRow(title: p.text("语言", "Language"), trailing: {
-                                    HStack(spacing: 4) {
-                                        Text(languageLabel).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
-                                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
-                                    }
-                                })
-                            }
-                            .buttonStyle(.plain)
-
-                            SkiffHairlineDivider()
-                            Menu { AppearancePicker() } label: {
-                                SkiffSurfaceRow(title: p.text("外观", "Appearance"), trailing: {
-                                    HStack(spacing: 4) {
-                                        Text(appearanceLabel).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
-                                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
-                                    }
-                                })
-                            }
-                            .buttonStyle(.plain)
-                            SkiffHairlineDivider()
-                            UploadTargetSetting()
-                        }
+                        PreferenceRows()
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -1885,11 +1959,11 @@ struct TabletSettingsView: View {
                             .buttonStyle(.plain)
 
                             SkiffHairlineDivider()
-                            SkiffLabeledValueRow(label: p.text("版本", "Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                            AppVersionRow()
                         }
                     }
                 }
-                .padding(20)
+                .padding(24)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
             }

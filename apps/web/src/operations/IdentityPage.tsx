@@ -37,7 +37,7 @@ function Verify({client, pending, close}: {client: AccountClient; pending: Verif
     } catch (cause) { setError(message(cause)); }
     finally { setBusy(false); }
   }
-  return <Modal className="ops-modal" title={t("验证身份", "Verify your identity")} dismissible={!busy}
+  return <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={t("验证身份", "Verify your identity")} dismissible={!busy}
     close={() => {close(); pending.reject(new AccountError(t("已取消", "Canceled")));}}
     onSubmit={event => {event.preventDefault(); void verify(String(new FormData(event.currentTarget).get("code")));}}
     footer={<Button type="submit" appearance="primary" disabled={busy}>{t("确认", "Confirm")}</Button>}>

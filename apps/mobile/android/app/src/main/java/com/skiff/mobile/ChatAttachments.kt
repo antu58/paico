@@ -77,7 +77,7 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
                 }
             },
             enabled = enabled,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(48.dp)
         )
         LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             LinearDropdownItem(text = model.t("相册", "Photo library"), onClick = {

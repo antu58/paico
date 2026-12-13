@@ -152,8 +152,10 @@ async function run() {
             await loc(".chat-scroll .empty .primary").waitFor();
             if(await loc(".bot-panel:visible").count()) {
               await loc(".bot-panel").getByRole("button",{name:t("会话","Chats"),exact:true}).click();
-              await loc(".all-session-row").first().waitFor();
-              assert.equal(await loc(".all-session-text small").first().textContent(),t("暂无消息","No messages"));
+              // Closing a never-sent draft should leave the history empty.
+              await loc(".sessions-empty").waitFor();
+              assert.equal(await loc(".all-session-row").count(),0);
+              assert.equal(await loc(".sessions-empty").textContent(),t("暂无会话","No conversations"));
             }
             await chat("closed-chat-guide");
           }

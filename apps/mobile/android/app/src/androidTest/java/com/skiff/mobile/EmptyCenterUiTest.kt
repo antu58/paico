@@ -137,6 +137,9 @@ class EmptyCenterUiTest {
         compose.runOnIdle { model.openChat("secretary") }
         compose.onNodeWithTag("guide-new-chat").performClick()
         compose.waitUntil(10_000) { !model.busy && model.selection.conversation.isNotBlank() }
+        // The composer requests focus here. Measure after the IME animation, not across two frames.
+        compose.onNodeWithTag("composer-input").assertIsFocused()
+        captureUxScreenshot("empty-center-en-light-draft")
         centered("chat-history-empty", text("Start a conversation"))
         tag("chat-composer").assertIsDisplayed()
     }

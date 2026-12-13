@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Modal } from "../components/overlays";
 import { t, type PanelProps } from "./api";
-import { Button, Field, PageHeader, Refresh, ResponsiveTable, Switch } from "./ui";
+import { Button, Field, PageHeader, Refresh, ResponsiveTable, Status, Switch } from "./ui";
 
 const path = "/push/v1/admin/apps/skiff/channels";
 const channels = [
@@ -54,17 +54,17 @@ export function PushPanel({client, notify, onError}: PanelProps) {
   }
   const headers = [t("通道", "Channel"), t("凭据", "Credentials"), t("状态", "Status"), t("操作", "Actions")];
   return <>
-    <PageHeader title={t("消息推送", "Push notifications")} actions={<Refresh disabled={busy} onClick={() => void load()} />} />
+    <PageHeader loading={busy} title={t("消息推送", "Push notifications")} actions={<Refresh disabled={busy} onClick={() => void load()} />} />
     <ResponsiveTable headers={headers}>{channels.map(channel => {
       const row = configs?.find(item => item.channel === channel.key);
       return <tr key={channel.key}><td data-label={headers[0]}>{channel.name}</td>
         <td data-label={headers[1]}>{!configs ? "—" : row?.credentials_configured ? t("已配置", "Configured") : t("未配置", "Not configured")}</td>
-        <td data-label={headers[2]}>{!configs ? "—" : row?.enabled ? t("已启用", "Enabled") : t("已停用", "Off")}</td>
+        <td data-label={headers[2]}>{!configs ? "—" : <Status active={!!row?.enabled}>{row?.enabled ? t("已启用", "Enabled") : t("已停用", "Off")}</Status>}</td>
         <td data-label={headers[3]}><Button disabled={busy || !configs} onClick={() => {
           setEditing(channel); setEnabled(!!row?.enabled); setClearSandbox(false);
         }}>{t("配置", "Configure")}</Button></td></tr>;
     })}</ResponsiveTable>
-    {editing && <Modal title={editing.name} className="ops-modal" close={() => setEditing(undefined)} dismissible={!busy}
+    {editing && <Modal closeLabel={t("关闭", "Close")} title={editing.name} className="ops-modal" close={() => setEditing(undefined)} dismissible={!busy}
       onSubmit={event => {event.preventDefault(); void save(new FormData(event.currentTarget));}}
       footer={<Button type="submit" appearance="primary" disabled={busy}>{t("保存", "Save")}</Button>}>
       <Switch label={t("启用", "Enabled")} checked={enabled} onChange={setEnabled} />

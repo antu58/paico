@@ -107,8 +107,13 @@ export function SkiffCloudStoragePanel({client, onError, notify}: PanelProps) {
         <td data-label={headers[6]}><Button disabled={busy} onClick={() => edit(row)}>{t("调容", "Resize")}</Button></td>
       </tr>)}</ResponsiveTable>}
     </PaginatedList>
-    {editing && <Modal className="ops-modal" close={() => !busy && setEditing(undefined)} title={user ? t("调整容量", "Resize storage") : t("默认容量", "Default capacity")}>
-      <form className="storage-form" onSubmit={event => {event.preventDefault(); void save(false);}}>
+    {editing && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" close={() => !busy && setEditing(undefined)} title={user ? t("调整容量", "Resize storage") : t("默认容量", "Default capacity")}
+      onSubmit={event => {event.preventDefault(); void save(false);}} footer={<>
+        {user?.custom_quota_bytes != null && <Button appearance="quiet" disabled={busy} onClick={() => void save(true)}>{t("恢复默认", "Restore default")}</Button>}
+        <Button disabled={busy} onClick={() => setEditing(undefined)}>{t("取消", "Cancel")}</Button>
+        <Button type="submit" appearance="primary" disabled={busy}>{t("保存", "Save")}</Button>
+      </>}>
+      <div className="storage-form">
         {user && <div className="storage-user"><span className="ops-strong">{name(user)}</span><span>{t("已用", "Used")} {size(user.used_bytes)} · {user.used_bytes.toLocaleString()} B</span></div>}
         <div className="storage-capacity">
           <Field label={t("容量", "Capacity")} validationMessage={editing.error}>
@@ -125,12 +130,7 @@ export function SkiffCloudStoragePanel({client, onError, notify}: PanelProps) {
           </Field>
         </div>
         <div className="storage-presets">{[1, 2, 5, 10, 20, 50].map(n => <Button key={n} disabled={busy} aria-pressed={Number(editing.value) * units[editing.unit] === n * GiB} onClick={() => setEditing({user, unit: "GiB", value: String(n)})}>{n} GiB</Button>)}</div>
-        <div className="storage-actions">
-          {user?.custom_quota_bytes != null && <Button appearance="quiet" disabled={busy} onClick={() => void save(true)}>{t("恢复默认", "Restore default")}</Button>}
-          <Button disabled={busy} onClick={() => setEditing(undefined)}>{t("取消", "Cancel")}</Button>
-          <Button type="submit" appearance="primary" disabled={busy}>{t("保存", "Save")}</Button>
-        </div>
-      </form>
+      </div>
     </Modal>}
   </>;
 }

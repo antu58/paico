@@ -3,7 +3,7 @@ import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Folder, ListTodo, LoaderCircle, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Folder, FolderPlus, ListTodo, LoaderCircle, Plus, X } from "lucide-react";
 import type { Bot, Node, Project, ProjectActiveTask, ProjectGroup, Workspace, MemberRelation, SkiffApi } from "../api/models";
 import { memberSummary } from "../api/bootstrap";
 import type { Mutate } from "./BotView";
@@ -114,8 +114,8 @@ export function ProjectsGrid({
             aria-label={showTasks?(zh?"项目视图":"Project view"):(zh?"任务视图":"Task view")}>
             {showTasks?<Folder size={15}/>:<ListTodo size={15}/>}<span>{showTasks?(zh?"项目":"Projects"):(zh?"任务":"Tasks")}</span>
           </button>
-          {!showTasks&&<><button className="secondary" onClick={newGroup}>
-            {zh ? "新建项目组" : "New Group"}
+          {!showTasks&&<><button className="secondary new-group" onClick={newGroup} aria-label={zh ? "新建项目组" : "New Group"}>
+            <FolderPlus size={17} /><span>{zh ? "新建项目组" : "New Group"}</span>
           </button>
           <button className="primary" onClick={newProject}>
             <Plus size={15} />

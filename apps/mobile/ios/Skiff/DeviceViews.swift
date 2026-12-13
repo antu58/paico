@@ -121,19 +121,21 @@ struct StorageBreakdown: View {
 struct NodeListRow: View {
     @EnvironmentObject private var p: Preferences
     let node: Node
+    var compact = false
     var body: some View {
         if node.visible {
-            HStack(spacing: 9) {
+            HStack(spacing: 12) {
                 Image(systemName: node.symbol)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(SkiffTheme.muted)
-                    .frame(width: 20)
+                    .frame(width: 24, height: 28)
                     .fixedSize()
                     .accessibilityHidden(true)
                 Text(node.localizedDisplayName(chinese: p.chinese))
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font((compact ? Font.subheadline : .callout).weight(.medium))
                     .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
+                    .lineLimit(compact ? 1 : 2)
+                    .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
                 Circle()

@@ -1440,6 +1440,18 @@ describe("workspace title bar", () => {
     await click(panel.querySelector<HTMLButtonElement>(".tabs button")!);
     expect(panel.querySelector(".member-avatar-field, input, textarea")).toBeNull();
   });
+  it.each(["darwin", "win32"])("preserves %s window controls and a single chat toolbar at 125% zoom", async platform => {
+    const windows = platform === "win32";
+    bridge.desktop = {isDesktop: true, hostname: "Local", runnerStatus: async () => ({running:false,configured:false}),
+      windowChrome: {platform, immersive:true, titleBarHeight:42, controlsSide: windows ? "right" : "left",
+        customWindowControls: windows, insetLeft: windows ? 0 : 80, insetRight:0}} as unknown as DesktopBridge;
+    await render(624);
+    const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
+    expect(titlebar.style.getPropertyValue("--titlebar-inset-left")).toBe(windows ? "0px" : "80px");
+    expect(titlebar.querySelectorAll(".window-controls button")).toHaveLength(windows ? 3 : 0);
+    expect(titlebar.querySelector(".session-tabs")).toBeNull();
+    expect(host.querySelector(".mobile-list-button")).not.toBeNull();
+  });
   it.each([['left', 'darwin', 80, 0], ['right', 'win32', 0, 0]] as const)("reserves the %s window-controls inset and syncs resolved theme", async (side, platform, left, right) => {
     const setTitleBarTheme = vi.fn().mockResolvedValue(undefined);
     bridge.desktop = { isDesktop: true, hostname: "Local", runnerStatus: async () => ({running: false, configured: false}), windowChrome: {platform, immersive: true, titleBarHeight: 42, controlsSide: side, customWindowControls: platform === "win32", insetLeft: left, insetRight: right}, setTitleBarTheme } as unknown as DesktopBridge;

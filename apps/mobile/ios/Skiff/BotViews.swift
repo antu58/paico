@@ -329,33 +329,33 @@ struct BotChat: View {
             if showsConversationToolbar {
                 SkiffTopBar(leading: {
                     if showsBackButton {
-                        SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
+                        SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back"), hitSize: 44) { dismiss() }
                             .accessibilityIdentifier("skiff-nav-back")
                     }
                     Text(headerTitle)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
                 }, trailing: {
                     HStack(spacing: 2) {
                         if let current, state.isPendingNewChat(current.id) {
-                            SkiffIconButton(symbol: "xmark", label: p.text("关闭草稿", "Close draft"), size: 14, hitSize: 34) {
+                            SkiffIconButton(symbol: "xmark", label: p.text("关闭草稿", "Close draft"), size: 14, hitSize: 44) {
                                 if state.newChatDraft(for: current.id) != nil { state.discardNewChat(current.id) }
                                 else { _ = state.collapseConversation(current.id) }
                                 choose(nil)
                             }
                         } else if let current, current.connector_kind != nil, current.closed_at == nil {
-                            SkiffIconButton(symbol: "archivebox", label: p.text("关闭会话", "Close conversation"), size: 15, hitSize: 34) {
+                            SkiffIconButton(symbol: "archivebox", label: p.text("关闭会话", "Close conversation"), size: 15, hitSize: 44) {
                                 if current.requiresCloseConfirmation { closingChannel = current }
                                 else { close(current) }
                             }
                             .accessibilityIdentifier("skiff-close-connector-session")
                         }
-                        SkiffIconButton(symbol: "square.and.pencil", label: p.text("新建会话", "New conversation"), size: 15, hitSize: 34, action: createConversation)
+                        SkiffIconButton(symbol: "square.and.pencil", label: p.text("新建会话", "New conversation"), size: 15, hitSize: 44, action: createConversation)
                             .disabled(state.busy || preparing)
                             .accessibilityIdentifier("skiff-chat-new-conversation")
-                        SkiffIconButton(symbol: "info.circle", label: p.text("派派详情", "Pai Details"), size: 16, hitSize: 34) {
+                        SkiffIconButton(symbol: "info.circle", label: p.text("派派详情", "Pai Details"), size: 16, hitSize: 44) {
                             detailsSheet = true
                         }
                         .accessibilityIdentifier("skiff-chat-member-details")
@@ -369,9 +369,9 @@ struct BotChat: View {
                 } else {
                     CenteredPanel {
                         VStack(spacing: 14) {
-                            MemberAvatar(bot: bot, size: 64)
+                            MemberAvatar(bot: bot, size: 56)
                             Text(p.text("开始一段新对话", "Start a conversation"))
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.headline)
                                 .foregroundStyle(SkiffTheme.ink)
                         }
                     }
@@ -407,7 +407,7 @@ struct BotChat: View {
         .navigationDestination(isPresented: $detailsSheet) {
             VStack(spacing: 0) {
                 SkiffTopBar(leading: {
-                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { detailsSheet = false }
+                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back"), hitSize: 44) { detailsSheet = false }
                         .accessibilityIdentifier("skiff-nav-back")
                 }, center: {
                     Text(bot.displayName(chinese: p.chinese))
@@ -610,22 +610,22 @@ struct BotChat: View {
                                         HStack(spacing: 6) {
                                             if let source = message.source?.label(p) {
                                                 Text(source)
-                                                    .font(.system(size: 12, weight: .medium))
+                                                    .font(.footnote.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .accessibilityIdentifier("skiff-message-source-" + message.id)
                                             } else {
                                                 Text(message.user ? p.text("你", "You") : bot.displayName(chinese: p.chinese))
-                                                    .font(.system(size: 12, weight: .medium))
+                                                    .font(.footnote.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
                                             }
                                             if message.user && message.status == "queued" {
                                                 Label(p.text("排队中", "Queued"), systemImage: "clock")
-                                                    .font(.system(size: 11.5))
+                                                    .font(.caption)
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .accessibilityIdentifier("skiff-queued-" + message.id)
                                             } else if message.interrupted == true {
                                                 Label(p.text("已停止", "Stopped"), systemImage: "stop.circle")
-                                                    .font(.system(size: 11.5))
+                                                    .font(.caption)
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .accessibilityIdentifier("skiff-stopped-" + message.id)
                                             }
@@ -633,7 +633,7 @@ struct BotChat: View {
                                     }
                                     if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content)
-                                            .font(.system(size: 14.5))
+                                            .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
                                     }
                                     ForEach(message.attachments ?? []) { AttachmentRow(attachment: $0) }
@@ -692,7 +692,7 @@ struct BotChat: View {
                                             .foregroundStyle(SkiffTheme.muted)
                                             .accessibilityIdentifier("skiff-queue-cancel-" + message.id)
                                         }
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.footnote.weight(.medium))
                                         .buttonStyle(.plain)
                                         .disabled(state.queueActions.contains(message.id))
                                     }
@@ -700,19 +700,20 @@ struct BotChat: View {
                                         PendingItemCard(item: item)
                                     }
                                 }
-                                .padding(message.user ? 12 : 0)
+                                .padding(.horizontal, message.user ? 14 : 0)
+                                .padding(.vertical, message.user ? 11 : 0)
                                 .background(message.user ? SkiffTheme.card : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 .overlay {
                                     if message.user {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
                                             .strokeBorder(SkiffTheme.line, lineWidth: 1)
                                             .allowsHitTesting(false)
                                     }
                                 }
                                 .overlay {
                                     if searchHighlight?.messageID == message.id {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
                                             .strokeBorder(SkiffTheme.accent, lineWidth: 1.5)
                                             .padding(message.user ? 0 : -4)
                                             .allowsHitTesting(false)
@@ -733,7 +734,7 @@ struct BotChat: View {
                             MemberAvatar(bot: bot, size: 28)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(bot.displayName(chinese: p.chinese))
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.footnote.weight(.medium))
                                     .foregroundStyle(SkiffTheme.muted)
                                 ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
                             }
@@ -742,8 +743,8 @@ struct BotChat: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 16)
-                .frame(maxWidth: 760, alignment: .leading)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 772, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .bottom) {
                     Color.clear.frame(height: 1).id("chat-bottom")
@@ -825,7 +826,7 @@ struct BotChat: View {
                                     .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 6))
                             }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(slot.filename).lineLimit(1).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.ink)
+                                Text(slot.filename).lineLimit(1).font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                                 Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
                                     .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
                                 if slot.attachment?.deleting == true {
@@ -853,7 +854,7 @@ struct BotChat: View {
             }
             .padding(.horizontal, 16)
         }
-        .frame(maxWidth: 760)
+        .frame(maxWidth: 772)
         .frame(maxWidth: .infinity)
         .frame(minHeight: 52)
         .accessibilityIdentifier("skiff-chat-attachment-drafts")
@@ -884,7 +885,7 @@ struct BotChat: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
             VStack(spacing: 6) {
-                HStack(alignment: .center, spacing: 4) {
+                HStack(alignment: .bottom, spacing: 2) {
                     Menu {
                         Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") {
                             pickerScope = state.captureUpload(botID: bot.id, sessionID: selected)
@@ -913,12 +914,12 @@ struct BotChat: View {
                         }
                     } label: {
                         if preparing {
-                            ProgressView().frame(width: 40, height: 40)
+                            ProgressView().frame(width: 44, height: 44)
                         } else {
                             Image(systemName: "plus")
                                 .font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 40, height: 40)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                     }
@@ -929,12 +930,12 @@ struct BotChat: View {
                     TextField(p.text("发送消息", "Message"), text: draft,
                               prompt: Text(p.text("发送消息", "Message")).foregroundStyle(SkiffTheme.weak),
                               axis: .vertical)
-                        .font(.system(size: 14.5))
+                        .font(.callout)
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1...5)
                         .textFieldStyle(.plain)
                         .focused($composerFocused)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 12)
                         .accessibilityIdentifier("skiff-chat-composer")
                         .disabled(state.newChatDraft(for: selected)?.submitting == true)
 
@@ -949,7 +950,7 @@ struct BotChat: View {
                                     .frame(width: 30, height: 30)
                                     .background(SkiffTheme.hover, in: Circle())
                                     .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                                    .frame(width: 40, height: 40)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -968,7 +969,7 @@ struct BotChat: View {
                                 .frame(width: 32, height: 32)
                                 .background(SkiffTheme.composerStopBg, in: Circle())
                                 .opacity(state.stoppingTurns.contains(turn) ? 0.55 : 1)
-                                .frame(width: 40, height: 40)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -983,7 +984,7 @@ struct BotChat: View {
                                 .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
                                 .frame(width: 32, height: 32)
                                 .background(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg, in: Circle())
-                                .frame(width: 40, height: 40)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -993,9 +994,9 @@ struct BotChat: View {
                     }
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .linearPanel(SkiffTheme.card, radius: 13, border: composerFocused ? SkiffTheme.accentFocus : SkiffTheme.line, width: composerFocused ? 1.5 : 1)
+            .padding(4)
+            .linearPanel(SkiffTheme.input, radius: 22, border: composerFocused ? SkiffTheme.accentFocus : SkiffTheme.lineStrong, width: composerFocused ? 1.5 : 1)
+            .shadow(color: Color.black.opacity(0.06), radius: 5, y: 2)
             .frame(maxWidth: 740)
         }
         .animation(.easeInOut(duration: 0.18), value: currentMemorySaveHint)
@@ -1004,7 +1005,7 @@ struct BotChat: View {
         .onChange(of: current?.id) { _, _ in showingRunningConversations = false }
         .padding(.horizontal, 14)
         .padding(.top, 6)
-        .padding(.bottom, 12)
+        .padding(.bottom, composerFocused ? 8 : 12)
         .frame(maxWidth: .infinity)
         .background(SkiffTheme.canvas)
     }
@@ -2032,17 +2033,19 @@ private struct PendingItemCard: View {
     let item: Item
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(item.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
-            if !item.description.isEmpty { Text(item.description).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted) }
+            Text(item.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
+            if !item.description.isEmpty { Text(item.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
             HStack(spacing: 10) {
-                SkiffPrimaryButton(title: p.text("确认", "Confirm"), compact: true) {
+                SkiffPrimaryButton(title: p.text("确认", "Confirm")) {
                     Task { _ = await state.updateItem(item, status: "done", decision: p.text("确认", "Confirmed")) }
                 }
                 .disabled(state.busy)
                 NavigationLink { ItemDetail(item: item) } label: {
                     Text(p.text("查看详情", "View details"))
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(SkiffTheme.accentText)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -2198,7 +2201,7 @@ struct MarkdownText: View {
                 }
             }
         }
-        .lineSpacing(reading ? 4 : 2)
+        .lineSpacing(reading ? 4 : 3)
         .environment(\.openURL, OpenURLAction { NativeMarkdown.safeLink($0) ? .systemAction : .discarded })
     }
 }

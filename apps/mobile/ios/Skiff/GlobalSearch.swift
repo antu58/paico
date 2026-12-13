@@ -327,7 +327,7 @@ struct GlobalSearchButton: View {
                     .frame(width: 34, height: 34)
                     .background(state.showsGlobalSearch ? SkiffTheme.selected : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .frame(width: 44, height: 40)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             } else {
                 Area.search.icon.image(size: 18)

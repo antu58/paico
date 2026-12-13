@@ -1,5 +1,11 @@
 package com.skiff.mobile
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
@@ -36,6 +42,43 @@ class SessionTabsUiTest {
             captureUxScreenshot("pai-details-${language.name}")
             toggle.performClick()
             compose.onNodeWithTag("member-details-sidebar").assertDoesNotExist()
+        }
+    }
+
+    @Test fun tabletResizeKeepsConversationAndDraft() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val width = mutableStateOf(1200.dp)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                LinearTheme(dark = false) {
+                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model) }
+                }
+            }
+        }
+        org.junit.Assume.assumeTrue(compose.onAllNodesWithTag("rail-Bots").fetchSemanticsNodes().isNotEmpty())
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
+        val draft = "Compare the release notes. 保留这段未发送的草稿。"
+        val input = compose.onNodeWithTag("composer-input")
+        input.performTextReplacement(draft)
+        compose.runOnIdle { width.value = 800.dp }
+        compose.onNodeWithTag("tablet-member-details").performClick()
+        compose.onNodeWithTag("member-list").assertDoesNotExist()
+        compose.onNodeWithTag("chat-pane").assertWidthIsAtLeast(400.dp)
+        compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
+        compose.onNodeWithTag("tablet-member-details").performClick()
+        compose.onNodeWithTag("member-list").assertIsDisplayed()
+        for (next in listOf(640.dp, 360.dp, 800.dp, 1200.dp)) {
+            compose.runOnIdle { width.value = next }
+            if (next < 768.dp) compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
+            else compose.onNodeWithTag("session-tab-bar").assertIsDisplayed()
+            input.assertIsDisplayed().assertTextContains(draft)
+            compose.onNodeWithTag("composer-send").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithTag("chat-history").assertIsDisplayed()
+            compose.runOnIdle { assertEquals("s-1", model.viewedConversation) }
         }
     }
 
@@ -202,7 +245,7 @@ class SessionTabsUiTest {
         fun aligned(expected: Float, actual: Float) = assertEquals(expected, actual, 1f)
         val chat = bounds("chat-pane")
         val tabs = bounds("session-tab-bar")
-        val leftDivider = bounds("member-list-divider")
+        val listVisible = compose.onAllNodesWithTag("member-list-divider").fetchSemanticsNodes().isNotEmpty()
         val add = bounds("tablet-new-chat")
         val toggle = bounds("tablet-member-details")
         val bell = bounds("notification-bell")
@@ -212,10 +255,17 @@ class SessionTabsUiTest {
         val composer = bounds("chat-composer")
         aligned(chat.left, tabs.left)
         aligned(chat.top, tabs.bottom)
-        aligned(tabs.top, leftDivider.top)
-        aligned(chat.bottom, leftDivider.bottom)
-        aligned(chat.left, leftDivider.right)
-        aligned(tabs.bottom, bounds("member-list").top)
+        if (listVisible) {
+            val leftDivider = bounds("member-list-divider")
+            aligned(tabs.top, leftDivider.top)
+            aligned(chat.bottom, leftDivider.bottom)
+            aligned(chat.left, leftDivider.right)
+            aligned(tabs.bottom, bounds("member-list").top)
+        } else {
+            assertTrue(expanded)
+            compose.onNodeWithTag("member-list").assertDoesNotExist()
+            compose.onNodeWithTag("chat-pane").assertWidthIsAtLeast(400.dp)
+        }
         aligned(tabs.bottom, history.top)
         aligned(chat.left, history.left)
         aligned(chat.right, history.right)
@@ -233,7 +283,7 @@ class SessionTabsUiTest {
             val detailHeader = bounds("member-details-top-bar")
             val detailBody = bounds("member-details")
             aligned(tabs.bottom, rightDivider.top)
-            aligned(leftDivider.bottom, rightDivider.bottom)
+            aligned(chat.bottom, rightDivider.bottom)
             aligned(chat.right, rightDivider.left)
             aligned(rightDivider.right, sidebar.left)
             aligned(sidebar.left, detailHeader.left)

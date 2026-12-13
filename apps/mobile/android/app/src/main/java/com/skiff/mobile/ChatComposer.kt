@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -126,11 +127,15 @@ internal fun ChatComposer(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxWidth().background(linear.canvas).testTag("chat-composer")
-            .padding(horizontal = 14.dp, vertical = 10.dp).imePadding(),
+            .imePadding().padding(horizontal = if (LocalWide.current) 24.dp else 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
+        // Use the actual pane after IME and system insets. Long drafts scroll inside the field.
+        val inputStyle = MaterialTheme.typography.bodyLarge
+        val lineHeight = with(LocalDensity.current) { inputStyle.lineHeight.toDp() }
+        val maxDraftLines = ((maxHeight * 0.24f) / lineHeight).toInt().coerceIn(1, 5)
         Column(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -170,15 +175,15 @@ internal fun ChatComposer(
             }
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame"),
-                shape = LinearTokens.lg,
-                color = linear.panel,
+                shape = LinearTokens.xl,
+                color = if (linear.dark) linear.panel else linear.canvas,
                 border = BorderStroke(
                     if (focused) 1.5.dp else 1.dp,
-                    if (focused) LinearTokens.accentPressed else linear.border
+                    if (focused) linear.link else linear.strongBorder
                 ),
                 tonalElevation = 0.dp
             ) {
-                Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     model.uploadError(conversation.id)?.let {
                         Text(it, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
                             .testTag("chat-file-upload-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
@@ -193,19 +198,19 @@ internal fun ChatComposer(
                         key(target) {
                             BasicTextField(
                                 value = input, onValueChange = update, readOnly = submitting,
-                                modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
-                                maxLines = 5,
+                                maxLines = maxDraftLines,
                                 interactionSource = interactions,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = linear.ink),
+                                textStyle = inputStyle.copy(color = linear.ink),
                                 cursorBrush = SolidColor(LinearTokens.accent),
                                 decorationBox = { field ->
                                     Box(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 2.dp), contentAlignment = Alignment.CenterStart) {
                                         if (input.isBlank()) {
                                             Text(
                                                 model.t("输入消息", "Message"),
-                                                color = linear.weak,
-                                                style = MaterialTheme.typography.bodyMedium
+                                                color = linear.secondary,
+                                                style = inputStyle
                                             )
                                         }
                                         field()
@@ -217,7 +222,7 @@ internal fun ChatComposer(
                             IconButton(
                                 onClick = { model.stopChat(conversation.id, activeTurn) },
                                 enabled = stopEnabled,
-                                modifier = Modifier.size(40.dp).testTag("composer-stop")
+                                modifier = Modifier.size(48.dp).testTag("composer-stop")
                                     .semantics { contentDescription = model.t("停止生成", "Stop") }
                             ) {
                                 Box(
@@ -234,7 +239,7 @@ internal fun ChatComposer(
                             IconButton(
                                 onClick = { send(false) },
                                 enabled = canSend,
-                                modifier = Modifier.size(40.dp).testTag("composer-send")
+                                modifier = Modifier.size(48.dp).testTag("composer-send")
                                     .semantics { contentDescription = model.t("发送", "Send") }
                             ) {
                                 val tint = if (canSend) linear.composerSendFg else linear.composerSendDisabledFg
@@ -247,7 +252,7 @@ internal fun ChatComposer(
                                         // Draw in the circle's own layer so a theme
                                         // switch cannot leave the child glyph undrawn.
                                         .drawBehind {
-                                            val iconSize = 16.dp.toPx()
+                                            val iconSize = 20.dp.toPx()
                                             val x = size.width / 2
                                             val top = size.height / 2 - iconSize * 0.28f
                                             val bottom = size.height / 2 + iconSize * 0.28f

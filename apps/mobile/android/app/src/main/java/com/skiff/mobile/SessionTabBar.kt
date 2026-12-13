@@ -14,9 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -95,7 +97,8 @@ internal fun SessionTabBar(
     val tabs = model.sessionTabs(now)
     val sessions = model.book.sessions.associateBy { it.id }
     val listState = rememberLazyListState()
-    LaunchedEffect(tabs.active, tabs.entries, details) {
+    val viewportWidth by remember { derivedStateOf { listState.layoutInfo.viewportSize.width } }
+    LaunchedEffect(tabs.active, tabs.entries, details, viewportWidth) {
         val index = tabs.entries.indexOf(tabs.active)
         if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none {
                 it.index == index &&
@@ -122,8 +125,18 @@ internal fun SessionTabBar(
                 )
             }
         } else {
+            val edge = linear.navigation
             LazyRow(
-                Modifier.weight(1f).testTag("session-tabs-scroll"),
+                Modifier.weight(1f).testTag("session-tabs-scroll").drawWithContent {
+                    drawContent()
+                    val fade = 14.dp.toPx()
+                    if (listState.canScrollBackward) drawRect(
+                        Brush.horizontalGradient(listOf(edge, Color.Transparent), endX = fade)
+                    )
+                    if (listState.canScrollForward) drawRect(
+                        Brush.horizontalGradient(listOf(Color.Transparent, edge), startX = size.width - fade)
+                    )
+                },
                 state = listState,
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -138,7 +151,7 @@ internal fun SessionTabBar(
                         }
                         Row(
                             Modifier.widthIn(min = 112.dp, max = 204.dp)
-                                .height(32.dp)
+                                .heightIn(min = 38.dp)
                                 .clip(LinearTokens.md)
                                 .background(if (active) linear.selected else Color.Transparent)
                                 .testTag("session-tab-${session.id}")
@@ -179,7 +192,7 @@ internal fun SessionTabBar(
                             }
                             // Foundation clickable avoids Material3 parent/child semantics invalidation on removal.
                             Box(
-                                Modifier.size(26.dp).clip(LinearTokens.xs)
+                                Modifier.size(34.dp).clip(LinearTokens.sm)
                                     .testTag("session-tab-close-${session.id}")
                                     .clickable(role = Role.Button, onClick = { onClose(tab) })
                                     .semantics {
@@ -188,7 +201,7 @@ internal fun SessionTabBar(
                                 contentAlignment = Alignment.Center
                             ) {
                                 val closeTint = if (active) linear.secondary else linear.weak
-                                Canvas(Modifier.size(11.dp)) {
+                                Canvas(Modifier.size(13.dp)) {
                                     val stroke = 1.4.dp.toPx()
                                     drawLine(closeTint, Offset(size.width * 0.2f, size.height * 0.2f), Offset(size.width * 0.8f, size.height * 0.8f), stroke, StrokeCap.Round)
                                     drawLine(closeTint, Offset(size.width * 0.8f, size.height * 0.2f), Offset(size.width * 0.2f, size.height * 0.8f), stroke, StrokeCap.Round)
@@ -204,7 +217,7 @@ internal fun SessionTabBar(
             glyph = "+",
             description = model.t("新建会话", "New conversation"),
             onClick = model::addConversation,
-            modifier = Modifier.size(36.dp).testTag("tablet-new-chat")
+            modifier = Modifier.size(42.dp).testTag("tablet-new-chat")
         )
         Spacer(Modifier.width(2.dp))
         MemberDetailsToggle(model, details = details, onClick = onDetails)
@@ -216,7 +229,7 @@ internal fun SessionTabBar(
 private fun TabletPaneTopBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Column(modifier.fillMaxWidth().background(linear.navigation)) {
         Row(
-            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = content
         )
@@ -227,7 +240,7 @@ private fun TabletPaneTopBar(modifier: Modifier = Modifier, content: @Composable
 @Composable
 private fun MemberDetailsToggle(model: AppModel, details: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(36.dp)
+        Modifier.size(42.dp)
             .clip(LinearTokens.sm)
             .background(if (details) linear.selected else Color.Transparent)
             .testTag("tablet-member-details")

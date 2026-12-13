@@ -1636,7 +1636,7 @@ function App() {
           <AppIcon theme={resolvedTheme} />
         </div>
         <h2>{lang === "zh" ? "派派协作" : "PaiCo"}</h2>
-        <p>{error || (lang === "zh" ? "正在连接工作台…" : "Connecting to workspace…")}</p>
+        <p role={error ? "alert" : "status"}>{error || (lang === "zh" ? "正在连接工作台…" : "Connecting to workspace…")}</p>
         {error && (
           <button className="primary" onClick={() => void load()}>
             {lang === "zh" ? "重试" : "Retry"}
@@ -1855,7 +1855,17 @@ function App() {
         (!desktop ? " browser-shell" : "")
       }
     >
-      {!mobile && (desktop || page === "bots") && <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme} sidebarOpen={sidebarOpen} newMember={()=>setCreation("bot")} toggleSidebar={page==="bots"?()=>setSidebarOpen(v=>!v):undefined} openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds} bots={state.bots} activeSessionId={session?.session_id} bot={page === "bots" ? bot : undefined} panelOpen={panel} newSession={() => void newSession()} togglePanel={() => setPanel(v => !v)} selectSession={selectSession} closeSession={closeSessionTab} />}
+      {/* Desktop zoom can put the renderer below the phone breakpoint.
+          Keep the drag strip and system buttons above the compact header. */}
+      {(mobile ? desktop?.windowChrome?.immersive : desktop || page === "bots") &&
+        <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme}
+          sidebarOpen={sidebarOpen} newMember={()=>setCreation("bot")}
+          toggleSidebar={!mobile && page==="bots" ? ()=>setSidebarOpen(v=>!v) : undefined}
+          openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
+          bots={state.bots} activeSessionId={session?.session_id}
+          bot={!mobile && page === "bots" ? bot : undefined} panelOpen={panel}
+          newSession={() => void newSession()} togglePanel={() => setPanel(v => !v)}
+          selectSession={selectSession} closeSession={closeSessionTab} />}
       <nav className="rail" aria-label="主导航">
         {!desktop && !mobile && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
         <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>

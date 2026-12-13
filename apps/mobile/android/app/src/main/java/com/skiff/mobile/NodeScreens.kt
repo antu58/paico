@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
@@ -178,10 +179,14 @@ internal fun NodeTypeIcon(node: Node, modifier: Modifier = Modifier.size(22.dp))
             drawLine(color, point(x, y), point(a, b), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
         when (node.device_type) {
             "cloud" -> {
-                drawCircle(color, 4.6f * s, point(7f, 13.5f), style = Stroke(1.5f * s))
-                drawCircle(color, 5.5f * s, point(12f, 9.5f), style = Stroke(1.5f * s))
-                drawCircle(color, 4.5f * s, point(17.5f, 13.5f), style = Stroke(1.5f * s))
-                line(7f, 18f, 17.5f, 18f)
+                val cloud = Path().apply {
+                    moveTo(7f * s, 19f * s)
+                    cubicTo(0.5f * s, 19f * s, 0.5f * s, 9.4f * s, 6.3f * s, 9.1f * s)
+                    cubicTo(7.6f * s, 2f * s, 18.1f * s, 2.8f * s, 18.6f * s, 10.2f * s)
+                    cubicTo(24f * s, 11.4f * s, 22.8f * s, 19f * s, 17.7f * s, 19f * s)
+                    close()
+                }
+                drawPath(cloud, color, style = Stroke(1.6f * s))
             }
             "browser" -> {
                 drawCircle(color, 9.5f * s, point(12f, 12f), style = Stroke(1.6f * s))

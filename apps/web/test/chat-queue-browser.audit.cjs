@@ -2,7 +2,7 @@
 // isolated loopback URL and build apps/desktop. NODE_PATH must resolve Playwright.
 const { chromium, _electron } = require("playwright");
 const assert = require("node:assert/strict");
-const { mkdirSync } = require("node:fs");
+const { mkdirSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../desktop/test/auth-session-harness.cjs");
 const electronPath = require("../../desktop/node_modules/electron");
@@ -63,7 +63,8 @@ async function flow(page,theme,lang,prefix) {
   await inside(stop());await inside(interrupt());await inside(send());await snap("active-compose");
   await input.press("Enter");
   await queued(cancelText).waitFor();
-  await page.locator('.composer input[type=file]').setInputFiles({name:"release-notes.txt",mimeType:"text/plain",buffer:Buffer.from("Local UI audit fixture")});
+  if (prefix.startsWith("electron")) await page.locator(".composer-attach").click();
+  else await page.locator('.composer input[type=file]').setInputFiles({name:"release-notes.txt",mimeType:"text/plain",buffer:Buffer.from("Local UI audit fixture")});
   await page.locator(".composer").getByText("release-notes.txt",{exact:true}).waitFor();
   await sendText(nextText);await queued(nextText).waitFor();
   const nextId=await queued(nextText).getAttribute("data-message-id");
@@ -117,6 +118,12 @@ async function flow(page,theme,lang,prefix) {
       app=await _electron.launch({executablePath:electronPath,args:[resolve(__dirname,"../../desktop"),"--user-data-dir="+userData],
         env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(userData,"nonexistent-runner")},timeout:30000});
       await assertDesktopUserData(app,userData);
+      // Electron uses a native picker. Only return a file in this test profile.
+      const sample = join(userData,"release-notes.txt");
+      writeFileSync(sample,"Local UI audit fixture");
+      await app.evaluate(({dialog},file) => {
+        dialog.showOpenDialog = async () => ({canceled:false,filePaths:[file]});
+      },sample);
       const page=await app.firstWindow();
       await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
       const width=lang==="zh"?1440:1024;

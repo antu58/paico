@@ -366,7 +366,7 @@ struct WorkspaceList: View {
                     .accessibilityIdentifier("skiff-nav-back")
             }
             Text(area.label(p))
-                .font(.system(size: 17, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(SkiffTheme.ink)
                 .lineLimit(1)
                 .accessibilityIdentifier("skiff-workspace-title")
@@ -377,7 +377,7 @@ struct WorkspaceList: View {
                     SkiffIconButton(symbol: filterStyle ? "line.3.horizontal.decrease" : "magnifyingglass",
                                     label: filterStyle ? p.text("筛选", "Filter") : p.text("搜索", "Search"),
                                     active: showsSearchBar,
-                                    size: 15, hitSize: 34) {
+                                    size: 15, hitSize: 44) {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             showsSearchBar.toggle()
                             if !showsSearchBar { searchBinding.wrappedValue = "" }
@@ -389,7 +389,7 @@ struct WorkspaceList: View {
                     if isRoot && select == nil && !tabletRoot { NotificationBell() }
                     add(.member, title: p.text("新建派派", "New Pai"))
                 case .projects:
-                    SkiffIconButton(symbol: "checklist", label: p.text("任务", "Tasks"), size: 15, hitSize: 34) {
+                    SkiffIconButton(symbol: "checklist", label: p.text("任务", "Tasks"), size: 15, hitSize: 44) {
                         showsProjectTasks = true
                     }
                     .accessibilityIdentifier("skiff-project-all-tasks")
@@ -400,7 +400,7 @@ struct WorkspaceList: View {
                         Image(systemName: "plus")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(SkiffTheme.muted)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .disabled(state.busy)
@@ -408,7 +408,7 @@ struct WorkspaceList: View {
                 case .skills:
                     add(.skill, title: p.text("添加技能", "Add skill"))
                 case .nodes:
-                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15, hitSize: 34) {
+                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15, hitSize: 44) {
                         Task { await state.refresh() }
                     }
                     .disabled(state.busy)
@@ -505,7 +505,8 @@ struct WorkspaceList: View {
                         MemberAvatar(bot: bot, size: avatarSize)
                         HStack(spacing: 6) {
                             Text(bot.displayName(chinese: p.chinese))
-                                .font(.system(size: embeddedSidebar ? 14 : 14.5, weight: .semibold))
+                                .font((embeddedSidebar ? Font.subheadline : .callout).weight(.semibold))
+                                .minimumScaleFactor(0.92)
                                 .foregroundStyle(SkiffTheme.ink)
                                 .lineLimit(1)
                             if pending != nil {
@@ -603,7 +604,7 @@ struct WorkspaceList: View {
     }
     private func includes(_ value: String) -> Bool { search.isEmpty || value.localizedCaseInsensitiveContains(search) }
     private func add(_ type: NewRecord, title: String) -> some View {
-        SkiffIconButton(symbol: "plus", label: title, size: 16, hitSize: type == .member ? SidebarGeometry.controlWidth : 34) {
+        SkiffIconButton(symbol: "plus", label: title, size: 16, hitSize: SidebarGeometry.controlWidth) {
             newRecord = type
         }
         .disabled(state.busy)
@@ -612,7 +613,7 @@ struct WorkspaceList: View {
     private func nodeTarget(_ node: Node) -> some View {
         let isSelected = selected == node.id
         return Button { open(Destination(id: node.id, conversation: nil)) } label: {
-            NodeListRow(node: node)
+            NodeListRow(node: node, compact: embeddedSidebar)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -645,10 +646,9 @@ struct WorkspaceList: View {
                           w.hasStructuredTasks(for: project) else { return false }
                     return !w.activeTasks(for: project).isEmpty || !w.independentActivities(for: project).isEmpty
                 }
-                let columns = hasTaskContent
-                    ? GridItem.Size.adaptive(minimum: 270)
-                    : GridItem.Size.adaptive(minimum: 220, maximum: 340)
-                LazyVGrid(columns: [GridItem(columns, spacing: 12, alignment: .top)], spacing: 12) {
+                let columns = GridItem.Size.adaptive(minimum: hasTaskContent ? 322 : 260)
+                let gap: CGFloat = tabletRoot ? 16 : 12
+                LazyVGrid(columns: [GridItem(columns, spacing: gap, alignment: .top)], spacing: gap) {
                     ForEach(cards) { card in
                         let liveProject = card.group ? nil : w.projects.first(where: { $0.id == card.id })
                         let usesStructured = liveProject.map { w.hasStructuredTasks(for: $0) } ?? false
@@ -661,16 +661,16 @@ struct WorkspaceList: View {
                                             .foregroundStyle(SkiffTheme.muted)
                                         Spacer(minLength: 0)
                                         Image(systemName: card.group ? "rectangle.3.group" : "folder")
-                                            .font(.system(size: 13))
+                                            .font(.subheadline)
                                             .foregroundStyle(SkiffTheme.muted)
                                     }
                                     Text(card.name)
-                                        .font(.system(size: 15, weight: .semibold))
+                                        .font(.headline)
                                         .foregroundStyle(SkiffTheme.ink)
                                         .lineLimit(2)
                                     if !card.description.isEmpty {
                                         Text(card.description)
-                                            .font(.system(size: 13))
+                                            .font(.subheadline)
                                             .foregroundStyle(SkiffTheme.muted)
                                             .lineLimit(2)
                                     }
@@ -716,11 +716,14 @@ struct WorkspaceList: View {
                                 }
                             }
                         }
-                        .padding(14)
-                        .linearPanel(SkiffTheme.card, radius: 12)
+                        .padding(tabletRoot ? 18 : 16)
+                        .linearPanel(SkiffTheme.card, radius: 14)
                     }
                 }
-                .padding(16)
+                // Don't allocate empty columns when there are only one or two projects.
+                .frame(maxWidth: CGFloat(cards.count) * (hasTaskContent ? 480 : 374))
+                .padding(tabletRoot ? 24 : 16)
+                .frame(maxWidth: .infinity)
             }
             .refreshable { await state.refresh() }
         }
@@ -1005,9 +1008,10 @@ struct ProjectTaskTitle: View {
                     .linearPanel(SkiffTheme.selected, radius: 4)
             }
             Text(task.title)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
-                .lineLimit(1)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1046,12 +1050,12 @@ struct ProjectTaskCardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 ProjectTaskTitle(task: task)
                 Text([p.taskStatus(task.status), memberName].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 11.5))
+                    .font(.caption)
                     .foregroundStyle(SkiffTheme.weak)
                     .lineLimit(1)
                 if !task.displaySummary.isEmpty {
                     Text(task.displaySummary)
-                        .font(.system(size: 12))
+                        .font(.footnote)
                         .foregroundStyle(SkiffTheme.muted)
                         .lineLimit(compact ? 2 : 3)
                         .multilineTextAlignment(.leading)
@@ -1149,7 +1153,7 @@ struct ProjectTaskCardView: View {
 
             if !errorText.isEmpty {
                 Text(errorText)
-                    .font(.system(size: 12))
+                    .font(.footnote)
                     .foregroundStyle(SkiffTheme.danger)
                     .padding(.leading, 22)
             }
@@ -1524,25 +1528,26 @@ struct ProjectActiveTaskRow: View {
             }
             .padding(.top, 2)
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(task.title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SkiffTheme.ink)
                     .lineLimit(2)
                 if !task.description.isEmpty {
                     Text(task.description)
-                        .font(.system(size: 12))
+                        .font(.footnote)
                         .foregroundStyle(SkiffTheme.muted)
                         .lineLimit(2)
                 }
                 Text([p.status(task.status), task.bot_name, nodeName].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 11.5))
+                    .font(.caption)
                     .foregroundStyle(SkiffTheme.weak)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 5)
+        .multilineTextAlignment(.leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -1639,7 +1644,7 @@ struct SidebarSessionLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(conversation.displayTitle(chinese: p.chinese))
-                        .font(.system(size: compact ? 13 : 14, weight: highlighted ? .semibold : .regular))
+                        .font((compact ? Font.footnote : .subheadline).weight(selected ? .semibold : (highlighted ? .medium : .regular)))
                         .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.muted)
                         .lineLimit(1)
                         .layoutPriority(1)

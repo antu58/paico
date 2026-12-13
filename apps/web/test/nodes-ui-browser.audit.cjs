@@ -1,4 +1,4 @@
-// Run against a VITE_MODE=preview Web build with NODE_PATH resolving Playwright.
+// Run against a VITE_MODE=preview Vite dev server with NODE_PATH resolving Playwright.
 // Real Chrome uses temporary profiles; the optional desktop bridge is in-memory.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -100,6 +100,18 @@ async function run() {
       };
       await page.goto(url);
       await page.locator('[data-auth-state="signed-in"]').waitFor();
+      // Keep all three quota layouts under test independent of the default
+      // preview workspace, including a default agent without quota data.
+      await page.evaluate(async lang => {
+        const {previewSeed} = await import("/src/api/seed.ts");
+        const state = previewSeed(lang);
+        const mac = state.nodes.find(node => node.node_id === "node-mac");
+        mac.agents.unshift({agent_id:"audit-gemini",kind:"gemini",enabled:true});
+        mac.default_worker_engine = "gemini";
+        localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
+      },lang);
+      await page.reload();
+      await page.locator('[data-auth-state="signed-in"]').waitFor();
       const headers=[];
       if(!mobile){
         for(const [key,label] of [["projects",t("项目","Projects")],["skills",t("技能","Skills")],["schedules",t("定时任务","Schedules")]]){
@@ -118,7 +130,7 @@ async function run() {
       await list().locator(".device-node-card").filter({hasText:"MacBook Pro"}).click();
       assert.equal(await page.locator(".device-runtime .device-os").textContent(),"macOS 15.4");
       const sections=await page.locator(".detail-inner .section-heading h3").evaluateAll(elements=>elements.map(el=>({text:el.textContent,y:el.getBoundingClientRect().top})));
-      assert.deepEqual(sections.map(s=>s.text),[t("设备信息","Device Info"),t("智能体","Agents")]);
+      assert.deepEqual(sections.map(s=>s.text),[t("设备信息","Device Info"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
       assert.ok(sections.every((s,i)=>!i||s.y>sections[i-1].y));
       assert.equal(await page.locator(".device-delete").count(),0);
       assert.equal(await page.locator(".node-title-row .node-more").count(),1);

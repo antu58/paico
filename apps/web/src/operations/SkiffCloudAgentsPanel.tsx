@@ -1,5 +1,5 @@
-import { RefreshCw } from "lucide-react";
-import { Button, Field, Switch, Refresh, PageHeader, ResponsiveTable, PaginatedList, formatDate } from "./ui";
+import { ScanLine } from "lucide-react";
+import { Button, Field, Switch, Refresh, PageHeader, ResponsiveTable, Status, PaginatedList, formatDate } from "./ui";
 import { AccountError, type PanelProps } from "./api";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { t, ADMIN_CLOUD_AGENTS, ADMIN_CLOUD_CHAT_DEFAULTS, resourcePath } from "./api";
@@ -119,10 +119,9 @@ function SharedQuota({ agent, now }: { agent: CloudAgentEntry; now: number }) {
 }
 
 function AgentStatus({ agent }: { agent: CloudAgentEntry }) {
-  if (!agent.found) return <span className="ops-badge">{t("未安装", "Not installed")}</span>;
-  return agent.available
-    ? <span className="ops-badge">{t("已就绪", "Ready")}</span>
-    : <span className="ops-badge">{t("已安装 · 未就绪", "Not ready")}</span>;
+  return <Status active={agent.found && agent.available}>
+    {!agent.found ? t("未安装", "Not installed") : agent.available ? t("已就绪", "Ready") : t("已安装 · 未就绪", "Not ready")}
+  </Status>;
 }
 
 // Runtime failures can include local paths or credentials. Keep the account
@@ -269,7 +268,7 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
   return <PaginatedList items={data?.agents || []} loading={loading} label={t("云端智能体列表", "Cloud agents")} emptyText={t("暂无云端智能体", "No cloud agents")} className="cloud-agents-panel" header={<>
     <PageHeader title={t("云端智能体", "Cloud agents")} loading={busy} description={data?.scanned_at && formatDate(data.scanned_at) !== "-" ? `${t("扫描时间：", "Scanned: ")}${formatDate(data.scanned_at)}` : undefined} actions={<>
       <Refresh onClick={() => void load()} disabled={busy} />
-      <Button icon={<RefreshCw />} disabled={busy} onClick={() => void rescan()}>{t("重新扫描", "Rescan")}</Button>
+      <Button icon={<ScanLine />} disabled={busy} onClick={() => void rescan()}>{t("重新扫描", "Rescan")}</Button>
     </>} />
     {data?.runtime_reachable === false ? <div className="cloud-agent-runtime-notice"><p className="ops-warning">{t("云端运行时暂不可达，当前显示持久化配置", "Runtime unavailable. Showing saved settings.")}</p></div> : null}
   </>}>

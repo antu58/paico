@@ -36,7 +36,7 @@ enum LinearStyle {
     // Borders
     static let line = adaptive(dark: 0x23252A, light: 0xE4E6EB)
     static let sidebarGuide = adaptive(dark: 0x26282E, light: 0xDFE2E8)
-    static let sidebarCount = adaptive(dark: 0x62666D, light: 0x8C93A0)
+    static let sidebarCount = muted
     static let lineStrong = adaptive(dark: 0x34343A, light: 0xD2D5DC)
     static let hairlineBorder = adaptive(dark: 0xFFFFFF, light: 0x111318, darkAlpha: 0.08, lightAlpha: 0.08)
 
@@ -44,7 +44,7 @@ enum LinearStyle {
     static let ink = adaptive(dark: 0xF7F8F8, light: 0x111318)
     static let inkMuted = adaptive(dark: 0xD0D6E0, light: 0x363B45)
     static let muted = adaptive(dark: 0x8A8F98, light: 0x5E6470)
-    static let weak = adaptive(dark: 0x62666D, light: 0x717782)
+    static let weak = adaptive(dark: 0x878C96, light: 0x69707C)
 
     // Single chromatic accent (Linear lavender-blue)
     static let accent = Color(uiColor: rgb(0x5E6AD2))
@@ -58,8 +58,8 @@ enum LinearStyle {
     // Chat composer send / stop / disabled neutral action buttons
     static let composerSendBg = adaptive(dark: 0xF7F8F8, light: 0x181818)
     static let composerSendFg = adaptive(dark: 0x0E0F12, light: 0xFFFFFF)
-    static let composerSendDisabledBg = adaptive(dark: 0x3D4047, light: 0x858585)
-    static let composerSendDisabledFg = adaptive(dark: 0x9AA0AA, light: 0xFFFFFF)
+    static let composerSendDisabledBg = adaptive(dark: 0x303238, light: 0xE1E4EA)
+    static let composerSendDisabledFg = muted
     static let composerStopBg = adaptive(dark: 0x2A2C31, light: 0xF2F2F2)
     static let composerStopFg = adaptive(dark: 0xF7F8F8, light: 0x181818)
 
@@ -197,8 +197,9 @@ struct SkiffSectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(SkiffTheme.muted)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             trailing()
         }
@@ -238,12 +239,12 @@ struct SkiffSurfaceRow<Leading: View, Trailing: View>: View {
             leading()
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(titleColor)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 12))
+                        .font(.footnote)
                         .foregroundStyle(SkiffTheme.muted)
                         .lineLimit(2)
                 }
@@ -252,13 +253,13 @@ struct SkiffSurfaceRow<Leading: View, Trailing: View>: View {
             trailing()
             if chevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(SkiffTheme.weak)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .frame(minHeight: 46, alignment: .leading)
+        .frame(minHeight: 48, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -294,7 +295,7 @@ struct SkiffFieldLabel: View {
     init(_ title: String) { self.title = title }
     var body: some View {
         Text(title)
-            .font(.system(size: 13, weight: .medium))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(SkiffTheme.inkMuted)
     }
 }
@@ -313,7 +314,7 @@ struct SkiffInputFrame<Content: View>: View {
             .background(fill, in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
-                    .strokeBorder(focused ? SkiffTheme.accentFocus : SkiffTheme.line, lineWidth: focused ? 1.5 : 1)
+                    .strokeBorder(focused ? SkiffTheme.accentFocus : SkiffTheme.lineStrong, lineWidth: focused ? 1.5 : 1)
                     .allowsHitTesting(false)
             }
     }
@@ -337,7 +338,7 @@ struct SkiffTextField: View {
                     TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak), axis: axis)
                 }
             }
-            .font(.system(size: 15))
+            .font(.callout)
             .foregroundStyle(SkiffTheme.ink)
             .textFieldStyle(.plain)
         }
@@ -353,7 +354,7 @@ struct SkiffSecureField: View {
     var body: some View {
         SkiffInputFrame(focused: isFocused, fill: fill) {
             SecureField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
-                .font(.system(size: 15))
+                .font(.callout)
                 .foregroundStyle(SkiffTheme.ink)
                 .textFieldStyle(.plain)
         }
@@ -392,7 +393,7 @@ struct SkiffPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 13 : 14, weight: .medium))
+            .font(.system(size: compact ? 13 : 15, weight: .semibold))
             .foregroundStyle(SkiffTheme.onAccent)
             .padding(.horizontal, compact ? 12 : 16)
             .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -401,7 +402,7 @@ struct SkiffPrimaryButtonStyle: ButtonStyle {
                 (configuration.isPressed ? SkiffTheme.accentFocus : SkiffTheme.accent),
                 in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
             )
-            .opacity(isEnabled ? (configuration.isPressed ? 0.92 : 1.0) : 0.45)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.92 : 1.0) : 0.60)
             .contentShape(RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
     }
 }
@@ -414,7 +415,7 @@ struct SkiffSecondaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 13 : 14, weight: .medium))
+            .font(.system(size: compact ? 13 : 15, weight: .semibold))
             .foregroundStyle(SkiffTheme.ink)
             .padding(.horizontal, compact ? 12 : 14)
             .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -428,7 +429,7 @@ struct SkiffSecondaryButtonStyle: ButtonStyle {
                     .strokeBorder(SkiffTheme.line, lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            .opacity(isEnabled ? 1.0 : 0.45)
+            .opacity(isEnabled ? 1.0 : 0.60)
             .contentShape(RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
     }
 }
@@ -711,31 +712,19 @@ struct SkiffEmptyState<Action: View>: View {
 
     var body: some View {
         CenteredPanel {
-            VStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(SkiffTheme.sidebar)
-                        .frame(width: 68, height: 68)
-                        .rotationEffect(.degrees(-8))
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(SkiffTheme.canvas)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                        }
-                        .frame(width: 58, height: 58)
-                        .rotationEffect(.degrees(6))
-                    Image(systemName: symbol)
-                        .font(.system(size: 24, weight: .light))
-                        .foregroundStyle(SkiffTheme.muted)
-                }
-                .accessibilityHidden(true)
+            VStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 23, weight: .regular))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 52, height: 52)
+                    .linearPanel(SkiffTheme.card, radius: 15)
+                    .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(SkiffTheme.ink)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 13))
+                        .font(.subheadline)
                         .foregroundStyle(SkiffTheme.muted)
                         .frame(maxWidth: 300)
                 }
