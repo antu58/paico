@@ -368,9 +368,6 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 	s, defaults := a.chatDefaultsSnapshot()
 	agents := []adminCloudAgent{}
 	for _, engine := range cloudExternalEngines {
-		if (engine == "gemini" || engine == "cursor" || engine == "copilot" || engine == "kimi") && !s.probes[engine].Found && !s.enabled[engine] {
-			continue
-		}
 		if availableOnly && !s.active(engine) && !(defaults.Engine == engine && s.chatReady(engine)) {
 			continue
 		}

@@ -139,12 +139,17 @@ func TestCloudAgentsLifecycle(t *testing.T) {
 		for _, agent := range value.Agents {
 			engines = append(engines, agent.Engine)
 		}
-		if !slices.Equal(engines, []string{"codex", "claude", "agy", "zcode"}) || value.ScannedAt.IsZero() || !value.Reachable {
+		if !slices.Equal(engines, cloudExternalEngines) || value.ScannedAt.IsZero() || !value.Reachable {
 			t.Fatalf("invalid admin list: %s", w.Body)
 		}
 		return value.Agents
 	}
 	initial := list(admin("GET", "", "", 200))
+	for _, agent := range initial {
+		if !agent.Found && (agent.Status != "not_installed" || agent.Enabled || agent.Available) {
+			t.Fatalf("unexpected uninstalled agent: %+v", agent)
+		}
+	}
 	if initial[2].Enabled || !initial[2].Available || initial[2].Version != "1.5.25" || initial[2].ModelCount != 2 ||
 		initial[2].Quota == nil || initial[2].Quota.Scope != "shared" || len(initial[2].Quota.Windows) != 2 ||
 		initial[2].Quota.Windows[0].Group != "Alpha" || initial[2].Quota.Windows[1].Group != "Beta" {
