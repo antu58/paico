@@ -4216,33 +4216,21 @@ describe("desktop local file references", () => {
   });
 });
 
-it("tray checks work before and after signing in; About exposes the desktop version and updater", async () => {
-  let requested: (() => void) | undefined;
-  const checkForUpdates = vi.fn(async () => ({ current_version: "1.2.3", has_update: false, force_update: false, latest: null, artifact: null }));
+it("About exposes the installed desktop version", async () => {
   bridge.desktop = {
-    isDesktop: true, hostname: "Local", appVersion: "1.2.3", checkForUpdates,
-    onUpdateCheckRequested: (listener: () => void) => { requested = listener; return () => { requested = undefined; }; },
+    isDesktop: true, hostname: "Local", appVersion: "1.2.3",
     runnerStatus: async () => ({ running: false, configured: false }),
   } as unknown as DesktopBridge;
   const workspace = previewSeed();
   localStorage.setItem("skiff.preview.v2", JSON.stringify({ ...workspace, account: null }));
   await render();
   expect(host.querySelector(".loading-screen")).not.toBeNull();
-  await act(async () => requested!());
-  expect(document.querySelector(".desktop-update-modal")?.textContent).toContain("已是最新版本 v1.2.3");
-  await click([...document.querySelectorAll<HTMLButtonElement>(".desktop-update-modal button")].find(b => b.textContent === "完成")!);
   await click(host.querySelector<HTMLButtonElement>(".loading-screen button.primary")!);
   expect(host.querySelector("[data-auth-state=signed-in]")).not.toBeNull();
-  await act(async () => requested!());
-  expect(document.querySelector(".desktop-update-modal")?.textContent).toContain("已是最新版本 v1.2.3");
-  await click([...document.querySelectorAll<HTMLButtonElement>(".desktop-update-modal button")].find(b => b.textContent === "完成")!);
   // Settings shortcut works independently of the sidebar layout.
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true })));
   const settings = document.querySelector(".settings-dialog")!;
   expect(settings).not.toBeNull();
   await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "关于")!);
   expect(settings.textContent).toContain("1.2.3");
-  await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "检查更新")!);
-  expect(document.querySelector(".desktop-update-modal")?.textContent).toContain("已是最新版本 v1.2.3");
-  expect(checkForUpdates).toHaveBeenCalledTimes(3);
 });

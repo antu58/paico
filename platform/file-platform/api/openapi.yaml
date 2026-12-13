@@ -1,0 +1,744 @@
+openapi: 3.1.0
+info:
+  title: PaiCo｜File Platform·控制面
+  version: 0.1.0
+  description: >-
+    通用受控文件服务控制面合同。业务服务推荐通过 Kubernetes Projected ServiceAccount Token
+    （`Authorization: Kubernetes <token>`）调用控制面，完成业务鉴权后代为申请上传会话与数据面临时读取凭据；
+    平台管理后台通过可信 Gateway 用户上下文访问。
+    创建文件时声明 MD5 或 SHA-256 入口摘要；服务端异步校验完成后统一生成正式 SHA-256。
+    文件采用双态生命周期：未绑定上传草稿按短 TTL 自动回收，业务归档落库后调用
+    `POST /v1/files/{fileId}/retain`（`{"permanent": true}`）执行一次持久绑定直至显式释放或删除。
+    文件字节不经过控制面路由，数据面合同见 data-plane.openapi.yaml。
+tags:
+  - name: 运行状态
+    description: 文件控制面的存活与就绪状态。
+  - name: 批次管理
+    description: 文件批次的创建、查询、完成与删除。
+  - name: 上传会话
+    description: 持久上传会话查询和短期上传凭据续签。
+  - name: 文件管理
+    description: 文件元数据查询与业务删除。
+  - name: 读取授权
+    description: 数据面短期读取凭据和签名下载地址。
+  - name: 保留策略
+    description: 双态文件生命周期保留（持久绑定与兼容短期 TTL 保留）及显式释放。
+security:
+  - kubernetesServiceIdentity: []
+  - workloadBearer: []
+  - trustedGatewayUser: []
+paths:
+  /health/live:
+    get:
+      tags: [运行状态]
+      operationId: fileManagementHealthLive
+      summary: 检查文件控制面进程是否存活
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Health" }
+  /health/ready:
+    get:
+      tags: [运行状态]
+      operationId: fileManagementHealthReady
+      summary: 检查文件控制面是否就绪（校验存储目录可写性与数据库连接）
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Health" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/my-batches:
+    post:
+      tags: [批次管理]
+      operationId: fileManagementCreatePersonalBatch
+      x-required-permissions:
+        allOf: [file.file.upload]
+      summary: 创建个人上传批次（兼容管理端直接上传场景）
+      description: 使用 `file.file.upload` 为当前可信 Gateway 登录用户创建上传批次；业务场景优先由业务服务代理调用 `POST /v1/batches`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBatch" }
+      responses:
+        "200":
+          description: 同一生产者和幂等键的原批次；为未完成会话重新签发短期凭证。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchCreateResult" }
+        "201":
+          description: 批次、文件和上传会话已创建并完成容量预留。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchCreateResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "507": { $ref: "#/components/responses/Error" }
+  /v1/my-batches/{batchId}/complete:
+    post:
+      tags: [批次管理]
+      operationId: fileManagementCompletePersonalBatch
+      x-required-permissions:
+        allOf: [file.file.upload]
+      summary: 完成本人的上传批次
+      description: 校验当前登录人员为批次创建人，确认所有成员校验完成后冻结批次。
+      parameters:
+        - $ref: "#/components/parameters/BatchId"
+      responses:
+        "200":
+          description: 所有成员校验完成后冻结批次。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchView" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/batches:
+    get:
+      tags: [批次管理]
+      operationId: fileManagementListBatches
+      summary: 分页查询文件批次
+      description: 按批次分页返回文件；批次按创建时间从新到旧排列，同一批次的匹配文件保持为一组。
+      parameters:
+        - name: page
+          in: query
+          description: 页码从 1 开始，与 cursor 互斥；省略时保留游标分页。
+          schema: { type: integer, minimum: 1, maximum: 100000 }
+        - name: q
+          in: query
+          description: 在全部匹配记录中搜索名称、编号、生产者或设备标识。
+          schema: { type: string, maxLength: 200 }
+        - { name: namespace, in: query, schema: { type: string } }
+        - { name: status, in: query, description: 文件状态过滤器, schema: { type: string } }
+        - { name: producerId, in: query, schema: { type: string } }
+        - { name: deviceId, in: query, schema: { type: string } }
+        - { name: batchId, in: query, schema: { type: string, format: uuid } }
+        - { name: createdFrom, in: query, schema: { type: string, format: date-time } }
+        - { name: createdTo, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, description: 上一页最后一个批次 ID, schema: { type: string } }
+        - {
+            name: limit,
+            in: query,
+            description: 每页批次数量，不限制这些批次包含的文件总数,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 10 },
+          }
+      responses:
+        "200":
+          description: 按批次分组的文件列表。
+          content: { application/json: { schema: { $ref: "#/components/schemas/BatchFileList" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [批次管理]
+      operationId: fileManagementCreateBatch
+      x-required-permissions:
+        allOf: [file.file.upload]
+      summary: 创建文件批次和上传会话
+      description: 业务服务（`file.file.upload`）或管理后台超管（`file.file.manage`）创建文件批次、预留容量并签发短期数据面上传凭据。相同生产者与幂等键重试时幂等返回原批次。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBatch" }
+      responses:
+        "201":
+          description: 批次、文件和上传会话已创建并完成容量预留。
+          content: { application/json: { schema: { $ref: "#/components/schemas/BatchCreateResult" } } }
+        "200":
+          description: 同一生产者和幂等键的原批次；为未完成会话重新签发短期凭证。
+          content: { application/json: { schema: { $ref: "#/components/schemas/BatchCreateResult" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "507": { $ref: "#/components/responses/Error" }
+  /v1/batches/{batchId}:
+    get:
+      tags: [批次管理]
+      operationId: fileManagementGetBatch
+      summary: 查询文件批次详情
+      parameters: [{ $ref: "#/components/parameters/BatchId" }]
+      responses:
+        "200":
+          description: 批次和文件状态。
+          content: { application/json: { schema: { $ref: "#/components/schemas/BatchView" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [批次管理]
+      operationId: fileManagementDeleteBatch
+      x-required-permissions:
+        allOf: [file.file.manage]
+      summary: 删除文件批次
+      parameters:
+        - $ref: "#/components/parameters/BatchId"
+        - $ref: "#/components/parameters/DeleteReason"
+      responses:
+        "204": { description: 批次已执行幂等业务删除。 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/batches/{batchId}/complete:
+    post:
+      tags: [批次管理]
+      operationId: fileManagementCompleteBatch
+      x-required-permissions:
+        allOf: [file.file.upload]
+      summary: 完成并冻结文件批次
+      parameters: [{ $ref: "#/components/parameters/BatchId" }]
+      responses:
+        "200":
+          description: 所有成员校验完成后冻结批次。
+          content: { application/json: { schema: { $ref: "#/components/schemas/BatchView" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/uploads/{uploadId}:
+    get:
+      tags: [上传会话]
+      operationId: fileManagementGetUpload
+      summary: 查询上传会话和已接收分片
+      parameters: [{ $ref: "#/components/parameters/UploadId" }]
+      responses:
+        "200":
+          description: 已接收分片和会话期限。
+          content: { application/json: { schema: { $ref: "#/components/schemas/Upload" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/uploads/{uploadId}/credentials:
+    post:
+      tags: [上传会话]
+      operationId: fileManagementRenewUploadCredential
+      x-required-permissions:
+        allOf: [file.file.upload]
+      summary: 续签上传会话的数据面凭据
+      parameters: [{ $ref: "#/components/parameters/UploadId" }]
+      responses:
+        "201":
+          description: 为原持久上传会话续签数据面凭证。
+          content: { application/json: { schema: { $ref: "#/components/schemas/Capability" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+  /v1/files:
+    get:
+      tags: [文件管理]
+      operationId: fileManagementListFiles
+      summary: 分页查询文件
+      parameters:
+        - { name: namespace, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: producerId, in: query, schema: { type: string } }
+        - { name: deviceId, in: query, schema: { type: string } }
+        - { name: batchId, in: query, schema: { type: string, format: uuid } }
+        - { name: createdFrom, in: query, schema: { type: string, format: date-time } }
+        - { name: createdTo, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: 稳定分页的文件列表。
+          content: { application/json: { schema: { $ref: "#/components/schemas/FileList" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}:
+    get:
+      tags: [文件管理]
+      operationId: fileManagementGetFile
+      summary: 查询文件元数据
+      parameters: [{ $ref: "#/components/parameters/FileId" }]
+      responses:
+        "200":
+          description: 文件元数据。
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [文件管理]
+      operationId: fileManagementDeleteFile
+      x-required-permissions:
+        allOf: [file.file.manage]
+      summary: 删除文件
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+        - $ref: "#/components/parameters/DeleteReason"
+        - $ref: "#/components/parameters/ExpectedBatchId"
+        - $ref: "#/components/parameters/ExpectedUploadId"
+        - $ref: "#/components/parameters/ExpectedNamespace"
+      responses:
+        "204":
+          description: 文件已执行幂等业务删除。提供所有权条件时，调用者、批次、上传会话和 namespace 已全部匹配。
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/read-credentials:
+    post:
+      tags: [读取授权]
+      operationId: fileManagementCreateReadCredential
+      summary: 签发文件数据面短期读取凭据
+      parameters: [{ $ref: "#/components/parameters/FileId" }]
+      responses:
+        "201":
+          description: 文件数据面短期读取凭证。
+          content: { application/json: { schema: { $ref: "#/components/schemas/Capability" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/download-urls:
+    post:
+      tags: [读取授权]
+      operationId: fileManagementCreateDownloadURL
+      summary: 创建短期签名下载地址
+      description: >-
+        创建可直接用于 GET、HEAD 和 Range 请求的短期签名下载 URL。URL 中的能力凭证属于敏感信息，
+        不应写入业务日志或长期保存；凭证过期只阻止新请求，不中断已经受理的持续下载。
+      parameters: [{ $ref: "#/components/parameters/FileId" }]
+      responses:
+        "201":
+          description: 短期签名下载 URL。
+          content: { application/json: { schema: { $ref: "#/components/schemas/DownloadURL" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/retain:
+    post:
+      tags: [保留策略]
+      operationId: fileManagementBindRetention
+      x-required-permissions:
+        allOf: [file.file.retain]
+      summary: 持久绑定或建立文件保留记录（推荐入口）
+      description: >-
+        推荐用于双态生命周期：业务服务在归档落库时提交 `{"permanent": true, "holder": "<业务引用标识>"}`
+        执行一次**持久绑定**；服务端将 `permanent` 置为 `true` 且 `expiresAt` 置空，后台回收任务永不自动清理，
+        直至业务显式调用 `POST /v1/files/{fileId}/release` 或 `DELETE /v1/files/{fileId}/retentions/{retentionId}` 释放后再删除。
+        省略 `permanent` 或设为 `false` 时，兼容短期 TTL 保留（支持自定义 `ttlSeconds`）。
+        未指定 `retentionId` 时，服务端按 `(actor, fileId, holder)` 确定性生成幂等 ID，重复绑定安全无冲突。
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetainFileRequest" }
+      responses:
+        "200":
+          description: 已建立或更新的保留记录。
+          content: { application/json: { schema: { $ref: "#/components/schemas/Retention" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/release:
+    post:
+      tags: [保留策略]
+      operationId: fileManagementReleaseRetention
+      x-required-permissions:
+        allOf: [file.file.retain]
+      summary: 释放文件持久绑定或保留记录
+      description: >-
+        释放由 `POST /v1/files/{fileId}/retain` 建立的保留记录；可通过 `retentionId` 或相同的 `holder` 定位，
+        重复释放幂等返回 204。
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReleaseFileRequest" }
+      responses:
+        "204": { description: 保留记录已释放或已不存在。 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/retentions/{retentionId}:
+    put:
+      tags: [保留策略]
+      operationId: fileManagementRetainFile
+      x-required-permissions:
+        allOf: [file.file.retain]
+      summary: 按指定 retentionId 建立或更新文件保留记录
+      description: >-
+        兼容既有路径风格：空请求体按默认 `FILE_RETENTION_TTL` 建立短期保留；也支持可选 JSON 请求体
+        `{"permanent": true, "holder": "...", "ttlSeconds": 300}` 升级为持久绑定或自定义 TTL。
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+        - $ref: "#/components/parameters/RetentionId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetainFileRequest" }
+      responses:
+        "200":
+          description: 已建立或更新的保留记录。
+          content: { application/json: { schema: { $ref: "#/components/schemas/Retention" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [保留策略]
+      operationId: fileManagementReleaseFile
+      x-required-permissions:
+        allOf: [file.file.retain]
+      summary: 按指定 retentionId 释放文件保留记录
+      description: 释放当前调用主体持有的文件保留记录；重复释放返回 204。
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+        - $ref: "#/components/parameters/RetentionId"
+      responses:
+        "204": { description: 保留记录已释放或已不存在。 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    kubernetesServiceIdentity:
+      type: http
+      scheme: Kubernetes
+      bearerFormat: k8s-projected-sa-jwt
+      description: 推荐的服务间认证方式：挂载 K8s Projected ServiceAccount Token，经 Organization TokenReview 校验身份与权限字符。
+    workloadBearer:
+      type: oauth2
+      description: 兼容的 Identity OAuth2 Workload Token（Introspection + Organization 权限校验）。
+      flows:
+        clientCredentials:
+          tokenUrl: /oauth2/token
+          scopes: {}
+    trustedGatewayUser:
+      type: apiKey
+      in: header
+      name: X-User-Subject
+      description: 仅限可信 Gateway CIDR 转发的管理后台登录用户上下文（需携带未过期的 X-User-Token-Expires-At 及匹配 IdentityIssuer 的签发者头）。
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    BatchId: { name: batchId, in: path, required: true, schema: { type: string, format: uuid } }
+    FileId: { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+    UploadId: { name: uploadId, in: path, required: true, schema: { type: string, format: uuid } }
+    RetentionId:
+      name: retentionId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_.:-]+$" }
+    DeleteReason:
+      { name: reason, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 300 } }
+    ExpectedBatchId:
+      name: expectedBatchId
+      in: query
+      description: 与 expectedUploadId、expectedNamespace 一起提供；要求调用主体也是原批次生产者。
+      schema: { type: string, format: uuid }
+    ExpectedUploadId:
+      name: expectedUploadId
+      in: query
+      description: 与 expectedBatchId、expectedNamespace 一起提供。
+      schema: { type: string, format: uuid }
+    ExpectedNamespace:
+      name: expectedNamespace
+      in: query
+      description: 与 expectedBatchId、expectedUploadId 一起提供。
+      schema: { type: string, pattern: "^[a-z][a-z0-9-]{0,63}$" }
+  responses:
+    Health:
+      description: 服务可用。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [service, status]
+            properties:
+              service: { type: string, const: file-service }
+              status: { type: string, const: ok }
+    Error:
+      description: 规范化错误，不包含物理路径、数据库凭据和能力令牌。
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Principal:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [SERVICE, USER] }
+        id: { type: string }
+        issuer: { type: string }
+    OriginalSource:
+      type: object
+      properties:
+        deviceType: { type: string }
+        deviceId: { type: string }
+        reference: { type: string }
+        collectedAt: { type: string, format: date-time }
+    Checksum:
+      oneOf:
+        - title: MD5
+          type: object
+          additionalProperties: false
+          required: [algorithm, value]
+          properties:
+            algorithm: { type: string, const: md5 }
+            value: { type: string, pattern: "^[0-9a-f]{32}$" }
+        - title: SHA-256
+          type: object
+          additionalProperties: false
+          required: [algorithm, value]
+          properties:
+            algorithm: { type: string, const: sha256 }
+            value: { type: string, pattern: "^[0-9a-f]{64}$" }
+    FileDeclaration:
+      type: object
+      additionalProperties: false
+      required: [itemKey, role, originalName, mimeType, sizeBytes, expectedChecksum]
+      properties:
+        itemKey: { type: string }
+        role: { type: string }
+        groupKey: { type: string }
+        relatedItemKey: { type: string }
+        sequenceNo: { type: integer }
+        segmentStartMs: { type: integer, minimum: 0 }
+        segmentEndMs: { type: integer, minimum: 1 }
+        originalName: { type: string }
+        mimeType: { type: string }
+        sizeBytes: { type: integer, minimum: 1 }
+        expectedChecksum:
+          allOf: [{ $ref: "#/components/schemas/Checksum" }]
+          description: 调用方在上传前掌握的完整文件摘要（MD5 或 SHA-256）；>= 16 MiB 统一走 Packed 大文件直写路径。
+    CreateBatch:
+      type: object
+      additionalProperties: false
+      required: [namespace, files]
+      properties:
+        namespace: { type: string, pattern: "^[a-z][a-z0-9-]{0,63}$" }
+        originalSource: { $ref: "#/components/schemas/OriginalSource" }
+        chunkSizeBytes: { type: integer, minimum: 1 }
+        files:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/FileDeclaration" }
+    Batch:
+      type: object
+      required: [id, namespace, status, producer, uploadChannel, fileIds, totalBytes, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        namespace: { type: string }
+        status: { type: string, enum: [CREATED, UPLOADING, VERIFYING, READY, COMPLETED, FAILED, DELETED] }
+        producer: { $ref: "#/components/schemas/Principal" }
+        uploadChannel:
+          type: string
+          enum: [INTERNAL_SERVICE, WEB]
+          description: 由可信认证上下文确定；内部服务身份为 INTERNAL_SERVICE，平台用户身份为 WEB。
+        originalSource: { $ref: "#/components/schemas/OriginalSource" }
+        fileIds: { type: array, items: { type: string, format: uuid } }
+        totalBytes: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+    File:
+      type: object
+      required:
+        [
+          id,
+          batchId,
+          uploadId,
+          itemKey,
+          role,
+          originalName,
+          mimeType,
+          sizeBytes,
+          expectedChecksum,
+          status,
+          receivedBytes,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        batchId: { type: string, format: uuid }
+        uploadId: { type: string, format: uuid }
+        itemKey: { type: string }
+        role: { type: string }
+        groupKey: { type: string }
+        relatedItemKey: { type: string }
+        sequenceNo: { type: integer }
+        segmentStartMs: { type: integer }
+        segmentEndMs: { type: integer }
+        originalName: { type: string }
+        mimeType: { type: string }
+        sizeBytes: { type: integer }
+        expectedChecksum:
+          allOf: [{ $ref: "#/components/schemas/Checksum" }]
+          description: 创建文件时声明的入口摘要；仅当文件状态为 COMPLETED 时表示已经通过服务端校验。
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: 仅在文件完整性校验成功后提供的正式 SHA-256；无论入口摘要算法为何都由 File Service 生成。
+        status: { type: string, enum: [PENDING, UPLOADING, VERIFYING, COMPLETED, FAILED, DELETED] }
+        receivedBytes: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        transferCompletedAt: { type: string, format: date-time }
+        failure: { type: string }
+    Upload:
+      type: object
+      required:
+        [
+          id,
+          fileId,
+          status,
+          chunkSizeBytes,
+          chunkCount,
+          chunks,
+          createdAt,
+          updatedAt,
+          idleExpiresAt,
+          absoluteExpiresAt,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        fileId: { type: string, format: uuid }
+        status: { type: string, enum: [OPEN, VERIFYING, COMPLETED, FAILED, DISCARDED, EXPIRED] }
+        chunkSizeBytes: { type: integer }
+        chunkCount: { type: integer }
+        chunks:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/ChunkReceipt" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        idleExpiresAt: { type: string, format: date-time }
+        absoluteExpiresAt: { type: string, format: date-time }
+    ChunkReceipt:
+      type: object
+      additionalProperties: false
+      required: [index, sizeBytes, sha256, receivedAt]
+      properties:
+        index: { type: integer, minimum: 0 }
+        sizeBytes: { type: integer, minimum: 1 }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        receivedAt: { type: string, format: date-time }
+    Capability:
+      type: object
+      required: [token, url, expiresAt]
+      properties:
+        token: { type: string, writeOnly: true }
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    DownloadURL:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri, writeOnly: true }
+        expiresAt: { type: string, format: date-time }
+    RetainFileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        retentionId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9_.:-]+$"
+          description: 可选显式保留 ID；省略时服务端基于 `(actor, fileId, holder)` 确定性派生。
+        permanent:
+          type: boolean
+          default: false
+          description: 设为 `true` 时启用持久绑定（`expiresAt` 置空），后台清理任务永不回收直至显式释放。
+        holder:
+          type: string
+          maxLength: 128
+          description: 可选业务引用标识（如 `fire-incident:inc-42`、`uav-mission:m-9`），用于幂等绑定和审计追溯。
+        ttlSeconds:
+          type: integer
+          minimum: 1
+          maximum: 31536000
+          description: 当 `permanent` 为 `false` 时的自定义保留秒数；省略时使用服务端 `FILE_RETENTION_TTL` 默认值。
+    ReleaseFileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        retentionId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9_.:-]+$"
+        holder:
+          type: string
+          maxLength: 128
+    Retention:
+      type: object
+      required: [id, fileId, holder, permanent, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        fileId: { type: string, format: uuid }
+        holder: { $ref: "#/components/schemas/Principal" }
+        holderLabel: { type: string }
+        permanent: { type: boolean }
+        expiresAt:
+          type: string
+          format: date-time
+          description: 仅在 `permanent=false` 时存在；持久绑定模式下省略。
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    FileWithUpload:
+      type: object
+      required: [file, upload, uploadCredential]
+      properties:
+        file: { $ref: "#/components/schemas/File" }
+        upload: { $ref: "#/components/schemas/Upload" }
+        uploadCredential: { $ref: "#/components/schemas/Capability" }
+    BatchCreateResult:
+      type: object
+      required: [batch, files]
+      properties:
+        batch: { $ref: "#/components/schemas/Batch" }
+        files: { type: array, items: { $ref: "#/components/schemas/FileWithUpload" } }
+    BatchView:
+      type: object
+      required: [batch, files]
+      properties:
+        batch: { $ref: "#/components/schemas/Batch" }
+        files: { type: array, items: { $ref: "#/components/schemas/File" } }
+    BatchFileList:
+      type: object
+      required: [items, total_count]
+      properties:
+        total_count: { type: integer, minimum: 0, description: 当前查询匹配的批次数量 }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BatchView" }
+        nextCursor: { type: string, description: 下一页起点所对应的上一页最后一个批次 ID }
+    FileList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/File" } }
+        nextCursor: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }

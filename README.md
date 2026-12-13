@@ -55,10 +55,10 @@ Core 用 PostgreSQL 主锁保证同一时间只有一个实例接单。前台队
 │   ├── protocol/         # 云端与设备节点共享通信协议
 │   ├── flat-avatars/     # 24 款普通扁平派派与艾拉专属头像权威资产
 │   └── soft-avatars/     # 保留的 3D 素材及渲染契约
+├── platform/             # 五个内置 Go 后端模块，见 SYNC_MANIFEST.json
 ├── deploy/
 │   ├── local/            # 本机开发 Docker Compose（skiff-local）与端到端验收脚本
-│   ├── dev/              # 公网 Docker Compose（skiff-dev）、HTTPS 与统一登录编排
-│   └── operations-overlay/ # 派派协作定制 `/skiff/operations/` 运维控制台叠加层（模型配置 + 推荐技能 + 云端智能体）
+│   └── dev/              # 公网 Docker Compose（skiff-dev）、HTTPS 与统一登录编排
 ├── scripts/              # 正式网关公测冒烟与离线契约测试
 ├── DESIGN.md             # Linear 视觉设计规范
 └── docs/okf/             # OKF v0.3 产品与架构权威文档
@@ -66,9 +66,8 @@ Core 用 PostgreSQL 主锁保证同一时间只有一个实例接单。前台队
 
 ## 部署入口示例
 
-- 产品与全端下载：[https://paico.example.com/skiff/download/](https://paico.example.com/skiff/download/)（免登录，按公开发布状态提供安装渠道）。
 - 派派协作：[https://paico.example.com/skiff/](https://paico.example.com/skiff/)，统一登录与账号中心共用专属域名。
-- 运维控制台：[https://paico.example.com/skiff/operations/](https://paico.example.com/skiff/operations/)（复用 `network-base` 运维台并注入派派协作「模型配置」「推荐技能」「云端智能体」三页，仅平台管理员可访问）。
+- 运维控制台：[https://paico.example.com/skiff/operations/](https://paico.example.com/skiff/operations/)（仅管理员：用户管理、云存储、云端智能体、推荐技能和消息推送）。
 - 部署与巡检：[deploy/dev/README.md](./deploy/dev/README.md)。
 
 ## 文档入口
@@ -94,18 +93,32 @@ Core 用 PostgreSQL 主锁保证同一时间只有一个实例接单。前台队
   - 正式网关公测核心冒烟：[scripts/README.md](./scripts/README.md)
   - 服务端 REST / WebSocket / SSE 契约：[server/README.md](./server/README.md)
   - 设备执行器：[node-runner/README.md](./node-runner/README.md) · 派派对话运行时：[runtime/bot-runtime/README.md](./runtime/bot-runtime/README.md)
-  - 运维控制台：[deploy/operations-overlay/README.md](./deploy/operations-overlay/README.md)
   - Web / PWA：[apps/web/README.md](./apps/web/README.md) · Electron：[apps/desktop/README.md](./apps/desktop/README.md)
   - iOS / iPadOS：[apps/mobile/ios/README.md](./apps/mobile/ios/README.md) · Android：[apps/mobile/android/README.md](./apps/mobile/android/README.md)
 
 ## 本机快速启动
 
+准备支持 Compose v2、BuildKit 和 `volume-subpath` 的 Docker、Python 3 和 Git。首次构建需联网下载公开基础镜像及 Go、npm 依赖。默认使用本仓 `platform/`，无需外部仓库、私有镜像或设置 `NETWORK_BASE_DIR`。
+
 ```bash
+git clone https://github.com/antu58/paico.git
+cd paico
 ./deploy/local/up.sh
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 ```
 
 - 派派协作 Web 工作台：<http://127.0.0.1:28130/skiff/>
-- 运维台：<http://127.0.0.1:28130/skiff/operations/>
+- 运维台（本机引导管理员 `admin@skiff.test`）：<http://127.0.0.1:28130/skiff/operations/>
 - 本机验证码测试收件箱：<http://127.0.0.1:28135/>
 - 完整验收命令见 [本机后端部署与验收](./docs/okf/deployment/本机后端MVP部署与验收.md)。
+
+## 同步平台后端（仅维护者）
+
+部署无需同步。维护者在已初始化子模块的本地上游仓库旁执行：
+
+```sh
+python3 scripts/sync-platform-base.py --source /path/to/network-base
+python3 scripts/sync-platform-base.py --check
+```
+
+也可设置 `NETWORK_BASE_DIR` 代替 `--source`。脚本只读上游 HEAD 和固定的子模块提交，按白名单导出 Identity、gateway、file-platform、event-platform/tools、push-platform（不含 SDK），重写模块路径、脱敏并校验，再整体替换 `platform/`。不导入上游 Git 历史或工作区改动。请在同步脚本或 `scripts/platform-assets/` 中维护适配，直接编辑生成目录会被覆盖。核对 [同步清单](platform/SYNC_MANIFEST.json) 和差异后再提交；`--check` 仅检查本仓快照。

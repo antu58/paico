@@ -103,17 +103,3 @@ SKIFF_RUNNER_BINARY=/tmp/skiff-local-bin/node-runner SKIFF_GATEWAY_URL=http://12
 ## 消息推送
 
 Electron 使用内置 Web renderer 的 network-base Desktop-Web SDK，以 `platform=desktop` / `channel=web_local` 登记设备；同源本地代理转发 `/push`，窗口可见且聚焦时发 20 秒活跃心跳，隐藏或关闭窗口停止，退出登录解绑。在线 SSE 关键提醒通过受限 IPC 调用主进程原生 Notification，点击恢复并聚焦窗口，通过深链进行权威会话读取；同会话前台抑制。Preview 不进行真实登记或系统推送。SDK 由本地源码随 renderer 构建，无私有 Git/SSH 依赖。
-
-
-## 检查更新
-
-托盘菜单依次为「打开派派协作」「防止电脑休眠」「检查更新」「退出派派协作」。应用内「设置 → 关于」和登录页也可检查更新；本机设备启停仍在「设备 → 本机设备」详情中。
-
-主进程使用配置公网网关的 `/release/v1/public/apps/skiff/check` 公开接口，不使用账号令牌或 Cookie。当前版本来自应用包的 `version`，构建号来自包清单 `build_number`（未设置时为 0）；发布时应与发布平台的版本、构建号一致。固定 stable 渠道，按平台和架构选择兼容主安装包。启动后静默检查一次，手动检查始终反馈结果。
-
-安装包只能从同源发布平台下载；主进程以发布接口返回的 SHA-256 与字节数校验，失败或取消删除临时文件，成功后保留系统临时目录中的安装包并允许用户打开。不会自动运行安装包；再次打开前复查完整性。无兼容文件但发布提供 HTTPS 外部下载页时，可在系统浏览器打开。
-
-真实浏览器审计（需能解析 Playwright，安装 Google Chrome；使用隔离 Electron 配置与本地模拟发布服务）：
-- `npm --prefix apps/web run build:preview`，随后 `npm --prefix apps/web run preview -- --port 41877 --strictPort`
-- 另起终端 `VITE_MODE=remote VITE_API_BASE=/ npm --prefix apps/web run dev -- --port 41878 --strictPort`
-- `npm --prefix apps/desktop run build`；设置 `SKIFF_AUDIT_SCREENSHOT_DIR` 后运行 `node apps/desktop/test/updater-browser.audit.cjs`。

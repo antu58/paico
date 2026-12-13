@@ -50,8 +50,8 @@ require (
 
 require (
 	github.com/gogo/protobuf v1.3.2 // indirect
-	github.com/hoewo/network-base/push-platform/sdk/go v0.1.0
+	github.com/antu58/paico/third_party/network-base-push-sdk v0.1.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.14.0
 )
 
-replace github.com/hoewo/network-base/push-platform/sdk/go => ./third_party/network-base-push-sdk
+replace github.com/antu58/paico/third_party/network-base-push-sdk => ./third_party/network-base-push-sdk

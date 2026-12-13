@@ -18,7 +18,7 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v15"], ["skiff-shell-v15"]]);
+    expect(open.mock.calls).toEqual([["skiff-shell-v16"], ["skiff-shell-v16"]]);
     expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
     const paths = addAll.mock.calls.flatMap(([paths]) => paths);
     expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(50);
@@ -50,7 +50,7 @@ describe("PWA scope and public pages", () => {
     expect(remove.mock.calls).toEqual([["skiff-shell-v6"], ["skiff-shell-v7"], ["skiff-shell-v8"], ["skiff-shell-v9"], ["skiff-shell-v10"], ["skiff-shell-v11"], ["skiff-shell-v12"], ["skiff-shell-v13"], ["skiff-shell-v14"]]);
     expect(claim).toHaveBeenCalledOnce();
   });
-  it("leaves identity operations, public download page and OAuth callbacks on the network, while caching the app shell", async () => {
+  it("leaves identity operations and OAuth callbacks on the network, while caching the app shell", async () => {
     const origin = "https://skiff.example.test:8443";
     const handlers: Record<string, (event: unknown) => void> = {};
     const source = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
@@ -71,15 +71,13 @@ describe("PWA scope and public pages", () => {
       });
       return respondWith;
     };
-    for (const path of ["/skiff/operations", "/skiff/operations/", "/skiff/operations/?code=abc", "/skiff/callback", "/skiff/download", "/skiff/download/", "/skiff/download/index.html", "/release/v1/public/apps/skiff/check"]) {
+    for (const path of ["/skiff/operations", "/skiff/operations/", "/skiff/operations/?code=abc", "/skiff/callback"]) {
       expect(request(path)).not.toHaveBeenCalled();
     }
     expect(request("/skiff/operations/assets/missing.js", "script")).not.toHaveBeenCalled();
     expect(request("/skiff/operations/config.js", "script")).not.toHaveBeenCalled();
     expect(request("/skiff/operations/favicon.svg", "image")).not.toHaveBeenCalled();
     expect(request("/skiff/operations/favicon.ico", "image")).not.toHaveBeenCalled();
-    expect(request("/skiff/assets/download.js", "script", origin + "/skiff/download")).not.toHaveBeenCalled();
-    expect(request("/skiff/flat-avatars/svg/01-cloudlet.svg", "image", origin + "/skiff/download/")).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
     const shell = request("/skiff/");

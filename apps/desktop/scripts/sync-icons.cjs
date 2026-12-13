@@ -54,7 +54,6 @@ const desktopAssets = {
 };
 const sha256 = buffer => createHash("sha256").update(buffer).digest("hex");
 // Check every source BEFORE writing any destination, including aliases.
-const operations = resolve(__dirname, "../../../deploy/operations-overlay/brand");
 const verified = [ [web, webAssets], [desktop, desktopAssets] ].flatMap(([root, mapping]) =>
   Object.entries(mapping).map(([target, source]) => {
     const bytes = readFileSync(resolve(pack, source));
@@ -67,8 +66,7 @@ const bytesFor = path => verified.find(file=>file.destination===path).bytes;
 const favicons = require("./favicon-assets.cjs").faviconAssets(bytesFor(resolve(web,"icon-light.svg")),
   bytesFor(resolve(web,"icon-dark.svg")), bytesFor(resolve(desktop,"icon-light.ico")));
 for (const [name, bytes] of Object.entries(favicons)) {
-  for (const root of name.endsWith(".png") ? [web] : [web, operations])
-    verified.push({destination:resolve(root,name),bytes,hash:sha256(bytes),source:"approved icon variants"});
+  verified.push({destination:resolve(web,name),bytes,hash:sha256(bytes),source:"approved icon variants"});
 }
 for (const { destination, bytes, hash, source } of verified) {
   if (!verifyOnly) writeFileSync(destination, bytes);

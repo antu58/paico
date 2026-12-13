@@ -107,7 +107,7 @@ async function handle(request, response) {
       return json(response, profile);
     }
   }
-  if (path.startsWith("/api/") || path.startsWith("/push/") || path.startsWith("/release/")) return json(response, {});
+  if (path.startsWith("/api/") || path.startsWith("/push/")) return json(response, {});
   if (path.startsWith("/notifications/")) return response.writeHead(204).end();
   const file = resolve(dist, "." + (path === "/" ? "/index.html" : path));
   if (!file.startsWith(dist + sep)) return response.writeHead(404).end();

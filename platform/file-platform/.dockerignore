@@ -1,0 +1,7 @@
+**/.git
+**/.DS_Store
+**/.local
+**/.env*
+docs/
+api/
+README.md

@@ -9,23 +9,6 @@ import tailwindcss from "@tailwindcss/vite";
 // Electron loopback origin.
 const avatarRoot = fileURLToPath(new URL("../../packages/soft-avatars/", import.meta.url));
 const flatAvatarRoot = fileURLToPath(new URL("../../packages/flat-avatars/", import.meta.url));
-// Keep the two public URL spellings equivalent during local dev/preview too.
-function downloadEntry(): Plugin {
-  return {
-    name: "paico-download-entry",
-    configureServer(server) { server.middlewares.use(rewrite(server.config.base)); },
-    configurePreviewServer(server) { server.middlewares.use(rewrite(server.config.base)); },
-  };
-  function rewrite(base: string) {
-    return (req: import("node:http").IncomingMessage, _res: import("node:http").ServerResponse, next: () => void) => {
-      const [path, query] = (req.url ?? "").split("?", 2);
-      if (path === base + "download" || path === base + "download/") {
-        req.url = base + "download/index.html" + (query ? "?" + query : "");
-      }
-      next();
-    };
-  }
-}
 function avatarAssets(prefixName: string, root: string, metadata: string[], directories: string[]): Plugin {
   const names = [...metadata, ...directories.flatMap(dir =>
     readdirSync(resolve(root, dir)).filter(name => /\.(png|svg)$/.test(name)).map(name => dir + "/" + name))];
@@ -52,7 +35,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   const target = env.VITE_GATEWAY_URL || "http://127.0.0.1:28130";
   const proxy = Object.fromEntries(
-    ["/identity-api", "/api", "/oauth2", "/login", "/ws", "/notifications", "/push", "/release"].map((path) => [
+    ["/identity-api", "/api", "/oauth2", "/login", "/ws", "/notifications", "/push"].map((path) => [
       path,
       {
         target,
@@ -74,15 +57,9 @@ export default defineConfig(({ mode }) => {
     // noVNC uses top-level await to probe WebCodecs support.
     build: {
       target: "es2022",
-      rollupOptions: {
-        input: {
-          workbench: fileURLToPath(new URL("./index.html", import.meta.url)),
-          download: fileURLToPath(new URL("./download/index.html", import.meta.url)),
-        },
-      },
     },
     optimizeDeps: { esbuildOptions: { target: "es2022" } },
-    plugins: [downloadEntry(), react(), tailwindcss(), avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["svg", "png-256", "png-512"]),
+    plugins: [react(), tailwindcss(), avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["svg", "png-256", "png-512"]),
       avatarAssets("soft-avatars", avatarRoot, ["manifest.json", "legacy-mapping.json", "avatar.frag.glsl"], ["avatars", "avatars-512"])],
     server: { host: "127.0.0.1", proxy, fs: {allow: [searchForWorkspaceRoot(process.cwd()), avatarRoot, flatAvatarRoot]} },
     preview: { host: "127.0.0.1", proxy },

@@ -177,8 +177,6 @@ test("runtime icons and adaptive wrappers match the pinned v3.0.0 artwork hashes
     "../assets/tray-color.ico": ["e046beb833d9e74af5c1969d7a420466b9180dfdedb40e20661f9bc73e742885", 4890],
     "../assets/tray-color.png": ["5f95527f2e6e31e0da72078ea53a0deca96c2dc55be3cf87349e0ac11e6249e4", 992],
     "../assets/tray-color@2x.png": ["69faa62363faa13aa242e4f7291a596bd1b301f83263ee0b7fcd20fb5d9322e2", 1876],
-    "../../../deploy/operations-overlay/brand/favicon.svg": ["0938161ee2751804f6d0973893183337f7d9fe0c8149655912ec7452167386f0", 8089],
-    "../../../deploy/operations-overlay/brand/favicon.ico": ["b24b447bec7293013b9d7ee4584850119347ea27c3b1a0dd9df47ce328ed3125", 54889],
   };
   for (const [path, [hash, bytes]] of Object.entries(expected)) {
     const actual = readFileSync(resolve(__dirname, path));

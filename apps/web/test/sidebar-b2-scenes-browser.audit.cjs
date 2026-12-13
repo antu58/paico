@@ -152,7 +152,6 @@ async function scene(page, theme, mobile, busy) {
 }
 
 async function download(page, theme) {
-  await page.route("**/release/v1/public/apps/skiff/check?*", route => route.fulfill({ json: { latest: null } }));
   await page.goto(new URL("download/", url).href);
   await page.locator('html[data-releases="ready"]').waitFor();
   const sidebar = page.locator("#heroSidebar");

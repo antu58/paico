@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Export only committed platform sources, including the superproject's pinned gitlinks.
+
+Refresh: python3 scripts/sync-platform-base.py --source /path/to/network-base
+With NETWORK_BASE_DIR set, omit --source. Only the generated platform/ tree is replaced.
+Scan without the upstream repository: python3 scripts/sync-platform-base.py --check
+"""
+import argparse
+from datetime import date
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / 'platform'
+ASSETS = Path(__file__).with_name('platform-assets')
+MODULES = ('Identity', 'gateway', 'file-platform', 'event-platform/tools',
+           'push-platform')
+EXCLUDED = {'.git', '.github', 'deploy', 'docs', 'scripts', 'examples', 'prototypes', 'node_modules',
+            'build', 'dist', 'coverage', 'tmp', 'out', '.cache', '__pycache__', '.local'}
+# Match spelling variants without storing literal private identifiers in the export tool.
+OWNER = r'hoe[-_]?wo'
+BRAND = r'fei[-_]?tian[-_]?cheng[-_]?zi'
+PRODUCT = r'fire[-_]?guard'
+LEGACY_OWNER = r'or[-_]?ith'
+LEGACY_DOMAIN = r'antu[-_]?info\.cn'
+LEGACY_APP = r'yue[-_]?ya'
+DENY = re.compile('|'.join((OWNER, BRAND, PRODUCT, rf'\b{LEGACY_OWNER}\b', LEGACY_DOMAIN, LEGACY_APP, r'飞天\s*橙子', r'192\.168\.31\.',
+    r'hc[-_]?demo', r'华\s*测', r'hua[-_]?ce', r'9JDRY[-_]?RXFY9', r'6ZU8F[-_]?952NA',
+    r'huang[-_]?zhen[-_]?xin', r'antu0[-_]?0', r'59\.110\.175\.', r'6JSL4[-_]?9SXPZ',
+    r'/Users/zhang[-_]?feng', r'fg[-_]?admin', r'ju[-_]?song', r'林\s*科院',
+    r'\b(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+\b',
+    r'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----\s*(?:\\n)?[A-Za-z0-9+/]{32}', r'\b(?:ghp_|github_pat_)[\w-]{32,}',
+    r'\bAKIA[A-Z0-9]{16}\b')), re.I)
+PUBLIC = 'github.com/antu58/paico/platform'
+RULES = [
+    (rf'github\.com/{OWNER}/network-base', PUBLIC),
+    (rf'github\.com/(?:{OWNER}|{LEGACY_OWNER})/identity', PUBLIC + '/Identity'),
+    (rf'github\.com/(?:{OWNER}|{LEGACY_OWNER})/gateway', PUBLIC + '/gateway'),
+    (rf'ghcr\.io/{OWNER}/(?:network-base-)?', 'skiff-local-'),
+    (rf'com\.{OWNER}\.skiff', 'com.paico.app'), (rf'com\.{OWNER}\.{LEGACY_APP}melody', 'com.example.music'),
+    (LEGACY_DOMAIN, 'example.com'), (LEGACY_APP, 'example'),
+    (r'公司级通用自建消息推送', 'PaiCo 自建消息推送'),
+    (BRAND + r'\.com', 'paico.example.com'), (BRAND, 'paico'), (r'飞天\s*橙子', 'PaiCo'),
+    (r'fg[-_]?admin', 'example-admin'), (r'X-' + PRODUCT + '-', 'X-Example-'),
+    (PRODUCT, 'example-app'), (r'ju[-_]?song', 'example-app'), (r'林\s*科院', '示例研究院'),
+    (r'华\s*测', '示例'), (r'hua[-_]?ce', 'example'), (r'hc[-_]?demo', 'example-demo'),
+    (rf'轻舟(?:（Skiff）| Skiff)?|Network Base|\b{LEGACY_OWNER}\b', 'PaiCo'),
+    (r'skiff-prod', 'paico-example'),
+    # Preserve the relationships of trusted proxies in tests using documentation ranges.
+    (r'\b10\.0\.0\.0/8\b', '192.0.2.0/25'), (r'\b10\.(?:0\.0|1\.2)\.', '192.0.2.'),
+    (r'\b172\.16\.0\.0/12\b', '192.0.2.128/25'), (r'\b172\.16\.1\.9\b', '192.0.2.129'),
+    (r'\b172\.16\.2\.3\b', '192.0.2.130'), (r'\b192\.168\.1\.10\b', '198.51.100.10'),
+    (r'\b(?:10\.(?:42|99)\.0\.0/16|172\.(?:20|28)\.0\.0/24)\b', '192.0.2.0/24'),
+]
+
+
+def git(repo, *args, data=None):
+    return subprocess.check_output(['git', '--no-optional-locks', '-C', repo, *args], input=data,
+                                   env={**os.environ, 'GIT_NO_LAZY_FETCH': '1'})
+
+
+def allowed(path):
+    if EXCLUDED.intersection(path.parts) or any(p.startswith('.env') for p in path.parts):
+        return False
+    if path.suffix.lower() in {'.db', '.sqlite', '.pem', '.key', '.p8', '.p12', '.pfx', '.log', '.pyc'}:
+        return False
+    return path.parts[:2] != ('push-platform', 'sdk')
+
+
+def sources(repo, rev, module):
+    # ls-files alone sees the checkout/index, which may not match the pinned tree.
+    # Intersect with that tree and read Git blobs, never worktree contents or symlinks.
+    entry = git(repo, 'ls-tree', rev, '--', module)
+    prefix = Path()
+    if entry.startswith(b'160000 '):
+        prefix = Path(module)
+        repo = repo / module
+        rev = entry.split()[2].decode()
+        if repo.is_symlink() or git(repo, 'rev-parse', '--show-prefix').strip():
+            raise SystemExit(f'Missing submodule: {module}')
+    scope = [] if prefix.parts else [module]
+    tracked = set(git(repo, 'ls-files', '-z', '--with-tree=' + rev, '--', *scope).split(b'\0'))
+    files = []
+    for item in git(repo, 'ls-tree', '-rz', rev, '--', *scope).split(b'\0'):
+        if not item:
+            continue
+        meta, name = item.split(b'\t', 1)
+        mode, kind, oid = meta.split()
+        path = prefix / name.decode()
+        if name not in tracked or not allowed(path):
+            continue
+        if mode not in (b'100644', b'100755') or path.is_absolute() or '..' in path.parts:
+            raise SystemExit(f'Unsupported source entry: {path}')
+        files.append((oid, path, mode == b'100755'))
+    if not files:
+        raise SystemExit(f'Missing committed sources: {module}')
+    blobs = git(repo, 'cat-file', '--batch', data=b''.join(oid + b'\n' for oid, _, _ in files))
+    pos = 0
+    for oid, path, executable in files:
+        end = blobs.index(b'\n', pos)
+        actual, kind, size = blobs[pos:end].split()
+        if actual != oid or kind != b'blob':
+            raise SystemExit(f'Missing blob: {path}')
+        pos = end + 1 + int(size) + 1
+        yield path, executable, blobs[end+1:pos-1]
+
+
+def readme(module, text):
+    # Upstream standalone publishing, examples and docs aren't part of the snapshot.
+    if module == 'Identity':
+        text = text.split('## 仓库内容')[0] + '''## 运行与验证
+
+[本机部署](../../deploy/local/README.md)使用同一镜像依次执行迁移、引导和服务启动。
+[统一登录与账号中心](../../apps/web/)经 [Gateway](../gateway/) 访问 Identity。
+
+运行 `go test ./...` 验证独立用例。完整集成测试须显式指定一次性 PostgreSQL 数据库
+`IDENTITY_TEST_DATABASE_URL`、隔离 Redis 的 `IDENTITY_TEST_REDIS_ADDR` 与 `IDENTITY_TEST_REDIS_PASSWORD`。
+
+''' + '## 第一方应用内嵌账号中心' + text.split('## 第一方应用内嵌账号中心')[1].split('## 与 Gateway')[0]
+    elif module == 'gateway':
+        text = text.split('## 镜像发行')[0]
+    elif module == 'file-platform':
+        text = text.split('## 验证与多架构镜像发行')[0].replace('（完整说明、API 示例与 K8s 清单见 [完整接入与使用指南](docs/integration-guide.md)）', '')
+    elif module == 'event-platform':
+        text = text.split('清单示例：')[0] + '派派协作使用[事件清单](../../../deploy/events/skiff-events.json)初始化本地与 dev 环境。\n'
+    elif module == 'push-platform':
+        text = re.sub(r'├── docs/.*?(?=└── Dockerfile)', '', text, flags=re.S)
+        text = re.sub(r'，作为公司级独立版本化镜像交付.*', '。客户端 SDK 见 [third_party](../../third_party/)。', text)
+        text = text.replace('[Push Platform 接入指南](docs/integration-guide.md) 与 ', '')
+    return re.sub(r'^.*\(docs/.*\n', '', text, flags=re.M)
+
+
+def sanitize(path, data):
+    if b'\0' in data:
+        return path, data
+    text = data.decode()
+    for pattern, replacement in RULES:
+        text = re.sub(pattern, replacement, text, flags=re.I)
+    if path.name == 'Dockerfile':
+        text = text.replace('docker.1ms.run/library/', '').replace('golang:1.26.5-alpine', 'golang:1.26-alpine')
+    if path.name == 'README.md' and path.parent.as_posix() in MODULES:
+        text = readme(path.parts[0], text)
+    if path.as_posix() == 'event-platform/tools/internal/platform/manifest_test.go':
+        text = text.replace('../../../examples/local-demo.json', 'testdata/events.json')
+    if path.as_posix() == 'Identity/internal/app/testmain_test.go':
+        text = re.sub(r'^const defaultIntegrationTestDatabaseURL = .*\n\n', '', text, flags=re.M)
+        text = re.sub(r'\tbaseDatabaseURL, err := integrationTestDatabaseURL\(\).*?(?=\tdb, err :=)',
+                      '\tbaseDatabaseURL := strings.TrimSpace(os.Getenv("IDENTITY_TEST_DATABASE_URL"))\n'
+                      '\tif baseDatabaseURL == "" {\n\t\tos.Exit(m.Run())\n\t}\n\n', text, flags=re.S)
+        text = re.sub(r'func integrationTestDatabaseURL\(\).*?(?=func databaseURLWithSearchPath)', '', text, flags=re.S)
+    if path.as_posix() == 'Identity/internal/app/handlers_test.go':
+        text = re.sub(r'\tdatabaseURL, err := integrationTestDatabaseURL\(\).*?(?=\treturn databaseURL)',
+                      '\tdatabaseURL := os.Getenv("IDENTITY_TEST_DATABASE_URL")\n'
+                      '\tif strings.TrimSpace(databaseURL) == "" {\n'
+                      '\t\tt.Skip("set IDENTITY_TEST_DATABASE_URL to an isolated database with Redis")\n\t}\n', text, flags=re.S)
+        text = re.sub(r'testEnv\("IDENTITY_TEST_REDIS_PASSWORD", "[^"]+"\)', 'os.Getenv("IDENTITY_TEST_REDIS_PASSWORD")', text)
+    text = re.sub(r'[ \t]+$', '', text, flags=re.M).rstrip('\n') + '\n'
+    return path, text.encode()
+
+
+def check(root):
+    if root.is_symlink() or not root.is_dir() or not (root / 'SYNC_MANIFEST.json').is_file():
+        raise SystemExit('Missing platform snapshot')
+    count = 0
+    for path in root.rglob('*'):
+        relative = path.relative_to(root)
+        name = relative.as_posix()
+        if path.is_symlink() or not allowed(relative) or DENY.search(name):
+            raise SystemExit(f'Unsafe entry in platform: {name}')
+        if path.is_dir():
+            if not any(relative.is_relative_to(module) or Path(module).is_relative_to(relative) for module in MODULES):
+                raise SystemExit(f'Unexpected directory: {name}')
+            continue
+        if name != 'SYNC_MANIFEST.json':
+            if not any(relative.is_relative_to(module) for module in MODULES):
+                raise SystemExit(f'Unexpected file: {name}')
+            count += 1
+        if not path.is_file() or DENY.search(path.read_bytes().decode(errors='replace')):
+            raise SystemExit(f'Unsafe entry in platform: {name}')
+    record = json.loads((root / 'SYNC_MANIFEST.json').read_text())
+    if (record.get('modules') != list(MODULES) or record.get('file_count') != count
+            or not all((root / module / 'go.mod').is_file() for module in MODULES)):
+        raise SystemExit('Incomplete platform snapshot or inconsistent manifest')
+
+
+def sync(source):
+    if OUTPUT.is_symlink() or OUTPUT in source.parents or source == OUTPUT or source in OUTPUT.parents:
+        raise SystemExit('Source and destination must be separate trees')
+    rev = git(source, 'rev-parse', 'HEAD').decode().strip()
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix='.platform-') as temp:
+        stage = Path(temp) / 'snapshot'
+        count = 0
+        for module in MODULES:
+            for name, executable, blob in sources(source, rev, module):
+                name, blob = sanitize(name, blob)
+                path = stage / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                with path.open('xb') as stream:
+                    stream.write(blob)
+                path.chmod(0o755 if executable else 0o644)
+                count += 1
+        fixture = stage / 'event-platform/tools/internal/platform/testdata/events.json'
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_bytes((ASSETS / 'events-test.json').read_bytes())
+        count += 1
+        record = {'date': date.today().isoformat(), 'commit': rev[:12], 'modules': MODULES, 'file_count': count}
+        previous = OUTPUT / 'SYNC_MANIFEST.json'
+        if previous.is_symlink():
+            raise SystemExit('Refusing to follow a linked manifest')
+        if previous.is_file() and json.loads(previous.read_text()).get('commit') == record['commit']:
+            record['date'] = json.loads(previous.read_text())['date']
+        (stage / 'SYNC_MANIFEST.json').write_text(json.dumps(record, indent=2) + '\n')
+        check(stage)
+        backup = Path(temp) / 'old'
+        if OUTPUT.exists():
+            if not previous.is_file():
+                raise SystemExit('Refusing to replace an unmanaged platform directory')
+            OUTPUT.rename(backup)
+        try:
+            stage.rename(OUTPUT)
+        except OSError:
+            if backup.exists():
+                backup.rename(OUTPUT)
+            raise
+        print(f'Exported {count} files from {rev[:12]}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', default=os.getenv('NETWORK_BASE_DIR'))
+    parser.add_argument('--check', action='store_true', help='scan the existing snapshot only')
+    args = parser.parse_args()
+    if not args.check:
+        if not args.source:
+            parser.error('supply --source or NETWORK_BASE_DIR')
+        sync(Path(args.source).resolve())
+    check(OUTPUT)
+    print('Platform scan passed')

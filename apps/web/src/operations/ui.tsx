@@ -1,0 +1,54 @@
+import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
+import { Modal } from "../components/overlays";
+import { Toggle } from "../components/ui";
+import { t } from "./api";
+
+export function Button({appearance = "secondary", icon, children, className, ...props}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  appearance?: "quiet" | "primary" | "secondary"; icon?: ReactNode;
+}) {
+  return <button type="button" {...props} className={`${appearance === "quiet" ? "text-button" : appearance} ${className || ""}`}>{icon}{children}</button>;
+}
+export function Refresh(props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <Button {...props} icon={<RefreshCw />} aria-label={t("刷新", "Refresh")} />;
+}
+export function Switch({label, className, ...props}: {label?: string; className?: string; "aria-label"?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void}) {
+  const toggle = <Toggle {...props} label={label || props["aria-label"]!} />;
+  return label ? <div className={`ops-toggle ${className || ""}`}>{label}{toggle}</div> : toggle;
+}
+export function Field({label, required, validationMessage, hint, children, className}: {
+  label: string; required?: boolean; validationMessage?: string; hint?: string; children: ReactNode; className?: string;
+}) {
+  return <label className={`field ${className || ""}`}><span>{label}{required && " *"}</span>{children}
+    {validationMessage ? <small role="alert" className="danger-text">{validationMessage}</small> : hint && <small>{hint}</small>}</label>;
+}
+export function PageHeader({title, description, actions, loading}: {title: string; description?: string; actions: ReactNode; loading?: boolean}) {
+  return <header className="ops-heading" aria-busy={loading}><div><h1>{title}</h1>{description && <small>{description}</small>}</div><div className="ops-actions">{actions}</div></header>;
+}
+export function ResponsiveTable({headers, children}: {headers: string[]; children: ReactNode}) {
+  return <div className="ops-table"><table><thead><tr>{headers.map(name => <th key={name}>{name}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+}
+export function PaginatedList<T>({items, label, emptyText, loading, children, header, className, resetKey}: {
+  items: T[]; label: string; emptyText: string; loading: boolean; children: (items: T[]) => ReactNode; header: ReactNode; className?: string; resetKey?: string;
+}) {
+  const [cursor, setCursor] = useState({key: resetKey, page: 0});
+  const page = cursor.key === resetKey ? Math.min(cursor.page, Math.max(0, Math.ceil(items.length / 20) - 1)) : 0;
+  return <section className={className} aria-label={label} aria-busy={loading}>{header}
+    {items.length ? children(items.slice(page * 20, page * 20 + 20)) : <p className="ops-empty">{loading ? t("加载中…", "Loading…") : emptyText}</p>}
+    {items.length > 20 && <div className="ops-pages">
+      <Button disabled={!page} onClick={() => setCursor({key: resetKey, page: page - 1})}>{t("上一页", "Previous")}</Button>
+      {page + 1} / {Math.ceil(items.length / 20)}
+      <Button disabled={(page + 1) * 20 >= items.length} onClick={() => setCursor({key: resetKey, page: page + 1})}>{t("下一页", "Next")}</Button>
+    </div>}
+  </section>;
+}
+export function ConfirmDialog({open, title, detail, onCancel, onConfirm, busy, confirmLabel}: {
+  open: boolean; title: string; detail: string; onCancel: () => void; onConfirm: () => void; busy: boolean; confirmLabel: string;
+}) {
+  return open && <Modal className="ops-modal" title={title} close={onCancel} dismissible={!busy} footer={<>
+    <Button disabled={busy} onClick={onCancel}>{t("取消", "Cancel")}</Button>
+    <Button appearance="primary" disabled={busy} onClick={onConfirm}>{confirmLabel}</Button></>}>{detail}</Modal>;
+}
+export function formatDate(value?: string) {
+  return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "-";
+}

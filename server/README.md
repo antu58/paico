@@ -2,7 +2,7 @@
 
 ## 认证与部署
 
-Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员通过账号中心或 `python3 deploy/local/register_user.py <email> [--name "..."]` 预开通邮箱；已开通用户收码登录，未知邮箱的验证码请求仅通用受理且不投递。开户脚本使用本机 Mailpit 和引导管理员，不输出令牌或验证码。请求持 `Authorization: Bearer <access_token>`（scope `skiff.access`）；Gateway 向 Go 透传真正的用户身份。首次访问 `GET /api/me` 返回 `{"subject":"usr_…","user_id":"32位十六进制ID","cloud_storage":{"bot_used_bytes":…,"worker_used_bytes":…,"used_bytes":…,"free_bytes":…,"quota_bytes":…}}`，事务内初始化默认派派、云电脑、系统技能与设备加入订阅（推荐技能不自动复制到个人库）。建档按首次认证请求的 `Accept-Language` 选择名称、简介与自我认知：中文为「艾拉 / 云电脑 / 默认」，其他语言为「Ella / Cloud Computer / Default」，无语言头时沿用中文。新账号同时收到一条艾拉的未读欢迎会话：按 `X-Skiff-Client`（desktop、ios、android、web，缺省或无效按 web）提示其他设备如何配合，并邀请主人选择是否引导。客户端来源仅用于文案。再次登录不重写资料，已关闭或删除的欢迎会话也不会重建。每位用户独立。HTTP 200/201/202 为 JSON，204 无正文；错误 `{"error":"…","code":"…"}`（业务保护/就绪错误包含 code；其他错误仅 error）。401 未登录、403 无权限、404 不存在、409 冲突、413 云空间不足、400 参数无效、503 模型或服务不可用。
+Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员通过运维台「用户管理」或 `python3 deploy/local/register_user.py <email> [--name "..."]` 预开通邮箱；已开通用户收码登录，未知邮箱的验证码请求仅通用受理且不投递。开户脚本使用本机 Mailpit 和引导管理员，不输出令牌或验证码。请求持 `Authorization: Bearer <access_token>`（scope `skiff.access`）；Gateway 向 Go 透传真正的用户身份。首次访问 `GET /api/me` 返回 `{"subject":"usr_…","user_id":"32位十六进制ID","cloud_storage":{"bot_used_bytes":…,"worker_used_bytes":…,"used_bytes":…,"free_bytes":…,"quota_bytes":…}}`，事务内初始化默认派派、云电脑、系统技能与设备加入订阅（推荐技能不自动复制到个人库）。建档按首次认证请求的 `Accept-Language` 选择名称、简介与自我认知：中文为「艾拉 / 云电脑 / 默认」，其他语言为「Ella / Cloud Computer / Default」，无语言头时沿用中文。新账号同时收到一条艾拉的未读欢迎会话：按 `X-Skiff-Client`（desktop、ios、android、web，缺省或无效按 web）提示其他设备如何配合，并邀请主人选择是否引导。客户端来源仅用于文案。再次登录不重写资料，已关闭或删除的欢迎会话也不会重建。每位用户独立。HTTP 200/201/202 为 JSON，204 无正文；错误 `{"error":"…","code":"…"}`（业务保护/就绪错误包含 code；其他错误仅 error）。401 未登录、403 无权限、404 不存在、409 冲突、413 云空间不足、400 参数无效、503 模型或服务不可用。
 
 除 `/api/me`、内部工具与 WebSocket 外，以下 REST 路径统一前缀 **`/api/v1`**。资源 ID 为服务端生成 32 位十六进制，设备 ID 为设备声明的 1–64 位字母数字、下划线或横线，云节点固定 `cloud`。列表默认 JSON 数组，明确标明 `{items:[…]}` 的例外。PATCH 只更新提供字段；可空关联用 JSON null。完整操作列表可执行 `go run ./server contract` 获取 Gateway 合同。
 
@@ -569,7 +569,7 @@ python3 deploy/local/verify_notifications_browser.py
 
 ## 离线消息推送
 
-`skiff-notification` 在同一 Redis 订阅的 SSE Hub 旁路接入 `github.com/hoewo/network-base/push-platform/sdk/go`（镜像自 `227d669`，见 `third_party/network-base-push-sdk/UPSTREAM.md`）。推送 URL 未设置时关闭离线分发；推送服务故障、无可用通道或队列满时仅记录通用告警，SSE 与健康检查独立。256 条有界队列与两个后台 Worker 以只读 SQL 查询 `users.subject`（5 分钟、4096 条缓存）及事件对应资源，锁屏内容固定为不含消息正文、凭据、资源名称及报错内容的短文案。
+`skiff-notification` 在同一 Redis 订阅的 SSE Hub 旁路接入 `github.com/antu58/paico/third_party/network-base-push-sdk`（镜像自 `227d669`，见 `third_party/network-base-push-sdk/UPSTREAM.md`）。推送 URL 未设置时关闭离线分发；推送服务故障、无可用通道或队列满时仅记录通用告警，SSE 与健康检查独立。256 条有界队列与两个后台 Worker 以只读 SQL 查询 `users.subject`（5 分钟、4096 条缓存）及事件对应资源，锁屏内容固定为不含消息正文、凭据、资源名称及报错内容的短文案。
 
 | 事件 | 离线推送条件 |
 | --- | --- |

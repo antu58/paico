@@ -1,0 +1,17 @@
+{
+  "version": 1, "namespace": "nb",
+  "port": 4222, "monitor_port": 8222, "store_dir": "/data",
+  "max_file_bytes": 1073741824, "max_memory_bytes": 16777216,
+  "admin": {"name": "event-admin", "password_env": "EVENT_ADMIN_PASSWORD"},
+  "streams": [{
+    "name": "BASE_EVENTS", "subjects": ["nb.>"],
+    "max_age_seconds": 604800, "max_bytes": 268435456, "max_message_bytes": 65536,
+    "replicas": 1, "duplicate_window_seconds": 120
+  }],
+  "services": [
+    {"name": "event-router", "password_env": "EVENT_ROUTER_PASSWORD", "publish": ["nb.event-demo.>"],
+     "consume": [{"name": "event-router-input", "stream": "BASE_EVENTS", "filter_subject": "nb.identity.>",
+                  "ack_wait_seconds": 30, "max_ack_pending": 128, "max_deliver": 4096, "backoff_seconds": [30, 60, 120, 300]}]},
+    {"name": "identity", "password_env": "EVENT_IDENTITY_PASSWORD", "publish": ["nb.identity.>"], "consume": []}
+  ]
+}

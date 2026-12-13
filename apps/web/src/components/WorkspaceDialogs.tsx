@@ -114,21 +114,21 @@ function loginMessage(feedback: LoginFeedback, lang: Lang, retryAfter: number, p
   }[feedback];
 }
 export function LoginScreen({
+  auth = api.auth!,
   login,
   callbackError,
   lang,
   language,
   setLanguage,
   theme = "light",
-  checkUpdates,
 }: {
+  auth?: Pick<NonNullable<typeof api.auth>, "requestCode" | "verifyCode">;
   login: () => Promise<void>;
   callbackError: unknown;
   lang: Lang;
   language: LanguagePreference;
   setLanguage: (value: LanguagePreference) => void;
   theme?: ResolvedTheme;
-  checkUpdates?: () => void;
 }) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [usePhone, setUsePhone] = useState(false);
@@ -189,7 +189,7 @@ export function LoginScreen({
     requestInFlight.current = true;
     setBusy("send"); resetCode();
     try {
-      await api.auth!.requestCode(identifier);
+      await auth.requestCode(identifier);
       setSentIdentifier(identifier);
       cooldown();
       setFeedback("sent");
@@ -201,7 +201,7 @@ export function LoginScreen({
     requestInFlight.current = true;
     setBusy("login"); setFeedback(null); setDismissedCallback(true);
     try {
-      await api.auth!.verifyCode(identifier, code);
+      await auth.verifyCode(identifier, code);
       await login();
     } catch (error) { failure(error); }
     finally { requestInFlight.current = false; setBusy(null); }
@@ -246,7 +246,6 @@ export function LoginScreen({
           </form>
         </div>
       </main>
-      {desktop?.isDesktop && checkUpdates && <div className="login-update-entry"><span className="muted">v{desktop.appVersion || "—"}</span><button onClick={checkUpdates}>{t("检查更新", "Check for Updates")}</button></div>}
     </div>
   );
 }

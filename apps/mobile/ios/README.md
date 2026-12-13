@@ -55,17 +55,10 @@ Xcode 直接读取该文件，不在构建时读取 JSON；后续修改本地文
 - **直连限制**：默认 STUN 为 `stun:stun.miwifi.com:3478` 和 `stun:stun.cloudflare.com:3478`，应用偏好 `transfer.stun`（字符串数组）可配置其他 STUN，非 STUN 项无效。无 TURN、无云端文件中转或存储。REST 仅创建/取消会话与交换有界信令；SSE `transfer.signal` 唤醒游标读取，`transfer.updated` 驱动活跃进度。25 秒建连失败即结束；仅相关节点详情显示活跃发送/接收，完成后移除并提示 Toast/系统通知，无独立文件页或历史记录。iOS 进入后台暂停节点连接，不承诺系统挂起后持续接收。
 - **远程操作**：实际具备相应能力的在线节点支持单次票据终端及内置 `WKWebView/noVNC` 远程桌面。对话内派工确认选择设备，执行配置由目标节点默认智能体决定；不提交派派级引擎、模型、思考强度覆盖。
 
-## 应用更新
-
-iPhone 与 iPad 启动时匿名检查一次稳定渠道，登录后可在手机「我的 → 关于」或 iPad「设置 → 关于」手动检查。请求网关 `/release/v1/public/apps/skiff/check`，使用实际版本和构建号（历史两段版本 `1.0` 查询时补为 SemVer `1.0.0`）；iPad 优先查询 `ipados`，仅在 `latest=null` 时回退查询 `ios`。请求不携带令牌或 Cookie。新版本展示版本号、发布说明，强制更新不提供跳过入口。只通过系统打开无用户凭据的 HTTPS 外部链接（TestFlight / App Store），不下载或自行安装应用。
-
-更新专项通过 `-only-testing:SkiffTests/AppUpdateTests` 验证匿名请求、iPad 回退、强更及外部链接校验；固定 iPhone 与 iPad 串行渲染实际设置页和更新弹窗，附带四种主题/语言截图，测完立即关机。Apple Silicon 上可追加 `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`，避免模拟器测试目标误编译 x86_64 与本地 Swift Package 架构不匹配。
-
 ## 主要代码结构
 
 | 文件 | 职责 |
 | --- | --- |
-| `Skiff/AppUpdateService.swift` | 独立匿名检查更新、强更提示与 HTTPS 外部更新入口 |
 | `Skiff/Network.swift` | OIDC PKCE 登录、Keychain 滚动令牌、单飞续签与统一 Bearer API 客户端 |
 | `Skiff/Notifications.swift` | SSE 流增量解析、心跳超时与指数退避重连 |
 | `Skiff/BotAvatarCache.swift` | 按 `avatar_filename` 的内存与磁盘头像缓存及短期票据兑换 |
@@ -136,6 +129,6 @@ xcrun simctl shutdown "$SIMULATOR_ID"
 
 ## APNs 消息推送
 
-Xcode 本地 Swift Package `../../../third_party/network-base-push-apple` 来源为 `hoewo/network-base@227d669`。iPhone/iPad 登录后请求通知权限、接收 APNs Token，以稳定安装 UUID 登记 `ios` / `ipados`、`apple`、`apns`；Debug 使用 sandbox/development，Release 使用 production。退出前调用 SDK 注销。正在查看同一会话时静默刷新；其余远程通知正常展示。点击通知或 `skiff://bot/<botId>/session/<sessionId>` 通过 REST 校验会话归属并读取历史，目标不可用回对话首页。预览及隔离 UI 测试不注册真实 APNs。
+Xcode 本地 Swift Package `../../../third_party/network-base-push-apple` 来源为 `network-base@227d669`。iPhone/iPad 登录后请求通知权限、接收 APNs Token，以稳定安装 UUID 登记 `ios` / `ipados`、`apple`、`apns`；Debug 使用 sandbox/development，Release 使用 production。退出前调用 SDK 注销。正在查看同一会话时静默刷新；其余远程通知正常展示。点击通知或 `skiff://bot/<botId>/session/<sessionId>` 通过 REST 校验会话归属并读取历史，目标不可用回对话首页。预览及隔离 UI 测试不注册真实 APNs。
 
 自动签名须为实际应用 Bundle ID 启用 Push Notifications capability。正式切换新包推送时，在运维台 `/skiff/operations/#push-panel` 为逻辑应用 `app_id="skiff"` 将 APNs Bundle ID 切换为签名包的实际值，配置 Team ID、Key ID、完整 `.p8` 与签名环境后，可用签名真机验证；单 channel 单 topic，须安排切换窗口，私钥不打入客户端。无签名模拟器构建保持可用。

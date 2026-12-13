@@ -1,9 +1,5 @@
 /* Offline shell only. Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v15";
-const isDownload = (path) => {
-  const base = new URL("./download", self.registration.scope).pathname;
-  return path === base || path.startsWith(base + "/");
-};
+const CACHE = "skiff-shell-v16";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     caches
@@ -48,8 +44,6 @@ self.addEventListener("fetch", (event) => {
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
     !url.pathname.startsWith(new URL(self.registration.scope).pathname) ||
-    isDownload(url.pathname) ||
-    (request.referrer && isDownload(new URL(request.referrer).pathname)) ||
     url.pathname === "/skiff/operations" ||
     url.pathname.startsWith("/skiff/operations/") ||
     url.pathname === "/api" ||

@@ -1,0 +1,199 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/antu58/paico/platform/gateway/internal/config"
+)
+
+func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
+	const secret = "resource-server-test-secret"
+	if err := os.Setenv("TEST_GATEWAY_RESOURCE_SECRET", secret); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Unsetenv("TEST_GATEWAY_RESOURCE_SECRET") })
+	identity := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/readyz" {
+			writer.WriteHeader(http.StatusOK)
+			return
+		}
+		clientID, clientSecret, ok := request.BasicAuth()
+		if request.URL.Path != "/oauth2/introspect" || !ok || clientID != "gateway-data-plane" || clientSecret != secret {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = request.ParseForm()
+		claims := map[string]any{"active": false}
+		switch request.Form.Get("token") {
+		case "read-token":
+			claims = map[string]any{
+				"active": true, "iss": "https://identity.example", "sub": "user-42", "principal_type": "user",
+				"client_id": "orders-web", "aud": "https://api.example.com/orders", "scope": "orders.read", "exp": 4102444800,
+			}
+		case "legacy-user-token":
+			claims = map[string]any{
+				"active": true, "iss": "https://identity.example", "sub": "user-legacy",
+				"client_id": "orders-cli", "aud": "https://api.example.com/orders", "scope": "orders.read", "exp": 4102444800,
+			}
+		case "workload-token":
+			claims = map[string]any{
+				"active": true, "iss": "https://identity.example", "sub": "workload:reporting", "principal_type": "workload",
+				"client_id": "reporting-ci", "aud": "https://api.example.com/orders", "scope": "orders.read", "exp": 4102444800,
+			}
+		case "service-token":
+			claims = map[string]any{
+				"active": true, "iss": "https://identity.example", "sub": "service:billing", "principal_type": "service",
+				"client_id": "billing-worker", "aud": "https://api.example.com/orders", "scope": "orders.read", "exp": 4102444800,
+			}
+		}
+		_ = json.NewEncoder(writer).Encode(claims)
+	}))
+	defer identity.Close()
+	received := make(chan http.Header, 1)
+	backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		received <- request.Header.Clone()
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	cfg := testConfig(identity.URL, backend.URL, config.AuthRequired)
+	cfg.Identity.ResourceServerClientID = "gateway-data-plane"
+	cfg.Identity.ResourceServerClientSecretEnv = "TEST_GATEWAY_RESOURCE_SECRET"
+	cfg.SystemRoutes[0].ResourceURI = "https://api.example.com/orders"
+	cfg.SystemRoutes[0].Operations = []config.OperationConfig{
+		{Method: http.MethodGet, PathTemplate: "/orders/{id}", OperationID: "getOrder", Security: config.OperationSecurityConfig{Alternatives: []config.SecurityAlternativeConfig{{Requirements: []config.SecurityRequirementConfig{{Scheme: "oauth", Type: "oauth2", Scopes: []string{"orders.read"}}}}}}},
+		{Method: http.MethodPost, PathTemplate: "/orders", OperationID: "createOrder", Security: config.OperationSecurityConfig{Alternatives: []config.SecurityAlternativeConfig{{Requirements: []config.SecurityRequirementConfig{{Scheme: "oauth", Type: "oauth2", Scopes: []string{"orders.write"}}}}}}},
+		{Method: http.MethodGet, PathTemplate: "/healthz", OperationID: "health"},
+	}
+	gatewayServer := newTestGatewayServer(t, cfg)
+	defer gatewayServer.Close()
+
+	call := func(method, path, token string) *http.Response {
+		t.Helper()
+		request, _ := http.NewRequest(method, gatewayServer.URL+path, nil)
+		request.Host = "orders.api.test"
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	response := call(http.MethodGet, "/orders/42", "read-token")
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("authorized response = %d", response.StatusCode)
+	}
+	headers := <-received
+	if headers.Get("X-Gateway-Operation-ID") != "getOrder" ||
+		headers.Get("X-Gateway-Principal-Type") != "user" ||
+		headers.Get("X-User-ID") != "user-42" ||
+		headers.Get("X-User-Subject") != "user-42" ||
+		headers.Get("X-Gateway-Client-ID") != "orders-web" ||
+		headers.Get("X-Gateway-Issuer") != "https://identity.example" ||
+		headers.Get("X-User-Issuer") != "https://identity.example" ||
+		headers.Get("X-Gateway-Credential-Expires-At") != "2100-01-01T00:00:00Z" ||
+		headers.Get("X-User-Token-Expires-At") != "2100-01-01T00:00:00Z" {
+		t.Fatalf("injected headers = %#v", headers)
+	}
+	if headers.Get("X-Workload-Subject") != "" || headers.Get("X-User-Info") != "" || headers.Get("Authorization") != "" {
+		t.Fatalf("operation leaked unexpected headers to upstream: %#v", headers)
+	}
+
+	response = call(http.MethodGet, "/orders/42", "legacy-user-token")
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("legacy user response = %d", response.StatusCode)
+	}
+	legacyHeaders := <-received
+	if legacyHeaders.Get("X-Gateway-Principal-Type") != "user" || legacyHeaders.Get("X-User-Subject") != "user-legacy" || legacyHeaders.Get("X-Workload-Subject") != "" {
+		t.Fatalf("legacy user injected headers = %#v", legacyHeaders)
+	}
+
+	for _, rejectedToken := range []string{"workload-token", "service-token"} {
+		response = call(http.MethodGet, "/orders/42", rejectedToken)
+		var payload map[string]any
+		err := json.NewDecoder(response.Body).Decode(&payload)
+		response.Body.Close()
+		if err != nil {
+			t.Fatalf("decode rejected %s body: %v", rejectedToken, err)
+		}
+		if response.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s status = %d, want %d", rejectedToken, response.StatusCode, http.StatusForbidden)
+		}
+		if payload["error"] != "workload_principal_not_supported" {
+			t.Fatalf("%s error = %v, want workload_principal_not_supported", rejectedToken, payload["error"])
+		}
+		message, _ := payload["message"].(string)
+		if !strings.Contains(message, "Projected ServiceAccount") || !strings.Contains(message, "NetworkPolicy") {
+			t.Fatalf("%s message = %q, want Kubernetes guidance", rejectedToken, message)
+		}
+	}
+	select {
+	case unexpected := <-received:
+		t.Fatalf("rejected non-user principal reached backend with headers: %#v", unexpected)
+	default:
+	}
+
+	response = call(http.MethodPost, "/orders", "read-token")
+	response.Body.Close()
+	if response.StatusCode != http.StatusForbidden || !strings.Contains(response.Header.Get("WWW-Authenticate"), "insufficient_scope") {
+		t.Fatalf("insufficient scope response = %d, authenticate = %q", response.StatusCode, response.Header.Get("WWW-Authenticate"))
+	}
+	response = call(http.MethodGet, "/healthz", "")
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("public operation response = %d", response.StatusCode)
+	}
+	<-received
+	response = call(http.MethodGet, "/unpublished", "")
+	response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("unpublished operation response = %d", response.StatusCode)
+	}
+}
+
+func TestPrincipalHeadersPropagateIdentityAdministratorRole(t *testing.T) {
+	headers := principalHeaders(map[string]any{
+		"iss":            "https://identity.example",
+		"sub":            "user-admin",
+		"client_id":      "fire-web",
+		"principal_type": "user",
+		"is_admin":       true,
+		"exp":            float64(4102444800),
+	})
+	if headers.Get("X-Gateway-Principal-Type") != "user" ||
+		headers.Get("X-User-ID") != "user-admin" ||
+		headers.Get("X-User-Subject") != "user-admin" ||
+		headers.Get("X-User-Is-Admin") != "true" ||
+		headers.Get("X-Gateway-Issuer") != "https://identity.example" ||
+		headers.Get("X-User-Issuer") != "https://identity.example" ||
+		headers.Get("X-Gateway-Credential-Expires-At") != "2100-01-01T00:00:00Z" ||
+		headers.Get("X-User-Token-Expires-At") != "2100-01-01T00:00:00Z" ||
+		headers.Get("X-Gateway-Client-ID") != "fire-web" {
+		t.Fatalf("administrator headers = %#v", headers)
+	}
+	if headers.Get("X-Workload-Subject") != "" {
+		t.Fatalf("user received workload header: %#v", headers)
+	}
+}
+
+func TestPrincipalHeadersNeverInjectWorkloadContext(t *testing.T) {
+	headers := principalHeaders(map[string]any{
+		"sub":            "workload:reporting",
+		"client_id":      "reporting-ci",
+		"principal_type": "workload",
+	})
+	if headers.Get("X-Gateway-Principal-Type") != "user" {
+		t.Fatalf("X-Gateway-Principal-Type = %q, want user", headers.Get("X-Gateway-Principal-Type"))
+	}
+	if headers.Get("X-Workload-Subject") != "" {
+		t.Fatalf("principalHeaders injected workload header: %#v", headers)
+	}
+}

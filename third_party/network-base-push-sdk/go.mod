@@ -1,3 +1,3 @@
-module github.com/hoewo/network-base/push-platform/sdk/go
+module github.com/antu58/paico/third_party/network-base-push-sdk
 
 go 1.26.0

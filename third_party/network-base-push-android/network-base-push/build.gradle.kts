@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.hoewo.networkbase.push"
+    namespace = "com.paico.networkbase.push"
     compileSdk { version = release(36) { minorApiLevel = 1 } }
 
     defaultConfig {

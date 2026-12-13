@@ -20,7 +20,7 @@ services:
       context: ../events
       dockerfile: eventctl.Dockerfile
       additional_contexts:
-        tools: ${NETWORK_BASE_DIR:?}/event-platform/tools
+        tools: ${NETWORK_BASE_DIR:-../../platform}/event-platform/tools
     command: [apply, --manifest, /manifest.json]
     environment:
       NATS_ADMIN_URL: nats://event-admin:${EVENT_ADMIN_PASSWORD:?}@event-broker:4222

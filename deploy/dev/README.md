@@ -2,13 +2,13 @@
 
 示例入口：`https://paico.example.com/skiff/`，账号中心 `/account/`。独立 Compose 项目 `skiff-dev` 仅边缘 Nginx 对外监听 443、8443。请使用部署域名对应的 TLS 证书。
 
-部署机上在仓库根目录复制 `cp -n skiff.config.example.json skiff.local.json`，设置 `deploy_public_origin`，或导出优先级更高的 `SKIFF_PUBLIC_ORIGIN`。仅填 HTTPS 源站（可带端口），不要附加路径。默认 `https://paico.example.com` 不提供实际服务。`render.py` 和 `register_user.py` 共用此值，开户也可传 `--origin`；Compose 将解析结果传给 Identity Web 构建。已有部署须保持原公开地址及路径，渲染器不会静默迁移。运行 `python3 deploy/dev/render.py --public-clients` 可离线核对回调。
+部署机上在仓库根目录复制 `cp -n skiff.config.example.json skiff.local.json`，设置 `deploy_public_origin`，或导出优先级更高的 `SKIFF_PUBLIC_ORIGIN`。仅填 HTTPS 源站（可带端口），不要附加路径。默认 `https://paico.example.com` 不提供实际服务。`render.py` 和 `register_user.py` 共用此值，开户也可传 `--origin`。已有部署须保持原公开地址及路径，渲染器不会静默迁移。运行 `python3 deploy/dev/render.py --public-clients` 可离线核对回调。
 
-公网端口经 NAT 转发时以原始 Host 为准，缺少或不匹配公开端口时跳转到配置的源站。站内保持相对跳转（`absolute_redirect off; port_in_redirect off;`）。默认拒绝未知域名；需要额外站点时，由运维在忽略的 `deploy/dev/nginx.extra.conf` 中提供独立的完整 `server { ... }` 块（含独立域名、TLS 和访问控制），渲染时原样插入 `http` 作用域，缺省为空。使用 [Nginx 离线测试](../operations-overlay/README.md) 验证隔离。
+公网端口经 NAT 转发时以原始 Host 为准，缺少或不匹配公开端口时跳转到配置的源站。站内保持相对跳转（`absolute_redirect off; port_in_redirect off;`）。默认拒绝未知域名；需要额外站点时，由运维在忽略的 `deploy/dev/nginx.extra.conf` 中提供独立的完整 `server { ... }` 块（含独立域名、TLS 和访问控制），渲染时原样插入 `http` 作用域，缺省为空。使用 [Nginx 离线测试](verify-nginx.py) 验证隔离。
 
 ## 首次准备
 
-1. 在 amd64 dev 服务器的 `~/services/skiff/source/` 同步仓库源码，并在 `~/services/skiff/network-base/` 同步 network-base `fa0a456` 或兼容版本的 `web/`、`design-system/`、`push-platform/`、`release-platform/` 及支持 Manifest v1 的 `event-platform/tools/` 源码（不含 node_modules、dist 或密钥）。
+1. 将本仓（含 `platform/`）同步到 amd64 部署机 `~/services/skiff/source/`。默认使用内置后端源码；已有 `.env` 或环境中的 `NETWORK_BASE_DIR` 可指向兼容检出目录。登录、账号中心、工作台和运维台统一由 `skiff-web` 提供。
 2. 在 `~/services/skiff/secrets/` 准备授权运维交付的以下文件；目录 0700、私密文件 0600：
    - `tls/fullchain.pem`、`tls/privkey.pem`：适用于部署域名的有效完整 TLS 链和私钥。
    - `notify-channels.env`：`EMAIL_PROVIDER`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`SMTP_FROM`、`SMS_ACCESS_KEY_ID`、`SMS_ACCESS_KEY_SECRET`、`SMS_SIGN_NAME`、`SMS_TEMPLATE_CODE`、`SMS_ENDPOINT`、`SMS_REGION_ID`。
@@ -20,7 +20,7 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 ./deploy/dev/up.sh
 ```
 
-若 dev 无法直接访问镜像仓库，可在有权访问的机器用 buildx 导出 `linux/amd64` 的镜像，再通过 SSH 将 tar 流导入 dev；使用 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE` 指定已核对版本的本地镜像标签。Go 模块镜像可用 `GOPROXY` 指定。部署脚本在 dev 原生串行构建服务，生成公开 Client 注册文件和 Gateway runtime contract，不删除卷或清理任何其他项目。依赖仓库访问方式可能因网络而异。
+若 dev 无法直接访问镜像仓库，可在有权访问的机器用 buildx 导出 `linux/amd64` 的镜像，再通过 SSH 将 tar 流导入 dev；使用 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE`、`PUSH_SERVICE_IMAGE` 指定已核对版本的本地镜像标签。Go 模块镜像可用 `GOPROXY` 指定。部署脚本在 dev 原生串行构建服务，生成公开 Client 注册文件和 Gateway runtime contract，不删除卷或清理任何其他项目。依赖仓库访问方式可能因网络而异。
 
 ## 云资源、对话和设备执行服务
 
@@ -30,7 +30,7 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 ## 业务事实投递
 
-`up.sh` 从 `NETWORK_BASE_DIR/event-platform/tools` 只读构建 eventctl，用同一 `event-init` 镜像先 render（私有 `event-config` 卷，0600），再对健康 Broker 幂等 apply [事件清单](../events/skiff-events.json)。`event-broker` 固定 `nats:2.12.12-alpine`，存储卷 `event-data`，不发布宿主端口。例行部署不自动修改不兼容的流/订阅；调整保留期或重放前须单独审核范围。
+`up.sh` 从 `platform/event-platform/tools` 只读构建 eventctl，用同一 `event-init` 镜像先 render（私有 `event-config` 卷，0600），再对健康 Broker 幂等 apply [事件清单](../events/skiff-events.json)。`event-broker` 固定 `nats:2.12.12-alpine`，存储卷 `event-data`，不发布宿主端口。例行部署不自动修改不兼容的流/订阅；调整保留期或重放前须单独审核范围。
 
 `render.py` 首次生成、以后保留三份独立随机密码 `EVENT_ADMIN_PASSWORD`、`EVENT_SERVER_PASSWORD`、`EVENT_ROUTER_PASSWORD`；仅初始化工具使用管理身份。Core 持有两个不同的受限连接，业务路由在进程内完成，不增加常驻路由容器或回调密钥。SSE 仍由独立通知服务处理。升级/恢复时保留数据库、Broker 卷与私密环境文件的同一备份点。
 
@@ -38,11 +38,11 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 `up.sh` 构建 `push-service` 原生镜像并通过 `push-db-init → push-migrate → push-app-init` 初始化独立 PostgreSQL `push` 库（独立 push 角色，仅该角色拥有库访问权限）；可在已有 PostgreSQL 卷上幂等执行，保留已有应用和凭据。`render.py` 在权限 0600 的 secrets/.env 自动补齐 `PUSH_DB_PASSWORD`、`PUSH_MASTER_KEY`、`PUSH_SKIFF_SERVICE_TOKEN`（服务 Token 只授权 skiff）。备份独立推送库和密钥，尤其保留 Master Key 才能解密通道凭据。业务库及基线无需迁移。
 
-部署后登录同域 `/skiff/operations/#push-panel` → **消息推送** → 应用 skiff → 官方通道 → APNs → 配置通道。选择 Production/Sandbox（须与客户端签名环境一致），填 Bundle ID、Apple Team ID、APNs Key ID 和完整 `.p8` 私钥内容，启用并保存。私钥由 push-service 加密存储；无证书时服务仍健康。管理员可在测试与日志页查看结果，需有已登记的目标设备才能测试真实送达。四端使用本地 SDK 注册、退出注销及通知深链；Web/Electron 前台活跃心跳用于抑制重复移动提醒，Android 真机需打包对应厂商 SDK 并配置凭据。
+部署后登录同域 `/skiff/operations/#push-panel` → **消息推送** → APNs → 配置。选择 Production/Sandbox（须与客户端签名环境一致），填 Bundle ID、Apple Team ID、APNs Key ID 和完整 `.p8` 私钥内容，启用并保存。私钥由 push-service 加密存储；无证书时服务仍健康。需有已登记的目标设备才能测试真实送达。四端使用本地 SDK 注册、退出注销及通知深链；Web/Electron 前台活跃心跳用于抑制重复移动提醒，Android 真机需打包对应厂商 SDK 并配置凭据。
 
 正式切换新包推送时，保持逻辑应用 `app_id="skiff"`、OIDC `/skiff/callback`、`skiff://` 深链不变。在上述面板将 APNs Bundle ID 和 Android 厂商包名切换为实际签名包的标识（开源默认值均为 `com.paico.app`）并使用对应凭据。每个 channel 仅支持一个 topic，同通道新旧包不能同时按各自 topic 送达；应协调客户端发布、通道变更与新包设备登记的切换窗口。
 
-`WEB_PUSH_ORIGIN=<派派协作公网 origin>/push` 构建入静态运维页面。设备操作使用现有派派协作资源令牌直接由 Gateway 剥离 `/push` 转发至推送服务；运维管理请求用 Identity account Bearer，经 Gateway userinfo、Core 管理员鉴权和受信任单值身份上下文转发。推送服务仅信任 Gateway `172.31.57.10/32` 与 Core 管理代理 `172.31.57.12/32`，服务消息接口不公开。关闭离线分发可设置 `PUSH_SERVICE_URL=`，SSE 实时流继续工作。
+运维台使用同源 `/push/v1/admin/`。设备操作使用现有派派协作资源令牌直接由 Gateway 剥离 `/push` 转发至推送服务；运维管理请求用 Identity account Bearer，经 Gateway userinfo、Core 管理员鉴权和受信任单值身份上下文转发。推送服务仅信任 Gateway `172.31.57.10/32` 与 Core 管理代理 `172.31.57.12/32`，服务消息接口不公开。关闭离线分发可设置 `PUSH_SERVICE_URL=`，SSE 实时流继续工作。
 
 ## 单基线数据库与升级索引
 
@@ -125,11 +125,3 @@ Web 浏览器登录态初始化、恢复可见与成功刷新 OAuth2 令牌时�
 - 使用部署域名检查 `/__gateway/readyz`；如有额外站点，确认双方路由相互隔离。所有密钥只保存在服务目录的私密路径，不进入 Git 或日志。
 
 公测核心链路使用 [正式网关 REST/SSE 冒烟脚本](../../scripts/README.md)，按记忆或任务操控套件使用隔离测试账号与专用在线执行设备；不使用生产主人的账号或设备。
-
-## 版本发布
-
-公开下载页 `/skiff/download`、`/skiff/download/` 直接由 `skiff-web` 的独立 HTML 提供，无需登录；现有边缘 Nginx的 `/skiff/` 和 `/release/v1/public/` 路由无需变化。发布页改动仅需重建 `skiff-web`，原地校验并热重载边缘 Nginx（刷新容器地址），保持其它容器和持久化数据不变。发布状态依据匿名检查实时更新，渠道清单及验收见 [Web README](../../apps/web/README.md#公开下载页)。
-
-运维台 `/skiff/operations/#release-panel` 管理应用、版本草稿、安装包、发布和撤回。部署初始化独立 PostgreSQL `release` 库与应用 `skiff`，不修改业务库；`render.py` 仅补齐缺失的 release 密钥。发布管理走 `/release/v1/admin/*` → 专用 release-gateway → Core 管理员校验 → release-service；客户端匿名检查和 Range 下载走 `/release/v1/public/*` → release-gateway → release-service。共享 Gateway 原 22 MiB 限制不变，发布上传支持 1 GiB 制品及 multipart 开销。
-
-发布服务使用独立 `release-file-service`（与现有 File Platform 同镜像，独立持久卷、OAuth audience、工作负载客户端及 Core 权限回调），保护用户头像和附件库不获得额外权限。安装包由服务流式写入 `release-staging` 私有卷再分片上传，须按并发上传量预留磁盘；`release-file-data` 是永久制品卷。保留两卷及 release 数据库备份，不对生产数据使用 `down -v`。升级与回滚均不修改业务迁移。

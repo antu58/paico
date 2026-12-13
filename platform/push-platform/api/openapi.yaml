@@ -1,0 +1,855 @@
+openapi: 3.1.0
+info:
+  title: PaiCo Push Platform API
+  version: 0.1.0
+  description: >
+    PaiCo 自建消息推送基础设施控制面与投递接口。
+    纯官方通道直连（Apple APNs、Google FCM HTTP v1、小米 MiPush、OPPO Push、vivo Push、荣耀 Honor Push）与桌面/Web 在线防打扰抑制；
+    不持有任何业务实体、业务聊天或组织权限表。
+servers:
+  - url: http://127.0.0.1:18311
+    description: Local push-service
+tags:
+  - name: Health
+  - name: Devices
+    description: 终端设备推送令牌注册、活跃心跳与退出解绑（经可信 Gateway 鉴权，仅操作本人设备）
+  - name: Messages
+    description: 业务后端消息投递与状态查询（X-Push-App-Key / Kubernetes Projected Token / 内部静态 Bearer）
+  - name: Admin
+    description: 平台运维管理（多应用隔离、加密通道配置、私信模板映射、测试推送与投递日志）
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: pushHealthLive
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is alive
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: pushHealthReady
+      summary: Readiness probe (verifies PostgreSQL connectivity)
+      responses:
+        "200":
+          description: Service is ready
+        "503":
+          description: Storage backend is unavailable
+
+  /v1/devices/register:
+    post:
+      tags: [Devices]
+      operationId: pushRegisterDevice
+      summary: 注册或更新当前用户的设备推送令牌（同设备换号自动解绑旧账号）
+      security:
+        - GatewayUser: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDeviceRequest"
+      responses:
+        "200":
+          description: 设备注册成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device:
+                    $ref: "#/components/schemas/Device"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /v1/devices/{deviceId}/heartbeat:
+    post:
+      tags: [Devices]
+      operationId: pushHeartbeatDevice
+      summary: 上报设备在线活跃心跳（用于桌面/Web 活跃时抑制手机重复打扰）
+      security:
+        - GatewayUser: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app_id
+          in: query
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                app_id:
+                  type: string
+      responses:
+        "200":
+          description: 心跳已记录
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /v1/devices/{deviceId}:
+    delete:
+      tags: [Devices]
+      operationId: pushUnregisterDevice
+      summary: 退出登录显式解绑当前用户的指定设备
+      security:
+        - GatewayUser: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 解绑完成
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unregistered:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /v1/messages:
+    post:
+      tags: [Messages]
+      operationId: pushSendMessage
+      summary: 业务后端发送推送通知（支持幂等去重、TTL、折叠键、模板映射与在线活跃防打扰）
+      security:
+        - PushAppKey: []
+        - KubernetesServiceToken: []
+        - InternalBearer: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "201":
+          description: 消息已创建并入队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "200":
+          description: 命中幂等键，返回原消息结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /v1/messages/{messageId}:
+    get:
+      tags: [Messages]
+      operationId: pushGetMessage
+      summary: 查询推送主记录、聚合统计及逐设备投递明细
+      security:
+        - PushAppKey: []
+        - KubernetesServiceToken: []
+        - InternalBearer: []
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /v1/admin/apps:
+    get:
+      tags: [Admin]
+      operationId: pushAdminListApps
+      summary: 列出所有推送接入应用
+      security:
+        - GatewayAdmin: []
+      responses:
+        "200":
+          description: 应用列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  apps:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/App"
+    post:
+      tags: [Admin]
+      operationId: pushAdminCreateApp
+      summary: 创建推送应用并签发一次性服务调用 Key
+      security:
+        - GatewayAdmin: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [app_id, name]
+              properties:
+                app_id:
+                  type: string
+                name:
+                  type: string
+                enabled:
+                  type: boolean
+      responses:
+        "201":
+          description: 创建成功（明文 service_key 仅本次响应返回）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppWithSecret"
+
+  /v1/admin/apps/{appId}:
+    patch:
+      tags: [Admin]
+      operationId: pushAdminUpdateApp
+      summary: 更新应用名称或启停状态
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                enabled:
+                  type: boolean
+      responses:
+        "200":
+          description: 更新成功
+
+  /v1/admin/apps/{appId}/rotate-key:
+    post:
+      tags: [Admin]
+      operationId: pushAdminRotateAppKey
+      summary: 轮换应用服务调用 Key（仅本次返回明文）
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 轮换成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppWithSecret"
+
+  /v1/admin/apps/{appId}/channels:
+    get:
+      tags: [Admin]
+      operationId: pushAdminListChannels
+      summary: 查询应用下六大官方通道配置（凭据严格脱敏、不回显密文或明文）
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 通道列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  channels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AppChannel"
+
+  /v1/admin/apps/{appId}/channels/{channel}:
+    put:
+      tags: [Admin]
+      operationId: pushAdminUpsertChannel
+      summary: 配置或更新指定官方通道（凭据由 AES-256-GCM 静态加密，留空保留原密文）
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: channel
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/OfficialChannel"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                environment:
+                  type: string
+                  enum: [production, sandbox]
+                public_config:
+                  type: object
+                  description: APNs 可选 sandbox_key_id 必须与沙箱私钥成对配置。
+                  additionalProperties: true
+                clear_sandbox_credentials:
+                  type: boolean
+                  description: APNs 专用。为 true 时一并删除沙箱 Key ID 和私钥，沙箱投递回退至主密钥。
+                credentials:
+                  type: object
+                  writeOnly: true
+                  description: APNs 使用 private_key_p8 和可选的 sandbox_private_key_p8；省略或留空保留旧值。
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: 保存成功（返回脱敏配置）
+        "400":
+          description: 配置无效（如仅设置了半组沙箱凭据）。
+
+  /v1/admin/apps/{appId}/templates:
+    get:
+      tags: [Admin]
+      operationId: pushAdminListTemplates
+      summary: 列出应用的私信模板映射
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 模板映射列表
+    post:
+      tags: [Admin]
+      operationId: pushAdminPostTemplate
+      summary: 创建或更新私信模板映射
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Template"
+      responses:
+        "200":
+          description: 保存成功
+
+  /v1/admin/apps/{appId}/templates/{templateCode}/{channel}:
+    put:
+      tags: [Admin]
+      operationId: pushAdminUpsertTemplate
+      summary: 按 (templateCode, channel) 创建或更新私信模板映射
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: templateCode
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: channel
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/OfficialChannel"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                external_template_id:
+                  type: string
+                channel_id:
+                  type: string
+                description:
+                  type: string
+      responses:
+        "200":
+          description: 保存成功
+    delete:
+      tags: [Admin]
+      operationId: pushAdminDeleteTemplate
+      summary: 删除私信模板映射
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: templateCode
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: channel
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/OfficialChannel"
+      responses:
+        "200":
+          description: 删除成功
+
+  /v1/admin/apps/{appId}/test-send:
+    post:
+      tags: [Admin]
+      operationId: pushAdminTestSend
+      summary: 运维台在线测试推送
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "202":
+          description: 测试消息已受理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /v1/admin/deliveries:
+    get:
+      tags: [Admin]
+      operationId: pushAdminListDeliveries
+      summary: 查询最近投递审计日志
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: app_id
+          in: query
+          schema:
+            type: string
+        - name: message_id
+          in: query
+          schema:
+            type: string
+        - name: user_id
+          in: query
+          schema:
+            type: string
+        - name: channel
+          in: query
+          schema:
+            $ref: "#/components/schemas/OfficialChannel"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/DeliveryStatus"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: 投递日志列表
+
+  /v1/admin/devices:
+    get:
+      tags: [Admin]
+      operationId: pushAdminListDevices
+      summary: 运维排查用设备令牌列表查询
+      security:
+        - GatewayAdmin: []
+      parameters:
+        - name: app_id
+          in: query
+          schema:
+            type: string
+        - name: user_id
+          in: query
+          schema:
+            type: string
+        - name: device_id
+          in: query
+          schema:
+            type: string
+        - name: active
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: 设备列表
+
+components:
+  securitySchemes:
+    GatewayUser:
+      type: apiKey
+      in: header
+      name: X-Gateway-User-Id
+      description: 经可信 Gateway 转发的已认证用户上下文头（配合 PUSH_TRUSTED_GATEWAY_CIDRS 与 PUSH_IDENTITY_ISSUER 校验）
+    GatewayAdmin:
+      type: apiKey
+      in: header
+      name: X-User-Is-Admin
+      description: 经可信 Gateway 转发的管理员上下文头（X-User-Is-Admin / X-Gateway-User-Roles / X-Gateway-Scopes）
+    PushAppKey:
+      type: apiKey
+      in: header
+      name: X-Push-App-Key
+      description: 应用级服务调用密钥（仅限发送与查询所属 app_id）
+    KubernetesServiceToken:
+      type: http
+      scheme: Kubernetes
+      description: Kubernetes Projected ServiceAccount Token（经 TokenReview 校验并按应用绑定表授权）
+    InternalBearer:
+      type: http
+      scheme: bearer
+      description: 内部服务静态令牌（按 PUSH_SERVICE_TOKENS 授权对应 app_id）
+  responses:
+    ErrorResponse:
+      description: 错误响应
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+  schemas:
+    OfficialChannel:
+      type: string
+      enum: [apns, fcm, xiaomi, oppo, vivo, honor]
+    DeviceChannel:
+      type: string
+      enum: [apns, fcm, xiaomi, oppo, vivo, honor, web_local]
+    Platform:
+      type: string
+      enum: [ios, ipados, macos, android, desktop, web]
+    Vendor:
+      type: string
+      enum: [apple, google, xiaomi, oppo, vivo, honor, other]
+    DeliveryStatus:
+      type: string
+      enum: [queued, sending, sent, suppressed, failed, expired]
+    App:
+      type: object
+      properties:
+        app_id:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: boolean
+        service_key_prefix:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AppWithSecret:
+      type: object
+      properties:
+        app:
+          $ref: "#/components/schemas/App"
+        service_key:
+          type: string
+    AppChannel:
+      type: object
+      properties:
+        app_id:
+          type: string
+        channel:
+          $ref: "#/components/schemas/OfficialChannel"
+        enabled:
+          type: boolean
+        environment:
+          type: string
+          enum: [production, sandbox]
+        public_config:
+          type: object
+          additionalProperties: true
+        credentials_configured:
+          type: boolean
+        primary_credentials_configured:
+          type: boolean
+          readOnly: true
+          description: APNs 主私钥是否已配置。
+        sandbox_credentials_configured:
+          type: boolean
+          readOnly: true
+          description: APNs 沙箱独立私钥是否已配置。
+        updated_at:
+          type: string
+          format: date-time
+    Template:
+      type: object
+      properties:
+        app_id:
+          type: string
+        template_code:
+          type: string
+        channel:
+          $ref: "#/components/schemas/OfficialChannel"
+        external_template_id:
+          type: string
+        channel_id:
+          type: string
+        description:
+          type: string
+    RegisterDeviceRequest:
+      type: object
+      required: [app_id, device_id, platform, channel]
+      properties:
+        app_id:
+          type: string
+        device_id:
+          type: string
+        platform:
+          $ref: "#/components/schemas/Platform"
+        vendor:
+          $ref: "#/components/schemas/Vendor"
+        channel:
+          $ref: "#/components/schemas/DeviceChannel"
+        push_token:
+          type: string
+        sandbox:
+          type: boolean
+        app_version:
+          type: string
+        locale:
+          type: string
+    Device:
+      type: object
+      properties:
+        app_id:
+          type: string
+        user_id:
+          type: string
+        device_id:
+          type: string
+        platform:
+          $ref: "#/components/schemas/Platform"
+        vendor:
+          $ref: "#/components/schemas/Vendor"
+        channel:
+          $ref: "#/components/schemas/DeviceChannel"
+        sandbox:
+          type: boolean
+        active:
+          type: boolean
+        last_seen_at:
+          type: string
+          format: date-time
+        invalid_reason:
+          type: string
+    SendMessageRequest:
+      type: object
+      required: [app_id]
+      properties:
+        app_id:
+          type: string
+        idempotency_key:
+          type: string
+        user_ids:
+          type: array
+          items:
+            type: string
+        device_ids:
+          type: array
+          items:
+            type: string
+        title:
+          type: string
+        subtitle:
+          type: string
+        body:
+          type: string
+        template_code:
+          type: string
+        template_vars:
+          type: object
+          additionalProperties:
+            type: string
+        deep_link:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+        collapse_key:
+          type: string
+        badge:
+          type: integer
+        silent:
+          type: boolean
+        priority:
+          type: string
+          enum: [normal, high]
+        ttl_seconds:
+          type: integer
+        suppress_if_active_platforms:
+          type: array
+          items:
+            $ref: "#/components/schemas/Platform"
+        suppress_window_seconds:
+          type: integer
+    Delivery:
+      type: object
+      properties:
+        delivery_id:
+          type: string
+        message_id:
+          type: string
+        app_id:
+          type: string
+        user_id:
+          type: string
+        device_id:
+          type: string
+        platform:
+          $ref: "#/components/schemas/Platform"
+        vendor:
+          $ref: "#/components/schemas/Vendor"
+        channel:
+          $ref: "#/components/schemas/DeviceChannel"
+        status:
+          $ref: "#/components/schemas/DeliveryStatus"
+        attempt:
+          type: integer
+        max_attempts:
+          type: integer
+        provider_message_id:
+          type: string
+        error_code:
+          type: string
+        error_summary:
+          type: string
+        suppressed_reason:
+          type: string
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: object
+          additionalProperties: true
+        summary:
+          type: object
+          properties:
+            total: { type: integer }
+            queued: { type: integer }
+            sending: { type: integer }
+            sent: { type: integer }
+            suppressed: { type: integer }
+            failed: { type: integer }
+            expired: { type: integer }
+        deliveries:
+          type: array
+          items:
+            $ref: "#/components/schemas/Delivery"

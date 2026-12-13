@@ -271,7 +271,6 @@ final class AppState: ObservableObject {
     let preferences: Preferences
     let gateway: Gateway
     let storage: SkiffStorage
-    var updates: AppUpdateController
     private let auth: AuthService
     private let transport: URLSession?
     private let notificationTransport: URLSession?
@@ -418,7 +417,6 @@ final class AppState: ObservableObject {
                  transport: URLSession?, notificationTransport: URLSession?, storage: SkiffStorage) {
         self.preferences = preferences
         gateway = configuration
-        updates = AppUpdateController(gateway: configuration)
         self.storage = storage
         self.transport = transport
         self.notificationTransport = notificationTransport

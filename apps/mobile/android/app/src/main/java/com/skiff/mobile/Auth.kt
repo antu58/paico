@@ -119,7 +119,7 @@ interface SessionStore {
     fun clear()
 }
 
-/** FireGuard's AndroidKeyStore + AES/GCM + AtomicFile pattern. No backup, no plaintext token. */
+/** AndroidKeyStore + AES/GCM + AtomicFile pattern. No backup, no plaintext token. */
 class SecureSession internal constructor(storage: AppStorage) : SessionStore {
     constructor(context: Context) : this(AppStorage.current(context))
     private val file = AtomicFile(storage.sessionFile)

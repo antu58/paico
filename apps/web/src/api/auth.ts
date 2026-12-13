@@ -374,12 +374,12 @@ export function wasSignedOut() {
 export function isAuthCallback() {
   return new URL(location.href).pathname === new URL(redirect()).pathname;
 }
-const b64 = (bytes: Uint8Array) =>
+export const b64 = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-const random = (n: number) => b64(crypto.getRandomValues(new Uint8Array(n)));
+export const random = (n: number) => b64(crypto.getRandomValues(new Uint8Array(n)));
 export class AuthRequestError extends Error {
   constructor(
     message: string,
@@ -425,6 +425,31 @@ export class RemoteAuth {
       throw new AuthRequestError(detail || code || `Authentication failed (${r.status})`, r.status, retryAfter, code, detail, endpoint);
     }
     return data as T;
+  }
+  // A server-issued browser challenge belongs to the requesting OIDC client,
+  // never to the workbench token store. Only the Identity response can select
+  // the registered redirect; never take a destination from the login URL.
+  browserLogin(challenge: string) {
+    const submit = <T>(path: string, identifier: string, verification_code?: string) =>
+      this.request<T>(path, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({login_challenge: challenge, identifier, verification_code}),
+      });
+    return {
+      requestCode: (identifier: string) => submit<void>("/login/codes", identifier),
+      verifyCode: async (identifier: string, code: string) => {
+        const result = await submit<{redirect_uri: string; response_parameters: {code: string; state?: string}}>("/login", identifier, code);
+        const target = new URL(result.redirect_uri);
+        const params = result.response_parameters;
+        if (target.origin !== location.origin || target.username || target.password || !params?.code ||
+            !["/skiff/callback", "/skiff/operations/", "/account/"].includes(target.pathname)) {
+          throw new AuthRequestError("Invalid callback", 400, 0, "login_context_expired", "", "/login");
+        }
+        target.searchParams.set("code", params.code);
+        if (params.state) target.searchParams.set("state", params.state);
+        location.replace(target.href);
+      },
+    };
   }
   private async authorization(silent = false) {
     const verifier = random(64), state = random(32), nonce = random(32);

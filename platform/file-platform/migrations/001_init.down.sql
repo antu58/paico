@@ -1,0 +1,14 @@
+BEGIN;
+
+SELECT pg_advisory_xact_lock(734928105421);
+
+DROP TABLE IF EXISTS idempotency;
+DROP TABLE IF EXISTS retentions;
+DROP TABLE IF EXISTS credentials;
+DROP TABLE IF EXISTS packed_parts;
+DROP TABLE IF EXISTS uploads;
+DROP TABLE IF EXISTS files;
+DROP TABLE IF EXISTS batches;
+DROP TABLE IF EXISTS schema_migrations;
+
+COMMIT;

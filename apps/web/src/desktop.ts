@@ -37,19 +37,6 @@ export type DesktopAuthState = {
   clientId?: string;
   loginId?: string;
 };
-// Public release platform check response, plus the native selected installer.
-export type ReleaseArtifact = {
-  id: string; filename: string; kind: string; arch: string; size_bytes: number;
-  sha256: string; sha512: string; download_url: string;
-};
-export type DesktopUpdateCheck = {
-  current_version: string; has_update: boolean; force_update: boolean;
-  latest: { release_id: string; version: string; build_number: number; channel: string;
-    platform: string; arch: string; release_notes: string; published_at: string;
-    external_url?: string; artifacts: ReleaseArtifact[] } | null;
-  artifact: ReleaseArtifact | null;
-};
-export type UpdateProgress = { received: number; total: number; percent: number; verifying: boolean };
 export type PickedChatImage = {name: string; mime_type: string; bytes: Uint8Array<ArrayBuffer>};
 export type ChatFileSelection<Image> = {local_files: LocalFileRef[]; images: Image[]; skipped: boolean; image_limit: boolean};
 export interface DesktopBridge {
@@ -57,13 +44,6 @@ export interface DesktopBridge {
   inspectLocalPaths?(files: File[]): Promise<ChatFileSelection<number>>;
   revealLocalFile?(path: string, nodeId: string): Promise<void>;
   readonly appVersion?: string;
-  checkForUpdates?(): Promise<DesktopUpdateCheck>;
-  downloadUpdate?(artifact: ReleaseArtifact): Promise<{filePath: string}>;
-  cancelUpdateDownload?(): Promise<void>;
-  openDownloadedUpdate?(filePath: string): Promise<void>;
-  openExternalReleaseUrl?(url: string): Promise<void>;
-  onUpdateProgress?(listener: (progress: UpdateProgress) => void): () => void;
-  onUpdateCheckRequested?(listener: () => void): () => void;
   readonly windowChrome?: { platform: string; immersive: boolean; titleBarHeight: number; controlsSide: "left" | "right" | "none"; customWindowControls?: boolean; insetLeft: number; insetRight: number };
   minimizeWindow?(): Promise<void>;
   toggleMaximizeWindow?(): Promise<boolean>;

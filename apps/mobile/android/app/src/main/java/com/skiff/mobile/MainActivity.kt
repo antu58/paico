@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
         // A force-stopped update can be opened through a legacy alias before migration.
         restoreDefaultLauncherEntry(this)
         model = ViewModelProvider(this)[AppModel::class.java]
-        com.hoewo.networkbase.push.NotificationHelper.ensureNotificationChannels(this)
+        com.paico.networkbase.push.NotificationHelper.ensureNotificationChannels(this)
         if (savedInstanceState == null) handlePushIntent(intent)
         setContent {
             LaunchedEffect(model.signedIn, model.preview) {
@@ -124,10 +124,6 @@ class MainActivity : ComponentActivity() {
             LinearTheme(dark) {
                 AuthStateContent(model)
                 // The isolated instrumented app must not contact the live release service.
-                LaunchedEffect(model.updates) {
-                    if (!BuildConfig.UI_TEST_STORAGE) model.updates.checkOnLaunch()
-                }
-                AppUpdatePresentation(model)
             }
         }
     }
@@ -139,7 +135,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handlePushIntent(intent: android.content.Intent?) {
-        val payload = com.hoewo.networkbase.push.NotificationHelper.parseIntent(intent)
+        val payload = com.paico.networkbase.push.NotificationHelper.parseIntent(intent)
         val link = payload?.deepLink?.takeIf { it.isNotBlank() }
             ?: intent?.getStringExtra("deepLink")?.takeIf { it.isNotBlank() }
         link?.let(model::receivePushLink)
@@ -1109,11 +1105,20 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                             Text(pageTitle(model, Page.Privacy), Modifier.weight(1f), color = linear.ink)
                             LinearChevronRight(color = linear.secondary, size = 14.dp)
                         }
-                        AppUpdateSettingsRows(model)
+                        AppVersionRow(model)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AppVersionRow(model: AppModel) {
+    Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(model.t("版本", "Version"), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+        Text(BuildConfig.VERSION_NAME, color = linear.secondary, style = LinearTokens.mono)
     }
 }
 
@@ -1216,7 +1221,7 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     Heading(model.t("关于与合规", "About"))
                     MeEntry(model, pageTitle(model, Page.Privacy), Page.Privacy)
                     HorizontalDivider(color = linear.border)
-                    AppUpdateSettingsRows(model)
+                    AppVersionRow(model)
                 }
                 Surface(
                     shape = LinearTokens.lg,

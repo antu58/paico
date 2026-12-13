@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/server/eventbus"
-	pushsdk "github.com/hoewo/network-base/push-platform/sdk/go"
+	pushsdk "github.com/antu58/paico/third_party/network-base-push-sdk"
 	_ "github.com/lib/pq"
 )
 

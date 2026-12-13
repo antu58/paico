@@ -8,6 +8,9 @@ sources:
   - id: deploy
     resource: "https://github.com/antu58/paico/tree/main/deploy/local"
     title: "skiff-local Compose 编排与验收脚本"
+  - id: snapshot
+    resource: "本仓库 scripts/sync-platform-base.py、platform/SYNC_MANIFEST.json、deploy/build-platform.sh、apps/web/src/operations/IdentityPage.tsx"
+    title: "平台源码同步、本地构建和前端入口"
   - id: avatars
     resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、deploy/local/verify.py"
     title: "头像构建、初始化及本机验收"
@@ -24,9 +27,11 @@ generated:
 
 # 本机服务栈（`skiff-local`）
 
+准备 Docker Compose v2、BuildKit 和 Python 3。`platform/` 内置 Identity、gateway、file-platform、event-platform/tools、push-platform。部署只需本仓及公开依赖；`NETWORK_BASE_DIR` 可选。维护者用 `python3 scripts/sync-platform-base.py --source /path/to/network-base` 从已提交快照单向更新，`--check` 离线扫描。[^snapshot]
+
 派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈：[^deploy]
 
-- **接入与认证**：`edge-nginx` 为统一入口，[Web 工作台](http://127.0.0.1:28130/skiff/) 由 `skiff-web` 提供，[运维台](http://127.0.0.1:28130/skiff/operations/) 由 `identity-web` 提供。`gateway` 将认证请求转发给 `identity-provider`；邮箱验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。[^deploy]
+- **接入与认证**：`edge-nginx` 为统一入口，[Web 工作台](http://127.0.0.1:28130/skiff/) 由 `skiff-web` 提供，[运维台](http://127.0.0.1:28130/skiff/operations/)、登录页与账号中心也由 `skiff-web` 提供。`gateway` 将认证请求转发给 `identity-provider`；邮箱验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。[^deploy]
 - **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（云电脑编排器）。
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
@@ -46,7 +51,7 @@ Core 通过内部网络调用 `http://skiff-cloud-node:8091/internal/cloud-uploa
 
 # 标准验收命令
 
-本机 Core 使用仓库根目录的 `server/Dockerfile` 编译并嵌入头像种子及逻辑 ID 映射。资产校验覆盖权威包 48 张 PNG、清单、映射与 shader，服务端 24 张 PNG，以及 iOS、Android 对应资源副本；服务端种子目录仅含规范 PNG。启动健康检查等待 24 张头像永久保留与派派引用回填完成。[^avatars]
+本机 Core 使用仓库根目录的 `server/Dockerfile` 编译并嵌入头像种子及逻辑 ID 映射。资产校验覆盖权威包 48 张 PNG、清单、映射与 shader，服务端 25 张 PNG，以及 iOS、Android 对应资源副本；服务端种子目录仅含规范 PNG。启动健康检查等待 25 张头像永久保留与派派引用回填完成。[^avatars]
 
 ```bash
 # 1. 头像资产一致性校验及服务端单元测试（含并发竞态检测）

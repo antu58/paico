@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ChatFileSelection, PickedImage } from "./chat-files";
-import type { Artifact, CheckResult, DownloadProgress } from "./updater";
 import type { AccountToken,DesktopAuthState,PublicSession,Session } from "./auth-session";
 import type { PowerSaveState } from "./power-save";
 import type { TitleBarTheme, WindowChrome } from "./window-chrome";
@@ -28,29 +27,6 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   revealLocalFile: (path: string, nodeId: string): Promise<void> => ipcRenderer.invoke("skiff:reveal-local-file", path, nodeId),
   appVersion: process.argv.find(arg => arg.startsWith("--skiff-app-version="))?.slice("--skiff-app-version=".length) || "",
   windowChrome,
-  checkForUpdates: (): Promise<CheckResult> => ipcRenderer.invoke("skiff:update-check"),
-  downloadUpdate: (artifact: Artifact): Promise<{filePath: string}> => ipcRenderer.invoke("skiff:update-download", artifact),
-  cancelUpdateDownload: (): Promise<void> => ipcRenderer.invoke("skiff:update-cancel-download"),
-  openDownloadedUpdate: (filePath: string): Promise<void> => ipcRenderer.invoke("skiff:update-open", filePath),
-  openExternalReleaseUrl: (url: string): Promise<void> => ipcRenderer.invoke("skiff:update-open-external", url),
-  onUpdateProgress: (listener: (progress: DownloadProgress) => void) => {
-    const receive = (_event: Electron.IpcRendererEvent, progress: DownloadProgress) => listener(progress);
-    ipcRenderer.on("skiff:update-progress", receive);
-    return () => ipcRenderer.removeListener("skiff:update-progress", receive);
-  },
-  onUpdateCheckRequested: (listener: () => void) => {
-    let active = true;
-    // Claim outstanding clicks even when the tray created a new window or
-    // authentication initialization delayed mounting the React application.
-    const receive = () => {
-      void ipcRenderer.invoke("skiff:update-take-request").then(requested => {
-        if (active && requested) listener();
-      }).catch(() => {});
-    };
-    ipcRenderer.on("skiff:update-requested", receive);
-    receive();
-    return () => { active = false; ipcRenderer.removeListener("skiff:update-requested", receive); };
-  },
   setTitleBarTheme: (theme: TitleBarTheme) => ipcRenderer.invoke("skiff:set-titlebar-theme", theme),
   setThemePreference: (theme: "system" | TitleBarTheme) => ipcRenderer.invoke("skiff:set-theme-preference", theme),
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke("skiff:window-minimize"),

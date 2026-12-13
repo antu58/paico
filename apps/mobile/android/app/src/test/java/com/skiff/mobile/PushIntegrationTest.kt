@@ -1,7 +1,7 @@
 package com.skiff.mobile
 
 import android.content.Context
-import com.hoewo.networkbase.push.*
+import com.paico.networkbase.push.*
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test

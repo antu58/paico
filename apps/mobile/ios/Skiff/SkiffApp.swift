@@ -179,15 +179,11 @@ struct SkiffApp: App {
                 }
             }
             .background { BlankTapKeyboardDismissal() }
-            .modifier(AppUpdatePresenter(controller: state.updates, manual: false))
             .environmentObject(preferences)
             .environmentObject(state)
             .environment(\.locale, preferences.locale)
             .preferredColorScheme(preferences.appearance.scheme)
             .tint(SkiffTheme.accent)
-            .task {
-                if !state.storage.isIsolated { await state.updates.checkOnLaunch() }
-            }
             .task {
                 #if DEBUG
                 let args = ProcessInfo.processInfo.arguments
@@ -1606,7 +1602,7 @@ struct ProfileView: View {
                             .buttonStyle(.plain)
 
                             SkiffHairlineDivider()
-                            AppUpdateSettingsRows(controller: state.updates)
+                            SkiffLabeledValueRow(label: p.text("版本", "Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                         }
                     }
 
@@ -1889,7 +1885,7 @@ struct TabletSettingsView: View {
                             .buttonStyle(.plain)
 
                             SkiffHairlineDivider()
-                            AppUpdateSettingsRows(controller: state.updates)
+                            SkiffLabeledValueRow(label: p.text("版本", "Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                         }
                     }
                 }

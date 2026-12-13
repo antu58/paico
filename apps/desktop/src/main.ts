@@ -60,7 +60,6 @@ import {
   type ServerSettings,
 } from "./server-settings";
 
-import { DesktopUpdater, updateBuild, updatePlatform, type DownloadProgress } from "./updater";
 
 const webRoot = app.isPackaged
   ? join(process.resourcesPath, "web")
@@ -111,8 +110,6 @@ let window: BrowserWindow | null = null,
   runner: ChildProcess | null = null,
   quitting = false;
 let trustedOrigin = "";
-let updater: DesktopUpdater;
-let pendingUpdateCheck = false;
 function chatFileDevice() {
   const node_id = settings?.node_id;
   const device_name = [...hostname().replace(/\p{Cc}/gu, "")].slice(0, 128).join("") || "Desktop";
@@ -140,12 +137,6 @@ async function pickChatFiles(parent: BrowserWindow) {
   return selectChatPaths(choice.canceled ? [] : choice.filePaths.slice(0, maxChatFileSelection + 1), chatFileDevice(), true);
 }
 
-function sendUpdateEvent(channel: string, payload?: DownloadProgress) {
-  if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
-      new URL(window.webContents.getURL() || "about:blank").origin === trustedOrigin) {
-    window.webContents.send(channel, payload);
-  }
-}
 const systemTitleBarTheme = (): TitleBarTheme => nativeTheme.shouldUseDarkColors ? "dark" : "light";
 let rendererThemePreference: "system" | TitleBarTheme | undefined;
 let rendererTitleBarTheme: TitleBarTheme | undefined;
@@ -444,16 +435,6 @@ function installIpc() {
   handle("skiff:reveal-local-file", (path: unknown, nodeId: unknown) => {
     shell.showItemInFolder(revealChatPath(path, nodeId, chatFileDevice().node_id));
   }, false, true);
-  handle("skiff:update-check", () => updater.checkForUpdates());
-  handle("skiff:update-download", (artifact: unknown) => updater.downloadUpdate(artifact));
-  handle("skiff:update-cancel-download", () => updater.cancelDownload());
-  handle("skiff:update-open", (path: unknown) => updater.openDownloadedUpdate(path));
-  handle("skiff:update-open-external", (url: unknown) => updater.openExternalReleaseUrl(url));
-  handle("skiff:update-take-request", () => {
-    const requested = pendingUpdateCheck;
-    pendingUpdateCheck = false;
-    return requested;
-  });
   handle("skiff:auth-session",()=>authStore.restore());
   handle("skiff:auth-state",()=>authStore.authState());
   handle("skiff:auth-retry-restore",()=>authStore.retryRestore());
@@ -923,11 +904,6 @@ function refreshTrayMenu() {
         dialog.showErrorBox(labels.powerError, String(error));
       }),
       showWindow,
-      () => {
-        pendingUpdateCheck = true;
-        showWindow();
-        sendUpdateEvent("skiff:update-requested");
-      },
       () => app.quit(),
     )),
   );
@@ -1016,18 +992,6 @@ if (!primaryInstance) {
       removeRetiredDefaultAgentFiles(app.getPath("userData"));
       settings = readSettings();
       connection = loadServerSettings(app.isPackaged);
-      let build = 0;
-      try { build = updateBuild(JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")).build_number); } catch { /* contract defaults to build 0 */ }
-      updater = new DesktopUpdater({
-        origin: gateway, version: app.getVersion(), build,
-        platform: updatePlatform(process.platform),
-        arch: process.arch,
-        tempRoot: app.getPath("temp"),
-        agent: async url => requestAgent(url, await proxyFor(url.href)),
-        progress: progress => sendUpdateEvent("skiff:update-progress", progress),
-        openPath: path => shell.openPath(path),
-        openExternal: url => shell.openExternal(url),
-      });
       powerSave = new PowerSaveManager(
         join(app.getPath("userData"), "desktop-settings.json"),
         powerSaveBlocker,
@@ -1074,7 +1038,6 @@ app.on("before-quit", (event) => {
     else runnerConfig = undefined;
   })
     .then(async () => {
-      await updater?.dispose();
       powerSave?.dispose();
       if(authStore){
         powerMonitor.removeListener("resume",recoverAuthOnWake);

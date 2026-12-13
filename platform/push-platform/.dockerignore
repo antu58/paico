@@ -1,0 +1,7 @@
+.git
+.gitignore
+sdk/
+docs/
+README.md
+*.test
+*.out

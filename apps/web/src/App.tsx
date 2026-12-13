@@ -47,7 +47,6 @@ import {
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { AccountCenter } from "./components/AccountCenter";
-import { DesktopUpdateDialog, useDesktopUpdates } from "./components/DesktopUpdateDialog";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
@@ -224,6 +223,14 @@ function App() {
   const [collapsedState, setCollapsedState] = useState<CollapsedSession[]>([]);
   const [sidebarOpen,setSidebarOpen]=useState(true);
   const [accountCenterOpen,setAccountCenterOpen]=useState(false);
+  useEffect(() => {
+    if (desktop || !state?.account) return;
+    if (location.hash === "#account" || sessionStorage.getItem("paico.openAccount")) {
+      sessionStorage.removeItem("paico.openAccount");
+      history.replaceState(null, "", location.pathname);
+      setAccountCenterOpen(true);
+    }
+  }, [state?.account?.user_id]);
   const [settingsTab,setSettingsTab]=useState<SettingsTab>();
   const [accountProfile,setAccountProfile]=useState<{name:string;email?:string}>();
   const userAvatarUrl = useUserAvatar(state?.account?.user_id, state?.profile, api.readUserAvatar);
@@ -239,9 +246,6 @@ function App() {
   useEffect(() => () => pendingTaskChat.current?.abort(), [page, groupId, selected.projects, state?.account?.user_id]);
   const [creationGroup, setCreationGroup] = useState("");
   const [language, setLanguage, lang] = useLanguagePreference();
-  const updates = useDesktopUpdates(desktop);
-  const updateDialog = <DesktopUpdateDialog updates={updates} lang={lang}/>;
-  const checkUpdates = updates.enabled ? () => void updates.check() : undefined;
   const [theme, setTheme, resolvedTheme] = useThemePreference();
   useSystemFavicon();
   const [accountPinned, setAccountPinned] = useState(false);
@@ -251,7 +255,6 @@ function App() {
   useEffect(()=>{
     if(!state?.account||showCloudSetup)return;
     const shortcut=(event:KeyboardEvent)=>{
-      if (updates.visible) return;
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
         event.preventDefault();openSettings();
       } else if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==="k") {
@@ -261,7 +264,7 @@ function App() {
     };
     window.addEventListener("keydown",shortcut);
     return()=>window.removeEventListener("keydown",shortcut);
-  },[state?.account?.user_id, updates.visible, showCloudSetup]);
+  },[state?.account?.user_id, showCloudSetup]);
   const mobile = useMediaQuery("(max-width: 767px)");
   const narrowPanel = useMediaQuery("(max-width: 1199px)");
   const overlayPanel = !desktop || narrowPanel;
@@ -1639,10 +1642,10 @@ function App() {
             {lang === "zh" ? "重试" : "Retry"}
           </button>
         )}
-      </div>{updateDialog}
+      </div>
     </>);
   if (!state.account && api.auth)
-    return <><LoginScreen checkUpdates={checkUpdates} login={() => load(true)} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} theme={resolvedTheme} />{updateDialog}</>;
+    return <LoginScreen login={() => load(true)} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} theme={resolvedTheme} />;
   if (!state.account)
     return (<>
       <div className="loading-screen">
@@ -1661,14 +1664,16 @@ function App() {
         >
           {api.mode === "preview" ? (lang === "zh" ? "进入预览" : "Enter preview") : (lang === "zh" ? "登录" : "Sign in")}
         </button>
-      </div>{updateDialog}
+      </div>
     </>);
+  const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   if (showCloudSetup && state.cloud_setup) return <>
+    {accountDialog}
     <CloudOnboarding key={cloudUser} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
       onProjection={applyCloudProjection} onModeChange={cloudModeChanged} notice={cloudHint} onSignOut={()=>void mutate({type:"account.logout"})}
       chrome={desktop?.windowChrome?.immersive && <header className="cloud-window-bar" style={{height:desktop.windowChrome.titleBarHeight,paddingLeft:desktop.windowChrome.insetLeft,paddingRight:desktop.windowChrome.insetRight}}>
         <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>
-      </header>}/>{updateDialog}
+      </header>}/>
   </>;
   const notificationCenter = () => <NotificationCenter placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
@@ -1990,8 +1995,8 @@ function App() {
           create={create}
         />
       )}
-      {accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>}
-      {settingsTab && <SettingsDialog uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} checkUpdates={checkUpdates} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
+      {accountDialog}
+      {settingsTab && <SettingsDialog uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
       <NotificationToastQueue lang={lang} queue={toastQueue} dismiss={id => setToastQueue(prev => prev.filter(toast => toast.eventId !== id))} />
       {notice && !toastQueue.length && (
@@ -1999,7 +2004,7 @@ function App() {
           {(notice === "已更新" || notice === "Updated" || notice === "头像已更新" || notice === "Avatar updated" || notice === "已恢复默认头像" || notice === "Default avatar restored" || notice.startsWith("已添加") || notice.startsWith("Added “") || ["本机设备已启用","本机设备已停止","Local device started","Local device stopped"].includes(notice)) && <Check size={16} />} {cleanClientError(notice,lang)}
         </Toast>
       )}
-    </div>{updateDialog}
+    </div>
   </>);
 }
 function adjacentTab(tabs: string[], closing: string, valid: ReadonlySet<string>) {

@@ -165,7 +165,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
     internal val storage = AppStorage.current(application)
-    internal var updates by mutableStateOf(AppUpdateController.create(application, gateway, viewModelScope))
     private val settings = storage.settings()
     private val store = SecureSession(storage)
     var display by mutableStateOf(DisplaySettings(

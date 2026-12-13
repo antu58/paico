@@ -49,12 +49,6 @@ Debug APK 输出位置：`app/build/outputs/apk/debug/app-debug.apk`。如需代
 - 平台管理台统一配置对话引擎、模型与思考强度；派派信息和输入区专注派派资料及交流，历史引擎切换标记仅保留在数据层。平台默认对话引擎暂不可用时提示稍后重试或联系管理员，设备页独立保留执行智能体配置。派派名称与简介只读展示，同行更多菜单打开居中编辑弹窗或删除确认；默认派派艾拉（Ella）不提供删除入口。头像选择格贴合图片边缘，以圆角描边标出选中项。发送时立即清空该会话的输入框。消息入库前发送失败，且用户未继续编辑时，恢复原草稿。
 - **连接器**：派派详情的「信息 → 连接器」管理飞书（无需填写 chat_id）、企业微信智能机器人和自定义 Webhook。Webhook 可单独开启接收或发送，也可双向启用。首次开通接收或轮换密钥时可复制明文，之后仅显示提示。连接器会话在列表和标题显示来源，关闭后仍可在派派历史查看。
 
-## 应用更新
-
-启动时匿名检查一次稳定渠道；登录后可在手机「我的 → 关于」或平板头像菜单「设置 → 关于」查看版本并手动检查。使用网关的 `/release/v1/public/apps/skiff/check`，按本机 ABI、版本和构建号匹配（历史两段版本 `1.0` 查询时补为 SemVer `1.0.0`）。检查不携带会话令牌或 Cookie；强制更新不提供忽略入口。
-
-Android 优先选择兼容 APK，仅从同源公开制品路径流式下载到私有缓存，显示百分比并可取消。SHA-256 与大小校验通过后才授权系统安装器读取；未获得安装未知应用权限时先引导系统授权。不提供 APK 时只允许打开无用户凭据的 HTTPS 外部更新链接。
-
 ## 云电脑
 
 个人模式下，首次登录后完成三步云电脑设置；以后可在「设备 → 云电脑」独立修改对话与执行模型、管理已登录智能体。平台模式仅显示生效模型。授权会话只在登录页内使用，离开即请求取消；工作台通过增量与 SSE 同步，不轮询账号列表。
@@ -74,9 +68,6 @@ Android 优先选择兼容 APK，仅从同源公开制品路径流式下载到�
 # 测试自动通过本地管理员创建隔离身份；若启动栈与 Android 位于不同 worktree，
 # 设置 SKIFF_LOCAL_DEPLOY_DIR 为启动栈所在的 deploy/local 目录（含 .env）。
 SKIFF_GATEWAY_INTEGRATION=1 ./gradlew testDebugUnitTest assembleDebug --rerun-tasks
-
-# 检查更新定向单测（匿名接口、兼容 APK、下载进度、校验、取消）
-./gradlew :app:testDebugUnitTest --tests com.skiff.mobile.AppUpdaterTest
 
 # Compose UI 集成测试（需启动 Android 模拟器或连接测试设备）
 ./gradlew connectedDebugAndroidTest
@@ -103,9 +94,6 @@ adb shell am instrument -w -e class com.skiff.mobile.ProjectTaskReopenUiTest \
   -e viewport phone ${app_id}.test/com.skiff.mobile.IsolatedAndroidJUnitRunner
 adb shell am instrument -w -e class com.skiff.mobile.WebStyleRedesignScreenshotUiTest \
   -e viewport phone ${app_id}.test/com.skiff.mobile.IsolatedAndroidJUnitRunner
-# 更新专项：同一测试包分别执行手机与平板视口，测试内覆盖深浅主题和中英文
-adb shell am instrument -w -e class com.skiff.mobile.AppUpdateUiTest \
-  -e viewport phone ${app_id}.test/com.skiff.mobile.IsolatedAndroidJUnitRunner
 # 宽屏使用同一模拟器临时调整 wm size / wm density 后将 viewport 改为 tablet；
 # 测完须恢复原始 size/density 并关闭模拟器。
 ```
@@ -120,6 +108,6 @@ adb shell am instrument -w -e class com.skiff.mobile.AppUpdateUiTest \
 
 ## Android 消息推送
 
-通过本地 Gradle 模块 `../../../third_party/network-base-push-android/network-base-push` 集成 network-base Push SDK（`hoewo/network-base@227d669`），不依赖私有 AAR。登录后以稳定安装 ID、派派协作 Access Token 初始化客户端，创建默认通知渠道，Android 13+ 非阻塞申请通知权限。SDK 根据品牌选择可用的官方适配器并以真实 Token 登记；退出前注销，迟到的 Token 不允许重新绑定退出的账号。点击通知 Intent 或 `skiff://` 使用统一深链，冷/热启动均经 REST 校验派派、会话及历史。Preview 不发真实推送请求。
+通过本地 Gradle 模块 `../../../third_party/network-base-push-android/network-base-push` 集成 network-base Push SDK（`network-base@227d669`），不依赖私有 AAR。登录后以稳定安装 ID、派派协作 Access Token 初始化客户端，创建默认通知渠道，Android 13+ 非阻塞申请通知权限。SDK 根据品牌选择可用的官方适配器并以真实 Token 登记；退出前注销，迟到的 Token 不允许重新绑定退出的账号。点击通知 Intent 或 `skiff://` 使用统一深链，冷/热启动均经 REST 校验派派、会话及历史。Preview 不发真实推送请求。
 
 厂商 SDK 接入点为 `SkiffPushAdapters.register(PushChannelAdapter)` 或 Java ServiceLoader；上游提供 `FcmChannelAdapter`、`XiaomiPushAdapter`、`OppoPushAdapter`、`VivoPushAdapter`、`HonorPushAdapter`，由官方 SDK 的 `VendorSdkBridge` 提供实际 Token/注销实现及通知点击 Intent。默认离线包不包含这些厂商二进制，因而没有厂商 Token；真机需同时配置厂商客户端 SDK、实际安装包名 及运维台服务端凭据。逻辑推送 `app_id="skiff"` 不变，正式切新包推送须在 `/skiff/operations/#push-panel` 切换厂商包名及对应凭据，安排单 channel 单 topic 的切换窗口。

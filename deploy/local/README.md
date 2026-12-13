@@ -1,6 +1,8 @@
 # 本机 Docker 联调
 
-运行 `./deploy/local/up.sh` 生成私密配置并启动 `skiff-local`。打开 [派派协作 Web 工作台](http://127.0.0.1:28130/skiff/) 或 [运维台](http://127.0.0.1:28130/skiff/operations/)，验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。普通账号需先由管理员开通。
+运行 `./deploy/local/up.sh` 生成私密配置并启动 `skiff-local`。打开 [派派协作 Web 工作台](http://127.0.0.1:28130/skiff/) 或 [运维台](http://127.0.0.1:28130/skiff/operations/)，验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。本机管理员 `admin@skiff.test` 可在「用户管理」开通普通账号。
+
+准备 Python 3、Docker Compose v2 和 BuildKit（支持 `volume-subpath`）。默认从仓库 `platform/` 与公开依赖构建。可通过 `NETWORK_BASE_DIR` 指向兼容源码，或通过 `IDENTITY_IMAGE`、`GATEWAY_IMAGE`、`FILE_SERVICE_IMAGE`、`PUSH_SERVICE_IMAGE` 复用指定镜像。配置保存在本目录忽略的 `.env` 和 `.local/` 中；不要提交。启动后执行 `python3 deploy/local/verify.py` 验收（验收脚本另需 Git、Go 和 Node.js）。
 
 Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，以 `CLOUD_NODE_SECRET` 校验共享节点。
 
@@ -12,7 +14,7 @@ Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 ## 业务事实与 JetStream
 
-准备 `NETWORK_BASE_DIR/event-platform/tools` 后运行 `up.sh`。本机、dev 共用 [Manifest v1 清单](../events/skiff-events.json) 与相同的 eventctl 初始化流程。三个随机密码仅写入模式 0600 的本机 `.env`；保留 `event-data`。Core 内的 Relay 与路由消费者使用各自服务身份，无需额外常驻服务。检查配置无需启动全栈：
+`up.sh` 从内置 `platform/event-platform/tools` 构建 eventctl。本机、dev 共用 [Manifest v1 清单](../events/skiff-events.json) 与相同的 eventctl 初始化流程。三个随机密码仅写入模式 0600 的本机 `.env`；保留 `event-data`。Core 内的 Relay 与路由消费者使用各自服务身份，无需额外常驻服务。检查配置无需启动全栈：
 
 ```sh
 python3 deploy/local/verify.py --event-contract
@@ -31,16 +33,10 @@ python3 deploy/events/verify.py --race
 
 ## 自建离线推送与运维台
 
-`NETWORK_BASE_DIR` 指向 network-base `fa0a456` 或兼容检出目录（含 web、design-system、push-platform 与 release-platform）；`up.sh` 只在临时副本叠加运维 UI。唯一公开入口仍是 `http://127.0.0.1:28130`（由本机 edge-nginx 代理），`/skiff/operations/#push-panel` 提供消息推送面板及三个派派协作面板；旧 `/operations` 与其子路径相对 308 跳转，Identity account frontend 登记新路径。独立 PostgreSQL `push` 库、应用 skiff 及服务密钥由部署自动初始化，不修改派派协作业务库。APNs 配置步骤见 [dev 消息推送配置](../dev/README.md#消息推送配置)。
+前端由 `skiff-web` 统一提供，管理员在 `/skiff/operations/` 管理账号、云存储、云端智能体、推荐技能与消息推送。旧 `/operations` 与其子路径相对 308 跳转，Identity account frontend 登记新路径。独立 PostgreSQL `push` 库、应用 skiff 及服务密钥由部署自动初始化，不修改派派协作业务库。APNs 配置步骤见 [dev 消息推送配置](../dev/README.md#消息推送配置)。
 
 按新包验证真实通道时使用签名包实际的 APNs Bundle ID 与 Android 厂商包名（[开源默认值](../../README.md#本地配置)均为 `com.paico.app`）；逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback` 与 `skiff://` 深链保持不变。正式切包时在 `/skiff/operations/#push-panel` 安排单 channel 单 topic 的配置切换窗口，本机夹具验收不修改 dev 配置。
 
 运行 `python3 deploy/local/verify_push.py` 在隔离本机栈验证真实管理员、普通用户及未登录请求（200/403/401）、管理员写入、派派协作设备注册/心跳/注销与 Identity subject。隔离空白测试栈可加 `--credential-fixture` 验证禁用的 APNs 合成密钥保存与无明文回显。使用独立测试项目和本机端口；自定义后端网段时同步设置 `SKIFF_GATEWAY_IP`、`SKIFF_EDGE_IP`、`SKIFF_PUSH_PROXY_IP` 与 `SKIFF_BACKEND_IP_RANGE`（渲染默认统一推导）。改变既有 Compose 网络配置时先执行本项目的 `docker compose down`（不加 `-v`）再启动以保留数据卷。
 
 记忆、任务重开、原生项目归属与 SSE 重连的公测定向验收见 [正式接口冒烟脚本](../../scripts/README.md)；使用独立测试账号和专用设备。
-
-## 版本发布联调
-
-发布面板位于 `/skiff/operations/#release-panel`。独立发布库、应用、Gateway、File Platform 和密钥由部署初始化；共享用户文件与普通网关不改变。详见 [dev 版本发布](../dev/README.md#版本发布)。
-
-仅在一次性本机测试栈运行 `python3 deploy/local/verify_release.py`：预置应用、管理员与普通账号鉴权、创建测试应用和两份草稿、23 MiB raw/110 MiB multipart 上传、发布、匿名检查、HEAD 与 Range SHA-256、撤回回滚和清理。不访问真实 Dev，测试应用使用随机 ID；测试栈仍需按本机约定回收。自定义网段时 release 三个固定 IP 默认从 Gateway IP +3/+4/+5 推导，可分别设置 `SKIFF_RELEASE_GATEWAY_IP`、`SKIFF_RELEASE_SERVICE_IP`、`SKIFF_RELEASE_FILE_IP`，渲染拒绝与现有固定地址或动态池冲突。`render.py --contract` 只重新生成本地 Gateway 与 runtime 合同。

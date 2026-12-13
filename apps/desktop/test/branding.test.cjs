@@ -30,13 +30,11 @@ test("Chinese and English brand names do not affect storage identity", () => {
   for (const locale of ["zh", "zh-CN", "zh-Hans", "zh-TW"]) {
     assert.equal(localizedAppName(locale), "派派协作");
     assert.equal(trayLabels(locale).open, "打开派派协作");
-    assert.equal(trayLabels(locale).check, "检查更新");
     assert.equal(trayLabels(locale).quit, "退出派派协作");
   }
   for (const locale of ["en", "en-US", "ja-JP", ""]) {
     assert.equal(localizedAppName(locale), "PaiCo");
     assert.equal(trayLabels(locale).open, "Open PaiCo");
-    assert.equal(trayLabels(locale).check, "Check for Updates");
     assert.equal(trayLabels(locale).quit, "Quit PaiCo");
   }
 });

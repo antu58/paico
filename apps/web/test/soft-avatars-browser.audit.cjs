@@ -127,7 +127,7 @@ async function run() {
         await shot(page,theme+"-project-stacks");
         await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
         const cached=await page.evaluate(async()=>{
-          const cache=await caches.open("skiff-shell-v15");return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
+          const cache=await caches.open("skiff-shell-v16");return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
         });
         assert.equal(cached,75);
         await c.setOffline(true);

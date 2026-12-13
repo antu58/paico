@@ -19,7 +19,6 @@ type Props = {
   preview: boolean;
   initialTab?: SettingsTab;
   close: () => void;
-  checkUpdates?: () => void;
   language: LanguagePreference;
   setLanguage: (value: LanguagePreference) => void;
   theme: Theme;
@@ -37,7 +36,7 @@ type Props = {
   onDeleteAvatar?: () => Promise<void>;
 };
 
-export function SettingsDialog({lang, preview, initialTab = "general", close, checkUpdates, language, setLanguage, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
+export function SettingsDialog({lang, preview, initialTab = "general", close, language, setLanguage, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [savingTarget,setSavingTarget]=useState(false);
   const [targetError,setTargetError]=useState(false);
@@ -106,7 +105,7 @@ export function SettingsDialog({lang, preview, initialTab = "general", close, ch
           </section>
         </>}
         {tab === "about" && <>
-          <div className="account-detail-row"><strong>{t("应用版本", "App version")}</strong><div className="account-row-actions"><span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : "Web"}</span>{desktop?.isDesktop && checkUpdates && <button className="secondary" onClick={checkUpdates}>{t("检查更新", "Check for Updates")}</button>}</div></div>
+          <div className="account-detail-row"><strong>{t("应用版本", "App version")}</strong><div className="account-row-actions"><span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : "Web"}</span></div></div>
           <button className="account-detail-row settings-policy-row" onClick={()=>setPrivacy(true)}><strong>{t("隐私政策", "Privacy Policy")}</strong><ChevronRight size={16}/></button>
         </>}
       </section>

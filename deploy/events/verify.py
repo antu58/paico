@@ -21,7 +21,7 @@ def verify(tmp, race):
     for k in ['POSTGRES_PASSWORD', 'IDENTITY_DB_PASSWORD', 'SKIFF_DB_PASSWORD', 'REDIS_PASSWORD',
               'EVENT_ADMIN_PASSWORD', 'EVENT_ROUTER_PASSWORD', 'EVENT_SERVER_PASSWORD']:
         env[k] = secrets.token_hex(32)
-    env.setdefault('NETWORK_BASE_DIR', str(Path.home()/'Desktop/Project/core/network-base'))
+    env.setdefault('NETWORK_BASE_DIR', str(ROOT / 'platform'))
     # Docker reassigns an ephemeral published port on stop/start. Reserve a
     # loopback endpoint for this project so clients reconnect to the same URL.
     with socket.socket() as sock:

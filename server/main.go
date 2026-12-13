@@ -670,8 +670,6 @@ func (a *app) handler() http.Handler {
 	if upstream := os.Getenv("PUSH_SERVICE_URL"); upstream != "" {
 		m.Handle("/push/v1/admin/", a.pushAdminProxy(upstream))
 	}
-	m.Handle("/release/v1/admin/", a.releaseAdminProxy(os.Getenv("RELEASE_SERVICE_URL")))
-	m.HandleFunc("POST /internal/release-file/internal/v1/authorization/check", a.releaseFileAuthorization)
 	return recoverHTTP(m)
 }
 func (a *app) contract() {

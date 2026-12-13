@@ -1,0 +1,64 @@
+environment: development
+
+server:
+  http_addr: ":8080"
+  https_addr: ""
+  tls_cert_file: ""
+  tls_key_file: ""
+  redirect_http_to_https: false
+  read_header_timeout: 5s
+  upstream_response_header_timeout: 30s
+  idle_timeout: 60s
+  shutdown_timeout: 15s
+  max_header_bytes: 1048576
+  max_body_bytes: 10485760
+
+identity:
+  # 与 Identity 部署在同一 Docker 网络时，直接使用容器服务名。
+  base_url: "http://identity-provider:18081"
+  userinfo_path: "/oauth2/userinfo"
+  ready_path: "/readyz"
+  timeout: 3s
+  cache_ttl: 10s
+  negative_cache_ttl: 2s
+  # 默认不把原始 Authorization / X-Access-Key 交给业务服务。
+
+# 业务运行合同由部署流程生成，并以只读文件挂载。
+# 配置后文件在启动时必须存在且完整有效；运行期间不会远程更新或写回。
+runtime_contract:
+  file: ""
+
+routing:
+  # service=orders 会自动注册 orders.api.localhost。
+  base_domains:
+    - "api.localhost"
+  allow_bare_service_host: false
+
+security:
+  # 本地示例允许 HTTP 上游；生产必须设为 true，且 GATEWAY_ENV=production 时会强制校验。
+  require_backend_tls: false
+  # 只有请求确实经过这些反向代理时才能配置信任；不要直接信任公网来源。
+  trusted_proxy_cidrs: []
+  allowed_upstream_cidrs:
+    - "192.0.2.0/24"
+  allowed_upstream_dns_suffixes:
+    - "identity-provider"
+  rate_limit:
+    requests_per_second: 50
+    burst: 100
+    max_concurrent: 50
+    state_ttl: 10m
+  duplicate_request:
+    window: 2s
+    max_requests: 20
+
+system_routes:
+  - service: identity
+    hosts: ["identity.api.localhost"]
+    path_prefix: "/"
+    strip_prefix: false
+    upstreams:
+      - "http://identity-provider:18081"
+    preserve_host: false
+    auth_mode: disabled
+    forward_access_key: true

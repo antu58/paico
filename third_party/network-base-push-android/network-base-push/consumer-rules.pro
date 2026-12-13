@@ -1,2 +1,2 @@
 # Keep NetworkBasePush SDK public API
--keep class com.hoewo.networkbase.push.** { *; }
+-keep class com.paico.networkbase.push.** { *; }

@@ -14,8 +14,6 @@ from user_avatar_env import prepare_user_avatar_env, user_avatar_identity
 from contract_checks import verify_user_avatar_contract, verify_user_avatar_identity
 from event_env import prepare_event_env
 from push_env import prepare_push_env
-from release_env import prepare_release_env, release_file_identity
-from contract_checks import release_gateway_config, verify_release_gateway, verify_release_edge
 from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_project_active_tasks_contract, verify_search_contract, verify_session_engine_switch_contract, verify_memory_upkeep_contract, verify_cloud_chat_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
 from contract_checks import verify_workspace_control_contract, verify_browser_session_gateway
 from urllib.parse import urlparse
@@ -33,7 +31,7 @@ origin = public_origin()
 host = urlparse(origin).hostname
 resource = origin + "/api/skiff"
 file_resource = origin + "/api/files"
-network_base = Path(os.environ.get("NETWORK_BASE_DIR", str(private.parent / "network-base"))).resolve()
+network_base = Path(os.environ.get("NETWORK_BASE_DIR") or here.parents[1] / "platform").resolve()
 
 generated = private.parent / "generated"
 
@@ -74,12 +72,10 @@ def identity_route(prefix, strip=False):
     return {"service":"identity","hosts":[host],"path_prefix":prefix,"strip_prefix":strip,
             "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True}
 
-release_workload, release_client, release_resource_server = release_file_identity(origin)
 avatar_identity = user_avatar_identity(origin)
 verify_user_avatar_identity(avatar_identity, origin)
 
 def render_public_gateway():
-    verify_release_edge((here / "nginx.conf.tmpl").read_text())
     dump_generated("gateway.json", {
         "environment":"development","server":{"http_addr":":8080","upstream_response_header_timeout":"10m","max_body_bytes":22*1024*1024},
         "identity":{"base_url":"http://identity-provider:18081","introspection_path":"/oauth2/introspect",
@@ -96,9 +92,6 @@ def render_public_gateway():
     verify_cloud_chat_admin_gateway(gateway)
     verify_push_gateway(gateway, host)
     verify_browser_session_gateway(gateway, host)
-    release_gateway = release_gateway_config(gateway, host, "172.31.57.11", "172.31.57.12", "172.31.57.14")
-    verify_release_gateway(gateway, release_gateway, host, "172.31.57.11", "172.31.57.12", "172.31.57.14")
-    dump_generated("release-gateway.json", release_gateway)
     dump_generated("attachment-client.json", {"workloads":[attachment_workload],"clients":[attachment_client]})
     dump_generated("user-avatar-clients.json", avatar_identity)
 
@@ -148,7 +141,7 @@ else:
         raise SystemExit("Existing .env must have mode 0600")
     # Existing deployment identity/issuer must not silently change.
     persisted = dict(line.split("=",1) for line in envfile.read_text().splitlines() if "=" in line and not line.startswith("#"))
-    if persisted.get("SKIFF_PUBLIC_ORIGIN") != origin or persisted.get("SKIFF_SECRETS_DIR") != str(private) or persisted.get("NETWORK_BASE_DIR") != str(network_base):
+    if persisted.get("SKIFF_PUBLIC_ORIGIN") != origin or persisted.get("SKIFF_SECRETS_DIR") != str(private):
         raise SystemExit("Existing deployment origin or paths differ; migrate explicitly")
     missing = [key for key in ("CLOUD_NODE_SECRET", "BOT_RUNTIME_SECRET") if not persisted.get(key)]
     if missing:
@@ -165,9 +158,8 @@ if stat.S_IMODE((private / "tls").stat().st_mode) != 0o700:
 prepare_user_avatar_env(envfile)
 prepare_event_env(envfile)
 prepare_push_env(envfile)
-prepare_release_env(envfile)
 dump("public-clients.json", public_clients())
-dump("confidential-clients.json", {"workloads":[{"id":"wld_skiff_avatar_seed","name":"PaiCo system avatar initializer","description":"Seeds and retains protected system avatar files"},attachment_workload,release_workload,*avatar_identity["workloads"]], "clients":[{
+dump("confidential-clients.json", {"workloads":[{"id":"wld_skiff_avatar_seed","name":"PaiCo system avatar initializer","description":"Seeds and retains protected system avatar files"},attachment_workload,*avatar_identity["workloads"]], "clients":[{
     "client_id":"skiff-gateway-resource", "name":"PaiCo Gateway",
     "client_role":"resource_server", "introspection_resources":[resource],
     "token_endpoint_auth_methods":["client_secret_basic"], "client_secret_env":"GATEWAY_RESOURCE_SECRET"
@@ -177,11 +169,10 @@ dump("confidential-clients.json", {"workloads":[{"id":"wld_skiff_avatar_seed","n
 },{
     "client_id":"skiff-file-resource-server","client_role":"resource_server","name":"PaiCo File Platform",
     "introspection_resources":[file_resource],"token_endpoint_auth_methods":["client_secret_basic"],"client_secret_env":"FILE_INTROSPECTION_CLIENT_SECRET"
-},attachment_client,release_client,release_resource_server,*avatar_identity["clients"]]})
+},attachment_client,*avatar_identity["clients"]]})
 
 render_public_gateway()
 extra = here / "nginx.extra.conf"
 nginx = render_edge(origin, extra.read_text(encoding="utf-8") if extra.is_file() else "")
-verify_release_edge(nginx)
 (private/"nginx.conf").write_text(nginx)
 (private/"nginx.conf").chmod(0o644)

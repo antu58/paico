@@ -1,7 +1,7 @@
 package com.skiff.mobile
 
 import android.content.Context
-import com.hoewo.networkbase.push.*
+import com.paico.networkbase.push.*
 import java.net.URI
 import java.util.Locale
 import java.util.ServiceLoader

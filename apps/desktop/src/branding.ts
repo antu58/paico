@@ -26,20 +26,19 @@ export function localizedAppName(locale: string) {
 
 export function trayLabels(locale: string) {
   return isChinese(locale) ? {
-    open: "打开派派协作", check: "检查更新", quit: "退出派派协作",
+    open: "打开派派协作", quit: "退出派派协作",
     powerError: "无法更新防休眠设置",
   } : {
-    open: "Open PaiCo", check: "Check for Updates", quit: "Quit PaiCo",
+    open: "Open PaiCo", quit: "Quit PaiCo",
     powerError: "Could not update sleep prevention",
   };
 }
 
-export function trayMenuTemplate(locale: string, power: MenuItemConstructorOptions, open: () => void, check: () => void, quit: () => void): MenuItemConstructorOptions[] {
+export function trayMenuTemplate(locale: string, power: MenuItemConstructorOptions, open: () => void, quit: () => void): MenuItemConstructorOptions[] {
   const labels = trayLabels(locale);
   return [
     { label: labels.open, click: open },
     power,
-    { label: labels.check, click: check },
     { type: "separator" },
     { label: labels.quit, click: quit },
   ];

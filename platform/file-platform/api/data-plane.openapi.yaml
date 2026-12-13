@@ -1,0 +1,235 @@
+openapi: 3.1.0
+info:
+  title: PaiCo｜File Platform·数据面
+  version: 0.1.0
+  description: >-
+    文件分片直传、完成校验和 Range 断点读取的数据面合同；不经过传统业务 Gateway 正文代理。
+    所有内容读取响应均强制附加 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox`；
+    仅安全白名单 MIME（PNG/JPEG/WebP/GIF/MP4/WebM/PDF/纯文本）允许 `Content-Disposition: inline`，
+    其余全部类型（含 HTML/SVG/XHTML/JS/XML 等）一律强制 `Content-Disposition: attachment` 防范存储型 XSS。
+    生产环境建议将数据面挂载到独立静态域名（与业务主域同源隔离）。
+servers:
+  - url: /file-data
+tags:
+  - name: 运行状态
+    description: 文件数据面的存活与就绪状态。
+  - name: 分片上传
+    description: 文件分片并发写入与上传完成校验。
+  - name: 文件读取
+    description: 文件内容、Range 断点下载和短期签名下载读取。
+security:
+  - fileCapability: []
+paths:
+  /health/live:
+    get:
+      tags: [运行状态]
+      operationId: fileManagementDataHealthLive
+      summary: 检查文件数据面进程是否存活
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Health" }
+  /health/ready:
+    get:
+      tags: [运行状态]
+      operationId: fileManagementDataHealthReady
+      summary: 检查文件数据面是否就绪（校验存储目录可写性与数据库连接）
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Health" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/uploads/{uploadId}/chunks/{chunkIndex}:
+    put:
+      tags: [分片上传]
+      operationId: fileManagementPutChunk
+      summary: 上传一个文件分片
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: chunkIndex, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - {
+            name: X-Chunk-SHA256,
+            in: header,
+            required: true,
+            schema: { type: string, pattern: "^[0-9a-f]{64}$" },
+          }
+      requestBody:
+        required: true
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "201":
+          description: 新分片已持久化。
+          content:
+            application/json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/ChunkReceipt" }
+        "200":
+          description: 相同分片重试返回原收据。
+          content:
+            application/json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/ChunkReceipt" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /v1/uploads/{uploadId}/complete:
+    post:
+      tags: [分片上传]
+      operationId: fileManagementFinalizeUpload
+      summary: 完成分片上传并启动完整性校验
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "202":
+          description: 已进入异步完整性校验。
+          content:
+            application/json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/Upload" }
+        "200":
+          description: 已经完成或正在校验的幂等结果。
+          content:
+            application/json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/content:
+    parameters:
+      - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [文件读取]
+      operationId: fileManagementReadContent
+      summary: 读取完整文件或指定 Range 内容
+      security:
+        - fileCapability: []
+        - signedDownloadCapability: []
+      description: >-
+        流式返回文件内容；服务端不对持续传输中的响应设置绝对总时长上限。读取凭证在请求开始时校验，
+        已受理请求不会仅因凭证随后到期而中断；断线重连或新的 Range 请求仍须使用有效凭证。
+        支持 `?download=1` 强制 `Content-Disposition: attachment`。
+      parameters:
+        - { name: Range, in: header, schema: { type: string } }
+        - { name: download, in: query, schema: { type: string, enum: ["1", "true"] } }
+      responses:
+        "200":
+          description: 完整文件内容。
+          headers: &contentHeaders
+            Accept-Ranges: { $ref: "#/components/headers/AcceptRanges" }
+            Content-Length: { $ref: "#/components/headers/ContentLength" }
+            Content-Range: { $ref: "#/components/headers/ContentRange" }
+            Content-Disposition: { $ref: "#/components/headers/ContentDisposition" }
+            Content-Security-Policy: { $ref: "#/components/headers/ContentSecurityPolicy" }
+            X-Content-Type-Options: { $ref: "#/components/headers/XContentTypeOptions" }
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "206":
+          description: Range 文件内容。
+          headers: *contentHeaders
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    head:
+      tags: [文件读取]
+      operationId: fileManagementHeadContent
+      summary: 查询文件内容元数据
+      security:
+        - fileCapability: []
+        - signedDownloadCapability: []
+      responses:
+        "200":
+          description: 文件长度、类型、安全响应头、摘要和 Range 能力。
+          headers: *contentHeaders
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/files/{fileId}/downloads/{downloadCapability}/{filename}:
+    parameters:
+      - { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: downloadCapability, in: path, required: true, schema: { type: string } }
+      - { name: filename, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [文件读取]
+      operationId: fileManagementReadNamedDownload
+      summary: 使用短期签名地址下载文件
+      security: []
+      description: >-
+        控制面生成的短期授权下载地址。路径中的不可猜测凭证绑定单个文件并校验有效期，
+        文件名必须与原始文件名一致；支持 Range。URL 以文件名结尾，供依赖扩展名的外部下载器使用。
+        不得把完整授权 URL 写入访问日志。
+      parameters:
+        - { name: Range, in: header, schema: { type: string } }
+        - { name: download, in: query, schema: { type: string, enum: ["1", "true"] } }
+      responses:
+        "200":
+          description: 完整文件内容。
+          headers: *contentHeaders
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "206":
+          description: Range 文件内容。
+          headers: *contentHeaders
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    head:
+      tags: [文件读取]
+      operationId: fileManagementHeadNamedDownload
+      summary: 查询短期签名下载的文件元数据
+      security: []
+      description: 以路径中的短期文件能力凭证核验授权，返回与 GET 相同的内容元数据与安全响应头。
+      responses:
+        "200":
+          description: 文件长度、类型、安全响应头、摘要和 Range 能力。
+          headers: *contentHeaders
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    fileCapability:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-file-capability
+    signedDownloadCapability:
+      type: apiKey
+      in: query
+      name: capability
+      description: 由控制面短期签名下载 URL 携带的不可猜测读取能力。
+  responses:
+    Health:
+      description: 数据面服务可用。
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [service, status]
+            properties:
+              service: { type: string, const: file-service }
+              status: { type: string, const: ok }
+    Error:
+      description: 规范化数据面错误。
+      content:
+        application/json:
+          schema: { $ref: "./openapi.yaml#/components/schemas/Error" }
+  headers:
+    AcceptRanges:
+      schema: { type: string, const: bytes }
+    ContentLength:
+      schema: { type: integer, minimum: 0 }
+    ContentRange:
+      schema: { type: string }
+    ContentDisposition:
+      schema: { type: string }
+      description: 安全白名单 MIME 返回 inline，其余一律强制 attachment。
+    ContentSecurityPolicy:
+      schema: { type: string, const: sandbox }
+    XContentTypeOptions:
+      schema: { type: string, const: nosniff }
+    ETag:
+      schema: { type: string, pattern: '^"sha256:[0-9a-f]{64}"$' }
