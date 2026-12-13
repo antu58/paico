@@ -100,4 +100,4 @@ The five Go modules in [`platform/`](./platform/) provide shared services. [`app
 
 ## License
 
-PaiCo is open source under the [MIT License](./LICENSE). Third-party components retain their respective licenses.
+PaiCo is open source under the [MIT License](./LICENSE). Third-party components retain their respective licenses; the bundled recommended skill [Video Shotcraft](./skills/recommended-seeds/video-shotcraft/SKILL.md) is licensed under [Apache-2.0](./skills/recommended-seeds/video-shotcraft/references/LICENSE-APACHE-2.0.txt).

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -144,6 +146,83 @@ func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
 	}
 }
 
+func TestVideoShotcraftRecommendedPackage(t *testing.T) {
+	const slug = "video-shotcraft"
+	pkg := os.DirFS(filepath.Join("..", "skills", "recommended-seeds", slug))
+	var total int
+	var body string
+	files := map[string][]byte{}
+	must(fs.WalkDir(pkg, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !d.Type().IsRegular() || (path != "SKILL.md" && (!strings.HasPrefix(path, "references/") || !skillRelativePath(path))) {
+			t.Fatalf("unexpected seed file: %s", path)
+		}
+		content, err := fs.ReadFile(pkg, path)
+		if err != nil {
+			return err
+		}
+		if len(content) == 0 || len(content) > maxSkill || !utf8.Valid(content) || bytes.ContainsRune(content, 0) {
+			t.Fatalf("invalid seed text: %s", path)
+		}
+		total += len(content)
+		if path == "SKILL.md" {
+			body = string(content)
+		} else {
+			files[path] = content
+		}
+		return nil
+	}))
+	for _, name := range []string{"LICENSE-APACHE-2.0.txt", "pipeline.md", "guided-free-creation.md", "sound-design.md", "sfx-sourcing.md", "music-beat-sync.md", "aesthetic-rules.md", "final-review.md"} {
+		if _, ok := files["references/"+name]; !ok {
+			t.Errorf("missing reference: %s", name)
+		}
+	}
+	if body == "" || len(files)+1 > maxSkillFiles || total > maxSkillPackage {
+		t.Fatal("missing SKILL.md or package exceeds limits")
+	}
+
+	t.Run("install and mount", func(t *testing.T) {
+		a := platformTestApp(t)
+		ctx := context.Background()
+		a.initRecommendedSkills(ctx)
+		call := func(method, path, op, body string, status int) *httptest.ResponseRecorder {
+			t.Helper()
+			return callPlatform(t, a, method, "/api/v1"+path, op, body, false, status)
+		}
+		result := platformArray(t, call("GET", "/recommended-skills?query="+slug, "listRecommendedSkills", "", 200))
+		if len(result) != 1 || result[0]["slug"] != slug || result[0]["installed"] != false || result[0]["reference_count"] != float64(len(files)) {
+			t.Fatalf("unexpected catalogue results: %v", result)
+		}
+		installPath := "/recommended-skills/" + result[0]["id"].(string) + "/install"
+		skill := platformObject(t, call("POST", installPath, "installRecommendedSkill", "", 201))["id"].(string)
+		if again := platformObject(t, call("POST", installPath, "installRecommendedSkill", "", 200))["id"]; again != skill {
+			t.Fatal("second install did not reuse the existing copy")
+		}
+		version := platformObject(t, call("GET", "/skills/"+skill+"/versions/1", "getSkillVersion", "", 200))
+		if version["content"] != body || version["source_ref"] != "recommended:"+slug {
+			t.Fatal("copied SKILL.md or source does not match")
+		}
+		for path, want := range files {
+			ref := platformObject(t, call("GET", "/skills/"+skill+"/references?path="+url.QueryEscape(path), "readSkillReference", "", 200))
+			if ref["content"] != string(want) || ref["binary"] != false {
+				t.Errorf("copied reference does not match: %s", path)
+			}
+		}
+		user := a.initUser(ctx, "platform-owner")
+		var bot string
+		must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
+		call("POST", "/bots/"+bot+"/skills", "mountSkill", fmt.Sprintf(`{"skill_id":%q}`, skill), 204)
+		for _, mounted := range platformArray(t, call("GET", "/bots/"+bot+"/skills", "listBotSkills", "", 200)) {
+			if mounted["id"] == skill {
+				return
+			}
+		}
+		t.Fatal("copied skill is not mounted")
+	})
+}
+
 func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	a := platformTestApp(t)
 	configureTestCLI(a)
@@ -196,8 +275,9 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	}
 
 	recs := platformArray(t, call("GET", base+"/recommended-skills", "listRecommendedSkills", "", 200))
-	if len(recs) != 6 {
-		t.Fatalf("seeds=%d", len(recs))
+	const seedCount = 7
+	if len(recs) != seedCount {
+		t.Fatalf("seeds=%d want %d", len(recs), seedCount)
 	}
 	if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE slug='skiff-design' AND name='派派协作设计规范'") {
 		t.Fatal("recommended design seed must use the PaiCo display name and retain its technical slug")
@@ -208,11 +288,11 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	admin("DELETE", "/recommended-skills/"+deletedID, "", 204)
 	a.initRecommendedSkills(ctx)
 	all := platformArray(t, admin("GET", "/recommended-skills", "", 200))
-	if len(all) != 5 || !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1 AND name='管理员更名' AND NOT enabled", seedID) {
+	if len(all) != seedCount-1 || !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1 AND name='管理员更名' AND NOT enabled", seedID) {
 		t.Fatal("seed mutation or deletion overwritten")
 	}
 	call("GET", base+"/recommended-skills/"+seedID, "getRecommendedSkill", "", 404)
-	if got := platformArray(t, call("GET", base+"/recommended-skills", "listRecommendedSkills", "", 200)); len(got) != 4 {
+	if got := platformArray(t, call("GET", base+"/recommended-skills", "listRecommendedSkills", "", 200)); len(got) != seedCount-2 {
 		t.Fatal(got)
 	}
 

@@ -595,6 +595,7 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 		{"okf-audit", "OKF 文档审查", "检查文档质量与代码一致性", "developer", []string{"文档", "审查", "开发"}},
 		{"ui-auto-test", "UI 自动化测试", "跨平台界面自动化测试", "qa", []string{"测试", "自动化", "UI"}},
 		{"flow-closure-audit", "业务逻辑闭环审查", "审查业务流程闭环与跨端一致性", "qa", []string{"测试", "审查", "通用"}},
+		{"video-shotcraft", "产品宣传视频制作（Video Shotcraft）", "用真实页面、Remotion、镜头卡与 Ink Press 模板制作产品宣传片，支持配乐与音效对齐。", "design", []string{"视频", "宣传片", "设计"}},
 	}
 	a.platformSkillMu.Lock()
 	defer a.platformSkillMu.Unlock()

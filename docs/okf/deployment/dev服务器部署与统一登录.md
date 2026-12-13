@@ -33,8 +33,8 @@ sources:
     resource: "本仓库 deploy/dev/ops/symmetric-file-uploads.psql、deploy/dev/ops/task-codes-and-planned.psql、server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
     title: "上传偏好迁移和云节点内部访问"
 generated:
-  by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:55:07Z"
+  by: "pi/gpt-6.2-sol"
+  at: "2026-12-13T08:03:58Z"
 ---
 
 # 部署形态与路由
@@ -98,7 +98,7 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 公测定向冒烟按 [scripts/README.md](../../../scripts/README.md) 使用隔离账号与专用执行设备，验证真实记忆、任务及动态生命周期和 SSE 补同步。[^beta-smoke]
 
-完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/skiff/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 6 项初始化种子技能）、`/skiff/` 与 `/skiff/callback` 静默 SSO、25 张受保护 PNG 头像初始化与派派规范 ID 回填及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
+完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/skiff/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 7 项初始化种子技能）、`/skiff/` 与 `/skiff/callback` 静默 SSO、25 张受保护 PNG 头像初始化与派派规范 ID 回填及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
 
 [^collaboration-upgrade]: `deploy/dev/ops/arch-hardening-p0-p1.psql`、`deploy/dev/ops/arch-hardening-p0-p1.sql`、`deploy/dev/ops/collaboration-expect-reply.sql` 与 `server/migrations/001_initial.sql`。
 [^dev]: `deploy/dev/public_config.py`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/ops/user-profile-avatar.sql`、`deploy/user_avatar_env.py`、`deploy/dev/ops/project-tasks-activities.sql`、`deploy/dev/ops/chat-queue-interrupt.sql`、`deploy/dev/docker-compose.yml`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/up.sh`、`deploy/dev/web.Dockerfile`、`apps/web/src/operations/`、`deploy/dev/register_user.py`。

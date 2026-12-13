@@ -98,4 +98,4 @@ Go 核心服务管理工作台状态并调度任务，独立通知服务通过 S
 
 ## 许可证
 
-派派协作以 [MIT 许可证](./LICENSE)开源。第三方组件遵循各自的许可证。
+派派协作以 [MIT 许可证](./LICENSE)开源。第三方组件遵循各自的许可证；内置推荐技能 [Video Shotcraft](./skills/recommended-seeds/video-shotcraft/SKILL.md) 遵循 [Apache-2.0](./skills/recommended-seeds/video-shotcraft/references/LICENSE-APACHE-2.0.txt)。

@@ -27,6 +27,7 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 		"okf-audit":          {"文档", "审查", "开发"},
 		"ui-auto-test":       {"测试", "自动化", "UI"},
 		"flow-closure-audit": {"测试", "审查", "通用"},
+		"video-shotcraft":    {"视频", "宣传片", "设计"},
 	}
 	ids := map[string]string{}
 	for slug, want := range defaults {
@@ -111,6 +112,8 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 		{"ui", []string{"skiff-design", "ui-auto-test"}},
 		{"文档", []string{"okf-audit", "okf-consume", "okf-generate"}},
 		{"通用", []string{"flow-closure-audit", "okf-consume", "okf-generate", "skiff-design"}},
+		{"视频", []string{"video-shotcraft"}},
+		{"设计", []string{"skiff-design", "video-shotcraft"}},
 		{"not-found", []string{}},
 	} {
 		path := "/api/v1/recommended-skills?query=" + url.QueryEscape(test.query)
