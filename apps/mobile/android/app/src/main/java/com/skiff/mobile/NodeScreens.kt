@@ -406,7 +406,7 @@ internal fun NodeAgentCard(
                             modelName, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
                             color = linear.secondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                         )
-                        Text(" · $thinking", style = MaterialTheme.typography.bodySmall, color = linear.secondary, maxLines = 1, softWrap = false)
+                        if (thinking.isNotEmpty()) Text(" · $thinking", style = MaterialTheme.typography.bodySmall, color = linear.secondary, maxLines = 1, softWrap = false)
                     }
                     badges.forEach { badge ->
                         AgentBadge(badge, highlighted = badge in setOf("默认执行", "Default"))

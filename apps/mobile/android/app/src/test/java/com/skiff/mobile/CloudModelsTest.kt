@@ -25,7 +25,7 @@ class CloudModelsTest {
         val session = repo.startCloudLogin(CloudEngine.Claude)
         val completed = repo.submitCloudCallback(session.id, "demo")
         val catalog = requireNotNull(completed.agents)
-        assertFalse(catalog.installed.any { it.engine == CloudEngine.ZCode })
+        assertEquals(CloudEngine.standard, catalog.installed.map { it.engine })
         assertEquals(listOf(CloudEngine.Claude), catalog.selectable.map { it.engine })
         val chat = requireNotNull(catalog.recommended(CloudModelUse.Chat, CloudEngine.Claude))
         val exec = requireNotNull(catalog.recommended(CloudModelUse.Execution, CloudEngine.Claude))
@@ -40,6 +40,56 @@ class CloudModelsTest {
         assertTrue(repo.saveCloudPreferences(chat, exec, complete = false).setup.needsSetup)
         val saved = repo.saveCloudPreferences(chat, exec, complete = true)
         assertFalse(saved.setup.needsSetup)
+        assertEquals(chat, saved.setup.chat)
+        assertEquals(exec, saved.setup.exec)
+    }
+
+    @Test fun unknownEngineDoesNotDiscardCatalogAndInvalidRecommendationStaysOnPreferredRow() {
+        val ids = CloudEngine.standard.map { it.wire } + "next-cli"
+        val rows = ids.map { id ->
+            json("engine" to id, "name" to "Server label", "found" to (id != "zcode"), "logged_in" to (id != "agy"),
+                "default_model" to "second", "models" to listOf(json("id" to "first", "is_default" to true),
+                    json("id" to "second", "supported_thinking_levels" to emptyList<String>())),
+                "recommended_chat" to CloudSelection("codex", "first", "").wire(),
+                "recommended_exec" to CloudSelection(id, "missing", "high").wire())
+        }
+        val catalog = CloudCatalog.from(json("user_managed_models" to true, "available_engines" to rows,
+            "recommended_chat" to CloudSelection("kimi", "first", "").wire()))
+        assertEquals(ids, catalog.engines.map { it.engine.wire })
+        assertEquals(listOf("Codex", "Claude Code", "Gemini CLI", "Agy", "ZCode", "GitHub Copilot CLI",
+            "Cursor CLI", "Kimi Code CLI", "Server label"), catalog.engines.map { it.name })
+        assertFalse(catalog.installed.any { it.engine == CloudEngine.ZCode })
+        assertFalse(catalog.selectable.any { it.engine == CloudEngine.Agy })
+        assertEquals("kimi", catalog.recommended(CloudModelUse.Chat)?.engine)
+        assertEquals(CloudSelection("cursor", "second", ""), catalog.recommended(CloudModelUse.Chat, CloudEngine.Cursor))
+        assertEquals(CloudSelection("copilot", "second", ""), catalog.recommended(CloudModelUse.Execution, CloudEngine.Copilot))
+        assertNull(catalog.validated(CloudSelection("kimi", "default", "")))
+    }
+
+    @Test fun nativeModelsAcrossEnginesAndExpiredRetry() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true, cloudMode = CloudPreviewMode.Onboarding, expireNextLogin = true), "preview")
+        val first = repo.startCloudLogin(CloudEngine.Cursor)
+        val expired = repo.cloudLogin(first.id)
+        assertEquals(CloudLoginSession.Status.Expired, expired.status)
+        assertNull(expired.browserUrl)
+        for (engine in listOf(CloudEngine.Cursor, CloudEngine.Copilot, CloudEngine.Kimi)) {
+            var login = repo.startCloudLogin(engine)
+            assertNotEquals(first.id, login.id)
+            assertEquals(CloudLoginSession.Flow.DeviceCode, login.flow)
+            assertNotNull(login.browserUrl)
+            assertEquals(engine == CloudEngine.Cursor, login.deviceCode == null)
+            assertNull(CloudLoginSession.from(login.wire().apply { addProperty("flow", "callback_url") }).deviceCode)
+            repeat(3) { login = repo.cloudLogin(login.id) }
+            val catalog = requireNotNull(login.agents)
+            val expected = CloudSelection(engine.wire, if (engine == CloudEngine.Kimi) "default" else "auto", "")
+            assertEquals(expected, catalog.recommended(CloudModelUse.Chat, engine))
+            assertEquals(expected, catalog.recommended(CloudModelUse.Execution, engine))
+        }
+        val catalog = repo.cloudAgents()
+        val chat = requireNotNull(catalog.recommended(CloudModelUse.Chat, CloudEngine.Cursor))
+        val exec = requireNotNull(catalog.recommended(CloudModelUse.Execution, CloudEngine.Kimi))
+        val saved = repo.saveCloudPreferences(chat, exec, true)
+        assertFalse(saved.setup.setupRequired)
         assertEquals(chat, saved.setup.chat)
         assertEquals(exec, saved.setup.exec)
     }

@@ -783,7 +783,7 @@ final class AppState: ObservableObject {
                     initialWorkspace.account?.cloud_storage = usage
                 }
             }
-            if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding) }
+            if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding, expireNextLogin: cloudArgs.contains("--preview-expire-login")) }
             else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
             else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
             initialWorkspace.cloudSetup = previewCloud?.catalog.setup
@@ -4743,7 +4743,11 @@ final class AppState: ObservableObject {
             guard updated.enabled else {
                 throw SkiffError.invalidInput
             }
-            updated.model = agent.model; updated.thinking = agent.thinking
+            updated.model = agent.model
+            if let model = workspace.nodes[index].probe(updated.engine)?.models?.first(where: { $0.id == agent.model }),
+               model.levels.isEmpty {
+                updated.thinking = ""
+            } else { updated.thinking = agent.thinking }
             if preview {
                 var list = workspace.nodes[index].registeredAgents
                 list.upsert(updated); workspace.nodes[index].agents = list

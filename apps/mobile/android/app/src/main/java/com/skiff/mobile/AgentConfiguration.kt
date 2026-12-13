@@ -32,11 +32,17 @@ internal fun supportedThinking(catalog: AgentModelCatalog?, model: String, engli
 }
 internal fun effectiveThinking(catalog: AgentModelCatalog?, model: String, configured: String?): String {
     val options = supportedThinking(catalog, model, true).map { it.first }
-    if (options.isEmpty()) return configured?.takeIf { it in thinkingOptions(true).map { it.first } }.orEmpty()
+    if (options.isEmpty()) return ""
     return configured?.takeIf { it in options }
         ?: catalog?.models?.firstOrNull { it.id == model }?.default_thinking?.takeIf { it in options }
         ?: catalog?.defaultThinking?.takeIf { it in options }
         ?: options.firstOrNull().orEmpty()
+}
+
+internal fun validAgentSelection(catalog: AgentModelCatalog?, model: String, thinking: String): Boolean {
+    val capability = catalog?.models?.firstOrNull { it.id == model } ?: return false
+    val levels = capability.supported_thinking_levels
+    return if (levels.isEmpty()) thinking.isEmpty() else thinking in levels
 }
 
 internal data class EffectiveAgentConfig(val model: String, val thinking: String)
@@ -54,6 +60,6 @@ internal fun AgentModelThinkingFields(english: Boolean, catalog: AgentModelCatal
         setModel(next)
         setThinking(effectiveThinking(catalog, next, thinking))
     }, enabled)
-    Choice(localized(english, "思考", "Thinking"), thinking,
-        supportedThinking(catalog, modelName, english), setThinking, enabled)
+    val options = supportedThinking(catalog, modelName, english)
+    if (options.isNotEmpty()) Choice(localized(english, "思考", "Thinking"), thinking, options, setThinking, enabled)
 }

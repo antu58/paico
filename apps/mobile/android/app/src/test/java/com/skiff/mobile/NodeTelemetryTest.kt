@@ -223,6 +223,10 @@ class NodeTelemetryTest {
             val nodes = Repository(endpoint, "preview@test", device).load().nodes
             val direct = endpoint.request("/api/v1/nodes").asJsonArray.map { Node.from(it.asJsonObject) }
             assertEquals(nodes, direct)
+            val probes = nodes.single { it.node_id == "demo-mac" }.agent_probes
+            assertEquals(externalAgents.map { it.first }.toSet(), probes.map { it.engine }.toSet())
+            assertTrue(probes.filter { it.engine in listOf("copilot", "cursor", "kimi") }
+                .all { it.state == AgentAvailability.Available && it.models.single().supported_thinking_levels.isEmpty() })
             val cloud = nodes.single { it.isCloud }
             assertEquals(5 * gib, cloud.storage_quota_bytes)
             assertNotNull(cloudStorageFraction(cloud))

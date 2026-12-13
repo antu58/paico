@@ -34,8 +34,9 @@ class NodeScreenUiTest {
             compose.onNodeWithText(if (en) "Tap + to view supported CLI tools" else "点按 + 查看可用的命令行工具").assertIsDisplayed()
             captureUxScreenshot("desktop-no-cli-${lang.name}-${theme.name}")
             compose.onNodeWithTag("manage-agents").performScrollTo().performClick()
-            for ((engine, _) in externalAgents) {
+            for ((engine, title) in externalAgents) {
                 compose.onNodeWithTag("agent-switch-$engine", useUnmergedTree = true).performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithText(title).assertIsDisplayed()
             }
             captureUxScreenshot("desktop-cli-catalog-${lang.name}-${theme.name}")
             compose.onNodeWithText(if (en) "Done" else "完成").performClick()

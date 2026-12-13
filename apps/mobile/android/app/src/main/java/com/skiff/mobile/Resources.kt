@@ -597,7 +597,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                         val current = n.default_worker_engine == agent.engine
                                         val catalog = agentCatalog(n, agent)
                                         val effective = effectiveModel(catalog, agent.model)
-                                        val thinking = thinkingLabel(effectiveThinking(catalog, effective, agent.thinking), model.display.english())
+                                        val thinking = effectiveThinking(catalog, effective, agent.thinking).takeIf { it.isNotEmpty() }
+                                            ?.let { thinkingLabel(it, model.display.english()) }.orEmpty()
                                         val badges = buildList {
                                             if (current && detailAgents.size > 1) add(model.t("默认执行", "Default"))
                                             if (!agent.ready || !agent.enabled || agent.auth_status == "unauthenticated") add(agentStatus(model, agent))

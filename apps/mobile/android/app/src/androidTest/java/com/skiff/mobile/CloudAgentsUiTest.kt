@@ -18,6 +18,37 @@ class CloudAgentsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun addCopilotToManagedCloudWithoutChangingChatOrDeviceDefault() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.changeLanguage(Language.zh)
+            model.changeAppearance(Appearance.light)
+            model.enterPreview(PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed))
+        }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val chat = model.workspace.cloudSetup?.chat
+        val worker = model.workspace.nodes.single { it.isCloud }.default_worker_engine
+        compose.runOnIdle { model.page = Page.Nodes }
+        tag("node-row-cloud").performScrollTo().performClick()
+        compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-add-agent").fetchSemanticsNodes().isNotEmpty() }
+        tag("cloud-add-agent").performScrollTo().performClick()
+        tag("cloud-engine-copilot").performScrollTo().performClick()
+        compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-copy-code").fetchSemanticsNodes().isNotEmpty() }
+        tag("cloud-callback").assertDoesNotExist()
+        captureUxScreenshot("cloud-copilot-zh-light")
+        compose.waitUntil(12_000) { model.workspace.cloudSetup?.loggedInCount == 3 }
+        tag("cloud-exec-engine").performScrollTo().performClick()
+        compose.onNode(hasText("GitHub Copilot CLI") and hasAnyAncestor(isPopup()), useUnmergedTree = true).performClick()
+        compose.waitUntil(8_000) { model.workspace.cloudSetup?.exec == CloudSelection("copilot", "auto", "") }
+        tag("cloud-exec-thinking").assertDoesNotExist()
+        tag("cloud-chat-thinking").assertExists()
+        assertEquals(chat, model.workspace.cloudSetup?.chat)
+        assertEquals(worker, model.workspace.nodes.single { it.isCloud }.default_worker_engine)
+        captureUxScreenshot("cloud-copilot-exec-zh-light")
+    }
+
     @Test fun cloudSharedQuotaAndPreferencesInBothLanguagesAndThemes() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assertEquals(EXPECTED_UI_TEST_APP_ID, instrumentation.targetContext.packageName)

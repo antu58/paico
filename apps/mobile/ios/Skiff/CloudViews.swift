@@ -180,7 +180,7 @@ struct CloudPanel: View {
     }
 
     private var canAdvance: Bool {
-        if step == 1 { return catalog?.loggedIn.isEmpty == false }
+        if step == 1 { return catalog?.selectable.isEmpty == false }
         let hasChat = catalog?.validated(chat) != nil
         return hasChat && (step == 2 || catalog?.validated(exec) != nil)
     }
@@ -525,7 +525,7 @@ private struct CloudModelFields: View {
 
     func submit(_ callback: String, client: any CloudClient, usable: @escaping () -> Bool,
                 accept: @escaping (CloudLoginSession) async -> Void, modeChanged: @escaping () -> Void, expiredIdentity: @escaping () -> Void) {
-        guard !closed, !busy, !submitted, usable(), let id = session?.pendingID else { return }
+        guard !closed, !busy, !submitted, usable(), session?.flow == .callback_url, let id = session?.pendingID else { return }
         guard CloudLoginSession.validCallback(callback) else { issue = .callback; return }
         busy = true; issue = nil
         Task {
@@ -595,7 +595,7 @@ private struct CloudLoginSheet: View {
                             if let guidance = session.instructions {
                                 Text(p.text(guidance.zh, guidance.en)).font(.subheadline).foregroundStyle(SkiffTheme.muted)
                             }
-                            if session.flow == .device_code, let code = session.user_code, !code.isEmpty {
+                            if let code = session.deviceCode {
                                 SkiffGroupedCard {
                                     HStack {
                                         if phase == .active { Text(code).monospaced().accessibilityIdentifier("cloud-device-code") }
@@ -607,7 +607,7 @@ private struct CloudLoginSheet: View {
                                                 ])
                                             }
                                             copied = true
-                                        }
+                                        }.accessibilityIdentifier("cloud-copy-code")
                                     }.padding(8)
                                 }
                             }
@@ -632,6 +632,7 @@ private struct CloudLoginSheet: View {
                             .accessibilityIdentifier("cloud-login-error")
                         if flow.session == nil, let engine = flow.engine {
                             SkiffSecondaryButton(title: p.text("重试", "Retry")) { start(engine) }.disabled(flow.busy)
+                                .accessibilityIdentifier("cloud-retry-login")
                         }
                     }
                 }.frame(maxWidth: 520, alignment: .leading).padding(20).frame(maxWidth: .infinity)
@@ -684,8 +685,8 @@ private struct CloudLoginSheet: View {
 
     private func accept(_ next: CloudLoginSession) async {
         guard flow.isOpen, canUseClient() else { return }
+        if next.status != .pending || next.flow != .callback_url { callback = "" }
         guard next.status == .completed else { flow.update(next); return }
-        callback = ""
         do {
             let catalog: CloudCatalog
             if let agents = next.agents { catalog = agents } else { catalog = try await client.cloudAgents() }

@@ -5,12 +5,28 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 
-internal enum class CloudEngine(val wire: String, val title: String) {
-    Codex("codex", "Codex"), Claude("claude", "Claude Code"), Gemini("gemini", "Gemini CLI"),
-    Agy("agy", "Agy"), ZCode("zcode", "ZCode");
+// A newer server may return additional engines. Keep valid IDs without inferring aliases.
+@JvmInline
+internal value class CloudEngine private constructor(val wire: String) {
+    val title get() = titles[wire] ?: wire
 
     companion object {
-        fun from(wire: String) = entries.firstOrNull { it.wire == wire }
+        val Codex = CloudEngine("codex")
+        val Claude = CloudEngine("claude")
+        val Gemini = CloudEngine("gemini")
+        val Agy = CloudEngine("agy")
+        val ZCode = CloudEngine("zcode")
+        val Copilot = CloudEngine("copilot")
+        val Cursor = CloudEngine("cursor")
+        val Kimi = CloudEngine("kimi")
+        private val titles = mapOf(
+            Codex.wire to "Codex", Claude.wire to "Claude Code", Gemini.wire to "Gemini CLI",
+            Agy.wire to "Agy", ZCode.wire to "ZCode", Copilot.wire to "GitHub Copilot CLI",
+            Cursor.wire to "Cursor CLI", Kimi.wire to "Kimi Code CLI"
+        )
+        val standard = titles.keys.map(::CloudEngine)
+        private val engineId = Regex("[a-z0-9][a-z0-9_-]*")
+        fun from(wire: String) = wire.takeIf(engineId::matches)?.let(::CloudEngine)
     }
 }
 
@@ -63,7 +79,8 @@ internal data class CloudAgent(
     companion object {
         fun from(row: JsonObject): CloudAgent? {
             val engine = CloudEngine.from(row.str("engine")) ?: return null
-            return CloudAgent(engine, row.str("name").ifBlank { engine.title }, row.str("auth_kind"),
+            val name = if (engine in CloudEngine.standard) engine.title else row.str("name").ifBlank { engine.title }
+            return CloudAgent(engine, name, row.str("auth_kind"),
                 row.str("found") == "true", row.str("logged_in") == "true", row.str("available") == "true", row.str("runnable") == "true",
                 row.str("status"), row.str("version").ifBlank { null }, row.str("default_model").ifBlank { null },
                 row.str("default_thinking").ifBlank { null }, row.rows("models").map(ModelCapability::from),
@@ -91,9 +108,9 @@ internal data class CloudCatalog(
         validated(if (role == CloudModelUse.Chat) agent.recommendedChat else agent.recommendedExec)?.takeIf { it.engine == agent.engine.wire }
 
     fun recommended(role: CloudModelUse, preferred: CloudEngine? = null): CloudSelection? =
-        selectable.firstOrNull { it.engine == preferred }?.let { recommendation(role, it) }
+        selectable.firstOrNull { it.engine == preferred }?.let { selection(role, it) }
             ?: validated(if (role == CloudModelUse.Chat) recommendedChat else recommendedExec)
-            ?: selectable.firstNotNullOfOrNull { recommendation(role, it) }
+            ?: selectable.firstOrNull()?.let { selection(role, it) }
 
     fun selection(role: CloudModelUse, agent: CloudAgent): CloudSelection? = recommendation(role, agent)
         ?: (agent.models.firstOrNull { it.id == agent.defaultModel } ?: agent.models.firstOrNull { it.is_default }
@@ -124,6 +141,7 @@ internal class CloudLoginSession(
     }
     enum class Flow(val wire: String) { DeviceCode("device_code"), CallbackUrl("callback_url") }
     class Instructions(val zh: String, val en: String)
+    val deviceCode get() = userCode?.trim()?.takeIf { status == Status.Pending && flow == Flow.DeviceCode && it.isNotEmpty() }
     val pendingId get() = id.takeIf { status == Status.Pending }
     val browserUrl: String? get() {
         if (status != Status.Pending || authUrl == null) return null
@@ -170,7 +188,13 @@ internal class CloudFailure(val code: CloudCode) : Exception()
 /** Used by isolated Preview and instrumentation only; it never makes external requests. */
 enum class CloudPreviewMode { Onboarding, Managed, Platform }
 
-internal class PreviewCloud(private val mode: CloudPreviewMode) {
+internal val CloudEngine.previewNativeModel get() = when (this) {
+    CloudEngine.Copilot, CloudEngine.Cursor -> "auto"
+    CloudEngine.Kimi -> "default"
+    else -> null
+}
+
+internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLogin: Boolean = false) {
     private val logged = if (mode == CloudPreviewMode.Managed) mutableSetOf(CloudEngine.Codex, CloudEngine.Claude) else mutableSetOf()
     private var chat = if (logged.isNotEmpty()) CloudSelection("codex", "preview-fast", "low") else null
     private var exec = if (logged.isNotEmpty()) CloudSelection("claude", "preview-pro", "high") else null
@@ -182,15 +206,18 @@ internal class PreviewCloud(private val mode: CloudPreviewMode) {
         val platform = mode == CloudPreviewMode.Platform
         val platformChat = CloudSelection("codex", "preview-fast", "low")
         val platformExec = CloudSelection("agy", "preview-pro", "high")
-        val engines = if (platform) emptyList() else CloudEngine.entries.map { engine ->
+        val engines = if (platform) emptyList() else CloudEngine.standard.map { engine ->
             val signedIn = engine in logged
-            CloudAgent(engine, engine.title, "cli_login", engine != CloudEngine.ZCode, signedIn, signedIn, signedIn,
-                if (signedIn) "available" else "unavailable", null, null, null, if (!signedIn) emptyList() else listOf(
-                    ModelCapability("preview-fast", "Swift", true, listOf("low", "medium"), "low"),
-                    ModelCapability("preview-pro", "Pro", false, listOf("high"), "high"),
-                    ModelCapability("preview-simple", "Mini")
-                ), CloudSelection(engine.wire, "preview-fast", "low").takeIf { signedIn },
-                CloudSelection(engine.wire, "preview-pro", "high").takeIf { signedIn })
+            val native = engine.previewNativeModel
+            val models = if (native != null) listOf(ModelCapability(native, is_default = true)) else listOf(
+                ModelCapability("preview-fast", "Swift", true, listOf("low", "medium"), "low"),
+                ModelCapability("preview-pro", "Pro", false, listOf("high"), "high"),
+                ModelCapability("preview-simple", "Mini")
+            )
+            CloudAgent(engine, engine.title, "cli_login", true, signedIn, signedIn, signedIn,
+                if (signedIn) "available" else "unavailable", null, null, null, if (signedIn) models else emptyList(),
+                CloudSelection(engine.wire, native ?: "preview-fast", if (native == null) "low" else "").takeIf { signedIn },
+                CloudSelection(engine.wire, native ?: "preview-pro", if (native == null) "high" else "").takeIf { signedIn })
         }
         val setup = CloudSetup(if (platform) "platform_managed" else "user_cli", !platform,
             "cli_login".takeUnless { platform }, !platform && (!completed || chat == null || exec == null),
@@ -222,23 +249,32 @@ internal class PreviewCloud(private val mode: CloudPreviewMode) {
             return catalog().wire()
         }
         if (method == "POST" && parts.drop(1) == listOf("login", "start")) {
-            val engine = CloudEngine.from(parts[0])?.takeIf { it != CloudEngine.ZCode } ?: fail(CloudCode.AgentMissing)
-            val flow = if (engine == CloudEngine.Claude) CloudLoginSession.Flow.CallbackUrl else CloudLoginSession.Flow.DeviceCode
+            val engine = catalog().installed.firstOrNull { it.engine.wire == parts[0] }?.engine ?: fail(CloudCode.AgentMissing)
+            val flow = if (engine in listOf(CloudEngine.Claude, CloudEngine.Gemini, CloudEngine.Agy))
+                CloudLoginSession.Flow.CallbackUrl else CloudLoginSession.Flow.DeviceCode
+            val code = "DEMO-CODE".takeIf { engine in listOf(CloudEngine.Codex, CloudEngine.Copilot, CloudEngine.Kimi) }
+            val help = when {
+                flow == CloudLoginSession.Flow.CallbackUrl -> CloudLoginSession.Instructions(
+                    "在浏览器中授权后，粘贴回调链接或授权码。", "Authorize in the browser, then paste the callback link or code.")
+                code != null -> CloudLoginSession.Instructions("在浏览器中输入设备码，然后返回。", "Enter the device code in the browser, then return.")
+                else -> CloudLoginSession.Instructions("在浏览器中授权后返回。", "Authorize in the browser, then return.")
+            }
             return CloudLoginSession(UUID.randomUUID().toString().replace("-", ""), engine, CloudLoginSession.Status.Pending,
-                Instant.now().plusSeconds(300), flow, "https://example.invalid/authorize", "DEMO-CODE".takeIf { flow == CloudLoginSession.Flow.DeviceCode },
-                if (flow == CloudLoginSession.Flow.DeviceCode)
-                    CloudLoginSession.Instructions("在浏览器中输入设备码，然后返回。", "Enter the device code in the browser, then return.")
-                else CloudLoginSession.Instructions("在浏览器中授权后，粘贴回调链接或授权码。", "Authorize in the browser, then paste the callback link or code."))
+                Instant.now().plusSeconds(300), flow, "https://example.invalid/authorize", code, help)
                 .also { login = it; reads = 0 }.wire()
         }
         val current = login?.takeIf { parts.firstOrNull() == "login" && parts.getOrNull(1) == it.id } ?: fail(CloudCode.LoginMissing)
         if (current.status != CloudLoginSession.Status.Pending) return current.wire()
         val status = when {
             method == "POST" && parts.getOrNull(2) == "callback" -> {
-                if (body?.str("callback") != "demo") fail(CloudCode.InvalidCallback)
+                if (current.flow != CloudLoginSession.Flow.CallbackUrl || body?.str("callback") != "demo") fail(CloudCode.InvalidCallback)
                 CloudLoginSession.Status.Completed
             }
             method == "POST" && parts.getOrNull(2) == "cancel" -> CloudLoginSession.Status.Canceled
+            method == "GET" && expireNextLogin -> {
+                expireNextLogin = false
+                CloudLoginSession.Status.Expired
+            }
             method == "GET" && ++reads >= 3 && current.flow == CloudLoginSession.Flow.DeviceCode -> CloudLoginSession.Status.Completed
             else -> return current.wire()
         }

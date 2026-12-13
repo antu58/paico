@@ -718,7 +718,7 @@ internal fun NodeAgentEditor(model: AppModel, node: Node, initial: NodeAgent, cl
     var thinking by remember(catalog, initial.id) { mutableStateOf(effectiveThinking(catalog, modelName, initial.thinking)) }
     FormDialog(
         model, model.t("模型设置", "Model"), close,
-        modelName in catalog?.ids.orEmpty() && thinking in supportedThinking(catalog, modelName, true).map { it.first },
+        validAgentSelection(catalog, modelName, thinking),
         save = { model.configureAgent(node, initial, modelName, thinking) }
     ) {
         if (catalog == null || catalog.ids.isEmpty()) {

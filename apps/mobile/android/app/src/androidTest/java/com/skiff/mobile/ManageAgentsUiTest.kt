@@ -52,9 +52,9 @@ class ManageAgentsUiTest {
         tag("manage-agents").performScrollTo().assertIsDisplayed()
         shot("node")
         open()
-        assertEquals(3, compose.onAllNodesWithText(t("已安装 · 可用", "Installed · Available")).fetchSemanticsNodes().size)
+        assertEquals(mac().agent_probes.count { it.state == AgentAvailability.Available }, compose.onAllNodesWithText(t("已安装 · 可用", "Installed · Available")).fetchSemanticsNodes().size)
         compose.onNodeWithText(t("请先在本机登录", "Sign in on this device first")).assertIsDisplayed()
-        compose.onNodeWithText(t("未安装", "Not installed")).assertIsDisplayed()
+        compose.onAllNodesWithText(t("未安装", "Not installed")).onFirst().assertIsDisplayed()
         tag("agent-switch-claude").assertIsOff().assertIsNotEnabled()
         tag("agent-switch-zcode").assertIsOff().assertIsNotEnabled()
         val codex = tag("agent-switch-codex")
@@ -63,12 +63,27 @@ class ManageAgentsUiTest {
         val rescan = compose.onNodeWithText(t("重新扫描", "Rescan"))
         rescan.assertIsEnabled().performClick()
         ready { mac().agent_probes.size == externalAgents.size }
-        codex.assertIsOn()
+        for (engine in listOf("copilot", "cursor", "kimi")) {
+            tag("agent-switch-$engine").performScrollTo().assertIsEnabled().assertIsOff().performClick()
+            ready { mac().externalAgent(engine)?.enabled == true }
+            tag("agent-switch-$engine").assertIsOn()
+        }
+        tag("cloud-browser").assertDoesNotExist()
+        shot("enabled")
+        codex.performScrollTo().assertIsOn()
         codex.performClick()
         ready { mac().externalAgent("codex")?.enabled == false }
         codex.assertIsOff().assertIsEnabled()
         done()
         tag("agent-card-codex").assertDoesNotExist()
+        val cursor = requireNotNull(mac().externalAgent("cursor"))
+        tag("agent-menu-${cursor.id}").performScrollTo().performClick()
+        compose.onNodeWithText(t("模型设置", "Model")).performClick()
+        compose.onNodeWithText(t("模型: auto", "Model: auto")).assertIsDisplayed()
+        compose.onNodeWithText(t("思考:", "Thinking:"), substring = true).assertDoesNotExist()
+        shot("cursor-model")
+        compose.onNodeWithText(t("保存", "Save")).assertIsEnabled().performClick()
+        ready { mac().externalAgent("cursor")?.let { it.model == "auto" && it.thinking == "" } == true }
         open()
         codex.assertIsOff().performClick()
         ready { mac().externalAgent("codex")?.enabled == true }

@@ -92,7 +92,7 @@ data class AgentProbe(val engine: String, val found: Boolean, val runnable: Bool
     }
 }
 internal enum class AgentAvailability { Available, Unavailable, NotInstalled }
-internal val externalAgents = listOf("codex" to "Codex", "claude" to "Claude Code", "gemini" to "Gemini", "agy" to "Agy", "zcode" to "ZCode")
+internal val externalAgents = CloudEngine.standard.map { it.wire to it.title }
 internal fun Node.agentAvailability(engine: String) = agent_probes.firstOrNull { it.engine == engine }?.state ?: AgentAvailability.NotInstalled
 internal fun Node.canManageExternalAgents(): Boolean =
     !isCloud && !isTemporary && owned != false && supports_agents && device_type in setOf("desktop", "server")
@@ -920,7 +920,7 @@ class Repository(
         save("nodes/${enc(node)}/agents", agent.id, payload)
     }
     suspend fun configureAgent(node: Node, agent: NodeAgent, model: String, thinking: String) {
-        require(agent.id.isNotBlank() && model.isNotBlank() && thinking.isNotBlank())
+        require(agent.id.isNotBlank() && validAgentSelection(agentCatalog(node, agent), model, thinking))
         save("nodes/${enc(node.node_id)}/agents", agent.id, json("model" to model, "thinking" to thinking))
     }
     suspend fun probeAgents(node: Node): List<AgentProbe> {

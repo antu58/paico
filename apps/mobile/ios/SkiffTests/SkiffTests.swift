@@ -129,6 +129,91 @@ final class ChatDeviceFilesTests: XCTestCase {
 }
 
 final class CloudPreferencesTests: XCTestCase {
+    func testFutureLoginIsDecodedWithoutExposingAuthorizationMaterial() throws {
+        let wire = MockProtocol.json(["session_id": "private-session", "engine": "next-cli", "status": "pending",
+            "expires_at": "2027-01-01T00:00:00Z", "flow": "device_code", "auth_url": "https://example.invalid/authorize",
+            "user_code": "  "])
+        let session = try JSONDecoder().decode(CloudLoginSession.self, from: wire)
+        XCTAssertEqual(session.engine.rawValue, "next-cli")
+        XCTAssertNotNil(session.browserURL)
+        XCTAssertNil(session.deviceCode)
+        XCTAssertEqual(String(describing: session), "CloudLoginSession(pending)")
+    }
+
+    @MainActor func testPhysicalNativeModelClearsOldStrength() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        for engine in [CloudEngine.copilot, .cursor, .kimi] {
+            let enabled = await app.setAgentEnabled(nodeID: "preview-mac", engine: engine.rawValue, enabled: true)
+            XCTAssertTrue(enabled)
+            let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+            var agent = try XCTUnwrap(node.externalAgent(engine.rawValue))
+            agent.model = engine == .kimi ? "default" : "auto"
+            agent.thinking = "high"
+            let saved = await app.saveAgent(nodeID: node.id, agent: agent)
+            XCTAssertTrue(saved)
+            let result = app.workspace.nodes.first { $0.id == node.id }?.externalAgent(engine.rawValue)
+            XCTAssertEqual(result?.thinking, "")
+            XCTAssertEqual(result?.model, agent.model)
+        }
+    }
+
+    func testOpenEngineIDsAndPreferredRowFallback() throws {
+        let standard = CloudEngine.standard
+        XCTAssertEqual(standard.map(\.title), ["Codex", "Claude Code", "Gemini CLI", "Agy", "ZCode",
+                                            "GitHub Copilot CLI", "Cursor CLI", "Kimi Code CLI"])
+        let ids = standard.map(\.rawValue) + ["next-cli"]
+        let rows: [[String: Any]] = ids.map { id in
+            ["engine": id, "name": "Server label", "auth_kind": "cli_login", "found": id != "zcode",
+             "logged_in": id != "agy", "available": true, "runnable": true,
+             "default_model": "second", "models": [["id": "first", "is_default": true], ["id": "second", "supported_thinking_levels": []]],
+             "recommended_chat": ["engine": "codex", "model": "first", "thinking": ""],
+             "recommended_exec": ["engine": id, "model": "missing", "thinking": "high"]]
+        }
+        let wire: [String: Any] = ["auth_mode": "user_cli", "user_managed_models": true, "setup_required": true,
+            "onboarding_completed": false, "logged_in_count": 7, "available_engines": rows,
+            "recommended_chat": ["engine": "kimi", "model": "first", "thinking": ""]]
+        let catalog = try JSONDecoder().decode(CloudCatalog.self, from: JSONSerialization.data(withJSONObject: wire))
+        XCTAssertEqual(catalog.available_engines.map { $0.engine.rawValue }, ids)
+        XCTAssertEqual(catalog.available_engines.first?.title, "Codex")
+        XCTAssertEqual(catalog.installed.last?.title, "Server label")
+        XCTAssertFalse(catalog.installed.contains { $0.engine == .zcode })
+        XCTAssertFalse(catalog.selectable.contains { $0.engine == .agy })
+        XCTAssertEqual(catalog.recommended(.chat)?.engine, "kimi")
+        XCTAssertEqual(catalog.recommended(.chat, preferred: .cursor), .init(engine: "cursor", model: "second", thinking: ""))
+        XCTAssertEqual(catalog.recommended(.execution, preferred: .copilot), .init(engine: "copilot", model: "second", thinking: ""))
+        XCTAssertNil(catalog.validated(.init(engine: "kimi", model: "default", thinking: "")))
+    }
+
+    @MainActor func testNativeModelsAcrossEnginesAndExpiredRetry() async throws {
+        let fixture = PreviewCloudClient(.onboarding, expireNextLogin: true)
+        let first = try await fixture.startCloudLogin(.cursor)
+        let expired = try await fixture.cloudLogin(first.session_id)
+        XCTAssertEqual(expired.status, .expired)
+        XCTAssertNil(expired.browserURL)
+        for engine in [CloudEngine.cursor, .copilot, .kimi] {
+            var login = try await fixture.startCloudLogin(engine)
+            XCTAssertNotEqual(first.session_id, login.session_id)
+            XCTAssertEqual(login.flow, .device_code)
+            XCTAssertNotNil(login.browserURL)
+            XCTAssertEqual(login.deviceCode == nil, engine == .cursor)
+            login.flow = .callback_url
+            XCTAssertNil(login.deviceCode)
+            for _ in 0..<3 { login = try await fixture.cloudLogin(login.session_id) }
+            let catalog = try XCTUnwrap(login.agents)
+            let expected = CloudSelection(engine: engine.rawValue, model: engine == .kimi ? "default" : "auto", thinking: "")
+            XCTAssertEqual(catalog.recommended(.chat, preferred: engine), expected)
+            XCTAssertEqual(catalog.recommended(.execution, preferred: engine), expected)
+        }
+        let chat = try XCTUnwrap(fixture.catalog.recommended(.chat, preferred: .cursor))
+        let exec = try XCTUnwrap(fixture.catalog.recommended(.execution, preferred: .kimi))
+        let result = try await fixture.saveCloudPreferences(chat: chat, exec: exec, complete: true)
+        XCTAssertFalse(result.setup.setup_required)
+        XCTAssertEqual(result.setup.chat_selection, chat)
+        XCTAssertEqual(result.setup.exec_selection, exec)
+    }
+
     func testWorkspaceCloudProjectionPreservesMissingAndClearsExplicitNull() throws {
         let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"auth_kind":"cli_login","setup_required":true,"onboarding_completed":false,"logged_in_count":0,"chat_selection":null,"exec_selection":null}}"#.utf8)
         let decoder = JSONDecoder()
@@ -4247,7 +4332,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertTrue(empty.online && empty.supportsAgents && empty.canManageExternalAgents)
         XCTAssertTrue(empty.visibleAgents.isEmpty)
         XCTAssertNil(empty.readyWorkerEngine)
-        XCTAssertEqual(AgentProbe.supportedEngines, ["codex", "claude", "gemini", "agy", "zcode"])
+        XCTAssertEqual(AgentProbe.supportedEngines, ["codex", "claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi"])
         XCTAssertTrue(AgentProbe.supportedEngines.allSatisfy { empty.availability($0) == .notInstalled })
         let enabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: true)
         XCTAssertTrue(enabled)
@@ -6469,7 +6554,7 @@ final class NodeQuotaTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
         var cloud = try XCTUnwrap(Workspace.preview(chinese: false).nodes.first { $0.isCloud })
-        for engine in ["gemini", "claude", "zcode"] {
+        for engine in ["gemini", "claude", "zcode", "copilot", "cursor", "kimi"] {
             cloud.engines.append(engine)
             cloud.agents?.append(.init(id: "cloud-" + engine, engine: engine, name: AgentProbe.label(engine), ready: true))
             cloud.agent_probes?.append(.preview(engine, found: true, available: true))
@@ -6512,8 +6597,8 @@ final class NodeQuotaTests: XCTestCase {
         await app.setSceneActive(false)
         await app.restore()
         let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "cloud" })
-        XCTAssertEqual(node.visibleAgents.map(\.engine), ["codex", "agy", "gemini", "claude", "zcode"])
-        XCTAssertEqual(node.defaultWorkerCandidates.map(\.engine), ["codex", "agy", "gemini", "claude", "zcode"])
+        XCTAssertEqual(node.visibleAgents.map(\.engine), ["codex", "agy", "gemini", "claude", "zcode", "copilot", "cursor", "kimi"])
+        XCTAssertEqual(node.defaultWorkerCandidates.map(\.engine), node.visibleAgents.map(\.engine))
         for agent in node.visibleAgents {
             XCTAssertNotNil(node.probe(agent.engine)?.catalog.effectiveDefault)
         }

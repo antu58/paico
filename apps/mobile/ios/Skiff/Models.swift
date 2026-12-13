@@ -426,6 +426,17 @@ struct AgentChoice: Hashable, Identifiable {
     var node: String; var engine: String
     var id: String { node + ":" + engine }
 }
+
+extension CloudEngine {
+    var previewNativeModel: String? {
+        switch self {
+        case .copilot, .cursor: "auto"
+        case .kimi: "default"
+        default: nil
+        }
+    }
+}
+
 struct AgentProbe: Codable, Equatable {
     var engine: String; var found: Bool; var runnable: Bool; var reason: String?
     var available: Bool? = nil
@@ -442,19 +453,15 @@ struct AgentProbe: Codable, Equatable {
         return (available ?? runnable) ? .available : .unavailable
     }
     var catalog: AgentModelCatalog { .init(models: models ?? [], default_model: default_model, default_thinking: default_thinking) }
-    static let supportedEngines = ["codex", "claude", "gemini", "agy", "zcode"]
-    static func label(_ engine: String) -> String {
-        switch engine {
-        case "codex": "Codex"
-        case "claude": "Claude Code"
-        case "agy": "Agy"
-        case "gemini": "Gemini"
-        case "zcode": "ZCode"
-        default: engine
-        }
-    }
+    static let supportedEngines = CloudEngine.standard.map(\.rawValue)
+    static func label(_ engine: String) -> String { CloudEngine(rawValue: engine).title }
+
     static func preview(_ engine: String, found: Bool, available: Bool) -> Self {
-        .init(engine: engine, found: found, runnable: available, reason: nil, available: available,
+        if available, let model = CloudEngine(rawValue: engine).previewNativeModel {
+            return .init(engine: engine, found: true, runnable: true, available: true, status: "available",
+                         models: [.init(id: model, is_default: true)], default_model: model)
+        }
+        return .init(engine: engine, found: found, runnable: available, reason: nil, available: available,
               status: found ? (available ? "available" : "unavailable") : "not_installed",
               models: available ? [.init(id: engine + "-standard", is_default: true, supported_thinking_levels: ["off", "low", "medium"], default_thinking: "medium"),
                                    .init(id: engine + "-reasoning", supported_thinking_levels: ["high", "xhigh", "max"], default_thinking: "high")] : nil,
@@ -1905,11 +1912,13 @@ struct Workspace: Equatable {
                          alias: "Studio Workspace", device_type: "desktop", osVersion: "macOS 15.4", supports_agents: true, supports_file_transfer: true, supports_terminal: true, supports_remote_desktop: true, owned: true,
                          agents: [.init(id: "preview-agy", engine: "agy", name: "Agy", ready: true, quota: agyQuota, model: "gemini-4-neon-high", thinking: "high"),
                                   .init(id: "preview-codex", engine: "codex", name: "Codex — Long-running engineering workspace assistant", ready: true, quota: codexQuota, model: "gpt-6.2-sol", thinking: "xhigh"),
-                                  .init(id: "preview-claude", engine: "claude", name: "Claude", ready: true),
-                                  .init(id: "preview-gemini", engine: "gemini", name: "Gemini", auth_status: "unauthenticated")],
+                                  .init(id: "preview-claude", engine: "claude", name: CloudEngine.claude.title, ready: true),
+                                  .init(id: "preview-gemini", engine: "gemini", name: CloudEngine.gemini.title, auth_status: "unauthenticated")],
                          metrics: .init(cpu_percent: 87, disk_used_bytes: 186 * gib, disk_total_bytes: 256 * gib, memory_used_bytes: 18 * gib, memory_total_bytes: 32 * gib, scope: "user", sampled_at: iso.string(from: now)),
                          default_worker_engine: "codex",
-                         agent_probes: [.preview("codex", found: true, available: true), .preview("claude", found: true, available: true), .preview("agy", found: true, available: true), .preview("gemini", found: true, available: false), .preview("zcode", found: false, available: false)], tools: [.preview(.loggedOut)]),
+                         agent_probes: CloudEngine.standard.map { engine in
+                             .preview(engine.rawValue, found: engine != .zcode, available: engine != .zcode && engine != .gemini)
+                         }, tools: [.preview(.loggedOut)]),
                    .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],
                          device_type: "desktop", supports_agents: true, owned: true, tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],

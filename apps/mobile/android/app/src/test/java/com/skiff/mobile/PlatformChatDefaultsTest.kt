@@ -30,6 +30,10 @@ class PlatformChatDefaultsTest {
             legacy.add("chat_engine", gson.toJsonTree(value))
             assertNull(Conversation.from(legacy).chatEngine)
         }
+        for (id in listOf("copilot", "cursor", "kimi", "next-cli")) {
+            val session = Conversation.from(json("id" to "s", "bot_id" to "b", "chat_engine" to id))
+            assertEquals(id, Conversation.from(session.wire()).chatEngine)
+        }
         val stored = Conversation.from(json("id" to "s", "bot_id" to "b", "chat_engine" to "agy",
             "chat_model" to "gemini-3", "chat_thinking" to "high"))
         assertEquals("gemini-3", stored.chat_model)

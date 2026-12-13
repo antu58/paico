@@ -27,7 +27,7 @@ class AgentConfigurationTest {
         assertTrue(empty.online && empty.canManageExternalAgents())
         assertTrue(empty.detailAgents.isEmpty())
         assertNull(empty.readyWorkerEngine)
-        assertEquals(listOf("codex", "claude", "gemini", "agy", "zcode"), externalAgents.map { it.first })
+        assertEquals(listOf("codex", "claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi"), externalAgents.map { it.first })
         assertTrue(externalAgents.all { empty.agentAvailability(it.first) == AgentAvailability.NotInstalled })
     }
 
@@ -75,6 +75,26 @@ class AgentConfigurationTest {
         repo.deleteAgent(mac.node_id, mac.externalAgent("codex")!!)
         repo.toggleAgent(node("demo-mac"), "codex", true)
         assertTrue(node("demo-mac").detailAgents.any { it.engine == "codex" && it.ready })
+    }
+
+    @Test fun nativeModelsDropStaleThinkingAndCanBeSaved() = runBlocking {
+        val endpoint = RecordingEndpoint()
+        val repo = Repository(endpoint, "preview")
+        suspend fun mac() = repo.load().nodes.single { it.node_id == "demo-mac" }
+        for (engine in listOf("copilot", "cursor", "kimi")) {
+            repo.toggleAgent(mac(), engine, true)
+            val node = mac()
+            val agent = requireNotNull(node.externalAgent(engine))
+            val catalog = agentCatalog(node, agent)
+            val model = if (engine == "kimi") "default" else "auto"
+            assertEquals(EffectiveAgentConfig(model, ""), effectiveAgentConfig(catalog, agent.copy(thinking = "high")))
+            assertFalse(validAgentSelection(catalog, model, "high"))
+            assertTrue(validAgentSelection(catalog, model, ""))
+            repo.configureAgent(node, agent, model, "")
+            assertEquals(json("model" to model, "thinking" to ""), endpoint.lastWrite().body)
+            repo.toggleAgent(mac(), engine, false)
+            assertFalse(mac().detailAgents.any { it.engine == engine })
+        }
     }
 
     @Test fun optionalFieldsDecodeAndEmptySettingsInheritOnOlderServers() {

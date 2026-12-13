@@ -13,8 +13,9 @@ import kotlinx.coroutines.launch
 
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
-                      private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null) : Endpoint {
-    private val cloud = cloudMode?.let(::PreviewCloud)
+                      private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
+                      expireNextLogin: Boolean = false) : Endpoint {
+    private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin) }
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =
@@ -54,7 +55,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     supported_thinking_levels = listOf("low", "high"), default_thinking = "high")), default_model = "gemini-3"),
                 AgentProbe("claude", true, false, status = "unavailable"),
                 AgentProbe("gemini", false, false, status = "not_installed"),
-                AgentProbe("zcode", false, false, status = "not_installed"))),
+                AgentProbe("zcode", false, false, status = "not_installed")) + CloudEngine.standard.mapNotNull { engine ->
+                engine.previewNativeModel?.let { model ->
+                    AgentProbe(engine.wire, true, true, models = listOf(ModelCapability(model, is_default = true)), default_model = model)
+                }
+            }),
         Node("demo-no-cli", t("备用电脑", "Spare computer"), true, emptyList(), "desktop", supports_agents = true, owned = true,
             tools = listOf(DeviceTool.preview(DeviceTool.State.NotInstalled))),
         Node("demo-linux", "Linux", false, listOf("codex"), "server", true, true, true, owned = true,

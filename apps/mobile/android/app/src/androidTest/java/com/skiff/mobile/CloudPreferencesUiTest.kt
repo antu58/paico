@@ -17,13 +17,13 @@ class CloudPreferencesUiTest {
     private fun waitForTag(tag: String) = compose.waitUntil(8_000) {
         compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
     }
-    private fun enter(mode: CloudPreviewMode, language: Language, appearance: Appearance) {
+    private fun enter(mode: CloudPreviewMode, language: Language, appearance: Appearance, expire: Boolean = false) {
         val state = model
         compose.waitUntil(10_000) { !state.loading && !state.busy }
         compose.runOnIdle {
             state.changeLanguage(language)
             state.changeAppearance(appearance)
-            state.enterPreview(PreviewEndpoint(language == Language.en, cloudMode = mode))
+            state.enterPreview(PreviewEndpoint(language == Language.en, cloudMode = mode, expireNextLogin = expire))
         }
         compose.waitUntil(10_000) { state.signedIn && state.preview && !state.busy }
     }
@@ -44,7 +44,7 @@ class CloudPreferencesUiTest {
             val next = compose.onNodeWithTag("cloud-next")
             compose.onNodeWithTag("cloud-step").assertTextEquals("1/3")
             next.assertIsNotEnabled()
-            compose.onNodeWithTag("cloud-engine-zcode").assertDoesNotExist()
+            for ((id, title) in externalAgents) compose.onNodeWithTag("cloud-engine-$id").assertTextContains(title)
             captureUxScreenshot("cloud-step1-$suffix")
             if (suffix == "en-light") {
                 compose.onNodeWithTag("cloud-engine-codex").performClick()
@@ -108,6 +108,62 @@ class CloudPreferencesUiTest {
                 compose.onNodeWithTag("cloud-step").assertTextEquals("1/3")
             }
         }
+    }
+
+    @Test fun nativeCliLoginRetryAndCrossEngineChoices() {
+        val state = model
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        fun login(engine: String, code: Boolean) {
+            tag("cloud-engine-$engine").performScrollTo().performClick()
+            waitForTag("cloud-browser")
+            tag("cloud-callback").assertDoesNotExist()
+            tag("cloud-submit-callback").assertDoesNotExist()
+            for (item in listOf("cloud-device-code", "cloud-copy-code")) {
+                if (code) tag(item).assertIsDisplayed() else tag(item).assertDoesNotExist()
+            }
+            captureUxScreenshot("cloud-sign-in-$engine")
+        }
+        fun choose(role: String, engine: String) {
+            tag("cloud-$role-engine").performScrollTo().performClick()
+            compose.onNode(hasText(engine) and hasAnyAncestor(isPopup()), useUnmergedTree = true).performClick()
+            tag("cloud-$role-thinking").assertDoesNotExist()
+        }
+        enter(CloudPreviewMode.Onboarding, Language.en, Appearance.dark, expire = true)
+        waitForTag("cloud-engine-cursor")
+        tag("cloud-engine-cursor").performScrollTo().performClick()
+        waitForTag("cloud-retry-login")
+        captureUxScreenshot("cloud-expired-en-dark")
+        tag("cloud-retry-login").performClick()
+        waitForTag("cloud-browser")
+        tag("cloud-device-code").assertDoesNotExist()
+        tag("cloud-copy-code").assertDoesNotExist()
+        tag("cloud-callback").assertDoesNotExist()
+        captureUxScreenshot("cloud-sign-in-cursor")
+        compose.waitUntil(12_000) { state.workspace.cloudSetup?.loggedInCount == 1 }
+        login("copilot", true)
+        tag("cloud-cancel-login").performClick()
+        login("kimi", true)
+        compose.waitUntil(12_000) { state.workspace.cloudSetup?.loggedInCount == 2 }
+        tag("cloud-next").performScrollTo().performClick()
+        tag("cloud-chat-model").assertTextContains("default")
+        choose("chat", "Cursor CLI")
+        tag("cloud-chat-model").assertTextContains("auto")
+        captureUxScreenshot("cloud-auto-en-dark")
+        tag("cloud-next").performClick()
+        tag("cloud-exec-model").assertTextContains("default")
+        tag("cloud-exec-thinking").assertDoesNotExist()
+        tag("cloud-next").performClick()
+        compose.waitUntil(8_000) { state.workspace.cloudSetup?.needsSetup == false }
+        openCloud()
+        waitForTag("cloud-chat-model")
+        tag("cloud-chat-model").assertTextContains("auto")
+        tag("cloud-exec-model").assertTextContains("default")
+        tag("cloud-actions-copilot").assertDoesNotExist()
+        choose("chat", "Kimi Code CLI")
+        compose.waitUntil(8_000) { state.workspace.cloudSetup?.chat == CloudSelection("kimi", "default", "") }
+        choose("exec", "Cursor CLI")
+        compose.waitUntil(8_000) { state.workspace.cloudSetup?.exec == CloudSelection("cursor", "auto", "") }
+        captureUxScreenshot("cloud-cross-engine-en-dark")
     }
 
     @Test fun platformModeHasNoPersonalControls() {

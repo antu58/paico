@@ -249,7 +249,7 @@ private fun CloudWizard(model: AppModel, draft: CloudDraft, complete: () -> Unit
                 }
                 CloudError(draft.error)
                 val canAdvance = when (step) {
-                    1 -> catalog?.loggedIn?.isNotEmpty() == true
+                    1 -> catalog?.selectable?.isNotEmpty() == true
                     2 -> catalog?.validated(draft.chat) != null
                     else -> catalog?.validated(draft.chat) != null && catalog.validated(draft.exec) != null
                 }
@@ -492,7 +492,7 @@ private class CloudLoginState(private val repo: Repository, private val scope: C
 
     fun submit(callback: String, accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
         val id = session?.pendingId ?: return
-        if (!usable() || busy || submitted) return
+        if (!usable() || busy || submitted || session?.flow != CloudLoginSession.Flow.CallbackUrl) return
         if (!CloudLoginSession.validCallback(callback)) { issue = Issue.Callback; return }
         busy = true; issue = null
         scope.launch {
@@ -544,8 +544,12 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
     val expired = { model.cloudSessionExpired(repo) }
     suspend fun accept(next: CloudLoginSession) {
         if (!state.usable()) return
-        if (next.status != CloudLoginSession.Status.Completed) { state.update(next); return }
-        callback = ""
+        if (next.status != CloudLoginSession.Status.Pending || next.flow != CloudLoginSession.Flow.CallbackUrl) callback = ""
+        if (next.status != CloudLoginSession.Status.Completed) {
+            if (next.deviceCode == null) clearClip()
+            state.update(next)
+            return
+        }
         clearClip()
         val catalog = try { next.agents ?: repo.cloudAgents() }
         catch (e: CancellationException) { throw e }
@@ -585,8 +589,8 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
                         state.engine == null -> CloudAgentList(agents) { start(it.engine) }
                         session != null && browser != null -> {
                             session.instructions?.let { Guidance(model.t(it.zh, it.en)) }
-                            val code = session.userCode
-                            if (session.flow == CloudLoginSession.Flow.DeviceCode && code != null) Panel {
+                            val code = session.deviceCode
+                            if (code != null) Panel {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(code, Modifier.weight(1f).testTag("cloud-device-code"), fontFamily = FontFamily.Monospace, color = linear.ink)
                                     LinearTextButton({
@@ -626,7 +630,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
                         }
                         Text(message, Modifier.testTag("cloud-login-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
                         val engine = state.engine
-                        if (session == null && engine != null) LinearSecondaryButton({ start(engine) }, enabled = !state.busy) {
+                        if (session == null && engine != null) LinearSecondaryButton({ start(engine) }, Modifier.testTag("cloud-retry-login"), enabled = !state.busy) {
                             Text(model.t("重试", "Retry"))
                         }
                     }
