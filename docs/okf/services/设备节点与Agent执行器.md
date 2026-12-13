@@ -21,7 +21,7 @@ sources:
     resource: "本仓库 packages/protocol/protocol.go、node-runner/worker_live_progress.go、node-runner/worker_summary.go、server/worker_live_progress.go"
     title: "设备实时进度快照协议与观察器"
   - id: device-tools
-    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx"
+    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/Skiff/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/skiff/mobile/DeviceTools.kt"
     title: "第三方工具注册表、主人接口与受控授权"
   - id: agent-probe
     resource: "本仓库 node-runner/account_cli.go、node-runner/worker_mcp.go、node-runner/user_cli.go、server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"
@@ -34,17 +34,17 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-13T09:50:25Z"
+  at: "2026-12-13T10:37:50Z"
 ---
 
 # 节点体系与生命周期
 
-派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 秒级同步给同账号其他在线端：[^devices][^notify]
+派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 
 - **共享云宿主**。每个用户获得 ID 为 cloud 的标准节点。云宿主通过与电脑相同的 WebSocket 注册和心跳协议上线，按用户编排独立轻容器。宿主上报已安装的外部 Agent，Core 按[云端模型与受控登录](云端模型与受控登录.md)校验归属。个人任务标记 `auth_kind=cli_login`，按用户与引擎从只读卷复制到私有 HOME，续跑前再次校验。统一模式使用管理员预设。云宿主挂载 `WORKER_WORKSPACES_DIR` 并报告每位用户的实测占用。客户端按工作台顺序列出云节点和其他节点。[^devices][^runner]
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除、关联项目或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
-- **节点删除与重登回归**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
+- **移除设备**：非云端设备若无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
 
 ## 云电脑独立容器
 
@@ -52,7 +52,9 @@ generated:
 
 用户进程以 `1000:1000` 运行，移除全部 capabilities、启用 no-new-privileges 和只读根文件系统；默认上限为 2 CPU、2 GiB 内存、256 个进程。编排器只读登录源卷，容器仅接收本轮 HOME、临时目录、记忆副本、只读技能、本账号工具目录和公共只读 CLI。Docker Socket 只交给编排器。挂载换算见[本机部署](../deployment/本机后端MVP部署与验收.md#云电脑卷映射)。[^container]
 
-账号的持久工作区为 `WORKER_WORKSPACES_DIR/<user>/workspace`。每轮把副本挂入容器的 `/workspace`，包括其中的 `uploads/`；摘要、确认卡与实时进度仅显示虚拟根 `/` 下的位置。发布时在 Core 短写租约内按净增量复核配额，替换成功后报告账户实际字节数，失败保留上一版。回收任务只清除任务私有数据，不删除账号公共文件；旧任务已有的 `jobs/<worker>/workspace` 仍按原任务续用和回收。[^container][^runner]
+账号持久目录为 `WORKER_WORKSPACES_DIR/<user>/workspace`。任务把含 `uploads/` 的副本挂入容器 `/workspace`；摘要、确认卡和进度只显示虚拟根 `/` 下的位置。[^container]
+
+发布时在 Core 短写租约内按净增量复核配额，成功后上报实际占用；失败时持久目录不变。任务回收只清理私有数据，绝不删除账号公共文件。`jobs/<worker>/workspace` 按所属任务续用和回收。[^container][^runner]
 
 ### 上传目录
 
@@ -60,7 +62,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 第三方工具登录
 
-工作台主人在 Web 或桌面选择云电脑、桌面电脑或服务器，查看 `nodes[].tools`。首批 GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
+主人在四端的云电脑、桌面电脑或服务器详情查看 `nodes[].tools`。GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
 
 统一入口 `/api/v1/nodes/{node_id}/tools`，云电脑用 `cloud`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，离开时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
 
@@ -79,19 +81,27 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 # 节点 Agent 与执行环境
 
 - **执行器**：桌面与云宿主运行同一套 `node-runner`，由 Core 统一派工。云端任务卷与派派对话卷物理分离。无 CLI 也可保持设备在线。[^devices][^runner]
-- **本机外部 CLI 两阶段异步扫描、两阶段上报与开关管理**：所有外部 Agent（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）均由 `node-runner` 直接转发至用户本机安装的对应 CLI 执行并沿用用户本机登录态与模型配置（含原生 `agy 1.5.25+` 凭据含嵌套 `token` 对象识别、8 秒带缓存 `agy models` 制表符模型解析、`agy usage` 配额采集与 `--print`/`--model`/`--effort`/`--add-dir`/`--resume` 执行续跑适配）。本机扫描与节点上报采用**两阶段异步分层**：第一阶段执行纯本地零联网快扫（`-probe-local-only`，约 10ms 级）立即识别安装态与本地凭据就绪态并秒级注册上线，桌面端启动 `node-runner` 直接走纯本地快路径且与主界面加载彻底解耦、失败可安全降级保活；第二阶段在后台并发执行需联网的模型列表与额度补全（桌面端完整扫描补齐系统代理透传与 15 秒/1 MiB 容错上限），拉取完成后立即经心跳二次同步，任何单个联网探针超时绝不拖垮或清空其他本地 Agent。上报的 `agent_probes` 严格剥离本机路径；Electron 自身节点以本机扫描的「支持清单 + 开关」管理外部 Agent；iOS/Android 根据所属非云执行设备上报的探测清单可远程启停，移动端本身没有执行器，服务端拒绝未安装引擎（`409 AGENT_NOT_INSTALLED`）与未就绪引擎（`409 AGENT_UNAVAILABLE`）。任意客户端均可远程修改任意电脑节点与云电脑上已有 Agent 的默认模型与思考强度，保存后触发 `node.agent.updated` 并立即生效于后续派工。
+- **本机探测**：`-probe-local-only` 离线检查安装与登录状态，先注册设备。后台并发查询模型与额度，再由心跳上报。桌面完整扫描沿用系统代理，设 15 秒和 1 MiB 上限；单个探针超时不能清空其他结果。对外的 `agent_probes` 剥离本机路径。[^agent-probe]
+- **启用与切换**：Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
-- **设备发现与执行解耦**：非云 runner 持续扫描并缓存本机标准 CLI 的可执行路径，显式本机适配器配置优先；合法服务端派工可即用未列入启动配置的 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`，不需要本机重启或改写配置。执行前确认路径仍可执行，未安装、不可执行及非标准名称拒绝；远程不可指定命令、路径或参数。节点注册附加 `probe_agents_supported`，支持后台有界处理 `probe_agents_request` 并以同 `request_id` 回复 `probe_agents_result`（`detected_engines` 和 `agent_probes` 或错误），迟到探测不会覆盖较新心跳清单。Electron 在尚未选择执行器时也保留本机外部 Agent 环境，同一登录身份的开关快照更新不重启 runner；网关直连时仍绕过 Agent 代理。云电脑仅采用共享宿主显式配置的沙箱适配器、保留平台开放校验，不启用个人设备自动回退或远程探测。
+- **设备发现与执行解耦**：非云 runner 持续扫描并缓存本机标准 CLI 的可执行路径，显式本机适配器配置优先；经 Core 授权可启用未列入启动配置的标准 CLI，不需要本机重启或改写配置。执行前确认路径仍可执行，未安装、不可执行及非标准名称拒绝；远程不可指定命令、路径或参数。节点注册附加 `probe_agents_supported`，支持后台有界处理 `probe_agents_request` 并以同 `request_id` 回复 `probe_agents_result`（`detected_engines` 和 `agent_probes` 或错误），迟到探测不会覆盖较新心跳清单。Electron 在尚未选择执行器时也保留本机外部 Agent 环境，同一登录身份的开关快照更新不重启 runner；网关直连时仍绕过 Agent 代理。云电脑仅采用共享宿主显式配置的沙箱适配器、保留平台开放校验，不启用个人设备自动回退或远程探测。
 - **Worker 与云端对话的模型和思考强度**：物理节点执行的模型与思考强度由对应节点 `agents[].model` 和 `thinking` 决定（外部引擎由 `agent_probes` 上报能力对照表）；留空继承对应模型默认档位。派派对话与云电脑执行按模式独立选择。节点执行最终值记录到 Worker 并透传至本地执行器；对话配置契约参见[云端大脑与调度服务](云端大脑与调度服务.md)。
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor、Kimi 使用任务私有 HOME、凭据白名单和本任务会话标识。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 家族模型**：按模型 ID 的 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 后缀（不区分大小写）归并为家族，移除显示名尾部的对应括号；`supported_thinking_levels` 按上述顺序列出探测到的档位。默认变体拆为 `default_model` 与 `default_thinking`；其他家族优先配置的档位，其次 `medium`、`high` 或首个支持档位。无后缀模型支持全档位；`gemini-pro-orchestrator*` 保留原模型和显示名，不传 `--effort`。同账户最新探测缓存用于执行时还原原始 `--model` 与对应 `--effort`；带后缀模型仍可执行及切换到已探测的同族档位，无缓存时透传模型与合法档位。Core 在对应节点目录支持后缀档位时规范化存量设备配置和执行路由。[^agy-models]
-- **统一云端调度、节点 Worker、执行层护栏与原目录直连执行**：面向异地与多节点协同，云端派派专注规划并将自然语言任务单直接派发给目标在线节点（云电脑或电脑/服务器）。个人电脑节点以专属 `router-bot/` 维护隐式执行上下文，按 Worker 独立执行任务，直接使用节点当前默认执行引擎与模型，每轮原子刷新 `AGENTS.md` 与兼容文件 `CLAUDE.md` 中的六条执行规则，持久保留同目录的两层设备记忆。`node-runner` 依赖操作系统原生目录权限执行常规任务，保留真实用户 `HOME`。文件权限由操作系统与 CLI 原生策略约束；节点不读取或代管外部登录凭据。未指定路径任务在 `router-bot/` 启动，显式目标目录（含决策卡确认目录）经根目录、节点状态和凭据安全校验后执行，本机 Codex/Agy 优先对齐原生项目主目录，修改、未跟踪与 Git 忽略文件自然保留于原目录；框架不创建或强删隔离 Worktree、不代替用户提交/推送，也绝不自动删除历史残留 `state_dir/worktrees/`，任务结束与取消仅清理 runner 自身会话和技能引用。本机并发上限 2 槽，满槽自动进入有界队列等待（纳入心跳活跃集，支持排队中取消）；队列饱和首次发重试确认卡前持久化未启动标记；各引擎按 Worker 持久化会话引用：初始目标目录不存在或无权限且引擎尚未启动时先发预启动目录/权限卡并记录未启动标记，确认有效目录后直接走首次启动；已有会话续跑时，Codex/Claude 在启动续跑前以固定有界内存流式扫描转录文件（跳过如图片工具产生的超大单行记录而不爆内存），校验确含真实对话历史，历史缺失或仅有头部/元数据时直接拦截返回可读恢复失败原因。`node-runner` 已按平台拆分 Unix/Windows 进程组管理文件，支持 macOS、Linux 与 Windows 交叉构建。[^runner]
 
-有效 `worker_question` 即使混在正文或代码块中也转待确认；明确缺少执行能力则报失败。权限诊断仅在确认工作目录根本身受限时显示 `/`。作业使用私有副本，发布时按实际增量复核账户配额。[^runner]
+## 执行目录、排队与恢复
+
+- **接单**：所有派工必须经过 Core，本机也不例外。Worker 使用目标节点的默认引擎和模型，在 `router-bot/` 维护设备记忆。每轮原子刷新 `AGENTS.md` 与 `CLAUDE.md` 的执行规则，不覆盖记忆。[^runner]
+- **目录权限**：常规本机任务使用系统与 CLI 原生权限，禁止将本机登录凭据上报云端。账号隔离型 CLI 仅在任务私有 HOME 中使用获准的登录材料。无目标目录时在 `router-bot/` 启动；指定目录必须经过根目录、节点状态和凭据安全检查。Codex / Agy 优先定位原生项目主目录。[^runner][^agent-probe]
+- **保护用户文件**：保留工作区修改、未跟踪文件和 Git 忽略文件。执行器不擅自创建或强删 worktree，不提交或推送，不自动删除 `state_dir/worktrees/`；结束或取消时只清理执行器自己的会话与技能引用。[^runner]
+- **排队**：本机最多同时执行两项，等待队列有上限，排队项计入活跃心跳且可取消。队列已满或目录不可用时，先持久化未启动标记，再发重试、目录或权限卡。确认有效目录后按首次启动处理。[^runner]
+- **续跑**：按 Worker 保存会话引用。Codex / Claude 用有界内存流式核验转录，跳过超长单行；历史缺失或只有元数据时拒绝续跑并说明原因。Unix 和 Windows 分别管理进程组。[^runner]
+
+有效 `worker_question` 即使混在正文或代码块中也转待确认；明确缺少执行能力则报失败。权限诊断仅在确认工作目录根本身受限时显示 `/`。云电脑作业使用私有副本，发布时按实际增量复核账户配额。[^runner]
 
 ## 远程按需扫描与启用
 
-电脑/服务器最新探测清单与本机启动启用列表相互独立：`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 经当前在线连接上报 `found=true` 且 `available=true` 或 `runnable=true`，主人远程启用时即就绪，可直接派工；旧节点配置的适配器及安装清单按既有探测兼容规则归一。完整探测清单取代旧外部就绪状态。云电脑单独校验执行选择、就绪状态及平台开关。[^agent-probe]
+电脑和服务器以当前连接的完整探测结果判断就绪，启用列表单独维护。支持 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。引擎必须满足 `found=true` 且（`available=true` 或 `runnable=true`），主人方可远程启用并派工。云电脑独立校验执行选择、就绪状态及适用的平台开关。[^agent-probe]
 
 `POST /api/v1/nodes/{nodeId}/probe-agents` 无需请求体，仅本人在线非云电脑/服务器且声明 `supports_agents` 和注册能力 `probe_agents_supported` 时可调用。Core 在当前 WS 发送 `probe_agents_request`，用 32 位小写十六进制 `request_id` 匹配 `probe_agents_result`，等待上限 15 秒。成功为 200 `{node_id,agent_probes}`，其中探测清单可为空数组；错误为：[^agent-probe]
 
@@ -99,7 +109,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 | --- | --- |
 | 404 | 设备不存在或不属于当前账户 |
 | 403 | 非设备所有者、非账户所有者或云电脑 |
-| 409 | 离线（`AGENT_PROBE_OFFLINE`）、旧版本不支持（`AGENT_PROBE_UNSUPPORTED`）、无 Agent 能力（`AGENT_PROBE_UNAVAILABLE`）或正在扫描（`AGENT_PROBE_BUSY`） |
+| 409 | 离线（`AGENT_PROBE_OFFLINE`）、节点不支持探测（`AGENT_PROBE_UNSUPPORTED`）、无 Agent 能力（`AGENT_PROBE_UNAVAILABLE`）或正在扫描（`AGENT_PROBE_BUSY`） |
 | 504 | `AGENT_PROBE_TIMEOUT`，节点或服务端等待超时 |
 | 502 | `AGENT_PROBE_UNAVAILABLE`，其他扫描失败或结果无效 |
 
@@ -157,11 +167,11 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 
 仅账户所有者可操作在线节点已启用的 Codex。Core 用 `request_id` 在当前连接匹配 `codex_reset_credits_read` / `codex_reset_credits_consume` 与 `codex_reset_credits_result`；节点经独立的 `codex app-server` stdio v2 JSON-RPC 查询、兑换并复读额度，继承 `CODEX_HOME` 和代理环境，20 秒超时并回收子进程。卡片实时查询，不落库；连接代次、Agent 归属和启用状态约束额度写入，官方额度变化产生 `node.agent.updated` 和 `node.updated`。凭据与账户标识始终留在节点。[^devices][^runner]
 
-# 三大节点协作能力（按优先级）
+# 远程协作能力
 
 | 优先级 | 能力 | 核心机制 |
 | --- | --- | --- |
-| **1** | **WebRTC 点对点文件传输** | 在线真实客户端节点之间直接通过 DataChannel 传送；云只转发有界 SDP/Trickle ICE 与终态，不占云空间、不做 TURN 或文件中转。默认使用 STUN 组合（`stun.miwifi.com:3478`、`stun.cloudflare.com:3478`），接收端启用 mDNS 查询兼容 Safari `.local` 候选并对单条异常候选容错；25 秒握手超时，自动保存、SHA-256 校验与同名防覆盖，成功推轻量 Toast、非主动取消失败写入持久化通知中心。 |
+| **1** | **WebRTC 点对点文件传输** | 发送端通过 DataChannel 直传至在线接收节点；云只转发有界 SDP/Trickle ICE 与终态，不占云空间、不做 TURN 或文件中转。默认使用 STUN 组合（`stun.miwifi.com:3478`、`stun.cloudflare.com:3478`），接收端启用 mDNS 查询兼容 Safari `.local` 候选并对单条异常候选容错；25 秒握手超时，自动保存、SHA-256 校验与同名防覆盖，成功推轻量 Toast、非主动取消失败写入持久化通知中心。 |
 | **2** | **远程交互终端** | 对在线且声明终端能力的自有设备签发单次短效 WebSocket 票据，直连本机 PTY（Go `go-pty`），Web / Electron 采用 `xterm.js`，移动端采用原生实时终端视图。 |
 | **3** | **应急远程桌面** | 按需在目标设备显式开启（`SKIFF_ENABLE_REMOTE_DESKTOP=true`），经认证的二进制 WebSocket 隧道桥接本机回环 VNC 服务，四端统一通过内置 `noVNC` 查看与操控。 |
 
@@ -178,6 +188,6 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^runner]: `node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`node-runner/worker_summary.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
-[^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`。
+[^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
 [^uploads]: `node-runner/cloud_uploads.go`、`node-runner/shared_host.go`、`node-runner/cloud_uploads_test.go`。

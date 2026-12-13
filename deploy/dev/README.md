@@ -42,7 +42,7 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 正式切换新包推送时，保持逻辑应用 `app_id="skiff"`、原生端 OIDC `/skiff/callback`、`skiff://` 深链不变。在上述面板将 APNs Bundle ID 和 Android 厂商包名切换为实际签名包的标识（开源默认值均为 `com.paico.app`）并使用对应凭据。每个 channel 仅支持一个 topic，同通道新旧包不能同时按各自 topic 送达；应协调客户端发布、通道变更与新包设备登记的切换窗口。
 
-运维台使用同源 `/push/v1/admin/`。设备操作使用现有派派协作资源令牌直接由 Gateway 剥离 `/push` 转发至推送服务；运维管理请求用 Identity account Bearer，经 Gateway userinfo、Core 管理员鉴权和受信任单值身份上下文转发。推送服务仅信任 Gateway `172.31.57.10/32` 与 Core 管理代理 `172.31.57.12/32`，服务消息接口不公开。关闭离线分发可设置 `PUSH_SERVICE_URL=`，SSE 实时流继续工作。
+运维台使用同源 `/push/v1/admin/`。设备操作使用现有派派协作资源令牌直接由 Gateway 剥离 `/push` 转发至推送服务；运维管理请求用 Identity account Bearer，经 Gateway userinfo、Core 管理员鉴权和受信任单值身份上下文转发。推送服务仅信任 [Compose 固定的 Gateway 和 Core 管理代理地址](docker-compose.yml)（各自精确到 `/32`，不得扩展到整个子网），服务消息接口不公开。关闭离线分发可设置 `PUSH_SERVICE_URL=`，SSE 实时流继续工作。
 
 ## 单基线数据库与升级索引
 

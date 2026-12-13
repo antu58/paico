@@ -12,7 +12,7 @@
   <p><a href="./README.md" lang="en">English</a> · 简体中文</p>
 </div>
 
-> 在派派，你拥有一支各司其职的 AI 团队。每个派派都是带着专属技能的职位专家——懂手头每个项目，跨项目记住你的习惯，既能彼此分工接力，也能直接调度你的每一台电脑动手干活。你只需提目标、做拍板，剩下的交给它们。
+> 在手机上告诉派派要改什么，让它在你的电脑上跑测试，再回到同一段对话里看结果、做决定。
 
 https://github.com/user-attachments/assets/2856eb54-689d-4698-9279-cdad7583d2a2
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/2856eb54-689d-4698-9279-cdad7583d2a2
 - **共享项目，记住习惯。** 参与同一项目的派派共享项目背景；每个派派也有自己的长期记忆，能跨项目沿用你的偏好和做事习惯。
 - **异步接力，关键决策由你拍板。** 派派可以相互交办，在原会话汇报结果。「需要你」汇集待确认事项，等你拍板。
 - **让合适的设备做合适的事。** 在同一工作台调度 Mac 处理本地工作、GPU 主机承担重计算、Linux 服务器处理服务端任务。会话附件可跨端共享，文件也可以直发到已连接的电脑和移动设备。
-- **每个账号一台云电脑。** 每个账号拥有一台由轻量容器隔离的云电脑。向导支持受控登录已安装的 Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。对话与云电脑执行可分别选择模型，也可在网页或桌面端授权登录 GitHub。
+- **对话和执行可分别选模型。** 支持登录已安装的 8 种 CLI：Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI。每个账号都有独立的云电脑，也可以在自己的电脑上执行。
 - **全端同一个工作台。** 在 Web／PWA、Electron 桌面端（含 macOS）、iOS／iPadOS 或 Android 接着看会话、项目和待确认事项。为派派接入飞书、企微或 Webhook，也可以请它安排一次性或周期性任务。
 
 <a name="本机快速启动"></a>
@@ -57,7 +57,7 @@ npm --prefix apps/web ci
 VITE_MODE=preview npm --prefix apps/web run dev
 ```
 
-打开 [localhost:5173](http://localhost:5173/)。
+打开 [127.0.0.1:5173](http://127.0.0.1:5173/)。
 
 ### 本地配置
 
@@ -88,13 +88,31 @@ docs/okf/         产品、架构与部署知识包
 
 ## 架构与文档
 
-Go 核心服务管理工作台状态并调度任务，独立通知服务通过 SSE 保持各端同步。对话运行时和设备执行器分别调用已安装的 CLI 完成对话和执行。
+```mermaid
+flowchart LR
+    client["客户端：Web / 桌面 / iOS / Android"]
+    subgraph cloud["云端（可自建）"]
+        core["控制面：鉴权与调度"]
+        pai["派派大脑：对话与规划"]
+        sandbox["隔离云电脑（可选执行）"]
+        core <--> pai
+        core <--> sandbox
+    end
+    local["你的电脑：轻量执行器与本地工程"]
+    client <-->|消息与确认| core
+    core <-->|派工与回报| local
+```
 
-[`platform/`](./platform/) 下的五个 Go 模块提供公共服务。[`apps/web`](./apps/web/README.md#统一登录与运维台) 统一提供 Web 工作台、登录页、账号中心与运维台。
+| 你关心的问题 | 云端 | 你的电脑 |
+| --- | --- | --- |
+| 谁接收指令？ | 派派理解需求，控制面检查权限、分派任务。 | 轻量执行器 `node-runner` 主动连接云端接单。 |
+| 代码在哪儿跑？ | 选云电脑时，在账号隔离的工作区运行。 | 选本机时，直接使用本地工程、工具和登录态。 |
+| 会上传仓库吗？ | 接收会话、文件引用中的路径、进度和结果摘要。 | 接入不会自动上传仓库。所选 CLI 可能向模型服务发送代码片段。 |
+| 发文件会怎样？ | 会话图片存云端；网页和手机发送的其他文件默认存云电脑。 | 也可指定在线电脑直收文件。桌面端引用本机非图片文件或目录时只发路径等信息。 |
 
 - [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md) · [设计规范](./DESIGN.md)
 - [本机 Docker 部署](./deploy/local/README.md) · [HTTPS 部署](./deploy/dev/README.md) · [云端模型与受控登录](./docs/okf/services/云端模型与受控登录.md)
-- 客户端指南：[Web](./apps/web/README.md) · [桌面](./apps/desktop/README.md) · [iOS／iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
+- 客户端指南：[Web](./apps/web/README.md) · [桌面](./apps/desktop/README.md) · [移动端](./apps/mobile/README.md) · [iOS／iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## 许可证
 

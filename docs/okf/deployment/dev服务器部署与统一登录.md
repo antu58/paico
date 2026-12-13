@@ -37,7 +37,7 @@ sources:
     title: "上传偏好迁移和云节点内部访问"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-13T09:50:25Z"
+  at: "2026-12-13T10:37:50Z"
 ---
 
 # 部署形态与路由
@@ -50,7 +50,7 @@ generated:
 
 | 派派协作域名 HTTPS 路径 | 承载服务 |
 | --- | --- |
-| `/`、`/callback`、`/skiff/callback` | `skiff-web`（工作台和 OIDC 回调；旧书签 `/skiff`、`/skiff/` 以 308 跳到 `/`） |
+| `/`、`/callback`、`/skiff/callback` | `skiff-web`（工作台和 OIDC 回调；`/skiff`、`/skiff/` 以 308 跳到 `/`） |
 | `/login/`、`/account/`、`/operations/` | `skiff-web`（邮箱验证码登录、内嵌账号中心、管理员专属运维台：用户管理、云存储、云端智能体、推荐技能、消息推送） |
 | `POST /login`、`/login/codes` | `gateway` → `identity-provider` |
 | `/oauth2`、`/.well-known`、`/admin`、`/identity-api/api`、`/identity-api/oauth2`（去掉 `/identity-api`）、`/api/me/personal-access-tokens` | `gateway` → `identity-provider` |
@@ -60,7 +60,9 @@ generated:
 | `/api/v1/webhooks/inbound/` | `gateway`（免 OAuth 直通）→ `skiff-server`（由派派 Webhook 入站签名与限流独立鉴权） |
 | `/api/me`、`/api/v1`、`/ws`、`/notifications`、`/__gateway` | `gateway` → `skiff-server`、`skiff-notification`（配套 `file-service`、`skiff-bot-runtime`、`skiff-cloud-node`） |
 
-边缘 Nginx 对 `/operations`、`/skiff/operations` 及其子路径先执行 `auth_request /_internal/ops-auth`，通过 Compose 后端网络访问 `identity-provider:18082`。`IDENTITY_INTERNAL_ADDR=:18082` 不映射到宿主机，不注册 Gateway 路由；发行方监听 `:18081` 不挂载探测接口。私网 `GET` / `HEAD /internal/admin-session` 只读校验 SSO、浏览器会话及当前账号，启用的管理员返回 204；无效会话 401、普通或禁用账号 403 均由边缘层映射成无跳转的 HTTP 404。存储错误由探测端返回 503，边缘不放行。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记 `/operations/` 的完整 URL。[^dev][^probe]
+**管理后台先鉴权，后响应。** Nginx 对 `/operations`、`/skiff/operations` 及各自子路径先执行 `auth_request /_internal/ops-auth`。通过 Compose 私网访问 `identity-provider:18082`，禁止将 `IDENTITY_INTERNAL_ADDR=:18082` 映射到宿主或注册 Gateway 路由。发行方监听 `:18081` 不挂载探测接口。[^dev][^probe]
+
+`GET` / `HEAD /internal/admin-session` 只读校验 SSO、浏览器会话和账号。启用的管理员返回 204；无效会话 401、普通或禁用账号 403 均由边缘映射为 HTTP 404，不跳转。存储错误返回 503，边缘拒绝放行。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记 `/operations/` 的完整 URL。[^probe]
 
 `/account/` 跳转到工作台并打开账号中心。管理员先在工作台登录，再从账号中心进入管理后台；运维台使用独立的 OIDC 授权码 + PKCE 和 `prompt=none` 静默复用 SSO，授权失败显示中性 404，凭据仅在页面内存中使用；管理接口逐请求校验权限。默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../deploy/dev/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
 
@@ -68,11 +70,11 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 
 部署脚本预构建用户基础镜像。只有 `skiff-cloud-node` 需要 Docker Socket，Linux 按 Socket 的 GID 设置 `SKIFF_DOCKER_SOCKET_GID`。该权限等同宿主管理权，禁止将 Socket 或完整登录源卷转挂给账号容器。`user-tool-homes` 工具卷由 Runtime 读写、编排器只读；[第三方工具](../services/设备节点与Agent执行器.md#第三方工具登录)只读挂载本用户子目录。Worker 卷及可选 `SKIFF_CLOUD_USER_CONTAINER_HOST_ROOT` 换算与[本机部署](本机后端MVP部署与验收.md#云电脑卷映射)一致；dev 用 `SKIFF_CLOUD_USER_CONTAINER_HOST_AGENTS` 指定宿主外部 CLI 根，只将 `bin` 子目录只读挂给[用户容器](../services/设备节点与Agent执行器.md#云电脑独立容器)。[^dev]
 
-`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。[^dev]
+云空间默认值只在首次初始化时读取。具体范围、短写租约、单用户调容限制与超额处理见[云空间管理](../services/云端大脑与调度服务.md#云空间管理)。下调全局默认值不得删除用户文件。[^dev]
 
 # 离线推送
 
-内置 `platform/push-platform` 在隔离 `push` 库运行。Compose 依次完成 DB 角色与库、平台迁移、skiff 应用初始化；持久密钥 `PUSH_MASTER_KEY` 与独立库需共同备份。通知服务持 `PUSH_SKIFF_SERVICE_TOKEN`（应用范围仅 skiff），通过私网 Go SDK 分发。受信任 Gateway 与 Core 管理代理分别固定为 `172.31.57.10/32`、`172.31.57.12/32`。运维台使用同域 `/push/v1/admin/`，由 Gateway 验证 Identity account 凭据并经 Core 管理员校验，写入需 `admin:write`；设备接口使用派派协作资源令牌。[^dev]
+内置 `platform/push-platform` 在隔离 `push` 库运行。Compose 依次完成 DB 角色与库、平台迁移、skiff 应用初始化；持久密钥 `PUSH_MASTER_KEY` 与独立库需共同备份。通知服务持 `PUSH_SKIFF_SERVICE_TOKEN`（应用范围仅 skiff），通过私网 Go SDK 分发。仅信任 [Compose 配置](../../../deploy/dev/docker-compose.yml) 中 Gateway 与 Core 管理代理各自固定的 `/32` 地址，禁止放宽到整个子网。运维台使用同域 `/push/v1/admin/`，由 Gateway 验证 Identity account 凭据并经 Core 管理员校验，写入需 `admin:write`；设备接口使用派派协作资源令牌。[^dev]
 
 管理员进入 `/operations/#push-panel`，选择 skiff 官方通道 APNs，填 Bundle ID、Team ID、Key ID、完整 `.p8` 私钥与签名环境后启用，平台加密保存凭据。四端客户端集成使用本地 SDK；Apple 签名真机自动登记 APNs Token，Android 真机需打包对应官方厂商 SDK/适配器并配置厂商凭据。Web/Electron 使用在线通知及活跃心跳。推送库不影响业务库迁移；SSE 分发规则见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。[^dev]
 
@@ -81,7 +83,9 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 # 统一单点登录与准入
 
 - **服务端开户准入**：`IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员在 `/operations/` 运维控制台或通过 `deploy/dev/register_user.py` 预开通账号，登录验证码复用真实邮件/短信发码通道。[^dev]
-- **Web 静默单点登录（SSO）、邮箱验证码登录与内嵌账号中心**：派派协作网页以 `VITE_BASE_PATH=/` 构建，启动时若本地无有效会话且未在本页主动退出，自动发起一次带 PKCE S256 与 `prompt=none` 的 `/oauth2/authorize` 静默探测（含防重入保护，Service Worker 放行 `/callback`）：浏览器已有认证网关 SSO 会话时经 `/callback` 直接换票无缝进入工作台；无 SSO 会话时静默清理回调地址并展示站内邮箱与验证码登录表单。站内登录通过同源网关 `/oauth2/authorize`（`prompt=login`）取得 OIDC PKCE 挑战，调用 `/login/codes` 发码、`POST /login`（携带凭据 Cookie 同步建立网关 SSO 会话）校验，再经 `/oauth2/token` 兑换资源绑定 Bearer 令牌。公开客户端 `skiff-client` 与 `skiff-local-cli` 开启 `allow_account_center_self_service: true`、允许 `account:read` / `account:write` 并配置 `session_idle_timeout_seconds=2592000`（独立 30 天闲置滚动续期）。业务刷新与账号中心专用 Bearer 兑换（`resource=<origin>/api/me`）共用同一串行刷新队列与最新 `refresh_token`，全端通过 `/identity-api/...` 在应用内完成 30 天免登自服务账号管理，不跳转外部网页。[^web]
+- **Web 静默登录**：工作台以 `VITE_BASE_PATH=/` 构建。无有效本地会话且未主动登出时，以 PKCE S256 和 `prompt=none` 探测一次浏览器 SSO，防止循环。Service Worker 放行 `/callback`。已有 SSO 时直接换票，否则清理回调地址并显示登录表单。[^web]
+- **验证码**：同源 `/oauth2/authorize`（`prompt=login`）取得挑战，`/login/codes` 发码，`POST /login` 验证并建立 SSO，`/oauth2/token` 兑换资源绑定令牌。[^web]
+- **账号中心**：dev 部署的 `skiff-client` 与 `skiff-local-cli` 启用 `allow_account_center_self_service`，允许 `account:read` / `account:write`，OAuth2 闲置期限为 30 天。业务令牌和账号中心专用令牌（`resource=<origin>/api/me`）共用串行刷新队列与最新刷新令牌，账号管理走 `/identity-api/...`。[^web]
 - **浏览器统一 SSO 活跃续期**：Web 恢复登录态、切回可见前台与成功刷新 OAuth2 token 时非阻塞调用同源 `POST /oauth2/browser-session`，携带 Cookie，由 Gateway 将 `/oauth2` 原路径交给 Identity，延续独立 12 小时浏览器会话；同页并发共用请求、仅 `protocol_version=1` 且 `active=true` 作为成功并节流至少 5 分钟，10 秒超时。隐藏页、Electron 与 Preview 跳过；明确返回 401 时清除当前登录态，网络失败不清除。Web 管理员在账号中心凭 Identity 个人资料标记打开运维入口；PWA 不缓存运维路径。[^dev][^web]
 - **桌面端与移动端直连**：Electron、iOS 与 Android 使用构建时配置的网关，默认 `https://paico.example.com`（`skiff-client`）并使用系统代理。Web 通过同源网关访问。登录页右上角仅提供语言切换；语言与主题默认跟随系统。[^web][^desktop][^mobile]
 
@@ -91,11 +95,11 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 
 联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
 
-Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入普通 24 张及艾拉专属共 25 张扁平 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。头像初始化及旧派派引用回填在服务启动时幂等完成，艾拉专属默认头像一次性升级且保留其他合法已选头像，数据库基线保持不变。[^avatars]
+Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、`packages/flat-avatars/` 与 `packages/soft-avatars/` 保持相对目录结构，产物包含 `/flat-avatars/` 和保留的 `/soft-avatars/`；Core 使用 `server/Dockerfile` 复制 `server/` 与 `packages/`，编译时嵌入普通 24 张及艾拉专属共 25 张扁平 PNG 与规范 ID 映射。构建前运行 `node packages/flat-avatars/verify-assets.mjs` 校验服务端和移动端资产与权威源一致。头像初始化及派派引用回填在服务启动时幂等完成，艾拉专属默认头像一次性升级且保留其他合法已选头像。[^avatars]
 
 仅更新派派协作公开客户端策略时，`python3 deploy/dev/render.py --public-clients` 输出公开注册 JSON；使用临时只读挂载运行 `identity-bootstrap up`（`--no-deps`，禁用 confidential-client 与初始管理员 bootstrap），无需重启 Identity 或改写密钥文件。既有登录按原授权期限，新登录才应用新策略。[^dev]
 
-数据库只维护 `server/migrations/001_initial.sql` 一份终态基线。升级前备份、停写，按[校验和索引](../../../deploy/dev/README.md#单基线数据库与升级索引)逐步迁移；入口在同一事务中校验来源并登记目标版本。[^dev]
+每次升级须在同一事务内校验来源并登记目标版本。禁止手改校验和、清空持久卷或影响同机其他业务。[^dev]
 
 用户头像工作负载由完整 `render.py` 注册配置生成（私有文件 workload 与独立只读目录 workload），已有库按 [部署手册](../../../deploy/dev/README.md#单基线数据库与升级索引) 执行幂等 bootstrap，保留文件服务及 Identity 的既有账号权限。[^dev]
 

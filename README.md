@@ -12,7 +12,7 @@
   <p>English · <a href="./README.zh-CN.md" lang="zh-CN">简体中文</a></p>
 </div>
 
-> With PaiCo, you lead a dedicated team of specialized AI teammates. Each PaiCo takes a clear role with its own skills—understanding every project at hand, carrying your preferences across projects, collaborating with one another, and running real work directly across all your machines. You set the goal and make the calls; they take it from there.
+> From your phone, ask a Pai to make a change and run tests on your computer. Review the results in the same conversation.
 
 https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 - **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also carries your preferences and working habits across projects in its own long-term memory.
 - **Async handoffs, decisions in your hands.** Pais delegate work to one another and report back in the original conversation. The **Needs you** view brings approvals and decisions to you.
 - **The right machine for each job.** Use one workspace to run local work on your Mac, compute-heavy jobs on a GPU workstation, and server tasks on Linux. Share conversation attachments across clients and send files directly to connected computers and mobile devices.
-- **A cloud computer for every account.** Each account gets a lightweight, isolated cloud computer. Guided sign-in supports eight installed CLIs: Codex, Claude Code, Gemini CLI, Agy, ZCode, GitHub Copilot CLI, Cursor CLI, and Kimi Code CLI. Copilot and Kimi use device authorization; Cursor opens a verification link. Choose models separately for chat and cloud execution, and authorize GitHub from the web or desktop app.
+- **Separate models for chat and execution.** Install and sign in to any of eight supported CLIs: Codex, Claude Code, Gemini CLI, Agy, ZCode, GitHub Copilot CLI, Cursor CLI, and Kimi Code CLI. Run jobs on the isolated cloud computer included with your account or on your own machine.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on Web/PWA, Electron desktop (including macOS), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and ask it to schedule one-off or recurring work.
 
 <a name="本机快速启动"></a>
@@ -57,7 +57,7 @@ npm --prefix apps/web ci
 VITE_MODE=preview npm --prefix apps/web run dev
 ```
 
-Open [localhost:5173](http://localhost:5173/).
+Open [127.0.0.1:5173](http://127.0.0.1:5173/).
 
 <a name="本地配置"></a>
 
@@ -90,13 +90,31 @@ docs/okf/         Product, architecture, and deployment knowledge base
 
 ## Architecture & Docs
 
-The Go core manages workspace state and dispatches tasks. A dedicated service keeps clients in sync over SSE. The chat runtime and device runner use installed CLIs for conversation and execution.
+```mermaid
+flowchart LR
+    client["Clients: Web / Desktop / iOS / Android"]
+    subgraph cloud["Cloud (self-hostable)"]
+        core["Control plane: access and dispatch"]
+        pai["Pai: chat and planning"]
+        sandbox["Isolated cloud computer (optional)"]
+        core <--> pai
+        core <--> sandbox
+    end
+    local["Your computer: lightweight runner and project files"]
+    client <-->|Messages and approvals| core
+    core <-->|Jobs and results| local
+```
 
-The five Go modules in [`platform/`](./platform/) provide shared services. [`apps/web`](./apps/web/README.md#统一登录与运维台) serves the web workspace, sign-in, account center, and operations console.
+| Question | Cloud | Your computer |
+| --- | --- | --- |
+| Who handles a request? | A Pai plans the work. The control plane checks permissions and dispatches it. | A lightweight `node-runner` connects out to pick up jobs. |
+| Where does code run? | Choose the cloud computer to work in an isolated workspace for your account. | Choose your computer to use its project files, tools, and CLI sign-ins. |
+| Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
+| Where do files go? | Chat images are stored in the cloud. Other files from Web and mobile go to the cloud computer by default. | You can send those files directly to an online computer instead. Desktop references local non-image files and folders by path and metadata only. |
 
 - [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md)
 - [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md) · [Cloud models & guided sign-in](./docs/okf/services/云端模型与受控登录.md)
-- Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
+- Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [Mobile](./apps/mobile/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## License
 

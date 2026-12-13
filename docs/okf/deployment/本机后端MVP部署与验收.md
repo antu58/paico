@@ -21,8 +21,8 @@ sources:
     resource: "本仓库 server/cloud_uploads.go、node-runner/shared_host.go、deploy/local/docker-compose.yml"
     title: "内部上传服务与挂载边界"
 generated:
-  by: "pi/gpt-6.2-sol"
-  at: "2026-12-13T08:52:14Z"
+  by: "pi/gpt-6.3-astra"
+  at: "2026-12-13T10:37:50Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -31,7 +31,9 @@ generated:
 
 派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈：[^deploy]
 
-- **接入与认证**：`edge-nginx` 为统一入口，[Web 工作台](http://127.0.0.1:28130/) 由 `skiff-web` 提供，[运维台](http://127.0.0.1:28130/operations/)、登录页与账号中心也由 `skiff-web` 提供。管理员先登录工作台，再由「账号中心 → 管理后台」进入。`/operations`、`/operations/`、历史 `/skiff/operations` 及各自子路径均先验证 SSO；访客、普通用户与禁用账号直接收到 HTTP 404。边缘 Nginx 仅通过内部位置 `/_internal/ops-auth` 访问 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 不映射到宿主机，也不经 Gateway 暴露；Gateway 的常规身份请求仍使用 `:18081`，该监听不挂载探测接口。邮箱验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。[^deploy]
+- **工作台**：`edge-nginx` 统一接入，`skiff-web` 提供[工作台](http://127.0.0.1:28130/)、登录、账号中心与[管理后台](http://127.0.0.1:28130/operations/)。验证码见[本机收件箱](http://127.0.0.1:28135/)。本机 `render.py` 配置的 OAuth2 闲置期限为 `skiff-client` 12 小时、`skiff-local-cli` 30 天。[^deploy]
+- **后台准入**：管理员先登录工作台，从「账号中心 → 管理后台」进入。`/operations`、`/skiff/operations` 及子路径先验证 SSO。访客、普通及禁用账号直接收到 HTTP 404，不跳转。[^deploy]
+- **私网探测**：Nginx 只通过内部位置 `/_internal/ops-auth` 访问 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 不映射到宿主机，不经 Gateway 暴露。常规身份监听 `:18081` 不挂载探测接口。[^deploy]
 - **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（云电脑编排器）。
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
