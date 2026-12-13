@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,7 +43,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -622,11 +623,20 @@ private fun Chat(
     }
     val live = conversation?.id?.let(model.liveChatStreams::message)
     val messages = chatTimeline(conversation?.messages.orEmpty(), live)
-    val workerRows = remember(conversation, model.workspace.workers) {
-        conversation?.workerRows(model.workspace.workers.associateBy { it.id }).orEmpty()
-    }
+    val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
+    val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
     val linkedWorkerIds = messages.flatMapTo(mutableSetOf()) { it.linkedWorkerIds }
-    val unlinkedWorkers = workerRows.values.filter { it.id !in linkedWorkerIds }
+    // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
+    messages.forEach { message ->
+        if (!message.pendingWorkerDecision) return@forEach
+        val decision = message.question_card?.worker_decision ?: return@forEach
+        val worker = workerRows[decision.worker_id] ?: return@forEach
+        val task = tasksById[worker.id] ?: return@forEach
+        if (worker.status == "waiting_user" && worker.summary.isBlank() && worker.error.isBlank() &&
+            task.node_id == decision.node_id && task.task == decision.title && task.log_summary.isBlank()
+        ) linkedWorkerIds += worker.id
+    }
+    val unlinkedWorkers = workerRows.values.filterNot { it.id in linkedWorkerIds }
     val observedTurn = conversation?.id?.let { model.liveChatStreams.entries[it] }
         ?.takeUnless { it.ended }?.stream?.turnId
     val thinking = (observedTurn ?: conversation?.activeTurnId)?.let { turn ->
@@ -785,7 +795,7 @@ private fun Chat(
                         if (user) {
                             // Skiff Web user bubble: right-aligned soft surface + hairline border.
                             Column(
-                                Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth().padding(start = 16.dp),
                                 horizontalAlignment = Alignment.End,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -800,7 +810,10 @@ private fun Chat(
                                     tonalElevation = 0.dp,
                                     modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(messageTag)
                                 ) {
-                                    Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(
+                                        Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         if (message.text.isNotBlank()) SharedMarkdown(message.text)
                                         MessageAttachments(model, conversation.id, message.attachments)
                                         message.localFiles.forEach { DeviceFileChip(model, it) }
@@ -848,7 +861,9 @@ private fun Chat(
                                             card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
                                                 WorkerDecisionCard(model, conversation.id, decision, message.pendingWorkerDecision, message.card_status)
                                             } ?: LinearStatus(cardStatusText(model, "expired"))
-                                            card.kind == "project-relation" -> ProjectRelationCard(model, conversation.id, card, active, message.card_status)
+                                            card.kind == "project-relation" -> ProjectRelationCard(
+                                                model, conversation.id, card, active, message.card_status, message.text
+                                            )
                                             else -> LegacyProjectCard(model, conversation.id, card, active, message.card_status)
                                         }
                                     }
@@ -930,29 +945,41 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
         }
     } else if (user && message.status == "queued") {
         val enabled = message.id !in model.chatControlsInFlight
-        Column(Modifier.testTag("queued-${message.id}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            LinearStatus(model.t("排队中", "Queued"), color = linear.secondary)
-            if (message.canManageQueue) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            Modifier.testTag("queued-${message.id}"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                val tint = linear.secondary
+                Canvas(Modifier.size(14.dp)) {
+                    val stroke = 1.4.dp.toPx()
+                    drawCircle(tint, size.minDimension / 2 - stroke, style = Stroke(stroke))
+                    drawLine(tint, center, Offset(center.x, size.height * 0.28f), stroke, StrokeCap.Round)
+                    drawLine(tint, center, Offset(size.width * 0.66f, size.height * 0.6f), stroke, StrokeCap.Round)
+                }
+                Text(model.t("排队中", "Queued"), style = MaterialTheme.typography.bodySmall, color = tint)
+            }
+            if (message.canManageQueue) Row {
                 LinearTextButton(
                     onClick = { model.interruptQueuedMessage(conversation.id, message.id) },
                     enabled = enabled, modifier = Modifier.testTag("queue-send-now-${message.id}"),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = linear.link, disabledContentColor = linear.weak)
-                ) { Text(model.t("立即发送", "Send now"), style = MaterialTheme.typography.labelSmall) }
+                ) { Text(model.t("立即发送", "Send now")) }
                 LinearTextButton(
                     onClick = { model.cancelQueuedMessage(conversation.id, message.id) },
                     enabled = enabled, modifier = Modifier.testTag("queue-cancel-${message.id}"),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                ) { Text(model.t("取消", "Cancel"), style = MaterialTheme.typography.labelSmall) }
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) { Text(model.t("取消", "Cancel")) }
             }
         }
     } else if (message.status == "sending") {
-        LinearStatus(model.t("发送中", "Sending"), color = linear.secondary)
+        Text(model.t("发送中", "Sending"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }
     if (!user && message.interrupted) {
-        Box(Modifier.testTag("stopped-${message.id}")) {
-            LinearStatus(model.t("已停止", "Stopped"), color = linear.secondary)
-        }
+        Text(model.t("已停止", "Stopped"), Modifier.testTag("stopped-${message.id}"),
+            color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1074,15 +1101,7 @@ private fun MemberDetails(
 }
 
 @Composable
-private fun WorkspaceActionCard(
-    model: AppModel, sessionId: String, card: QuestionCard, action: WorkspaceAction,
-    canSubmit: Boolean, status: String?
-) {
-    val settledStatus = status?.takeUnless { it == "pending" }
-    val scope = rememberCoroutineScope()
-    var pending by remember(action.proposal_id) { mutableStateOf<String?>(null) }
-    var error by remember(action.proposal_id) { mutableStateOf("") }
-    val inFlight = pending != null || action.proposal_id in model.workspaceActionsInFlight
+internal fun workspaceActionHeading(model: AppModel, card: QuestionCard, action: WorkspaceAction): String {
     val node = model.workspace.nodes.firstOrNull { n ->
         n.agents.any { it.id == action.target_id || "${n.node_id}:${it.engine}" == action.target_id }
     }
@@ -1102,7 +1121,20 @@ private fun WorkspaceActionCard(
         "delete_skill" -> model.t("删除技能", "Delete skill")
         else -> model.t("关停设备智能体", "Disable device agent")
     }
-    val heading = if (target.isNotBlank()) "$verb · $target" else verb
+    return if (target.isNotBlank()) "$verb · $target" else verb
+}
+
+@Composable
+private fun WorkspaceActionCard(
+    model: AppModel, sessionId: String, card: QuestionCard, action: WorkspaceAction,
+    canSubmit: Boolean, status: String?
+) {
+    val settledStatus = status?.takeUnless { it == "pending" }
+    val scope = rememberCoroutineScope()
+    var pending by remember(action.proposal_id) { mutableStateOf<String?>(null) }
+    var error by remember(action.proposal_id) { mutableStateOf("") }
+    val inFlight = pending != null || action.proposal_id in model.workspaceActionsInFlight
+    val heading = workspaceActionHeading(model, card, action)
     val answer: (String) -> Unit = { choice ->
         if (!inFlight && settledStatus == null && canSubmit && !model.busy) {
             pending = choice
@@ -1119,33 +1151,18 @@ private fun WorkspaceActionCard(
     }
     Panel {
         Column(Modifier.fillMaxWidth().testTag("workspace-action-${action.proposal_id}"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val badgeColor = if (settledStatus == null) linear.link else linear.secondary
-                    SlidersGlyph(color = badgeColor, size = 15.dp)
-                    Text(
-                        model.t("工作台配置确认", "Workspace configuration confirmation"),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = badgeColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                settledStatus?.let { LinearStatus(cardStatusText(model, it)) }
-            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(heading, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    settledStatus?.let { LinearStatus(cardStatusText(model, it)) }
+                }
                 if (action.affected_members.isNotEmpty()) {
                     Text(
-                        model.t("同时挂载于：", "Also mounted by: ") + action.affected_members.joinToString(model.t("、", ", ")),
+                        model.t("涉及的派派：", "Affected Pais: ") + action.affected_members.joinToString(model.t("、", ", ")),
                         style = MaterialTheme.typography.bodySmall,
                         color = linear.muted
                     )
@@ -1202,19 +1219,40 @@ private fun WorkspaceActionCard(
     }
 }
 
+/** Keep short choices together, giving the leading action its own line on narrow cards. */
 @Composable
-private fun SlidersGlyph(color: Color, size: Dp = 15.dp) {
-    Canvas(Modifier.size(size)) {
-        val s = this.size.width / 24f
-        val stroke = 1.8f * s
-        drawLine(color, Offset(3 * s, 7 * s), Offset(13 * s, 7 * s), stroke, StrokeCap.Round)
-        drawLine(color, Offset(19 * s, 7 * s), Offset(21 * s, 7 * s), stroke, StrokeCap.Round)
-        drawCircle(color, 2.8f * s, Offset(16 * s, 7 * s), style = Stroke(stroke))
-        drawLine(color, Offset(3 * s, 17 * s), Offset(5 * s, 17 * s), stroke, StrokeCap.Round)
-        drawLine(color, Offset(11 * s, 17 * s), Offset(21 * s, 17 * s), stroke, StrokeCap.Round)
-        drawCircle(color, 2.8f * s, Offset(8 * s, 17 * s), style = Stroke(stroke))
+private fun <T> MessageChoices(
+    options: List<T>,
+    compactLast: Boolean = false,
+    content: @Composable (T, Modifier) -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = when {
+            maxWidth >= 360.dp * scale -> 3
+            maxWidth >= 184.dp * scale -> 2
+            else -> 1
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            maxItemsInEachRow = columns
+        ) {
+            options.forEachIndexed { index, option ->
+                val leading = index == 0 && options.size == 3 && columns == 2
+                val modifier = when {
+                    leading -> Modifier.fillMaxWidth()
+                    compactLast && index == options.lastIndex && columns == 2 -> Modifier.widthIn(min = 80.dp)
+                    else -> Modifier.weight(1f)
+                }
+                content(option, modifier.heightIn(min = 48.dp))
+            }
+        }
     }
 }
+
+private val messageButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
 
 @Composable
 private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: WorkerDecision, active: Boolean, status: String?) {
@@ -1231,12 +1269,15 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: Wor
                 val badge = if (active) {
                     if (permission) model.t("权限受阻", "Permission blocked") else model.t("需要决策", "Decision required")
                 } else if (permission) model.t("设备权限", "Device permission") else model.t("决策", "Decision")
-                LinearStatus(badge, color = if (!active) linear.secondary else if (permission) linear.warning else linear.link, dot = active)
+                Text(badge, style = MaterialTheme.typography.labelMedium,
+                    color = if (!active) linear.secondary else if (permission) linear.warning else linear.link)
                 val node = model.nodeDisplayName(decision.node_id, decision.node_name)
                 if (!node.isNullOrBlank()) Text(node, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
             if (decision.title.isNotBlank()) Text(decision.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (decision.summary.isNotBlank()) Text(decision.summary, color = linear.muted, style = MaterialTheme.typography.bodySmall)
+            if (decision.summary.isNotBlank() && decision.summary != decision.title) {
+                Text(decision.summary, color = linear.muted, style = MaterialTheme.typography.bodyMedium)
+            }
             if (permission && (decision.blocked_path != null || decision.guide != null)) {
                 Surface(
                     Modifier.fillMaxWidth(), shape = LinearTokens.sm,
@@ -1256,22 +1297,22 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: Wor
                     customInput, { customInput = it }, model.t("补充说明（选填）", "Additional note (optional)"),
                     enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("worker-decision-input")
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    decision.optionsWithCancellation(model.t("取消任务", "Cancel task")).forEach { option ->
-                        val submit = { model.submitWorkerDecision(sessionId, decision, option.id, customInput) }
-                        val modifier = Modifier.testTag("worker-decision-option-${option.id}")
-                        when (option.style) {
-                            "primary" -> LinearPrimaryButton(submit, modifier, enabled && option.id.isNotBlank()) { Text(option.label) }
-                            "danger" -> OutlinedButton(
-                                submit, modifier.heightIn(min = 40.dp), enabled && option.id.isNotBlank(),
-                                shape = LinearTokens.md,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = linear.dangerSurface, contentColor = linear.danger, disabledContentColor = linear.weak
-                                ),
-                                border = BorderStroke(1.dp, linear.danger.copy(alpha = 0.35f)),
-                                contentPadding = linearButtonPadding
-                            ) { Text(option.label) }
-                            else -> LinearSecondaryButton(submit, modifier, enabled && option.id.isNotBlank()) { Text(option.label) }
+                val options = decision.optionsWithCancellation(model.t("取消任务", "Cancel task"))
+                MessageChoices(options) { option, slot ->
+                    val submit = { model.submitWorkerDecision(sessionId, decision, option.id, customInput) }
+                    val modifier = slot.testTag("worker-decision-option-${option.id}")
+                    val canSubmit = enabled && option.id.isNotBlank()
+                    when (option.style) {
+                        "primary" -> LinearPrimaryButton(submit, modifier, canSubmit, messageButtonPadding) {
+                            Text(option.label, textAlign = TextAlign.Center)
+                        }
+                        "danger" -> LinearTextButton(
+                            submit, modifier, canSubmit,
+                            colors = ButtonDefaults.textButtonColors(contentColor = linear.danger, disabledContentColor = linear.weak),
+                            contentPadding = messageButtonPadding
+                        ) { Text(option.label, textAlign = TextAlign.Center) }
+                        else -> LinearSecondaryButton(submit, modifier, canSubmit, messageButtonPadding) {
+                            Text(option.label, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -1281,7 +1322,9 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: Wor
 }
 
 @Composable
-private fun ProjectRelationCard(model: AppModel, sessionId: String, card: QuestionCard, active: Boolean, status: String?) {
+private fun ProjectRelationCard(
+    model: AppModel, sessionId: String, card: QuestionCard, active: Boolean, status: String?, message: String
+) {
     val proposal = card.relation ?: return
     val possible = when (proposal.action) {
         "link_existing" -> listOf("link_existing", "create_and_link", "skip")
@@ -1292,7 +1335,10 @@ private fun ProjectRelationCard(model: AppModel, sessionId: String, card: Questi
     val serverChoices = card.fields.find { it.id == "choice" }?.options?.map { it.id }.orEmpty()
     val choices = possible.filter { serverChoices.isEmpty() || it in serverChoices }
     Panel {
-        Text(model.t("确认项目关系", "Confirm project relationship"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val heading = model.t("确认项目关系", "Confirm project relationship")
+        if (message.trim().trimEnd('.', '。') != heading) {
+            Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
         if (proposal.code.isNotBlank() || proposal.existing_name.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (proposal.code.isNotBlank()) LinearStatus(proposal.code)
@@ -1302,7 +1348,7 @@ private fun ProjectRelationCard(model: AppModel, sessionId: String, card: Questi
         if (proposal.relation_description.isNotBlank()) Text(proposal.relation_description, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
         if ("create_and_link" in choices && proposal.name.isNotBlank()) Text(model.t("拟新建：", "New project: ") + proposal.name, style = MaterialTheme.typography.bodySmall)
         if (!active) LinearStatus(cardStatusText(model, status))
-        else choices.forEachIndexed { index, choice ->
+        else MessageChoices(choices, compactLast = choices.lastOrNull() == "skip") { choice, slot ->
             val label = when (choice) {
                 "link_existing" -> model.t("关联到已有项目", "Link existing project")
                 "create_and_link" -> model.t("新建并关联", "Create and link")
@@ -1310,8 +1356,17 @@ private fun ProjectRelationCard(model: AppModel, sessionId: String, card: Questi
                 else -> if (proposal.action == "unlink") model.t("取消", "Cancel") else model.t("暂不关联", "Skip")
             }
             val submit = { model.confirmProjectRelation(sessionId, proposal.proposal_id, choice) }
-            if (index == 0) LinearPrimaryButton(onClick = submit, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) { Text(label) }
-            else LinearSecondaryButton(onClick = submit, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) { Text(label) }
+            when (choice) {
+                choices.first() -> LinearPrimaryButton(submit, slot, !model.busy, messageButtonPadding) {
+                    Text(label, textAlign = TextAlign.Center)
+                }
+                "skip" -> LinearTextButton(submit, slot, !model.busy, contentPadding = messageButtonPadding) {
+                    Text(label, textAlign = TextAlign.Center)
+                }
+                else -> LinearSecondaryButton(submit, slot, !model.busy, messageButtonPadding) {
+                    Text(label, textAlign = TextAlign.Center)
+                }
+            }
         }
     }
 }
@@ -1407,13 +1462,21 @@ private fun DecisionCard(model: AppModel, item: WorkItem, active: Boolean, statu
                     Text(field.label, style = MaterialTheme.typography.labelMedium)
                     field.options.forEach { option ->
                         val selected = option.id in answers[field.id].orEmpty()
-                        if (field.mode == "single") Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected, { answers[field.id] = listOf(option.id) }, enabled = !model.busy)
-                            Text(option.label, Modifier.weight(1f))
-                        } else Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(selected, { checked ->
-                                answers[field.id] = if (checked) answers[field.id].orEmpty() + option.id else answers[field.id].orEmpty() - option.id
-                            }, enabled = !model.busy)
+                        val single = field.mode == "single"
+                        val choice = if (single) Modifier.selectable(selected, enabled = !model.busy, role = Role.RadioButton) {
+                            answers[field.id] = listOf(option.id)
+                        } else Modifier.toggleable(selected, enabled = !model.busy, role = Role.Checkbox) { checked ->
+                            answers[field.id] = if (checked) answers[field.id].orEmpty() + option.id else answers[field.id].orEmpty() - option.id
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
+                                .background(if (selected) linear.selected else Color.Transparent)
+                                .then(choice).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (single) RadioButton(selected, onClick = null, enabled = !model.busy)
+                            else Checkbox(selected, onCheckedChange = null, enabled = !model.busy)
                             Text(option.label, Modifier.weight(1f))
                         }
                     }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -442,16 +443,15 @@ class SessionTabsUiTest {
         val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
         fun session(id: String) = model.book.sessions.single { it.id == id }
 
-        // Simulate a reply finishing while the client is inactive. The preview
-        // backend supplies an actual unread response; no test-only status overrides.
+        // Send from the background without displaying the thread. A tablet would otherwise
+        // open it and enqueue a read receipt before the simulated reply arrives.
         compose.runOnIdle {
             model.setActive(false)
             model.selectSession("bot-1", "s-4")
+            model.send("Review finished", execute = false)
+            model.selectSession("bot-1", "s-1")
         }
-        ready { model.selection.conversation == "s-4" }
-        compose.runOnIdle { model.send("Review finished", execute = false) }
         ready { session("s-4").unread && !session("s-4").needsYou && session("s-4").status != "running" }
-        compose.runOnIdle { model.selectSession("bot-1", "s-1") }
         ready { model.selection.conversation == "s-1" && (!wide || model.viewedConversation == "s-1") }
         compose.runOnIdle { model.setActive(true) }
         ready()
@@ -479,8 +479,11 @@ class SessionTabsUiTest {
                     item
                 }
                 val node = ring(id, ancestor)
-                if (container == "member-list" && state == SessionRingState.CompletedRead) {
+                if (container != "member-details" && state == SessionRingState.CompletedRead) {
                     node.assertDoesNotExist()
+                    if (container == "session-tab-bar") {
+                        compose.onNode(ancestor).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state.label(english)))
+                    }
                     continue
                 }
                 node.assertIsDisplayed().assertContentDescriptionEquals(state.label(english))
@@ -554,7 +557,7 @@ class SessionTabsUiTest {
         clickRow("s-1")
         if (wide) {
             assertRings("session-tab-bar", LinearDark, english = true)
-            // Start at the unread tab so the screenshots include both completed states.
+            // Show the unread indicator alongside a read tab with only its title.
             compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-4"))
             screenshot("four-rings-tabs-dark")
             switchTheme(Language.zh, Appearance.light)

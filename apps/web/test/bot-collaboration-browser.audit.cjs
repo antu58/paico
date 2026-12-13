@@ -146,7 +146,7 @@ async function audit(browser,origin,v) {
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
     const bookmark=page.locator(".running-bookmark");
     const pop=page.locator(".running-sessions-popover");
-    const label=n=>t(`${n} 个正在运行中`,`${n} running`);
+    const label=n=>t(`${n} 项进行中`,`${n} running`);
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
       await openList();
@@ -204,7 +204,7 @@ async function audit(browser,origin,v) {
 
     assert.equal(await bookmark.getAttribute("aria-label"),label(3));
     const attention=page.locator(".attention-bookmark");
-    assert.equal(await attention.innerText(),t("2 个需要你","2 needs you"));
+    assert.equal(await attention.innerText(),t("2 项待处理","2 awaiting action"));
     await attention.click();const questions=page.locator(".attention-popover");await bounds(questions);
     assert.equal(await questions.locator("button").count(),2);await capture("needs-you");
     await questions.getByText(t("选择发布窗口","Choose a release window"),{exact:true}).click();
@@ -233,7 +233,7 @@ async function audit(browser,origin,v) {
     // Both cards remain actionable after an unrelated reply. Resolving the
     // local one leaves only the cross-Bot target. Resolving that hides the tab.
     await page.locator("#message-local-decision .primary").click();
-    await page.getByRole("button",{name:t("1 个需要你","1 needs you")}).click();
+    await page.getByRole("button",{name:t("1 项待处理","1 awaiting action")}).click();
     await page.locator(".attention-popover .running-session-item").click();await chat("target-2").waitFor();
     await page.locator("#message-remote-decision.attention-highlight .primary").click();
     await attention.waitFor({state:"detached"});await openOrigin();

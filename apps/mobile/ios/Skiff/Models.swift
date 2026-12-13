@@ -986,6 +986,15 @@ struct WorkspaceAction: Codable, Equatable {
     var action: String
     var target_id: String
     var affected_members: [String]? = nil
+
+    func displayTitle(chinese: Bool) -> String {
+        switch action {
+        case "update_skill": chinese ? "修改技能" : "Update skill"
+        case "delete_skill": chinese ? "删除技能" : "Delete skill"
+        case "disable_device_agent": chinese ? "关停设备智能体" : "Disable device agent"
+        default: chinese ? "确认更改" : "Review change"
+        }
+    }
 }
 
 struct ProjectActiveTask: Codable, Identifiable, Equatable {
@@ -1547,8 +1556,8 @@ struct Conversation: Codable, Identifiable, Equatable {
                 if c.expectsReply, c.status == "waiting_user", listed.insert(c.id).inserted {
                     entries.append(.init(id: c.id, title: c.title, target: c))
                 }
-            } else if message.workspaceAction != nil && message.pendingCard {
-                entries.append(.init(id: message.id, title: chinese ? "工作台配置确认" : "Workspace configuration confirmation"))
+            } else if let action = message.workspaceAction, message.pendingCard {
+                entries.append(.init(id: message.id, title: action.displayTitle(chinese: chinese)))
             } else if standard.contains(message.id) || (message.workerDecision != nil && message.pendingCard) {
                 entries.append(.init(id: message.id, title: message.workerDecision?.title ?? message.question_card?.title ?? message.execution_route?.message ?? message.content))
             } else if let item = items.first(where: { $0.id == message.item_id && ["needs-you","blocked"].contains($0.status) }) {

@@ -16,10 +16,10 @@ export function QuestionOptions({field,selected,setSelected,custom,setCustom,lan
     <legend>{field.label}</legend>
     <div className="question-options">{field.options.map(o=><label className="question-option" key={o.id}>
       <input type={field.mode==="multiple"?"checkbox":"radio"} name={field.id} checked={selected.includes(o.id)} disabled={o.online===false} onChange={e=>setSelected(field.mode==="single"?[o.id]:e.target.checked?[...new Set([...selected,o.id])]:selected.filter(id=>id!==o.id))}/>
-      <span>{o.label}{o.online!==undefined&&<small className="question-option-detail">{o.online?"在线":"离线"}</small>}{o.reason&&<small className="question-option-detail">{o.reason}</small>}</span>
+      <span>{o.label}{o.online===false&&<small className="question-option-detail">{lang==="zh"?"离线":"Offline"}</small>}{o.reason&&<small className="question-option-detail">{o.reason}</small>}</span>
       {o.recommended&&<small className="recommended-label">{lang==="en"?"Recommended":"推荐"}</small>}
     </label>)}</div>
-    {field.custom_input&&<textarea aria-label={field.label+" 自定义说明"} rows={2} value={custom} onChange={e=>setCustom(e.target.value)} placeholder="其他要求 / 补充说明（选填）"/>}
+    {field.custom_input&&<textarea aria-label={field.label+(lang==="zh"?" 补充说明":" Additional notes")} rows={2} value={custom} onChange={e=>setCustom(e.target.value)} placeholder={lang==="zh"?"补充说明（选填）":"Additional notes (optional)"}/>}
   </fieldset>;
 }
 export function BootstrapDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";state:Workspace;close:()=>void;submit:(data:ProjectInput)=>Promise<boolean>}) {
@@ -122,7 +122,7 @@ export function GroupQuestion({
             value={goal}
             disabled={disabled || busy}
             onChange={(e) => setGoal(e.target.value)}
-            placeholder="例如：客户体验提升"
+            placeholder={lang==="zh"?"例如：改善客户体验":"For example, improve customer experience"}
           />
         </Field>
       )}
@@ -178,8 +178,10 @@ export function GroupDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";sta
 }
 export function ItemQuestion({
   card,
+  lang = "zh",
   submit,
 }: {
+  lang?: "zh" | "en";
   card: Card;
   submit: (decision: string) => Promise<boolean>;
 }) {
@@ -196,6 +198,7 @@ export function ItemQuestion({
         <QuestionOptions
           key={f.id}
           field={f}
+          lang={lang}
           selected={answers[f.id] || []}
           setSelected={(v) => setAnswers((a) => ({ ...a, [f.id]: v }))}
           custom={custom[f.id] || ""}
@@ -235,7 +238,7 @@ export function ItemQuestion({
           }
         }}
       >
-        确认决策
+        {lang==="zh"?"确认":"Confirm"}
       </button>
     </div>
   );
@@ -245,6 +248,31 @@ export function ProjectRelationQuestion({card,disabled,lang="zh",submit}:{card:C
  const proposal=card.relation,zh=lang==="zh",[busy,setBusy]=useState(false);
  if(!proposal)return null;
  const choices:RelationChoice[]=proposal.action==="unlink"?["unlink","skip"]:proposal.action==="link_existing"?["link_existing","create_and_link","skip"]:["create_and_link","skip"];
- const label=(c:RelationChoice)=>c==="link_existing"?(zh?`关联到已有项目 [${proposal.code}] ${proposal.existing_name}`:`Link [${proposal.code}] ${proposal.existing_name}`):c==="create_and_link"?(zh?`这是新项目，新建并关联${proposal.name?`「${proposal.name}」`:""}`:`Create and link ${proposal.name||"new project"}`):c==="unlink"?(zh?`确认解除关联 [${proposal.code}] ${proposal.existing_name}`:`Unlink [${proposal.code}] ${proposal.existing_name}`):(zh?(proposal.action==="unlink"?"取消":"暂不关联"):"Skip");
- return <section className="question-card project-relation-card"><h3>{zh?"确认项目关系":"Confirm project relationship"}</h3>{proposal.relation_description&&<p>{proposal.relation_description}</p>}{proposal.action==="create_and_link"&&<p>{proposal.name}</p>}{disabled?<small className="muted">{zh?"已处理":"Handled"}</small>:<div className="relation-choices">{choices.map((c,i)=><button key={c} className={i===0?"primary":"secondary"} disabled={busy} onClick={async()=>{setBusy(true);try{await submit(proposal.proposal_id,c);}finally{setBusy(false);}}}>{label(c)}</button>)}</div>}</section>;
+ const label = (choice: RelationChoice) => {
+   switch (choice) {
+     case "link_existing":
+       return zh ? `关联已有项目 [${proposal.code}] ${proposal.existing_name}` : `Link [${proposal.code}] ${proposal.existing_name}`;
+     case "create_and_link":
+       return zh ? `新建并关联${proposal.name ? `「${proposal.name}」` : ""}` : `Create and link ${proposal.name || "new project"}`;
+     case "unlink":
+       return zh ? `确认解除关联 [${proposal.code}] ${proposal.existing_name}` : `Unlink [${proposal.code}] ${proposal.existing_name}`;
+     case "skip":
+       return zh ? (proposal.action === "unlink" ? "取消" : "暂不关联") : "Skip";
+   }
+ };
+ return <section className="question-card project-relation-card">
+   <h3>{zh ? "项目关联" : "Project link"}</h3>
+   {proposal.relation_description && <p>{proposal.relation_description}</p>}
+   {disabled && proposal.action === "create_and_link" && <p>{proposal.name}</p>}
+   {disabled ? <small className="muted">{zh ? "已处理" : "Handled"}</small> :
+     <div className="relation-choices">
+       {choices.map((choice, i) => (
+         <button key={choice} className={i === 0 ? "primary" : "secondary"} disabled={busy} onClick={async () => {
+           setBusy(true);
+           try { await submit(proposal.proposal_id, choice); }
+           finally { setBusy(false); }
+         }}>{label(choice)}</button>
+       ))}
+     </div>}
+ </section>;
 }

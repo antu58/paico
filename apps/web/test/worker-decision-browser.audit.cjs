@@ -60,7 +60,7 @@ async function run() {
       await settings.getByRole("button",{name:t("本机设备","Local Device"),exact:true}).click();
       await settings.getByText(t("防止电脑休眠","Prevent computer sleep"),{exact:true}).waitFor();
       await settings.getByText(t("文件接收目录","Incoming files directory"),{exact:true}).waitFor();
-      assert.equal(await settings.locator(".settings-block").count(),1);
+      assert.equal(await settings.locator(".settings-block").filter({hasText:t("文件接收目录","Incoming files directory")}).count(),1);
       assert.equal(await settings.getByText(/授权工作目录|Authorized working directories|添加目录|Add directory|Legacy/).count(),0);
       await checkBounds(settings);
       await screenshot("settings");
@@ -68,7 +68,7 @@ async function run() {
       await nav(t("设备","Devices"));
       await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
       const sections=page.locator(".detail-inner .section-heading h3");
-      assert.deepEqual(await sections.allTextContents(),[t("设备信息","Device Info"),t("智能体","Agents")]);
+      assert.deepEqual(await sections.allTextContents(),[t("设备信息","Device Info"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
       assert.equal(await page.locator(".work-directory-list").count(),0);
       assert.equal(await page.getByRole("button",{name:t("在设置中管理","Manage in Settings")}).count(),0);
       await checkBounds(page.locator(".detail-inner"));
@@ -108,6 +108,10 @@ async function run() {
       assert.equal(await card.locator("button").count(),3);
       await card.scrollIntoViewIfNeeded();
       await checkBounds(card);
+      for (const action of await card.locator("button").all()) {
+        await checkBounds(action);
+        assert.ok((await action.boundingBox()).height >= (mobile ? 44 : 34));
+      }
       await screenshot("decision");
       await card.locator("input").fill(t("保留文档日期","Keep document dates"));
       await card.locator("button.danger").click();

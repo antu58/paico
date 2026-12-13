@@ -52,8 +52,9 @@ class Stage2TasksWorkspaceUiTest {
             compose.runOnIdle { model.openChat("bot-1", "session-workspace-stage2") }
             ready { model.viewedConversation == "session-workspace-stage2" }
             compose.onNodeWithTag("workspace-action-wa-preview-update").assertIsDisplayed()
-            compose.onNodeWithText("工作台配置确认").assertIsDisplayed()
-            compose.onNodeWithText("同时挂载于：项目协调员、研究助手", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("修改技能 · ", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("工作台配置确认").assertDoesNotExist()
+            compose.onNodeWithText("涉及的派派：项目协调员、研究助手", substring = true).assertIsDisplayed()
             compose.onNodeWithTag("workspace-action-confirm-wa-preview-update").assertIsEnabled()
             compose.onNodeWithTag("workspace-action-cancel-wa-preview-update").assertIsEnabled()
             shot(theme, "01-workspace-action-card")
@@ -182,7 +183,8 @@ class Stage2TasksWorkspaceUiTest {
         ready { model.signedIn && model.preview }
         compose.runOnIdle { model.openChat("bot-1", "session-workspace-stage2") }
         ready { model.viewedConversation == "session-workspace-stage2" }
-        compose.onNodeWithText("Workspace configuration confirmation").assertIsDisplayed()
+        compose.onNodeWithText("Update skill · ", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Affected Pais: Project lead, Researcher").assertIsDisplayed()
         compose.runOnIdle { model.openProject("p-1", "project") }
         compose.waitForIdle()
         compose.onNodeWithText("Tasks").assertIsDisplayed()

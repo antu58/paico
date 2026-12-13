@@ -8312,8 +8312,8 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(conversation.pendingWorkspaceActions.map(\.id), ["msg-prop-1"])
         XCTAssertTrue(conversation.pendingWorkerDecisions.isEmpty)
         XCTAssertEqual(conversation.pendingCard?.id, "msg-prop-1")
-        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [], chinese: true).map(\.title), ["工作台配置确认"])
-        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [], chinese: false).map(\.title), ["Workspace configuration confirmation"])
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [], chinese: true).map(\.title), ["修改技能"])
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [], chinese: false).map(\.title), ["Update skill"])
     }
 
     @MainActor func testStage2WorkspaceActionRemoteEndpointsAnd409Handling() async throws {

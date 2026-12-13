@@ -89,8 +89,8 @@ async function run() {
         await screenshot("cards");
         await page.locator(".running-bookmark").click();
         const popover=page.locator(".running-sessions-popover");
-        const group=popover.locator(".running-session-group").filter({hasText:t("文档整理方案","Document organization")});
-        const rows=group.locator(".running-worker-row");
+        const rows=popover.locator(".running-worker-row");
+        await rows.nth(1).waitFor();
         assert.equal(await rows.count(),2);
         await checkBounds(popover);
         await checkBounds(rows.nth(0));
@@ -101,8 +101,8 @@ async function run() {
         await cancel(queue).click();
         await cards.filter({hasText:t("已取消","Canceled")}).waitFor();
         await page.locator(".running-bookmark").click();
-        assert.equal(await cancel(group).count(),1);
-        await cancel(group).click();
+        assert.equal(await cancel(popover).count(),1);
+        await cancel(popover).click();
         await running.waitFor({state:"detached"});
         assert.equal(await page.locator(".worker-card .worker-cancel").count(),0);
         assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-preview-decision");

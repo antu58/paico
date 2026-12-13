@@ -304,6 +304,7 @@ struct BotChat: View {
     @State private var bottomScroll = ChatBottomScroll()
     @State private var scrollRequest = 0
     @FocusState private var composerFocused: Bool
+    @State private var compactComposer = false
 
     var current: Conversation? { state.chatConversation(selected) }
     var sessions: [Conversation] { state.conversations(for: bot.id) }
@@ -607,7 +608,7 @@ struct BotChat: View {
                                 else { MemberAvatar(bot: bot, size: 28) }
                                 VStack(alignment: .leading, spacing: workerOnly ? 5 : 7) {
                                     if !workerOnly {
-                                        HStack(spacing: 6) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
                                             if let source = message.source?.label(p) {
                                                 Text(source)
                                                     .font(.footnote.weight(.medium))
@@ -621,6 +622,7 @@ struct BotChat: View {
                                             if message.user && message.status == "queued" {
                                                 Label(p.text("排队中", "Queued"), systemImage: "clock")
                                                     .font(.caption)
+                                                    .fixedSize()
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .accessibilityIdentifier("skiff-queued-" + message.id)
                                             } else if message.interrupted == true {
@@ -630,6 +632,7 @@ struct BotChat: View {
                                                     .accessibilityIdentifier("skiff-stopped-" + message.id)
                                             }
                                         }
+                                        .padding(.top, message.user ? 0 : 4)
                                     }
                                     if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content)
@@ -672,28 +675,29 @@ struct BotChat: View {
                                     if message.user && message.status == "failed" {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
                                     } else if message.allowsQueuedActions {
-                                        HStack(spacing: 12) {
+                                        MessageActions {
                                             Button {
                                                 Task {
                                                     await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id)
                                                     if selected == session.id { revealLatestReply() }
                                                 }
                                             } label: {
-                                                Label(p.text("立即发送", "Send now"), systemImage: "bolt")
+                                                HStack(spacing: 5) {
+                                                    Image(systemName: "bolt").imageScale(.small)
+                                                    Text(p.text("立即发送", "Send now"))
+                                                }
                                             }
-                                            .foregroundStyle(SkiffTheme.accentText)
+                                            .buttonStyle(MessageActionStyle(.accent))
                                             .accessibilityIdentifier("skiff-queue-interrupt-" + message.id)
 
                                             Button {
                                                 Task { await state.cancelQueuedMessage(sessionID: session.id, messageID: message.id) }
                                             } label: {
-                                                Label(p.text("取消", "Cancel"), systemImage: "xmark")
+                                                Text(p.text("取消", "Cancel"))
                                             }
-                                            .foregroundStyle(SkiffTheme.muted)
+                                            .buttonStyle(MessageActionStyle(.secondary))
                                             .accessibilityIdentifier("skiff-queue-cancel-" + message.id)
                                         }
-                                        .font(.footnote.weight(.medium))
-                                        .buttonStyle(.plain)
                                         .disabled(state.queueActions.contains(message.id))
                                     }
                                     if let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }), ["needs-you", "blocked"].contains(item.status) {
@@ -701,7 +705,8 @@ struct BotChat: View {
                                     }
                                 }
                                 .padding(.horizontal, message.user ? 14 : 0)
-                                .padding(.vertical, message.user ? 11 : 0)
+                                .padding(.top, message.user ? 11 : 0)
+                                .padding(.bottom, message.user ? (message.allowsQueuedActions ? 6 : 11) : 0)
                                 .background(message.user ? SkiffTheme.card : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 .overlay {
@@ -719,6 +724,7 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
+                                .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
                                 if !message.user { Spacer(minLength: 0) }
                             }
                             .background(highlightedMessage == message.id ? SkiffTheme.danger.opacity(0.12) : Color.clear,
@@ -871,7 +877,9 @@ struct BotChat: View {
 
     private var composer: some View {
         let running = runningWork
-        return VStack(spacing: 8) {
+        let showsInterrupt = canSend && current?.active_turn_id?.isEmpty == false
+        let stackActions = compactComposer && showsInterrupt
+        return VStack(spacing: 0) {
             if !attention.isEmpty || !running.isEmpty {
                 HStack(spacing: 8) {
                     if !attention.isEmpty { attentionBookmark }
@@ -882,9 +890,27 @@ struct BotChat: View {
             }
             if let hint = currentMemorySaveHint {
                 memorySaveHintPill(hint)
+                    .padding(.bottom, 8)
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
-            VStack(spacing: 6) {
+            // Preserve the editor's identity and focus when the extra controls
+            // appear. Each button occupies a 44 pt target plus 2 pt spacing.
+            ZStack(alignment: .bottom) {
+                TextField(p.text("发送消息", "Message"), text: draft,
+                          prompt: Text(p.text("发送消息", "Message")).foregroundStyle(SkiffTheme.weak),
+                          axis: .vertical)
+                    .font(.callout)
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1...(stackActions ? 4 : 5))
+                    .textFieldStyle(.plain)
+                    .focused($composerFocused)
+                    .padding(.top, stackActions ? 9 : 12)
+                    .padding(.bottom, stackActions ? 48 : 12)
+                    .padding(.leading, stackActions ? 12 : 46)
+                    .padding(.trailing, stackActions ? 12 : (showsInterrupt ? 138 : 46))
+                    .accessibilityIdentifier("skiff-chat-composer")
+                    .disabled(state.newChatDraft(for: selected)?.submitting == true)
+
                 HStack(alignment: .bottom, spacing: 2) {
                     Menu {
                         Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") {
@@ -927,17 +953,7 @@ struct BotChat: View {
                     .accessibilityLabel(p.text("添加附件", "Add attachments"))
                     .accessibilityIdentifier("skiff-composer-attachments")
 
-                    TextField(p.text("发送消息", "Message"), text: draft,
-                              prompt: Text(p.text("发送消息", "Message")).foregroundStyle(SkiffTheme.weak),
-                              axis: .vertical)
-                        .font(.callout)
-                        .foregroundStyle(SkiffTheme.ink)
-                        .lineLimit(1...5)
-                        .textFieldStyle(.plain)
-                        .focused($composerFocused)
-                        .padding(.vertical, 12)
-                        .accessibilityIdentifier("skiff-chat-composer")
-                        .disabled(state.newChatDraft(for: selected)?.submitting == true)
+                    Spacer(minLength: 0)
 
                     if let session = current, let turn = session.active_turn_id, !turn.isEmpty {
                         if canSend {
@@ -947,7 +963,7 @@ struct BotChat: View {
                                 Image(systemName: "bolt.fill")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(SkiffTheme.ink)
-                                    .frame(width: 30, height: 30)
+                                    .frame(width: 32, height: 32)
                                     .background(SkiffTheme.hover, in: Circle())
                                     .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
                                     .frame(width: 44, height: 44)
@@ -995,9 +1011,9 @@ struct BotChat: View {
                 }
             }
             .padding(4)
-            .linearPanel(SkiffTheme.input, radius: 22, border: composerFocused ? SkiffTheme.accentFocus : SkiffTheme.lineStrong, width: composerFocused ? 1.5 : 1)
-            .shadow(color: Color.black.opacity(0.06), radius: 5, y: 2)
+            .linearPanel(SkiffTheme.input, radius: 22, border: SkiffTheme.lineStrong)
             .frame(maxWidth: 740)
+            .onGeometryChange(for: Bool.self) { $0.size.width < 460 } action: { compactComposer = $0 }
         }
         .animation(.easeInOut(duration: 0.18), value: currentMemorySaveHint)
         .onChange(of: attention.isEmpty) { _, empty in if empty { showingAttention = false } }
@@ -1106,7 +1122,8 @@ struct BotChat: View {
         return Button { showingAttention = true } label: {
             HStack(spacing: 6) {
                 SessionStatusRing(status: .needsYou)
-                Text(p.text("\(count) 项需要你", "\(count) needs you"))
+                    .accessibilityHidden(true)
+                Text(p.text("\(count) 项待处理", "\(count) awaiting action"))
                     .font(.system(size: 12, weight: .medium))
             }
             .padding(.horizontal, 11)
@@ -1114,13 +1131,14 @@ struct BotChat: View {
             .foregroundStyle(SkiffTheme.danger)
             .background(SkiffTheme.dangerBg, in: Capsule())
             .overlay { Capsule().strokeBorder(SkiffTheme.danger.opacity(0.28), lineWidth: 1) }
-            .shadow(color: .black.opacity(0.10), radius: 3, y: 2)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-attention-bookmark")
         .popover(isPresented: $showingAttention, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             VStack(spacing: 0) {
-                SkiffSheetHeader(title: p.text("需要你", "Needs you"), trailing: {
+                SkiffSheetHeader(title: p.text("待处理", "Awaiting action"), trailing: {
                     Button(p.text("完成", "Done")) { showingAttention = false }
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(SkiffTheme.accentText)
@@ -1164,7 +1182,8 @@ struct BotChat: View {
         return Button { showingRunningConversations = true } label: {
             HStack(spacing: 6) {
                 SessionStatusRing(status: .running)
-                Text(p.text("\(count) 个正在运行中", "\(count) running"))
+                    .accessibilityHidden(true)
+                Text(p.text("\(count) 项进行中", "\(count) running"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(SkiffTheme.runningBookmarkInk)
             }
@@ -1172,7 +1191,8 @@ struct BotChat: View {
             .padding(.vertical, 6)
             .background(SkiffTheme.runningBookmarkSurface, in: shape)
             .overlay { shape.strokeBorder(SkiffTheme.runningBookmarkBorder, lineWidth: 1).allowsHitTesting(false) }
-            .shadow(color: .black.opacity(0.10), radius: 3, y: 2)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-running-bookmark")
@@ -1429,6 +1449,61 @@ struct CameraCapture: UIViewControllerRepresentable {
     }
 }
 
+// Keep a comfortable touch target without making short chat controls look
+// like full-page form buttons. Long translations can stack and wrap.
+private struct MessageActions<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8, content: content)
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 2, content: content)
+        }
+    }
+}
+
+private struct MessageActionStyle: ButtonStyle {
+    enum Kind { case primary, secondary, accent, destructive }
+    @Environment(\.isEnabled) private var enabled
+    let kind: Kind
+
+    init(_ kind: Kind) { self.kind = kind }
+
+    private var foreground: Color {
+        switch kind {
+        case .primary: SkiffTheme.onAccent
+        case .secondary: SkiffTheme.inkMuted
+        case .accent: SkiffTheme.accentText
+        case .destructive: SkiffTheme.danger
+        }
+    }
+
+    private var background: Color {
+        switch kind {
+        case .primary: SkiffTheme.accent
+        case .secondary: SkiffTheme.canvas
+        case .accent: SkiffTheme.accent.opacity(0.11)
+        case .destructive: SkiffTheme.dangerBg
+        }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.footnote.weight(kind == .secondary ? .medium : .semibold))
+            .foregroundStyle(foreground)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minWidth: 52, minHeight: 32)
+            .linearPanel(background, radius: 9, border: kind == .secondary ? SkiffTheme.line : .clear)
+            .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.50)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 struct SessionQuestionView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -1438,7 +1513,7 @@ struct SessionQuestionView: View {
         if let relation = card.relation {
             VStack(alignment: .leading, spacing: 10) {
                 Text(p.text("确认项目关系", "Confirm project relationship"))
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(SkiffTheme.ink)
                 if let code = relation.code {
                     Text(code + " " + (relation.existing_name ?? ""))
@@ -1456,16 +1531,18 @@ struct SessionQuestionView: View {
                 if !relation.relation_description.isEmpty {
                     Text(relation.relation_description).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
                 }
-                HStack(spacing: 8) {
+                MessageActions {
                     ForEach((card.fields.first(where: { $0.id == "choice" })?.options ?? []).filter { $0.id != "skip" }) { option in
-                        SkiffPrimaryButton(title: choiceTitle(option), compact: true) {
+                        Button(choiceTitle(option)) {
                             Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: option.id) }
                         }
+                        .buttonStyle(MessageActionStyle(.primary))
                         .disabled(disabled || state.busy)
                     }
-                    SkiffSecondaryButton(title: p.text("取消", "Cancel"), compact: true) {
+                    Button(p.text("取消", "Cancel")) {
                         Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: "skip") }
                     }
+                    .buttonStyle(MessageActionStyle(.secondary))
                     .disabled(disabled || state.busy)
                 }
             }
@@ -1501,14 +1578,6 @@ struct WorkspaceActionCard: View {
 
     private var inFlight: Bool {
         pendingChoice != nil || state.workspaceActionsInFlight.contains(action.proposal_id)
-    }
-
-    private var verb: String {
-        switch action.action {
-        case "update_skill": p.text("修改技能", "Update skill")
-        case "delete_skill": p.text("删除技能", "Delete skill")
-        default: p.text("关停设备智能体", "Disable device agent")
-        }
     }
 
     private var quotedParts: [String] {
@@ -1575,30 +1644,21 @@ struct WorkspaceActionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SkiffTheme.accentText)
-                Text(p.text("工作台配置确认", "Workspace configuration confirmation"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SkiffTheme.accentText)
-                Spacer(minLength: 6)
-                if let status {
-                    let label = statusText(status)
-                    Text(label)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .accessibilityIdentifier("skiff-workspace-action-status-" + action.proposal_id)
-                }
-            }
-
+            let verb = action.displayTitle(chinese: p.chinese)
             Text(targetDisplay.isEmpty ? verb : "\(verb) · \(targetDisplay)")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let status {
+                Text(statusText(status))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .accessibilityIdentifier("skiff-workspace-action-status-" + action.proposal_id)
+            }
+
             if !affectedMembers.isEmpty {
-                Text(p.text("同时挂载于：", "Also mounted by: ") + affectedMembers.joined(separator: p.text("、", ", ")))
+                Text(p.text("涉及的派派：", "Affected Pais: ") + affectedMembers.joined(separator: p.text("、", ", ")))
                     .font(.system(size: 13))
                     .foregroundStyle(SkiffTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1612,7 +1672,7 @@ struct WorkspaceActionCard: View {
             }
 
             if status == nil {
-                HStack(spacing: 8) {
+                MessageActions {
                     Button {
                         submit("confirm")
                     } label: {
@@ -1621,7 +1681,7 @@ struct WorkspaceActionCard: View {
                             Text(p.text("确认", "Confirm"))
                         }
                     }
-                    .buttonStyle(SkiffPrimaryButtonStyle(compact: true))
+                    .buttonStyle(MessageActionStyle(.primary))
                     .disabled(disabled || inFlight)
                     .accessibilityIdentifier("skiff-workspace-action-confirm-" + action.proposal_id)
 
@@ -1633,7 +1693,7 @@ struct WorkspaceActionCard: View {
                             Text(p.text("取消", "Cancel"))
                         }
                     }
-                    .buttonStyle(SkiffSecondaryButtonStyle(compact: true, fill: SkiffTheme.canvas))
+                    .buttonStyle(MessageActionStyle(.secondary))
                     .disabled(disabled || inFlight)
                     .accessibilityIdentifier("skiff-workspace-action-cancel-" + action.proposal_id)
                 }
@@ -1688,7 +1748,7 @@ struct WorkerDecisionCard: View {
             }
             .font(.system(size: 12))
             Text(decision.title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if let status {
@@ -1715,7 +1775,7 @@ struct WorkerDecisionCard: View {
                 }
                 if decision.allow_custom_input == true {
                     let placeholder = p.text("补充说明（可选）", "Additional note (optional)")
-                    SkiffInputFrame(minHeight: 38, fill: SkiffTheme.canvas) {
+                    SkiffInputFrame(minHeight: 44, fill: SkiffTheme.canvas) {
                         TextField(placeholder, text: $customInput, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
                             .font(.system(size: 13.5))
                             .foregroundStyle(SkiffTheme.ink)
@@ -1724,11 +1784,8 @@ struct WorkerDecisionCard: View {
                             .accessibilityIdentifier("skiff-worker-decision-input-" + decision.question_id)
                     }
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { options }.fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 8) { options }
-                }
-                .disabled(submitting || state.busy)
+                MessageActions { options }
+                    .disabled(submitting || state.busy)
             }
         }
         .padding(14)
@@ -1752,11 +1809,11 @@ struct WorkerDecisionCard: View {
     @ViewBuilder private var options: some View {
         ForEach(decision.optionsIncludingCancellation(cancelLabel: p.text("取消任务", "Cancel task"))) { option in
             if option.style == "primary" {
-                optionButton(option).buttonStyle(SkiffPrimaryButtonStyle(compact: true))
+                optionButton(option).buttonStyle(MessageActionStyle(.primary))
             } else if option.style == "danger" {
-                optionButton(option).buttonStyle(SkiffDangerButtonStyle(compact: true, solid: false))
+                optionButton(option).buttonStyle(MessageActionStyle(.destructive))
             } else {
-                optionButton(option).buttonStyle(SkiffSecondaryButtonStyle(compact: true, fill: SkiffTheme.canvas))
+                optionButton(option).buttonStyle(MessageActionStyle(.secondary))
             }
         }
     }
@@ -1787,21 +1844,23 @@ struct GroupQuestionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(p.text("确认创建项目组", "Confirm new project group"))
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
             SkiffTextField(placeholder: p.text("名称", "Name"), text: $name, fill: SkiffTheme.canvas)
             ForEach(state.workspace.projects.filter { $0.group_id == nil }) { project in
                 Toggle((project.code ?? "") + " " + project.name, isOn: Binding(get: { projects.contains(project.id) }, set: { if $0 { projects.insert(project.id) } else { projects.remove(project.id) } }))
                     .font(.system(size: 13.5))
             }
-            HStack(spacing: 8) {
-                SkiffPrimaryButton(title: p.text("确认", "Confirm"), compact: true) {
+            MessageActions {
+                Button(p.text("确认", "Confirm")) {
                     Task { _ = await state.answerGroupQuestion(sessionID: sessionID, name: name, description: card.description, projects: projects.sorted(), messageID: messageID) }
                 }
+                .buttonStyle(MessageActionStyle(.primary))
                 .disabled(disabled || state.busy || (name.isEmpty && projects.isEmpty))
-                SkiffSecondaryButton(title: p.text("取消", "Cancel"), compact: true) {
+                Button(p.text("取消", "Cancel")) {
                     Task { _ = await state.answerGroupQuestion(sessionID: sessionID, confirm: false, messageID: messageID) }
                 }
+                .buttonStyle(MessageActionStyle(.secondary))
                 .disabled(disabled || state.busy)
             }
         }
@@ -1821,7 +1880,7 @@ struct ExecutionRouteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(p.text("选择设备", "Choose device"))
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
             let options = route.options ?? state.workspace.nodes.filter {
                 $0.supportsAgents && $0.online && $0.readyWorkerEngine != nil
@@ -1848,7 +1907,8 @@ struct ExecutionRouteView: View {
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(SkiffTheme.muted)
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 40)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
                 .linearPanel(SkiffTheme.canvas, radius: 8)
             }
             if online.isEmpty {
@@ -1859,14 +1919,16 @@ struct ExecutionRouteView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            HStack(spacing: 8) {
-                SkiffPrimaryButton(title: p.text("确认执行", "Confirm execution"), compact: true) {
+            MessageActions {
+                Button(p.text("确认执行", "Confirm execution")) {
                     Task { _ = await state.confirmExecution(sessionID: sessionID, nodeID: selected, authorizedDirectory: directory, messageID: messageID) }
                 }
+                .buttonStyle(MessageActionStyle(.primary))
                 .disabled(disabled || state.busy || !online.contains { $0.id == selected })
-                SkiffSecondaryButton(title: p.text("取消", "Cancel"), compact: true) {
+                Button(p.text("取消", "Cancel")) {
                     Task { _ = await state.confirmExecution(sessionID: sessionID, confirm: false, messageID: messageID) }
                 }
+                .buttonStyle(MessageActionStyle(.secondary))
                 .disabled(disabled || state.busy)
             }
         }
@@ -1982,7 +2044,8 @@ struct SessionWorkerCard: View {
                 TaskStatusBadge(status: worker.status)
                 if worker.executing {
                     Button { Task { _ = await state.cancelWorker(workerID: worker.id) } } label: {
-                        Image(systemName: "xmark").font(.caption).foregroundStyle(SkiffTheme.muted).frame(width: 34, height: 40)
+                        Image(systemName: "xmark").font(.caption).foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(state.busy)
@@ -2020,7 +2083,7 @@ struct FailedMessageActions: View {
                 } label: {
                     Label(p.text("重试", "Retry"), systemImage: "arrow.clockwise")
                 }
-                .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
+                .buttonStyle(MessageActionStyle(.secondary))
                 .disabled(disabled || state.busy)
             }
         }
@@ -2035,21 +2098,21 @@ private struct PendingItemCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(item.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
             if !item.description.isEmpty { Text(item.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
-            HStack(spacing: 10) {
-                SkiffPrimaryButton(title: p.text("确认", "Confirm")) {
+            MessageActions {
+                Button(p.text("确认", "Confirm")) {
                     Task { _ = await state.updateItem(item, status: "done", decision: p.text("确认", "Confirmed")) }
                 }
+                .buttonStyle(MessageActionStyle(.primary))
                 .disabled(state.busy)
                 NavigationLink { ItemDetail(item: item) } label: {
                     Text(p.text("查看详情", "View details"))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(SkiffTheme.accentText)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                 }
+                .buttonStyle(MessageActionStyle(.secondary))
+                .accessibilityIdentifier("skiff-pending-item-details-" + item.id)
             }
         }
-        .padding(14)
+        .padding([.top, .horizontal], 14)
+        .padding(.bottom, 8)
         .linearPanel(SkiffTheme.card, radius: 12)
     }
 }

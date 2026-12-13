@@ -49,7 +49,6 @@ import {
 import {
   Avatar,
   AvatarPicker,
-  Dot,
   Empty,
   Field,
   IconButton,
@@ -111,8 +110,8 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   const t=(zh:string,en:string)=>lang==="en"?en:zh;
   const run=async(action:()=>Promise<boolean>)=>{setBusy(true);try{await action();}finally{setBusy(false);}};
   return <div className="question-card">
-    {route.status!=="ready"&&options.length>0&&<QuestionOptions field={{id:"execution_node",label:t("请选择设备","Choose a device"),mode:"single",options:options.map(n=>({id:n.id,label:nodeNameForId(nodes,n.id,n.name,lang),online:n.online,recommended:n.recommended})),custom_input:false}} selected={selected} setSelected={value=>{setSelected(value);setPath("");}} custom={custom} setCustom={setCustom} disabled={disabled||busy} lang={lang}/>}
-    {node&&node!=="cloud"&&node!=="node-cloud"&&<Field label={t("本次执行目录（可选）","Execution directory (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
+    {route.status!=="ready"&&options.length>0&&<QuestionOptions field={{id:"execution_node",label:t("选择设备","Choose a device"),mode:"single",options:options.map(n=>({id:n.id,label:nodeNameForId(nodes,n.id,n.name,lang),online:n.online,recommended:n.recommended})),custom_input:false}} selected={selected} setSelected={value=>{setSelected(value);setPath("");}} custom={custom} setCustom={setCustom} disabled={disabled||busy} lang={lang}/>}
+    {node&&node!=="cloud"&&node!=="node-cloud"&&<Field label={t("工作文件夹（可选）","Working folder (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
     <div className="actions">
       {(node||route.node_id)&&<button className="secondary" onClick={()=>openNode(node||route.node_id!)}>{t("查看设备","View device")}</button>}
       {!disabled&&<button className="secondary" disabled={busy} onClick={()=>void run(cancel)}>{t("取消","Cancel")}</button>}
@@ -223,6 +222,7 @@ export function ItemCard({
       {item.status === "needs-you" ? (
         item.question_card ? (
           <ItemQuestion
+            lang={lang}
             card={item.question_card}
             submit={(decision) =>
               mutate({
@@ -752,13 +752,10 @@ export function BotView({
           >
             <PanelLeftOpen size={19} />
           </button>
-          <Avatar bot={bot} size={34} />
           <div className="chat-heading">
             <strong>{memberDisplayName(bot,lang)}</strong>
-            {session?.connector_kind ? <SessionChannel session={session} lang={lang}/> :
-              <span><Dot /> {lang==="zh"?"在线":"Online"}</span>}
+            {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
           </div>
-          <div className="topbar-divider" />
           <select
             className="session-select"
             aria-label={lang === "zh" ? "切换会话" : "Switch chat"}
@@ -845,7 +842,7 @@ export function BotView({
                         setSending(true);
                         try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
                         finally { setSending(false); }
-                      }}>{lang === "zh" ? "重试原消息" : "Retry message"}</button>}
+                      }}>{lang === "zh" ? "重试" : "Retry"}</button>}
                     </div>}
                   </div>
                   {m.source ? (
@@ -895,7 +892,7 @@ export function BotView({
                           className="secondary"
                           onClick={() => openProject(m.created_project_id!)}
                         >
-                          打开项目
+                          {lang==="zh"?"打开项目":"Open project"}
                         </button>
                       )}
                     {m.created_group_id &&
@@ -906,7 +903,7 @@ export function BotView({
                           className="secondary"
                           onClick={() => openGroup(m.created_group_id!)}
                         >
-                          打开项目组
+                          {lang==="zh"?"打开项目组":"Open group"}
                         </button>
                       )}
                     {m.execution_route && !m.card_status && (

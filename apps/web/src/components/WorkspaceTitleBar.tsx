@@ -7,7 +7,7 @@ import { WindowControls } from "./WindowControls";
 import type { DesktopBridge } from "../desktop";
 import type { ResolvedTheme } from "../preferences";
 import { AppIcon } from "./AppIcon";
-import { Avatar, IconButton } from "./ui";
+import { IconButton } from "./ui";
 import { SessionChannel } from "./SessionChannel";
 import { SessionStatusRing } from "./SessionStatusRing";
 
@@ -69,7 +69,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
                 <button type="button" className="session-tab-close" aria-label={`${zh ? "关闭会话" : "Close chat"} ${title}`} title={zh ? "关闭会话" : "Close chat"} onClick={() => closeSession(session.session_id)}><X size={14} strokeWidth={1.6} /></button>
               </div>;
             })}
-            {!tabs.length && <span className="titlebar-current-member"><Avatar bot={bot} size={18} />{memberDisplayName(bot,lang)}</span>}
+            {!tabs.length && <span className="titlebar-current-member">{memberDisplayName(bot,lang)}</span>}
           </div>
           <div className="workspace-titlebar-actions">
             <IconButton label={zh ? "新建会话" : "New chat"} onClick={newSession}><Plus size={18} strokeWidth={1.6} /></IconButton>

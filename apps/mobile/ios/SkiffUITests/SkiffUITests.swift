@@ -739,6 +739,8 @@ final class SkiffUITests: XCTestCase {
                     return (left + right) / 2
                 }
                 XCTAssertTrue(attention.isHittable)
+                XCTAssertTrue(attention.label.contains(zh ? "1 项待处理" : "1 awaiting action"))
+                XCTAssertGreaterThanOrEqual(attention.frame.height, 44)
                 XCTAssertFalse(running.exists)
                 XCTAssertEqual(attention.frame.midX, composerMidX(), accuracy: 2)
                 screenshot("Directed messages attention pill " + suffix)
@@ -749,6 +751,12 @@ final class SkiffUITests: XCTestCase {
                 screenshot("Attention list " + suffix)
                 app.buttons[zh ? "完成" : "Done"].tap()
                 XCTAssertFalse(running.exists, "The research worker belongs to another conversation")
+                let details = app.buttons["skiff-pending-item-details-follow-up-list"]
+                XCTAssertTrue(details.isEnabled && details.isHittable)
+                details.tap()
+                XCTAssertTrue(app.staticTexts[zh ? "待确认事项" : "Decision"].waitForExistence(timeout: 5))
+                app.buttons["skiff-nav-back"].firstMatch.tap()
+                XCTAssertTrue(details.waitForExistence(timeout: 5))
                 app.terminate()
             }
         }
@@ -796,6 +804,8 @@ final class SkiffUITests: XCTestCase {
             let canceled = cancel.firstMatch
             XCTAssertTrue(canceled.waitForExistence(timeout: 5))
             XCTAssertEqual(cancel.count, 2)
+            XCTAssertGreaterThanOrEqual(canceled.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(sendNow.firstMatch.frame.height, 44)
             if !canceled.isHittable { app.swipeUp() }
             screenshot("Chat queue waiting " + suffix)
             canceled.tap()
@@ -1629,7 +1639,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(busy.waitForExistence(timeout: 8))
             busy.tap()
             XCTAssertTrue(running.waitForExistence(timeout: 8))
-            XCTAssertTrue(running.label.contains(en ? "2 running" : "2 个正在运行中"))
+            XCTAssertTrue(running.label.contains(en ? "2 running" : "2 项进行中"))
             running.tap()
             let queued = app.descendants(matching: .any)["skiff-running-worker-preview-worker-queued"].firstMatch
             let executing = app.descendants(matching: .any)["skiff-running-worker-preview-worker-running"].firstMatch
@@ -1654,7 +1664,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(thinking.waitForExistence(timeout: 4))
             XCTAssertEqual(thinking.label, en ? "Thinking" : "正在思考")
             XCTAssertFalse(app.staticTexts[en ? "Replying" : "回复中"].exists)
-            XCTAssertTrue(running.label.contains(en ? "2 running" : "2 个正在运行中"))
+            XCTAssertTrue(running.label.contains(en ? "2 running" : "2 项进行中"))
             screenshot("Thinking before first token " + suffix)
             XCTAssertTrue(thinking.waitForNonExistence(timeout: 10))
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", en ? "Working on" : "正在处理")).firstMatch.waitForExistence(timeout: 5))

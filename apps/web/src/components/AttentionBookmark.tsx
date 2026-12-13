@@ -5,7 +5,6 @@ import type { AttentionEntry } from "../api/attention";
 import type { Lang } from "../preferences";
 import { Popover } from "./overlays";
 import { Avatar } from "./ui";
-import { SessionStatusRing } from "./SessionStatusRing";
 
 export function AttentionBookmark({entries, bots, lang, openEntry}: {
   entries: readonly AttentionEntry[];
@@ -15,10 +14,10 @@ export function AttentionBookmark({entries, bots, lang, openEntry}: {
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const label = lang === "zh" ? entries.length + " 个需要你" : entries.length + " needs you";
+  const label = lang === "zh" ? entries.length + " 项待处理" : entries.length + " awaiting action";
   return <>
     <button ref={anchor} type="button" className="attention-bookmark" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <SessionStatusRing session={{status:"idle",needs_you:true,has_unread:false}} lang={lang}/>{label}
+      {label}
     </button>
     {open && <Popover anchor={anchor} label={label} placement="above-center" className="attention-popover" close={() => setOpen(false)}>
       {entries.map(entry => {

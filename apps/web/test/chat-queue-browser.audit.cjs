@@ -73,6 +73,12 @@ async function flow(page,theme,lang,prefix) {
   assert.equal(await input.inputValue(),"");
   await queued(nextText).scrollIntoViewIfNeeded();
   await inside(queued(nextText));await inside(queued(nextText).getByRole("button",{name:t("立即发送","Send now")}));
+  const actions = queued(nextText).locator(".queue-actions button");
+  const minHeight = await page.evaluate(() => matchMedia("(pointer: coarse), (max-width: 767px)").matches ? 44 : 30);
+  for (const button of await actions.all()) {
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= minHeight, JSON.stringify(box));
+  }
   await snap("queued");
   await queued(cancelText).getByRole("button",{name:t("取消","Cancel"),exact:true}).click();
   await queued(cancelText).waitFor({state:"detached"});

@@ -56,7 +56,7 @@ async function checkPills(page, count) {
       return { radius: parseFloat(s.borderBottomLeftRadius), edge: parseFloat(s.borderBottomWidth), shadow: s.boxShadow };
     });
     assert.ok(style.radius >= bounds.at(-1).height / 2, "Rounded lower corners");
-    assert.ok(style.edge >= 1 && style.shadow !== "none", "Complete border and shadow");
+    assert.ok(style.edge >= 1 && style.shadow === "none", "Flat status button with a thin border");
   }
   const first = bounds[0], last = bounds.at(-1);
   assert.ok(Math.abs((first.x + last.right) - (composer.x + composer.right)) <= 3, "Pills centered over the composer");
@@ -101,7 +101,11 @@ async function flow(page, platform, lang, theme, width) {
     assert.equal(subset, 2);
     const emptyProject = grid.locator(".project-card").filter({ hasText: "PaiCo Server" });
     assert.equal(await emptyProject.locator(".project-active-tasks").count(), 0);
-    assert.ok((await frame(emptyProject)).height < (await frame(card)).height);
+    // The desktop grid aligns card bottoms within a row. Single-column cards fit their content.
+    const emptyHeight = (await frame(emptyProject)).height;
+    const activeHeight = (await frame(card)).height;
+    if (width < 768) assert.ok(emptyHeight < activeHeight);
+    else assert.equal(emptyHeight, activeHeight);
     const cardBox = await frame(card);
     for (const task of await card.locator(".project-task-card").all()) {
       const box = await frame(task);

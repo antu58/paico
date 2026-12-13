@@ -15,8 +15,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -111,8 +109,6 @@ internal fun ChatComposer(
     val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
     val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
     val target = Selection(conversation.botId, conversation.id)
-    val interactions = remember(target) { MutableInteractionSource() }
-    val focused by interactions.collectIsFocusedAsState()
     val focusRequester = remember(target) { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val request = model.composerFocusRequest?.takeIf { it.target == target }
@@ -150,7 +146,7 @@ internal fun ChatComposer(
                     if (attention.isNotEmpty()) {
                         val tint = linear.danger
                         ActivityPill(
-                            model.t("${attention.size} 项需要你", if (attention.size == 1) "1 needs you" else "${attention.size} need you"),
+                            model.t("${attention.size} 项待处理", "${attention.size} awaiting action"),
                             "attention-bookmark", linear.dangerSurface, tint.copy(alpha = 0.34f), tint,
                             onClick = { showAttention = true }
                         ) {
@@ -161,7 +157,7 @@ internal fun ChatComposer(
                     }
                     if (running.isNotEmpty()) {
                         ActivityPill(
-                            model.t("${running.size} 个正在运行中", "${running.size} running"),
+                            model.t("${running.size} 项进行中", "${running.size} running"),
                             "running-bookmark", linear.runningBookmarkSurface, linear.runningBookmarkBorder, linear.runningBookmarkInk,
                             onClick = { showRunning = true }
                         ) {
@@ -177,10 +173,7 @@ internal fun ChatComposer(
                 Modifier.fillMaxWidth().testTag("composer-frame"),
                 shape = LinearTokens.xl,
                 color = if (linear.dark) linear.panel else linear.canvas,
-                border = BorderStroke(
-                    if (focused) 1.5.dp else 1.dp,
-                    if (focused) linear.link else linear.strongBorder
-                ),
+                border = BorderStroke(1.dp, linear.strongBorder),
                 tonalElevation = 0.dp
             ) {
                 Column(Modifier.padding(3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -201,7 +194,6 @@ internal fun ChatComposer(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
                                 maxLines = maxDraftLines,
-                                interactionSource = interactions,
                                 textStyle = inputStyle.copy(color = linear.ink),
                                 cursorBrush = SolidColor(LinearTokens.accent),
                                 decorationBox = { field ->
@@ -278,7 +270,7 @@ internal fun ChatComposer(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 colors = ButtonDefaults.textButtonColors(contentColor = linear.link, disabledContentColor = linear.weak)
                             ) {
-                                Text(model.t("打断并发送", "Interrupt"), style = MaterialTheme.typography.labelMedium)
+                                Text(model.t("打断并发送", "Interrupt"), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -309,7 +301,7 @@ internal fun ChatComposer(
                         val title = when {
                             c != null -> c.title
                             message.question_card?.workspace_action != null ->
-                                model.t("工作台配置确认", "Workspace configuration confirmation")
+                                workspaceActionHeading(model, message.question_card, message.question_card.workspace_action)
                             else -> message.question_card?.worker_decision?.title
                                 ?: message.question_card?.title?.takeIf { it.isNotBlank() }
                                 ?: model.workspace.items.firstOrNull { it.id == message.item_id }?.title
@@ -400,17 +392,17 @@ private fun ActivityPill(
         shape = CircleShape,
         color = surface,
         border = BorderStroke(1.dp, border),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {
         Row(
             Modifier.testTag(tag).clickable(onClick = onClick)
-                .heightIn(min = 28.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                .heightIn(min = 32.dp).padding(horizontal = 11.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             icon()
-            Text(label, color = ink, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+            Text(label, color = ink, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }

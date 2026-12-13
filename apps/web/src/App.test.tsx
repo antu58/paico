@@ -2404,7 +2404,7 @@ describe("project activity and directed messages", () => {
     const rows = [...host.querySelectorAll<HTMLElement>(".user-message")];
     expect(rows.map(row => row.querySelector(".failed-turn [role=status]")?.textContent)).toEqual(Array(3).fill("Could not send"));
     const retries = rows.map(row => row.querySelector<HTMLButtonElement>(".failed-turn button"));
-    expect(retries.map(button => button?.textContent)).toEqual([undefined, "Retry message", "Retry message"]);
+    expect(retries.map(button => button?.textContent)).toEqual([undefined, "Retry", "Retry"]);
     const mutate = vi.spyOn(api, "mutate");
     await click(retries[1]!);
     expect(mutate).toHaveBeenCalledWith({type:"session.retry", session_id:chat.session_id, message_id:"release-forward"});
@@ -2468,7 +2468,7 @@ describe("composer activity bookmark", () => {
     expect(findSession("开发派派","Dev running").querySelector('.sidebar-status-mark[data-status="running"]')).not.toBeNull();
     expect(bookmark()).toBeNull();
     await click(findSession("开发派派","Dev running"));
-    expect(bookmark()?.getAttribute("aria-label")).toBe("1 个正在运行中");
+    expect(bookmark()?.getAttribute("aria-label")).toBe("1 项进行中");
     await click(bookmark()!);
     await click(compose("开发派派"));
     expect(host.querySelector(".composer")).not.toBeNull();
@@ -2488,8 +2488,9 @@ describe("composer activity bookmark", () => {
     fixture.collaborations = [order,{...order,id:"one-way",title:"One-way notice",expect_reply:false}];
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
-    expect(bookmark()?.getAttribute("aria-label")).toBe("2 个正在运行中");
-    expect(bookmark()?.querySelector('[data-status="running"]')).not.toBeNull();
+    expect(bookmark()?.getAttribute("aria-label")).toBe("2 项进行中");
+    expect(bookmark()?.textContent).toBe("2 项进行中");
+    expect(bookmark()?.querySelector("svg")).toBeNull();
     await click(bookmark()!);
     expect(popover()?.querySelectorAll(".running-worker-row")).toHaveLength(1);
     const link = popover()?.querySelector<HTMLButtonElement>(".running-session-item")!;
@@ -2499,7 +2500,7 @@ describe("composer activity bookmark", () => {
     expect(popover()?.textContent).not.toContain("One-way notice");
     await click(link);
     expect(selected()).toBe(target.session_id);
-    expect(bookmark()?.getAttribute("aria-label")).toBe("1 个正在运行中");
+    expect(bookmark()?.getAttribute("aria-label")).toBe("1 项进行中");
     expect(popover()).toBeNull();
     await click(bookmark()!);
     expect(popover()?.querySelector(".running-session-item")).toBeNull();
@@ -3442,7 +3443,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     expect(card(drawer(),"task-preview-release").textContent).toContain("执行中");
     await click(card(drawer(),"task-preview-config").querySelector<HTMLButtonElement>(".structured-task-link")!);
     expect(selected()).toBe("session-workspace-stage2");
-    expect(host.querySelector(".workspace-action-card")?.textContent).toContain("同时挂载于：研究员、项目经理");
+    expect(host.querySelector(".workspace-action-card")?.textContent).toContain("涉及的派派：研究员、项目经理");
   });
   it.each([false,true])("reopens done and canceled tasks from history without duplicates or lost activity (desktop=%s)",async(electron)=>{
     if(electron)bridge.desktop={isDesktop:true,hostname:"Local",appVersion:"0.1.0",runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac"})} as unknown as DesktopBridge;

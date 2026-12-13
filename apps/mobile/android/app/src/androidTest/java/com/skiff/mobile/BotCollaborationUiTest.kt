@@ -101,7 +101,7 @@ class BotCollaborationUiTest {
             capture(stage)
         }
         val attention = compose.onNodeWithTag("attention-bookmark")
-        attention.assertTextContains(t("2 项需要你", "2 need you")).performClick()
+        attention.assertTextContains(t("2 项待处理", "2 awaiting action")).performClick()
         compose.onNodeWithTag("attention-local-card").performClick()
         compose.onNodeWithText(decisionTitle).assertIsDisplayed()
         attention.performClick()
@@ -142,7 +142,7 @@ class BotCollaborationUiTest {
         input.assertTextContains(inquiry)
         compose.onNodeWithTag("composer-send").assertIsEnabled().performClick()
         compose.waitUntil(10000) { asked && !model.busy && model.book.sessions.single { it.id == "s-1"}.messages.any { it.text == answer} }
-        attention.assertTextContains(t("2 项需要你", "2 need you"))
+        attention.assertTextContains(t("2 项待处理", "2 awaiting action"))
         compose.runOnIdle { status = "completed"; workerDone = true; model.refresh() }
         compose.waitUntil(10000) { !model.busy && model.book.sessions.single { it.id == "s-1"}.messages.last().text == receipt }
         assertEquals("s-1", model.viewedConversation)

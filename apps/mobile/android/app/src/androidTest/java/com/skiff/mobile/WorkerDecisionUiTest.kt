@@ -83,6 +83,7 @@ class WorkerDecisionUiTest {
                 val decision = model.book.sessions.single { it.id == id }.messages.single().question_card!!.worker_decision!!
                 assertTrue(decision.options.none { it.isCancellation })
             }
+            compose.onAllNodesWithText("Mac Studio").assertCountEquals(1)
             val cancel = compose.onNodeWithTag("worker-decision-option-cancel")
             cancel.assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithText(t("取消任务", "Cancel task")).assertIsDisplayed()

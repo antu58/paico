@@ -41,3 +41,16 @@ it("keeps the origin card but routes one-way confirmation only to the recipient"
   expect(attentionEntries({...previewSeed(),sessions:[{...origin,messages:[card(false)]},target],collaborations:[{...order,expect_reply:false}]}, "en")
     .map(entry => entry.session)).toEqual(["to"]);
 });
+
+it("names the requested change in the attention list without exposing internal configuration terms", () => {
+  const state = previewSeed();
+  const session = emptySession("review", state.bots[0].bot_id);
+  session.messages = (["update_skill", "delete_skill", "disable_device_agent"] as const).map(action => ({
+    message_id: action, role: "assistant", created_at: new Date().toISOString(), content: "",
+    question_card: {kind: "worker-decision", workspace_action: {action, proposal_id: action, target_id: "example"}},
+  }));
+  state.sessions = [session];
+  state.collaborations = [];
+  expect(attentionEntries(state, "zh").map(entry => entry.title)).toEqual(["修改技能", "删除技能", "关停设备智能体"]);
+  expect(attentionEntries(state, "en").map(entry => entry.title)).toEqual(["Update skill", "Delete skill", "Disable device agent"]);
+});

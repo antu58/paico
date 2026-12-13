@@ -28,7 +28,18 @@ async function verify(browser, lang, theme) {
     const composer = page.locator(".composer textarea");
     await composer.waitFor();
     const draft = "确认上线前的设备与各平台负责人。\nPlease verify the full release checklist before publishing.";
+    const frame = () => page.locator(".composer").evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.borderColor, style.boxShadow];
+    });
+    await composer.blur();
+    const idle = await frame();
     await composer.fill(draft);
+    assert.deepEqual(await frame(), idle, "No extra focus ring or shadow while typing");
+    const header = page.locator(".compact-chat-heading");
+    await header.locator(".chat-heading strong").waitFor();
+    assert.equal(await header.locator(".avatar, .status-dot").count(), 0);
+    assert.doesNotMatch(await header.locator(".chat-heading").innerText(), /在线|Online/);
     const inside = async locator => {
       const {width,height} = page.viewportSize();
       const box = await locator.boundingBox();
@@ -40,7 +51,7 @@ async function verify(browser, lang, theme) {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
     const scroll = page.locator(".chat-scroll");
-    for (const [width,height] of [[390,480],[320,320],[768,560],[1024,680],[390,844]]) {
+    for (const [width,height] of [[390,480],[624,448],[320,320],[768,560],[1024,680],[390,844]]) {
       await resize(width,height);
       await page.waitForFunction(() => {
         const list = document.querySelector(".chat-scroll");

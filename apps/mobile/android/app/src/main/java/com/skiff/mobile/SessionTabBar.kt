@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,20 +111,14 @@ internal fun SessionTabBar(
     }
     TabletPaneTopBar(Modifier.testTag("session-tab-bar")) {
         if (tabs.entries.isEmpty()) {
-            Row(
+            Text(
+                model.memberName(member),
                 Modifier.weight(1f).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, 20.dp)
-                Text(
-                    model.memberName(member),
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = linear.secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                style = MaterialTheme.typography.titleMedium,
+                color = linear.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         } else {
             val edge = linear.navigation
             LazyRow(
@@ -145,6 +140,9 @@ internal fun SessionTabBar(
                     val draft = model.sessionDraft(tab)
                     val session = sessions[tab.conversation] ?: draft?.render() ?: return@itemsIndexed
                     val active = tab == tabs.active
+                    val read = draft == null &&
+                        sessionRingState(session.status, session.needsYou, session.unread) == SessionRingState.CompletedRead
+                    val readLabel = SessionRingState.CompletedRead.label(model.display.english())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (index > 0 && !active && tabs.entries[index - 1] != tabs.active) {
                             Box(Modifier.width(1.dp).height(16.dp).background(linear.hairline))
@@ -155,12 +153,13 @@ internal fun SessionTabBar(
                                 .clip(LinearTokens.md)
                                 .background(if (active) linear.selected else Color.Transparent)
                                 .testTag("session-tab-${session.id}")
+                                .semantics { if (read) stateDescription = readLabel }
                                 .selectable(selected = active, onClick = { onSelect(tab) }, role = Role.Tab)
                                 .padding(start = 9.dp, end = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (draft == null) SessionStatusRing(model, session)
+                            if (draft == null && !read) SessionStatusRing(model, session)
                             Row(
                                 Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,

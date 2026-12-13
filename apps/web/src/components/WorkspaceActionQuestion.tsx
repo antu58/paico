@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Settings2, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import type { Message, QuestionCard, Workspace } from "../api/models";
+import { workspaceActionLabel } from "../api/attention";
 import { nodeDisplayName } from "../api/nodeNames";
 
 export function WorkspaceActionQuestion({card, status, state, lang, disabled, submit}:{
@@ -17,22 +18,22 @@ export function WorkspaceActionQuestion({card, status, state, lang, disabled, su
   const target=action.action==="disable_device_agent"
     ? [node?nodeDisplayName(node,lang):quoted[0],agent?.name||agent?.kind||quoted[1]].filter(Boolean).join(" · ")
     : skill?.name||quoted[0];
-  const verb=action.action==="update_skill"?(zh?"修改技能":"Update skill"):action.action==="delete_skill"?(zh?"删除技能":"Delete skill"):(zh?"关停设备智能体":"Disable device agent");
+  const verb = workspaceActionLabel(action.action, lang);
   const names=action.affected_members||[];
   const answer=async(choice:"confirm"|"cancel")=>{
     if(pending||status||disabled)return;
     setPending(choice);setError("");
     try{await submit(choice,setError);}finally{setPending(null);}
   };
-  return <section className="question-card worker-decision-card workspace-action-card" aria-label={zh?"工作台配置确认":"Workspace configuration confirmation"}>
-    <header className="worker-decision-header"><span className="worker-decision-badge"><Settings2 size={15}/>{zh?"工作台配置确认":"Workspace configuration confirmation"}</span>
+  return <section className="question-card worker-decision-card workspace-action-card" aria-label={verb}>
+    <header className="worker-decision-header">
+      <h3>{verb}{target&&` · ${target}`}</h3>
       {status&&<small className="card-status">{status==="confirmed"?zh?"已确认":"Confirmed":status==="canceled"?zh?"已取消":"Canceled":zh?"已失效":"Expired"}</small>}
     </header>
     <div className="worker-decision-body">
-      <strong>{verb}{target&&` · ${target}`}</strong>
-      {names.length>0&&<p>{zh?"同时挂载于：":"Also mounted by: "}{names.join(zh?"、":", ")}</p>}
+      {names.length>0&&<p>{zh?"涉及的派派：":"Affected Pais: "}{names.join(zh?"、":", ")}</p>}
       {!status&&action.action==="disable_device_agent"&&<p>{zh?"其他派派或定时任务可能无法再使用此智能体。":"Other Pais or scheduled tasks may lose access to this agent."}</p>}
-      {!status&&action.action==="delete_skill"&&<p>{zh?"将从所有派派移除，已开始的任务保留原版本。":"Removed from all Pais. Running tasks keep their version."}</p>}
+      {!status&&action.action==="delete_skill"&&<p>{zh?"删除后，所有派派都无法再用这项技能。已开始的任务继续使用原版本。":"All Pais will lose this skill. Running tasks will keep their current version."}</p>}
     </div>
     {!status&&<><div className="worker-decision-actions">
       <button className="primary" disabled={disabled||!!pending} onClick={()=>void answer("confirm")}>{pending==="confirm"&&<LoaderCircle size={14} className="worker-decision-spinner"/>}{zh?"确认":"Confirm"}</button>

@@ -148,8 +148,9 @@ async function run() {
       } finally {await download.close();}
       const mobile=await context(theme,390,state);
       try {
-        await mobile.page.locator(".compact-chat-heading .avatar").waitFor();
-        await checkAvatarFrames(mobile.page,".compact-chat-heading .avatar",theme);
+        await mobile.page.locator(".compact-chat-heading .chat-heading strong").waitFor();
+        assert.equal(await mobile.page.locator(".compact-chat-heading :is(.avatar,.status-dot)").count(),0);
+        await checkAvatarFrames(mobile.page,".chat-inner .avatar",theme);
         await shot(mobile.page,theme+"-mobile-header");
         assert.equal(await glCalls(mobile.page),0);
       } finally {await mobile.c.close();}

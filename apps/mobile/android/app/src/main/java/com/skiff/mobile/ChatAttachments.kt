@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +115,41 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
 }
 
 @Composable
+private fun FileGlyph(download: Boolean = false) {
+    val tint = linear.secondary
+    Canvas(Modifier.size(if (download) 17.dp else 20.dp)) {
+        val unit = size.width / 20f
+        val outline = Stroke(1.5f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val icon = Path().apply {
+            if (download) {
+                moveTo(10 * unit, 2 * unit)
+                lineTo(10 * unit, 13 * unit)
+                moveTo(5 * unit, 8 * unit)
+                lineTo(10 * unit, 13 * unit)
+                lineTo(15 * unit, 8 * unit)
+                moveTo(3 * unit, 17 * unit)
+                lineTo(17 * unit, 17 * unit)
+            } else {
+                moveTo(4 * unit, 2 * unit)
+                lineTo(11 * unit, 2 * unit)
+                lineTo(16 * unit, 7 * unit)
+                lineTo(16 * unit, 18 * unit)
+                lineTo(4 * unit, 18 * unit)
+                close()
+                moveTo(11 * unit, 2 * unit)
+                lineTo(11 * unit, 7 * unit)
+                lineTo(16 * unit, 7 * unit)
+                moveTo(7 * unit, 11 * unit)
+                lineTo(13 * unit, 11 * unit)
+                moveTo(7 * unit, 14 * unit)
+                lineTo(11 * unit, 14 * unit)
+            }
+        }
+        drawPath(icon, tint, style = outline)
+    }
+}
+
+@Composable
 internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: List<AttachmentDraft>) {
     if (drafts.isEmpty()) return
     LazyRow(
@@ -131,7 +171,7 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                             if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize(), false)
                             else if (draft.sourceUri != null && draft.uploading) LocalDraftImage(draft.sourceUri, Modifier.fillMaxSize())
                             else if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
-                            else Text("▤", color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                            else FileGlyph()
                         }
                         Column(Modifier.weight(1f)) {
                             Text(draft.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
@@ -168,7 +208,7 @@ internal fun DeviceFileChip(model: AppModel, file: DeviceFileRef, modifier: Modi
         .then(Modifier.padding(7.dp))
     Row(outline.testTag("device-file-chip").semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text("▤", color = linear.secondary)
+        FileGlyph()
         Column(Modifier.weight(1f, fill = false)) {
             Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
             Text("$label · ${cloudStorageBytes(file.size_bytes)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -285,14 +325,14 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                         }
                     }.semantics { contentDescription = model.t("下载并打开 ", "Download and open ") + attachment.filename }
                 ) {
-                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (downloading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
-                        else Text("▤", color = linear.secondary)
+                        else FileGlyph()
                         Column(Modifier.weight(1f)) {
                             Text(attachment.filename, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
                             Text(cloudStorageBytes(attachment.size_bytes), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                         }
-                        Text("↓", color = linear.secondary)
+                        FileGlyph(download = true)
                     }
                 }
             }

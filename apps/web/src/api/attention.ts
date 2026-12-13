@@ -1,5 +1,15 @@
-import type { Item, Message, Workspace } from "./models";
+import type { Item, Message, Workspace, WorkspaceAction } from "./models";
 import type { Lang } from "../preferences";
+
+export function workspaceActionLabel(action: WorkspaceAction["action"], lang: Lang): string {
+  const zh = lang === "zh";
+  switch (action) {
+    case "update_skill": return zh ? "修改技能" : "Update skill";
+    case "delete_skill": return zh ? "删除技能" : "Delete skill";
+    case "disable_device_agent": return zh ? "关停设备智能体" : "Disable device agent";
+    default: return zh ? "确认更改" : "Review change";
+  }
+}
 
 export function hasPendingCard(message: Message): boolean {
   if (message.card_status) return false;
@@ -25,7 +35,7 @@ export function attentionEntries(state: Workspace, lang: Lang): AttentionEntry[]
     for (const m of session.messages) {
       const base = {session: session.session_id, bot: session.bot_id, message: m.message_id};
       if (hasPendingCard(m)) {
-        const title = m.question_card?.workspace_action ? (lang==="zh"?"工作台配置确认":"Workspace configuration confirmation") : m.question_card?.worker_decision?.title || m.question_card?.title ||
+        const title = m.question_card?.workspace_action ? workspaceActionLabel(m.question_card.workspace_action.action, lang) : m.question_card?.worker_decision?.title || m.question_card?.title ||
           (m.execution_route ? (lang === "zh" ? "确认执行任务" : "Review task") : session.title);
         entries.push({...base, key: m.message_id, title});
         targets.add(session.session_id);

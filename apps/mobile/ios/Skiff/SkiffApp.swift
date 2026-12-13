@@ -1343,8 +1343,11 @@ struct TabletChatWorkspace: View {
             ZStack(alignment: .trailing) {
                 Group {
                     if let active = tabs.active, let bot = activeBot {
-                        BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false)
-                            .id(active)
+                        // Keep task details inside the active conversation pane.
+                        NavigationStack {
+                            BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false)
+                        }
+                        .id(active)
                     } else {
                         ChatEmptyGuide(bot: activeBot, canCreate: activeBot != nil && !state.busy) {
                             if let bot = activeBot { create(for: bot.id) }
@@ -1422,10 +1425,13 @@ struct SessionTabBar: View {
                         if let conversation = state.chatConversation(tab.sessionID) {
                             let active = tabs.active == tab
                             let temporary = state.newChatDraft(for: tab.sessionID) != nil
+                            let status = SessionRingState(status: conversation.status, needsYou: conversation.needs_you, unread: conversation.unread)
                             HStack(spacing: 2) {
                                 Button { state.revealConversation(tab.sessionID); tabs.open(tab, temporary: temporary) } label: {
                                     HStack(spacing: 6) {
-                                        if !temporary { SessionStatusRing(conversation: conversation) }
+                                        if !temporary && (status == .running || status == .needsYou) {
+                                            SessionStatusRing(status: status).accessibilityHidden(true)
+                                        }
                                         Text([state.isPendingNewChat(tab.sessionID) ? p.text("草稿", "Draft") : conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
                                             .font(.footnote.weight(active || conversation.unread ? .semibold : .regular))
                                             .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
@@ -1437,6 +1443,7 @@ struct SessionTabBar: View {
                                     .contentShape(Rectangle())
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
+                                .accessibilityValue(temporary ? "" : status.accessibilityLabel(p))
                                 .accessibilityIdentifier("skiff-tablet-tab-" + tab.sessionID)
                                 Button {
                                     if temporary { tabs.close(tab, in: state) }
