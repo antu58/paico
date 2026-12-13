@@ -1,6 +1,8 @@
 # 本机 Docker 联调
 
-运行 `./deploy/local/up.sh` 生成私密配置并启动 `skiff-local`。Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，以 `CLOUD_NODE_SECRET` 校验共享节点。
+运行 `./deploy/local/up.sh` 生成私密配置并启动 `skiff-local`。打开 [派派协作 Web 工作台](http://127.0.0.1:28130/skiff/) 或 [运维台](http://127.0.0.1:28130/skiff/operations/)，验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。普通账号需先由管理员开通。
+
+Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，以 `CLOUD_NODE_SECRET` 校验共享节点。
 
 `SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 

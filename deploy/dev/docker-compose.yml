@@ -241,6 +241,7 @@ services:
       runtime: {}
     depends_on:
       event-init: {condition: service_completed_successfully}
+      skiff-migrate: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
       identity-provider: {condition: service_healthy}

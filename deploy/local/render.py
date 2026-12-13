@@ -29,18 +29,21 @@ mode.add_argument("--public-clients", action="store_true", help="print public cl
 args = parser.parse_args()
 
 
-# The Identity account frontend uses the /skiff/operations/ registration in
-# Compose. The separate Skiff public client retains its own callback.
+# Identity account and operations use the frontend registration in Compose.
+# The separate Web and CLI public clients share the Skiff callback.
 def public_clients(origin):
     return {"clients":[{
-        "client_id":"skiff-local-cli", "name":"PaiCo Local CLI",
+        "client_id":client_id, "name":name,
         "redirect_uris":[origin+"/skiff/callback"],
         "allow_account_center_self_service":True,
         "allowed_scopes":["openid","profile","skiff.access","account:read","account:write"],
         "allowed_resources":[origin+"/api/skiff"], "allowed_login_ways":["self"],
-        "session_idle_timeout_seconds":2592000,
+        "session_idle_timeout_seconds":idle_timeout,
         "grant_types":["authorization_code","refresh_token","urn:identity:params:oauth:grant-type:personal_access_token"]
-    }]}
+    } for client_id, name, idle_timeout in [
+        ("skiff-local-cli", "PaiCo Local CLI", 2592000),
+        ("skiff-client", "PaiCo Web", 43200),
+    ]]}
 
 
 if args.public_clients:
@@ -144,6 +147,17 @@ if not args.contract:
         "client_id":"skiff-file-resource-server","client_role":"resource_server","name":"PaiCo File Platform",
         "introspection_resources":[file_resource],"token_endpoint_auth_methods":["client_secret_basic"],"client_secret_env":"FILE_INTROSPECTION_CLIENT_SECRET"
     },release_client,release_resource_server,*avatar_identity["clients"]]})
+# Keep the Identity account and operations APIs separate from Skiff business routes.
+identity_paths = [
+    "/api/me/personal-access-tokens", "/api/me/contact-changes", "/api/me/deletion",
+    "/api/me/verification-codes", "/api/me/email", "/api/me/phone", "/api/logout",
+    "/api/sessions", "/api/login-history", "/api/reauth", "/api/capabilities",
+    "/admin", "/oauth2", "/.well-known", "/login",
+]
+def identity_route(prefix, strip=False):
+    return {"service":"identity","hosts":["127.0.0.1"],"path_prefix":prefix,"strip_prefix":strip,
+            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True}
+
 dump("gateway.json", {
     "environment":"development", "server":{"http_addr":":8080", "upstream_response_header_timeout":"10m", "max_body_bytes":22*1024*1024},
     "identity":{"base_url":"http://identity-provider:18081","introspection_path":"/oauth2/introspect",
@@ -161,21 +175,7 @@ dump("gateway.json", {
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},
         {"service":"skiff-admin","hosts":["127.0.0.1"],"path_prefix":"/api/v1/admin",
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/admin",
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/api/logout",
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/api/reauth",
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/api/me/personal-access-tokens",
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/oauth2",
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/identity-api","strip_prefix":True,
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True},
-        {"service":"identity","hosts":["127.0.0.1"],"path_prefix":"/",
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True}
-    ]
+    ] + [identity_route(path) for path in identity_paths] + [identity_route("/identity-api", True), identity_route("/")]
 })
 gateway = json.loads((local / "gateway.json").read_text())
 verify_cloud_chat_admin_gateway(gateway)

@@ -37,7 +37,9 @@ def eventually(fn, timeout=45):
     raise AssertionError("timed out")
 
 def main():
-    Client().request("/api/me", expected=401)
+    anonymous = Client()
+    assert anonymous.request("/api/capabilities")["auto_registration_enabled"] is False
+    anonymous.request("/api/me", expected=401)
     suffix = secrets.token_hex(5)
     owner = login("anchor-owner-" + suffix + "@skiff.test")
     other = login("anchor-other-" + suffix + "@skiff.test")
@@ -51,7 +53,14 @@ def main():
     assert set(snapshot)>={"bots","projects","groups","skills","nodes","items","workers","sessions","connectors"}
     assert snapshot["bots"][0]["id"] == secretary and "memory" in snapshot["bots"][0] and snapshot["bots"][0]["skill_ids"]
     assert other.request(BASE+"/workspace")["bots"][0]["id"] != secretary
-    assert snapshot["projects"] == [] and snapshot["groups"] == [] and snapshot["sessions"] == []
+    assert snapshot["projects"] == [] and snapshot["groups"] == []
+    welcome, = snapshot["sessions"]
+    assert welcome["bot_id"] == secretary and welcome["title"] in {"欢迎使用派派协作", "Welcome to PaiCo"}
+    assert welcome["status"] == "idle" and welcome["active_turn_id"] is None and welcome["unread_count"] == 1
+    greeting, = request("/sessions/" + welcome["id"] + "/messages")["items"]
+    assert greeting["role"] == "assistant" and greeting["turn_id"] is None
+    assert "我是艾拉" in greeting["content"] or "I'm Ella" in greeting["content"]
+    check("new workspace starts with one prewritten Ella welcome and no model turn")
     pool=request("/bot-avatars")
     assert len(pool)==25 and len({a["file_id"] for a in pool})==25
     ella = next(a for a in pool if a["id"] == "mascot:ella")
@@ -68,17 +77,16 @@ def main():
     assert changed_avatar["avatar_filename"]!=avatar["avatar_filename"] and changed_avatar["avatar_file_id"]!=avatar["avatar_file_id"]
     request("/bots/"+secretary,"PATCH",{"avatar":"mascot:ella"})
     check("25 retained flat Pai avatars (24 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
-    cloud = request("/nodes")[0]
-    assert cloud["kind"] == "cloud" and cloud["online"] and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini"}
-    assert request("/bots/" + secretary + "/skills")[0]["name"] == "project-bootstrap"
+    # The shared host discovers new accounts on its next refresh.
+    cloud = eventually(lambda: next((node for node in request("/nodes") if node["node_id"] == "cloud" and node["online"]), None))
+    assert cloud["kind"] == "cloud" and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini"}
+    assert {skill["name"] for skill in request("/bots/" + secretary + "/skills")} == {"device-onboarding"}
     request("/bots/" + secretary, "DELETE", expected=409)
     member = request("/bots", "POST", {"name": "独立开发派派", "description": "开发和文档"}, 201)
     peer = request("/bots", "POST", {"name": "独立测试派派", "description": "测试与验收"}, 201)
     request("/projects", "POST", {"description": "a"}, 400)
     check("OIDC user isolation, protected secretary, independent members")
 
-    def chat(message, session=None, bot=secretary, **extra):
-        return request("/bots/" + bot + "/chat", "POST", {"message":message, **({"session_id":session} if session else {}), **extra})
     p1 = request("/projects", "POST", {"name":"独立项目 A","member_relations":[{"bot_id":member["id"],"relation_description":"研发"}]}, 201)
     p2 = request("/projects", "POST", {"name":"独立项目 B","bot_ids":[peer["id"]]},201)
     assert p1["node_ids"] == [] and p1["bot_ids"] == [member["id"]]
@@ -97,6 +105,12 @@ def main():
     assert request("/projects/"+p1["id"])["group_id"] is None
     check("independent projects, immutable codes, group lookup, obsolete node binding 410")
 
+    member_api = "/bots/" + member["id"]
+    sid = request(member_api + "/sessions", "POST", {"title": "本机验收"}, 201)["id"]
+    catalog = request("/cloud/agents")
+    if catalog["user_managed_models"] and catalog["setup_required"]:
+        blocked = request(member_api + "/chat", "POST", {"session_id": sid, "message": "验证首登配置"}, 409)
+        assert blocked["error"].startswith("CLOUD_AGENT_SETUP_REQUIRED:")
     with tempfile.TemporaryDirectory(prefix="skiff-audit-fixture-") as tmp:
         tmp = Path(tmp).resolve()
         repo=tmp/"repo"; repo.mkdir()
@@ -118,34 +132,36 @@ def main():
         try:
             eventually(lambda: any(n["node_id"]=="audit-pc" and n["online"] for n in request("/nodes")))
             assert request("/nodes/audit-pc/agents") == []
-            route=chat("执行任务：验证临时仓库中的文档",bot=member["id"],execute=True,node_id="audit-pc")
-            assert route["execution_route"]["status"]=="agent_unavailable"
-            assert any(o["id"]=="cloud" for o in route["execution_route"]["options"])
-            agent=request("/nodes/audit-pc/agents","POST",{"name":"Codex fixture","engine":"codex"},201)
-            request("/nodes/audit-pc","PATCH",{"default_worker_engine":"codex"})
-            result=request("/sessions/"+route["session_id"]+"/execution","POST",{"confirm":True,"node_id":"audit-pc"},202)
+            route_path = member_api + "/execution-route?node_id=audit-pc"
+            assert request(route_path)["status"] == "agent_unavailable"
+            request("/nodes/audit-pc/agents", "POST", {"name": "Codex fixture", "engine": "codex"}, 201)
+            request("/nodes/audit-pc", "PATCH", {"default_worker_engine": "codex"})
+            route = request(route_path)
+            assert route["status"] == "ready" and route["engine"] == "codex"
+            # Direct device dispatch needs no cloud model setup or provider login.
+            result = request(member_api + "/workers", "POST", {"task": "验证临时仓库中的文档", "node_id": "audit-pc", "local_path": str(repo)}, 202)
             job=eventually(lambda: (lambda w:w if w["status"] in ("succeeded","failed") else None)(request("/workers/"+result["worker_id"])))
-            assert job["status"]=="succeeded",job
-            sid=route["session_id"]
-            assert job["session_id"]==sid and job["message_id"]
-            history=request("/sessions/"+sid+"/messages")["items"]
-            assert any(w["id"]==job["id"] and w["status"]=="succeeded" for m in history for w in m.get("workers",[]))
+            assert job["status"] == "succeeded" and job["node_id"] == "audit-pc" and job["engine"] == "codex", job
             eventually(lambda: request("/bots/"+member["id"])["last_node_id"]=="audit-pc")
             request("/nodes/audit-pc","DELETE",expected=204)
             assert request("/bots/"+member["id"])["last_node_id"] is None
-            check("real fixture dispatch, device default, original session card, terminal result, deleted preference")
+            check("real fixture routing and dispatch, device default, terminal result, deleted preference")
         finally:
             process.terminate()
             process.wait(timeout=10)
 
-    item=request("/items","POST",{"project_id":p1["id"],"title":"确认验收","status":"needs-you"},201)
-    connector=request("/connectors","POST",{"name":"Unconfigured","enabled":True},201)
-    assert request("/connectors/"+connector["id"]+"/status")["status"]=="unconfigured"
+    project_path = "/projects/" + p1["id"]
+    task = request(project_path + "/tasks", "POST", {"title": "确认验收", "status": "doing"}, 201)
+    request("/connectors", "POST", {"name": "Unconfigured", "enabled": True}, 400)
+    connector = request("/connectors", "POST", {"name": "Unconfigured", "enabled": False}, 201)
+    assert request("/connectors/" + connector["id"] + "/status")["status"] == "disabled"
     request("/connectors/"+connector["id"],"DELETE",expected=204)
-    request("/projects/"+p1["id"],"DELETE",expected=204)
-    assert request("/bots/"+member["id"])["id"]==member["id"]
+    request(project_path, "DELETE", expected=409)
+    assert request("/tasks/" + task["id"] + "/cancel", "POST")["status"] == "canceled"
+    request(project_path, "DELETE", expected=204)
+    assert request(member_api)["id"] == member["id"]
     request("/sessions/"+sid+"/messages")
-    request("/items/"+item["id"],expected=404)
+    assert request("/tasks")["tasks"] == []
     request("/bots/"+member["id"],"DELETE",expected=204)
     request("/sessions/"+sid+"/messages",expected=404)
     check("project deletion retains independent members and sessions; member deletion removes its sessions")

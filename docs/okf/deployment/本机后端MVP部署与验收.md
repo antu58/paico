@@ -18,15 +18,15 @@ sources:
     resource: "本仓库 server/cloud_uploads.go、node-runner/shared_host.go、deploy/local/docker-compose.yml"
     title: "内部上传服务与挂载边界"
 generated:
-  by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:24:16Z"
+  by: "pi/gpt-6.2-sol"
+  at: "2026-12-13T03:49:07Z"
 ---
 
 # 本机服务栈（`skiff-local`）
 
 派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈：[^deploy]
 
-- **接入与认证**：`edge-nginx`（唯一入口 `http://127.0.0.1:28130`）、`gateway`（认证路由）、`identity-web`（账号及运维台）、`identity-provider`（OIDC 邮箱验证码登录，`IDENTITY_AUTO_REGISTRATION_ENABLED=false`）、`mailbox`（本机测试收件箱 `http://127.0.0.1:28135`）。
+- **接入与认证**：`edge-nginx` 为统一入口，[Web 工作台](http://127.0.0.1:28130/skiff/) 由 `skiff-web` 提供，[运维台](http://127.0.0.1:28130/skiff/operations/) 由 `identity-web` 提供。`gateway` 将认证请求转发给 `identity-provider`；邮箱验证码在 [本机测试收件箱](http://127.0.0.1:28135/) 查看。[^deploy]
 - **核心业务与实时通知**：`skiff-server`（业务 API 与节点 WS）、`skiff-notification`（独立 SSE 实时与异步离线推送分发，路由 `/notifications/stream`）、`skiff-bot-runtime`（派派对话运行时，使用外部 CLI）、`skiff-cloud-node`（云电脑编排器）。
 - **存储与基础服务**：`postgres`（PostgreSQL 16）、`redis`（事件广播总线）、`file-service`（`network-base` File Platform，永久保留 24 款普通与艾拉专属共 25 张受保护扁平派派 PNG 头像、历史头像文件、私有用户头像及会话附件原件，用户头像和附件按显式生命周期清理）、`push-service`（独立 PostgreSQL push 库、自建离线推送）。
 
@@ -78,7 +78,7 @@ API 验收可执行 `python3 deploy/local/verify_all.py` 共享本机管理员�
 
 本机推送服务使用独立 push 角色、数据库和持久加密密钥；`/skiff/operations/#push-panel` 配证书，与 [dev 部署](dev服务器部署与统一登录.md) 使用相同推送接口和安全边界。[^deploy]
 
-[^deploy]: `deploy/local/render.py`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`deploy/local/verify*.py`、`deploy/local/register_user.py`。
+[^deploy]: `deploy/local/render.py`、`deploy/local/nginx.conf`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`deploy/local/verify*.py`、`deploy/local/register_user.py`。
 [^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`deploy/local/verify.py`。
 
 [^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。

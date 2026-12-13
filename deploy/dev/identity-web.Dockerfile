@@ -11,7 +11,12 @@ ARG SKIFF_PUBLIC_ORIGIN=https://paico.example.com
 ARG WEB_PUSH_ORIGIN=$SKIFF_PUBLIC_ORIGIN/push
 ARG WEB_RELEASE_ORIGIN=$SKIFF_PUBLIC_ORIGIN/release
 ENV WEB_RELEASE_ORIGIN=$WEB_RELEASE_ORIGIN WEB_PUSH_ORIGIN=$WEB_PUSH_ORIGIN WEB_GATEWAY_ORIGIN=$SKIFF_PUBLIC_ORIGIN WEB_IDENTITY_ORIGIN=$SKIFF_PUBLIC_ORIGIN WEB_ACCOUNT_PUBLIC_URL=$SKIFF_PUBLIC_ORIGIN/account/ WEB_OPERATIONS_PUBLIC_URL=$SKIFF_PUBLIC_ORIGIN/skiff/operations/ WEB_PROJECT_NAME="派派协作 · PaiCo"
-RUN node scripts/render.mjs /out && mkdir -p /out/skiff && mv /out/operations /out/skiff/operations && node /src/skiff-operations-overlay/verify-overlay.mjs /src/web /out
+# Only rendered public assets enter the document root; nginx workers must
+# be able to read them even when the staged source used a restrictive umask.
+RUN node scripts/render.mjs /out \
+    && mkdir -p /out/skiff && mv /out/operations /out/skiff/operations \
+    && node /src/skiff-operations-overlay/verify-overlay.mjs /src/web /out \
+    && chmod -R a+rX /out
 FROM nginx:1.27.2-alpine
 COPY --from=web-builder /out/ /usr/share/nginx/html/
 COPY skiff-identity-web-nginx.conf /etc/nginx/conf.d/default.conf

@@ -105,6 +105,7 @@ skiff/
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 ```
 
-- 统一网关入口：<http://127.0.0.1:28130/>
+- 派派协作 Web 工作台：<http://127.0.0.1:28130/skiff/>
+- 运维台：<http://127.0.0.1:28130/skiff/operations/>
 - 本机验证码测试收件箱：<http://127.0.0.1:28135/>
 - 完整验收命令见 [本机后端部署与验收](./docs/okf/deployment/本机后端MVP部署与验收.md)。

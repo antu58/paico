@@ -46,7 +46,7 @@ http {
         proxy_send_timeout 3600s;
         proxy_buffering off;
         location = / { return 302 /skiff/; }
-        location = /skiff { return 308 /skiff/; }
+        location = /skiff { return 308 /skiff/$is_args$args; }
         location /skiff/ { proxy_pass http://skiff_web; }
         # GET /login is the shared UI, POST /login is the identity API.
         location = /login {

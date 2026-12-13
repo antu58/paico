@@ -60,6 +60,7 @@ services:
       gateway: {condition: service_healthy}
       release-gateway: {condition: service_healthy}
       identity-web: {condition: service_healthy}
+      skiff-web: {condition: service_healthy}
     healthcheck:
       test: [CMD, wget, -qO-, http://127.0.0.1:8081/healthz]
       interval: 2s
@@ -80,6 +81,17 @@ services:
       WEB_OPERATIONS_PUBLIC_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/skiff/operations/
     mem_limit: 128m
     networks: [backend]
+  skiff-web:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/web.Dockerfile
+    mem_limit: 64m
+    networks: [backend]
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1/skiff/]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   postgres:
     image: postgres:16-alpine
     environment:
@@ -209,6 +221,7 @@ services:
       runtime: {}
     depends_on:
       event-init: {condition: service_completed_successfully}
+      skiff-migrate: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
       identity-provider: {condition: service_healthy}
