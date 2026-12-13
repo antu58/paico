@@ -1,6 +1,6 @@
 # `node-runner/` — Go 设备节点执行器（Sidecar / 独立守护进程）
 
-可执行设备的后台任务（内部 Worker） 使用本机配置好的 Agent 引擎（如 `codex`、`claude`、`agy`、`zcode`、`gemini`）承接派派派发的任务。支持 macOS、Linux 和 Windows 基础适配。
+可执行设备的后台任务（内部 Worker） 使用本机配置好的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）承接派派派发的任务。支持 macOS、Linux 和 Windows 基础适配。
 
 - 自动维护 `state_dir/router-bot/`（每轮原子刷新六条执行规则 `AGENTS.md` 与 `CLAUDE.md`，持久保留两层设备记忆，切换引擎共用）；
 - 直接依赖操作系统原生目录权限执行任务（不要求手工配置目录白名单；保护根目录 `/`、节点 `state_dir` 和凭据）；显式目标先经安全校验，本机 Codex/Agy 自动对齐已有原生项目主目录；
@@ -13,6 +13,8 @@
 
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。
 - 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点连接内存保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除，连接结束释放内存；最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
+- `copilot`、`cursor-agent`、`kimi` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。 云电脑登录见[受控登录](../runtime/bot-runtime/README.md)；实体电脑先在本机完成原生登录。仅保存在系统钥匙串的凭据不能复制到云端。
+- 三者分别读取 Copilot JSONL、Cursor stream-json 和 Kimi assistant 消息。仅使用本任务记录的会话标识续跑；Kimi 首轮以任务 ID 指定会话。独立 HOME 中的 stdio MCP 只提供设备规则，不继承派派授权；无 Node 的实体电脑仍通过任务提示接收规则。
 - Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.25）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 8 KiB，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败仅提供简短错误原因。
 
 设计文档见 [设备节点与Agent执行器](../docs/okf/services/设备节点与Agent执行器.md)。
@@ -40,7 +42,7 @@ python3 deploy/local/login.py node-owner@skiff.test --output deploy/local/.local
 SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config /path/to/node.json
 ```
 
-桌面与独立服务器节点自动发现已安装的标准 Agent；启用和就绪由服务端授权，启动配置中的 `engines` 用于本机显式适配器设置（优先于自动发现）。收到合法派工也可直接使用本机发现的 Codex、Claude、Gemini、Agy、ZCode，无需重启或修改配置；未安装、不可执行及非标准名称仍被拒绝。注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。任务默认在 `state_dir/router-bot/` 内启动，依操作系统原生权限访问目录；显式路径（包括决策卡确认的路径）经根目录、节点状态和凭据目录安全校验后用于确定执行器工作目录。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
+桌面与独立服务器节点自动发现已安装的标准 Agent；启用和就绪由服务端授权，启动配置中的 `engines` 用于本机显式适配器设置（优先于自动发现）。收到合法派工也可直接使用本机发现的 Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI，无需重启或修改配置；未安装、不可执行及非标准名称仍被拒绝。注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。任务默认在 `state_dir/router-bot/` 内启动，依操作系统原生权限访问目录；显式路径（包括决策卡确认的路径）经根目录、节点状态和凭据目录安全校验后用于确定执行器工作目录。执行器产生的修改、未跟踪文件、Git 忽略文件和已有历史在原目录保留；框架不创建隔离副本、不代替用户提交或推送，任务结束和取消只清理运行器自己的会话与技能引用。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
 
@@ -86,7 +88,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 | `SKIFF_VNC_ADDR` | `vnc_addr` | `127.0.0.1:5900`，仅允许回环 IP |
 
 - 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。ICE 建连 25 秒超时或连接失败即失败，不走 TURN 或云中转。
-- `node-runner -probe-agents` 并发扫描当前 PATH 及常见本机安装目录，返回 codex、claude、agy、gemini、zcode 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
+- `node-runner -probe-agents` 并发扫描当前 PATH 及常见本机安装目录，返回 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 的安装、就绪状态与版本、模型及思考强度能力。`-probe-agents -probe-local-only` 只读取本地安装、凭据和模型配置，不运行任何 Agent 子进程，版本留空。
 - 节点先以本地探测、快速硬件指标和 Codex 本地配额注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、旧版 Gemini 凭据及 API Key，优先读取新版设置；已有本地凭据时联网超时不影响就绪状态，明确未登录错误除外。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
 - 非云 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。连接内维护线程安全的本机可执行路径缓存，派工时重新校验已缓存路径，并在未命中时即时本机查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。
 - Codex 重置卡按需调用本机已安装的 `codex app-server`（stdio v2 JSON-RPC），沿用 `CODEX_HOME` 及代理环境。查询读取重置卡及额度；兑换携带单次幂等键，收到结果后复读额度。官方额度快照立即用于 RPC 响应和后续心跳，早于快照的 rollout 不能覆盖它。单次调用最多 20 秒，结束时关闭 stdin 并回收子进程。

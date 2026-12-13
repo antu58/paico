@@ -1,6 +1,6 @@
 # `runtime/bot-runtime/` — 派派对话运行时镜像与扩展
 
-派派对话运行时按 Core 授权调用已就绪的外部 CLI：`codex`、`claude`、`gemini`、`agy`、`zcode`。详见[云端大脑与调度服务](../../docs/okf/services/云端大脑与调度服务.md)。
+派派对话运行时按 Core 授权调用已就绪的外部 CLI：`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。详见[云端大脑与调度服务](../../docs/okf/services/云端大脑与调度服务.md)。
 
 运行时在 Compose 私有网络监听 8090。Core 默认使用 `BOT_RUNTIME_URL=http://skiff-bot-runtime:8090` 与 `BOT_RUNTIME_SECRET` 调用。会话按用户、派派与上下文隔离，文件保存在派派数据卷。Worker 由独立的 Go 节点运行。
 
@@ -59,6 +59,11 @@ Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIF
 | gemini | Google `@google/gemini-cli` | 固定 OAuth personal，用 `models list --output-format json` 触发无浏览器授权并列出模型 |
 | agy | Google Antigravity CLI | `login --no-browser`，`models` 探测真实变体并归并家族 |
 | zcode | Z.ai ZCode CLI | `login --no-browser`，已有模型配置或 v2 登录返回的实际默认模型 |
+| copilot | GitHub Copilot CLI / `@github/copilot` | `copilot login`，GitHub 设备码；读取 `.copilot/` 文件登录态、设置和模型目录 |
+| cursor | Cursor CLI / `cursor-agent`，兼容已核验的 `agent` | `NO_OPEN_BROWSER=1 cursor-agent login`，仅验证链接；读取 `.config/cursor/`、`.cursor/` 和 `--list-models` |
+| kimi | Moonshot Kimi Code CLI | `kimi login`，设备授权；读取 `.kimi/credentials/kimi-code.json`、`device_id`、TOML 模型键和兼容的 `.kimi-code/` 配置 |
+
+三者按原生模型默认思考强度运行，不发送 effort 参数。已登录但没有可用目录或配置型号时，Copilot、Cursor 使用 `auto`，Kimi 的 `default` 代表省略模型参数。只支持可在隔离 HOME 落盘的账号，不导出系统钥匙串。对话按轮写入 `.copilot/mcp-config.json`、`.cursor/mcp.json` 或 `.kimi/mcp.json`；仅保留会话历史，不保留 MCP 授权。
 
 Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POST /login/start`、`GET /login/{session_id}`、`POST /login/{session_id}/callback`、`POST /login/{session_id}/cancel`、`DELETE /accounts/{user_id}/{engine}`。所有请求体含主人 `user_id`，包括 GET/DELETE；禁止公开反代。会话有效五分钟、同人同引擎互斥；先在兄弟暂存目录完成授权，成功才替换。仅向登录页返回官方授权信息，不记录链接、设备码、回调或原始诊断。详见[对接契约](../../docs/okf/services/云端模型与受控登录.md)。
 
@@ -69,7 +74,7 @@ Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POS
 - 运行时镜像基于 Debian glibc（`node:24-bookworm-slim`），兼容依赖 glibc 的 Linux CLI，并内置 CA 证书和健康检查使用的 wget。
 - 可选代理变量：`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其四个全小写形式。探针和外部 CLI 只透传这些白名单内非空且不含 NUL、回车、换行的代理值；不传递运行时服务凭据。代理 URL 凭据及密码不会出现在公开探针结果或答复中。
 - `CLOUD_AGENTS_DIR=/data/cloud-agents` 持久化安装与登录配置：dev 对应 `~/services/skiff/cloud-agents`（随 `SKIFF_SECRETS_DIR` 所在父目录），local 使用独立 named volume。管理员将与容器系统/架构兼容的 CLI 安装到 `bin/`、`home/.local/bin/` 或 `home/.npm-global/bin/`，使用 `home/` 完成登录；确保 UID 1000 可访问这些目录。容器重建不清空安装或登录配置。
-- 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode、gemini 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 只扫描有界 JSONL 尾部并在独立执行后保存纯额度事件；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
+- 内部接口 `POST /cloud-agents/probe`（同 `BOT_RUNTIME_SECRET` Bearer 鉴权，body `{}` 或 `{"rescan":true}`）按 codex、claude、agy、zcode、gemini、copilot、cursor、kimi 顺序返回安装、登录就绪、版本、模型/思考档位和可采集的共享额度。普通请求复用 60 秒快照；Agy 模型查询另有 5 分钟凭据与代理配置指纹缓存。显式 rescan 绕过缓存。Codex 只扫描有界 JSONL 尾部并在独立执行后保存纯额度事件；Agy 通过 `agy usage` 分模型组输出 5 小时/7 天窗口，不暴露登录凭据、安装路径或原始会话。
 - Agy 模型目录将 `gemini-4-neon-low`、`gemini-4-neon-high` 等档位变体合并为 `gemini-4-neon` / `Gemini 4 Neon`，仅上报实际支持的档位；默认变体拆出家族 ID 和默认档位。无档位后缀的模型支持全档位，`gemini-pro-orchestrator*` 不支持思考档位。执行按最新同账户探测缓存还原原始模型 ID，再传匹配的 `--effort`；带后缀的配置仍可执行，也可切换到已探测的同族档位。无映射时安全透传模型和合法档位，带后缀的模型保持匹配档位，Orchestrator 不传 `--effort`。
 
 ## 云上派派对话
@@ -78,7 +83,7 @@ Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POS
 - 协作轮次走内部 `POST /collaboration-chat`。运行时在独立暂存目录推理，开始和提交时回调 `collaboration_turn_valid` 校验当前会话轮次，在短写入租约内发布结果。其他会话可以同时响应主人。取消可向 `/chat/abort` 传 `user_id`、`session_key` 和精确的 `turn_id`。
 - 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
 
-- `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
+- `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
 - 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。平台原子刷新只读的派派工作规范 `AGENTS.md`（`CLAUDE.md` 引用 `@AGENTS.md`）、`SOUL.md`、`MEMORY.md`；SOUL 采用 Core 提供的最新名字、自我介绍头块及原始工作方式正文。Core 给已有会话注入一次性自我介绍变更提示；运行时按当前许可注入来源、Webhook 策略、技能和附件。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
-- 系统工具统一由运行时进程内的回环 MCP（`127.0.0.1` 随机端口、Streamable HTTP）提供。Codex、Claude、Agy 使用各自原生配置连接；服务端凭据不进入聊天子进程。MCP 按用户、派派、会话、权限与 Webhook 策略过滤工具，服务端再次校验归属和真实业务权限。工程任务先查询在线节点再由 `device_tasks.dispatch` 派发，承接节点完成报告的 lookup-only 轮次不开放工具。外部 CLI 每轮凭据结束即吊销。
+- 系统工具统一由运行时进程内的回环 MCP（`127.0.0.1` 随机端口、Streamable HTTP）提供。各引擎使用各自原生配置连接；服务端凭据不进入聊天子进程。MCP 按用户、派派、会话、权限与 Webhook 策略过滤工具，服务端再次校验归属和真实业务权限。工程任务先查询在线节点再由 `device_tasks.dispatch` 派发，承接节点完成报告的 lookup-only 轮次不开放工具。外部 CLI 每轮凭据结束即吊销。
 - 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。外部 CLI 与连接断开时一样终止整个进程组并清理隔离 HOME。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

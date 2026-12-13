@@ -21,7 +21,7 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-var externalEngines = []string{"codex", "claude", "agy", "zcode", "gemini"}
+var externalEngines = protocol.ExternalEngines()
 
 func extendAgentPath() {
 	home, _ := os.UserHomeDir()
@@ -43,7 +43,33 @@ func extendAgentPath() {
 }
 
 func resolveEngine(configured map[string]engine, name string) (engine, bool) {
+	return discoverEngine(configured, name, false)
+}
+
+func discoverEngine(configured map[string]engine, name string, localOnly bool) (engine, bool) {
 	e := configured[name]
+	if name == "cursor" {
+		names := []string{e.Executable}
+		if e.Executable == "" || e.Executable == "cursor" {
+			names = []string{"cursor-agent", "agent"}
+		}
+		if e.Executable == containerBin+"/cursor-agent" {
+			names = append(names, containerBin+"/agent")
+		}
+		for _, candidate := range names {
+			path, err := exec.LookPath(candidate)
+			if err != nil || !filepath.IsAbs(path) {
+				continue
+			}
+			base := strings.ToLower(filepath.Base(path))
+			if strings.TrimSuffix(base, filepath.Ext(base)) == "agent" && (localOnly || !cursorSignature(path)) {
+				continue
+			}
+			e.Executable = path
+			return e, true
+		}
+		return engine{}, false
+	}
 	if !slices.Contains(externalEngines, name) {
 		return engine{}, false
 	}
@@ -65,7 +91,7 @@ func probeAgents(ctx context.Context, configured map[string]engine, versions, lo
 func probeAgentsWithCache(ctx context.Context, configured map[string]engine, versions, localOnly bool, cache *agyModelsCache) []protocol.AgentProbeStatus {
 	resolved := make(map[string]engine, len(externalEngines))
 	for _, name := range externalEngines {
-		if e, ok := resolveEngine(configured, name); ok {
+		if e, ok := discoverEngine(configured, name, localOnly); ok {
 			resolved[name] = e
 		}
 	}
@@ -210,14 +236,20 @@ func (d *modelDiscovery) addJSONModels(value any) {
 }
 
 func probeCommand(ctx context.Context, path string, args ...string) []byte {
+	return probeAccountCommand(ctx, path, "", args...)
+}
+func probeAccountCommand(ctx context.Context, path, engine string, args ...string) []byte {
 	timeout := 2 * time.Second
-	if len(args) > 0 && (args[0] == "models" || args[0] == "usage") {
+	if len(args) > 0 && (args[0] == "models" || args[0] == "--list-models" || args[0] == "usage") {
 		timeout = 8 * time.Second
 	}
 	child, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(child, path, args...)
 	cmd.Env = safeEnv()
+	if isolatedCLI(engine) {
+		cmd.Env = withCLIKeys(localProcessEnv(cmd.Env), engine)
+	}
 	cmd.WaitDelay = 100 * time.Millisecond
 	configureProcess(cmd)
 	var out boundedProbeOutput
@@ -225,13 +257,13 @@ func probeCommand(ctx context.Context, path string, args ...string) []byte {
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	if len(args) > 0 && args[0] == "models" && (loginError(stderr.buf.String()) || loginError(out.buf.String())) {
+	if len(args) > 0 && (args[0] == "models" || args[0] == "--list-models") && (loginError(stderr.buf.String()) || loginError(out.buf.String())) {
 		return []byte("not logged in")
 	}
 	if err != nil || out.truncated {
 		return nil
 	}
-	if len(args) > 0 && args[0] == "models" && stderr.truncated {
+	if len(args) > 0 && (args[0] == "models" || args[0] == "--list-models") && stderr.truncated {
 		return nil
 	}
 	return out.buf.Bytes()
@@ -584,7 +616,7 @@ func probeAgent(ctx context.Context, configured map[string]engine, name string, 
 }
 
 func probeAgentWithCache(ctx context.Context, configured map[string]engine, name string, versions, localOnly bool, cache *agyModelsCache) protocol.AgentProbeStatus {
-	e, _ := resolveEngine(configured, name)
+	e, _ := discoverEngine(configured, name, localOnly)
 	return probeResolvedAgent(ctx, e, name, versions, localOnly, cache)
 }
 
@@ -658,6 +690,8 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 			d.defaultThinking = thinking
 		}
 		ready = ready || len(d.models) > 0
+	case "copilot", "cursor", "kimi":
+		d, ready = probeIsolatedCLI(ctx, home, name, e.Executable, localOnly)
 	case "zcode":
 		cfg := probeJSONFile(root(".zcode", "config.json"))
 		if cfg == nil {
@@ -671,7 +705,13 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		d.addJSONModels(cfg["models"])
 	}
 	if versions && !localOnly {
-		p.Version = probeVersion.FindString(string(probeCommand(ctx, e.Executable, "--version")))
+		version := string(probeAccountCommand(ctx, e.Executable, name, "--version"))
+		if isolatedCLI(name) {
+			clean := newWorkerSummary(name, withCLIKeys(nil, name), "")
+			clean.secrets = append(clean.secrets, cliSecrets(home, name)...)
+			version = clean.redactCredentials(version)
+		}
+		p.Version = probeVersion.FindString(version)
 		if len(p.Version) > 64 {
 			p.Version = ""
 		}
@@ -680,7 +720,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		p.Available, p.Runnable, p.Status = true, true, "available"
 	}
 	levels := protocol.AgentThinkingLevels(name)
-	if !slices.Contains(levels, d.defaultThinking) {
+	if len(levels) > 0 && !slices.Contains(levels, d.defaultThinking) {
 		d.defaultThinking = "medium"
 	}
 	if !protocol.ValidAgentModelID(d.defaultModel) {
@@ -758,7 +798,7 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 	if discovery == nil {
 		discovery = &agentDiscovery{}
 	}
-	resolved, seq := discovery.scan(c)
+	resolved, seq := discovery.scan(c, localOnly)
 	statuses := probeResolvedAgents(ctx, resolved, true, localOnly, cache)
 	result := []string{}
 	for _, p := range statuses {

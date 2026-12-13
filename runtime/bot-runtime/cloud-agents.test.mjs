@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { argumentsFor } from "./external-cli.mjs";
-import { agentEnv, agentConfiguration, redactor, probeCloudAgents, parseCodexRateLimit, parseAgyQuota, recordCodexUsage, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseCodexRateLimit, parseAgyQuota, recordCodexUsage, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
 
 test("agent environment allows only the configured engine keys and eight valid proxy variables",()=>{
   const allowed={
@@ -46,6 +46,51 @@ test("proxy secrets include credentialed URLs and their encoded and decoded pass
     assert.equal(redactor()("https://o'ps:sec'ret@proxy.internal"),"https://[redacted]@proxy.internal");
     assert.equal(redactor()("https://host/path@name"),"https://host/path@name");
   }finally{await rm(home,{recursive:true,force:true})}
+});
+
+test("account probe checks generic Cursor identity and never advertises credentials as models",async t=>{
+  const home=await realpath(await mkdtemp(join(tmpdir(),"paico-account-probe-")));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const location={home,paths:[home],personal:true};
+  const file=async(name,body)=>{
+    const path=join(home,name);
+    await mkdir(dirname(path),{recursive:true});
+    await writeFile(path,body,{mode:0o700});
+  };
+  await file("agent","#!/bin/sh\necho 'unrelated agent'\n");
+  assert.equal(await resolveAgent("cursor",location),null);
+  await file("agent",`#!/bin/sh
+case "$1" in
+ --help) test -z "$CURSOR_API_KEY" && echo 'Cursor Agent CLI';;
+ --version) echo 'Cursor 2026.12.13';;
+ --list-models) echo 'auto - Auto';echo 'private-fixture - invalid';;
+esac`);
+  await file(".config/cursor/auth.json",JSON.stringify({accessToken:"private-fixture"}));
+  await file("copilot",`#!/bin/sh
+case "$1" in
+ --help) echo '--model <model> Set a model (choices: "gpt-mini", "claude-opus")';;
+ --version) echo 'Copilot 1.2.3';;
+esac`);
+  await file(".copilot/hosts.json",JSON.stringify({"github.com":{oauth_token:"private-fixture"}}));
+  await file("kimi","#!/bin/sh\necho 'Kimi 1.0.0'\n");
+  await file(".kimi/config.json",JSON.stringify({providers:{kimi:{oauth:{key:"oauth/kimi-code",storage:"file"}}}}));
+  const scan=async engine=>{
+    const cfg=await agentConfiguration(engine,location,{});
+    const {p}=await probe(engine,location,true,cfg,cfg.secrets,{});
+    assert(!JSON.stringify(p).includes("private-fixture"));
+    return p;
+  };
+  assert.deepEqual((await scan("cursor")).models.map(m=>m.id),["auto"]);
+  assert.deepEqual((await scan("copilot")).models.map(m=>m.id),["claude-opus","gpt-mini"]);
+  assert.equal((await scan("kimi")).available,false);
+  await file(".kimi-code/credentials.json",JSON.stringify({refresh_token:"private-fixture"}));
+  assert.equal((await scan("kimi")).default_model,"default");
+  await file("cursor-agent","#!/bin/sh\nexit 1\n");
+  assert.equal((await resolveAgent("cursor",location)).file,join(home,"cursor-agent"));
+  for(const engine of ["cursor","kimi","copilot"]){
+    const args=argumentsFor({engine,model:"chosen",thinking:"xhigh"},"session","prompt","/workspace");
+    assert(args.includes("chosen")&&args.includes("session")&&!args.includes("xhigh"));
+  }
 });
 
 test("external probe discovery, shared quota windows, cache and explicit rescan",async()=>{

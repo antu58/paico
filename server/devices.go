@@ -145,7 +145,7 @@ func (a *app) agentThinkingAllowed(ctx context.Context, q querier, user, node, e
 		return false
 	}
 	levels := protocol.AgentThinkingLevels(engine)
-	return len(levels) == 0 || slices.Contains(levels, thinking)
+	return slices.Contains(levels, thinking)
 }
 
 func (a *app) validateAgentModel(node, engine, model string) {
@@ -156,7 +156,7 @@ func (a *app) validateAgentModel(node, engine, model string) {
 	require(protocol.ValidAgentModelID(model), 400, "invalid model")
 }
 
-var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "zcode": "ZCode", "gemini": "Gemini CLI"}
+var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "zcode": "ZCode", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI", "cursor": "Cursor CLI", "kimi": "Kimi Code CLI"}
 
 func validatedNodeAlias(raw json.RawMessage) string {
 	var alias *string
@@ -423,7 +423,7 @@ func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, e
 	return model, thinking
 }
 func validAgentKind(kind string) bool {
-	return kind == "codex" || kind == "claude" || kind == "agy" || kind == "zcode" || kind == "gemini"
+	return allowedEngine[kind]
 }
 func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")

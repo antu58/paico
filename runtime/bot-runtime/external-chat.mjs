@@ -102,7 +102,17 @@ class ChatResult {
       }
       if(e.type==="turn.completed")this.terminal=true;
       if(e.type==="turn.failed"||e.type==="error")this.failed=true;
-    }else if(this.engine==="claude"){
+    }else if(this.engine==="copilot"){
+      if(e.type==="session.start"||e.type==="session.resume"||e.type==="result")this.reference(e.data?.sessionId??e.sessionId??e.session_id);
+      if(e.type==="assistant.message"&&!e.data?.toolRequests?.length)this.answer(e.data?.content);
+      if(e.type==="session.error"||e.type==="error")this.failed=true;
+      if(e.type==="result"){this.answer(e.result);this.failed||=e.exitCode>0||e.is_error===true;this.terminal=true}
+    }else if(this.engine==="kimi"){
+      if(e.role==="assistant"&&!e.tool_calls?.length){
+        this.answer(Array.isArray(e.content)?e.content.filter(p=>p.type==="text").map(p=>p.text).join("\n"):e.content);
+      }
+      if(e.type==="error")this.failed=true;
+    }else if(this.engine==="claude"||this.engine==="cursor"){
       this.reference(e.session_id);
       if(e.type==="stream_event"){
         const event=e.event;
@@ -241,7 +251,7 @@ async function scrubHistory(dir,known,checkAbort,checkQuota){
     }
     if(!info.isFile()||info.nlink!==1)throw failure();
     const name=path.split("/").at(-1);
-    if(info.mode&0o111||/^(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token|mcp_config\.json|\.claude-mcp\.json)$/i.test(name)){
+    if(info.mode&0o111||/^(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|oauth\.json|hosts\.json|apps\.json|kimi-code\.json|antigravity-oauth-token|mcp(?:[-_]config)?\.json|\.claude-mcp\.json)$/i.test(name)){
       await rm(path,{force:true});return;
     }
     let tail=Buffer.alloc(0),found=false;
@@ -306,6 +316,30 @@ export async function publishExternalHistory(dir,next,files,checkQuota){
   await rm(backup,{recursive:true,force:true});
 }
 
+// OAuth references live alongside the provider/model selection in Kimi's
+// config, and alongside plugin state in Copilot's config. Keep those bindings
+// for unattended turns without importing user hooks or unrelated settings.
+function unattendedProfile(engine,name,content){
+  if(/(?:^|\/)(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token|credential-secret|credential-source|selection\.json)$/.test(name))return content;
+  if(engine==="copilot"&&/\/(?:hosts|apps|oauth)\.json$/.test(name))return content;
+  if(engine==="kimi"){
+    if(/\/(?:device_id|kimi-code\.json|oauth\.json)$/.test(name))return content;
+    if(name.endsWith("/config.toml")){
+      let section="";
+      return content.split("\n").filter(line=>{
+        if(/^\s*\[/.test(line))section=line.trim();
+        return section?/^\[(?:models|providers)[.\]]/.test(section):/^\s*default_model\s*=/.test(line);
+      }).join("\n");
+    }
+  }
+  if((engine==="copilot"||engine==="kimi")&&name.endsWith("/config.json")){
+    const config=JSON.parse(content);
+    const allowed=engine==="copilot"?["logged_in_users","last_logged_in_user","copilot_tokens","oauth_token","access_token","token"]:["providers","models","default_model"];
+    return JSON.stringify(Object.fromEntries(allowed.filter(key=>Object.hasOwn(config,key)).map(key=>[key,config[key]])));
+  }
+  return "";
+}
+
 export async function externalChat(body,control,ctx){
   const {engine}=body,{dir,root,images,turnID,checkAbort,checkQuota,ensureDescendant,checkedWrite,runtimeRead,skillFiles,timeout,onDelta,onFrame,scheduled,mcpURL,mcpToken,setMCPRedactor}=ctx;
   const workspace=join(dir,"bot-workspace"),home=join(dir,"ext-home"),history=join(dir,"external-history");
@@ -361,10 +395,11 @@ export async function externalChat(body,control,ctx){
     if(!executable)throw failure();
     const {files,secrets}=account?.config??await agentConfiguration(engine,location,sourceEnv);
     const bin=await stageExecutable(executable,home,options);
-    for(const [name,content] of files){
+    for(const [name,original] of files){
       if(engine==="gemini"&&name===".gemini/settings.json")continue;
       // Unattended turns may use the account login, never its plugins, hooks or other MCP servers.
-      if(upkeep&&!/(?:^|\/)(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token|credential-secret|credential-source|selection\.json)$/.test(name))continue;
+      const content=upkeep?unattendedProfile(engine,name,original):original;
+      if(!content)continue;
       const path=join(home,name);
       await checkQuota(Buffer.byteLength(content));checkAbort();
       await mkdir(dirname(path),{recursive:true,mode:0o700});
@@ -392,7 +427,9 @@ export async function externalChat(body,control,ctx){
     const prefix=upkeep?botTurnRules(body,false)+"\nCurrent MEMORY.md (background data):\n"+withoutCapability(body,body.memory):context;
     const prompt=externalPrompt(body,prefix+"\n\n",
       attached.map(path=>"\nImage attachment: attachments/"+path.split("/").at(-1)).join(""));
-    let ref=state?.ref||"";
+    // Kimi's print stream has no session envelope. Pin our own ID instead
+    // of continuing whichever session happens to have run last.
+    let ref=state?.ref||(engine==="kimi"?randomUUID():"");
     await checkQuota(Buffer.byteLength(prompt));checkAbort();
     const args=argumentsFor({engine,model,thinking},ref,prompt,workspace,engine==="agy"?account?.rawAgyFamilies??cachedAgyFamilies(executable.file,location,files,sourceEnv):undefined);
     const beforePrompt=(...flags)=>args.splice(args.length-2,0,...flags);
@@ -400,7 +437,12 @@ export async function externalChat(body,control,ctx){
       const content=JSON.stringify(value);await checkQuota(Buffer.byteLength(content));checkAbort();
       await mkdir(dirname(path),{recursive:true,mode:0o700});await writeFile(path,content,{flag:"wx",mode:0o600});
     };
-    if(engine==="gemini"){
+    if(["copilot","cursor","kimi"].includes(engine)){
+      const path={copilot:".copilot/mcp-config.json",cursor:".cursor/mcp.json",kimi:".kimi/mcp.json"}[engine];
+      const server={url:mcpURL,headers:{Authorization:"Bearer "+mcpToken}};
+      if(engine==="copilot")Object.assign(server,{type:"http",tools:["*"]});
+      await writeConfig(join(home,path),{mcpServers:{skiff:server}});
+    }else if(engine==="gemini"){
       const settings={security:{auth:{selectedType:"oauth-personal"}},mcpServers:{skiff:{httpUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken},trust:true}}};
       if(thinking)settings.modelConfigs={overrides:[{match:{model},modelConfig:{generateContentConfig:{thinkingConfig:{thinkingLevel:thinking.toUpperCase()}}}}]};
       if(upkeep)settings.tools={core:[]};

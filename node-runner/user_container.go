@@ -237,7 +237,7 @@ func (b *userContainer) createArgs() []string {
 	args := []string{"create", "--pull=never", "--name", b.name(),
 		"--label", containerLabel + m.scope, "--init", "--read-only", "--ipc=none", "--user=1000:1000",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--cpus=" + m.cpus, "--memory=" + m.memory, "--pids-limit=" + m.pids,
-		"--workdir=" + containerWork, "--env=HOME=" + containerHome, "--env=TMPDIR=/tmp", "--env=PATH=" + containerBin + ":/usr/local/bin:/usr/bin:/bin"}
+		"--workdir=" + containerWork, "--env=HOME=" + containerHome, "--env=XDG_CONFIG_HOME=" + containerHome + "/.config", "--env=TMPDIR=/tmp", "--env=PATH=" + containerBin + ":/usr/local/bin:/usr/bin:/bin"}
 	for _, mount := range []struct {
 		dir, dest string
 		ro        bool

@@ -27,7 +27,7 @@ func nodeAgentProbes(input *[]protocol.AgentProbeStatus, detected []string, conf
 		return probes, true
 	}
 	for _, name := range detected {
-		runnable := (name != "agy" && name != "zcode") || configured[name]
+		runnable := (name == "codex" || name == "claude" || name == "gemini") || configured[name]
 		probes = append(probes, cleanAgentProbe(protocol.AgentProbeStatus{Engine: name, Found: true, Runnable: runnable}))
 	}
 	return probes, true
@@ -113,7 +113,7 @@ func foundProbeEngines(probes []protocol.AgentProbeStatus) []string {
 // Legacy nodes can advertise configured adapters without a full probe list.
 // Preserve that execution capability in the same sanitized probe snapshot.
 func legacyPersonalDetection(detected []string, reported map[string]bool) []string {
-	for _, engine := range []string{"codex", "claude", "agy", "zcode", "gemini"} {
+	for _, engine := range cloudExternalEngines {
 		if reported[engine] && !slices.Contains(detected, engine) {
 			detected = append(detected, engine)
 		}

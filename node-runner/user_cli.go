@@ -13,11 +13,14 @@ import (
 // Only the supervisor can read the credential volume. Workers receive a
 // per-turn copy, never the source directory, a sibling or a provider API key.
 var cliProfiles = map[string][]string{
-	"codex":  {".codex/auth.json", ".codex/config.toml"},
-	"claude": {".claude/.credentials.json", ".claude.json"},
-	"gemini": {".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json"},
-	"agy":    {".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/oauth_creds.json", ".gemini/credentials.json", ".paico-models.json"},
-	"zcode":  {".zcode/auth.json", ".zcode/v2/credentials.json", ".zcode/v2/credential-source", ".zcode/v2/credential-secret", ".zcode/v2/selection.json", ".zcode/config.json", ".zcode/settings.json", ".config/zcode/config.json"},
+	"copilot": {".copilot/config.json", ".copilot/settings.json", ".copilot/hosts.json", ".copilot/apps.json", ".copilot/oauth.json", ".copilot/auth.json", ".copilot/credentials.json", ".copilot/models.json"},
+	"cursor":  {".config/cursor/auth.json", ".config/cursor/cli-config.json", ".config/cursor/credentials.json", ".config/cursor/models.json", ".cursor/auth.json", ".cursor/cli-config.json", ".cursor/credentials.json", ".cursor/models.json"},
+	"kimi":    {".kimi/credentials/kimi-code.json", ".kimi/device_id", ".kimi/credentials.json", ".kimi/oauth.json", ".kimi/config.toml", ".kimi/config.json", ".kimi-code/credentials/kimi-code.json", ".kimi-code/device_id", ".kimi-code/credentials.json", ".kimi-code/oauth.json", ".kimi-code/config.toml", ".kimi-code/config.json"},
+	"codex":   {".codex/auth.json", ".codex/config.toml"},
+	"claude":  {".claude/.credentials.json", ".claude.json"},
+	"gemini":  {".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json"},
+	"agy":     {".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/oauth_creds.json", ".gemini/credentials.json", ".paico-models.json"},
+	"zcode":   {".zcode/auth.json", ".zcode/v2/credentials.json", ".zcode/v2/credential-source", ".zcode/v2/credential-secret", ".zcode/v2/selection.json", ".zcode/config.json", ".zcode/settings.json", ".config/zcode/config.json"},
 }
 
 func removeProfile(state, engine string) error {
@@ -71,7 +74,9 @@ func prepareUserHome(c config, j protocol.Job) (string, error) {
 		if err != nil {
 			return "", invalid
 		}
-		if len(b) > 0 && (strings.HasSuffix(rel, "/auth.json") || strings.HasSuffix(rel, "credentials.json") || strings.HasSuffix(rel, "/oauth_creds.json") || strings.HasSuffix(rel, "/antigravity-oauth-token") || rel == ".claude.json" || j.Engine == "zcode" && strings.HasSuffix(rel, "/config.json")) {
+		if isolatedCLI(j.Engine) {
+			found = found || len(profileSecrets(rel, b)) > 0 && !strings.HasSuffix(rel, "/device_id")
+		} else if len(b) > 0 && (strings.HasSuffix(rel, "/auth.json") || strings.HasSuffix(rel, "credentials.json") || strings.HasSuffix(rel, "/oauth_creds.json") || strings.HasSuffix(rel, "/antigravity-oauth-token") || rel == ".claude.json" || j.Engine == "zcode" && strings.HasSuffix(rel, "/config.json")) {
 			found = true
 		}
 		if j.Engine == "gemini" && rel == ".gemini/settings.json" {
@@ -112,6 +117,10 @@ func cliSecrets(home, engine string) []string {
 	for _, rel := range cliProfiles[engine] {
 		b, err := readPrivateState(home, filepath.Join(home, rel), 2<<20)
 		if err != nil {
+			continue
+		}
+		if isolatedCLI(engine) {
+			secrets = append(secrets, profileSecrets(rel, b)...)
 			continue
 		}
 		if strings.HasSuffix(rel, "oauth-token") || strings.HasSuffix(rel, "/credential-secret") {

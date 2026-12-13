@@ -29,8 +29,8 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 	must(migrate(db))
 
 	var count int
-	must(db.QueryRow("SELECT count(*) FROM platform_cloud_agents WHERE NOT enabled AND engine IN ('codex','claude','agy','zcode')").Scan(&count))
-	if count != 4 {
+	must(db.QueryRow("SELECT count(*) FROM platform_cloud_agents WHERE NOT enabled AND engine IN ('codex','claude','agy','zcode','gemini','copilot','cursor','kimi')").Scan(&count))
+	if count != len(cloudExternalEngines) {
 		t.Fatalf("cloud agent seed count %d", count)
 	}
 	var generation string

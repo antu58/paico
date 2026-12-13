@@ -231,6 +231,116 @@ const emit=text=>{
 }catch(error){console.error(error);process.exit(1)}})();
 `;
 
+// Use the native command and JSONL dialect for each provider, including
+// Kimi's caller-supplied session ID and Cursor's link-only login.
+function accountFixture(engine) {
+  return `#!/usr/bin/env node
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const engine=${JSON.stringify(engine)},args=process.argv.slice(2),home=process.env.HOME;
+const file=({copilot:".copilot/config.json",cursor:".config/cursor/auth.json",kimi:".kimi/credentials/kimi-code.json"})[engine];
+const put=(key,value)=>{const p=path.join(home,key);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,value)};
+const read=key=>fs.readFileSync(path.join(home,key),"utf8");
+const send=value=>console.log(JSON.stringify(value));
+assert(!process.env.BOT_RUNTIME_SECRET&&!process.env.COPILOT_GITHUB_TOKEN&&!process.env.CURSOR_API_KEY&&!process.env.KIMI_API_KEY);
+if(args[0]==="--version"){console.log(engine+" 1.2.3");process.exit(0)}
+if(args[0]==="--list-models"){
+ assert.equal(engine,"cursor");assert(read(file).includes("account-only-secret"));
+ console.log("auto - Auto");console.log("composer - Composer");process.exit(0)
+}
+if(args[0]==="login"){
+ assert.deepEqual(args,["login"]);
+ if(engine==="cursor")assert.equal(process.env.NO_OPEN_BROWSER,"1");
+ console.error("https://example.invalid/login?token=fixture-sensitive");
+ console.error(({copilot:"https://github.com/login/device   ABCD-EFGH",cursor:"https://cursor.com/loginDeepControl?challenge=fixture&uuid=challenge-id&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true",kimi:"Verification URL: https://www.kimi.com/code/authorize?user_code=ABCD-EFGH"})[engine]);
+ setTimeout(()=>{
+  if(engine==="copilot")put(file,JSON.stringify({copilot_tokens:{"github.com:user":"account-only-secret"},models:["gpt-mini","claude-opus"]}));
+  else put(file,JSON.stringify({accessToken:"account-only-secret",refreshToken:"private-refresh"}));
+  if(engine==="kimi")put(".kimi/config.toml",'default_model = "kimi-code/flash"\\n[models."kimi-code/flash"]\\n[models."kimi-code/pro"]');
+  console.error("private-refresh");
+  if(engine==="copilot"){console.error("Store token in plaintext?");process.stdin.once("data",s=>process.exit(s.toString().trim()==="y"?0:1))}
+  else process.exit(0)
+ },400);
+}else (async()=>{
+ assert.equal(path.basename(home),"ext-home");assert(read(file).includes("account-only-secret"));
+ assert(!args.includes("--thinking")&&!args.includes("--effort"));
+ assert.equal(args[args.indexOf("--model")+1],({copilot:"gpt-mini",cursor:"auto",kimi:"kimi-code/flash"})[engine]);
+ assert(args[args.indexOf("-p")+1].includes("PaiCo MCP server"));
+ if(engine==="kimi")assert(args.includes("--print"));
+ if(engine==="cursor")assert(args.includes("--approve-mcps"));
+ const server=JSON.parse(read(({copilot:".copilot/mcp-config.json",cursor:".cursor/mcp.json",kimi:".kimi/mcp.json"})[engine])).mcpServers.skiff;
+ const res=await fetch(server.url,{method:"POST",headers:{...server.headers,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}})});
+ assert((await res.json()).result.tools.some(t=>t.name==="memory"));
+ const hist=({copilot:".copilot/session-state/id/events.jsonl",cursor:".cursor/chats/id/store.db",kimi:".kimi/sessions/id/context.jsonl"})[engine];
+ const resumed=fs.existsSync(path.join(home,hist));
+ const ref=engine==="kimi"?args[args.indexOf("--session")+1]:"cli-session";
+ if(resumed){assert.equal(read(hist),ref);if(engine!=="kimi")assert.equal(args[args.indexOf("--resume")+1],ref)}
+ put(hist,ref);
+ const text=(resumed?"resumed":"first")+" account-only-secret "+server.headers.Authorization.slice(7);
+ if(engine==="copilot"){send({type:"session.start",data:{sessionId:ref}});send({type:"assistant.message",data:{content:text}})}
+ if(engine==="cursor"){send({type:"system",session_id:ref});send({type:"result",session_id:ref,result:text})}
+ if(engine==="kimi"){send({role:"tool",content:"never display"});send({role:"assistant",content:[{type:"text",text}]})}
+})().catch(()=>process.exit(1));
+`;
+}
+
+test("Copilot, Cursor and Kimi account login, MCP, model choices and isolated native resume",async t=>{
+  const base=await realpath(await mkdtemp(join(tmpdir(),"paico-cli-http-")));
+  const profiles=join(base,"profiles"),workspace=join(base,"workspace");
+  const core=http.createServer((req,res)=>{req.resume();res.end(JSON.stringify({lease:"fixture-lease"}))});
+  const callback=await listen(core),reservation=http.createServer(),url=await listen(reservation);
+  await close(reservation);
+  const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))],{env:{
+    PATH:dirname(process.execPath)+":/bin:/usr/bin",WORKSPACE_ROOT:workspace,CLOUD_AGENTS_DIR:base,SKIFF_USER_CLI_HOMES_DIR:profiles,
+    BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callback,BOT_RUNTIME_PORT:new URL(url).port,
+    COPILOT_GITHUB_TOKEN:"fixture-operator",CURSOR_API_KEY:"fixture-operator",KIMI_API_KEY:"fixture-operator"
+  },stdio:["ignore","pipe","pipe"]});
+  let log="";
+  for(const stream of [child.stdout,child.stderr])stream.on("data",d=>log+=d);
+  t.after(async()=>{if(child.exitCode==null){child.kill();await once(child,"exit")}await close(core);await rm(base,{recursive:true,force:true})});
+  await wait(()=>fetch(url+"/healthz").then(r=>r.ok).catch(()=>false));
+  const call=async(path,data={},method="POST")=>{
+    const r=await fetch(url+path,{method,headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:user,...data})});
+    const json=await r.json();assert.equal(r.status,200,JSON.stringify(json));return json;
+  };
+  const api="/internal/user-cli",probe=()=>call(api+"/probe",{rescan:true});
+  for(const [engine,chat,exec] of [["copilot","gpt-mini","claude-opus"],["cursor","auto","composer"],["kimi","kimi-code/flash","kimi-code/pro"]]){
+    const row=async()=> (await probe()).available_engines.find(e=>e.engine===engine);
+    assert.equal(await row(),undefined);
+    await put(join(base,"bin",engine==="cursor"?"cursor-agent":engine),accountFixture(engine),0o700);
+    assert.equal((await row()).logged_in,false);
+    const start=()=>call(api+"/login/start",{engine});
+    const canceled=await start();
+    assert.equal((await call(api+"/login/"+canceled.session_id+"/cancel")).status,"canceled");
+    assert.equal(await exists(join(profiles,user,engine+".login")),false);
+    const s=await start();
+    assert.equal(s.flow,"device_code");assert.equal(s.user_code,engine==="cursor"?undefined:"ABCD-EFGH");
+    assert(!JSON.stringify(s).includes("fixture-sensitive"));
+    const poll=()=>new Promise((resolve,reject)=>{
+      const data=JSON.stringify({user_id:user});
+      const req=http.request(url+api+"/login/"+s.session_id,{method:"GET",headers:{Authorization:"Bearer "+secret,"Content-Length":Buffer.byteLength(data)}},res=>{
+        let body="";res.on("data",c=>body+=c);res.on("end",()=>resolve(JSON.parse(body)));
+      });
+      req.on("error",reject);req.end(data);
+    });
+    await wait(async()=> (await poll()).status==="completed");
+    const done=await poll();
+    assert.equal(done.auth_url,undefined);assert.equal(done.user_code,undefined);
+    const catalog=done.available_engines.find(e=>e.engine===engine);
+    assert.equal(catalog.recommended_chat.model,chat);assert.equal(catalog.recommended_exec.model,exec);
+    assert.equal(catalog.recommended_chat.thinking,"");
+    assert(!/account-only-secret|private-refresh/.test(JSON.stringify(catalog)));
+    const body={auth_kind:"cli_login",engine,model:chat,thinking:"",bot_id:bot,session_key:sha(engine),name:"fixture",persona:"test",memory:"",
+      permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message:"hello",token,skills:[]};
+    const first=await call("/chat",{...body,turn_id:"1".repeat(32)});
+    assert.equal(first.text,"first [redacted] [redacted]");assert(first.external_session_id);
+    const next=await call("/chat",{...body,turn_id:"2".repeat(32),external_session_id:first.external_session_id});
+    assert.equal(next.text,"resumed [redacted] [redacted]");
+    await call(api+"/accounts/"+user+"/"+engine,{},"DELETE");
+    assert(!await exists(join(profiles,user,engine)));
+  }
+  assert(!/account-only-secret|fixture-sensitive|private-refresh|ABCD-EFGH|fixture-operator|challenge-id/.test(log));
+});
+
 test("personal Gemini login HTTP contract: one isolated credential for chat, never operator or sibling",async t=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"paico-login-http-")));
   const agents=join(base,"bin"),profiles=join(base,"profiles"),workspace=join(base,"workspace");

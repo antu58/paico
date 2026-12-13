@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,7 +84,7 @@ func parseConfig(path string) (config, error) {
 	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
 		return c, errors.New("remote server must use HTTPS")
 	}
-	if !validID.MatchString(c.UserID) || !nodeID.MatchString(c.NodeID) || c.NodeID == "cloud" || len(c.Engines) > 6 {
+	if !validID.MatchString(c.UserID) || !nodeID.MatchString(c.NodeID) || c.NodeID == "cloud" || len(c.Engines) > len(externalEngines) {
 		return c, errors.New("invalid user, node or engines")
 	}
 	if !filepath.IsAbs(c.StateDir) || filepath.Clean(c.StateDir) != c.StateDir {
@@ -100,7 +101,7 @@ func parseConfig(path string) (config, error) {
 	// without blocking startup on stale or unmounted entries.
 	c.AllowedRepos = nil
 	for name, e := range c.Engines {
-		if name != "codex" && name != "claude" && name != "agy" && name != "zcode" && name != "gemini" {
+		if !slices.Contains(externalEngines, name) {
 			return c, fmt.Errorf("unsupported engine %s", name)
 		}
 		if e.Executable == "" {
@@ -109,7 +110,7 @@ func parseConfig(path string) (config, error) {
 		if resolved, available := resolveEngine(c.Engines, name); available {
 			e.Executable = resolved.Executable
 		}
-		if (name == "codex" || name == "claude") && len(e.Args) > 0 {
+		if (name == "codex" || name == "claude" || isolatedCLI(name)) && len(e.Args) > 0 {
 			return c, fmt.Errorf("%s has built-in safe adapter; custom args not accepted", name)
 		}
 		c.Engines[name] = e
@@ -569,6 +570,28 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		// Unlike the other CLIs, --print takes the prompt as its value.
 		// Attach it so a subsequent flag can never be consumed as the prompt.
 		return append(args, "--print="+prompt)
+	case "copilot", "cursor", "kimi":
+		switch j.Engine {
+		case "copilot":
+			args = []string{"--output-format", "json", "--allow-tool", "skiff"}
+			if paths != nil {
+				args = append(args, "--allow-all-tools")
+			}
+		case "cursor":
+			args = []string{"--output-format", "stream-json"}
+			if paths != nil {
+				args = append(args, "--approve-mcps", "--trust", "--force")
+			}
+		case "kimi":
+			args = []string{"--print", "--output-format", "stream-json", "--session", progressFirst(j.SessionRef, j.ID)}
+		}
+		if j.SessionRef != "" && j.Engine != "kimi" {
+			args = append(args, "--resume", j.SessionRef)
+		}
+		if j.Model != "" && !(j.Engine == "kimi" && j.Model == "default") {
+			args = append(args, "--model", j.Model)
+		}
+		return append(args, "-p", prompt)
 	case "zcode":
 		args = append([]string{}, e.Args...)
 		if len(args) == 0 {
@@ -801,7 +824,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	resume := len(j.ResumeHistory) > 0
-	sessionEngine := j.Engine == "gemini" || j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy"
+	sessionEngine := isolatedCLI(j.Engine) || j.Engine == "gemini" || j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy"
 	var saved workerSession
 	var refErr error
 	if resume {
@@ -862,6 +885,22 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withEnv(localProcessEnv(agentEnv), "HOME", home)
 		agentEnv = withEnv(agentEnv, "TMPDIR", home)
 	}
+	if isolatedCLI(j.Engine) {
+		if c.shared == nil {
+			home, err = localAccountHome(c, j.ID, j.Engine)
+			defer removeProfile(workerSessionDir(c, j.ID), j.Engine)
+			if err != nil {
+				fail("task login preparation failed")
+				return
+			}
+			agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
+			agentEnv = withEnv(agentEnv, "USERPROFILE", home)
+		}
+		if err = installWorkerMCP(home, j.Engine, box != nil, c.shared != nil); err != nil {
+			fail("task MCP preparation failed")
+			return
+		}
+	}
 	paths = newCloudPathBoundary(c, workspace, home, e.Executable)
 	if c.shared != nil {
 		for i, file := range files {
@@ -880,7 +919,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	if (j.Engine == "agy" || j.Engine == "gemini") && resume && !firstLaunch {
+	if (isolatedCLI(j.Engine) || j.Engine == "agy" || j.Engine == "gemini") && resume && !firstLaunch {
 		// Agy's conversation database is owned and validated by the CLI.
 		// Only pass the exact runner-recorded ID, never --continue (latest).
 		promptJob.SessionRef = saved.Ref
@@ -936,8 +975,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
 	result.paths = paths
-	if c.shared != nil {
+	if home != "" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
+	}
+	if isolatedCLI(j.Engine) {
+		result.profileHome = home
+		if box != nil {
+			result.profileHome = filepath.Join(box.dir, "runtime", "home")
+		}
+	}
+	if j.Engine == "kimi" {
+		result.sessionRef = progressFirst(promptJob.SessionRef, j.ID)
 	}
 	var cmd *exec.Cmd
 	if box != nil {
@@ -966,7 +1014,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	stderrProgress := &progressTextWriter{observer: &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}}
 	cmd.Stdout = io.MultiWriter(result, stdoutDiagnostic)
 	cmd.Stderr = io.MultiWriter(diagnostic, stderrProgress)
-	if c.shared != nil && j.AuthKind == "cli_login" {
+	if isolatedCLI(j.Engine) || c.shared != nil && j.AuthKind == "cli_login" {
 		cmd.Stderr = io.Discard
 	}
 	if conn.progress {
@@ -997,14 +1045,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	sessionRef := result.sessionRef
-	if (j.Engine == "agy" || j.Engine == "gemini") && promptJob.SessionRef != "" && sessionRef != "" && sessionRef != promptJob.SessionRef {
+	if (isolatedCLI(j.Engine) || j.Engine == "agy" || j.Engine == "gemini") && promptJob.SessionRef != "" && sessionRef != "" && sessionRef != promptJob.SessionRef {
 		fail(unrecoverableSession)
 		return
 	}
 	if sessionRef == "" {
 		sessionRef = promptJob.SessionRef
 	}
-	if (j.Engine == "codex" || j.Engine == "claude" || j.Engine == "agy" || j.Engine == "gemini") && sessionRef != "" {
+	if sessionEngine && sessionRef != "" {
 		if err := saveSessionRef(c, j.ID, j.Engine, sessionRef); err != nil {
 			fail("task session persistence failed")
 			return
@@ -1012,7 +1060,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	suspend := func(q *protocol.WorkerQuestionPayload) *protocol.WorkerQuestionPayload {
 		if c.shared != nil {
-			if box != nil || j.AuthKind == "cli_login" {
+			if box != nil || j.AuthKind == "cli_login" || isolatedCLI(j.Engine) {
 				if err := removeProfile(c.StateDir, j.Engine); err != nil {
 					fail("task login cleanup failed")
 					return nil

@@ -63,7 +63,7 @@ def verify(tmp, race):
         for script in ('event-platform-outbox-inbox.sql', 'session-intent-receipts.sql',
                        'collaboration-expect-reply.sql', 'arch-hardening-p0-p1.psql',
                        'user-cli-auth.psql', 'retire-fuel-and-builtin-pi.psql',
-                       'symmetric-file-uploads.psql', 'task-codes-and-planned.psql'):
+                       'symmetric-file-uploads.psql', 'task-codes-and-planned.psql', 'more-cli-agents.psql'):
             if script == 'task-codes-and-planned.psql':
                 sql('upgraded', b"INSERT INTO items(user_id,id,title) VALUES ('u','b','second'),('u','a','first');")
             upgrade = (ops/script).read_bytes()

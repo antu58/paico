@@ -206,7 +206,8 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
     return <section className="cloud-login-card" aria-label={t("授权登录","Agent authorization")}>
       <h3 ref={heading} tabIndex={-1}><Terminal size={16} aria-hidden="true"/>{name}</h3>
       {pending && url && <>
-        {session.instructions?.[lang] && <p className="cloud-help">{session.instructions[lang]}</p>}
+        {session.instructions?.[lang] ? <p className="cloud-help">{session.instructions[lang]}</p> :
+          session.flow === "device_code" && <p className="cloud-help">{code ? t("打开授权页，输入设备码。","Open the authorization page and enter the device code.") : t("在授权页登录后返回。","Sign in on the authorization page, then return.")}</p>}
         {code && <div className="cloud-device-code"><code>{code}</code>
           <button type="button" className="secondary" onClick={async () => {
             const current = operation.current;

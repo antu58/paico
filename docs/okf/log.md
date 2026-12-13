@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- [云端受控登录](services/云端模型与受控登录.md)和[设备执行](services/设备节点与Agent执行器.md)支持 GitHub Copilot CLI、Cursor CLI 与 Kimi Code CLI。
+
 - [本机](deployment/本机后端MVP部署与验收.md)与 [dev](deployment/dev服务器部署与统一登录.md)的管理员会话探测切换到 Identity 独立私网监听 `:18082`；发行方监听不再挂载该路由。
 
 - [本机工作台](deployment/本机后端MVP部署与验收.md)默认使用 `/`；[管理后台](deployment/dev服务器部署与统一登录.md)改用 `/operations/`，边缘验证管理员 SSO，未授权直接返回 404。

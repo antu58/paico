@@ -358,7 +358,12 @@ func ValidAgentModelID(id string) bool {
 	return agentModelID.MatchString(id) && !strings.Contains(id, "..") && !strings.Contains(id, "://") && !(len(id) > 2 && id[1:3] == ":/")
 }
 
-// Keep a full five-engine snapshot below the node WebSocket message limit.
+// ExternalEngines returns the stable discovery and recommendation order.
+func ExternalEngines() []string {
+	return []string{"codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi"}
+}
+
+// Bound each engine's contribution to the node WebSocket snapshot.
 const MaxAgentModelCapabilities = 40
 
 func AgentThinkingLevels(engine string) []string {
@@ -367,6 +372,9 @@ func AgentThinkingLevels(engine string) []string {
 		return []string{"low", "medium", "high", "xhigh"}
 	case "gemini":
 		return []string{"low", "medium", "high"}
+	case "copilot", "cursor", "kimi":
+		// Native model defaults; no portable effort flag across account models.
+		return []string{}
 	case "claude", "zcode":
 		return []string{"off", "low", "medium", "high", "max"}
 	case "agy":

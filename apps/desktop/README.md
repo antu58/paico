@@ -88,7 +88,7 @@ SKIFF_RUNNER_BINARY=/tmp/skiff-local-bin/node-runner SKIFF_GATEWAY_URL=http://12
 ```
 
 - 登录后自动注册桌面节点并拉起 `node-runner`。无 CLI 或未启用任何引擎时，设备仍可在线。
-- 在设备页扫描本机安装的 `codex`、`claude`、`gemini`、`agy`、`zcode`，使用各自原生登录。启用就绪的 Agent 后可选择执行默认项、模型与思考强度，也可停用或删除。
+- 在设备页扫描本机安装的 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`，使用各自原生登录。启用就绪的 Agent 后可选择执行默认项、模型与思考强度，也可停用或删除。
 - **三大远程能力**：启动 runner 时透传 `SKIFF_RECEIVED_DIR`（默认系统下载目录，可在账号菜单的「文件接收目录」中修改或恢复，写入 desktop-settings.json 后重启本机 runner）、`SKIFF_VNC_ADDR`（默认 `127.0.0.1:5900`）与 `SKIFF_ENABLE_REMOTE_DESKTOP`（默认关闭，开启本机屏幕共享后按需启用）。
 
 ## 安全桥接与磁盘缓存
@@ -97,7 +97,7 @@ SKIFF_RUNNER_BINARY=/tmp/skiff-local-bin/node-runner SKIFF_GATEWAY_URL=http://12
 
 - **对话中的本机文件**：在输入区用 `+` 原生选择或拖入文件、文件夹。PNG/JPEG/WebP/GIF 与粘贴截图照常上传供预览；其余文件只发送设备、绝对路径等信息，不上传原件、不占云附件空间。点击来自本机的历史卡片可在文件管理器中定位。桌面与 Web 共用「设置 → 通用 → 文件上传默认接收设备」，该账号偏好只用于网页和移动端上传非图片文件，不改变桌面本机选取行为。
 - **文件传输**：节点详情仅显示正在进行的文件收发、字节进度；成功/失败触发系统通知和瞬时应用提示，不保留传输历史。接收成功的系统通知可定位到授权接收目录内的文件。
-- **外部 Agent**：仅本机节点详情显示添加入口，通过 runner 实时扫描五种外部 CLI，只有已检测且未登记的引擎可添加。
+- **外部 Agent**：仅本机节点详情显示添加入口，通过 runner 实时扫描八种外部 CLI，只有已检测且未登记的引擎可添加。
 - **开关兼容**：本机设置只保留最近一次服务端 Agent 开关快照；同一登录身份的配置更新不重启 runner、不影响在途任务。设备端可按服务端派工动态使用启动时未列出的标准外部 CLI；真正切换登录身份仍先停止旧 runner。
 
 ## 消息推送

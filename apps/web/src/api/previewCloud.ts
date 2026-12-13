@@ -14,6 +14,9 @@ const fixtures: Record<CloudEngine, CloudModel[]> = {
   gemini: [model("gemini-flash","Flash"),model("gemini-pro","Pro",["low","high"],"high")],
   agy: [model("agy-standard","Standard"),model("agy-pro","Pro")],
   zcode: [model("zcode-main","ZCode")],
+  copilot: [model("gpt-mini","GPT Mini"),model("claude-opus","Claude Opus")],
+  cursor: [model("auto","Auto"),model("composer","Composer")],
+  kimi: [model("kimi-code/flash","Kimi Flash"),model("kimi-code/thinking","Kimi Thinking")],
 };
 function mockAgent(engine: CloudEngine, ready: boolean): CloudAgent {
   const models = ready ? fixtures[engine] : [];
@@ -64,10 +67,10 @@ export function createPreviewCloud(scenario: PreviewCloudScenario | undefined, c
         if (row.session.engine === engine) sessions.delete(id);
       }
       const session_id = crypto.randomUUID().replaceAll("-", "");
-      const device = engine === "codex" || engine === "agy";
+      const device = ["codex","agy","copilot","cursor","kimi"].includes(engine);
       const session: CloudLoginSession = {session_id,engine,status:"pending",expires_at:new Date(Date.now()+300_000).toISOString(),
-        flow:device?"device_code":"callback_url",auth_url:"https://example.invalid/preview-authorization",...(device?{user_code:"DEMO-CODE"}:{}),
-        instructions:device?{zh:"复制设备码，打开授权页并完成登录。",en:"Copy the device code, then open the authorization page to sign in."}:
+        flow:device?"device_code":"callback_url",auth_url:"https://example.invalid/preview-authorization",...(device&&engine!=="cursor"?{user_code:"DEMO-CODE"}:{}),
+        instructions:engine==="cursor"?{zh:"打开 Cursor 授权页，登录后返回。",en:"Sign in on Cursor’s authorization page, then return."}:device?{zh:"复制设备码，打开授权页并完成登录。",en:"Copy the device code, then open the authorization page to sign in."}:
           {zh:"打开授权页，完成后粘贴回调链接或授权码。预览可使用 preview-code。",en:"Open the authorization page, then paste the callback link or code. Use preview-code in this preview."},
       };
       sessions.set(session_id,{session,reads:0,submitted:false});

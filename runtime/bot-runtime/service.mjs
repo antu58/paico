@@ -482,6 +482,7 @@ const server=http.createServer(async(req,res)=>{
         const key=userID+":"+assertID(body.session_key,64);
         const turnID=body.turn_id==null?null:assertID(body.turn_id);
         if(body.message_id!=null)assertID(body.message_id);
+        // Login probes, platform scans and chat dispatch share one registry.
         if(!externalEngines.includes(body.engine))throw publicError("chat_engine_unavailable","不支持的云端智能体");
         if(wasCanceled(key,turnID))throw chatCanceled();
         const previous=runningChats.get(key);

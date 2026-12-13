@@ -26,19 +26,19 @@ type agentDiscovery struct {
 	probes                 *[]protocol.AgentProbeStatus
 }
 
-func (d *agentDiscovery) scan(c config) (map[string]engine, uint64) {
+func (d *agentDiscovery) scan(c config, localOnly bool) (map[string]engine, uint64) {
 	configured := configuredAgents(c)
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	resolved := make(map[string]engine, len(externalEngines))
 	for _, name := range externalEngines {
 		if _, explicit := configured[name]; c.shared != nil && !explicit {
 			continue
 		}
-		if e, ok := resolveEngine(configured, name); ok {
+		if e, ok := discoverEngine(configured, name, localOnly); ok {
 			resolved[name] = e
 		}
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	// Replace the entire cache, including removals. The returned map is
 	// immutable; dispatch updates its own cached entries separately.
 	d.paths = make(map[string]engine, len(resolved))
@@ -70,15 +70,18 @@ func (d *agentDiscovery) applyLatest(m *protocol.Message) {
 
 func (d *agentDiscovery) resolveExternal(name string) (engine, bool) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if e, found := d.paths[name]; found {
-		if path, err := exec.LookPath(e.Executable); err == nil && filepath.IsAbs(path) {
-			return e, true
+	cached, found := d.paths[name]
+	d.mu.Unlock()
+	if found && name != "cursor" {
+		if path, err := exec.LookPath(cached.Executable); err == nil && filepath.IsAbs(path) {
+			return cached, true
 		}
 	}
 	// Installations and removals may happen between background scans. A
 	// missing or no-longer-executable cache entry gets a fresh local lookup.
 	e, ok := resolveEngine(nil, name)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.paths == nil {
 		d.paths = make(map[string]engine)
 	}

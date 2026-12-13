@@ -140,7 +140,8 @@ async function pickChatFiles(parent: BrowserWindow) {
 const systemTitleBarTheme = (): TitleBarTheme => nativeTheme.shouldUseDarkColors ? "dark" : "light";
 let rendererThemePreference: "system" | TitleBarTheme | undefined;
 let rendererTitleBarTheme: TitleBarTheme | undefined;
-type AgentKind = "codex" | "claude" | "agy" | "zcode" | "gemini";
+const agentKinds = ["codex", "claude", "agy", "zcode", "gemini", "copilot", "cursor", "kimi"] as const;
+type AgentKind = typeof agentKinds[number];
 type AgentProbe = {engine:AgentKind;label:string;found:boolean;runnable:boolean;reason?:string;command?:string;path?:string;version?:string;alreadyAdded?:boolean;available?:boolean;status?:string;models?:unknown;default_model?:string;default_thinking?:string};
 type Choice = { kind: AgentKind; enabled: boolean };
 type LocalSettings = {
@@ -286,7 +287,7 @@ async function startRunner() {
     // A cold-start CLI scan must not prevent the node from connecting. The
     // runner will resolve the configured engines and report their availability.
   }
-  for (const a of settings.agents.filter((a) => a.enabled && ["codex", "claude", "agy", "zcode", "gemini"].includes(a.kind))) {
+  for (const a of settings.agents.filter((a) => a.enabled && agentKinds.includes(a.kind))) {
     if (!probes) {
       selected[a.kind] = engines[a.kind] || { executable: a.kind };
       continue;
@@ -569,10 +570,10 @@ function installIpc() {
         !/^[a-f0-9]{32}$/.test(config.user_id) ||
         typeof config.token !== "string" ||
         !Array.isArray(config.agents) ||
-        config.agents.length > 5 ||
+        config.agents.length > agentKinds.length ||
         config.agents.some(
           (a) =>
-            !["codex", "claude", "agy", "zcode", "gemini"].includes(a.kind) ||
+            !agentKinds.includes(a.kind) ||
             typeof a.enabled !== "boolean",
         )
       )

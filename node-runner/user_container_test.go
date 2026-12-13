@@ -362,4 +362,39 @@ printf '{"type":"worker_result","summary":"done /workspace/%s /run/skiff/home/pr
 			t.Fatal("lost persistent workspace or committed rejected bytes")
 		}
 	}
+	// Reuse the exact container across engines. Each new turn must receive
+	// only the selected account's private profile and task-local MCP server.
+	for i, kind := range []string{"copilot", "cursor", "kimi"} {
+		rel := accountFiles[kind]
+		owner := filepath.Join(profiles, b.job.UserID, kind)
+		writeAgentFixture(t, owner, rel, `{"access_token":"bravo-private"}`, 0600)
+		bin := filepath.Join(agents, "bin", fixtureCLIName(kind))
+		script := `#!/bin/bash
+set -eu
+[[ "$HOME" == /run/skiff/home && ! -e "$HOME/.zcode/auth.json" && ! -e /data/user-cli-homes ]]
+grep -q bravo-private "$HOME/` + rel + `"
+grep -q skiff "$HOME/` + workerMCPPath[kind] + `"
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node "$HOME/.paico/mcp.cjs" | grep -q read_device_rules
+echo 'modified' > "$HOME/` + rel + `"
+printf '%s\n' '` + accountRecord(kind, "done bravo-private") + `'
+`
+		check(os.WriteFile(bin, []byte(script), 0700))
+		b.q.config.Engines[kind] = engine{Executable: bin}
+		b.job.Engine = kind
+		b.job.ID = strings.Repeat(string("ef1"[i]), 32)
+		b.job.Task = "fixture-bravo"
+		b.q.submit(b.job, "")
+		requireFrame(t, b.frames, protocol.WorkerRunning, b.job.ID)
+		result := requireFrame(t, b.frames, protocol.WorkerResult, b.job.ID)
+		b.q.wg.Wait()
+		if result.Status != "succeeded" || result.Log != "done [redacted]" {
+			t.Fatalf("unexpected %s result: %+v", kind, result)
+		}
+		docker("exec", b.name, "test", "!", "-e", containerHome+"/"+rel)
+		data, err := os.ReadFile(filepath.Join(owner, rel))
+		check(err)
+		if !strings.Contains(string(data), "bravo-private") {
+			t.Fatal("source login changed")
+		}
+	}
 }

@@ -135,6 +135,50 @@ func (c cliCatalog) valid(d *platformChatDefaults) bool {
 	e := c.engine(d.Engine)
 	return e != nil && e.valid(d)
 }
+
+// A runtime recommendation is only a hint. Fall back within this account's
+// sanitized catalog, not a model that the operator or another account saw.
+func (e cliEngine) fallback(exec bool) *platformChatDefaults {
+	if !e.LoggedIn || len(e.Models) == 0 {
+		return nil
+	}
+	var chat, strong []string
+	switch e.Engine {
+	case "copilot":
+		chat = []string{"mini", "haiku", "flash", "sonnet", "auto"}
+		strong = []string{"opus", "codex", "pro", "sonnet"}
+	case "cursor":
+		chat = []string{"auto", "mini", "flash", "haiku"}
+		strong = []string{"opus", "codex", "pro", "sonnet", "composer"}
+	case "kimi":
+		chat = []string{"flash", "turbo", "lite"}
+		strong = []string{"thinking", "reason", "pro"}
+	default:
+		return nil
+	}
+	prefs := chat
+	if exec {
+		prefs = strong
+	}
+	best, score := e.Models[0], len(prefs)+2
+	for _, m := range e.Models {
+		rank := len(prefs) + 1
+		if m.IsDefault {
+			rank--
+		}
+		for i, part := range prefs {
+			if strings.Contains(strings.ToLower(m.ID), part) {
+				rank = i
+				break
+			}
+		}
+		if rank < score {
+			best, score = m, rank
+		}
+	}
+	return &platformChatDefaults{Engine: e.Engine, Model: best.ID}
+}
+
 func (a *app) cliProbe(ctx context.Context, user string) (cliCatalog, bool) {
 	var wire cliCatalog
 	result := cliCatalog{Engines: []cliEngine{}}
@@ -152,10 +196,10 @@ func (a *app) cliProbe(ctx context.Context, user string) (cliCatalog, bool) {
 			e.Models = nil
 		}
 		if !e.valid(e.Chat) {
-			e.Chat = nil
+			e.Chat = e.fallback(false)
 		}
 		if !e.valid(e.Exec) {
-			e.Exec = nil
+			e.Exec = e.fallback(true)
 		}
 		if result.Chat == nil && e.Chat != nil && e.Exec != nil {
 			result.Chat, result.Exec = e.Chat, e.Exec

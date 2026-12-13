@@ -20,7 +20,7 @@ func isolatedAgentHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, key := range []string{"CODEX_HOME", "SKIFF_AGENT_CONFIG", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "ZCODE_API_KEY"} {
+	for _, key := range []string{"CODEX_HOME", "SKIFF_AGENT_CONFIG", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "ZCODE_API_KEY", "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CURSOR_API_KEY", "KIMI_API_KEY"} {
 		t.Setenv(key, "")
 	}
 	return home
@@ -44,8 +44,8 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	check := func(status string) []protocol.AgentProbeStatus {
 		t.Helper()
 		rows := probeAgents(context.Background(), nil, true, false)
-		if len(rows) != 5 {
-			t.Fatalf("expected five probes: %+v", rows)
+		if len(rows) != len(externalEngines) {
+			t.Fatalf("expected all probes: %+v", rows)
 		}
 		for _, p := range rows {
 			if p.Status != status || p.Found != (status != "not_installed") || p.Runnable != (status == "available") || p.Available != p.Runnable || p.Reason != "" {
@@ -59,9 +59,10 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 	}
 	check("not_installed")
 	for _, name := range externalEngines {
-		writeAgentFixture(t, home, "bin/"+name, "#!/bin/sh\ncase \"$1\" in --version) printf 'fixture 1.2.3\\n';; models) if [ -f \"$HOME/agy-ready\" ]; then printf '%s\\n' '{\"models\":[\"gemini-fixture\",\"claude-fixture\"],\"default_model\":\"gemini-fixture\",\"default_thinking\":\"xhigh\"}'; else printf 'not logged in\\n'; fi;; esac\n", 0700)
+		writeAgentFixture(t, home, "bin/"+fixtureCLIName(name), "#!/bin/sh\ncase \"$1\" in --version) printf 'fixture 1.2.3\\n';; models) if [ -f \"$HOME/agy-ready\" ]; then printf '%s\\n' '{\"models\":[\"gemini-fixture\",\"claude-fixture\"],\"default_model\":\"gemini-fixture\",\"default_thinking\":\"xhigh\"}'; else printf 'not logged in\\n'; fi;; esac\n", 0700)
 	}
 	check("unavailable")
+	seedAccountCLIs(t, home)
 	for file, content := range map[string]string{
 		".codex/auth.json":                      `{"tokens":{"access_token":"fixture-private"}}`,
 		".codex/config.toml":                    "model = \"codex-fixture\" # comment\nmodel_reasoning_effort = 'xhigh'\n[projects.fixture]\nmodel = 'ignore'\n",
@@ -77,7 +78,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		writeAgentFixture(t, home, file, content, 0600)
 	}
 	rows := check("available")
-	defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+	defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "xhigh"}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 	for _, p := range rows {
 		if [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) < 2 {
 			t.Fatalf("capabilities missing: %+v", p)
@@ -99,7 +100,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		}
 	}
 	detected, statuses := reportAgentProbes(context.Background(), config{}, false)
-	if len(*detected) != 5 {
+	if len(*detected) != len(externalEngines) {
 		t.Fatalf("detected: %+v", *detected)
 	}
 	local, _ := json.Marshal(rows)
@@ -319,17 +320,18 @@ func TestAgyDiscoveryTimeout(t *testing.T) {
 }
 
 // Every CLI command would block, including --version; the fast path must
-// never invoke one, even when all five engines are installed and logged in.
+// never invoke one, even when all eight engines are installed and logged in.
 func TestProbeLocalOnly(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))
 	for _, name := range externalEngines {
-		writeAgentFixture(t, home, "bin/"+name, `#!/bin/sh
+		writeAgentFixture(t, home, "bin/"+fixtureCLIName(name), `#!/bin/sh
 printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 /bin/sleep 5
 `, 0700)
 	}
 	now := time.Now().UTC()
+	seedAccountCLIs(t, home)
 	for file, content := range map[string]string{
 		".codex/auth.json":                                `{"tokens":{"access_token":"fixture"}}`,
 		".codex/config.toml":                              "model = \"codex-fixture\"\nmodel_reasoning_effort = \"high\"\n",
@@ -348,10 +350,10 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 	}
 	check := func(rows []protocol.AgentProbeStatus) {
 		t.Helper()
-		defaults := map[string][2]string{"gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
-		modelCounts := map[string]int{"gemini": 2, "codex": 2, "claude": 3, "agy": 1, "zcode": 2}
+		defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", "high"}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+		modelCounts := map[string]int{"copilot": 2, "cursor": 2, "kimi": 2, "gemini": 2, "codex": 2, "claude": 3, "agy": 1, "zcode": 2}
 		if len(rows) != len(externalEngines) {
-			t.Fatalf("expected all six engines: %+v", rows)
+			t.Fatalf("expected all eight engines: %+v", rows)
 		}
 		for _, p := range rows {
 			if !p.Found || !p.Available || !p.Runnable || p.Status != "available" || p.Version != "" || [2]string{p.DefaultModel, p.DefaultThinking} != defaults[p.Engine] || len(p.Models) != modelCounts[p.Engine] {

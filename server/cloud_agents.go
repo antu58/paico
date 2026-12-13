@@ -15,7 +15,7 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-var cloudExternalEngines = []string{"codex", "claude", "agy", "zcode", "gemini"}
+var cloudExternalEngines = protocol.ExternalEngines()
 
 const cloudAgentRefreshInterval = 60 * time.Second
 const cloudAgentManaged = "CLOUD_AGENT_ADMIN_MANAGED: 云电脑智能体由平台管理员统一管理"
@@ -368,7 +368,7 @@ func (a *app) agentCatalog(availableOnly bool) map[string]any {
 	s, defaults := a.chatDefaultsSnapshot()
 	agents := []adminCloudAgent{}
 	for _, engine := range cloudExternalEngines {
-		if engine == "gemini" && !s.probes[engine].Found && !s.enabled[engine] {
+		if (engine == "gemini" || engine == "cursor" || engine == "copilot" || engine == "kimi") && !s.probes[engine].Found && !s.enabled[engine] {
 			continue
 		}
 		if availableOnly && !s.active(engine) && !(defaults.Engine == engine && s.chatReady(engine)) {

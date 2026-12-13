@@ -3,6 +3,21 @@ import { createPreviewCloud } from "./previewCloud";
 import { modelSelection, needsCloudSetup, recommendedCloudSelection, signedInCloudAgents, type PersonalCloudSelection } from "./cloudAgents";
 
 afterEach(()=>{vi.unstubAllGlobals();vi.resetModules();});
+it.each(["copilot","cursor","kimi"] as const)("completes %s without a callback and keeps both role recommendations",async engine=>{
+  const {api}=createPreviewCloud("onboarding",()=>{});
+  const session=await api.startCloudLogin(engine);
+  expect(session.flow).toBe("device_code");
+  expect(Boolean(session.user_code)).toBe(engine!=="cursor");
+  for(let i=0;i<2;i++)expect((await api.getCloudLogin(session.session_id)).status).toBe("pending");
+  const done=await api.getCloudLogin(session.session_id);
+  expect(done.auth_url).toBeUndefined();
+  const chat=recommendedCloudSelection(done.agents!,"chat",engine)!;
+  const exec=recommendedCloudSelection(done.agents!,"exec",engine)!;
+  expect(chat).toMatchObject({engine,thinking:""});
+  expect(exec.model).not.toBe(chat.model);
+  expect((await api.updateCloudPreferences({chat,exec,complete_onboarding:true})).setup_required).toBe(false);
+});
+
 function authenticate() {
   const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(key:string)=>memory.get(key)??null,setItem:(key:string,value:string)=>memory.set(key,value),removeItem:(key:string)=>memory.delete(key)});

@@ -9,13 +9,14 @@ const { assertIsolatedDesktopUserData, assertDesktopUserData } = require("./auth
 const profile = assertIsolatedDesktopUserData(process.argv.find(arg=>arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length));
 const first=join(profile,"first");
 mkdirSync(first,{recursive:true});
-const agents=["codex","claude","agy","zcode","gemini"].map(kind=>({kind,enabled:true}));
+const agents=["codex","claude","agy","zcode","gemini","copilot","cursor","kimi"].map(kind=>({kind,enabled:true}));
 writeFileSync(join(profile,"runner-settings.json"),JSON.stringify({node_id:"fixture-node",agents,allowed_repos:[first],extra:"keep"}));
 const probes=[
   {engine:"codex",found:true,runnable:true,available:true},
   {engine:"gemini",found:true,runnable:true},
   {engine:"agy",available:true,found:true,runnable:false},
   {engine:"zcode",found:true,runnable:true},
+  ...["copilot","cursor","kimi"].map(engine=>({engine,found:true,runnable:true})),
   {engine:"claude",found:true,runnable:false,available:false},
 ];
 writeFileSync(process.env.SKIFF_RUNNER_BINARY,"");
@@ -101,6 +102,7 @@ async function check(window){
     gemini:{executable:"fixture-gemini",args:["--fixture"]},
     agy:{executable:"agy"},
     zcode:{executable:"zcode"},
+    copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
   });
   assert.deepEqual(read("runner-settings.json").agents,agents);
   const status=await invoke("runnerStatus");
@@ -141,6 +143,7 @@ async function check(window){
     assert.deepEqual(configurations.at(-1).engines,{
       codex:{executable:"codex"},
       claude:{executable:"claude"},
+      copilot:{executable:"copilot"}, cursor:{executable:"cursor"}, kimi:{executable:"kimi"},
       agy:{executable:"agy"},
       gemini:{executable:"fixture-gemini",args:["--fixture"]},
     });

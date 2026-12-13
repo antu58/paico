@@ -81,7 +81,13 @@ func (a *app) renewNodeConnection(w http.ResponseWriter, r *http.Request) {
 }
 func nodeKey(userID, node string) string { return userID + "/" + node }
 
-var allowedEngine = map[string]bool{"codex": true, "claude": true, "agy": true, "zcode": true, "gemini": true}
+var allowedEngine = func() map[string]bool {
+	allowed := map[string]bool{}
+	for _, id := range protocol.ExternalEngines() {
+		allowed[id] = true
+	}
+	return allowed
+}()
 
 func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
@@ -92,13 +98,13 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
-	ws.SetReadLimit(128 << 10)
+	ws.SetReadLimit(256 << 10) // Eight complete capability catalogs.
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var m protocol.Message
 	if ws.ReadJSON(&m) != nil {
 		return
 	}
-	if m.Type != "register" || !validNode.MatchString(m.NodeID) || (m.NodeID == "cloud") != sharedNodeRequest(r) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > 6 || len(m.Name) > 128 {
+	if m.Type != "register" || !validNode.MatchString(m.NodeID) || (m.NodeID == "cloud") != sharedNodeRequest(r) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
 		return
 	}
 	caps := deviceCapabilities(m.Capabilities, m.Engines)

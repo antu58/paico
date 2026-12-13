@@ -2121,14 +2121,14 @@ ALTER TABLE users ADD COLUMN cloud_storage_updated_at timestamptz DEFAULT now() 
 ALTER TABLE users ADD COLUMN default_upload_node_id text DEFAULT 'cloud'::text NOT NULL;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS auth_kind text NOT NULL DEFAULT '';
 ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
-    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini'));
+    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi'));
 ALTER TABLE node_agents DROP CONSTRAINT IF EXISTS node_agents_engine_check,
-    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini'));
+    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi'));
 ALTER TABLE platform_cloud_agents DROP CONSTRAINT IF EXISTS platform_cloud_agents_engine_check,
-    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini'));
+    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
 ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check,
-    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini'));
+    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
 ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_check,
-    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini'));
-INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false) ON CONFLICT DO NOTHING;
+    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
+INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false),('copilot',false),('cursor',false),('kimi',false) ON CONFLICT DO NOTHING;
 INSERT INTO platform_settings(key,value) VALUES ('user_managed_models','true') ON CONFLICT DO NOTHING;

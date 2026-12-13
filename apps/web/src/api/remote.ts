@@ -55,7 +55,7 @@ import { cleanClientError, type RunnerNotice } from "./clientErrors";
 import { recentSessions } from "./sessions";
 import { mergeChatReceipt, mergeSessionDelta } from "./workspaceSync";
 import { subscribeWorkspace } from "./notifications";
-import type { CloudSetup } from "./cloudAgents";
+import { cloudEngineNames, type CloudSetup } from "./cloudAgents";
 import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, ConnectorTestResult, ProbeNodeAgentsResult } from "./types";
 export class RemoteRequestError extends Error {
   constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
@@ -224,7 +224,7 @@ export function createRemoteApi(base: string): SkiffApi {
         const session=getAuth();
         if(!session)return;
         await bridge.configureRunner({
-          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>["gemini","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
+          server:gateway,user_id:uid,token:session.token,agents:agents.filter(a=>Object.hasOwn(cloudEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled})),
         });
         if(!current())return;
         const started=await bridge.startRunner();
@@ -674,7 +674,7 @@ export function createRemoteApi(base: string): SkiffApi {
           server: gateway,
           user_id: userId,
           token: getAuth()!.token,
-          agents: a.node.agents.filter(x=>["codex","claude","agy","zcode","gemini"].includes(x.kind)).map((x) => ({
+          agents: a.node.agents.filter(x=>Object.hasOwn(cloudEngineNames,x.kind)).map((x) => ({
             kind: x.kind,
             enabled: x.enabled,
           })),
@@ -721,7 +721,7 @@ export function createRemoteApi(base: string): SkiffApi {
   async function syncLocalAgents(nodeId: string) {
     if (!desktop || !cache.nodes.find(n=>n.node_id===nodeId)?.local) return;
     const agents=await get("/nodes/"+encodeURIComponent(nodeId)+"/agents");
-    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>["gemini","codex","claude","agy","zcode"].includes(a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
+    await desktop.configureRunner({server:gateway,user_id:userId,token:getAuth()!.token,agents:agents.filter(a=>Object.hasOwn(cloudEngineNames,a.engine)).map(a=>({kind:a.engine,enabled:a.enabled}))});
   }
   return {
     mode: "remote",

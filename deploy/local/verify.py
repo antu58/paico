@@ -86,7 +86,7 @@ def main():
     check("25 retained flat Pai avatars (24 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
     # The shared host discovers new accounts on its next refresh.
     cloud = eventually(lambda: next((node for node in request("/nodes") if node["node_id"] == "cloud" and node["online"]), None))
-    assert cloud["kind"] == "cloud" and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini"}
+    assert cloud["kind"] == "cloud" and set(cloud["engines"]) <= {"codex","claude","agy","zcode","gemini","copilot","cursor","kimi"}
     assert {skill["name"] for skill in request("/bots/" + secretary + "/skills")} == {"device-onboarding"}
     request("/bots/" + secretary, "DELETE", expected=409)
     member = request("/bots", "POST", {"name": "独立开发派派", "description": "开发和文档"}, 201)

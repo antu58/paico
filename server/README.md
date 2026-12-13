@@ -102,7 +102,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 云电脑外部智能体
 
-基线 `001_initial.sql` 定义平台级开关 `platform_cloud_agents`，平台的 Codex、Claude Code、Gemini CLI、Agy、ZCode 默认关闭。Core 启动时及每 60 秒向派派对话服务的 `/cloud-agents/probe` 读取对话引擎、模型和共享用量（`quota.scope="shared"`）。云 Worker 宿主通过节点连接独立上报本机 CLI 状态和模型。平台外部开关只约束统一模式的云电脑执行，派派对话使用独立的对话配置。
+基线 `001_initial.sql` 定义平台级开关 `platform_cloud_agents`，平台的 Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI 默认关闭。Core 启动时及每 60 秒向派派对话服务的 `/cloud-agents/probe` 读取对话引擎、模型和共享用量（`quota.scope="shared"`）。云 Worker 宿主通过节点连接独立上报本机 CLI 状态和模型。平台外部开关只约束统一模式的云电脑执行，派派对话使用独立的对话配置。
 
 管理员接口（`/api/v1/admin/cloud-agents`，写操作需 `admin:write`）：
 
@@ -125,7 +125,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | 接口 | 契约 |
 | --- | --- |
 | `GET /api/v1/admin/cloud-agents`、`POST /api/v1/admin/cloud-agents/rescan`、`PATCH /api/v1/admin/cloud-agents/{engine}` | 顶层新增 `chat_defaults:{engine,model,thinking,effective_engine,effective_model,effective_thinking,available}`，展示当前配置值（Agy 变体按目录规范化）和实际生效值。 |
-| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"codex","model":"","thinking":""}}` 或对话配置  `{"engine":"codex","model":"","thinking":""}`，engine 为 codex/claude/gemini/agy/zcode，省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
+| `PATCH /api/v1/admin/cloud-chat-defaults` | 管理员 `admin:write`；独立提交 `{"user_managed_models":true}`、`{"exec":{"engine":"codex","model":"","thinking":""}}` 或对话配置  `{"engine":"codex","model":"","thinking":""}`，engine 为 codex/claude/gemini/agy/zcode/copilot/cursor/kimi，省略或空模型/思考强度表示跟随默认。返回 200 与完整云端智能体目录；未认证 401、非管理员/缺写作用域 403、非法引擎/模型/思考 400、未就绪 409。 |
 | `GET /api/v1/chat-resources`（`/api/v1/chat/resources` 亦可） | 个人模式同 `/cloud/agents`；统一模式保留 agents、scanned_at、runtime_reachable 与模型能力和共享用量；新增只读 chat_defaults。 |
 | `PATCH /api/v1/bots/{id}/chat-defaults` | 已认证用户固定返回 409 `CHAT_DEFAULTS_PLATFORM_MANAGED`（对话引擎与模型已由平台管理控制台统一配置）。 |
 | `GET /api/v1/workspace`、`GET /api/v1/bots/{id}` | 保留 `Bot` 和会话的 chat_* 快照字段；各轮按当前模式解析对话目标。物理节点仍使用 default_worker_engine 与 agents[].model、thinking 配置设备任务。 |

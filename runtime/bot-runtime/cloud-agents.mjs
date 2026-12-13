@@ -1,23 +1,30 @@
 import { spawn } from "node:child_process";
-import { access, lstat, open, readdir, realpath, mkdir, writeFile, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { access, lstat, mkdtemp, open, readdir, realpath, mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 
-export const engines = ["codex","claude","agy","zcode","gemini"];
+export const engines = ["codex","claude","agy","zcode","gemini","copilot","cursor","kimi"];
 export const engineKeys = {
+  copilot:["COPILOT_GITHUB_TOKEN","GH_TOKEN","GITHUB_TOKEN"],
+  cursor:["CURSOR_API_KEY"],
+  kimi:["KIMI_API_KEY"],
   codex:["OPENAI_API_KEY"],claude:["ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN"],
   gemini:["GEMINI_API_KEY","GOOGLE_API_KEY"],agy:["GEMINI_API_KEY","GOOGLE_API_KEY"],zcode:["ZCODE_API_KEY"]
 };
 const proxyKeys = ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy"];
 export const configFiles = {
+  copilot:[".copilot/config.json",".copilot/settings.json",".copilot/hosts.json",".copilot/apps.json",".copilot/oauth.json",".copilot/auth.json",".copilot/credentials.json",".copilot/models.json"],
+  cursor:[".config/cursor/auth.json",".config/cursor/cli-config.json",".config/cursor/credentials.json",".config/cursor/models.json",".cursor/auth.json",".cursor/cli-config.json",".cursor/credentials.json",".cursor/models.json"],
+  kimi:[".kimi/credentials/kimi-code.json",".kimi/device_id",".kimi/credentials.json",".kimi/oauth.json",".kimi/config.toml",".kimi/config.json",".kimi-code/credentials/kimi-code.json",".kimi-code/device_id",".kimi-code/credentials.json",".kimi-code/oauth.json",".kimi-code/config.toml",".kimi-code/config.json"],
   codex:[".codex/auth.json",".codex/config.toml",".codex/models_cache.json"],
   claude:[".claude/.credentials.json",".claude/settings.json",".claude.json"],
   agy:[".gemini/antigravity-cli/antigravity-oauth-token",".gemini/oauth_creds.json",".gemini/credentials.json",".gemini/settings.json",".gemini/antigravity-cli/settings.json"],
   gemini:[".gemini/oauth_creds.json",".gemini/google_accounts.json",".gemini/settings.json",".gemini/models.json"],
   zcode:[".zcode/auth.json",".zcode/config.json",".zcode/settings.json",".config/zcode/config.json",".zcode/v2/credentials.json",".zcode/v2/credential-secret",".zcode/v2/credential-source",".zcode/v2/selection.json",".paico-models.json"]
 };
-export const thinkingLevels = {gemini:["low","medium","high"],codex:["low","medium","high","xhigh"],claude:["off","low","medium","high","max"],agy:["low","medium","high","xhigh","max"],zcode:["off","low","medium","high","max"]};
+export const thinkingLevels = {copilot:[],cursor:[],kimi:[],gemini:["low","medium","high"],codex:["low","medium","high","xhigh"],claude:["off","low","medium","high","max"],agy:["low","medium","high","xhigh","max"],zcode:["off","low","medium","high","max"]};
 export const validModel = id=>typeof id==="string"&&/^[A-Za-z0-9_][A-Za-z0-9_.:/+@-]{0,199}$/.test(id)&&!id.includes("..")&&!id.includes("://")&&!/^.:\//.test(id);
 const object = value=>value&&typeof value==="object"&&!Array.isArray(value)?value:{};
 const json = value=>{try{return JSON.parse(value)}catch{return null}};
@@ -34,12 +41,22 @@ export async function agentLocation(env=process.env) {
 }
 export async function resolveAgent(engine,location) {
   if(!engines.includes(engine))return null;
-  for(const base of location.paths){
-    const file=join(base,engine);
+  const names=engine==="cursor"?["cursor-agent","agent"]:[engine];
+  for(const name of names)for(const base of location.paths){
+    const file=join(base,name);
     try{
       const resolved=await realpath(file);
       if(!(await lstat(resolved)).isFile())continue;
       await access(resolved,constants.X_OK);
+      if(name==="agent"){
+        // Never give an ambiguous binary tenant credentials, cwd or HOME.
+        const home=await mkdtemp(join(tmpdir(),"paico-identity-"));
+        try{
+          const isolated={...location,home,personal:false};
+          const help=await probeCommand(engine,file,isolated,["--help"],redactor(),{});
+          if(!/\bcursor(?:-agent| (?:cli|agent)|\.com)\b/i.test(help.output))continue;
+        }finally{await rm(home,{recursive:true,force:true})}
+      }
       return {file,resolved};
     }catch{}
   }
@@ -47,6 +64,8 @@ export async function resolveAgent(engine,location) {
 }
 export function agentEnv(engine,home,path,env=process.env) {
   const result={HOME:home,PATH:path,LANG:"C.UTF-8",LC_ALL:"C.UTF-8",TERM:"dumb",NO_COLOR:"1"};
+  if(engine==="cursor")Object.assign(result,{NO_OPEN_BROWSER:"1",XDG_CONFIG_HOME:join(home,".config")});
+  if(engine==="copilot")result.COPILOT_HOME=join(home,".copilot");
   for(const key of engineKeys[engine])if(env[key])result[key]=env[key];
   for(const key of proxyKeys){
     const value=env[key];
@@ -75,10 +94,16 @@ export async function readAgentFile(home,relative,max=2<<20) {
     }finally{await handle.close()}
   }catch{return ""}
 }
-const authKeys = /^(access.?token|refresh.?token|id.?token|api.?key|token|key|access|password|secret|auth|authorization|.*_api_key|.*_auth_token)$/i;
+const authKeys = /^(.*token|client.?secret|api.?key|key|access|password|secret|auth|authorization|.*_api_key|.*_auth_token)$/i;
 function authValues(value,values,depth=0) {
   if(depth>20||!value||typeof value!=="object")return;
   for(const [key,v] of Object.entries(value)){
+    if(/^(?:copilot_?|oauth_?|github_?)?tokens$/i.test(key)&&v&&typeof v==="object"){
+      for(const token of Object.values(v))if(typeof token==="string"&&token.trim())values.add(token.trim());
+    }
+    // Kimi stores a reference such as oauth/kimi-code in config.json;
+    // it is not a credential when the separate token file was removed.
+    if(key==="key"&&value.storage&&typeof v==="string"&&v.startsWith("oauth/"))continue;
     if(authKeys.test(key)&&typeof v==="string"&&v.trim())values.add(v.trim());
     else if(typeof v==="object")authValues(v,values,depth+1);
   }
@@ -106,10 +131,10 @@ export async function agentConfiguration(engine,location,env=process.env) {
     else if(name.endsWith(".toml")){
       for(const line of body.split("\n")){
         const m=line.match(/^\s*([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]+)"|'([^']+)')/);
-        if(m&&authKeys.test(m[1]))secrets.add(m[2]||m[3]);
+        if(m&&authKeys.test(m[1])&&!(m[1]==="key"&&(m[2]||m[3]).startsWith("oauth/")))secrets.add(m[2]||m[3]);
       }
     }
-    if(name.endsWith("/credential-secret"))secrets.add(body.trim());
+    if(name.endsWith("/credential-secret")||name.endsWith("/device_id"))secrets.add(body.trim());
     if(name.endsWith("oauth-token")){
       const token=agyToken(body);
       if(typeof token==="string"&&token)secrets.add(token);
@@ -173,7 +198,7 @@ async function probeCommand(engine,executable,location,args,clean,env,input="") 
     }
     let failed=false,stdout="",stderr="";
     const kill=()=>{if(child.pid)try{process.kill(-child.pid,"SIGKILL")}catch{}};
-    const timer=setTimeout(()=>{failed=true;kill()},args[0]==="--version"&&!location.personal?2000:8000);
+    const timer=setTimeout(()=>{failed=true;kill()},["--version","--help"].includes(args[0])&&!location.personal?2000:8000);
     const collect=(chunk,prior)=>{
       if(prior.length+chunk.length>2<<20){failed=true;kill();return prior}
       return prior+chunk;
@@ -189,7 +214,7 @@ async function probeCommand(engine,executable,location,args,clean,env,input="") 
     child.on("error",()=>{failed=true});
     child.once("close",code=>{
       clearTimeout(timer);kill();
-      const login=args[0]==="models"&&loginError(stdout+"\n"+stderr);
+      const login=["models","--list-models"].includes(args[0])&&loginError(stdout+"\n"+stderr);
       const ok=!failed&&(code===0||!!input)&&!login;
       // Never surface raw diagnostics; sanitize stdout before parsing or caching.
       resolve({ok,output:login?"not logged in":ok?clean(stdout):"",login});
@@ -369,6 +394,43 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
       d.defaultThinking=["effort","thinking","thinkingLevel","defaultThinkingLevel","reasoningEffort"].map(k=>field(c,k)).find(Boolean)||field(c.model,"effort")||d.defaultThinking;
     }
     if(!location.personal)ready||=d.models.size>0;
+  }else if(["copilot","cursor","kimi"].includes(engine)){
+    for(const [name,body] of files){
+      const decoded=json(body),c=object(decoded);
+      if(name.endsWith(".toml")){
+        const selected=body.match(/^\s*default_model\s*=\s*["']([^"']+)["']/m);
+        d.defaultModel=selected?.[1]||d.defaultModel;
+        for(const m of body.matchAll(/^\s*\[models\.(?:"([^"]+)"|'([^']+)'|([\w-]+))\]/gm))d.add(m[1]||m[2]||m[3]);
+        ready||=/^\s*api_key\s*=\s*["'][^"']+["']/m.test(body);
+        continue;
+      }
+      ready||=hasAuth(c);
+      d.defaultModel ||= field(c,"default_model")||field(c,"model")||field(c.model,"modelId")||field(c.model,"id");
+      d.rows(Array.isArray(decoded)?decoded:c.models);
+      if(engine==="kimi")for(const id of Object.keys(object(c.models)))d.add(id);
+    }
+    if(ready&&engine==="copilot"&&!d.models.size){
+      // Some releases publish their accepted IDs as Commander choices.
+      const help=await probeCommand(engine,executable.file,location,["--help"],clean,env);
+      const choices=help.output.match(/--model\s+<[^>]+>[^()]{0,256}\(choices:\s*([^)]+)\)/i);
+      if(choices)for(const item of choices[1].matchAll(/"([\w.+-]+)"/g))d.add(item[1]);
+    }
+    if(ready&&engine==="cursor"){
+      const list=await probeCommand(engine,executable.file,location,["--list-models"],clean,env);
+      if(list.login)ready=false;
+      const data=json(list.output);
+      d.rows(data?.models??data);
+      for(const line of list.output.split("\n")){
+        const m=line.match(/^\s*(?:[•*]\s*)?([\w.+-]+)\s+(?:-|–|—)\s+(.+)$/);
+        if(m)d.add(m[1]);
+      }
+    }
+    // No invented "models" subcommand: bare words can be billable prompts.
+    // Map a missing catalog to the CLI's own default, not a fixed model.
+    if(ready&&!d.models.size){
+      d.add(d.defaultModel);
+      if(!d.models.size)d.add(engine==="kimi"?"default":"auto");
+    }
   }else{
     const c=configFiles.zcode.slice(1,4).map(cfg).find(v=>Object.keys(v).length)||{};
     ready||=hasAuth(cfg(".zcode/auth.json"))||hasAuth(c)||Object.keys(cfg(".zcode/v2/credentials.json")).length>0;
@@ -393,7 +455,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
     }
   }
   model ||= [...d.models.keys()][0]||"";
-  const levels=thinkingLevels[engine],preferred=levels.includes(d.defaultThinking)?d.defaultThinking:"medium";
+  const levels=thinkingLevels[engine],preferred=levels.includes(d.defaultThinking)?d.defaultThinking:levels.length?"medium":"";
   if(engine==="agy"){
     Object.assign(p,agyCapabilities(d,model,preferred));
     for(const cap of p.models){
@@ -535,7 +597,7 @@ async function scan(rescan) {
     const value=parseAgyQuota(usage.output,Date.now(),agy.clean);
     if(value)quotas.agy=value;
   }
-  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p).filter(p=>p.found||p.engine!=="gemini"),quotas};
+  return {scanned_at:new Date().toISOString(),probes:results.map(r=>r.p).filter(p=>p.found||!["gemini","copilot","cursor","kimi"].includes(p.engine)),quotas};
 }
 export async function probeCloudAgents(rescan=false) {
   // Serialize refreshes, including explicit rescan, to avoid spawning a

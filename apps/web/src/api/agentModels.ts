@@ -1,3 +1,4 @@
+import { cloudEngineNames } from "./cloudAgents";
 import type { ChatResources, Agent, AgentCapability, AgentModel, AgentModelList } from "./models";
 export const isReadyAgent=(agent:Agent)=>agent.enabled&&agent.ready!==false&&agent.runnable!==false&&agent.auth_status!=="unauthenticated";
 const labels:Record<string,[string,string]>={off:["关闭","Off"],minimal:["极低","Minimal"],low:["低","Low"],medium:["中","Medium"],high:["高","High"],xhigh:["极高","Extra High"],max:["最大","Max"]};
@@ -12,8 +13,11 @@ export function effectiveConfig(agent:Pick<Agent,"model"|"thinking">,catalog:Age
   return {model,thinking,levels};
 }
 
-export const supportedAgents = [{engine:"codex",name:"Codex"},{engine:"claude",name:"Claude Code"},{engine:"agy",name:"Agy"},{engine:"gemini",name:"Gemini CLI"},{engine:"zcode",name:"ZCode"}] as const;
-export const previewAgentProbes:AgentCapability[]=supportedAgents.map(({engine},index)=>({
+export const supportedAgents = (["codex","claude","agy","gemini","zcode","copilot","cursor","kimi"] as const)
+  .map(engine=>({engine,name:cloudEngineNames[engine]}));
+export const previewAgentProbes:AgentCapability[]=supportedAgents.map(({engine},index)=>index>=5?{
+  engine,found:true,runnable:true,available:true,status:"available",version:"1.0.0",default_model:engine+"/standard",models:[{id:engine+"/standard"}]
+}:({
   engine,found:index!==4,runnable:index===0||index===2||index===3,available:index===0||index===2||index===3,
   status:index===4?"not_installed":index===1?"unavailable":"available",...(index!==4?{version:"1.0.0"}:{}),
   default_model:engine+"/standard",default_thinking:"medium",models:[{id:engine+"/standard",supported_thinking_levels:["low","medium","high","xhigh"],default_thinking:"medium"},{id:engine+"/fast",supported_thinking_levels:["off"],default_thinking:"off"},...(engine==="codex"?[{id:"gpt-6.2-sol",supported_thinking_levels:["low","medium","high","xhigh"],default_thinking:"xhigh"}]:[])]

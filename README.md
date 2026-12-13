@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 - **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also carries your preferences and working habits across projects in its own long-term memory.
 - **Async handoffs, decisions in your hands.** Pais delegate work to one another and report back in the original conversation. The **Needs you** view brings approvals and decisions to you.
 - **The right machine for each job.** Use one workspace to run local work on your Mac, compute-heavy jobs on a GPU workstation, and server tasks on Linux. Share conversation attachments across clients and send files directly to connected computers and mobile devices.
-- **A cloud computer for every account.** Each account gets a lightweight, isolated cloud computer. Guided sign-in supports installed CLIs such as Codex, Claude Code, Gemini CLI, and Agy. Choose models separately for chat and cloud execution, and authorize GitHub from the web or desktop app.
+- **A cloud computer for every account.** Each account gets a lightweight, isolated cloud computer. Guided sign-in supports eight installed CLIs: Codex, Claude Code, Gemini CLI, Agy, ZCode, GitHub Copilot CLI, Cursor CLI, and Kimi Code CLI. Copilot and Kimi use device authorization; Cursor opens a verification link. Choose models separately for chat and cloud execution, and authorize GitHub from the web or desktop app.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on Web/PWA, Electron desktop (including macOS), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and ask it to schedule one-off or recurring work.
 
 <a name="本机快速启动"></a>

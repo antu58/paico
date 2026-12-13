@@ -99,7 +99,11 @@ func sharedHostEngines() map[string]engine {
 	engines := configuredAgents(config{})
 	for _, name := range externalEngines {
 		if _, ok := engines[name]; !ok {
-			engines[name] = engine{Executable: filepath.Join("/data/cloud-agents/bin", name)}
+			bin := name
+			if name == "cursor" {
+				bin = "cursor-agent"
+			}
+			engines[name] = engine{Executable: filepath.Join(containerBin, bin)}
 		}
 	}
 	return engines
@@ -253,6 +257,12 @@ func prepareSharedHome(c config, engine string) (string, error) {
 	}
 	// Copy only the selected CLI's operator-provisioned login files.
 	paths := map[string][]string{"gemini": {".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json"}, "zcode": {".zcode/auth.json", ".zcode/v2/credentials.json", ".zcode/config.json"}, "agy": {".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/oauth_creds.json", ".gemini/credentials.json", ".gemini/settings.json"}, "codex": {".codex/auth.json", ".codex/config.toml"}, "claude": {".claude/.credentials.json", ".claude.json"}}
+	if isolatedCLI(engine) {
+		if err := copyCLIProfile(os.Getenv("HOME"), home, engine); err != nil {
+			return "", err
+		}
+		return home, nil
+	}
 	for _, rel := range paths[engine] {
 		src := filepath.Join(os.Getenv("HOME"), rel)
 		f, err := os.Open(src)

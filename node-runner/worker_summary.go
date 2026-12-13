@@ -31,6 +31,7 @@ type workerSummary struct {
 	failed             bool
 	question           *protocol.WorkerQuestionPayload
 	secrets            []string
+	profileHome        string
 	sessionRef         string
 	failureDiagnostic  string
 	pendingTools       map[string]string
@@ -39,7 +40,7 @@ type workerSummary struct {
 
 var (
 	credentialField = regexp.MustCompile(`(?i)(?:authorization\s*[:=]\s*(?:bearer|basic)\s+|bearer\s+|(?:api[ _-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|密码|密钥|令牌)["']?\s*[:=：]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，；。]+)`)
-	credentialShape = regexp.MustCompile(`(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|ghp_|gho_|AIza)[A-Za-z0-9_-]{12,})`)
+	credentialShape = regexp.MustCompile(`(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk-|github_pat_|gh[pousr]_|AIza)[A-Za-z0-9_-]{12,})`)
 	privateKey      = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
 )
 
@@ -255,6 +256,10 @@ func (s *workerSummary) flush() {
 }
 
 func (s *workerSummary) event(line []byte) {
+	if isolatedCLI(s.engine) {
+		s.accountEvent(line)
+		return
+	}
 	if s.engine == "gemini" {
 		var e struct {
 			Type, Role, Content, Status string

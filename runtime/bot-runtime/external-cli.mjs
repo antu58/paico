@@ -10,6 +10,9 @@ export const historyPaths = {
   claude:[".claude/projects"],
   gemini:[".gemini/tmp"],
   agy:[".gemini/antigravity-cli/sessions",".gemini/antigravity-cli/conversations",".gemini/antigravity-cli/chats",".gemini/tmp"],
+  copilot:[".copilot/session-state"],
+  cursor:[".cursor/chats"],
+  kimi:[".kimi/sessions",".kimi/metadata.json"],
   zcode:[".zcode/sessions"]
 };
 const pathInside=(root,file)=>{const rel=relative(root,file);return rel===""||!isAbsolute(rel)&&rel!==".."&&!rel.startsWith("../")};
@@ -148,6 +151,16 @@ export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
       if(effort)args.push("--effort",effort);
       return [...args,"--print="+prompt];
     }
+    case "copilot":
+    case "cursor":
+    case "kimi":
+      if(engine==="kimi")args=["--print","--output-format","stream-json","--session",ref];
+      else {
+        args=engine==="cursor"?["--output-format","stream-json","--approve-mcps","--trust"]:["--output-format","json","--allow-tool","skiff"];
+        if(ref)args.push("--resume",ref);
+      }
+      if(model&&!(engine==="kimi"&&model==="default"))args.push("--model",model);
+      return [...args,"-p",prompt];
     case "zcode":
       args=["--print"];
       if(model)args.push("--model",model);

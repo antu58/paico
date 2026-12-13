@@ -10,11 +10,14 @@ import { agentConfiguration, agentEnv, engines, probe, resolveAgent, validModel 
 // Google's models-list command calls refreshAuth in browser-suppressed mode
 // with the OAuth method pinned below. Never start an interactive agent.
 const commands = {
+  copilot:["login"],cursor:["login"],kimi:["login"],
   codex: ["login", "--device-auth"], claude: ["auth", "login"],
   gemini: ["models", "list", "--output-format", "json"],
   agy: ["login", "--no-browser"], zcode: ["login", "--no-browser"]
 };
 const domains = {
+  copilot:["github.com"],cursor:["cursor.com","www.cursor.com","authenticator.cursor.sh"],
+  kimi:["kimi.com","www.kimi.com","auth.kimi.com","kimi.moonshot.cn"],
   codex: ["auth.openai.com", "chatgpt.com"], claude: ["claude.ai", "platform.claude.com", "console.anthropic.com"],
   gemini: ["accounts.google.com"], agy: ["accounts.google.com", "antigravity.google"],
   zcode: ["z.ai", "chat.z.ai", "zcode.z.ai", "open.bigmodel.cn", "bigmodel.cn"]
@@ -59,6 +62,9 @@ export function personalEnv(env=process.env){
 }
 
 const preferences={
+  copilot:[[/mini|haiku|flash/i,/sonnet|^auto$/i],[/opus|codex|pro/i,/sonnet/i]],
+  cursor:[[/^auto$/i,/mini|flash|haiku/i],[/opus|codex|pro/i,/sonnet|composer/i]],
+  kimi:[[/flash|turbo|lite/i],[/thinking|reason|pro/i]],
   codex:[[/sol/i,/mini/i,/balanced|chat/i],[/astra/i,/pro|codex|reason/i]],
   claude:[[/sonnet/i,/haiku/i],[/opus/i,/sonnet/i]],
   gemini:[[/flash(?!-lite)|balanced|standard/i,/flash/i],[/neon/i,/pro/i]],
@@ -136,10 +142,17 @@ function parseLogin(engine,text){
     const url=URL.parse(match[0]);
     if(!url||url.username||url.password||url.port||url.hash||!domains[engine].includes(url.hostname)||url.href.length>8192)continue;
     if([...url.searchParams.keys()].some(k=>/token|secret|^code$|password/i.test(k)))continue;
-    const device=(engine==="codex"||engine==="zcode")&&(text.match(/(?:user[_ ]?code|device code|one-time code|设备码)["\s:：=]+([A-Z0-9]{3,8}-?[A-Z0-9]{3,8})\b/)?.[1]||text.match(/(?:^|\s)([A-Z0-9]{3,6}-[A-Z0-9]{3,6})(?=\s|$)/)?.[1]||url.searchParams.get("user_code")?.match(/^[A-Z0-9]{3,8}-?[A-Z0-9]{3,8}$/)?.[0]);
-    if(engine==="codex"&&!device)continue;
+    if(engine==="copilot"&&url.pathname!=="/login/device")continue;
+    if(engine==="cursor"&&!/^\/(?:loginDeepControl|login|auth|cli|signin)(?:[/-]|$)/i.test(url.pathname))continue;
+    if(["copilot","cursor","kimi"].includes(engine)&&[...url.searchParams.keys()].some(k=>!/^(?:user_code|userCode|uuid|challenge|mode|redirectTarget|supportsSelectedTeamLogin|source|client_id|state|cli|device|type)$/i.test(k)))continue;
+    const device=["codex","zcode","copilot","kimi"].includes(engine)&&(
+      (url.searchParams.get("user_code")||url.searchParams.get("userCode"))?.match(/^[A-Z0-9]{3,8}-?[A-Z0-9]{3,8}$/)?.[0]||
+      text.match(/(?:[Uu]ser[_ ]?[Cc]ode|[Dd]evice [Cc]ode|[Oo]ne-time [Cc]ode|设备码)["\s:：=]+([A-Z0-9]{3,8}-?[A-Z0-9]{3,8})\b/)?.[1]||
+      text.match(/(?:^|\s)([A-Z0-9]{3,6}-[A-Z0-9]{3,6})(?=\s|$)/)?.[1]);
+    if(engine==="kimi"&&!device&&!/verif|authoriz|device/i.test(url.pathname))continue;
+    if((engine==="codex"||engine==="copilot")&&!device)continue;
     const redirect=loopback(url.searchParams.get("redirect_uri")||url.searchParams.get("redirect_url")||url.searchParams.get("redirect")||"");
-    const flow=device||engine==="zcode"&&!redirect?"device_code":"callback_url";
+    const flow=device||engine==="cursor"||engine==="kimi"||engine==="zcode"&&!redirect?"device_code":"callback_url";
     return {redirect,state:url.searchParams.get("state"),public:{flow,auth_url:url.href,user_code:device||undefined,instructions:flow==="device_code"&&!device?{zh:"打开官方授权页，登录后返回。",en:"Open the official link, sign in and return."}:instructions[flow]}};
   }
 }
@@ -243,6 +256,8 @@ export class LoginManager {
       await privateDir(home);
       const env=agentEnv(engine,home,location.paths.join(delimiter),personalEnv(this.env));
       Object.assign(env,{NO_BROWSER:"true",BROWSER:"false",TMPDIR:home});
+      // Copilot treats BROWSER itself as evidence that web auth is possible.
+      if(engine==="copilot")delete env.BROWSER;
       if(engine==="zcode"){
         const dir=await privateDir(join(await privateDir(join(home,".zcode")),"v2"));
         env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=join(dir,"selection.json");
@@ -258,8 +273,18 @@ export class LoginManager {
       const done=status=>serial(key,()=>this.finish(s,status));
       s.timer=setTimeout(()=>done("expired"),this.ttl).unref();
       let text="";
+      let storagePrompt="";
       const collect=chunk=>{
-        if(s.status!=="pending"||s.info)return;
+        if(s.status!=="pending")return;
+        // The headless build may request confirmation after the device grant.
+        // Answer only the file-storage prompt, in the private staging HOME.
+        if(engine==="copilot"&&s.info&&!child.stdin.writableEnded){
+          storagePrompt=stripVTControlCharacters((storagePrompt+chunk).slice(-1024));
+          if(/(?:store|save)[^\r\n]{0,100}(?:token|credentials)[^\r\n]{0,100}plain\s*text[^\r\n]*\?/i.test(storagePrompt)){
+            child.stdin.end("y\n");storagePrompt="";
+          }
+        }
+        if(s.info)return;
         if(text.length+chunk.length>65536){child.stdout.pause();child.stderr.pause();done("failed");return}
         text+=chunk;
         clearTimeout(s.flush);

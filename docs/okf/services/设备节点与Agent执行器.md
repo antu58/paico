@@ -24,7 +24,7 @@ sources:
     resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx"
     title: "第三方工具注册表、主人接口与受控授权"
   - id: agent-probe
-    resource: "本仓库 server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"
+    resource: "本仓库 node-runner/account_cli.go、node-runner/worker_mcp.go、node-runner/user_cli.go、server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"
     title: "设备远程扫描与引擎就绪契约"
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
@@ -34,7 +34,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:24:16Z"
+  at: "2026-12-13T09:50:25Z"
 ---
 
 # 节点体系与生命周期
@@ -79,10 +79,11 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 # 节点 Agent 与执行环境
 
 - **执行器**：桌面与云宿主运行同一套 `node-runner`，由 Core 统一派工。云端任务卷与派派对话卷物理分离。无 CLI 也可保持设备在线。[^devices][^runner]
-- **本机外部 CLI 两阶段异步扫描、两阶段上报与开关管理**：所有外部 Agent（`codex`、`claude`、`gemini`、`agy`、`zcode`）均由 `node-runner` 直接转发至用户本机安装的对应 CLI 执行并沿用用户本机登录态与模型配置（含原生 `agy 1.5.25+` 凭据含嵌套 `token` 对象识别、8 秒带缓存 `agy models` 制表符模型解析、`agy usage` 配额采集与 `--print`/`--model`/`--effort`/`--add-dir`/`--resume` 执行续跑适配）。本机扫描与节点上报采用**两阶段异步分层**：第一阶段执行纯本地零联网快扫（`-probe-local-only`，约 10ms 级）立即识别安装态与本地凭据就绪态并秒级注册上线，桌面端启动 `node-runner` 直接走纯本地快路径且与主界面加载彻底解耦、失败可安全降级保活；第二阶段在后台并发执行需联网的模型列表与额度补全（桌面端完整扫描补齐系统代理透传与 15 秒/1 MiB 容错上限），拉取完成后立即经心跳二次同步，任何单个联网探针超时绝不拖垮或清空其他本地 Agent。上报的 `agent_probes` 严格剥离本机路径；Electron 自身节点以本机扫描的「支持清单 + 开关」管理外部 Agent；iOS/Android 根据所属非云执行设备上报的探测清单可远程启停，移动端本身没有执行器，服务端拒绝未安装引擎（`409 AGENT_NOT_INSTALLED`）与未就绪引擎（`409 AGENT_UNAVAILABLE`）。任意客户端均可远程修改任意电脑节点与云电脑上已有 Agent 的默认模型与思考强度，保存后触发 `node.agent.updated` 并立即生效于后续派工。
+- **本机外部 CLI 两阶段异步扫描、两阶段上报与开关管理**：所有外部 Agent（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）均由 `node-runner` 直接转发至用户本机安装的对应 CLI 执行并沿用用户本机登录态与模型配置（含原生 `agy 1.5.25+` 凭据含嵌套 `token` 对象识别、8 秒带缓存 `agy models` 制表符模型解析、`agy usage` 配额采集与 `--print`/`--model`/`--effort`/`--add-dir`/`--resume` 执行续跑适配）。本机扫描与节点上报采用**两阶段异步分层**：第一阶段执行纯本地零联网快扫（`-probe-local-only`，约 10ms 级）立即识别安装态与本地凭据就绪态并秒级注册上线，桌面端启动 `node-runner` 直接走纯本地快路径且与主界面加载彻底解耦、失败可安全降级保活；第二阶段在后台并发执行需联网的模型列表与额度补全（桌面端完整扫描补齐系统代理透传与 15 秒/1 MiB 容错上限），拉取完成后立即经心跳二次同步，任何单个联网探针超时绝不拖垮或清空其他本地 Agent。上报的 `agent_probes` 严格剥离本机路径；Electron 自身节点以本机扫描的「支持清单 + 开关」管理外部 Agent；iOS/Android 根据所属非云执行设备上报的探测清单可远程启停，移动端本身没有执行器，服务端拒绝未安装引擎（`409 AGENT_NOT_INSTALLED`）与未就绪引擎（`409 AGENT_UNAVAILABLE`）。任意客户端均可远程修改任意电脑节点与云电脑上已有 Agent 的默认模型与思考强度，保存后触发 `node.agent.updated` 并立即生效于后续派工。
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
-- **设备发现与执行解耦**：非云 runner 持续扫描并缓存本机标准 CLI 的可执行路径，显式本机适配器配置优先；合法服务端派工可即用未列入启动配置的 `codex` / `claude` / `agy` / `zcode`，不需要本机重启或改写配置。执行前确认路径仍可执行，未安装、不可执行及非标准名称拒绝；远程不可指定命令、路径或参数。节点注册附加 `probe_agents_supported`，支持后台有界处理 `probe_agents_request` 并以同 `request_id` 回复 `probe_agents_result`（`detected_engines` 和 `agent_probes` 或错误），迟到探测不会覆盖较新心跳清单。Electron 在尚未选择执行器时也保留本机外部 Agent 环境，同一登录身份的开关快照更新不重启 runner；网关直连时仍绕过 Agent 代理。云电脑仅采用共享宿主显式配置的沙箱适配器、保留平台开放校验，不启用个人设备自动回退或远程探测。
+- **设备发现与执行解耦**：非云 runner 持续扫描并缓存本机标准 CLI 的可执行路径，显式本机适配器配置优先；合法服务端派工可即用未列入启动配置的 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`，不需要本机重启或改写配置。执行前确认路径仍可执行，未安装、不可执行及非标准名称拒绝；远程不可指定命令、路径或参数。节点注册附加 `probe_agents_supported`，支持后台有界处理 `probe_agents_request` 并以同 `request_id` 回复 `probe_agents_result`（`detected_engines` 和 `agent_probes` 或错误），迟到探测不会覆盖较新心跳清单。Electron 在尚未选择执行器时也保留本机外部 Agent 环境，同一登录身份的开关快照更新不重启 runner；网关直连时仍绕过 Agent 代理。云电脑仅采用共享宿主显式配置的沙箱适配器、保留平台开放校验，不启用个人设备自动回退或远程探测。
 - **Worker 与云端对话的模型和思考强度**：物理节点执行的模型与思考强度由对应节点 `agents[].model` 和 `thinking` 决定（外部引擎由 `agent_probes` 上报能力对照表）；留空继承对应模型默认档位。派派对话与云电脑执行按模式独立选择。节点执行最终值记录到 Worker 并透传至本地执行器；对话配置契约参见[云端大脑与调度服务](云端大脑与调度服务.md)。
+- **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor、Kimi 使用任务私有 HOME、凭据白名单和本任务会话标识。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 家族模型**：按模型 ID 的 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 后缀（不区分大小写）归并为家族，移除显示名尾部的对应括号；`supported_thinking_levels` 按上述顺序列出探测到的档位。默认变体拆为 `default_model` 与 `default_thinking`；其他家族优先配置的档位，其次 `medium`、`high` 或首个支持档位。无后缀模型支持全档位；`gemini-pro-orchestrator*` 保留原模型和显示名，不传 `--effort`。同账户最新探测缓存用于执行时还原原始 `--model` 与对应 `--effort`；带后缀模型仍可执行及切换到已探测的同族档位，无缓存时透传模型与合法档位。Core 在对应节点目录支持后缀档位时规范化存量设备配置和执行路由。[^agy-models]
 - **统一云端调度、节点 Worker、执行层护栏与原目录直连执行**：面向异地与多节点协同，云端派派专注规划并将自然语言任务单直接派发给目标在线节点（云电脑或电脑/服务器）。个人电脑节点以专属 `router-bot/` 维护隐式执行上下文，按 Worker 独立执行任务，直接使用节点当前默认执行引擎与模型，每轮原子刷新 `AGENTS.md` 与兼容文件 `CLAUDE.md` 中的六条执行规则，持久保留同目录的两层设备记忆。`node-runner` 依赖操作系统原生目录权限执行常规任务，保留真实用户 `HOME`。文件权限由操作系统与 CLI 原生策略约束；节点不读取或代管外部登录凭据。未指定路径任务在 `router-bot/` 启动，显式目标目录（含决策卡确认目录）经根目录、节点状态和凭据安全校验后执行，本机 Codex/Agy 优先对齐原生项目主目录，修改、未跟踪与 Git 忽略文件自然保留于原目录；框架不创建或强删隔离 Worktree、不代替用户提交/推送，也绝不自动删除历史残留 `state_dir/worktrees/`，任务结束与取消仅清理 runner 自身会话和技能引用。本机并发上限 2 槽，满槽自动进入有界队列等待（纳入心跳活跃集，支持排队中取消）；队列饱和首次发重试确认卡前持久化未启动标记；各引擎按 Worker 持久化会话引用：初始目标目录不存在或无权限且引擎尚未启动时先发预启动目录/权限卡并记录未启动标记，确认有效目录后直接走首次启动；已有会话续跑时，Codex/Claude 在启动续跑前以固定有界内存流式扫描转录文件（跳过如图片工具产生的超大单行记录而不爆内存），校验确含真实对话历史，历史缺失或仅有头部/元数据时直接拦截返回可读恢复失败原因。`node-runner` 已按平台拆分 Unix/Windows 进程组管理文件，支持 macOS、Linux 与 Windows 交叉构建。[^runner]
 
@@ -90,7 +91,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 远程按需扫描与启用
 
-电脑/服务器最新探测清单与本机启动启用列表相互独立：`codex`、`claude`、`gemini`、`agy`、`zcode` 经当前在线连接上报 `found=true` 且 `available=true` 或 `runnable=true`，主人远程启用时即就绪，可直接派工；旧节点配置的适配器及安装清单按既有探测兼容规则归一。完整探测清单取代旧外部就绪状态。云电脑单独校验执行选择、就绪状态及平台开关。[^agent-probe]
+电脑/服务器最新探测清单与本机启动启用列表相互独立：`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi` 经当前在线连接上报 `found=true` 且 `available=true` 或 `runnable=true`，主人远程启用时即就绪，可直接派工；旧节点配置的适配器及安装清单按既有探测兼容规则归一。完整探测清单取代旧外部就绪状态。云电脑单独校验执行选择、就绪状态及平台开关。[^agent-probe]
 
 `POST /api/v1/nodes/{nodeId}/probe-agents` 无需请求体，仅本人在线非云电脑/服务器且声明 `supports_agents` 和注册能力 `probe_agents_supported` 时可调用。Core 在当前 WS 发送 `probe_agents_request`，用 32 位小写十六进制 `request_id` 匹配 `probe_agents_result`，等待上限 15 秒。成功为 200 `{node_id,agent_probes}`，其中探测清单可为空数组；错误为：[^agent-probe]
 

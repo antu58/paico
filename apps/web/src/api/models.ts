@@ -1,11 +1,11 @@
 import type { DeviceTool, DeviceToolsApi } from "./deviceTools";
 export type { DeviceTool, ToolLogin } from "./deviceTools";
-import type { CloudAgentsApi, CloudSetup } from "./cloudAgents";
+import type { CloudAgentsApi, CloudEngine, CloudSetup } from "./cloudAgents";
 import type { SearchOptions, SearchResult } from "./search";
 import { nodeDisplayName } from "./nodeNames";
 import type { ConnectorKind, MemberConnector, MemberConnectorApi } from "./types";
 export type * from "./types";
-export type AgentKind = "gemini" | "codex" | "claude" | "custom" | "agy" | "zcode";
+export type AgentKind = CloudEngine | "custom";
 export type TelemetryScope = "shared" | "user";
 export type NodeMetrics = {
   cpu_percent?: number; gpu_percent?: number; gpu_name?: string;

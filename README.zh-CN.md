@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/2856eb54-689d-4698-9279-cdad7583d2a2
 - **共享项目，记住习惯。** 参与同一项目的派派共享项目背景；每个派派也有自己的长期记忆，能跨项目沿用你的偏好和做事习惯。
 - **异步接力，关键决策由你拍板。** 派派可以相互交办，在原会话汇报结果。「需要你」汇集待确认事项，等你拍板。
 - **让合适的设备做合适的事。** 在同一工作台调度 Mac 处理本地工作、GPU 主机承担重计算、Linux 服务器处理服务端任务。会话附件可跨端共享，文件也可以直发到已连接的电脑和移动设备。
-- **每个账号一台云电脑。** 每个账号拥有一台由轻量容器隔离的云电脑。向导支持受控登录已安装的 Codex、Claude Code、Gemini CLI、Agy 等 CLI。对话与云电脑执行可分别选择模型，也可在网页或桌面端授权登录 GitHub。
+- **每个账号一台云电脑。** 每个账号拥有一台由轻量容器隔离的云电脑。向导支持受控登录已安装的 Codex、Claude Code、Gemini CLI、Agy、ZCode、GitHub Copilot CLI、Cursor CLI、Kimi Code CLI。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。对话与云电脑执行可分别选择模型，也可在网页或桌面端授权登录 GitHub。
 - **全端同一个工作台。** 在 Web／PWA、Electron 桌面端（含 macOS）、iOS／iPadOS 或 Android 接着看会话、项目和待确认事项。为派派接入飞书、企微或 Webhook，也可以请它安排一次性或周期性任务。
 
 <a name="本机快速启动"></a>

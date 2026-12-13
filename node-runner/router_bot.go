@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,77 @@ const cloudRouterRules = `# 云电脑后台任务执行规则
   {"type":"worker_question","kind":"decision","title":"标题","summary":"一句话说明卡在哪里","guide":"可选指引","blocked_path":"可选受阻路径","allow_custom_input":true,"options":[{"id":"retry","label":"继续","style":"primary"},{"id":"cancel","label":"取消","style":"danger"}]}
   （kind 为 permission 或 decision。）
 ` + cloudRouterEnvironment
+
+// Only native assistant/final records are eligible for a summary or a
+// decision. Never project raw lines, tool arguments or diagnostic payloads.
+func (s *workerSummary) accountEvent(line []byte) {
+	var e struct {
+		Type, Role, SessionID string
+		Ref                   string `json:"session_id"`
+		Result                string
+		IsError               bool `json:"is_error"`
+		ExitCode              int
+		Data                  struct {
+			SessionID, Content string
+			ToolRequests       []json.RawMessage
+		}
+		Content   json.RawMessage
+		ToolCalls []json.RawMessage `json:"tool_calls"`
+		Message   struct{ Content json.RawMessage }
+	}
+	if json.Unmarshal(line, &e) != nil {
+		return
+	}
+	if e.IsError || e.ExitCode != 0 || e.Type == "session.error" || e.Type == "error" {
+		s.failed = true
+		return
+	}
+	// Refreshes may rotate both tokens during this turn. Capture the new
+	// literals before projecting any answer, decision, progress or session ID.
+	if s.profileHome != "" && (e.Type == "assistant.message" || e.Type == "result" || e.Type == "assistant" || e.Role == "assistant" || e.Ref != "" || e.Data.SessionID != "") {
+		for _, secret := range cliSecrets(s.profileHome, s.engine) {
+			if !slices.Contains(s.secrets, secret) {
+				s.secrets = append(s.secrets, secret)
+			}
+		}
+	}
+	ref := progressFirst(e.Ref, e.SessionID, e.Data.SessionID)
+	if ref != "" && s.engine != "kimi" && (e.Type == "session.start" || e.Type == "session.resume" || e.Type == "system" || e.Type == "result") {
+		if !sessionIDPattern.MatchString(ref) || s.redactCredentials(ref) != ref || s.sessionRef != "" && ref != s.sessionRef {
+			s.failed = true
+			return
+		}
+		s.sessionRef = ref
+	}
+	var answer string
+	switch {
+	case e.Type == "result":
+		answer = e.Result
+	case s.engine == "copilot" && e.Type == "assistant.message" && len(e.Data.ToolRequests) == 0:
+		answer = e.Data.Content
+	case s.engine == "cursor" && e.Type == "assistant", s.engine == "kimi" && e.Role == "assistant" && len(e.ToolCalls) == 0:
+		content := e.Content
+		if s.engine == "cursor" {
+			content = e.Message.Content
+		}
+		var parts []struct{ Type, Text string }
+		if json.Unmarshal(content, &answer) != nil && json.Unmarshal(content, &parts) == nil {
+			for _, part := range parts {
+				if part.Type == "text" {
+					answer += part.Text
+				}
+			}
+		}
+	case e.Type == "tool.execution_start" || e.Type == "tool_call" || len(e.ToolCalls) > 0 || len(e.Data.ToolRequests) > 0:
+		s.summary = ""
+		s.question = nil
+		s.live.event("tool", "正在调用工具", "")
+	}
+	if answer != "" {
+		s.set(answer)
+		s.live.event("message", "", s.summary)
+	}
+}
 
 const routerMemory = "# 设备任务记忆\n\nMEMORY.md 一行一事实，带 YYYY-MM-DD 日期，新事实在前，及时清理过时条目；长篇细节写入 memory/<topic>.md 按需读写。严禁保存密钥、令牌或凭据。\n"
 

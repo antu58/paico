@@ -35,12 +35,20 @@ func TestTaskCodeUpgrade(t *testing.T) {
 			t.Fatal("only the initial backfill should invalidate stale workspace cursors")
 		}
 		generation = after
-		must(migrate(db)) // Guard the single-baseline checksum as well as DDL.
+		if !exists(ctx, db, "SELECT 1 FROM schema_migrations WHERE checksum='b0afd40875393a3070fa014da9e40e5a1d52f95fdff59b41eb60b941e52a21cf'") {
+			t.Fatal("task upgrade ledger mismatch")
+		}
 		var result string
 		must(db.QueryRow(`SELECT string_agg(user_id||id||code,',' ORDER BY user_id,code) FROM items WHERE updated_at='2025-01-02'`).Scan(&result))
 		if result != "azT-001,aaT-002,abT-003,bbT-001" {
 			t.Fatal(result)
 		}
+	}
+	upgrade, err := os.ReadFile("../deploy/dev/ops/more-cli-agents.psql")
+	must(err)
+	for range 2 {
+		exec(ctx, db, strings.Replace(string(upgrade), `\set ON_ERROR_STOP on`, "", 1))
+		must(migrate(db))
 	}
 	if _, err := db.Exec("UPDATE items SET code='T-200' WHERE user_id='b'"); err == nil {
 		t.Fatal("task number must be immutable")
