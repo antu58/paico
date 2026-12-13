@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- [本机](deployment/本机后端MVP部署与验收.md)与 [dev](deployment/dev服务器部署与统一登录.md)的管理员会话探测切换到 Identity 独立私网监听 `:18082`；发行方监听不再挂载该路由。
+
 - [本机工作台](deployment/本机后端MVP部署与验收.md)默认使用 `/`；[管理后台](deployment/dev服务器部署与统一登录.md)改用 `/operations/`，边缘验证管理员 SSO，未授权直接返回 404。
 
 - [推荐技能](data-models/技能资产与缓存模型.md)新增 Video Shotcraft 纯文本种子，运行时按需使用上游素材与工具。

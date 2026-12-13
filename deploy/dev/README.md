@@ -117,7 +117,7 @@ docker compose -p skiff-dev -f deploy/dev/docker-compose.yml --env-file "$HOME/s
 
 独立域名以 `/` 为工作台，`/login/` 为统一登录，`/account/` 打开 `/#account`。登录工作台后，管理员从「账号中心 → 管理后台」进入 `/operations/`。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记对应完整 URL，管理后台通过 `prompt=none` 静默复用浏览器 SSO。
 
-边缘 Nginx 在任何跳转或静态响应前对 `/operations`、历史 `/skiff/operations` 及其子路径执行 `auth_request /_internal/ops-auth`，直连 Identity 的只读 `/internal/admin-session`。只允许启用的管理员；访客、普通和禁用账号直接收到 HTTP 404。不要把探测端点发布到 Gateway。`POST /login`、`/login/codes` 和协议路径继续走 Gateway。
+边缘 Nginx 在任何跳转或静态响应前对 `/operations`、历史 `/skiff/operations` 及其子路径执行 `auth_request /_internal/ops-auth`，直连 `identity-provider:18082/internal/admin-session` 做只读探测。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不映射到宿主机，不注册 Gateway 路由；发行方监听 `:18081` 不挂载此接口。只允许启用的管理员；访客、普通和禁用账号直接收到 HTTP 404。`POST /login`、`/login/codes` 和协议路径继续走 Gateway。
 
 共享域名可设 `VITE_BASE_PATH=/skiff/` 构建 Web。需同步调整边缘路径与静态挂载（转发到根路径静态服务时去掉前缀）、账号跳转、Web 回调 `/skiff/callback` 和运维回调 `/skiff/operations/` 的登记，并在新前缀及兼容入口保留相同的访问检查。
 

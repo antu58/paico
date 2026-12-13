@@ -6,7 +6,7 @@ tags: [部署, SSO, OIDC, Docker, dev]
 status: draft
 sources:
   - id: probe
-    resource: "本仓库 platform/Identity/internal/app/admin_session.go、deploy/dev/nginx.conf.tmpl、deploy/dev/render.py"
+    resource: "本仓库 platform/Identity/internal/app/admin_session.go、platform/Identity/internal/app/server.go、deploy/dev/nginx.conf.tmpl、deploy/dev/docker-compose.yml"
     title: "内部管理员会话探测与边缘路由"
   - id: dev
     resource: "https://github.com/antu58/paico/tree/main/deploy/dev"
@@ -36,8 +36,8 @@ sources:
     resource: "本仓库 deploy/dev/ops/symmetric-file-uploads.psql、deploy/dev/ops/task-codes-and-planned.psql、server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
     title: "上传偏好迁移和云节点内部访问"
 generated:
-  by: "pi/gpt-6.3-astra"
-  at: "2026-12-13T08:37:05Z"
+  by: "pi/gpt-6.2-sol"
+  at: "2026-12-13T08:52:14Z"
 ---
 
 # 部署形态与路由
@@ -60,7 +60,7 @@ generated:
 | `/api/v1/webhooks/inbound/` | `gateway`（免 OAuth 直通）→ `skiff-server`（由派派 Webhook 入站签名与限流独立鉴权） |
 | `/api/me`、`/api/v1`、`/ws`、`/notifications`、`/__gateway` | `gateway` → `skiff-server`、`skiff-notification`（配套 `file-service`、`skiff-bot-runtime`、`skiff-cloud-node`） |
 
-边缘 Nginx 对 `/operations`、`/skiff/operations` 及其子路径先执行 `auth_request`，再决定是否转交静态服务。Identity 内部 `GET` / `HEAD /internal/admin-session` 仅读取 SSO 会话和当前用户，启用的管理员返回 204；无效会话 401、普通或禁用账号 403 均由边缘层映射成无跳转的 HTTP 404。存储错误返回 503，鉴权失败不放行。Gateway 不开放内部探测接口。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记 `/operations/` 的完整 URL。[^dev][^probe]
+边缘 Nginx 对 `/operations`、`/skiff/operations` 及其子路径先执行 `auth_request /_internal/ops-auth`，通过 Compose 后端网络访问 `identity-provider:18082`。`IDENTITY_INTERNAL_ADDR=:18082` 不映射到宿主机，不注册 Gateway 路由；发行方监听 `:18081` 不挂载探测接口。私网 `GET` / `HEAD /internal/admin-session` 只读校验 SSO、浏览器会话及当前账号，启用的管理员返回 204；无效会话 401、普通或禁用账号 403 均由边缘层映射成无跳转的 HTTP 404。存储错误由探测端返回 503，边缘不放行。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记 `/operations/` 的完整 URL。[^dev][^probe]
 
 `/account/` 跳转到工作台并打开账号中心。管理员先在工作台登录，再从账号中心进入管理后台；运维台使用独立的 OIDC 授权码 + PKCE 和 `prompt=none` 静默复用 SSO，授权失败显示中性 404，凭据仅在页面内存中使用；管理接口逐请求校验权限。默认仅提供派派协作站点，未知 Host 返回 404。运维可通过忽略的 `deploy/dev/nginx.extra.conf` 注入独立的 `server` 块；[离线测试](../../../deploy/dev/verify-nginx.py)验证主站、额外域名及两者的路由隔离。[^dev]
 

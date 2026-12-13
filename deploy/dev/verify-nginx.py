@@ -66,7 +66,8 @@ def check_paths(port_number, host, tls):
         status, location, _, cache = request(port_number, host, prefix + "?x=1", tls=tls, role="admin")
         assert (status, location, cache) == (308, "/operations/?x=1", "no-store")
         assert request(port_number, host, prefix + "/missing.js", tls=tls, role="admin")[0] == 404
-    assert request(port_number, host, "/_internal/ops-auth", tls=tls, role="admin")[0] == 404
+    for path in ("/_internal/ops-auth", "/internal/admin-session", "/identity-api/internal/admin-session"):
+        assert request(port_number, host, path, tls=tls, role="admin")[0] == 404
     assert request(port_number, host, "/operations/", tls=tls, role="admin")[:3] == (200, None, b"workbench fixture")
     assert request(port_number, host, "/assets/a.js", tls=tls)[2:] == (
         b"export {};", "public, max-age=31536000, immutable")
@@ -97,14 +98,18 @@ def verify(directory, dev, extra=False):
     for upstream, fixture in {
         "gateway:8080": "127.0.0.1:8181",
         "skiff-web:80": "127.0.0.1:8180",
-        "identity-provider:18081": "127.0.0.1:8182",
+        "identity-provider:18082": "127.0.0.1:8182",
     }.items():
         config = config.replace(upstream, fixture)
     identity = (DEPLOY / "dev/web-nginx.conf").read_text().split("\n", 1)[1]
     identity = identity.replace("listen 80;", "listen 8180;")
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
-    server {{ listen 8181; location /extra-demo/ {{ return 404; }} location / {{ return 200 "identity fixture"; }} }}
+    server {{ listen 8181;
+        location /extra-demo/ {{ return 404; }}
+        location ~ ^/(?:identity-api/)?internal/admin-session$ {{ return 404; }}
+        location / {{ return 200 "identity fixture"; }}
+    }}
     server {{ listen 8182; location = /internal/admin-session {{
         if ($cookie_fixture = admin) {{ return 204; }}
         if ($cookie_fixture = user) {{ return 403; }}

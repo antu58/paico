@@ -7,31 +7,42 @@ import (
 	"time"
 )
 
-// handleAdminSession only inspects the current SSO session. In particular,
-// an edge subrequest must neither extend the idle deadline nor set cookies.
+// InternalRoutes is served only on the optional private listener, never on
+// the issuer port used by Gateway (including deployments with a catch-all).
+func (a *App) InternalRoutes() http.Handler {
+	mux := http.NewServeMux()
+	// Go's GET pattern also accepts HEAD.
+	mux.HandleFunc("GET /internal/admin-session", a.handleAdminSession)
+	return mux
+}
+
 func (a *App) handleAdminSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	cookie, err := r.Cookie(a.ssoSessionCookieName())
-	if err != nil || cookie.Value == "" {
+	if err != nil {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+
+	// Never renew, revoke or set cookies on a static resource request.
 	session, err := a.store.SSOSession(cookie.Value, time.Now())
-	if err != nil {
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrExpired) {
-			w.WriteHeader(http.StatusUnauthorized)
+	if err == nil {
+		if session.BrowserSessionID == "" {
+			err = ErrNotFound
 		} else {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			err = a.store.CheckBrowserSession(session.BrowserSessionID, session.UserID)
 		}
-		return
 	}
-	user, err := a.store.userByID(session.UserID)
+	var user User
+	if err == nil {
+		user, err = a.store.lookupUser(session.UserID)
+	}
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrExpired), errors.Is(err, sql.ErrNoRows):
 		w.WriteHeader(http.StatusUnauthorized)
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
-	case user.Disabled || !user.IsAdmin:
+	case !user.IsAdmin || user.Disabled:
 		w.WriteHeader(http.StatusForbidden)
 	default:
 		w.WriteHeader(http.StatusNoContent)

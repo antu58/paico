@@ -94,6 +94,7 @@ async function operations(ctx, link) {
   assert.equal(params.get("redirect_uri"), origin + "/operations/");
   assert.equal(params.get("prompt"), "none");
   await page.locator("#users-panel tbody tr").first().waitFor();
+  assert.equal(new URL(page.url()).pathname, "/operations/");
   assert.equal(await page.locator(".ops-back").getAttribute("href"), "/");
   for (const path of ["/operations", "/skiff/operations/"]) {
     const res = await ctx.request.get(origin + path, {maxRedirects:0});
@@ -123,6 +124,7 @@ async function operations(ctx, link) {
   }
   await page.getByRole("button",{name:"切换主题"}).click();
   await page.setViewportSize({width:390,height:844});
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await shot(page, "push-mobile");
   await page.locator(".ops-back").click();
   await page.locator('[data-auth-state="signed-in"]').waitFor();

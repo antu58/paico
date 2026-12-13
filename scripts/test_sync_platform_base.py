@@ -34,7 +34,19 @@ class ExportTest(unittest.TestCase):
         for path in ['web/index.html', 'design-system/file', 'push-platform/sdk/client.go',
                      'Identity/docs/page.md', 'event-platform/examples/demo.json']:
             self.put(path, 'excluded')
-        self.put('Identity/internal/app/app.go', 'mux.HandleFunc("GET /internal/admin-session", probe)')
+        self.put('Identity/internal/app/admin_session.go', '''package app
+func (a *App) InternalRoutes() http.Handler {
+    mux := http.NewServeMux()
+    mux.HandleFunc("GET /internal/admin-session", a.handleAdminSession)
+    return mux
+}
+''')
+        self.put('Identity/internal/app/config.go', 'InternalAddr: env("IDENTITY_INTERNAL_ADDR", ""),')
+        self.put('Identity/internal/app/server.go', '''
+    if config.InternalAddr != "" {
+        servers = append(servers, newServer(config.InternalAddr, identity.InternalRoutes()))
+    }
+''')
         self.put('gateway/demo.go', 'package demo\n')
         self.git('add', '.')
         self.commit()
@@ -72,11 +84,64 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(len(snapshot) - 1, json.loads(snapshot['SYNC_MANIFEST.json'])['file_count'])
 
     def test_rejects_identity_without_admin_probe(self):
-        self.put('Identity/internal/app/app.go', 'package app')
+        self.put('Identity/internal/app/admin_session.go', 'package app')
         self.git('add', '.')
         self.commit()
         with self.assertRaisesRegex(SystemExit, 'admin-session'):
             self.export()
+
+    def test_rejects_probe_also_mounted_on_issuer(self):
+        self.put('Identity/internal/app/app.go', 'mux.HandleFunc("GET /internal/admin-session", a.handleAdminSession)')
+        self.git('add', '.')
+        self.commit()
+        with self.assertRaisesRegex(SystemExit, 'only on InternalRoutes'):
+            self.export()
+
+    def test_rejects_unwired_private_listener(self):
+        for path in ('config.go', 'server.go'):
+            with self.subTest(path=path):
+                relative = 'Identity/internal/app/' + path
+                fixture = (self.source / relative).read_text()
+                self.put(relative, 'package app')
+                self.git('add', '.')
+                self.commit()
+                with self.assertRaisesRegex(SystemExit, 'IDENTITY_INTERNAL_ADDR'):
+                    self.export()
+                self.put(relative, fixture)
+
+    def test_keeps_probe_readme_section_but_not_excluded_docs(self):
+        self.put('Identity/README.md', '''# Identity
+
+## 仓库内容
+
+## 第一方应用内嵌账号中心
+
+[接入说明](docs/embed.md)
+
+## 运维静态入口的内部探测
+
+Use the private listener.
+
+## 与 Gateway
+''')
+        self.git('add', '.')
+        self.commit()
+        text = self.export()['Identity/README.md'].decode()
+        self.assertIn('Use the private listener.', text)
+        self.assertNotIn('第一方应用内嵌账号中心', text)
+        self.assertNotIn('docs/embed.md', text)
+
+    def test_sanitizes_known_example_ranges_and_skips_local_credentials(self):
+        address = '.'.join(('10', '1', '2', '7'))
+        self.put('gateway/demo.go', f'package demo // proxy {address}')
+        self.put('gateway/.env.fixture', 'never export')
+        self.put('gateway/fixture.pem', 'never export')
+        self.git('add', '.')
+        self.commit()
+        snapshot = self.export()
+        self.assertEqual(b'package demo // proxy 192.0.2.7\n', snapshot['gateway/demo.go'])
+        self.assertNotIn('gateway/.env.fixture', snapshot)
+        self.assertNotIn('gateway/fixture.pem', snapshot)
 
     def test_rejected_export_preserves_previous_snapshot(self):
         previous = self.export()

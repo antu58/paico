@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Environment                      string
 	Addr                             string
+	InternalAddr                     string
 	Issuer                           string
 	DefaultLoginFrontendURL          string
 	LoginFrontendURL                 string
@@ -86,6 +87,7 @@ func ConfigFromEnv() Config {
 	return Config{
 		Environment:                      env("IDENTITY_ENV", ""),
 		Addr:                             env("IDENTITY_ADDR", ":18081"),
+		InternalAddr:                     env("IDENTITY_INTERNAL_ADDR", ""),
 		Issuer:                           strings.TrimRight(env("IDENTITY_ISSUER", "http://localhost:18081"), "/"),
 		DefaultLoginFrontendURL:          env("IDENTITY_DEFAULT_LOGIN_FRONTEND_URL", ""),
 		LoginFrontendURL:                 strings.TrimRight(env("IDENTITY_LOGIN_FRONTEND_URL", ""), "/"),

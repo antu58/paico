@@ -131,7 +131,11 @@ def readme(module, text):
         text = re.sub(r'├── docs/.*?(?=└── Dockerfile)', '', text, flags=re.S)
         text = re.sub(r'，作为公司级独立版本化镜像交付.*', '。客户端 SDK 见 [third_party](../../third_party/)。', text)
         text = text.replace('[Push Platform 接入指南](docs/integration-guide.md) 与 ', '')
-    return re.sub(r'^.*\(docs/.*\n', '', text, flags=re.M)
+    text = re.sub(r'^.*\(docs/.*\n', '', text, flags=re.M)
+    if module == 'Identity':
+        # A section that only links excluded docs has no content in the export.
+        text = re.sub(r'^## 第一方应用内嵌账号中心\n\s*(?=^## |\Z)', '', text, flags=re.M)
+    return text
 
 
 def sanitize(path, data):
@@ -162,6 +166,24 @@ def sanitize(path, data):
     return path, text.encode()
 
 
+def check_identity_probe(app):
+    # This is a source-shape guard, not a substitute for the issuer/private
+    # route behavior tests. Reject snapshots from before the listener split.
+    paths = [p for p in app.glob('*.go') if not p.name.endswith('_test.go')]
+    code = '\n'.join(p.read_text() for p in paths)
+    route = r'(?m)^\s*\w+\.HandleFunc\("GET /internal/admin-session",\s*a\.handleAdminSession\)'
+    internal = re.search(r'(?ms)^func \(a \*App\) InternalRoutes\(\) http\.Handler \{\n(.*?)^}', code)
+    probe_patterns = re.findall(r'"(?:[A-Z]+ )?/internal/admin-session"', code)
+    if not internal or not re.search(route, internal[1]) or len(probe_patterns) != 1:
+        raise SystemExit('Identity must mount GET/HEAD /internal/admin-session only on InternalRoutes')
+    config, server = (app / f'{name}.go' for name in ('config', 'server'))
+    if (not config.is_file() or not server.is_file()
+            or not re.search(r'\bInternalAddr:\s*env\("IDENTITY_INTERNAL_ADDR",\s*""\)', config.read_text())
+            or not re.search(r'if config\.InternalAddr != "" \{\s*servers = append\(servers, '
+                             r'newServer\(config\.InternalAddr, identity\.InternalRoutes\(\)\)\)', server.read_text())):
+        raise SystemExit('Identity missing the optional private IDENTITY_INTERNAL_ADDR listener')
+
+
 def check(root):
     if root.is_symlink() or not root.is_dir() or not (root / 'SYNC_MANIFEST.json').is_file():
         raise SystemExit('Missing platform snapshot')
@@ -181,11 +203,7 @@ def check(root):
             count += 1
         if not path.is_file() or DENY.search(path.read_bytes().decode(errors='replace')):
             raise SystemExit(f'Unsafe entry in platform: {name}')
-    # Fail before replacing a working snapshot with a pre-probe Identity.
-    app = root / 'Identity/internal/app'
-    if not any('GET /internal/admin-session' in p.read_text() for p in app.glob('*.go')
-               if not p.name.endswith('_test.go')):
-        raise SystemExit('Identity missing GET/HEAD /internal/admin-session')
+    check_identity_probe(root / 'Identity/internal/app')
     record = json.loads((root / 'SYNC_MANIFEST.json').read_text())
     if (record.get('modules') != list(MODULES) or record.get('file_count') != count
             or not all((root / module / 'go.mod').is_file() for module in MODULES)):

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -25,30 +26,38 @@ func Serve(config Config, serviceName string, routes RouteBuilder, startBackgrou
 		identity.StartBackgroundTasks(ctx)
 	}
 
-	server := &http.Server{
-		Addr:              config.Addr,
-		Handler:           routes(identity),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	newServer := func(addr string, handler http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           handler,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
 	}
-
-	log.Printf("%s listening on %s, issuer %s", serviceName, config.Addr, config.Issuer)
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- server.ListenAndServe()
-	}()
+	servers := []*http.Server{newServer(config.Addr, routes(identity))}
+	if config.InternalAddr != "" {
+		servers = append(servers, newServer(config.InternalAddr, identity.InternalRoutes()))
+	}
+	errCh := make(chan error, len(servers))
+	for _, server := range servers {
+		log.Printf("%s listening on %s, issuer %s", serviceName, server.Addr, config.Issuer)
+		go func() { errCh <- server.ListenAndServe() }()
+	}
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdownCtx)
-	case err := <-errCh:
-		if err != nil && err != http.ErrServerClosed {
-			return err
+	case err = <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
 		}
-		return nil
 	}
+	stop()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, server := range servers {
+		err = errors.Join(err, server.Shutdown(shutdownCtx))
+	}
+	return err
 }

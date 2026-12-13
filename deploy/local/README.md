@@ -35,6 +35,8 @@ python3 deploy/events/verify.py --race
 
 前端由 `skiff-web` 统一提供，管理员在 `/operations/` 管理账号、云存储、云端智能体、推荐技能与消息推送。`/operations`、历史 `/skiff/operations` 及各自子路径均由边缘 Nginx 先验证 Identity SSO。访客、非管理员和禁用账号直接收到 HTTP 404，无跳转、无后台 HTML。管理员通过 `prompt=none` 静默授权；管理 API 仍独立校验权限。
 
+Nginx 通过内部位置 `/_internal/ops-auth` 直连 `identity-provider:18082/internal/admin-session`。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不发布到宿主机，不注册 Gateway 路由；公开发行方监听 `:18081` 不挂载该探测接口。
+
 `/login/` 提供统一登录，`POST /login` 与 `/login/codes` 保留为 API；`/account/` 打开 `/#account`。Web 回调使用 `/callback`，原生客户端继续使用 `/skiff/callback`。旧书签 `/skiff` 与 `/skiff/` 跳转到 `/`。安装 Chrome 并确保 Node 可解析 Playwright 后，可在独立测试栈运行 `node deploy/local/verify_operations_browser.cjs`；它会创建一个普通测试用户，可选设 `SKIFF_SCREENSHOT_DIR` 保存截图。
 
 独立 PostgreSQL `push` 库、应用 skiff 及服务密钥由部署自动初始化，不修改派派协作业务库。APNs 配置步骤见 [dev 消息推送配置](../dev/README.md#消息推送配置)。

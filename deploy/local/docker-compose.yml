@@ -5,6 +5,7 @@ x-identity: &identity
   environment: &identity-env
     IDENTITY_ENV: development
     IDENTITY_ADDR: :18081
+    IDENTITY_INTERNAL_ADDR: ":18082"
     IDENTITY_ISSUER: http://127.0.0.1:${SKIFF_PORT:-28130}
     IDENTITY_LOGIN_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/login/
     IDENTITY_DEFAULT_LOGIN_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/login/

@@ -10,4 +10,8 @@ Identity 是可独立部署的标准 OpenID Connect Provider，为用户、业�
 运行 `go test ./...` 验证独立用例。完整集成测试须显式指定一次性 PostgreSQL 数据库
 `IDENTITY_TEST_DATABASE_URL`、隔离 Redis 的 `IDENTITY_TEST_REDIS_ADDR` 与 `IDENTITY_TEST_REDIS_PASSWORD`。
 
-## 第一方应用内嵌账号中心
+## 运维静态入口的内部探测
+
+`IDENTITY_INTERNAL_ADDR` 默认留空（关闭）。需要门禁时，仅在私网启用独立监听，例如容器内 `:18082`，不发布宿主机端口，不向 Gateway 注册。公开 issuer 端口不挂载内部路由。
+
+反向代理向私网发送 `GET` 或 `HEAD /internal/admin-session`，携带浏览器原有 SSO Cookie。接口只读校验 SSO、浏览器会话及实时账号状态，不续期或写 Cookie。启用的管理员返回 204；无有效会话返回 401；普通或禁用账号返回 403；存储故障返回 503。响应均禁止缓存。代理只在 204 时提供受保护资源，其余返回通用 404；管理 API 仍独立鉴权。
