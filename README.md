@@ -14,9 +14,15 @@
 
 > With PaiCo, you lead a dedicated team of specialized AI teammates. Each PaiCo takes a clear role with its own skills—understanding every project at hand, carrying your preferences across projects, collaborating with one another, and running real work directly across all your machines. You set the goal and make the calls; they take it from there.
 
-<!-- Demo Video: Upload the video to a GitHub issue, then paste the resulting
-     https://github.com/user-attachments/assets/... URL here on its own line,
-     outside this comment, for native playback on GitHub. -->
+<!-- Demo Video: If a GitHub user-attachments URL becomes available, replace the
+     block below with that URL on its own line for native playback on GitHub. -->
+<p align="center">
+  <a href="https://github.com/antu58/paico/releases/download/media-assets/paico-demo-61s-16x9.mp4">
+    <img src="./docs/assets/demo-poster.jpg" alt="Watch the 61-second PaiCo product demo" width="100%">
+  </a>
+  <br>
+  <sub>61s Product Demo (1080p MP4) · <a href="https://github.com/antu58/paico/releases/tag/media-assets">All promo &amp; vertical clips</a></sub>
+</p>
 
 ## Why PaiCo
 
