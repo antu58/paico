@@ -14,7 +14,7 @@
 
 > With PaiCo, you lead a dedicated team of specialized AI teammates. Each PaiCo takes a clear role with its own skills—understanding every project at hand, carrying your preferences across projects, collaborating with one another, and running real work directly across all your machines. You set the goal and make the calls; they take it from there.
 
-https://github.com/user-attachments/assets/2856eb54-689d-4698-9279-cdad7583d2a2
+https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 
 <p align="center"><sub>61s Product Demo (1080p) · <a href="https://github.com/antu58/paico/releases/tag/media-assets">Download full video &amp; vertical clips</a></sub></p>
 
