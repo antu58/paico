@@ -14,15 +14,9 @@
 
 > 在派派，你拥有一支各司其职的 AI 团队。每个派派都是带着专属技能的职位专家——懂手头每个项目，跨项目记住你的习惯，既能彼此分工接力，也能直接调度你的每一台电脑动手干活。你只需提目标、做拍板，剩下的交给它们。
 
-<!-- Demo Video（演示视频）：若后续拿到 GitHub user-attachments 链接，
-     可用该链接单独一行替换下方区块，启用 GitHub 页内原生播放器。 -->
-<p align="center">
-  <a href="https://github.com/antu58/paico/releases/download/media-assets/paico-demo-61s-16x9.mp4">
-    <img src="./docs/assets/demo-poster.jpg" alt="观看 61 秒派派协作（PaiCo）产品演示视频" width="100%">
-  </a>
-  <br>
-  <sub>61 秒产品演示视频（1080p MP4） · <a href="https://github.com/antu58/paico/releases/tag/media-assets">全部宣传与竖版短片</a></sub>
-</p>
+https://github.com/user-attachments/assets/2856eb54-689d-4698-9279-cdad7583d2a2
+
+<p align="center"><sub>61 秒产品演示视频（1080p） · <a href="https://github.com/antu58/paico/releases/tag/media-assets">下载完整视频与竖版短片</a></sub></p>
 
 ## 为什么选派派协作
 
