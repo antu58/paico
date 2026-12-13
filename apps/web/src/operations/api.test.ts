@@ -3,7 +3,7 @@ import { RemoteAuth } from "../api/auth";
 import { AccountClient, authorizeOperations } from "./api";
 
 const origin = "https://paico.example.com";
-const redirect = origin + "/skiff/operations/";
+const redirect = origin + "/operations/";
 const replace = vi.fn();
 const fetcher = vi.fn();
 const storage = new Map<string, string>();
@@ -23,11 +23,31 @@ async function begin() {
   const url = new URL(replace.mock.calls[0][0], origin);
   expect(url.pathname).toBe("/oauth2/authorize");
   expect(url.searchParams.get("redirect_uri")).toBe(redirect);
+  expect(url.searchParams.get("prompt")).toBe("none");
   expect(url.searchParams.get("code_challenge_method")).toBe("S256");
   location.search = "?code=fixture&state=" + url.searchParams.get("state");
 }
 
 describe("Operations authorization", () => {
+  it("keeps a shared-domain callback and panel under the configured base", async () => {
+    vi.resetModules();
+    vi.stubEnv("BASE_URL", "/teams/pai/");
+    try {
+      const api = await import("./api");
+      await api.authorizeOperations(vi.fn());
+      const url = new URL(replace.mock.calls[0][0], origin);
+      expect(url.searchParams.get("redirect_uri")).toBe(origin + "/teams/pai/operations/");
+      expect(url.searchParams.get("prompt")).toBe("none");
+    } finally { vi.unstubAllEnvs(); vi.resetModules(); }
+  });
+  it("denies a running panel on 403 instead of starting interactive login", async () => {
+    const deny = vi.fn();
+    const client = new AccountClient("fixture", vi.fn(), deny);
+    fetcher.mockResolvedValueOnce(Response.json({}, {status:403}));
+    await expect(client.request("/admin/users")).rejects.toMatchObject({status:403});
+    expect(deny).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+  });
   it("rejects changed or reused state before token exchange", async () => {
     await begin();
     const original = location.search;
@@ -45,7 +65,7 @@ describe("Operations authorization", () => {
     else await expect(result).rejects.toMatchObject({status: 403});
     expect(fetcher.mock.calls[0][0]).toBe("/oauth2/token");
     expect(fetcher.mock.calls[1][0].pathname).toBe("/identity-api/api/me");
-    expect(history.replaceState).toHaveBeenLastCalledWith(null, "", "/skiff/operations/#push-panel");
+    expect(history.replaceState).toHaveBeenLastCalledWith(null, "", "/operations/#push-panel");
     expect(storage.size).toBe(0);
   });
   it("never forwards credentials off-origin and retries a protected write only after verification", async () => {

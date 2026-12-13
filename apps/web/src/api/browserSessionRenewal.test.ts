@@ -196,8 +196,12 @@ describe("Identity browser-session renewal", () => {
 });
 
 describe("Web operations entry", () => {
+  it("hides the link for disabled administrators", async () => {
+    const {operationsUrl} = await fixture("remote", false);
+    expect(operationsUrl({id:"user",name:"User",email_verified:true,phone_verified:false,is_admin:true,disabled:true}, false)).toBeUndefined();
+  });
   it.each([
-    [true, false, false, origin + "/skiff/operations/"],
+    [true, false, false, origin + "/operations/"],
     [false, false, false, undefined],
     [true, true, false, undefined],
     [true, false, true, undefined],

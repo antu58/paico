@@ -9,7 +9,7 @@ from register_user import admin_client, register
 def main(credential_fixture=False):
     path = "/push/v1/admin/apps"
     Client().request(path, expected=401)
-    admin = admin_client(redirect=API+"/skiff/operations/")
+    admin = admin_client(redirect=API+"/operations/")
     apps = admin.request(path)["apps"]
     assert any(app["app_id"] == "skiff" and app["name"] == "派派协作 · PaiCo" for app in apps), "PaiCo app display name not provisioned"
     print("PASS: administrator 200; anonymous 401; preconfigured skiff")

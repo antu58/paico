@@ -128,12 +128,12 @@ function App() {
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
   const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
-  const [cloudDeferredUser,setCloudDeferredUser] = useState<string>();
+  const [cloudDeferredUser,setCloudDeferredUser] = useState<{user:string; workspace:boolean}>();
   const [cloudSuppressedUser,setCloudSuppressedUser] = useState<string>();
   const [cloudHint,setCloudHint] = useState("");
   const cloudUser = state?.account?.user_id;
   const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
-  const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser === cloudUser && page === "nodes");
+  const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || page === "nodes"));
   useEffect(()=>{setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);setCloudHint("");},[cloudUser]);
   useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
@@ -313,7 +313,7 @@ function App() {
     const user = workspaceRef.current?.account?.user_id;
     if (!user || cloudUser !== user) return;
     const projection = cloudSetupOf(catalog);
-    if (reason === "removed" && projection.setup_required) setCloudDeferredUser(user);
+    if (reason === "removed" && projection.setup_required) setCloudDeferredUser({user,workspace:false});
     revision.current++;
     setState(prev=>prev?.account?.user_id===user?reconcileWorkspace(prev,{...prev,cloud_setup:projection}):prev);
     if (reason === "onboarding") {
@@ -1104,7 +1104,7 @@ function App() {
       collator.compare(nodeListName(a,lang),nodeListName(b,lang)) || a.node_id.localeCompare(b.node_id));
   }, [state?.nodes,lang]);
   const currentNode = nodesByName.find(n => n.node_id === selected.nodes) || nodesByName[0];
-  useEffect(()=>{if(page!=="nodes"||currentNode?.type!=="cloud")setCloudDeferredUser(undefined);},[page,currentNode?.type]);
+  useEffect(()=>{if(page!=="nodes"||currentNode?.type!=="cloud")setCloudDeferredUser(prev=>prev?.workspace ? prev : undefined);},[page,currentNode?.type]);
   const closeProject = () => {setTaskFocus(undefined);setGroupId("");setSelected(s=>({...s,projects:undefined}));};
   const switchPage = (p: Page) => {
     setMessageJump(undefined);
@@ -1670,6 +1670,7 @@ function App() {
   if (showCloudSetup && state.cloud_setup) return <>
     {accountDialog}
     <CloudOnboarding key={cloudUser} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
+      onDefer={!desktop && cloudUser ? ()=>setCloudDeferredUser({user:cloudUser,workspace:true}) : undefined}
       onProjection={applyCloudProjection} onModeChange={cloudModeChanged} notice={cloudHint} onSignOut={()=>void mutate({type:"account.logout"})}
       chrome={desktop?.windowChrome?.immersive && <header className="cloud-window-bar" style={{height:desktop.windowChrome.titleBarHeight,paddingLeft:desktop.windowChrome.insetLeft,paddingRight:desktop.windowChrome.insetRight}}>
         <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>

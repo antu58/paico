@@ -38,6 +38,13 @@ def eventually(fn, timeout=45):
 
 def main():
     anonymous = Client()
+    assert 'id="root"' in anonymous.request("/")
+    for path in ("/operations", "/operations/", "/operations/nested", "/skiff/operations",
+                 "/skiff/operations/", "/_internal/ops-auth", "/internal/admin-session",
+                 "/identity-api/internal/admin-session"):
+        page = anonymous.request(path, expected=404)
+        assert "<script" not in str(page).lower()
+    check("root workspace, hidden operations and private Identity probe")
     assert anonymous.request("/api/capabilities")["auto_registration_enabled"] is False
     anonymous.request("/api/me", expected=401)
     suffix = secrets.token_hex(5)

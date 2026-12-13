@@ -1,5 +1,6 @@
 import { b64, random } from "../api/auth";
 import { currentLanguage } from "../preferences";
+import { operationsPath as path } from "../routes";
 
 export const t = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
 export const ADMIN_CLOUD_STORAGE = "/api/v1/admin/cloud-storage";
@@ -7,7 +8,6 @@ export const ADMIN_SKILLS = "/api/v1/admin/recommended-skills";
 export const ADMIN_CLOUD_CHAT_DEFAULTS = "/api/v1/admin/cloud-chat-defaults";
 export const ADMIN_CLOUD_AGENTS = "/api/v1/admin/cloud-agents";
 const clientID = "identity-account-frontend";
-const path = "/skiff/operations/";
 const pendingKey = "paico.operations.pending";
 
 export interface Profile {
@@ -24,13 +24,13 @@ export class AccountError extends Error {
 
 // Separate PKCE transaction from the workspace. Only the pending verifier lives
 // in sessionStorage. An admin token is never persisted or sent to a different origin.
-export async function authorizeOperations(reauthenticate: () => Promise<void>) {
+export async function authorizeOperations(reauthenticate: () => Promise<void>, deny?: () => void) {
   const redirect = location.origin + path;
   const params = new URLSearchParams(location.search);
   if (!params.has("code") && !params.has("error")) {
     const verifier = random(64), state = random(32);
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-    const query = new URLSearchParams({client_id: clientID, redirect_uri: redirect, response_type: "code",
+    const query = new URLSearchParams({client_id: clientID, redirect_uri: redirect, response_type: "code", prompt: "none",
       scope: "openid profile account:read account:write admin:read admin:write", state, nonce: random(32),
       code_challenge: b64(new Uint8Array(hash)), code_challenge_method: "S256"});
     sessionStorage.setItem(pendingKey, JSON.stringify({verifier, state, created: Date.now(), panel: location.hash}));
@@ -52,14 +52,14 @@ export async function authorizeOperations(reauthenticate: () => Promise<void>) {
       code, code_verifier: pending.verifier})});
   const token = response.ok && (await response.json()).access_token;
   if (!token) throw new AccountError(t("无法完成登录，请重试", "Sign-in failed. Please retry."));
-  const client = new AccountClient(token, reauthenticate);
+  const client = new AccountClient(token, reauthenticate, deny);
   const profile = await client.request<Profile>("/identity-api/api/me");
-  if (!profile.is_admin || profile.disabled) throw new AccountError(t("此账号没有运维权限", "Administrator access required"), 403);
+  if (profile.is_admin !== true || profile.disabled) throw new AccountError("Not found", 403);
   return {client, profile};
 }
 
 export class AccountClient {
-  constructor(private token: string, private reauthenticate: () => Promise<void>) {}
+  constructor(private token: string, private reauthenticate: () => Promise<void>, private deny?: () => void) {}
 
   async request<T = unknown>(url: string, init: RequestInit = {}, retry = true): Promise<T> {
     const target = new URL(url, location.origin);
@@ -72,17 +72,16 @@ export class AccountClient {
     if (response.status === 401 && body?.error === "reauthentication_failed") {
       throw new AccountError(t("验证码无效，请重试", "Invalid verification code"), 401);
     }
-    if (response.status === 401) {
-      if (url !== "/identity-api/api/me") location.replace(path + location.hash);
-      throw new AccountError(t("请重新登录", "Please sign in again"), 401);
+    if (response.status === 403 || response.status === 401) {
+      this.deny?.();
+      throw new AccountError("Not found", response.status);
     }
     if (retry && response.status === 428 && body?.error === "reauthentication_required") {
       await this.request("/api/reauth/verification-codes", {method: "POST", body: "{}"}, false);
       await this.reauthenticate();
       return this.request<T>(url, init, false);
     }
-    const message = response.status === 403 ? t("没有操作权限", "Permission denied") :
-      response.status === 409 ? t("记录已存在或已变更，请刷新后重试", "Record exists or has changed. Refresh and retry.") :
+    const message = response.status === 409 ? t("记录已存在或已变更，请刷新后重试", "Record exists or has changed. Refresh and retry.") :
       response.status === 429 ? t("请求频繁，请稍后重试", "Too many requests. Try again later.") :
       response.status === 400 ? t("请检查填写的内容", "Check your input") : t("操作失败，请稍后重试", "Operation failed. Try again later.");
     throw new AccountError(message, response.status, body);

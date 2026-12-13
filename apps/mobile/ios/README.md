@@ -131,4 +131,4 @@ xcrun simctl shutdown "$SIMULATOR_ID"
 
 Xcode 本地 Swift Package `../../../third_party/network-base-push-apple` 来源为 `network-base@227d669`。iPhone/iPad 登录后请求通知权限、接收 APNs Token，以稳定安装 UUID 登记 `ios` / `ipados`、`apple`、`apns`；Debug 使用 sandbox/development，Release 使用 production。退出前调用 SDK 注销。正在查看同一会话时静默刷新；其余远程通知正常展示。点击通知或 `skiff://bot/<botId>/session/<sessionId>` 通过 REST 校验会话归属并读取历史，目标不可用回对话首页。预览及隔离 UI 测试不注册真实 APNs。
 
-自动签名须为实际应用 Bundle ID 启用 Push Notifications capability。正式切换新包推送时，在运维台 `/skiff/operations/#push-panel` 为逻辑应用 `app_id="skiff"` 将 APNs Bundle ID 切换为签名包的实际值，配置 Team ID、Key ID、完整 `.p8` 与签名环境后，可用签名真机验证；单 channel 单 topic，须安排切换窗口，私钥不打入客户端。无签名模拟器构建保持可用。
+自动签名须为实际应用 Bundle ID 启用 Push Notifications capability。正式切换新包推送时，在运维台 `/operations/#push-panel` 为逻辑应用 `app_id="skiff"` 将 APNs Bundle ID 切换为签名包的实际值，配置 Team ID、Key ID、完整 `.p8` 与签名环境后，可用签名真机验证；单 channel 单 topic，须安排切换窗口，私钥不打入客户端。无签名模拟器构建保持可用。

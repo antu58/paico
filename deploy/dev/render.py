@@ -43,11 +43,11 @@ def dump_generated(name, data):
 
 # The built-in identity-account-frontend callback is registered by
 # IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS in Compose, derived from origin
-# + "/skiff/operations/". The Skiff public clients retain /skiff/callback only.
+# + "/operations/". Native clients retain their original callback.
 def public_clients():
     return {"clients":[{
         "client_id":cid, "name":"PaiCo",
-        "redirect_uris":[origin+"/skiff/callback"],
+        "redirect_uris":[origin+"/skiff/callback"] + ([origin+"/callback"] if cid == "skiff-client" else []),
         "allow_account_center_self_service":True,
         "allowed_scopes":["openid","profile","skiff.access","account:read","account:write"],
         "allowed_resources":[resource],"allowed_login_ways":["self"],
@@ -68,9 +68,10 @@ attachment_client = {
 
 # Explicit identity account routes coexist with Skiff business routes.
 identity_paths = ["/api/me/personal-access-tokens", "/api/me/contact-changes", "/api/me/deletion", "/api/me/verification-codes", "/api/me/email", "/api/me/phone", "/api/logout", "/api/sessions", "/api/login-history", "/api/reauth", "/api/capabilities", "/admin", "/oauth2", "/.well-known", "/login"]
-def identity_route(prefix, strip=False):
-    return {"service":"identity","hosts":[host],"path_prefix":prefix,"strip_prefix":strip,
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True}
+# Never proxy arbitrary paths to Identity: that would publish /internal/*.
+def identity_route(prefix, mount=""):
+    return {"service":"identity","hosts":[host],"path_prefix":prefix+mount,"strip_prefix":bool(mount),
+            "upstreams":["http://identity-provider:18081"+mount],"auth_mode":"disabled","forward_access_key":True}
 
 avatar_identity = user_avatar_identity(origin)
 verify_user_avatar_identity(avatar_identity, origin)
@@ -86,7 +87,7 @@ def render_public_gateway():
             "allowed_upstream_dns_suffixes":["identity-provider","skiff-server","skiff-notification","push-service"],
             "trusted_proxy_cidrs":["172.31.57.11/32"],"rate_limit":{"requests_per_second":100,"burst":200,"max_concurrent":100},
             "duplicate_request":{"max_requests":200}},
-        "system_routes":[push_admin_route(host),{"service":"skiff-webhook","hosts":[host],"path_prefix":"/api/v1/webhooks/inbound/","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},{"service":"skiff-admin","hosts":[host],"path_prefix":"/api/v1/admin","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True}]+[identity_route(path) for path in identity_paths]+[identity_route("/identity-api", True),identity_route("/")]
+        "system_routes":[push_admin_route(host),{"service":"skiff-webhook","hosts":[host],"path_prefix":"/api/v1/webhooks/inbound/","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},{"service":"skiff-admin","hosts":[host],"path_prefix":"/api/v1/admin","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True}]+[identity_route(path) for path in identity_paths]+[identity_route("/identity-api", mount) for mount in ("/api", "/oauth2")]
     })
     gateway = json.loads((generated / "gateway.json").read_text())
     verify_cloud_chat_admin_gateway(gateway)

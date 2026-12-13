@@ -255,6 +255,11 @@ describe("personal Cloud Computer", () => {
     const before=list.mock.calls.length;
     await click(button("Refresh"));
     expect(list.mock.calls.length).toBe(before+1);
+    const save=vi.spyOn(fixture,"updateCloudPreferences");
+    await click(button("Go to workspace"));
+    expect(host.querySelector(".cloud-wizard")).toBeNull();
+    expect(titleButton("用户菜单")).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("saves chat and execution independently, adds another agent, and defers the gate after a confirmed last removal",async()=>{

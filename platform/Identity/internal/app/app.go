@@ -93,6 +93,8 @@ func (a *App) mountCommonRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/capabilities", a.handleCapabilities)
 	mux.HandleFunc("GET /healthz", a.handleHealthz)
 	mux.HandleFunc("GET /readyz", a.handleReadyz)
+	// Go's GET pattern also matches HEAD. Never publish this route through Gateway.
+	mux.HandleFunc("GET /internal/admin-session", a.handleAdminSession)
 }
 
 func (a *App) mountAuthorizationServerRoutes(mux *http.ServeMux) {

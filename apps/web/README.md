@@ -31,11 +31,11 @@ VITE_GATEWAY_URL=http://127.0.0.1:28130 npm run preview
 VITE_MODE=preview npm run build
 ```
 
-生产部署支持路径前缀（默认 `/`），例如 `VITE_MODE=remote VITE_BASE_PATH=/skiff/ VITE_API_BASE=/ VITE_OIDC_CLIENT_ID=skiff-client npm run build`。静态站须为 `/skiff/callback` 提供 SPA 回退；HTTPS 同源反代 `/api`、`/oauth2`、`POST /login`、`/login/codes`、`/notifications` 与 `/ws` 至网关，`/login/` 与 `/account/` 保留统一身份页面；`/skiff/operations/` 同样由 `skiff-web` 提供，PWA Service Worker 不接管运维及回调路径。远程模式默认展示邮箱验证码登录，也可切换到手机号登录。手机号登录与账号中心的绑定、换绑均可搜索国家或地区区号。登录仍通过 Authorization Code + PKCE 兑换资源绑定令牌，保留旧回调路由。登录页右上角仅提供语言切换（跟随系统 / 简体中文 / English），登录后可从账号菜单进入设置，切换语言和主题。页面内品牌图标随当前应用主题切换；浏览器标签页图标默认浅色，随系统亮暗实时切换，不受应用主题影响。PWA 安装和 Apple Touch 图标仍提供官方浅色回退。历史图标偏好不再生效。主题与语言默认跟随系统；Web 使用同源网关，Electron 使用[打包时的网关](../desktop/README.md#服务器与代理)与系统代理。预览模式不依赖真实账号。见 [dev 部署](../../deploy/dev/README.md)。
+生产构建默认连接同源网关，支持路径前缀（默认 `/`），例如 `VITE_MODE=remote VITE_BASE_PATH=/skiff/ VITE_API_BASE=/ VITE_OIDC_CLIENT_ID=skiff-client npm run build`。默认工作台 `/`、回调 `/callback`、管理后台 `/operations/`；同一前缀下的工作台、回调、管理后台与 Service Worker 均随 `VITE_BASE_PATH` 变化；HTTPS 同源反代 `/api`、`/oauth2`、`POST /login`、`/login/codes`、`/notifications` 与 `/ws` 至网关，`/login/` 与 `/account/` 保留统一身份页面；`/operations/` 同样由 `skiff-web` 提供，PWA Service Worker 不接管运维及回调路径。远程模式默认展示邮箱验证码登录，也可切换到手机号登录。手机号登录与账号中心的绑定、换绑均可搜索国家或地区区号。登录仍通过 Authorization Code + PKCE 兑换资源绑定令牌，保留旧回调路由。登录页右上角仅提供语言切换（跟随系统 / 简体中文 / English），登录后可从账号菜单进入设置，切换语言和主题。页面内品牌图标随当前应用主题切换；浏览器标签页图标默认浅色，随系统亮暗实时切换，不受应用主题影响。PWA 安装和 Apple Touch 图标仍提供官方浅色回退。历史图标偏好不再生效。主题与语言默认跟随系统；Web 使用同源网关，Electron 使用[打包时的网关](../desktop/README.md#服务器与代理)与系统代理。预览模式不依赖真实账号。见 [dev 部署](../../deploy/dev/README.md)。
 
 ## 统一登录与运维台
 
-`/login/` 复用双语、深浅主题的 LoginScreen。邮箱验证码提交到 Identity，浏览器仅使用服务端返回的同源回调；`/account/` 打开工作台内置账号中心。`/skiff/operations/` 使用独立的 OIDC Authorization Code + PKCE 登录，管理员访问令牌只保存在页面内存里。核验 Identity 管理员资料后显示用户管理、云存储、云端智能体、推荐技能和消息推送；服务端逐请求校验权限。界面位于 [src/operations](src/operations/)，与工作台共用样式、图标和对话框。
+`/login/` 复用双语、深浅主题的 LoginScreen。邮箱验证码提交到 Identity，浏览器仅使用服务端返回的同源回调；`/account/` 打开工作台内置账号中心。`/operations/` 只复用工作台建立的 SSO（`prompt=none`，独立 OIDC Authorization Code + PKCE）。边缘层对未授权请求直接返回 HTTP 404，静默授权失败也只显示 404，管理员访问令牌只保存在页面内存里。核验 Identity 管理员资料后显示用户管理、云存储、云端智能体、推荐技能和消息推送；服务端逐请求校验权限。界面位于 [src/operations](src/operations/)，与工作台共用样式、图标和对话框。
 
 ## 设备第三方工具
 
@@ -57,7 +57,7 @@ Web 与桌面在云电脑、桌面电脑和服务器详情中共用「第三方�
 - **会话来源与状态**：协作来信标明发起派派，撤回从原协作卡片操作。转发消息标明渠道，排队时可立即发送或取消。输入框上方的全圆角状态胶囊居中悬浮排列，点击可查看当前会话运行中的设备任务及等待回执的协作，或查看待确认事项。同账号 SSE 瞬态事件 `memory.save.status` 按会话在输入区上方展示轻量胶囊提示（「正在保存记忆…」/「已保存记忆」，3 秒自动淡出、90 秒超时兜底，不持久化且不进通知中心）；预览模式支持 `?preview_memory_save=saving|saved` 验证样式。
 - **会话决策**：无独立事项导航，待决策项目、组、节点与事项卡片均在对应派派会话内处理，未读与需要你承接提醒。工作台配置确认卡识别 workspace_action，显示受影响派派，通过专用 workspace-action 端点确认或取消；配置失效显示已失效，设备执行冲突保留待确认卡。
 - **扁平派派头像**：24 款普通扁平派派与艾拉专属头像由 Vite 直接从 `packages/flat-avatars/` 打包；列表和消息使用 256px PNG，详情及选择器使用 SVG，512px PNG 为备用。普通派派可选 24 款；艾拉可使用专属头像并切换其他 24 款，再切回专属。默认/选中行灰阶底色、24% 圆角、无边框、无内边距。失败时仅使用校验匹配的扁平服务端文件或包内默认头像；原 `packages/soft-avatars/` 与 WebGL 渲染器保留，不进入首屏预缓存。
-- **云电脑模型**：个人模式首次配置依次登录智能体、选择对话模型、选择执行模型，随后打开已有的艾拉欢迎会话。以后在「设备 → 云电脑」调整两种模型、添加或移除智能体；移除最后一个需确认。平台模式只显示生效模型。物理设备仍可配置本节点的默认执行智能体及其模型和思考强度。见[云端模型与受控登录](../../docs/okf/services/云端模型与受控登录.md)。
+- **云电脑模型**：Web 可先进入工作台管理账号，稍后在「设备 → 云电脑」配置。个人模式首次配置依次登录智能体、选择对话模型、选择执行模型，随后打开已有的艾拉欢迎会话。以后在「设备 → 云电脑」调整两种模型、添加或移除智能体；移除最后一个需确认。平台模式只显示生效模型。物理设备仍可配置本节点的默认执行智能体及其模型和思考强度。见[云端模型与受控登录](../../docs/okf/services/云端模型与受控登录.md)。
 - **三大设备能力**：支持向在线真实客户端节点发起 WebRTC 点对点文件发送、`xterm.js` 实时远程终端与 `noVNC` 应急远程桌面，并可配置已有节点智能体。
 
 图标资产与桌面端共用 M3 四形抱团收心全平台官方规范定稿交付包 `v3.0.0`。应用内 SVG 使用 SwiftUI 原生连续曲率圆角轮廓；PWA 清单分别声明 192/512px `any`（透明圆角 RGBA）和 `maskable`（不透明 RGB，主体位于 80% 安全圆内），Apple Touch 使用 180px 不透明 RGB。Service Worker 外壳缓存为 `skiff-shell-v16`，预缓存上述图标与透明扁平头像，激活时清理旧版本外壳缓存，不接管运维、回调或鉴权 API。从仓库根目录执行 `npm --prefix apps/desktop run icons:mac -- /path/to/skiff-app-icon-final`，按 `manifest.json` 校验并同步 SVG、PNG、PWA 与 Favicon。
@@ -66,7 +66,7 @@ Web 与桌面在云电脑、桌面电脑和服务器详情中共用「第三方�
 
 `src/api/auth.test.ts` 和 `test/lock-url-browser.audit.js` 的网关夹具默认使用 `https://paico.example.com`，可用 `SKIFF_GATEWAY_URL` 覆盖；这不会更改生产 Web 的同源策略。
 
-运维入口与浏览器 SSO 故障隔离：按 `/skiff/` remote 模式构建后，在可解析 Playwright 的 Node 环境运行 `node apps/web/test/operations-entry-browser.audit.cjs`；使用独立 Chrome 上下文和模拟 Identity，不接触真实账号，断言管理员入口、普通账号隐藏、宽窄屏中英文深浅主题及 401 不退出派派协作。
+运维入口与浏览器 SSO 故障隔离：按 `/skiff/` remote 模式构建后，在可解析 Playwright 的 Node 环境运行 `node apps/web/test/operations-entry-browser.audit.cjs`；使用独立 Chrome 上下文和模拟 Identity，不接触真实账号，断言管理员入口、普通账号隐藏、宽窄屏中英文深浅主题及临时 503 不退出派派协作。
 
 macOS 本机目录权限面板的真实 Chrome 视觉与交互回归见 [folder-permissions-browser.audit.cjs](test/folder-permissions-browser.audit.cjs)。构建 Preview 后启动隔离预览服务（端口 41879），设置 `SKIFF_QA_DIR` 为临时截图目录，在能解析 Playwright 的 Node 环境执行脚本；注入 macOS 桌面模拟桥接，覆盖深浅主题、中英文、宽屏及最小桌面窗口，不触发真实系统权限弹窗。
 
@@ -85,7 +85,7 @@ macOS 本机目录权限面板的真实 Chrome 视觉与交互回归见 [folder-
 - **添加 Agent**：仅 Electron 查看自身节点时展示实时扫描入口；纯 Web 可修改已有智能体的模型、思考档位、默认执行选择，删除本机或服务器的外部智能体；不提供添加或本机扫描清单。
 
 - **项目与工作台回归**：四端均提供任务/动态、工作台配置确认及设备用途备注界面。隔离 Preview 内置同会话跨项目并行任务、嵌套与独立动态、历史任务、确认/取消卡和用途备注。真实 Chrome/Electron 深浅色、中英文的隔离 Preview 回归入口为 [stage2-projects-browser.audit.cjs](test/stage2-projects-browser.audit.cjs)，使用本地预览地址与独立测试用户目录。任务编号与计划操作的 Chrome 回归入口为 [task-codes-browser.audit.cjs](test/task-codes-browser.audit.cjs)，使用 `playwright-core` 和本地 `SKIFF_QA_URL`。历史任务重新打开的定向回归入口为 [task-reopen-browser.audit.cjs](test/task-reopen-browser.audit.cjs)，覆盖真实 Chrome 宽窄屏及 Electron 的深浅主题、中英文。
-- **运维入口**：真实 Web 的账号中心根据 Identity 个人资料的 `is_admin=true` 展示运维控制台链接，打开 `/skiff/operations/`；普通账号、Electron、Preview 无此入口。管理权限由 Identity 与运维服务独立校验。
+- **运维入口**：真实 Web 的账号中心根据 `/identity-api/api/me` 返回的 `is_admin=true` 展示「管理后台」链接，打开 `/operations/`；普通账号、Electron、Preview 无此入口。管理权限由 Identity 与运维服务独立校验。
 
 ## 消息推送
 

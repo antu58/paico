@@ -30,4 +30,4 @@ Apple Bundle ID 与 Android `applicationId` 默认均为 `com.paico.app`。iOS �
 
 iOS/iPadOS 的 APNs 客户端与 Android 官方厂商通道适配入口已接入 network-base 本地 SDK，使用派派协作 OAuth2 Access Token 访问同源 `/push`（不传用户 ID）。真实登录登记安装设备、退出解绑；通知点击经业务 REST 验证所属派派与会话，加载最新历史，失效回首页。Preview 不请求真实推送。SSE 保持在线同步的唯一业务事件通道。
 
-Apple 真机须为新 Bundle ID 启用 Push Notifications 签名能力；Android 真机需要按新应用包名打包相应官方厂商 SDK/适配器及客户端配置。逻辑推送 `app_id="skiff"` 与 `skiff://` 深链不变，正式切换新包推送时须在 `/skiff/operations/#push-panel` 切换 APNs Bundle ID 与厂商包名并安排切换窗口（单 channel 单 topic）。详见 [iOS](ios/README.md)、[Android](android/README.md) 与 [推送配置](../../deploy/dev/README.md#消息推送配置)。
+Apple 真机须为新 Bundle ID 启用 Push Notifications 签名能力；Android 真机需要按新应用包名打包相应官方厂商 SDK/适配器及客户端配置。逻辑推送 `app_id="skiff"` 与 `skiff://` 深链不变，正式切换新包推送时须在 `/operations/#push-panel` 切换 APNs Bundle ID 与厂商包名并安排切换窗口（单 channel 单 topic）。详见 [iOS](ios/README.md)、[Android](android/README.md) 与 [推送配置](../../deploy/dev/README.md#消息推送配置)。

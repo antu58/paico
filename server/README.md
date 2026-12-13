@@ -118,7 +118,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 平台默认派派对话配置
 
-运维台 `/skiff/operations/#skiff-cloud-agents-panel` 分别设置平台默认对话和执行目标。`platform_settings` 的 `platform_chat_defaults`、`platform_exec_defaults` 均保存 `{engine,model,thinking}`；无配置时须选择已就绪的 CLI。管理员保存后热更新，只有统一模式采用这些配置。
+运维台 `/operations/#skiff-cloud-agents-panel` 分别设置平台默认对话和执行目标。`platform_settings` 的 `platform_chat_defaults`、`platform_exec_defaults` 均保存 `{engine,model,thinking}`；无配置时须选择已就绪的 CLI。管理员保存后热更新，只有统一模式采用这些配置。
 
 Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core 在当前对应探测目录存在且支持后缀档位时，将存量和提交的 `gemini-4-neon-high` 规范为 `gemini-4-neon` + `high`（显式指定的其他合法档位保持不变）；配置展示、后台目标解析和设备路由均使用规范化值，已有数据无需迁移。精确匹配仍上报原始 ID 的节点按原目录处理；非法模型/档位及权限校验保持独立。
 
@@ -159,7 +159,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 ## 云端空间配额
 
-`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
+`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 
 - `GET /api/v1/admin/cloud-storage?q=...`：按 subject 或用户 ID 查询，返回 `default_quota_bytes`、`users`。每行含自定义、生效、派派、Worker、总计及剩余字节。派派占用含运行文件、会话附件和保留的私有技能版本。设备点对点文件不占云空间。
 - `PATCH /api/v1/admin/cloud-storage/default`：`{"default_quota_bytes":5368709120}`。仅通知跟随默认值的用户。

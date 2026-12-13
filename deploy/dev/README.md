@@ -1,6 +1,6 @@
 # 派派协作 dev 部署
 
-示例入口：`https://paico.example.com/skiff/`，账号中心 `/account/`。独立 Compose 项目 `skiff-dev` 仅边缘 Nginx 对外监听 443、8443。请使用部署域名对应的 TLS 证书。
+示例入口：`https://paico.example.com/`，账号中心 `/account/`。独立 Compose 项目 `skiff-dev` 仅边缘 Nginx 对外监听 443、8443。请使用部署域名对应的 TLS 证书。
 
 部署机上在仓库根目录复制 `cp -n skiff.config.example.json skiff.local.json`，设置 `deploy_public_origin`，或导出优先级更高的 `SKIFF_PUBLIC_ORIGIN`。仅填 HTTPS 源站（可带端口），不要附加路径。默认 `https://paico.example.com` 不提供实际服务。`render.py` 和 `register_user.py` 共用此值，开户也可传 `--origin`。已有部署须保持原公开地址及路径，渲染器不会静默迁移。运行 `python3 deploy/dev/render.py --public-clients` 可离线核对回调。
 
@@ -24,7 +24,7 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 
 ## 云资源、对话和设备执行服务
 
-`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/skiff/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
+`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 只在 `skiff-server` 首次初始化 `platform_settings.default_cloud_storage_quota_bytes` 时生效，未设置为 5 GiB（5368709120 字节），范围 64 MiB 至 10 TiB。重启或修改环境变量不会覆盖已保存值。管理员在 `/operations/#skiff-cloud-storage-panel` 修改默认容量或单用户覆盖。单用户调容和恢复默认均须严格大于该用户当前已用空间；下调全局默认不删除文件，超额用户可先释放空间。
 
 Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，使用 `CLOUD_NODE_SECRET` 校验共享节点。按[安装说明](../../runtime/bot-runtime/README.md)向运行时和云节点提供外部 CLI。个人模式受控登录；平台模式需先配置可用对话与执行目标。
 
@@ -38,9 +38,9 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 `up.sh` 构建 `push-service` 原生镜像并通过 `push-db-init → push-migrate → push-app-init` 初始化独立 PostgreSQL `push` 库（独立 push 角色，仅该角色拥有库访问权限）；可在已有 PostgreSQL 卷上幂等执行，保留已有应用和凭据。`render.py` 在权限 0600 的 secrets/.env 自动补齐 `PUSH_DB_PASSWORD`、`PUSH_MASTER_KEY`、`PUSH_SKIFF_SERVICE_TOKEN`（服务 Token 只授权 skiff）。备份独立推送库和密钥，尤其保留 Master Key 才能解密通道凭据。业务库及基线无需迁移。
 
-部署后登录同域 `/skiff/operations/#push-panel` → **消息推送** → APNs → 配置。选择 Production/Sandbox（须与客户端签名环境一致），填 Bundle ID、Apple Team ID、APNs Key ID 和完整 `.p8` 私钥内容，启用并保存。私钥由 push-service 加密存储；无证书时服务仍健康。需有已登记的目标设备才能测试真实送达。四端使用本地 SDK 注册、退出注销及通知深链；Web/Electron 前台活跃心跳用于抑制重复移动提醒，Android 真机需打包对应厂商 SDK 并配置凭据。
+部署后登录同域 `/operations/#push-panel` → **消息推送** → APNs → 配置。选择 Production/Sandbox（须与客户端签名环境一致），填 Bundle ID、Apple Team ID、APNs Key ID 和完整 `.p8` 私钥内容，启用并保存。私钥由 push-service 加密存储；无证书时服务仍健康。需有已登记的目标设备才能测试真实送达。四端使用本地 SDK 注册、退出注销及通知深链；Web/Electron 前台活跃心跳用于抑制重复移动提醒，Android 真机需打包对应厂商 SDK 并配置凭据。
 
-正式切换新包推送时，保持逻辑应用 `app_id="skiff"`、OIDC `/skiff/callback`、`skiff://` 深链不变。在上述面板将 APNs Bundle ID 和 Android 厂商包名切换为实际签名包的标识（开源默认值均为 `com.paico.app`）并使用对应凭据。每个 channel 仅支持一个 topic，同通道新旧包不能同时按各自 topic 送达；应协调客户端发布、通道变更与新包设备登记的切换窗口。
+正式切换新包推送时，保持逻辑应用 `app_id="skiff"`、原生端 OIDC `/skiff/callback`、`skiff://` 深链不变。在上述面板将 APNs Bundle ID 和 Android 厂商包名切换为实际签名包的标识（开源默认值均为 `com.paico.app`）并使用对应凭据。每个 channel 仅支持一个 topic，同通道新旧包不能同时按各自 topic 送达；应协调客户端发布、通道变更与新包设备登记的切换窗口。
 
 运维台使用同源 `/push/v1/admin/`。设备操作使用现有派派协作资源令牌直接由 Gateway 剥离 `/push` 转发至推送服务；运维管理请求用 Identity account Bearer，经 Gateway userinfo、Core 管理员鉴权和受信任单值身份上下文转发。推送服务仅信任 Gateway `172.31.57.10/32` 与 Core 管理代理 `172.31.57.12/32`，服务消息接口不公开。关闭离线分发可设置 `PUSH_SERVICE_URL=`，SSE 实时流继续工作。
 
@@ -115,13 +115,17 @@ docker compose -p skiff-dev -f deploy/dev/docker-compose.yml --env-file "$HOME/s
 
 ## 身份与验收
 
-运维控制台在 `/skiff/operations/`，Identity account frontend 的附加回调登记为同一地址。边缘 Nginx 将 `/operations`、`/operations/` 和其子路径以相对 Location 的 308 跳转到新路径，保留查询参数和公开端口；缺失静态资源直接返回 404。
+独立域名以 `/` 为工作台，`/login/` 为统一登录，`/account/` 打开 `/#account`。登录工作台后，管理员从「账号中心 → 管理后台」进入 `/operations/`。`IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS` 登记对应完整 URL，管理后台通过 `prompt=none` 静默复用浏览器 SSO。
+
+边缘 Nginx 在任何跳转或静态响应前对 `/operations`、历史 `/skiff/operations` 及其子路径执行 `auth_request /_internal/ops-auth`，直连 Identity 的只读 `/internal/admin-session`。只允许启用的管理员；访客、普通和禁用账号直接收到 HTTP 404。不要把探测端点发布到 Gateway。`POST /login`、`/login/codes` 和协议路径继续走 Gateway。
+
+共享域名可设 `VITE_BASE_PATH=/skiff/` 构建 Web。需同步调整边缘路径与静态挂载（转发到根路径静态服务时去掉前缀）、账号跳转、Web 回调 `/skiff/callback` 和运维回调 `/skiff/operations/` 的登记，并在新前缀及兼容入口保留相同的访问检查。
 
 Web 浏览器登录态初始化、恢复可见与成功刷新 OAuth2 令牌时，按需发起同源 `POST /oauth2/browser-session`（携带 Cookie、10 秒超时、并发合并、成功后至少间隔 5 分钟），延续 Identity 的 12 小时浏览器统一 SSO。隐藏页、Electron 与 Preview 不发此请求。浏览器续期明确返回 HTTP 401 时清除当前 OAuth2 登录态并重新登录；网络错误、超时、限流及其他非 401 响应保留登录态，下次活动重试。Web 管理员可从应用内账号中心打开运维台。
 
-- Web 使用标准 OIDC Authorization Code + PKCE，通过站内邮箱验证码表单建立 SSO，启动时可静默复用已有 SSO。当前公开客户端闲置滚动续期为 30 天。公开 client `skiff-client` 或 `skiff-local-cli` 注册 `/skiff/callback`、授权码/刷新/PAT grant 与 `/api/skiff` resource；登录客户端提前两分钟调用 `/oauth2/token` 的 refresh_token grant，保留滚动新令牌。
+- Web 使用标准 OIDC Authorization Code + PKCE，通过站内邮箱验证码表单建立 SSO，启动时可静默复用已有 SSO。当前公开客户端闲置滚动续期为 30 天。Web 的 `skiff-client` 注册 `/callback`；`skiff-client` 和 `skiff-local-cli` 保留原生端 `/skiff/callback`、授权码/刷新/PAT grant 与 `/api/skiff` resource；登录客户端提前两分钟调用 `/oauth2/token` 的 refresh_token grant，保留滚动新令牌。
 - 私有准入：管理员通过运维控制台预创建用户，或运行 `python3 deploy/dev/register_user.py --name "用户名" --email user@example.com`（通过 `--admin-identifier` 交互输入管理员验证码，或输入具备管理权限的最新账号中心访问令牌）。未知账号的验证码申请采用通用响应，不自动注册。
-- 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/skiff/operations/`、`/skiff/`、`/skiff/callback`；核对 `/operations/assets/example.js?x=1` 的 308 Location 为 `/skiff/operations/assets/example.js?x=1`，新路径不存在的 JS 返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 24 张扁平派派头像、既有派派规范 ID 与文件引用、SSE、外部 CLI、云空间配额。
+- 在派派协作域名核对 `/__gateway/readyz`、`/login/`、`/account/`、`/operations/`、`/`、`/callback`、`/skiff/callback`；核对未授权的后台路径及缺失的 JS 均直接返回 404，Web 活跃 SSO 续期不中断应用会话；登录后检查 24 张扁平派派头像、既有派派规范 ID 与文件引用、SSE、外部 CLI、云空间配额。
 - 使用部署域名检查 `/__gateway/readyz`；如有额外站点，确认双方路由相互隔离。所有密钥只保存在服务目录的私密路径，不进入 Git 或日志。
 
 公测核心链路使用 [正式网关 REST/SSE 冒烟脚本](../../scripts/README.md)，按记忆或任务操控套件使用隔离测试账号与专用在线执行设备；不使用生产主人的账号或设备。

@@ -42,8 +42,8 @@ cd paico
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 ```
 
-- [Web 工作台](http://127.0.0.1:28130/skiff/)：登录派派协作。
-- [运维台](http://127.0.0.1:28130/skiff/operations/)：使用[本机管理员](./deploy/local/README.md)开通账号。
+- [Web 工作台](http://127.0.0.1:28130/)：登录派派协作。
+- [管理后台](http://127.0.0.1:28130/operations/)：先用[本机管理员](./deploy/local/README.md)登录工作台，从「账号中心 → 管理后台」开通账号。访客、普通用户和禁用账号直接收到 HTTP 404，不跳转登录页。
 - [本机测试收件箱](http://127.0.0.1:28135/)：查看邮箱登录验证码。
 
 要使用对话和云电脑执行功能，请[安装受支持的 CLI](./runtime/bot-runtime/README.md#用户登录目录与安装)，再按向导完成登录。

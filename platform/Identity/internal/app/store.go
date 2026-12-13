@@ -866,8 +866,13 @@ func (s *Store) CreateUser(user User) (User, error) {
 }
 
 func (s *Store) User(id string) (User, bool) {
-	user, err := scanUser(s.db.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE id=$1`, id))
+	user, err := s.userByID(id)
 	return user, err == nil
+}
+
+// Keep database failures distinct from missing accounts for session probes.
+func (s *Store) userByID(id string) (User, error) {
+	return scanUser(s.db.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE id=$1`, id))
 }
 
 func (s *Store) UserByIdentifier(identifier string) (User, bool, error) {

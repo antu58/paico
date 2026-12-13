@@ -37,8 +37,8 @@ async function audit(browser, theme, lang, width, admin) {
       assert.equal(req.method(),"POST");
       assert.equal(req.headers().authorization,undefined);
       renewals++;
-      // An unavailable SSO is harmless to the already valid Skiff session.
-      return route.fulfill({status:401,json:{error:"login_required"}});
+      // A transient failure must preserve OAuth; an explicit 401 ends the session.
+      return route.fulfill({status:503,json:{error:"temporarily_unavailable"}});
     }
     if (path === "/identity-api/oauth2/token") return json({access_token:"fixture-account",refresh_token:"fixture-rotated",expires_in:300});
     if (path === "/identity-api/api/me") return json({...profile,is_admin:admin});
@@ -67,7 +67,7 @@ async function audit(browser, theme, lang, width, admin) {
     await page.getByRole("button",{name:lang==="zh"?"账号中心":"Account Center",exact:true}).click();
     const dialog = page.getByRole("dialog",{name:lang==="zh"?"账号中心":"Account Center",exact:true});
     await dialog.getByRole("textbox",{name:lang==="zh"?"昵称":"Display name"}).waitFor();
-    const link = dialog.getByRole("link",{name:lang==="zh"?"运维控制台":"Operations console"});
+    const link = dialog.getByRole("link",{name:lang==="zh"?"管理后台":"Operations"});
     assert.equal(await link.count(),admin?1:0);
     assert.ok(renewals >= 1);
     assert.ok(await page.locator('[data-auth-state="signed-in"]').count());

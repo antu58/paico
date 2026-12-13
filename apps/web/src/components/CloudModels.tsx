@@ -109,7 +109,7 @@ export function CloudModelReadOnly({setup,lang}: Pick<CloudPanelProps,"setup"|"l
   </Section>;
 }
 
-export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNode; onSignOut: () => void; notice?: string}) {
+export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNode; onDefer?: () => void; onSignOut: () => void; notice?: string}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
   const {catalog,loading,error,update,refresh} = useCloudCatalog(props);
@@ -188,6 +188,7 @@ export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNo
       {saveError && <p className="cloud-error" role="alert">{saveError}</p>}
       {props.notice && <p className="cloud-help" role="status">{props.notice}</p>}
       <div className="cloud-wizard-footer">
+        {step===1 && props.onDefer && <button type="button" className="secondary" disabled={loginActive} onClick={props.onDefer}>{t("进入工作台","Go to workspace")}</button>}
         {step>1 && <button type="button" className="secondary" disabled={busy} onClick={()=>{setSaveError("");setStep(step-1);}}>{t("上一步","Back")}</button>}
         {step<3 ? <button type="button" className="primary" disabled={offline||loading||Boolean(error)||!usable||loginActive||!chatModel} onClick={next}>{t("下一步","Next")}</button>
           : <button type="button" className="primary" disabled={offline||loading||Boolean(error)||busy||!chatModel||!execModel} onClick={()=>void save()}>{busy?t("正在保存…","Saving…"):t("开始使用","Get Started")}</button>}

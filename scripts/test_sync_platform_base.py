@@ -34,6 +34,7 @@ class ExportTest(unittest.TestCase):
         for path in ['web/index.html', 'design-system/file', 'push-platform/sdk/client.go',
                      'Identity/docs/page.md', 'event-platform/examples/demo.json']:
             self.put(path, 'excluded')
+        self.put('Identity/internal/app/app.go', 'mux.HandleFunc("GET /internal/admin-session", probe)')
         self.put('gateway/demo.go', 'package demo\n')
         self.git('add', '.')
         self.commit()
@@ -69,6 +70,13 @@ class ExportTest(unittest.TestCase):
         self.assertNotIn('gateway/untracked.go', snapshot)
         self.assertNotIn(b'excluded', snapshot.values())
         self.assertEqual(len(snapshot) - 1, json.loads(snapshot['SYNC_MANIFEST.json'])['file_count'])
+
+    def test_rejects_identity_without_admin_probe(self):
+        self.put('Identity/internal/app/app.go', 'package app')
+        self.git('add', '.')
+        self.commit()
+        with self.assertRaisesRegex(SystemExit, 'admin-session'):
+            self.export()
 
     def test_rejected_export_preserves_previous_snapshot(self):
         previous = self.export()

@@ -1,12 +1,13 @@
 import { accountFetch, AuthRequestError, gateway } from "./auth";
 import { desktop } from "../desktop";
+import { operationsPath } from "../routes";
 import type { Account } from "./models";
 
-export type AccountProfile = { id: string; name: string; email?: string; email_verified: boolean; phone?: string; phone_verified: boolean; is_admin?: boolean };
+export type AccountProfile = { id: string; name: string; email?: string; email_verified: boolean; phone?: string; phone_verified: boolean; is_admin?: boolean; disabled?: boolean };
 // The Identity profile (not a locally decoded token) supplies the admin flag.
 export function operationsUrl(profile: AccountProfile, preview: boolean): string | undefined {
-  return !desktop && !preview && profile.is_admin === true
-    ? new URL("/skiff/operations/", gateway).href : undefined;
+  return !desktop && !preview && profile.is_admin === true && !profile.disabled
+    ? new URL(operationsPath, gateway).href : undefined;
 }
 export type PersonalToken = { id: string; name: string; token_prefix: string; admin_enabled: boolean; expires_at?: string; last_used_at?: string; status: string; token?: string };
 export type CodeReceipt = { id?: string; identifier: string; retry_after?: number };

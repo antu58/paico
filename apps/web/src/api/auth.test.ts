@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.resetModules();});
-async function fixture() {
+async function fixture(base = "/skiff/") {
  const origin=new URL(process.env.SKIFF_GATEWAY_URL || "https://paico.example.com").origin;
  vi.stubEnv("VITE_GATEWAY_URL",origin);
  vi.stubEnv("VITE_OIDC_CLIENT_ID","skiff-client");
- vi.stubEnv("BASE_URL","/skiff/");
+ vi.stubEnv("BASE_URL",base);
  const mem=new Map<string,string>();
  vi.stubGlobal("sessionStorage",{setItem:(k:string,v:string)=>mem.set(k,v),getItem:(k:string)=>mem.get(k)||null,removeItem:(k:string)=>mem.delete(k)});
  const assign=vi.fn();const replaceState=vi.fn();
- vi.stubGlobal("location",{href:origin+"/skiff/",origin,assign});vi.stubGlobal("history",{replaceState});
+ vi.stubGlobal("location",{href:origin+base,origin,assign});vi.stubGlobal("history",{replaceState});
  const {RemoteAuth,getAuth,signOut,wasSignedOut}=await import("./auth");
  const auth=new RemoteAuth("/");
  await auth.beginLogin();
@@ -17,19 +17,20 @@ async function fixture() {
  return {auth,origin,target,pending,mem,getAuth,replaceState,signOut,wasSignedOut};
 }
 describe("OIDC browser authorization",()=>{
- it("creates a PKCE challenge and exchanges a matching callback once",async()=>{
-  const {auth,origin,target,pending,mem,getAuth,replaceState}=await fixture();
+ it.each(["/", "/skiff/", "/teams/pai/"])("exchanges a matching PKCE callback under %s once",async base=>{
+  const {auth,origin,target,pending,mem,getAuth,replaceState}=await fixture(base);
   expect(target.origin).toBe(origin);expect(target.pathname).toBe("/oauth2/authorize");
-  expect(target.searchParams.get("redirect_uri")).toBe(origin+"/skiff/callback");
+  expect(target.searchParams.get("redirect_uri")).toBe(origin+base+"callback");
   expect(target.searchParams.get("scope")).toBe("openid profile skiff.access");expect(target.searchParams.get("state")).toBe(pending.state);expect(target.searchParams.get("nonce")).toBe(pending.nonce);
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(pending.verifier));
   expect(target.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
-  vi.stubGlobal("location",{href:origin+"/skiff/callback?code=fixture&state="+pending.state});
+  vi.stubGlobal("location",{href:origin+base+"callback?code=fixture&state="+pending.state});
   const fetcher=vi.fn(async (_path: string,_init:RequestInit)=>Response.json({access_token:"test-token",expires_in:900}));vi.stubGlobal("fetch",fetcher);
   await auth.completeLogin();
   expect(fetcher).toHaveBeenCalledTimes(1);expect(fetcher.mock.calls[0][0]).toBe("/oauth2/token");
   expect((fetcher.mock.calls[0][1].body as URLSearchParams).get("code_verifier")).toBe(pending.verifier);
-  expect(mem.has("skiff.auth.pending")).toBe(false);expect(getAuth()?.token).toBe("test-token");expect(replaceState).toHaveBeenCalledWith({},"","/skiff/");
+  expect((fetcher.mock.calls[0][1].body as URLSearchParams).get("redirect_uri")).toBe(origin+base+"callback");
+  expect(mem.has("skiff.auth.pending")).toBe(false);expect(getAuth()?.token).toBe("test-token");expect(replaceState).toHaveBeenCalledWith({},"",base);
  });
  it("rejects a mismatched callback before any token request",async()=>{
   const {auth,origin,mem}=await fixture();

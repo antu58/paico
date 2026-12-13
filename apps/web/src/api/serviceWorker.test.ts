@@ -18,7 +18,7 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v16"], ["skiff-shell-v16"]]);
+    expect(open.mock.calls).toEqual([["skiff-shell-v17"], ["skiff-shell-v17"]]);
     expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
     const paths = addAll.mock.calls.flatMap(([paths]) => paths);
     expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(50);
@@ -50,7 +50,7 @@ describe("PWA scope and public pages", () => {
     expect(remove.mock.calls).toEqual([["skiff-shell-v6"], ["skiff-shell-v7"], ["skiff-shell-v8"], ["skiff-shell-v9"], ["skiff-shell-v10"], ["skiff-shell-v11"], ["skiff-shell-v12"], ["skiff-shell-v13"], ["skiff-shell-v14"]]);
     expect(claim).toHaveBeenCalledOnce();
   });
-  it("leaves identity operations and OAuth callbacks on the network, while caching the app shell", async () => {
+  it.each(["/", "/skiff/", "/teams/pai/"])("only caches the public shell at %s", async base => {
     const origin = "https://skiff.example.test:8443";
     const handlers: Record<string, (event: unknown) => void> = {};
     const source = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
@@ -59,7 +59,7 @@ describe("PWA scope and public pages", () => {
     runInNewContext(source, {
       URL, Response, fetch, caches: {open: async () => ({put})},
       self: {
-        location: {origin}, registration: {scope: origin + "/skiff/"},
+        location: {origin}, registration: {scope: origin + base},
         addEventListener: (name: string, handler: (event: unknown) => void) => { handlers[name] = handler; },
       },
     });
@@ -71,7 +71,7 @@ describe("PWA scope and public pages", () => {
       });
       return respondWith;
     };
-    for (const path of ["/skiff/operations", "/skiff/operations/", "/skiff/operations/?code=abc", "/skiff/callback"]) {
+    for (const path of [base+"operations", base+"operations/", base+"callback", "/login/", "/account/", "/oauth2/authorize", "/identity-api/api/me", "/api/v1/workspace", "/file/a", "/ws/", "/push/", "/v1/", "/__gateway/", "/skiff/operations", "/skiff/operations/", "/skiff/operations/?code=abc", "/skiff/callback"]) {
       expect(request(path)).not.toHaveBeenCalled();
     }
     expect(request("/skiff/operations/assets/missing.js", "script")).not.toHaveBeenCalled();
@@ -80,7 +80,7 @@ describe("PWA scope and public pages", () => {
     expect(request("/skiff/operations/favicon.ico", "image")).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
-    const shell = request("/skiff/");
+    const shell = request(base);
     expect(shell).toHaveBeenCalledOnce();
     await shell.mock.calls[0][0];
     expect(fetch).toHaveBeenCalledOnce();

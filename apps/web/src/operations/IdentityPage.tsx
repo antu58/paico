@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Bell, HardDrive, Cpu, Puzzle, Users, Sun, Moon } from "lucide-react";
 import { RemoteAuth } from "../api/auth";
+import { basePath } from "../routes";
 import { AppIcon } from "../components/AppIcon";
 import { LoginScreen } from "../components/WorkspaceDialogs";
 import { Modal } from "../components/overlays";
@@ -54,7 +55,7 @@ export function IdentityPage({login}: {login: boolean}) {
   });
   const [panel, setPanel] = useState(currentPanel);
   const [session, setSession] = useState<Awaited<ReturnType<typeof authorizeOperations>>>();
-  const [failure, setFailure] = useState("");
+  const [notFound, setNotFound] = useState(false);
   const [pending, setPending] = useState<Verification>();
   const [notice, setNotice] = useState<{text: string; host: Element; warning: boolean}>();
   const started = useRef(false);
@@ -70,14 +71,16 @@ export function IdentityPage({login}: {login: boolean}) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
-    document.title = login ? t("登录 · 派派协作", "Sign in · PaiCo") : t("运维台 · 派派协作", "Operations · PaiCo");
-  }, [theme, lang, login]);
+    document.title = login ? t("登录 · 派派协作", "Sign in · PaiCo") : notFound ? "404" :
+      session ? t("运维台 · 派派协作", "Operations · PaiCo") : t("派派协作", "PaiCo");
+  }, [theme, lang, login, notFound, session]);
   useEffect(() => {
     if (login || started.current) return;
     started.current = true;
-    authorizeOperations(() => new Promise<void>((resolve, reject) => setPending({resolve, reject})))
+    const deny = () => { setSession(undefined); setNotFound(true); };
+    authorizeOperations(() => new Promise<void>((resolve, reject) => setPending({resolve, reject})), deny)
       .then(result => {setPanel(currentPanel()); setSession(result);})
-      .catch(error => setFailure(message(error)));
+      .catch(deny);
   }, [login]);
   useEffect(() => {
     const change = () => setPanel(currentPanel());
@@ -88,14 +91,14 @@ export function IdentityPage({login}: {login: boolean}) {
     if (session) document.querySelector(".ops-shell nav [aria-current]")?.scrollIntoView({block: "nearest", inline: "nearest"});
   }, [panel, session]);
   if (login) return <LoginScreen auth={auth} lang={lang} language={language} setLanguage={setLanguage} theme={theme}
-    callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace("/skiff/");}} />;
-  if (!session) return <main className="ops-center">{failure ? <><p role="alert">{failure}</p>
-    <a href="/skiff/">{t("返回工作台", "Back to workspace")}</a><a href="/skiff/operations/">{t("重试", "Retry")}</a></> : t("登录中…", "Signing in…")}</main>;
+    callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace(basePath);}} />;
+  if (notFound) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
+  if (!session) return null;
   return <div className="ops-shell">
     <aside><div className="ops-brand"><AppIcon theme={theme} />{t("派派协作", "PaiCo")}<span>{t("运维台", "Operations")}</span>
       <button className="icon-button" aria-label={t("切换主题", "Toggle theme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun /> : <Moon />}</button></div>
       <nav>{panels.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{label}</a>)}</nav>
-      <a className="ops-back" href="/skiff/"><ArrowLeft />{t("返回工作台", "Back to workspace")}</a>
+      <a className="ops-back" href={basePath}><ArrowLeft />{t("返回工作台", "Back to workspace")}</a>
     </aside>
     <main key={panel.id} id={panel.id}><panel.Panel {...session} notify={notify} onError={onError} /></main>
     {pending && <Verify client={session.client} pending={pending} close={() => setPending(undefined)} />}

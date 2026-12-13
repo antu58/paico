@@ -40,12 +40,12 @@ def port(container, inner):
     return int(command("docker", "port", container, f"{inner}/tcp").rsplit(":", 1)[1])
 
 
-def request(port_number, host, path, method="GET", tls=False):
+def request(port_number, host, path, method="GET", tls=False, role="guest"):
     conn = (http.client.HTTPSConnection("127.0.0.1", port_number,
                                        context=ssl._create_unverified_context(), timeout=5)
             if tls else http.client.HTTPConnection("127.0.0.1", port_number, timeout=5))
     try:
-        conn.request(method, path, headers={"Host": host})
+        conn.request(method, path, headers={"Host": host, "Cookie": "fixture=" + role})
         response = conn.getresponse()
         return response.status, response.getheader("Location"), response.read(), response.getheader("Cache-Control")
     finally:
@@ -53,31 +53,35 @@ def request(port_number, host, path, method="GET", tls=False):
 
 
 def check_paths(port_number, host, tls):
-    for old, new in [
-        ("/operations", "/skiff/operations/"),
-        ("/operations?code=fixture&state=x", "/skiff/operations/?code=fixture&state=x"),
-        ("/operations/", "/skiff/operations/"),
-        ("/operations/assets/a.js?q=one%20two", "/skiff/operations/assets/a.js?q=one%20two"),
-        ("/operations/assets/a%20b.js?x=%2F", "/skiff/operations/assets/a%20b.js?x=%2F"),
-        ("/skiff/operations?x=1", "/skiff/operations/?x=1"),
-    ]:
-        status, location, _, _ = request(port_number, host, old, tls=tls)
-        assert (status, location) == (308, new), (old, status, location)
-    assert request(port_number, host, "/skiff/operations/", tls=tls)[:3] == (200, None, b"workbench fixture")
-    assert request(port_number, host, "/skiff/assets/a.js", tls=tls)[2:] == (
+    for path in ("/", "/callback", "/skiff/callback"):
+        assert request(port_number, host, path, tls=tls)[:3] == (200, None, b"workbench fixture")
+    for path in ("/skiff", "/skiff/"):
+        assert request(port_number, host, path + "?x=1", tls=tls)[:2] == (308, "/?x=1")
+    for prefix in ("/operations", "/skiff/operations"):
+        for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
+            for role in ("guest", "user"):
+                status, location, body, cache = request(port_number, host, prefix + suffix, tls=tls, role=role)
+                assert (status, location, cache) == (404, None, "no-store"), (prefix, status, location)
+                assert b"workbench" not in body and b"script" not in body
+        status, location, _, cache = request(port_number, host, prefix + "?x=1", tls=tls, role="admin")
+        assert (status, location, cache) == (308, "/operations/?x=1", "no-store")
+        assert request(port_number, host, prefix + "/missing.js", tls=tls, role="admin")[0] == 404
+    assert request(port_number, host, "/_internal/ops-auth", tls=tls, role="admin")[0] == 404
+    assert request(port_number, host, "/operations/", tls=tls, role="admin")[:3] == (200, None, b"workbench fixture")
+    assert request(port_number, host, "/assets/a.js", tls=tls)[2:] == (
         b"export {};", "public, max-age=31536000, immutable")
     assert request(port_number, host, "/login/?login_challenge=fixture", tls=tls)[2:] == (b"workbench fixture", "no-store")
-    assert request(port_number, host, "/account/", tls=tls)[:2] == (302, "/skiff/#account")
-    for api in ("/login", "/login/codes", "/admin/users", "/push/v1/admin/apps", "/api/me"):
+    assert request(port_number, host, "/account/", tls=tls)[:2] == (302, "/#account")
+    for api in ("/login", "/login/codes", "/admin/users", "/push/v1/admin/apps", "/api/me",
+                "/ws/", "/file/", "/v1/", "/identity-api/api/me", "/__gateway/readyz"):
         assert request(port_number, host, api, method="POST", tls=tls)[2] == b"identity fixture"
-    assert request(port_number, host, "/skiff/operations/assets/missing.js", tls=tls)[0] == 404
-    assert request(port_number, host, "/skiff/operations/missing.js", tls=tls)[0] == 404
+    assert request(port_number, host, "/assets/missing.js", tls=tls)[0] == 404
 
 
 def verify(directory, dev, extra=False):
     public_host = HOST + ":8443" if extra else HOST
     directory.mkdir()
-    static = directory / "html/skiff"
+    static = directory / "html"
     (static / "assets").mkdir(parents=True)
     (static / "index.html").write_text("workbench fixture")
     (static / "assets/a.js").write_text("export {};")
@@ -93,6 +97,7 @@ def verify(directory, dev, extra=False):
     for upstream, fixture in {
         "gateway:8080": "127.0.0.1:8181",
         "skiff-web:80": "127.0.0.1:8180",
+        "identity-provider:18081": "127.0.0.1:8182",
     }.items():
         config = config.replace(upstream, fixture)
     identity = (DEPLOY / "dev/web-nginx.conf").read_text().split("\n", 1)[1]
@@ -100,6 +105,11 @@ def verify(directory, dev, extra=False):
     config = config.rstrip().rsplit("}", 1)[0] + f"""
     {identity}
     server {{ listen 8181; location /extra-demo/ {{ return 404; }} location / {{ return 200 "identity fixture"; }} }}
+    server {{ listen 8182; location = /internal/admin-session {{
+        if ($cookie_fixture = admin) {{ return 204; }}
+        if ($cookie_fixture = user) {{ return 403; }}
+        return 401;
+    }} }}
     server {{ listen 8183; location /extra-demo/ {{ return 200 "demo fixture"; }} }}
 }}
 """
@@ -124,19 +134,20 @@ def verify(directory, dev, extra=False):
                 if attempt == 49:
                     raise
                 time.sleep(.1)
-        assert request(port(container, 8180), public_host, "/skiff/operations/")[2] == b"workbench fixture"
+        assert request(port(container, 8180), public_host, "/operations/")[2] == b"workbench fixture"
         for inner in inner_ports[:-1]:
             edge_port = port(container, inner)
             host = public_host if dev else "127.0.0.1:28130"
             check_paths(edge_port, host, dev)
             assert request(edge_port, host, "/oauth2/browser-session", method="POST", tls=dev)[2] == b"identity fixture"
             if dev:
-                assert request(edge_port, host, "/skiff/", tls=True)[2] == b"workbench fixture"
+                assert request(edge_port, host, "/", tls=True)[2] == b"workbench fixture"
                 assert request(edge_port, "unknown.example.com", "/skiff/", tls=True)[0] == 404
                 assert request(edge_port, host, "/extra-demo/", tls=True)[0] == 404
                 if extra:
-                    assert request(edge_port, HOST, "/operations?x=1", tls=True)[:2] == (
-                        302, f"https://{public_host}/operations?x=1")
+                    assert request(edge_port, HOST, "/operations?x=1", tls=True)[0] == 404
+                    assert request(edge_port, HOST, "/?x=1", tls=True)[:2] == (
+                        302, f"https://{public_host}/?x=1")
                     other = "extra.example.com:8443"
                     assert request(edge_port, other, "/extra-demo", tls=True)[:2] == (308, "/extra-demo/")
                     assert request(edge_port, other, "/extra-demo/", tls=True)[2] == b"demo fixture"

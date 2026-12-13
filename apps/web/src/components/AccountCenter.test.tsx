@@ -121,8 +121,8 @@ it.each([true, false])("shows the new operations link only for an Identity admin
   await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} request={request}/>));
   const entry=top().querySelector<HTMLAnchorElement>(".account-operations-link");
   if(admin) {
-    expect(entry?.textContent).toContain("运维控制台");
-    expect(new URL(entry!.href).pathname).toBe("/skiff/operations/");
+    expect(entry?.textContent).toContain("管理后台");
+    expect(new URL(entry!.href).pathname).toBe("/operations/");
     expect(entry?.rel).toBe("noopener noreferrer");
   } else expect(entry).toBeNull();
 });

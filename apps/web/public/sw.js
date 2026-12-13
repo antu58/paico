@@ -1,5 +1,5 @@
 /* Offline shell only. Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v16";
+const CACHE = "skiff-shell-v17";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     caches
@@ -40,15 +40,16 @@ self.addEventListener("activate", (event) =>
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
+  const scope = new URL(self.registration.scope).pathname;
+  const path = url.pathname.slice(scope.length);
+  // A root worker also sees Identity, Gateway and protected documents.
+  // Cache only the public shell and known static assets; never SPA-fallback
+  // another navigation (including a future API route) to the workspace.
   if (
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
-    !url.pathname.startsWith(new URL(self.registration.scope).pathname) ||
-    url.pathname === "/skiff/operations" ||
-    url.pathname.startsWith("/skiff/operations/") ||
-    url.pathname === "/api" ||
-    url.pathname.startsWith("/api/") ||
-    url.pathname.endsWith("/callback") ||
+    !url.pathname.startsWith(scope) ||
+    (path && !/^(?:assets\/|flat-avatars\/|soft-avatars\/|(?:theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$)/.test(path)) ||
     url.searchParams.has("code") || url.searchParams.has("error") ||
     !["script", "style", "image", "font", "document", "manifest"].includes(
       request.destination,

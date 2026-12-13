@@ -1,3 +1,4 @@
+import { basePath, callbackPath, nativeCallback, operationsPath } from "../routes";
 import { desktop, type DesktopAuthState } from "../desktop";
 import { isPreviewMode } from "./mode";
 import { currentLanguage, requestLanguage } from "../preferences";
@@ -92,8 +93,7 @@ const storage = () => {try{const local=globalThis.localStorage;if(typeof local?.
 const configuredGateway = import.meta.env.VITE_GATEWAY_URL;
 const authBase=(import.meta.env.VITE_API_BASE||"").replace(/\/$/,"");
 export let gateway = (configuredGateway || (import.meta.env.DEV ? "http://127.0.0.1:28130" : globalThis.location?.origin) || "http://127.0.0.1:28130").replace(/\/$/, "");
-let oidcClient = import.meta.env.VITE_OIDC_CLIENT_ID || (gateway.startsWith("http://127.0.0.1:") ? "skiff-local-cli" : "skiff-client");
-const basePath = import.meta.env.BASE_URL === "./" ? "/" : import.meta.env.BASE_URL;
+let oidcClient = import.meta.env.VITE_OIDC_CLIENT_ID || "skiff-client";
 const identityOf=(session:AuthSession|null|undefined)=>session?(session.loginId||JSON.stringify([session.gateway||gateway,session.clientId||oidcClient,session.email])):"";
 function storedIdentity(value:string|null){try{return identityOf(JSON.parse(value||"null"));}catch{return "";}}
 export const authIdentity=()=>identityOf(getAuth());
@@ -167,8 +167,10 @@ export function retryDesktopAuthRestore():Promise<DesktopAuthState> {
   restoreFlight=flight;
   return flight;
 }
-const redirect = () => desktop ? gateway + "/skiff/callback" : import.meta.env.VITE_OIDC_REDIRECT_URI || gateway + (legacyLogin() ? "/skiff/callback" : basePath + "callback");
-const directRedirect = () => desktop ? gateway + "/skiff/callback" : import.meta.env.VITE_OIDC_REDIRECT_URI || gateway + "/skiff/callback";
+const redirect = () => desktop ? gateway + nativeCallback : import.meta.env.VITE_OIDC_REDIRECT_URI || gateway + callbackPath;
+// Finish a previously started browser transaction after a root-path upgrade.
+const callbackRedirect = () => !desktop && new URL(location.href).pathname === nativeCallback
+  ? gateway + nativeCallback : redirect();
 const resource = () => desktop ? gateway + "/api/skiff" : import.meta.env.VITE_OIDC_RESOURCE || gateway + "/api/skiff";
 export function legacyLogin() {
   const url = new URL(gateway);
@@ -372,7 +374,7 @@ export function wasSignedOut() {
   return signedOutInPage;
 }
 export function isAuthCallback() {
-  return new URL(location.href).pathname === new URL(redirect()).pathname;
+  return new URL(location.href).pathname === new URL(callbackRedirect()).pathname;
 }
 export const b64 = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
@@ -442,7 +444,7 @@ export class RemoteAuth {
         const target = new URL(result.redirect_uri);
         const params = result.response_parameters;
         if (target.origin !== location.origin || target.username || target.password || !params?.code ||
-            !["/skiff/callback", "/skiff/operations/", "/account/"].includes(target.pathname)) {
+            ![callbackPath, nativeCallback, operationsPath, "/account/"].includes(target.pathname)) {
           throw new AuthRequestError("Invalid callback", 400, 0, "login_context_expired", "", "/login");
         }
         target.searchParams.set("code", params.code);
@@ -505,6 +507,7 @@ export class RemoteAuth {
       }
       return;
     }
+    const callback = callbackRedirect();
     const saved = sessionStorage.getItem(pendingKey);
     sessionStorage.removeItem(pendingKey);
     history.replaceState({}, "", basePath);
@@ -515,7 +518,7 @@ export class RemoteAuth {
     // Browser history may revisit an already-consumed silent callback.
     if (noSsoSession && !pending) return;
     if (!pending || pending.gateway !== gateway || pending.clientId !== oidcClient ||
-        pending.redirect !== redirect() || Date.now() - pending.createdAt > 15 * 60_000 ||
+        pending.redirect !== callback || Date.now() - pending.createdAt > 15 * 60_000 ||
         !pending.state || pending.state !== url.searchParams.get("state")) throw new AuthRequestError("Invalid authorization callback", 400, 0, "login_context_expired", "", "/oauth2/callback");
     if (url.searchParams.has("error")) {
       if (noSsoSession && pending.silent === true) return;
@@ -528,7 +531,7 @@ export class RemoteAuth {
     const token = await this.request<{access_token: string; expires_in?: number; refresh_token?:string; id_token?:string}>("/oauth2/token", {
       method: "POST",
       headers: {"Content-Type": "application/x-www-form-urlencoded"},
-      body: new URLSearchParams({grant_type:"authorization_code", code, redirect_uri: redirect(), client_id: oidcClient, code_verifier:pending.verifier, resource: resource()}),
+      body: new URLSearchParams({grant_type:"authorization_code", code, redirect_uri: callback, client_id: oidcClient, code_verifier:pending.verifier, resource: resource()}),
     });
     if (!token.access_token) throw new AuthRequestError("Missing access token", 502, 0, "server_error", "", "/oauth2/token");
     // The ID token returned by the trusted token endpoint supplies display
@@ -553,7 +556,7 @@ export class RemoteAuth {
     const params = new URLSearchParams({
       client_id: oidcClient,
       response_type: "code",
-      redirect_uri: directRedirect(),
+      redirect_uri: redirect(),
       scope: "openid profile skiff.access",
       resource: resource(),
       state,
@@ -590,7 +593,7 @@ export class RemoteAuth {
       }),
     });
     if (
-      result.redirect_uri !== directRedirect() ||
+      result.redirect_uri !== redirect() ||
       result.response_parameters?.state !== state ||
       !result.response_parameters?.code
     ) {
@@ -608,7 +611,7 @@ export class RemoteAuth {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code: result.response_parameters.code,
-        redirect_uri: directRedirect(),
+        redirect_uri: redirect(),
         client_id: oidcClient,
         code_verifier: verifier,
         resource: resource(),

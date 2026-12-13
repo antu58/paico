@@ -181,6 +181,11 @@ def check(root):
             count += 1
         if not path.is_file() or DENY.search(path.read_bytes().decode(errors='replace')):
             raise SystemExit(f'Unsafe entry in platform: {name}')
+    # Fail before replacing a working snapshot with a pre-probe Identity.
+    app = root / 'Identity/internal/app'
+    if not any('GET /internal/admin-session' in p.read_text() for p in app.glob('*.go')
+               if not p.name.endswith('_test.go')):
+        raise SystemExit('Identity missing GET/HEAD /internal/admin-session')
     record = json.loads((root / 'SYNC_MANIFEST.json').read_text())
     if (record.get('modules') != list(MODULES) or record.get('file_count') != count
             or not all((root / module / 'go.mod').is_file() for module in MODULES)):

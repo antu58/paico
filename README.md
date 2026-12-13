@@ -42,8 +42,8 @@ cd paico
 curl -fsS http://127.0.0.1:28130/__gateway/readyz
 ```
 
-- [Web workspace](http://127.0.0.1:28130/skiff/) — Sign in to PaiCo.
-- [Operations console](http://127.0.0.1:28130/skiff/operations/) — Provision user accounts as the [local administrator](./deploy/local/README.md).
+- [Web workspace](http://127.0.0.1:28130/) — Sign in to PaiCo.
+- [Operations](http://127.0.0.1:28130/operations/) — Sign in to the workspace as the [local administrator](./deploy/local/README.md), then choose **Account Center → Operations**. Guests, non-admins and disabled accounts receive HTTP 404, not a login redirect.
 - [Local test inbox](http://127.0.0.1:28135/) — Retrieve email sign-in codes.
 
 For chat and cloud execution, [install a supported CLI](./runtime/bot-runtime/README.md#用户登录目录与安装) and complete guided sign-in.

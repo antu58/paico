@@ -29,11 +29,11 @@ args = parser.parse_args()
 
 
 # Identity account and operations use the frontend registration in Compose.
-# The separate Web and CLI public clients share the Skiff callback.
+# Web uses /callback. Native and CLI clients keep /skiff/callback.
 def public_clients(origin):
     return {"clients":[{
         "client_id":client_id, "name":name,
-        "redirect_uris":[origin+"/skiff/callback"],
+        "redirect_uris":[origin+"/skiff/callback"] + ([origin+"/callback"] if client_id == "skiff-client" else []),
         "allow_account_center_self_service":True,
         "allowed_scopes":["openid","profile","skiff.access","account:read","account:write"],
         "allowed_resources":[origin+"/api/skiff"], "allowed_login_ways":["self"],
@@ -146,9 +146,10 @@ identity_paths = [
     "/api/sessions", "/api/login-history", "/api/reauth", "/api/capabilities",
     "/admin", "/oauth2", "/.well-known", "/login",
 ]
-def identity_route(prefix, strip=False):
-    return {"service":"identity","hosts":["127.0.0.1"],"path_prefix":prefix,"strip_prefix":strip,
-            "upstreams":["http://identity-provider:18081"],"auth_mode":"disabled","forward_access_key":True}
+# Never proxy arbitrary paths to Identity: that would publish /internal/*.
+def identity_route(prefix, mount=""):
+    return {"service":"identity","hosts":["127.0.0.1"],"path_prefix":prefix+mount,"strip_prefix":bool(mount),
+            "upstreams":["http://identity-provider:18081"+mount],"auth_mode":"disabled","forward_access_key":True}
 
 dump("gateway.json", {
     "environment":"development", "server":{"http_addr":":8080", "upstream_response_header_timeout":"10m", "max_body_bytes":22*1024*1024},
@@ -167,7 +168,7 @@ dump("gateway.json", {
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},
         {"service":"skiff-admin","hosts":["127.0.0.1"],"path_prefix":"/api/v1/admin",
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True},
-    ] + [identity_route(path) for path in identity_paths] + [identity_route("/identity-api", True), identity_route("/")]
+    ] + [identity_route(path) for path in identity_paths] + [identity_route("/identity-api", mount) for mount in ("/api", "/oauth2")]
 })
 gateway = json.loads((local / "gateway.json").read_text())
 verify_cloud_chat_admin_gateway(gateway)

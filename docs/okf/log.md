@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- [本机工作台](deployment/本机后端MVP部署与验收.md)默认使用 `/`；[管理后台](deployment/dev服务器部署与统一登录.md)改用 `/operations/`，边缘验证管理员 SSO，未授权直接返回 404。
+
 - [推荐技能](data-models/技能资产与缓存模型.md)新增 Video Shotcraft 纯文本种子，运行时按需使用上游素材与工具。
 
 - [本机部署](deployment/本机后端MVP部署与验收.md)默认构建仓内五个后端模块；[统一登录与运维](deployment/dev服务器部署与统一登录.md)由 PaiCo Web 提供，覆盖账号、云存储、智能体、技能与推送管理。

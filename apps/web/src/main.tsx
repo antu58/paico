@@ -1,11 +1,12 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { basePath, isOperations } from "./routes";
 import "./styles.css";
 import { initializeDesktopAuth } from "./api/auth";
 import { currentLanguage } from "./preferences";
 document.title = currentLanguage() === "zh" ? "派派协作" : "PaiCo";
 const root = createRoot(document.getElementById("root")!);
-const operations = location.pathname === "/skiff/operations/";
+const operations = isOperations(location.pathname);
 const login = location.pathname === "/login/";
 if (!operations && !login && location.hash === "#account") sessionStorage.setItem("paico.openAccount", "1");
 async function start() {
@@ -31,7 +32,7 @@ if (
     "load",
     () => {
       void navigator.serviceWorker
-        .register(import.meta.env.BASE_URL + "sw.js")
+        .register(basePath + "sw.js")
         .catch(() => {
           /* PWA remains usable without offline cache */
         });

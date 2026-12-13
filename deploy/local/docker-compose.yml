@@ -6,10 +6,10 @@ x-identity: &identity
     IDENTITY_ENV: development
     IDENTITY_ADDR: :18081
     IDENTITY_ISSUER: http://127.0.0.1:${SKIFF_PORT:-28130}
-    IDENTITY_LOGIN_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/login
-    IDENTITY_DEFAULT_LOGIN_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/login
+    IDENTITY_LOGIN_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/login/
+    IDENTITY_DEFAULT_LOGIN_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/login/
     IDENTITY_ACCOUNT_FRONTEND_URL: http://127.0.0.1:${SKIFF_PORT:-28130}/account/
-    IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS: http://127.0.0.1:${SKIFF_PORT:-28130}/skiff/operations/
+    IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS: http://127.0.0.1:${SKIFF_PORT:-28130}/operations/
     IDENTITY_ACCOUNT_FRONTEND_CLIENT_ID: identity-account-frontend
     IDENTITY_PROJECT_NAME: 派派协作 · PaiCo
     IDENTITY_SELF_LOGIN_ENABLED: "true"
@@ -69,7 +69,7 @@ services:
     mem_limit: 64m
     networks: [backend]
     healthcheck:
-      test: [CMD, wget, -qO-, http://127.0.0.1/skiff/]
+      test: [CMD, wget, -qO-, http://127.0.0.1/]
       interval: 5s
       timeout: 3s
       retries: 10

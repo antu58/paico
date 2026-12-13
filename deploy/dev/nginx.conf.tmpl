@@ -13,7 +13,7 @@ http {
     }
     map "$skiff_wrong_port:$uri" $skiff_public_redirect {
         default "";
-        "1:/" https://@PUBLIC_AUTHORITY@/skiff/;
+        ~^1:/(?:skiff/)?operations(?:/|$) "";
         ~^1:/ https://@PUBLIC_AUTHORITY@$request_uri;
     }
     upstream gateway { server gateway:8080; }
@@ -42,9 +42,16 @@ http {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
-        location = / { return 302 /skiff/; }
-        location = /skiff { return 308 /skiff/$is_args$args; }
-        location /skiff/ { proxy_pass http://skiff_web; }
+        # Only known static paths belong to the Web app. All other traffic
+        # (including new protocol routes) keeps Gateway's routing and errors.
+        location = / { proxy_pass http://skiff_web; }
+        location = /callback { proxy_pass http://skiff_web; }
+        location = /skiff/callback { proxy_pass http://skiff_web; }
+        location = /skiff { return 308 /$is_args$args; }
+        location = /skiff/ { return 308 /$is_args$args; }
+        location ~ ^/(assets/|flat-avatars/|soft-avatars/|(?:sw\.js|theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$) {
+            proxy_pass http://skiff_web;
+        }
         # GET /login is the shared UI, POST /login is the identity API.
         location = /login {
             error_page 418 = @identity_login_api;
@@ -53,14 +60,29 @@ http {
         }
         location @identity_login_api { proxy_pass http://gateway; }
         location = /login/codes { proxy_pass http://gateway; }
-        location /login/ { proxy_pass http://skiff_web; }
+        location = /login/ { proxy_pass http://skiff_web; }
         location = /account { return 308 /account/$is_args$args; }
-        location /account/ { proxy_pass http://skiff_web; }
-        location = /skiff/operations { return 308 /skiff/operations/$is_args$args; }
-        location /skiff/operations/ { proxy_pass http://skiff_web; }
-        location = /operations { return 308 /skiff/operations/$is_args$args; }
-        location /operations/ { return 308 /skiff$request_uri; }
-        location /oauth2 { proxy_pass http://gateway; }
+        location = /account/ { proxy_pass http://skiff_web; }
+        location = /_internal/ops-auth {
+            internal;
+            proxy_pass http://identity-provider:18081/internal/admin-session;
+            proxy_method GET;
+            proxy_pass_request_body off;
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Cookie $http_cookie;
+        }
+        location @not_found {
+            add_header Cache-Control "no-store" always;
+            return 404;
+        }
+        # Redirects run before auth_request in the rewrite phase. Let the
+        # upstream canonicalize authorized requests only, including old links.
+        location ~ ^/(?:skiff/)?operations(?:/|$) {
+            auth_request /_internal/ops-auth;
+            error_page 401 403 =404 @not_found;
+            proxy_pass http://skiff_web;
+        }
         location / { proxy_pass http://gateway; }
     }
     @EXTRA_SERVER_BLOCKS@

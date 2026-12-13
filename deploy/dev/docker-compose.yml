@@ -9,10 +9,10 @@ x-identity: &identity
     IDENTITY_KEY_ID: skiff-dev-signing-key-1
     IDENTITY_ADDR: :18081
     IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
-    IDENTITY_LOGIN_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/login
-    IDENTITY_DEFAULT_LOGIN_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/login
+    IDENTITY_LOGIN_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/login/
+    IDENTITY_DEFAULT_LOGIN_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/login/
     IDENTITY_ACCOUNT_FRONTEND_URL: ${SKIFF_PUBLIC_ORIGIN:?}/account/
-    IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS: ${SKIFF_PUBLIC_ORIGIN:?}/skiff/operations/
+    IDENTITY_ADDITIONAL_ACCOUNT_FRONTEND_URLS: ${SKIFF_PUBLIC_ORIGIN:?}/operations/
     IDENTITY_ACCOUNT_FRONTEND_CLIENT_ID: identity-account-frontend
     IDENTITY_PROJECT_NAME: 派派协作 · PaiCo
     IDENTITY_SELF_LOGIN_ENABLED: "true"
@@ -71,7 +71,7 @@ services:
     mem_limit: 64m
     networks: [backend]
     healthcheck:
-      test: [CMD, wget, -qO-, http://127.0.0.1/skiff/]
+      test: [CMD, wget, -qO-, http://127.0.0.1/]
       interval: 5s
       timeout: 3s
       retries: 10
