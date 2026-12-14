@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
+import { ToastProvider, useToast } from "./Toast";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -49,6 +50,57 @@ function pointer(node: Element, type: string, x: number, y: number) {
   act(() => node.dispatchEvent(event));
 }
 describe("portal dialog stack", () => {
+  it("keeps a live toast portal while closing and replacing nested dialogs", () => {
+    const calls: boolean[] = [];
+    const previous = HTMLElement.prototype.showPopover;
+    HTMLElement.prototype.showPopover = function () { calls.push(this.isConnected); };
+    function Example() {
+      const { show } = useToast();
+      const [step, setStep] = useState(0);
+      return <Modal title="Details" close={() => {}}>
+        {step === 0 && <Modal title="Rename" close={() => {}}>
+          <button className="save" onClick={() => { setStep(1); show("Saved"); }}>Save</button>
+        </Modal>}
+        {step === 1 && <button className="rotate" onClick={() => { setStep(2); show("Rotated"); }}>Rotate</button>}
+        {step === 2 && <Modal title="One-time secret" close={() => setStep(3)}>Copy</Modal>}
+      </Modal>;
+    }
+    try {
+      act(() => root.render(<ToastProvider lang="en"><Example/></ToastProvider>));
+      click(document.querySelector(".save")!);
+      const stack = document.querySelector(".toast-stack")!;
+      expect(stack.isConnected).toBe(true);
+      expect(stack.textContent).toContain("Saved");
+      click(document.querySelector(".rotate")!);
+      expect(topDialog()?.textContent).toContain("One-time secret");
+      expect(stack.textContent).toContain("Rotated");
+      cancel(topDialog()!);
+      expect(stack.isConnected).toBe(true);
+      expect(calls).toEqual([true, true, true]);
+    } finally {
+      HTMLElement.prototype.showPopover = previous;
+    }
+  });
+
+  it("keeps the page and dismissible feedback if top-layer entry fails", () => {
+    const previous = HTMLElement.prototype.showPopover;
+    HTMLElement.prototype.showPopover = () => { throw new DOMException("Unavailable", "InvalidStateError"); };
+    function Example() {
+      const { show } = useToast();
+      return <button onClick={() => show("Saved")}>Save</button>;
+    }
+    try {
+      act(() => root.render(<ToastProvider lang="en"><Example/></ToastProvider>));
+      click(host.querySelector("button")!);
+      expect(document.querySelector(".toast-stack:not([popover])")?.textContent).toContain("Saved");
+      click(document.querySelector(".toast-close")!);
+      expect(document.querySelector(".toast-stack")).toBeNull();
+      expect(host.textContent).toBe("Save");
+    } finally {
+      HTMLElement.prototype.showPopover = previous;
+    }
+  });
+
   it("opens on body, locks scroll, restores focus and removes the overlay", () => {
     function Example() {
       const [open, setOpen] = useState(false);

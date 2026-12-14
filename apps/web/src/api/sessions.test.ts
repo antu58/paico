@@ -167,7 +167,15 @@ describe("Bot default selection", () => {
 });
 
 describe("delete confirmation", () => {
-  it("deletes ordinary read idle directly", () =>
+  it("protects history summaries, active work and drafts", () => {
+    const empty = session("read", 1);
+    for (const signal of [{last_message_preview:"Earlier reply"}, {active_turn_id:"turn"}, {unread_count:1},
+      {replying:true}, {background_running:true}, {collaboration_needs_you:true}, {collaboration_unread:true}]) {
+      expect(needsDeleteConfirmation({...empty, ...signal})).toBe(true);
+    }
+    expect(needsDeleteConfirmation(empty, true)).toBe(true);
+  });
+  it("deletes empty read idle directly", () =>
     expect(needsDeleteConfirmation(session("read", 1))).toBe(false));
   it("confirms unread or running, including both", () => {
     expect(needsDeleteConfirmation(session("unread", 1, "idle", true))).toBe(

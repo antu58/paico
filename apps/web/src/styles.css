@@ -2986,8 +2986,14 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   flex-shrink: 0;
   color: var(--muted);
 }
-.session-delete:hover {
-  color: var(--danger);
+@media (hover: hover) {
+  .icon-button.session-delete:hover {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 9%, transparent);
+  }
+}
+@media (max-width: 767px), (any-pointer: coarse) {
+  .icon-button.session-delete { width: 44px; height: 44px; }
 }
 
 .session-recovery-actions {

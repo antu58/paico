@@ -449,11 +449,7 @@ class SessionTabsUiTest {
         protectedDelete("s-1", "Conversation attachments will also be deleted")
         if (!wide) protectedDelete("s-3", "This conversation is running.")
         if (wide) protectedDelete("s-4", "This conversation contains unread replies.")
-        else {
-            compose.onNodeWithTag("session-delete-s-4").performScrollTo().performClick()
-            ready { model.book.sessions.none { it.id == "s-4" } }
-            compose.onNodeWithText("Delete conversation?").assertDoesNotExist()
-        }
+        else protectedDelete("s-4", "“Archived design”")
         compose.closeChatMemberDetails()
         open("bot-3", "s-audit-draft")
         compose.openChatMemberDetails()

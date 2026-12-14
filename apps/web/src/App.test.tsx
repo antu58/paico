@@ -800,6 +800,21 @@ describe("member connectors", () => {
       expect(row(name+" 2").textContent).toContain("测试通过");
     }
   });
+  it("keeps connector input after a failed save and retries into the one-time result", async () => {
+    await info();
+    const create = vi.spyOn(api, "createBotConnector").mockRejectedValueOnce(new Error("offline"));
+    await add("自定义 Webhook");
+    await typeText(field("名称"), "Release events");
+    await click(control(modal(), "创建"));
+    expect(document.querySelector(".toast [role=alert]")).toBeTruthy();
+    expect(field("名称").value).toBe("Release events");
+    await click(control(modal(), "创建"));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(modal().querySelectorAll("pre")).toHaveLength(2);
+    await click(control(modal(), "完成"));
+    expect(row("Release events")).toBeTruthy();
+  });
+
   it("validates independent directions, copies one-time inbound credentials, edits, rotates, and deletes", async () => {
     await info();
     const update = vi.spyOn(api,"updateBotConnector");
@@ -827,10 +842,16 @@ describe("member connectors", () => {
       await click(control(modal(),"复制接收 URL")); expect(copy.mock.calls.at(-1)?.[0]).toMatch(/^https?:\/\//);
     } finally {Reflect.deleteProperty(navigator,"clipboard");}
     await click(control(modal(),"完成")); expect(document.body.textContent).not.toContain(secret);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(document.querySelector(".toast")).toBeNull();
     await action("Incoming events","轮换密钥");
     await typeText(field("自定义签名密钥（可选）"),"fixture-rotated");
     await click(control(modal().querySelector("footer")!,"轮换密钥"));
+    expect(document.querySelector(".toast [role=status]")?.textContent).toBe("密钥已轮换");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(document.querySelector(".toast")).toBeNull();
     expect(modal().textContent).toContain("fixture-rotated");
+    expect(control(modal(),"复制签名密钥").disabled).toBe(false);
     await click(control(modal(),"完成"));
     await click(row("Incoming events").querySelector<HTMLButtonElement>('[role="switch"]')!);
     expect(row("Incoming events").textContent).toContain("未启用");
@@ -2407,7 +2428,7 @@ describe("global notifications and async member deletion", () => {
       expect(status()).not.toBeNull();
     } finally { delete api.deleteBotAsync; }
   });
-  it("opens an old history row locally and keeps the X inside the selected row without selecting on delete", async () => {
+  it("opens an old history row locally and keeps the trash button inside the selected row without selecting on delete", async () => {
     bridge.desktop = {isDesktop:true, hostname:"Mock desktop", runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
     await render();
     await click(member("开发派派"));
@@ -2417,7 +2438,7 @@ describe("global notifications and async member deletion", () => {
     const row = history.closest(".all-session-row")!;
     const remove = row.querySelector<HTMLButtonElement>(".session-delete")!;
     expect(row.classList.contains("selected")).toBe(true);
-    expect(remove.querySelector(".lucide-x")).not.toBeNull();
+    expect(remove.querySelector(".lucide-trash2")).not.toBeNull();
     // React delegates at the root, so verify selection by removing a different row.
     await click(document.querySelector<HTMLButtonElement>('[aria-label="删除会话 Dev recent"]')!);
     expect(selected()).toBe("Dev previous");
@@ -2647,7 +2668,30 @@ describe("composer activity bookmark", () => {
 });
 
 
-it("stops a history delete click at the X instead of bubbling to row selection", async () => {
+it("protects read history and local drafts and translates the entire delete dialog", async () => {
+  const mutate = vi.fn(async () => true);
+  const session = emptySession("history", "bot", "Release notes");
+  for (const draft of [false, true]) {
+    const messages = draft ? [] : [{message_id:"m", role:"user" as const, content:"Hello", created_at:session.updated_at}];
+    await act(async () => root.render(<AllSessions lang="en" sessions={[{...session, messages}]}
+      draftPreviews={draft ? new Map([["history", "Draft"]]) : undefined} select={vi.fn()} mutate={mutate}/>));
+    await click(host.querySelector<HTMLButtonElement>(".session-delete")!);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog.modal[open]")!;
+    expect(dialog.textContent).toContain("Delete chat?");
+    expect(dialog.textContent).toContain("Release notes");
+    expect(dialog.textContent).toContain("can’t be recovered");
+    expect(dialog.querySelector(".danger")?.textContent).toBe("Delete");
+    expect(dialog.querySelector(".secondary")?.textContent).toBe("Cancel");
+    expect(dialog.querySelector('[aria-label="Close"]')).toBeTruthy();
+    await click(dialog.querySelector<HTMLButtonElement>(".secondary")!);
+    expect(mutate).not.toHaveBeenCalled();
+  }
+  await act(async () => root.render(<AllSessions lang="en" sessions={[{...session,has_unread:true,needs_you:true}]} select={vi.fn()} mutate={mutate}/>));
+  expect(host.textContent).toContain("Mark as read");
+  expect(host.textContent).toContain("Mark as resolved");
+});
+
+it("stops a history delete click at the trash button instead of bubbling to row selection", async () => {
   const parentClick = vi.fn(), select = vi.fn(), mutate = vi.fn(async () => true);
   const session = emptySession("history", "bot", "历史会话");
   await act(async () => root.render(<div onClick={parentClick}><AllSessions sessions={[session]} selected="history" select={select} mutate={mutate}/></div>));
@@ -2655,7 +2699,7 @@ it("stops a history delete click at the X instead of bubbling to row selection",
   expect(row.contains(host.querySelector(".session-status-ring"))).toBe(true);
   expect(row.contains(host.querySelector(".all-session-text"))).toBe(true);
   const remove = row.querySelector<HTMLButtonElement>(".session-delete")!;
-  expect(remove.querySelector(".lucide-x")).not.toBeNull();
+  expect(remove.querySelector(".lucide-trash2")).not.toBeNull();
   await click(remove);
   expect(mutate).toHaveBeenCalledWith({type:"session.delete",session_id:"history"});
   expect(parentClick).not.toHaveBeenCalled();
@@ -4453,6 +4497,29 @@ describe("desktop local file references", () => {
     expect(host.querySelector(".draft-local-file")?.textContent).toContain("云电脑");
     expect(host.querySelector(".draft-local-file")?.getAttribute("title")).toContain("/uploads/");
   });
+  it("protects an otherwise empty history row during and after a document upload", async () => {
+    const upload = api.uploadCloudFile.bind(api);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(api, "uploadCloudFile").mockImplementationOnce(async (...args) => {
+      await gate;
+      return upload(...args);
+    });
+    await render();
+    await transfer(host.querySelector(".composer")!, "drop", [new File(["test"], "report.pdf")]);
+    const panel = await openDetails();
+    for (const uploading of [true, false]) {
+      if (!uploading) {
+        await act(async () => { release(); await vi.advanceTimersByTimeAsync(150); });
+        expect(host.querySelector(".draft-local-file")?.textContent).toContain("report.pdf");
+      }
+      await click(panel.querySelector<HTMLButtonElement>(".session-delete")!);
+      const dialog = document.querySelector<HTMLDialogElement>("dialog.modal[open]")!;
+      expect(dialog.textContent).toContain("Secretary chat");
+      await click(dialog.querySelector<HTMLButtonElement>(".secondary")!);
+    }
+  });
+
   it("keeps a document-only draft while its device upload finishes in the background", async () => {
     const upload = api.uploadCloudFile.bind(api);
     let release!: () => void;

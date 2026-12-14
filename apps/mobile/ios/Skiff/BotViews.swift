@@ -2383,10 +2383,10 @@ struct BotPanel: View {
 
                                 if !local {
                                     Button { requestDelete(session) } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 11, weight: .medium))
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 16, weight: .medium))
                                             .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 36, height: 36)
+                                            .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)

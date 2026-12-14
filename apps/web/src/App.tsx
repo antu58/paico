@@ -798,6 +798,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       else if (action.type === "task.create") noticeSuccess(lang==="zh"?"已加入计划":"Task planned");
       else if (action.type === "task.complete") noticeSuccess(lang==="zh"?"任务已完成":"Task completed");
       else if (action.type === "schedule.run") noticeSuccess(lang === "zh" ? "执行请求已受理" : "Run requested");
+      else if (action.type === "session.delete") noticeSuccess(lang === "zh" ? "会话已删除" : "Chat deleted");
       else if (action.type === "schedule.delete") noticeSuccess(lang === "zh" ? "已删除定时任务" : "Scheduled task deleted");
       else if (action.type === "schedule.toggle") noticeSuccess(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
       else if (action.type === "skill.delete") noticeSuccess(lang==="zh"?"已删除技能":"Skill deleted");
@@ -1377,6 +1378,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
     // Sequential admission avoids contending for this account’s storage lease.
     // A failed transfer must not discard previously completed references.
+    const finishUpload = slot.beginUpload();
     if (draft) drafts.update(draft, {uploadingFiles:true});
     try {
       for (const file of documents) {
@@ -1388,6 +1390,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       // uploadDeviceFile translates failures before returning to the workspace.
       if (epoch===authEpoch.current) noticeError(cleanClientError(cause,lang));
     } finally {
+      finishUpload();
       if (draft) drafts.update(draft, {uploadingFiles:false});
     }
   }
@@ -1759,7 +1762,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           connectorSyncVersion={connectorSyncVersion}
           openConnectorSession={openConnectorSession}
           attachmentDrafts={attachmentDrafts.forScope(state.account&&session?{user_id:state.account.user_id,bot_id:bot.bot_id,session_id:session.session_id}:undefined).filter(d=>!session||!localTurns.reservedAttachments(session.session_id).has(d.attachment?.id||""))}
-          draftSessionIds={attachmentDrafts.drafts.filter(d=>d.user_id===state.account?.user_id&&d.bot_id===bot.bot_id).map(d=>d.session_id)}
+          draftSessionIds={[
+            ...drafts.pendingSessionIds(),
+            ...attachmentDrafts.drafts.filter(d => d.user_id === state.account?.user_id && d.bot_id === bot.bot_id).map(d => d.session_id),
+          ]}
           uploadFiles={uploadFiles}
           removeAttachment={draft=>void attachmentDrafts.remove(draft)}
           attachmentError={noticeError}

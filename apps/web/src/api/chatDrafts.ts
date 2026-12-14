@@ -9,11 +9,12 @@ export function hasDraftContent(text: string, attachments: readonly AttachmentDr
 
 export type LocalFileDraft = {
   files: LocalFileRef[];
+  beginUpload: () => () => void;
   add: (files: LocalFileRef[]) => boolean | undefined;
   remove: (path: string, nodeId?:string) => void;
   take: () => (ok: boolean) => void;
 };
-type FileSlot = {id: string; files: LocalFileRef[]};
+type FileSlot = {id: string; files: LocalFileRef[]; uploads: number};
 
 /** Client-chosen IDs are opaque 128-bit lowercase hex, not UUID strings. */
 export function chatID() {
@@ -116,9 +117,15 @@ export function useChatDrafts(accountScope: string | undefined) {
         },
       };
     },
+    pendingSessionIds() {
+      const ids: string[] = [];
+      for (const slot of fileSlots.current.values()) if (slot.files.length || slot.uploads) ids.push(slot.id);
+      for (const [id, value] of texts.current) if (typeof value === "symbol") ids.push(id);
+      return ids;
+    },
     localFiles(id:string):LocalFileDraft {
       let current=fileSlots.current.get(id);
-      if(!current)fileSlots.current.set(id,current={id,files:[]});
+      if(!current)fileSlots.current.set(id,current={id,files:[],uploads:0});
       const slot=current;
       const valid=()=>fileSlots.current.get(slot.id)===slot;
       const add=(files:LocalFileRef[], restore=false)=>{
@@ -130,6 +137,11 @@ export function useChatDrafts(accountScope: string | undefined) {
       };
       return {
         files:slot.files, add,
+        beginUpload() {
+          slot.uploads++;
+          changed();
+          return () => { if (valid()) { slot.uploads--; changed(); } };
+        },
         remove(path,nodeId) {if(valid()){slot.files=slot.files.filter(f=>f.path!==path||f.node_id!==nodeId);changed();}},
         take() {
           if(!valid()||!slot.files.length)return ()=>{};

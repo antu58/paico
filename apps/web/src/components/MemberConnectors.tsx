@@ -181,7 +181,18 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
     if (!locked.current) void reload();
     return () => {revision.current++;};
   }, [api, botId, syncVersion, lang]);
-  function show(next?: Dialog) {setDialog(next);}
+  // The trigger may still be disabled when a save closes the form. Remember
+  // the original menu across the one-time result and restore it after unlock.
+  const opener = useRef<HTMLElement | null>(null);
+  function show(next?: Dialog) {
+    if (next && !dialog && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+    setDialog(next);
+  }
+  useLayoutEffect(() => {
+    if (dialog || busy || !opener.current) return;
+    opener.current.focus({preventScroll:true});
+    opener.current = null;
+  }, [dialog, busy]);
   async function run(action: () => Promise<void>) {
     if (locked.current || disabled) return;
     locked.current = true; revision.current++; setBusy(true);
@@ -195,7 +206,7 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
   function put(result: MemberConnectorResult) {
     const {inbound_secret, ...row} = result;
     setRows(current => current.some(c => c.id === row.id) ? current.map(c => c.id === row.id ? row : c) : [...current, row]);
-    if (inbound_secret) show({kind: "credentials", secret: inbound_secret, url: row.config.inbound_url || ""});
+    show(inbound_secret ? {kind: "credentials", secret: inbound_secret, url: row.config.inbound_url || ""} : undefined);
   }
   async function test(row: MemberConnector) {
     const result = await api.testBotConnector(botId, row.id);
@@ -253,11 +264,11 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
         save={(input, patch) => void run(async () => {
           if (row && !Object.keys(patch).length) {show(); return;}
           const result = row ? await api.updateBotConnector(botId, row.id, patch) : await api.createBotConnector(botId, input);
-          show(); put(result);
+          put(result);
           toast(t("连接器已保存", "Connector saved"), {tone:"success"});
         })}/>}
     {dialog?.kind === "rotate" && row && <SecretReset lang={lang} row={row} busy={saving} close={() => show()}
-      submit={secret => void run(async () => {const result = await api.rotateBotConnectorSecret(botId, row.id, secret); show(); put(result); toast(t("密钥已轮换", "Secret rotated"), {tone:"success"});})}/>}
+      submit={secret => void run(async () => {const result = await api.rotateBotConnectorSecret(botId, row.id, secret); put(result); toast(t("密钥已轮换", "Secret rotated"), {tone:"success"});})}/>}
     {dialog?.kind === "credentials" && <Modal className="webhook-credentials-modal" title={t("一次性签名密钥", "One-time signing secret")}
       close={() => show()} closeLabel={t("关闭", "Close")} footer={<button className="primary" onClick={() => show()}>{t("完成", "Done")}</button>}>
       <CopyValue label={t("接收 URL", "Receiving URL")} value={dialog.url} lang={lang}/>

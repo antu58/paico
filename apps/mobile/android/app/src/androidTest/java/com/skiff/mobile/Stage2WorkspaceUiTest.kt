@@ -123,8 +123,8 @@ class Stage2WorkspaceUiTest {
     @Test fun pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace() {
         val model = openPreview()
         val baseline = model.workspace.nodes.single { it.isCloud }.storage_used_bytes!!
-        compose.runOnIdle { model.openChat("bot-3") }
-        ready(model) { model.selection.bot == "bot-3" }
+        compose.runOnIdle { model.openNewConversation("bot-3") }
+        ready(model) { model.selection.bot == "bot-3" && model.selection.conversation.isNotBlank() }
         compose.onNodeWithContentDescription("Add attachments").assertIsDisplayed().performClick()
         compose.onNodeWithText("Photo library").assertIsDisplayed()
         compose.onNodeWithText("Take photo").assertIsDisplayed()
@@ -134,7 +134,6 @@ class Stage2WorkspaceUiTest {
         androidx.test.espresso.Espresso.pressBack()
         ready(model) { model.selection.conversation.isNotBlank() }
         val session = model.selection.conversation
-        compose.runOnIdle { model.openChat("bot-3", session) }
         compose.onNodeWithContentDescription("Add attachments").assertIsDisplayed()
         val folder = File(model.storage.attachments, "stage2-test-${UUID.randomUUID()}").apply { mkdirs() }
         val jpeg = File(folder, "photo.png")
@@ -165,7 +164,7 @@ class Stage2WorkspaceUiTest {
             compose.openChatMemberDetails()
             compose.onNodeWithTag("session-delete-$session").performScrollTo().performClick()
             compose.onNodeWithText("Conversation attachments will also be deleted, freeing cloud storage.", substring = true).assertIsDisplayed()
-            compose.onNodeWithText("Confirm").performClick()
+            compose.onNodeWithText("Delete").performClick()
             ready(model) { model.book.sessions.none { it.id == session } && model.workspace.nodes.single { it.isCloud }.storage_used_bytes == baseline + note.length() }
             assertTrue(model.drafts(session).isEmpty())
         } finally { folder.deleteRecursively() }

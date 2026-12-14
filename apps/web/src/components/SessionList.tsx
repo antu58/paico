@@ -1,6 +1,6 @@
 import { DialogActions } from "./overlays";
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
 import { SessionSource } from "./CollaborationCard";
 import { type Bot, type Session } from "../api/models";
@@ -35,12 +35,14 @@ export function AllSessions({
   draftSessionIds?: string[];
   lang?: "zh" | "en";
 }) {
+  const zh = lang === "zh";
   const [pendingId, setPendingId] = useState<string>();
   const pending=sessions.find(s=>s.session_id===pendingId);
+  const labels = pending ? sessionAttentionLabels(pending, lang) : [];
   const [busy, setBusy] = useState(false);
   const localIds = new Set(localRows.map(row => row.session_id));
   const all = [...localRows, ...recentSessions(sessions.filter(row => !localIds.has(row.session_id)))];
-  const hasAttachments = (session: Session) => Boolean(session.draft_attachments?.length) || draftSessionIds.includes(session.session_id) || session.messages.some(m=>m.attachments?.length);
+  const hasAttachments = (session: Session) => Boolean(session.draft_attachments?.length) || session.messages.some(m => m.attachments?.length);
   function preview(session: Session) {
     const text = draftPreviews?.get(session.session_id);
     if (text) return <small><DraftPreview text={text} lang={lang}/></small>;
@@ -48,7 +50,8 @@ export function AllSessions({
     return <small>{session.last_message_preview || (lang === "zh" ? "暂无消息" : "No messages")}</small>;
   }
   async function remove(session: Session, confirmed = false) {
-    if (!confirmed && (needsDeleteConfirmation(session)||hasAttachments(session))) {
+    const hasLocalDraft = Boolean(draftPreviews?.get(session.session_id)?.trim()) || draftSessionIds.includes(session.session_id);
+    if (!confirmed && needsDeleteConfirmation(session, hasLocalDraft)) {
       setPendingId(session.session_id);
       return;
     }
@@ -91,7 +94,7 @@ export function AllSessions({
                 disabled={busy}
                 onClick={event => { event.stopPropagation(); void remove(s); }}
               >
-                <X size={15} strokeWidth={1.5} />
+                <Trash2 size={16} strokeWidth={1.6} aria-hidden="true" />
               </button>}
             </div>
             {(s.has_unread || s.needs_you) && (
@@ -106,7 +109,7 @@ export function AllSessions({
                       })
                     }
                   >
-                    标为已读
+                    {zh ? "标为已读" : "Mark as read"}
                   </button>
                 )}
                 {s.needs_you && !s.collaboration_needs_you && !s.messages.some(m=>m.question_card||m.execution_route||m.item_ids?.length) && (
@@ -120,7 +123,7 @@ export function AllSessions({
                       })
                     }
                   >
-                    清除需要你
+                    {zh ? "标为已处理" : "Mark as resolved"}
                   </button>
                 )}
 
@@ -131,31 +134,34 @@ export function AllSessions({
       </div>
       {pending && (
         <Modal
-          title="确认删除会话"
+          title={zh ? "确认删除会话" : "Delete chat?"}
+          closeLabel={zh ? "关闭" : "Close"}
           dismissible={!busy}
           close={() => {
             if (!busy) setPendingId(undefined);
           }}
         >
           <p>
-            「{sessionDisplayTitle(pending,lang)}」
-            {sessionAttentionLabels(pending, lang).join("、")}
-            。删除后会话及聊天记录无法恢复。{hasAttachments(pending)&&"会话附件也将删除，并释放云空间。"}
+            {zh
+              ? `删除「${sessionDisplayTitle(pending, lang)}」后，对话记录无法恢复。`
+              : `After you delete “${sessionDisplayTitle(pending, lang)}”, its messages can’t be recovered.`}
+            {hasAttachments(pending) && (zh ? "会话附件也将删除，并释放云空间。" : " Attachments will also be deleted, freeing cloud storage.")}
           </p>
+          {labels.length > 0 && <p className="muted">{labels.join(zh ? "、" : ", ")}</p>}
           <DialogActions>
             <button
               className="secondary"
               disabled={busy}
               onClick={() => setPendingId(undefined)}
             >
-              取消
+              {zh ? "取消" : "Cancel"}
             </button>
             <button
               className="danger"
               disabled={busy}
               onClick={() => void remove(pending, true)}
             >
-              确认删除
+              {zh ? "确认删除" : "Delete"}
             </button>
           </DialogActions>
         </Modal>

@@ -624,7 +624,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = hasUnread || unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
-    val needsDeleteConfirmation get() = needsCloseConfirmation || hasAttachments
+    val needsDeleteConfirmation get() = needsCloseConfirmation || !activeTurnId.isNullOrBlank() ||
+        workers.any { it.active } || messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
     val hasAttachments get() = draft_attachments.isNotEmpty() || messages.any { it.attachments.isNotEmpty() || it.attachment_count > 0 }
     fun pendingConfirmation(message: Message): Boolean = message.isPendingCard && message.item_id == null &&
         (message.execution_route != null || message.question_card?.kind in setOf("project-relation", "group-bootstrap", "project-bootstrap"))

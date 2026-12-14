@@ -1,8 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import type { Lang } from "../preferences";
-import { subscribeToDialogs, topDialog } from "./overlays";
+import { mountFloatingLayer } from "./overlays";
 
 export type ToastTone = "info" | "success" | "error";
 type ToastOptions = { tone?: ToastTone; detail?: string; scope?: string; duration?: number };
@@ -48,8 +48,7 @@ export function ToastProvider({ lang, children }: { lang: Lang; children: ReactN
 }
 
 function ToastViewport({ lang, entries, dismiss }: { lang: Lang; entries: ToastEntry[]; dismiss: (id: number) => void }) {
-  const dialog = useSyncExternalStore(subscribeToDialogs, topDialog);
-  const host = dialog ?? document.body;
+  const [placement, setPlacement] = useState(0);
   const [surface] = useState(() => {
     const element = document.createElement("div");
     element.className = "toast-stack";
@@ -59,17 +58,23 @@ function ToastViewport({ lang, entries, dismiss }: { lang: Lang; entries: ToastE
   const visible = entries.length > 0;
   useLayoutEffect(() => {
     if (!visible) return;
-    // A modal makes body siblings inert. Move the same live cards into the active dialog.
-    host.append(surface);
-    surface.showPopover?.();
-    return () => surface.remove();
-  }, [host, visible, surface]);
+    return mountFloatingLayer(surface, () => {
+      setPlacement(value => value + 1);
+      if (!surface.isConnected || !surface.hasAttribute("popover")) return;
+      try {
+        surface.showPopover();
+      } catch {
+        // Preserve the fixed stack even if the browser rejects top-layer entry.
+        surface.removeAttribute("popover");
+      }
+    });
+  }, [visible, surface]);
 
   if (!visible) return null;
-  return createPortal(entries.map(entry => <ToastCard key={entry.id} entry={entry} lang={lang} host={host} dismiss={dismiss}/>), surface);
+  return createPortal(entries.map(entry => <ToastCard key={entry.id} entry={entry} lang={lang} placement={placement} dismiss={dismiss}/>), surface);
 }
 
-function ToastCard({ entry, lang, host, dismiss }: { entry: ToastEntry; lang: Lang; host: HTMLElement; dismiss: (id: number) => void }) {
+function ToastCard({ entry, lang, placement, dismiss }: { entry: ToastEntry; lang: Lang; placement: number; dismiss: (id: number) => void }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -77,7 +82,7 @@ function ToastCard({ entry, lang, host, dismiss }: { entry: ToastEntry; lang: La
   useLayoutEffect(() => {
     setHovered(false);
     setFocused(false);
-  }, [host]);
+  }, [placement]);
   useEffect(() => {
     if (hovered || focused) {
       setLeaving(false);

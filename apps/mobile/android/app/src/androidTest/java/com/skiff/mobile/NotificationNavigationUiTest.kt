@@ -139,8 +139,8 @@ class NotificationNavigationUiTest {
             phoneDetail()
             if (wide) bellLocation()
             val history = hasAnyAncestor(hasTestTag("member-details"))
-            val cross = compose.onNode(hasTestTag("session-delete-s-1") and history).assertIsDisplayed()
-            assertEquals("×", cross.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text)
+            compose.onNode(hasTestTag("session-delete-s-1") and history).assertIsDisplayed()
+                .assert(hasContentDescription("删除会话", substring = true))
             shot("$name-history")
             if (wide && name == "light") {
                 compose.onNode(hasTestTag("conversation-row-s-4") and history).performScrollTo().performClick()

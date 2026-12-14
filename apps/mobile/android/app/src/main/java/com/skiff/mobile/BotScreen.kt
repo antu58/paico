@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -69,7 +70,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     var pendingCloseTab by remember(pushNavigation) { mutableStateOf<Selection?>(null) }
     var deleteMember by remember(pushNavigation) { mutableStateOf<Bot?>(null) }
     fun requestDelete(session: Conversation) {
-        if (session.needsDeleteConfirmation || model.hasDrafts(session.id)) pendingDelete = session
+        if (session.needsDeleteConfirmation || model.hasDraftContent(Selection(session.botId, session.id))) pendingDelete = session
         else model.deleteConversation(session.id)
     }
     fun requestCloseTab(tab: Selection) {
@@ -253,13 +254,22 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     pendingDelete?.let { initial ->
         val session = model.book.sessions.find { it.id == initial.id } ?: initial
         val hasAttachments = session.hasAttachments || model.drafts(session.id).any { it.attachment != null || it.sourceUri != null }
+        val title = sessionTitle(model, session)
         val warning = (sessionWarnings(model, session) + listOfNotNull(
-            model.t("此会话将永久删除。", "This conversation will be permanently deleted."),
+            model.t("删除「$title」后，对话记录无法恢复。", "“$title” will be permanently deleted. Its messages can’t be recovered."),
             if (hasAttachments) model.t("会话附件也将删除，并释放云空间。", "Conversation attachments will also be deleted, freeing cloud storage.") else null
         )).joinToString("\n")
-        Confirm(
-            model, model.t("删除会话？", "Delete conversation?"), warning,
-            { pendingDelete = null }, { model.deleteConversation(session.id) }
+        LinearDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(model.t("删除会话？", "Delete conversation?")) },
+            text = { Text(warning) },
+            confirmButton = {
+                LinearDangerButton(onClick = {
+                    model.deleteConversation(session.id)
+                    pendingDelete = null
+                }, enabled = !model.busy) { Text(model.t("删除", "Delete")) }
+            },
+            dismissButton = { LinearTextButton(onClick = { pendingDelete = null }) { Text(model.t("取消", "Cancel")) } }
         )
     }
     deleteMember?.let { member ->
@@ -578,11 +588,11 @@ private fun ConversationRow(
             if (delete != null) {
                 IconButton(
                     onClick = delete, enabled = !model.busy,
-                    modifier = Modifier.size(36.dp).testTag("session-delete-${session.id}").semantics {
-                        contentDescription = model.t("删除会话", "Delete conversation")
+                    modifier = Modifier.size(48.dp).testTag("session-delete-${session.id}").semantics {
+                        contentDescription = model.t("删除会话", "Delete conversation") + " · " + sessionTitle(model, session)
                     }
                 ) {
-                    Text("×", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Normal, color = linear.secondary)
+                    Icon(painterResource(R.drawable.ic_delete_conversation), contentDescription = null, tint = linear.secondary)
                 }
             }
         }

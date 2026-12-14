@@ -2139,8 +2139,7 @@ final class AppState: ObservableObject {
     func drafts(for sessionID: String?) -> [PendingAttachment] { sessionID.flatMap { attachmentDrafts[$0] } ?? [] }
     func requiresDeleteConfirmation(_ c: Conversation) -> Bool {
         let current = chatConversation(c.id) ?? c
-        return current.requiresDeleteConfirmation || hasAttachments(current) || hasTextDraft(current) ||
-            drafts(for: c.id).contains { $0.deviceFile != nil }
+        return current.requiresDeleteConfirmation || hasTextDraft(current) || !drafts(for: c.id).isEmpty
     }
     func hasAttachments(_ c: Conversation) -> Bool {
         let current = chatConversation(c.id) ?? c
@@ -2166,7 +2165,10 @@ final class AppState: ObservableObject {
         let attachments = hasAttachments(current)
         if attachments { labels.append(preferences.text("含附件", "Has attachments")) }
         if hasTextDraft(current) { labels.append(preferences.text("含草稿", "Has draft text")) }
-        return confirmationStatusLine(labels) + preferences.text("会话将永久删除。", "This conversation will be permanently deleted.") +
+        let title = current.displayTitle(chinese: preferences.chinese)
+        return confirmationStatusLine(labels) + preferences.text(
+            "删除「\(title)」后，对话记录无法恢复。",
+            "“\(title)” will be permanently deleted. Its messages can’t be recovered.") +
             (attachments ? preferences.text("会话附件也将删除，并释放云空间。", " Attachments will also be deleted, freeing cloud storage.") : "")
     }
     func closeConfirmationMessage(_ c: Conversation) -> String {

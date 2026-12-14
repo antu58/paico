@@ -127,16 +127,30 @@ class AuditClosureUiTest {
         ready(model) { skillId !in model.workspace.bots.single { it.id == "bot-1" }.skills }
     }
 
-    @Test fun ordinaryReadDeletesDirectly() {
-        val model = init()
-        chat(model, "bot-1", "s-4")
-        compose.openChatMemberDetails()
-        // Inspect the model first: the read archive is not protected by a dialog.
-        assertFalse(model.book.sessions.single { it.id == "s-4" }.needsDeleteConfirmation)
-        compose.onNodeWithTag("session-delete-s-4").performScrollTo().performClick()
-        ready(model) { model.book.sessions.none { it.id == "s-4" } }
-        compose.onNodeWithText("Delete conversation?").assertDoesNotExist()
+    @Test fun ordinaryReadNeedsConfirmation() = checkHistoryDelete(Language.en)
+    @Test fun ordinaryReadNeedsConfirmationInChinese() = checkHistoryDelete(Language.zh)
 
+    private fun checkHistoryDelete(language: Language) {
+        val model = init(language = language)
+        val zh = language == Language.zh
+        chat(model, "bot-1", "s-4")
+        compose.openChatMemberDetails(if (zh) "详情" else "Details")
+        val delete = compose.onNodeWithTag("session-delete-s-4")
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            delete.performScrollTo().assertIsDisplayed()
+            capture("${language.name}-${theme.name}", "history")
+            delete.performClick()
+            compose.onNodeWithText(if (zh) "删除会话？" else "Delete conversation?").assertIsDisplayed()
+            compose.onNodeWithText(if (zh) "「归档设计」" else "“Archived design” will be permanently deleted", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(if (zh) "无法恢复" else "can’t be recovered", substring = true).assertIsDisplayed()
+            capture("${language.name}-${theme.name}", "confirm")
+            compose.onNodeWithText(if (zh) "取消" else "Cancel").performClick()
+            assertTrue(model.book.sessions.any { it.id == "s-4" })
+        }
+        delete.performClick()
+        compose.onNodeWithText(if (zh) "删除" else "Delete").performClick()
+        ready(model) { model.book.sessions.none { it.id == "s-4" } }
     }
 
     @Test fun auditScreenshotsInBothThemes() {

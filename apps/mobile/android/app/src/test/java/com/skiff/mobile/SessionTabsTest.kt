@@ -90,7 +90,10 @@ class SessionTabsTest {
             assertTrue(protected.needsDeleteConfirmation)
         }
         val attachment = Attachment("a", "notes.txt", "text/plain", 4, "file", "")
-        for (attached in listOf(plain.copy(messages = listOf(Message("user", "Note", attachment_count = 1))),
+        for (attached in listOf(plain.copy(messages = listOf(Message("user", "Already read"))),
+            plain.copy(preview = "Earlier reply"), plain.copy(activeTurnId = "turn"),
+            plain.copy(workers = listOf(SessionWorker("w", "waiting_user"))),
+            plain.copy(messages = listOf(Message("user", "Note", attachment_count = 1))),
             plain.copy(draft_attachments = listOf(attachment)))) {
             assertFalse(attached.needsCloseConfirmation)
             assertTrue(attached.needsDeleteConfirmation)

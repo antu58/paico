@@ -1617,7 +1617,10 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     var unread: Bool { has_unread || unread_count > 0 }
     var requiresCloseConfirmation: Bool { unread || needs_you || status == "running" }
-    var requiresDeleteConfirmation: Bool { requiresCloseConfirmation || !(draft_attachments ?? []).isEmpty || messages.contains { !($0.attachments ?? []).isEmpty } }
+    var requiresDeleteConfirmation: Bool {
+        requiresCloseConfirmation || foregroundBusy || activeWorkers || !messages.isEmpty ||
+            !(last_message_preview ?? "").isEmpty || !(draft_attachments ?? []).isEmpty
+    }
     var priority: Int { unread ? 0 : needs_you ? 1 : status == "running" ? 2 : 3 }
     init(id: String = UUID().uuidString, botID: String, title: String = "", status: String = "idle",
          unread: Int = 0, needsYou: Bool = false, lastMessageAt: String? = nil) {

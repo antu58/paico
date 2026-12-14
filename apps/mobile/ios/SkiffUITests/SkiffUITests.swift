@@ -1297,6 +1297,44 @@ final class SkiffUITests: XCTestCase {
         XCTAssertFalse(app.buttons["skiff-member-row-preview-member"].exists)
     }
 
+    @MainActor func testHistoryDeleteRequiresConfirmationAfterReading() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for language in ["en", "zh"] {
+            for theme in ["light", "dark"] {
+                let zh = language == "zh"
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications",
+                                       "--preview-session-switch", "--preview-" + language, "--preview-" + theme]
+                app.launch()
+                let recent = app.buttons["skiff-sidebar-session-preview-recent"]
+                XCTAssertTrue(recent.waitForExistence(timeout: 15))
+                recent.tap()
+                let details = app.buttons["skiff-chat-member-details"]
+                XCTAssertTrue(details.waitForExistence(timeout: 8))
+                details.tap()
+                let delete = app.buttons["skiff-history-delete-preview-recent"]
+                XCTAssertTrue(delete.waitForExistence(timeout: 8))
+                XCTAssertGreaterThanOrEqual(delete.frame.width, 44)
+                screenshot("history-\(language)-\(theme)")
+                delete.tap()
+                let alert = app.alerts.firstMatch
+                XCTAssertTrue(alert.waitForExistence(timeout: 5))
+                let message = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined()
+                XCTAssertTrue(message.contains("Release notes"))
+                XCTAssertTrue(message.contains(zh ? "无法恢复" : "can’t be recovered"))
+                XCTAssertTrue(alert.buttons[zh ? "删除" : "Delete"].exists)
+                screenshot("confirm-\(language)-\(theme)")
+                alert.buttons[zh ? "取消" : "Cancel"].tap()
+                XCTAssertTrue(delete.exists)
+                let empty = app.buttons["skiff-history-delete-preview-history"]
+                empty.tap()
+                XCTAssertTrue(empty.waitForNonExistence(timeout: 5))
+                XCTAssertFalse(alert.exists)
+                app.terminate()
+            }
+        }
+    }
+
     @MainActor func testNativeNavigationAndNotificationCenterInBothAppearances() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

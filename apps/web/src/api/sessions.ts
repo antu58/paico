@@ -83,9 +83,13 @@ export function sidebarSessions<
 }
 
 export function needsDeleteConfirmation(
-  s: Pick<Session, "status" | "has_unread" | "needs_you"> & Partial<Pick<Session,"messages"|"draft_attachments">>,
+  s: Pick<Session, "status" | "has_unread" | "needs_you"> & Partial<Session>,
+  hasLocalDraft = false,
 ): boolean {
-  return s.status === "running" || s.has_unread || s.needs_you || Boolean(s.draft_attachments?.length) || s.messages?.some(m=>Boolean(m.attachments?.length || m.local_files?.length)) === true;
+  // A workspace summary can arrive before the full conversation.
+  return hasLocalDraft || Boolean(s.messages?.length || s.last_message_preview || s.draft_attachments?.length ||
+    s.unread_count || s.workers?.some(worker => isActiveWorker(worker.status) || worker.status === "waiting_user")) ||
+    sidebarSessionStatus(s) !== "complete-read";
 }
 
 export function sessionAttentionLabels(s: Pick<Session, "status" | "has_unread" | "needs_you">, lang: "zh" | "en"): string[] {

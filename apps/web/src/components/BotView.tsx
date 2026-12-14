@@ -295,6 +295,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
     return saveQueue.current;
   }
   function edit(field:"name"|"summary") {
+    menuAnchor.current?.focus({preventScroll: true});
     setMenuOpen(false);setEditing(field);setValue(field==="name"?memberDisplayName(bot,lang):bot.summary||"");setEditError("");
   }
   async function saveProfile(event:React.FormEvent) {

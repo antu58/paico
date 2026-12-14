@@ -5796,7 +5796,11 @@ final class SkiffTests: XCTestCase {
         XCTAssertTrue(conversation.unread); XCTAssertEqual(conversation.unread_count, 1)
         XCTAssertTrue(conversation.requiresDeleteConfirmation)
         conversation.markRead()
-        XCTAssertFalse(conversation.requiresDeleteConfirmation)
+        XCTAssertFalse(conversation.requiresCloseConfirmation)
+        XCTAssertTrue(conversation.requiresDeleteConfirmation)
+        var summary = c("summary")
+        summary.last_message_preview = "Earlier message"
+        XCTAssertTrue(summary.requiresDeleteConfirmation)
         conversation.status = "running"
         XCTAssertTrue(conversation.requiresDeleteConfirmation)
         conversation.receive("another reply", isVisible: true)
@@ -5835,6 +5839,9 @@ final class SkiffTests: XCTestCase {
         await app.markConversationRead(normal)
         let c1 = try XCTUnwrap(app.conversations.first { $0.id == normal })
         await app.requestConversationDeletion(c1)
+        XCTAssertEqual(app.conversationToDelete?.id, normal)
+        XCTAssertTrue(app.conversations.contains { $0.id == normal })
+        await app.deleteConversation(c1)
         XCTAssertFalse(app.conversations.contains { $0.id == normal })
         XCTAssertNil(app.conversationToDelete)
         let unreadID = await app.newConversation(bot.id)

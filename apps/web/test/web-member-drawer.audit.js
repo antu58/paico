@@ -107,7 +107,7 @@ async (page) => {
         const g = await open();
         await shot(p,name+"-sessions");
         assert(await panel(p).locator(".all-session-row").count()===4,"Missing history rows");
-        assert(await panel(p).locator(".session-delete svg.lucide-x").count()===4,"Missing row delete controls");
+        assert(await panel(p).locator(".session-delete svg.lucide-trash2").count()===4,"Missing row delete controls");
         await p.mouse.click(100,300); await closed();
         await open(); await p.keyboard.press("Escape"); await closed();
         await open(); await button(panel(p),"折叠派派详情").click(); await closed();

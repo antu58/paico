@@ -21,9 +21,23 @@ const dialogListeners = new Set<() => void>();
 export function topDialog() {
   return stack.at(-1);
 }
-export function subscribeToDialogs(listener: () => void) {
-  dialogListeners.add(listener);
-  return () => { dialogListeners.delete(listener); };
+// A native modal makes everything outside it inert, even a body popover.
+// Keep the caller-owned portal interactive by moving it synchronously into
+// the live focus scope, including before a departing dialog is removed.
+export function mountFloatingLayer(surface: HTMLElement, onMove: () => void) {
+  function place() {
+    const dialog = topDialog();
+    const target = dialog?.open && dialog.isConnected ? dialog : document.body;
+    if (surface.parentElement === target) return;
+    target.append(surface);
+    onMove();
+  }
+  dialogListeners.add(place);
+  place();
+  return () => {
+    dialogListeners.delete(place);
+    surface.remove();
+  };
 }
 
 function register(dialog: HTMLDialogElement) {
