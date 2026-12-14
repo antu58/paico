@@ -6530,6 +6530,25 @@ final class PlatformChatDefaultsTests: XCTestCase {
 }
 
 final class NodeQuotaTests: XCTestCase {
+    func testCloudWizardLayoutAndAgentMarks() {
+        for (width, count, columns) in [(599, 8, 1), (600, 3, 1), (600, 4, 2), (1024, 8, 2)] {
+            let layout = CloudWizardLayout(width: CGFloat(width), agentCount: count)
+            XCTAssertEqual(layout.columns, columns)
+            XCTAssertEqual(layout.tileHeight, width < 600 ? 52 : 54)
+            XCTAssertEqual(layout.gap, width < 600 ? 8 : 10)
+            if width >= 600 {
+                XCTAssertEqual(layout.contentWidth, columns == 2 ? 560 : 440)
+                XCTAssertEqual(layout.actionWidth, columns == 2 ? 420 : 440)
+            }
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let colors = CloudEngine.standard.map { UIColor($0.markTint).resolvedColor(with: traits) }
+            XCTAssertEqual(Set(colors).count, 8)
+            XCTAssertFalse(colors.contains(UIColor(CloudEngine(rawValue: "future").markTint).resolvedColor(with: traits)))
+        }
+    }
+
     @MainActor func testCloudPreviewPreferencesAndSharedGroups() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)

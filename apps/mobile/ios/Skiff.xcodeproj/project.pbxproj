@@ -50,6 +50,8 @@
         "BB0000000000000000000032" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000031"; };
         "BB0000000000000000000033" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudViews.swift; sourceTree = "<group>"; };
         "BB0000000000000000000034" = { isa = PBXBuildFile; fileRef = "BB0000000000000000000033"; };
+        "BA1600000000000000000001" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudOnboarding.swift; sourceTree = "<group>"; };
+        "BA1600000000000000000002" = { isa = PBXBuildFile; fileRef = "BA1600000000000000000001"; };
         "BB0000000000000000000023" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "PhoneNumberField.swift"; "sourceTree" = "<group>"; };
         "BB0000000000000000000024" = { "isa" = "PBXBuildFile"; "fileRef" = "BB0000000000000000000023"; };
         "BB0000000000000000000013" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "AccountCenter.swift"; "sourceTree" = "<group>"; };
@@ -198,6 +200,7 @@
                 "BB0000000000000000000019",
                 "BB0000000000000000000031",
                 "BB0000000000000000000033",
+                "BA1600000000000000000001",
                 "BB0000000000000000000005",
                 "2AD9303F74EE1D685D7E9CBC",
 				"08E639495B517AA3049ED5BE",
@@ -434,6 +437,7 @@
                 DD3900000000000000000002,
                 "BB0000000000000000000032",
                 "BB0000000000000000000034",
+                "BA1600000000000000000002",
                 "BB0000000000000000000008",
                 "BB0000000000000000000010",
                 "BB0000000000000000000012",

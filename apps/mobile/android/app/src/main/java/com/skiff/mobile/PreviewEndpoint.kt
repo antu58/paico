@@ -14,8 +14,8 @@ import kotlinx.coroutines.launch
 /** In-memory preview endpoint. It never contacts a gateway or executes a task. */
 class PreviewEndpoint(private val english: Boolean, private val storageBaseline: Long = 120L * 1024 * 1024,
                       private val chatDelayMillis: Long = 4_000, cloudMode: CloudPreviewMode? = null,
-                      expireNextLogin: Boolean = false) : Endpoint {
-    private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin) }
+                      expireNextLogin: Boolean = false, previewAgentCount: Int = CloudEngine.standard.size) : Endpoint {
+    private val cloud = cloudMode?.let { PreviewCloud(it, expireNextLogin, previewAgentCount) }
     private fun t(zh: String, en: String) = if (english) en else zh
     private fun gib(value: Long) = value * 1024 * 1024 * 1024
     private fun resetIn(hours: Long, minutes: Long = 0) =

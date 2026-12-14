@@ -944,7 +944,7 @@ private fun languageOptions(model: AppModel) =
     listOf(Language.system to model.t("跟随系统", "System"), Language.zh to "简体中文", Language.en to "English")
 
 @Composable
-private fun BrandIcon(modifier: Modifier) {
+internal fun BrandIcon(modifier: Modifier) {
     val dark = linear.dark
     Image(
         painter = painterResource(if (dark) R.drawable.ic_skiff_dark else R.drawable.ic_skiff_light),

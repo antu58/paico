@@ -277,7 +277,8 @@ extension Repository: CloudClient {
         let platform = mode == .platform
         let platformChat = CloudSelection(engine: "codex", model: "preview-fast", thinking: "low")
         let platformExec = CloudSelection(engine: "agy", model: "preview-pro", thinking: "high")
-        let agents: [CloudAgent] = platform ? [] : CloudEngine.standard.map { engine in
+        let previewCount = ProcessInfo.processInfo.environment["SKIFF_PREVIEW_AGENT_COUNT"].flatMap(Int.init) ?? CloudEngine.standard.count
+        let agents: [CloudAgent] = platform ? [] : CloudEngine.standard.prefix(max(0, previewCount)).map { engine in
             let logged = loggedIn.contains(engine)
             func recommendation(_ model: String, _ thinking: String) -> CloudSelection? {
                 logged ? .init(engine: engine.rawValue, model: model, thinking: thinking) : nil

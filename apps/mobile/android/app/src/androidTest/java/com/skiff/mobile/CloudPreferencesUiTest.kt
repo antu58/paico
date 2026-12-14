@@ -20,13 +20,13 @@ class CloudPreferencesUiTest {
     private fun waitForTag(tag: String) = compose.waitUntil(8_000) {
         compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
     }
-    private fun enter(mode: CloudPreviewMode, language: Language, appearance: Appearance, expire: Boolean = false) {
+    private fun enter(mode: CloudPreviewMode, language: Language, appearance: Appearance, expire: Boolean = false, count: Int = 8) {
         val state = model
         compose.waitUntil(10_000) { !state.loading && !state.busy }
         compose.runOnIdle {
             state.changeLanguage(language)
             state.changeAppearance(appearance)
-            state.enterPreview(PreviewEndpoint(language == Language.en, cloudMode = mode, expireNextLogin = expire))
+            state.enterPreview(PreviewEndpoint(language == Language.en, cloudMode = mode, expireNextLogin = expire, previewAgentCount = count))
         }
         compose.waitUntil(10_000) { state.signedIn && state.preview && !state.busy }
     }
@@ -51,25 +51,54 @@ class CloudPreferencesUiTest {
         assertEquals(left.top, right.top)
         assertEquals(left.bottom, right.bottom)
         assertTrue(left.top > card.bottom)
-        assertEquals(card.left.value, left.left.value, 1f)
+        val page = compose.onNodeWithTag("cloud-onboarding").getUnclippedBoundsInRoot()
+        val wide = page.right - page.left >= 600.dp
+        if (step > 1 && wide) {
+            val viewport = compose.onNodeWithTag("cloud-agent-scroll").getUnclippedBoundsInRoot()
+            val form = compose.onNodeWithTag("cloud-model-card").getUnclippedBoundsInRoot()
+            assertTrue(form.top >= viewport.top && form.bottom <= viewport.bottom)
+        }
+        val inset = if (step != 1) -20f else if (wide) 70f else 0f
+        assertEquals(card.left.value + inset, left.left.value, 1f)
         val edge = if (step == 1) compose.onNodeWithTag("cloud-engine-claude").getUnclippedBoundsInRoot() else card
-        assertEquals(edge.right.value, right.right.value, 1f)
+        assertEquals(edge.right.value - inset, right.right.value, 1f)
+        if (wide) assertEquals(if (step == 1) 420f else 440f, (right.right - left.left).value, 1f)
         if (step == 1) {
             secondary.assertIsDisplayed()
             primary.assertIsDisplayed()
-            val page = compose.onNodeWithTag("cloud-onboarding").getUnclippedBoundsInRoot()
             assertTrue(right.bottom <= page.bottom)
-            if (page.right - page.left >= 600.dp) {
+            if (wide) {
+                assertEquals(275f, (card.right - card.left).value, 1f)
+                assertEquals(54f, (card.bottom - card.top).value, 1f)
+                assertEquals(10f, (edge.left - card.right).value, 1f)
                 assertEquals(card.top, edge.top)
                 assertEquals((card.right - card.left).value, (edge.right - edge.left).value, 1f)
                 assertTrue(card.right <= edge.left)
                 compose.onNodeWithTag("cloud-engine-kimi").assertIsDisplayed()
             } else {
-                assertTrue(card.bottom <= edge.top)
+                assertEquals(52f, (card.bottom - card.top).value, 1f)
+                assertEquals(8f, (edge.top - card.bottom).value, 1f)
             }
         }
         assertEquals(12f, (right.left - left.right).value, 1f)
-        assertEquals(2 * (left.right - left.left).value, (right.right - right.left).value, 2f)
+        assertEquals(1.38f * (left.right - left.left).value, (right.right - right.left).value, 2f)
+    }
+
+    @Test fun agentCountChangesTheTabletGridAtFour() {
+        for (count in listOf(3, 4)) {
+            enter(CloudPreviewMode.Onboarding, Language.zh, Appearance.light, count = count)
+            waitForTag("cloud-engine-claude")
+            val fourth = compose.onNodeWithTag("cloud-engine-agy")
+            if (count == 4) fourth.assertExists() else fourth.assertDoesNotExist()
+            val first = compose.onNodeWithTag("cloud-engine-codex").getUnclippedBoundsInRoot()
+            val second = compose.onNodeWithTag("cloud-engine-claude").getUnclippedBoundsInRoot()
+            val page = compose.onNodeWithTag("cloud-onboarding").getUnclippedBoundsInRoot()
+            val wide = page.right - page.left >= 600.dp
+            val grid = wide && count == 4
+            assertEquals(grid, first.top == second.top)
+            if (wide) assertEquals(if (grid) 275f else 440f, (first.right - first.left).value, 1f)
+            if (!grid) assertEquals(first.left, compose.onNodeWithTag("cloud-sign-out").getUnclippedBoundsInRoot().left)
+        }
     }
 
     @Test fun onboardingAndManagementThemeLanguageMatrix() {
@@ -101,7 +130,7 @@ class CloudPreferencesUiTest {
                 compose.onNodeWithTag("cloud-engine-codex").performScrollTo()
             }
             if (suffix == "en-light") {
-                compose.onNodeWithTag("cloud-engine-codex").performClick()
+                compose.onNodeWithTag("cloud-engine-codex").performTouchInput { click(centerLeft + androidx.compose.ui.geometry.Offset(25.dp.toPx(), 0f)) }
                 waitForTag("cloud-device-code")
                 captureUxScreenshot("cloud-device-$suffix")
                 compose.onNodeWithTag("cloud-cancel-login").performClick()
@@ -126,12 +155,19 @@ class CloudPreferencesUiTest {
             }
             compose.waitUntil(12_000) { state.workspace.cloudSetup?.loggedInCount == 1 }
             subtitle.assertIsDisplayed()
-            next.assertIsDisplayed().performClick()
+            val signed = if (suffix == "zh-light") "cloud-engine-codex" else "cloud-engine-claude"
+            compose.onNodeWithTag(signed).assertIsSelected().assertTextContains(if (zh) "已登录" else "Signed in")
+            next.assertIsDisplayed().assertIsEnabled()
+            captureUxScreenshot("cloud-signed-$suffix")
+            val actionY = next.getUnclippedBoundsInRoot().top
+            next.performClick()
             assertActions(2, "cloud-chat-model", zh)
+            assertEquals(actionY, next.getUnclippedBoundsInRoot().top)
             compose.onNodeWithText("Swift").assertIsDisplayed()
             captureUxScreenshot("cloud-step2-$suffix")
             next.performClick()
             assertActions(3, "cloud-exec-model", zh)
+            assertEquals(actionY, next.getUnclippedBoundsInRoot().top)
             compose.onNodeWithText("Pro").assertIsDisplayed()
             captureUxScreenshot("cloud-step3-$suffix")
             if (suffix == "en-light") {

@@ -1,5 +1,7 @@
 package com.skiff.mobile
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
@@ -7,6 +9,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CloudModelsTest {
+    @Test fun wizardLayoutAndThemeMarks() {
+        for ((width, count, columns) in listOf(Triple(599, 8, 1), Triple(600, 3, 1), Triple(600, 4, 2), Triple(1024, 8, 2))) {
+            val layout = CloudWizardLayout(width.dp, count)
+            assertEquals(columns, layout.columns)
+            assertEquals(if (width < 600) 52.dp else 54.dp, layout.tileHeight)
+            assertEquals(if (width < 600) 8.dp else 10.dp, layout.gap)
+            if (width >= 600) {
+                assertEquals(if (columns == 2) 560.dp else 440.dp, layout.contentWidth)
+                assertEquals(if (columns == 2) 420.dp else 440.dp, layout.actionWidth)
+            }
+        }
+        assertEquals(CloudEngine.standard.toSet(), cloudMarks.keys)
+        assertEquals(8, cloudMarks.values.map { it.light }.distinct().size)
+        assertEquals(8, cloudMarks.values.map { it.dark }.distinct().size)
+        assertEquals(Color(0xFF10A37F), cloudMarks.getValue(CloudEngine.Codex).light)
+        assertEquals(Color(0xFF34D399), cloudMarks.getValue(CloudEngine.Codex).dark)
+        assertEquals(Color(0xFF25833D), LinearLight.cloudSuccess)
+        assertEquals(Color(0xFF47BA69), LinearDark.cloudSuccess)
+    }
+
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
 
     @Test fun workspaceProjectionKeepsAbsentCloudSetupAndClearsExplicitNull() = runBlocking {

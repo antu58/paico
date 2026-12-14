@@ -42,9 +42,16 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertEqual(left.height, right.height, accuracy: 1)
                 XCTAssertEqual(left.midY, right.midY, accuracy: 1)
                 XCTAssertGreaterThan(left.minY, card.maxY)
-                XCTAssertEqual(left.minX, card.minX, accuracy: 1)
                 let edge = step == 1 ? button("cloud-engine-claude").frame : card
-                XCTAssertEqual(right.maxX, edge.maxX, accuracy: 1)
+                let wide = app.frame.width >= 600
+                if step > 1 && wide {
+                    let viewport = app.scrollViews["cloud-agent-scroll"].firstMatch.frame
+                    XCTAssertTrue(viewport.contains(element("cloud-model-card").frame))
+                }
+                let inset: CGFloat = step == 1 ? (wide ? 70 : 0) : -20
+                XCTAssertEqual(left.minX, card.minX + inset, accuracy: 1)
+                XCTAssertEqual(right.maxX, edge.maxX - inset, accuracy: 1)
+                if wide { XCTAssertEqual(right.maxX - left.minX, step == 1 ? 420 : 440, accuracy: 1) }
                 if step == 1 {
                     XCTAssertTrue(secondary.isHittable)
                     XCTAssertLessThanOrEqual(next.frame.maxY, app.frame.maxY)
@@ -53,14 +60,17 @@ final class SkiffUITests: XCTestCase {
                     if app.frame.width >= 600 {
                         XCTAssertEqual(card.midY, edge.midY, accuracy: 1)
                         XCTAssertEqual(card.width, edge.width, accuracy: 1)
-                        XCTAssertLessThanOrEqual(card.maxX, edge.minX + 1)
+                        XCTAssertEqual(card.width, 275, accuracy: 1)
+                        XCTAssertEqual(edge.minX - card.maxX, 10, accuracy: 1)
+                        XCTAssertEqual(card.height, 54, accuracy: 1)
                         XCTAssertTrue(button("cloud-engine-kimi").isHittable)
                     } else {
-                        XCTAssertLessThanOrEqual(card.maxY, edge.minY + 1)
+                        XCTAssertEqual(edge.minY - card.maxY, 8, accuracy: 1)
+                        XCTAssertEqual(card.height, 52, accuracy: 1)
                     }
                 }
                 XCTAssertEqual(right.minX - left.maxX, 12, accuracy: 1)
-                XCTAssertEqual(right.width, 2 * left.width, accuracy: 2)
+                XCTAssertEqual(right.width, 1.38 * left.width, accuracy: 2)
             }
             XCTAssertTrue(title.waitForExistence(timeout: 10))
             XCTAssertTrue(subtitle.exists)
@@ -76,22 +86,18 @@ final class SkiffUITests: XCTestCase {
             if checkShortScreen {
                 XCUIDevice.shared.orientation = .landscapeLeft
                 XCTAssertTrue(list.waitForExistence(timeout: 5))
-            }
-            if list.exists {
                 list.swipeUp()
                 XCTAssertTrue(button("cloud-engine-kimi").isHittable)
                 XCTAssertTrue(button("cloud-sign-out").isHittable)
                 XCTAssertTrue(title.isHittable)
                 screenshot("Cloud scrolled " + suffix)
                 list.swipeDown()
-            }
-            if checkShortScreen {
                 XCUIDevice.shared.orientation = .portrait
-                XCTAssertTrue(list.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(list.waitForExistence(timeout: 5))
                 XCTAssertTrue(button("cloud-engine-codex").waitForExistence(timeout: 5))
             }
             if suffix == "en-light" {
-                button("cloud-engine-codex").tap()
+                button("cloud-engine-codex").coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
                 XCTAssertTrue(element("cloud-device-code").waitForExistence(timeout: 5))
                 screenshot("Cloud device code " + suffix)
                 button("cloud-cancel-login").tap()
@@ -115,12 +121,19 @@ final class SkiffUITests: XCTestCase {
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true AND enabled == true"), object: next)
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
             XCTAssertTrue(subtitle.exists)
+            let signed = button(suffix == "zh-light" || (!phone && suffix != "en-light") ? "cloud-engine-codex" : "cloud-engine-claude")
+            XCTAssertTrue(signed.isSelected)
+            XCTAssertTrue(signed.label.contains(zh ? "已登录" : "Signed in"))
+            screenshot("Cloud signed " + suffix)
+            let actionY = next.frame.minY
             next.tap()
             assertActions(step: 2, row: "cloud-chat-model")
+            XCTAssertEqual(next.frame.minY, actionY, accuracy: 1)
             XCTAssertEqual(element("cloud-chat-model").value as? String, "Swift")
             screenshot("Cloud step 2 " + suffix)
             next.tap()
             assertActions(step: 3, row: "cloud-exec-model")
+            XCTAssertEqual(next.frame.minY, actionY, accuracy: 1)
             XCTAssertEqual(element("cloud-exec-model").value as? String, "Pro")
             screenshot("Cloud step 3 " + suffix)
             if suffix == "en-light" {
@@ -170,6 +183,20 @@ final class SkiffUITests: XCTestCase {
             app.terminate()
         }
 
+        for count in [3, 4] {
+            app.launchEnvironment["SKIFF_PREVIEW_AGENT_COUNT"] = String(count)
+            app.launch()
+            let first = button("cloud-engine-codex")
+            XCTAssertTrue(first.waitForExistence(timeout: 10))
+            let second = button("cloud-engine-claude")
+            let grid = !phone && count == 4
+            XCTAssertEqual(button("cloud-engine-agy").exists, count == 4)
+            XCTAssertEqual(first.frame.midY == second.frame.midY, grid)
+            if !phone { XCTAssertEqual(first.frame.width, grid ? 275 : 440, accuracy: 1) }
+            if !grid { XCTAssertEqual(first.frame.minX, button("cloud-sign-out").frame.minX, accuracy: 1) }
+            app.terminate()
+        }
+        app.launchEnvironment.removeValue(forKey: "SKIFF_PREVIEW_AGENT_COUNT")
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-light", "--preview-cloud-platform"]
         app.launch()
         openCloud()

@@ -194,7 +194,8 @@ internal val CloudEngine.previewNativeModel get() = when (this) {
     else -> null
 }
 
-internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLogin: Boolean = false) {
+internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLogin: Boolean = false,
+                            private val agentCount: Int = CloudEngine.standard.size) {
     private val logged = if (mode == CloudPreviewMode.Managed) mutableSetOf(CloudEngine.Codex, CloudEngine.Claude) else mutableSetOf()
     private var chat = if (logged.isNotEmpty()) CloudSelection("codex", "preview-fast", "low") else null
     private var exec = if (logged.isNotEmpty()) CloudSelection("claude", "preview-pro", "high") else null
@@ -206,7 +207,7 @@ internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLo
         val platform = mode == CloudPreviewMode.Platform
         val platformChat = CloudSelection("codex", "preview-fast", "low")
         val platformExec = CloudSelection("agy", "preview-pro", "high")
-        val engines = if (platform) emptyList() else CloudEngine.standard.map { engine ->
+        val engines = if (platform) emptyList() else CloudEngine.standard.take(agentCount).map { engine ->
             val signedIn = engine in logged
             val native = engine.previewNativeModel
             val models = if (native != null) listOf(ModelCapability(native, is_default = true)) else listOf(

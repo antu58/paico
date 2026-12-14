@@ -7,7 +7,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PersistableBundle
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -202,76 +205,39 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
 
 @Composable
 private fun CloudWizard(model: AppModel, draft: CloudDraft, complete: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas).safeDrawingPadding().testTag("cloud-onboarding")) {
-        val step = draft.step
-        val catalog = draft.catalog
-        val pinActions = step == 1 && !catalog?.installed.isNullOrEmpty() && maxHeight >= 300.dp
-        val twoColumns = maxWidth >= 600.dp && (catalog?.installed?.size ?: 0) > 4
-        val pageScroll = rememberScrollState()
-        val page = if (pinActions) Modifier else Modifier.verticalScroll(pageScroll).heightIn(min = maxHeight)
-        Box(Modifier.fillMaxSize().then(page).padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                val role = if (step == 2) CloudModelUse.Chat else CloudModelUse.Execution
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (step == 1) model.t("登录你要使用的智能体", "Sign in to the agent you want to use") else model.cloudTitle(role),
-                        style = MaterialTheme.typography.headlineMedium, color = linear.ink)
-                    when (step) {
-                        1 -> Guidance(model.t("与派派对话或者云端执行任务时使用", "Used for chatting with Pai and running cloud tasks."))
-                        2 -> Guidance(model.t("对话建议选响应快、性价比均衡的模型——平时和派派聊想法、拆任务更顺手，后续随时可在云电脑页修改。",
-                            "Choose a fast, balanced model for chat — great for daily conversations and planning. You can change this anytime in Cloud Computer."))
-                        3 -> Guidance(model.t("执行工作建议选能力更强的旗舰模型——写代码、排障和长链路工具操作更稳妥，后续随时可在云电脑页修改。",
-                            "Choose a stronger flagship model for task execution — more reliable for coding, debugging, and multi-step work. You can change this anytime in Cloud Computer."))
-                    }
-                }
-                if (catalog == null) CloudLoading(model, draft)
-                else if (step == 1) {
-                    if (catalog.installed.isEmpty()) {
-                        Guidance(model.t("暂没有可登录的智能体。", "No agents are available to sign in."))
-                        CloudRetry(model, draft)
-                    } else {
-                        CloudAgentList(
-                            catalog.installed, modifier = if (pinActions) Modifier.weight(1f, fill = false) else Modifier,
-                            twoColumns = twoColumns, scrollable = pinActions, signIn = model.t("登录", "Sign in")
-                        ) { agent ->
-                            draft.preferred = agent.engine
-                            if (agent.loggedIn) draft.apply(catalog, onboarding = true, resetChoices = true)
-                            else draft.login = CloudDraft.LoginTarget(agent.engine)
-                        }
-                    }
-                } else {
-                    ModelFields(model, role, catalog, if (step == 2) draft.chat else draft.exec, !draft.saving) {
-                        if (step == 2) draft.chat = it else draft.exec = it
-                    }
-                }
-                if (catalog != null && catalog.loggedIn.isNotEmpty() && catalog.selectable.isEmpty()) {
-                    Guidance(model.t("已登录的智能体暂无可用模型。", "Signed-in agents don’t have any available models yet."))
-                    CloudRetry(model, draft)
-                }
-                CloudError(draft.error)
-                val canAdvance = when (step) {
-                    1 -> catalog?.selectable?.isNotEmpty() == true
-                    2 -> catalog?.validated(draft.chat) != null
-                    else -> catalog?.validated(draft.chat) != null && catalog.validated(draft.exec) != null
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LinearSecondaryButton(
-                        { if (step == 1) model.logout() else draft.step-- },
-                        Modifier.weight(1f).heightIn(min = 48.dp).testTag(if (step == 1) "cloud-sign-out" else "cloud-back"),
-                        enabled = !draft.saving, contentPadding = PaddingValues(8.dp)
-                    ) {
-                        Text(if (step == 1) model.t("退出登录", "Sign out") else model.t("上一步", "Back"), maxLines = 1)
-                    }
-                    LinearPrimaryButton(
-                        { if (step < 3) draft.step++ else complete() },
-                        Modifier.weight(2f).heightIn(min = 48.dp).testTag("cloud-next"),
-                        enabled = canAdvance && !draft.saving
-                    ) {
-                        if (draft.saving) CircularProgressIndicator(Modifier.size(14.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
-                        Text(if (step == 3) model.t("开始使用", "Get Started") else model.t("下一步", "Next"), maxLines = 1)
-                    }
+    val step = draft.step
+    val catalog = draft.catalog
+    val canAdvance = when (step) {
+        1 -> catalog?.selectable?.isNotEmpty() == true
+        2 -> catalog?.validated(draft.chat) != null
+        else -> catalog?.validated(draft.chat) != null && catalog.validated(draft.exec) != null
+    }
+    CloudWizardFrame(model, step, catalog?.installed?.size ?: 0, canAdvance, draft.saving,
+        back = { if (step == 1) model.logout() else draft.step-- },
+        next = { if (step < 3) draft.step++ else complete() }) { layout ->
+        if (catalog == null) CloudLoading(model, draft)
+        else if (step == 1) {
+            if (catalog.installed.isEmpty()) {
+                Guidance(model.t("暂没有可登录的智能体。", "No agents are available to sign in."))
+                CloudRetry(model, draft)
+            } else {
+                CloudAgentTiles(model, catalog.installed, layout) { agent ->
+                    draft.preferred = agent.engine
+                    if (agent.loggedIn) draft.apply(catalog, onboarding = true, resetChoices = true)
+                    else draft.login = CloudDraft.LoginTarget(agent.engine)
                 }
             }
+        } else {
+            val role = if (step == 2) CloudModelUse.Chat else CloudModelUse.Execution
+            ModelFields(model, role, catalog, if (step == 2) draft.chat else draft.exec, !draft.saving, onboarding = true) {
+                if (step == 2) draft.chat = it else draft.exec = it
+            }
         }
+        if (catalog != null && catalog.loggedIn.isNotEmpty() && catalog.selectable.isEmpty()) {
+            Guidance(model.t("已登录的智能体暂无可用模型。", "Signed-in agents don’t have any available models yet."))
+            CloudRetry(model, draft)
+        }
+        CloudError(draft.error)
     }
 }
 
@@ -352,59 +318,32 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
 }
 
 @Composable
-private fun CloudAgentList(
-    agents: List<CloudAgent>, modifier: Modifier = Modifier, twoColumns: Boolean = false,
-    scrollable: Boolean = false, signIn: String? = null, choose: (CloudAgent) -> Unit
-) {
-    val columns = if (twoColumns) 2 else 1
-    Surface(modifier.fillMaxWidth(), shape = LinearTokens.lg, border = linearBorder, color = linear.panel) {
-        Column(if (scrollable) Modifier.verticalScroll(rememberScrollState()).testTag("cloud-agent-scroll") else Modifier) {
-            agents.chunked(columns).forEachIndexed { index, agentsInRow ->
-                if (index > 0) HorizontalDivider(color = linear.border)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    agentsInRow.forEachIndexed { column, agent ->
-                        if (column > 0) VerticalDivider(Modifier.height(44.dp), color = linear.border)
-                        Row(Modifier.weight(1f).heightIn(min = 44.dp).testTag("cloud-engine-${agent.engine.wire}")
-                            .clickable(role = Role.Button) { choose(agent) }.padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("›_", color = linear.muted, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                            Text(agent.name, Modifier.weight(1f), color = linear.ink, fontWeight = FontWeight.Medium, maxLines = 1)
-                            when {
-                                agent.loggedIn -> Text("✓", color = linear.success)
-                                signIn != null -> Text(signIn, color = linear.link, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                else -> Text("›", color = linear.muted)
-                            }
-                        }
-                    }
-                    if (agentsInRow.size < columns) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCatalog, selection: CloudSelection?, enabled: Boolean, change: (CloudSelection) -> Unit) {
+private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCatalog, selection: CloudSelection?,
+                        enabled: Boolean, onboarding: Boolean = false, change: (CloudSelection) -> Unit) {
     val agent = catalog.selectable.firstOrNull { it.engine.wire == selection?.engine }
     val variant = agent?.models?.firstOrNull { it.id == selection?.model }
     val levels = variant?.supported_thinking_levels.orEmpty()
     val prefix = if (role == CloudModelUse.Chat) "cloud-chat" else "cloud-exec"
     fun level(value: String): String = thinkingLabel(value, model.display.english()).takeIf { it != "—" }
         ?: model.t("档位 ${levels.indexOf(value) + 1}", "Level ${levels.indexOf(value) + 1}")
-    Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, border = linearBorder, color = linear.panel) {
-        Column {
-            ModelOption(model.t("智能体", "Agent"), agent?.name ?: model.t("请选择", "Select"), prefix + "-engine", enabled,
+    val card = if (onboarding) Modifier.testTag("cloud-model-card") else Modifier
+    Surface(card.fillMaxWidth(), shape = if (onboarding) RoundedCornerShape(14.dp) else LinearTokens.lg,
+        border = linearBorder, color = if (onboarding) linear.cloudCard else linear.panel,
+        shadowElevation = if (onboarding) 2.dp else 0.dp) {
+        Column(if (onboarding) Modifier.padding(20.dp) else Modifier,
+            verticalArrangement = Arrangement.spacedBy(if (onboarding) 14.dp else 0.dp)) {
+            ModelOption(model.t("智能体", "Agent"), agent?.name ?: model.t("请选择", "Select"), prefix + "-engine", enabled, onboarding,
                 catalog.selectable.map { it.name to (it.engine.wire == selection?.engine) }) { index ->
                 catalog.selection(role, catalog.selectable[index])?.let(change)
             }
             if (agent != null) {
-                HorizontalDivider(color = linear.border)
-                ModelOption(model.t("模型", "Model"), variant?.name ?: model.t("请选择", "Select"), prefix + "-model", enabled,
+                if (!onboarding) HorizontalDivider(color = linear.border)
+                ModelOption(model.t("模型", "Model"), variant?.name ?: model.t("请选择", "Select"), prefix + "-model", enabled, onboarding,
                     agent.models.map { it.name to (it.id == selection?.model) }) { index -> change(agent.selection(agent.models[index], selection?.thinking)) }
             }
             if (levels.isNotEmpty() && selection != null) {
-                HorizontalDivider(color = linear.border)
-                ModelOption(model.t("思考强度", "Thinking"), level(selection.thinking), prefix + "-thinking", enabled,
+                if (!onboarding) HorizontalDivider(color = linear.border)
+                ModelOption(model.t("思考强度", "Thinking"), level(selection.thinking), prefix + "-thinking", enabled, onboarding,
                     levels.map { level(it) to (it == selection.thinking) }) { index -> change(selection.copy(thinking = levels[index])) }
             }
         }
@@ -412,16 +351,23 @@ private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCata
 }
 
 @Composable
-private fun ModelOption(label: String, value: String, tag: String, enabled: Boolean, options: List<Pair<String, Boolean>>, choose: (Int) -> Unit) {
+private fun ModelOption(label: String, value: String, tag: String, enabled: Boolean, onboarding: Boolean,
+                        options: List<Pair<String, Boolean>>, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag(tag)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (onboarding) Text(label, color = linear.muted, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
+        val field = if (onboarding) Modifier.background(linear.panel, LinearTokens.md).border(linearBorder, LinearTokens.md) else Modifier
+        Row(Modifier.fillMaxWidth().heightIn(min = if (onboarding) 40.dp else 44.dp).testTag(tag).then(field)
+            .semantics { if (onboarding) contentDescription = label }
             .clickable(enabled = enabled, role = Role.Button) { expanded = true }.padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = linear.muted, style = MaterialTheme.typography.bodySmall)
+            if (!onboarding) Text(label, color = linear.muted, style = MaterialTheme.typography.bodySmall)
             Text(value, Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodySmall,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("⌄", color = linear.muted)
+                fontSize = if (onboarding) 13.5.sp else MaterialTheme.typography.bodySmall.fontSize,
+                textAlign = if (onboarding) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onboarding) LineIcon("M6 9L12 15L18 9", 14.dp, linear.secondary, 2f)
+            else Text("⌄", color = linear.muted)
         }
         LinearDropdownMenu(expanded && enabled, { expanded = false }) {
             options.forEachIndexed { i, (title, selected) ->
@@ -608,7 +554,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
                     val session = state.session
                     val browser = session?.browserUrl
                     when {
-                        state.engine == null -> CloudAgentList(agents) { start(it.engine) }
+                        state.engine == null -> CloudAgentTiles(model, agents, CloudWizardLayout(0.dp, agents.size)) { start(it.engine) }
                         session != null && browser != null -> {
                             session.instructions?.let { Guidance(model.t(it.zh, it.en)) }
                             val code = session.deviceCode
