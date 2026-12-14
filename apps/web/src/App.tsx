@@ -967,25 +967,42 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (collapsed !== collapsedState) setCollapsedState(collapsed);
   }, [collapsed, collapsedState]);
   const collapsedIds = new Set(collapsed.map(s => s.session_id));
-  const visibleSessions = allSessions.filter(s => !collapsedIds.has(s.session_id) && (!s.connector_kind || !s.closed_at || openedTabs.includes(s.session_id)));
-  const pendingClose = allSessions.find(s => s.session_id === pendingCloseId);
-  // Every member shares the same 24-hour history cutoff; expire locally without network polling.
-  const [sidebarTick, setSidebarTick] = useState(0);
-  const sidebar = sidebarSessions(visibleSessions);
-  // Explicitly reopened historical conversations stay reachable while their tabs are open.
-  const recentIds = new Set(sidebar.map(s => s.session_id));
-  sidebar.push(...recentSessions(visibleSessions.filter(s => openedTabs.includes(s.session_id) && !recentIds.has(s.session_id))));
-  const expirationKey = allSessions.filter(s => !s.has_unread && !s.needs_you && s.status !== "running").map(s => s.last_message_at).join("|");
+  // An empty compose slot belongs only to the current view. An upload reservation
+  // may already exist in the workspace; it must not take a second sidebar slot.
+  const temporaryChats = drafts.values();
+  const validDrafts = new Set<ChatDraft>();
+  const draftByBot = new Map<string, ChatDraft>();
+  for (const draft of temporaryChats) {
+    const attachments = attachmentDrafts.forScope({
+      user_id: draft.accountScope, bot_id: draft.botId, session_id: draft.draftSessionId,
+    });
+    if (!drafts.hasContent(draft, attachments)) continue;
+    validDrafts.add(draft);
+    // A separate delegated chat must not replace an earlier unsent draft.
+    if (!draftByBot.has(draft.botId)) draftByBot.set(draft.botId, draft);
+  }
   useEffect(() => {
-    const now = Date.now(), expires = expirationKey.split("|").map(v => Date.parse(v) + 24 * 60 * 60 * 1000 + 1).filter(v => v > now);
-    if (!expires.length) return;
-    const timer = setTimeout(() => setSidebarTick(v => v + 1), Math.min(...expires) - now);
-    return () => clearTimeout(timer);
-  }, [expirationKey, sidebarTick]);
+    for (const draft of temporaryChats) {
+      if (page === "bots" && draft.draftSessionId === sessionId) continue;
+      if (!draft.submitting && !validDrafts.has(draft)) drafts.remove(draft);
+    }
+  });
+
+  const visibleSessions = allSessions.filter(s => !drafts.byId(s.session_id) && !collapsedIds.has(s.session_id) &&
+    (!s.connector_kind || !s.closed_at || openedTabs.includes(s.session_id)));
+  const pendingClose = allSessions.find(s => s.session_id === pendingCloseId);
+  const sessionsByBot = new Map<string, Session[]>();
+  for (const s of visibleSessions) {
+    const group = sessionsByBot.get(s.bot_id) ?? [];
+    group.push(s);
+    sessionsByBot.set(s.bot_id, group);
+  }
+  const sidebar = [...sessionsByBot].flatMap(([id, rows]) => sidebarSessions(rows, draftByBot.has(id)));
   const selectedSession = sessions.find((s) => s.session_id === sessionId);
   const activeDraft=bot&&sessionId?drafts.byId(sessionId):undefined;
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
-  const session = sessionId === null ? defaultSession(visibleSessions.filter(s => s.bot_id === bot?.bot_id)) : selectedSession??draftSession;
+  const visibleMemberSessions = sessionsByBot.get(bot?.bot_id ?? "") ?? [];
+  const session = sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
   useEffect(()=>{
     if(!draftSession||state?.offline)return;
     const controller=new AbortController();
@@ -1020,11 +1037,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         ? previewMemorySaveSample(previewMemoryMode, session.session_id, lang)
         : undefined)
     : undefined;
-  // Draft tabs stay reachable without inserting synthetic rows into durable history.
+  // Keep explicitly opened history in the tab strip without expanding the sidebar budget.
   const openTabs = sidebar.filter(s => s.bot_id === bot?.bot_id);
-  const memberDrafts=drafts.values().filter(d=>d.botId===bot?.bot_id);
-  const draftIds=memberDrafts.map(d=>d.draftSessionId);
-  const titleTabs=[...openTabs.filter(s=>!draftIds.includes(s.session_id)),...memberDrafts.map(d=>d.session)];
+  const shortcutIds = new Set(openTabs.map(s => s.session_id));
+  openTabs.push(...recentSessions(visibleMemberSessions.filter(s => openedTabs.includes(s.session_id) && !shortcutIds.has(s.session_id))));
+  const memberDrafts = temporaryChats
+    .filter(d => d.botId === bot?.bot_id && (d === activeDraft || validDrafts.has(d)))
+    .map(d => validDrafts.has(d) ? {...d.session, title:lang === "zh" ? "草稿" : "Draft"} : d.session);
+  const draftIds = memberDrafts.map(s => s.session_id);
+  const titleTabs = [...openTabs, ...memberDrafts];
   const previousTabs = useRef<{bot?: string; ids: string[]}>({ids: []});
   useEffect(() => {
     if (!state?.account || showCloudSetup) return;
@@ -1049,7 +1070,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (session && !draftSession && !collapsedIds.has(session.session_id) && !valid.includes(session.session_id)) valid.push(session.session_id);
     if (valid.length !== openedTabs.length || valid.some((id, i) => id !== openedTabs[i])) setOpenedTabs(valid);
     previousTabs.current = {bot: bot?.bot_id, ids: openTabs.map(s => s.session_id)};
-  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, sidebarTick, showCloudSetup]);
+  }, [state, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, showCloudSetup]);
   useEffect(() => {
     const listener = () => setDocumentVisible(!document.hidden);
     document.addEventListener("visibilitychange", listener);
@@ -1151,14 +1172,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   // Project navigation selects the member and restores its pending new chat first.
   const selectBot = (id: string) => {
-    setMessageJump(undefined);
+    const owner = state?.bots.find(b => b.bot_id === id);
+    if (!owner || owner.deleting_at) return;
     closeProject();
-    setBotId(id);
     expandBot(id);
-    setSessionId(drafts.get(id)?.draftSessionId || sidebar.find(s => s.bot_id === id)?.session_id || "");
-    setPage("bots");
-    setDrawer(false);
-    if (overlayPanel) setPanel(false);
+    const target = draftByBot.get(id)?.draftSessionId ?? sidebar.find(s => s.bot_id === id)?.session_id;
+    if (target) selectSession(target, id);
+    else void newSession(owner);
   };
   const selectSession = (id: string, owner = allSessions.find(s => s.session_id === id)?.bot_id) => {
     setMessageJump(undefined);
@@ -1191,7 +1211,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   async function navigateSearchHit(hit: SearchHit, signal: AbortSignal) {
     const epoch = authEpoch.current, account = state?.account?.user_id;
     // The forced snapshot refresh includes complete transcripts, even beyond
-    // the sidebar's 24-hour window or a closed connector. Revalidate against
+    // the sidebar shortcuts or a closed connector. Revalidate against
     // the owner's current projection on every click; never create a chat.
     const options = hit.group === "projects"
       ? {domains:["projects", "groups"], signal}
@@ -1295,13 +1315,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(!forBot||forBot.deleting_at)return;
     activateDraft(forBot.bot_id);
   }
-  function shouldResumeDraft(id:string) {
-    const draft=drafts.get(id);
-    return Boolean(draft&&(session?.session_id!==draft.draftSessionId||drawer));
+  function draftStatus(id:string) {
+    const draft = draftByBot.get(id);
+    if (!draft) return undefined;
+    return session?.session_id === draft.draftSessionId && !drawer ? "active" : "resume";
   }
   function clickBot(b: Bot) {
-    const draft=drafts.get(b.bot_id);
-    if(draft && shouldResumeDraft(b.bot_id)) {expandBot(b.bot_id);showDraft(draft);}
+    const draft = draftByBot.get(b.bot_id);
+    if (draft && draftStatus(b.bot_id) === "resume") {expandBot(b.bot_id);showDraft(draft);}
     else if (sidebar.some(s => s.bot_id === b.bot_id)) toggleBot(b.bot_id);
     else void newSession(b);
   }
@@ -1353,16 +1374,18 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
     // Sequential admission avoids contending for this account’s storage lease.
     // A failed transfer must not discard previously completed references.
-    for(const file of documents){
-      if(epoch!==authEpoch.current||draft&&!drafts.isCurrent(draft))return;
-      try {
+    if (draft) drafts.update(draft, {uploadingFiles:true});
+    try {
+      for (const file of documents) {
+        if (epoch!==authEpoch.current || draft && !drafts.isCurrent(draft)) return;
         const ref=await uploadDeviceFile(file,{state,lang,bot_id:scope.bot_id,session_id:id,api,transfers:nodeApi,prepare});
         if(epoch!==authEpoch.current||slot.add([ref])===undefined)return;
-      } catch (cause) {
-        // uploadDeviceFile translates failures before returning to the workspace.
-        if (epoch===authEpoch.current) noticeError(cleanClientError(cause,lang));
-        return;
       }
+    } catch (cause) {
+      // uploadDeviceFile translates failures before returning to the workspace.
+      if (epoch===authEpoch.current) noticeError(cleanClientError(cause,lang));
+    } finally {
+      if (draft) drafts.update(draft, {uploadingFiles:false});
     }
   }
   async function send(
@@ -1714,7 +1737,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             setText:text=>drafts.update(activeDraft,{text}),defaults:chatDefaults,
           }:session?drafts.composer(session.session_id):undefined}
           localFileDraft={session?drafts.localFiles(session.session_id):undefined}
-          newDrafts={memberDrafts.map(d=>d.session)}
+          newDrafts={memberDrafts}
           sessions={sessions}
           selectSession={selectSession}
           newSession={() => void newSession()}
@@ -1850,7 +1873,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       select={select}
       selectGroup={selectGroup}
       expandedBots={expandedBots}
-      shouldResumeDraft={shouldResumeDraft}
+      draftStatus={draftStatus}
       clickBot={clickBot}
       selectSession={selectSession}
       newSession={newSession}

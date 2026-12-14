@@ -59,7 +59,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
               if (!owner) return null;
               const active = session.session_id === activeSessionId;
               const temporary=temporarySessionIds.includes(session.session_id);
-              const title=temporary?(zh?"草稿":"Draft"):sessionDisplayTitle(session,lang);
+              const title=sessionDisplayTitle(session,lang);
               return <div className={`session-tab${active ? " active" : ""}${session.has_unread ? " unread" : ""}`} key={session.session_id} data-temporary={temporary||undefined} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}>
                 <button type="button" role="tab" aria-selected={active} aria-label={`${memberDisplayName(owner,lang)} · ${title}`} className="session-tab-select" onClick={() => selectSession(session.session_id)}>
                   {!temporary&&<SessionStatusRing session={session} lang={lang} />}

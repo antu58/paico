@@ -126,7 +126,7 @@ async function verify(page, platform, width, theme, lang) {
   assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),draftId);
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.length),storedCount);
   await shot("temporary-chat");
-  await btn(page,mobile?t("关闭会话","Close chat"):t("关闭会话 草稿","Close chat Draft")).click();
+  await btn(page,mobile?t("关闭会话","Close chat"):t("关闭会话 新会话","Close chat New chat")).click();
   const nav=loc(mobile?".mobile-nav":".rail");
   await btn(nav,t("设备","Devices")).click();
   await loc(".context-sidebar:visible .device-node-card").filter({hasText:"MacBook Pro"}).click();

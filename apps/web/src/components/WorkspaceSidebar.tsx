@@ -118,7 +118,7 @@ export function WorkspaceSidebar({
   select,
   selectGroup,
   expandedBots,
-  shouldResumeDraft,
+  draftStatus,
   clickBot,
   selectSession,
   newSession,
@@ -143,7 +143,7 @@ export function WorkspaceSidebar({
   select: (page: Page, id: string) => void;
   selectGroup: (id: string) => void;
   expandedBots: ReadonlySet<string>;
-  shouldResumeDraft: (botId:string)=>boolean;
+  draftStatus: (botId:string)=>"active"|"resume"|undefined;
   clickBot: (bot: Bot) => void;
   selectSession: (id: string) => void;
   newSession: (bot: Bot) => Promise<void>;
@@ -156,7 +156,8 @@ export function WorkspaceSidebar({
 }) {
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
-    const resume=shouldResumeDraft(b.bot_id);
+    const draft=draftStatus(b.bot_id);
+    const resume=draft==="resume";
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
     const hasShortcuts = ownSidebarSessions.length > 0;
     const expanded = hasShortcuts && expandedBots.has(b.bot_id);
@@ -187,8 +188,8 @@ export function WorkspaceSidebar({
             </span>
             <span className="list-row-text">
               <strong>{name}</strong>
-              {resume && <span className="sidebar-fold-count">{zh?"草稿":"Draft"}</span>}
-              {!resume && !expanded && hasShortcuts && <span className="sidebar-fold-count">{ownSidebarSessions.length}</span>}
+              {draft && <span className="sidebar-fold-count">{zh?"草稿":"Draft"}</span>}
+              {!draft && !expanded && hasShortcuts && <span className="sidebar-fold-count">{ownSidebarSessions.length}</span>}
             </span>
             {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
           </button>

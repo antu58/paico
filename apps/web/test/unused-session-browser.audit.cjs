@@ -30,8 +30,9 @@ async function verify(page,width,theme,lang){
      canvas.getContext("2d").drawImage(img,0,0,64,64);
      return canvas.toDataURL();
    };
-   const link=document.querySelector('link[rel="icon"][media]');
-   return matchMedia(link.media).matches===(theme==="dark") &&
+   const link=document.querySelector('link[data-app-favicon]');
+   return matchMedia('(prefers-color-scheme: dark)').matches===(theme==="dark") &&
+     link.href.endsWith(`/icon-${theme}.svg`) &&
      await pixels("favicon.svg")===await pixels(`icon-${theme}.svg`);
  },theme),"favicon must render the official system appearance");
  const loc=s=>page.locator(s),btn=(name,scope=page)=>scope.getByRole("button",{name,exact:true});
@@ -51,8 +52,14 @@ async function verify(page,width,theme,lang){
  const roundTrip=async()=>{await btn(t("项目","Projects"),nav).click();await btn(t("对话","Chats"),nav).click();};
  await openHistory();await input().fill("History unsent");await roundTrip();
  assert.equal(await input().inputValue(),"History unsent");
- await create().click();const id=await selected();assert.match(id,/^[0-9a-f]{32}$/);
- await roundTrip();await create().click();assert.equal(await selected(),id); // Empty slot is occupied too.
+ await create().click();const empty=await selected();assert.match(empty,/^[0-9a-f]{32}$/);
+ await input().fill("   ");
+ const currentTitle=loc(mobile?".session-select option:checked":".session-tab.active .session-tab-title");
+ assert.equal(await currentTitle.textContent(),t("新会话","New chat"));
+ await roundTrip();await create().click();const id=await selected();assert.notEqual(id,empty);
+ assert.equal(await input().inputValue(),"");
+ await input().fill("x");assert.equal(await currentTitle.textContent(),t("草稿","Draft"));
+ await input().fill("");assert.equal(await currentTitle.textContent(),t("新会话","New chat"));
  await input().fill(t("未发送的草稿","Unsent draft"));
  await create().click();assert.equal(await selected(),id);
  assert.equal(await loc("[data-testid=composer-model-status]").count(),0);
@@ -72,7 +79,7 @@ async function verify(page,width,theme,lang){
  assert.equal(await loc(".bot-panel").getByText(t("新会话","New chat"),{exact:true}).count(),0);
  assert.equal(await loc(".bot-panel").getByText(/重置为空闲|Reset to idle/i).count(),0);
  await shot("history-excludes-draft");await page.keyboard.press("Escape");await loc(".bot-panel").waitFor({state:"detached"});
- // Switch same member then another member with no recent visible session.
+ // Switch same member then another member with no history.
  await openHistory();
  assert.equal(await input().inputValue(),"History unsent");
  if(!mobile)assert.equal(await loc(".session-tab[data-temporary=true]").count(),1);
@@ -93,7 +100,7 @@ async function verify(page,width,theme,lang){
  assert.equal(await selected(),"");assert.equal(await input().count(),0);await shot("guide");
  await loc(".chat-scroll .empty .primary").click();assert.notEqual(await selected(),other);assert.equal(await input().inputValue(),"");
  // Confirm search only sees durable state.
- await openHistory();await create().click();
+ await openHistory();await create().click();const firstSend=await selected();
  if(mobile)await btn(t("搜索","Search"),loc(".mobile-nav")).click();
  else await btn(t("全局搜索","Global search")).click();
  await loc("dialog.global-search input[role=combobox]").fill(t("未发送的草稿","Unsent draft"));
@@ -101,11 +108,11 @@ async function verify(page,width,theme,lang){
  assert.equal(await loc("dialog.global-search [data-search-hit]").count(),0);
  await page.keyboard.press("Escape");
  await input().fill(t("首轮消息226","First message 226"));await btn(t("发送消息","Send message")).click();
- await page.waitForFunction(id=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.some(s=>s.session_id===id&&s.messages.some(m=>m.role==="user")),id);
+ await page.waitForFunction(id=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.some(s=>s.session_id===id&&s.messages.some(m=>m.role==="user")),firstSend);
  await page.waitForFunction(()=>!document.querySelector(".session-tab[data-temporary=true]"));
- assert.equal(await selected(),id);await shot("promoted");
+ assert.equal(await selected(),firstSend);await shot("promoted");
  await input().fill(t("第二条消息","Second message"));await btn(t("发送消息","Send message")).click();
- await page.waitForFunction(id=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.find(s=>s.session_id===id)?.messages.filter(m=>m.role==="user").length===2,id);
+ await page.waitForFunction(id=>JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.find(s=>s.session_id===id)?.messages.filter(m=>m.role==="user").length===2,firstSend);
  // Upload shell: picker cancel and invalid selection do not change history.
  await create().click();const upload=await selected(),count=(await snapshot()).sessions.length;
  let [chooser]=await Promise.all([page.waitForEvent("filechooser"),btn(t("添加附件","Add attachment")).click()]);

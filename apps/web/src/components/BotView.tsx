@@ -78,7 +78,7 @@ import { isChatImage } from "../api/deviceFiles";
 import { attachmentErrorMessage, imageMimeTypes, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
-import type { LocalFileDraft } from "../api/chatDrafts";
+import { hasDraftContent, type LocalFileDraft } from "../api/chatDrafts";
 import type { ChatFileSelection } from "../desktop";
 import { MemberConnectors } from "./MemberConnectors";
 import type { MemberConnectorApi } from "../api/types";
@@ -638,7 +638,7 @@ export function BotView({
   const localNode=desktop?state.nodes.find(node=>node.local):undefined;
   const localFiles=localFileDraft?.files??[];
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
-  const hasDraft=Boolean(input.trim())||attachmentDrafts.length>0||localFiles.length>0;
+  const hasDraft=hasDraftContent(input,attachmentDrafts,localFiles);
   const canSend=!composerDisabled&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   async function runSelection(action:()=>Promise<void>) {
     if(composerDisabled||!session)return;
@@ -767,7 +767,7 @@ export function BotView({
             onChange={(e) => selectSession(e.target.value)}
           >
             {!session && <option value="">{lang==="zh"?"空白新会话":"New chat"}</option>}
-            {newDrafts.map(d=><option key={d.session_id} value={d.session_id}>{lang==="zh"?"草稿":"Draft"}</option>)}
+            {newDrafts.map(d=><option key={d.session_id} value={d.session_id}>{sessionDisplayTitle(d,lang)}</option>)}
             {sessions.filter(s=>!newDrafts.some(d=>d.session_id===s.session_id)).map((s) => (
               <option value={s.session_id} key={s.session_id}>
                 {[sessionDisplayTitle(s,lang), sessionChannelLabel(s,lang)].filter(Boolean).join(" · ")}

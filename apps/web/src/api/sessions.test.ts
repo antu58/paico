@@ -6,11 +6,10 @@ import {
   sidebarSessionStatus,
   chatMessages,
   needsDeleteConfirmation,
-  sidebarSessions as sidebar,
+  sidebarSessions,
 } from "./sessions";
 const now = Date.parse("2026-12-05T16:00:00Z");
 const hour = 3600_000;
-const sidebarSessions=(sessions:ReturnType<typeof session>[])=>sidebar(sessions,now);
 function session(
   session_id: string,
   ageHours: number,
@@ -42,7 +41,6 @@ describe("ordinary session priority", () => {
       "unread-4",
       "running-1",
       "running-3",
-      "read-0",
     ]);
     expect(ids(sessions)).toEqual([
       "read-0",
@@ -65,7 +63,6 @@ describe("ordinary session priority", () => {
       "attention-new",
       "attention-old",
       "running",
-      "read",
     ]);
   });
   it("does not clip any attention-needed conversations", () => {
@@ -78,7 +75,6 @@ describe("ordinary session priority", () => {
       "a2",
       "a3",
       "a4",
-      "read",
     ]);
   });
   it("does not clip five unread sessions including a four-day-old one", () => {
@@ -93,25 +89,31 @@ describe("ordinary session priority", () => {
           session("running", 1, "running"),
         ]),
       ),
-    ).toEqual(["u0", "u1", "u2", "u3", "u4", "running","read"]);
+    ).toEqual(["u0", "u1", "u2", "u3", "u4", "running"]);
   });
-  it("keeps all recent read histories with old unread sessions", () => {
-    expect(
-      ids(
-        sidebarSessions(
-          [3, 1, 4, 2]
-            .map((age) => session(`h${age}`, age))
-            .concat(session("unread", 96, "idle", true)),
-        ),
-      ),
-    ).toEqual(["unread", "h1", "h2", "h3","h4"]);
+  const priority = [
+    session("unread", 140, "running", true, true),
+    session("running", 130, "running"),
+    session("attention", 90, "idle", false, true),
+    session("running2", 131, "running"),
+    session("running3", 132, "running"),
+  ];
+  const history = [6, 3, 2, 5, 1, 4].map(day => session(`h${day}`, day * 24 + 1));
+  it.each([
+    [0, ["h1", "h2", "h3", "h4"]],
+    [2, ["unread", "running", "h1", "h2"]],
+    [4, ["unread", "attention", "running", "running2"]],
+    [5, ["unread", "attention", "running", "running2", "running3"]],
+  ] as const)("fills from days-old history after %i priority chats", (count, expected) => {
+    const input = [...history.slice(count ? 1 : 0), ...priority.slice(0, count)];
+    expect(ids(sidebarSessions(input))).toEqual(expected);
   });
-  it("hides ordinary read history older than 24 hours", () => {
-    expect(
-      ids(
-        sidebarSessions([25,24,7,4,2,1,3].map((age) => session(`h${age}`, age))),
-      ),
-    ).toEqual(["h1", "h2", "h3", "h4","h7","h24"]);
+  it("counts a visible draft once and never clips priority chats", () => {
+    expect(ids(sidebarSessions(history, true))).toEqual(["h1", "h2", "h3"]);
+    expect(ids(sidebarSessions([...priority.slice(0, 3), ...history], true)))
+      .toEqual(["unread", "attention", "running"]);
+    expect(ids(sidebarSessions([...priority, ...history], true)))
+      .toEqual(["unread", "attention", "running", "running2", "running3"]);
   });
   it("does not clip running sessions or count a running unread twice", () => {
     const running = Array.from({ length: 6 }, (_, i) =>
@@ -130,51 +132,29 @@ describe("ordinary session priority", () => {
 
 describe("Bot default selection", () => {
   it("opens the newest unread before a running chat, regardless of age", () => {
-    expect(
-      defaultSession(
-        [
-          session("running", 0, "running"),
-          session("old-unread", 99, "idle", true),
-          session("new-unread", 96, "idle", true),
-        ],
-        now,
-      )?.session_id,
-    ).toBe("new-unread");
+    expect(defaultSession([
+      session("running", 0, "running"),
+      session("old-unread", 99, "idle", true),
+      session("new-unread", 96, "idle", true),
+    ])?.session_id).toBe("new-unread");
   });
   it("opens read needs-you before running, regardless of age", () => {
-    expect(
-      defaultSession(
-        [
-          session("read", 0),
-          session("running", 0, "running"),
-          session("old-needs-you", 96, "idle", false, true),
-        ],
-        now,
-      )?.session_id,
-    ).toBe("old-needs-you");
+    expect(defaultSession([
+      session("read", 0),
+      session("running", 0, "running"),
+      session("old-needs-you", 96, "idle", false, true),
+    ])?.session_id).toBe("old-needs-you");
   });
   it("opens the newest running when there are no unread, regardless of age", () => {
-    expect(
-      defaultSession(
-        [
-          session("old-running", 99, "running"),
-          session("new-running", 96, "running"),
-          session("read", 0),
-        ],
-        now,
-      )?.session_id,
-    ).toBe("new-running");
+    expect(defaultSession([
+      session("old-running", 99, "running"),
+      session("new-running", 96, "running"),
+      session("read", 0),
+    ])?.session_id).toBe("new-running");
   });
-  it("opens read history within 24 hours", () => {
-    expect(
-      defaultSession([session("current", 24 - 1 / hour), session("old", 25)], now)
-        ?.session_id,
-    ).toBe("current");
-    expect(defaultSession([session("exactly-24", 24)], now)?.session_id).toBe("exactly-24");
-    expect(
-      defaultSession([session("older", 24 + 1 / hour)], now),
-    ).toBeUndefined();
-    expect(defaultSession([], now)).toBeUndefined();
+  it("opens the newest read history even after three days", () => {
+    expect(defaultSession([session("older", 96), session("latest", 72)])?.session_id).toBe("latest");
+    expect(defaultSession([])).toBeUndefined();
   });
 });
 

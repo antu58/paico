@@ -60,7 +60,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
       make("pattern-running","bot-orange",lang==="zh"?"登录页视觉评审":"Login design review",{status:"running"}),
       make("pattern-attention","bot-orange",lang==="zh"?"全端图标验收确认":"Confirm icon review",{needs_you:true}),
       make("pattern-unread","bot-orange",lang==="zh"?"侧栏统一头像底色":"Sidebar avatar colors",{has_unread:true,unread_count:1}),
-      make("pattern-read","bot-orange",lang==="zh"?"品牌名 PaiCo 同步":"PaiCo naming sync",{},2),
+      make("pattern-read","bot-orange",lang==="zh"?"品牌名 PaiCo 同步":"PaiCo naming sync",{source_bot_id:"bot-secretary",connector_kind:"feishu",connector_id:"connector-feishu"},2),
       make("pattern-source","bot-orange",lang==="zh"?"整理反馈":"Review feedback",{source_bot_id:"bot-secretary",connector_kind:"feishu",connector_id:"connector-feishu"},3),
       make("pattern-agg-att","bot-server",lang==="zh"?"项目计划确认":"Confirm plan",{needs_you:true}),
       make("pattern-agg-run","bot-web-manager",lang==="zh"?"发版清单":"Release list",{background_running:true}),
@@ -80,10 +80,10 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.equal(await main(ella).locator("xpath=..").evaluate(el=>el.classList.contains("selected")),false);
   assert.equal(await main(ella).locator(".sidebar-chevron-slot, .sidebar-chevron, small, .sidebar-fold-count").count(),0);
   assert.equal(await main(orange).getAttribute("aria-expanded"),"false");
-  assert.equal(await main(research).getAttribute("aria-expanded"),null);
+  assert.equal(await main(research).getAttribute("aria-expanded"),"false");
   assert.equal(await main(research).locator(".sidebar-chevron").count(),0);
-  assert.equal(await main(research).locator(".sidebar-chevron-slot, .sidebar-fold-count").count(),0);
-  assert.equal(await main(orange).locator(".sidebar-fold-count").textContent(),"5");
+  assert.equal(await main(research).locator(".sidebar-fold-count").textContent(),"1");
+  assert.equal(await main(orange).locator(".sidebar-fold-count").textContent(),"4");
   const mainStatus = sidebar.locator(".sidebar-member-row [data-status],.sidebar-member-row .sidebar-aggregate,.sidebar-member-row .av-badge");
   assert.equal(await mainStatus.count(),0);
   const original=await selected();
@@ -122,7 +122,8 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.equal(await sidebar.locator(".new-session").count(),0);
   assert.equal(await sidebar.locator(".session-status-ring").count(),0);
   assert.equal(await sidebar.getByText(/^\+?\s*(新会话|New chat)$/).count(),0);
-  const metadata=row(t("整理反馈","Review feedback"));
+  assert.equal(await row(t("整理反馈","Review feedback")).count(),0);
+  const metadata=row(titles[3][0]);
   assert.equal(await metadata.locator(".session-source").count(),1);
   assert.equal(await metadata.locator(".session-channel").count(),1);
   // Every slot must line up with the rightmost header control in both shell
@@ -239,6 +240,8 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   if(mobile)assert.equal(await sidebar.count(),0);
   await input().fill("Keep this draft");
   await openList();
+  assert.equal(await main(manager).locator(".sidebar-fold-count").textContent(),t("草稿","Draft"));
+  await shot("active-draft");
   if(mobile) {
     assert.equal(await main(manager).getAttribute("aria-expanded"),null);
     assert.equal(await main(manager).getAttribute("aria-label"),t("返回项目经理的草稿","Resume draft with Project lead"));
@@ -252,10 +255,13 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.ok(await input().evaluate(e=>e===document.activeElement));
   assert.equal((await stored()).length,count);
   await openList();
-  await main(research).click();
+  if(!touch)await main(research).hover();
+  await compose(research).click();
   const empty=await selected();assert.notEqual(empty,draft);
   assert.ok(await input().evaluate(e=>e===document.activeElement));
+  await input().fill("   ");
   await openList();
+  assert.equal(await main(research).locator(".sidebar-fold-count").textContent(),"1");
   assert.equal(await main(research).locator(".sidebar-chevron").count(),0);
   assert.equal(await pai(research).locator(".sidebar-shortcuts").count(),0);
   if(!touch)await main(research).hover();

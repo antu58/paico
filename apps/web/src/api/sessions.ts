@@ -58,13 +58,13 @@ export function sidebarSessionStatus(session: SidebarStatusSession): SidebarSess
   return "complete-read";
 }
 
-/** Keep active attention states and read sessions updated in the past 24 hours. */
+/** For one Pai, keep every priority chat and fill any remaining slots with history. */
 export function sidebarSessions<
   T extends Pick<
     Session,
     "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
   >,
->(sessions: readonly T[], nowMs = Date.now()): T[] {
+>(sessions: readonly T[], hasDraft = false): T[] {
   const recent = recentSessions(sessions);
   const unread = recent.filter((s) => s.has_unread);
   const attention = recent.filter((s) => !s.has_unread && s.needs_you);
@@ -74,12 +74,9 @@ export function sidebarSessions<
   const history = recent.filter(
     (s) => !s.has_unread && !s.needs_you && s.status !== "running",
   );
-  return [
-    ...unread,
-    ...attention,
-    ...running,
-    ...history.filter(s=>nowMs-Date.parse(s.last_message_at)<=24*60*60*1000),
-  ];
+  const priority = [...unread, ...attention, ...running];
+  const priorityCount = priority.length + Number(hasDraft);
+  return [...priority, ...history.slice(0, Math.max(0, 4 - priorityCount))];
 }
 
 export function needsDeleteConfirmation(
@@ -102,14 +99,8 @@ export function defaultSession<
     Session,
     "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
   >,
->(sessions: readonly T[], nowMs = Date.now()): T | undefined {
-  const first = sidebarSessions(sessions,nowMs)[0];
-  if (!first) return undefined;
-  if (first.status === "running" || first.has_unread || first.needs_you)
-    return first;
-  return nowMs - Date.parse(first.last_message_at) <= 24 * 60 * 60 * 1000
-    ? first
-    : undefined;
+>(sessions: readonly T[]): T | undefined {
+  return sidebarSessions(sessions)[0];
 }
 
 

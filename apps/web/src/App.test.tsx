@@ -56,11 +56,11 @@ function seed() {
     session("Secretary chat", "bot-secretary", hour),
     session("Dev recent", "bot-orange", hour),
     session("Dev previous", "bot-orange", 2 * hour),
-    session("Dev expiring", "bot-orange", 24 * hour - 500),
+    session("Dev older", "bot-orange", 72 * hour),
     session("Dev unread", "bot-orange", 48 * hour, {has_unread: true, unread_count: 1}),
     session("Dev needs you", "bot-orange", 48 * hour, {needs_you: true}),
     session("Dev running", "bot-orange", 48 * hour, {status: "running"}),
-    session("Research history", "bot-research", 48 * hour),
+    session("Research history", "bot-research", 72 * hour),
   ];
   localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
 }
@@ -766,7 +766,7 @@ describe("member connectors", () => {
   const section = () => [...document.querySelectorAll<HTMLElement>(".bot-panel .section")].find(s => ["连接器","Connectors"].includes(s.querySelector("h3")?.textContent || ""))!;
   const row = (name: string) => [...section().querySelectorAll<HTMLElement>(".member-connector")].find(c => c.querySelector("strong")?.textContent === name)!;
   async function info(lang: "zh" | "en" = "zh") {
-    await render(); await click(member("开发派派")); await click(findSession("开发派派","Dev previous"));
+    await render(); await click(member("开发派派")); await click(findSession("开发派派","Dev recent"));
     await click(control(await openDetails(lang), lang === "zh" ? "信息" : "Info"));
     expect(section()).toBeTruthy();
   }
@@ -999,43 +999,47 @@ describe("member sidebar navigation", () => {
     expect(ownList("开发派派")?.querySelectorAll("header, .group-label")).toHaveLength(0);
     expect(heading()).toBe("艾拉");
     expect(selected()).toBe("Secretary chat");
-    await click(findSession("开发派派", "Dev previous"));
+    await click(findSession("开发派派", "Dev recent"));
     expect(heading()).toBe("开发派派");
-    expect(selected()).toBe("Dev previous");
+    expect(selected()).toBe("Dev recent");
     await click(member("开发派派"));
     indicator("开发派派", false);
     expect(ownList("开发派派")).toBeNull();
     expect(ownList("艾拉")).not.toBeNull();
     await click(member("开发派派"));
-    expect(selected()).toBe("Dev previous");
+    expect(selected()).toBe("Dev recent");
     expect(ownList("艾拉")).not.toBeNull();
     expect(ownList("开发派派")).not.toBeNull();
   });
-  it("expires a read session of a non-selected member without hiding active old sessions", async () => {
+  it("fills four shortcuts per Pai and keeps the newest history past the old cutoff", async () => {
+    const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    fixture.sessions.find(s => s.session_id === "Dev recent")!.last_message_at = new Date(Date.now() - 24 * hour + 500).toISOString();
+    fixture.sessions.find(s => s.session_id === "Dev previous")!.last_message_at = new Date(Date.now() - 48 * hour).toISOString();
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     const load = vi.spyOn(api, "load");
     await render();
     await click(member("开发派派"));
-    expect(findSession("开发派派", "Dev expiring")).toBeTruthy();
+    await click(member("研究员"));
     await act(async () => vi.advanceTimersByTimeAsync(501));
-    expect(findSession("开发派派", "Dev expiring")).toBeUndefined();
-    expect(findSession("开发派派", "Dev unread")).toBeTruthy();
-    expect(findSession("开发派派", "Dev needs you")).toBeTruthy();
-    expect(findSession("开发派派", "Dev running")).toBeTruthy();
-    expect(heading()).toBe("艾拉");
+    expect([...ownList("开发派派")!.querySelectorAll(".session-name")].map(row => row.textContent))
+      .toEqual(["Dev unread", "Dev needs you", "Dev running", "Dev recent"]);
+    expect(findSession("研究员", "Research history")).toBeTruthy();
+    expect(findSession("艾拉", "Secretary chat")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
   });
-  it("opens a temporary chat when the member has no visible shortcuts, even with old history", async () => {
+  it("defaults to three-day-old history on entering a Pai from a project", async () => {
     await render();
-    expect(member("研究员").querySelector(".sidebar-chevron")).toBeNull();
-    expect(ownList("研究员")).toBeNull();
-    expect(member("研究员").hasAttribute("aria-expanded")).toBe(false);
-    await click(member("研究员"));
-    expect(member("研究员").hasAttribute("aria-expanded")).toBe(false);
+    await click(titleButton("项目"));
+    await click([...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("个人知识库"))!);
+    await click([...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b => b.textContent?.includes("研究员"))!);
     expect(heading()).toBe("研究员");
-    expect(selected()).toMatch(/^[0-9a-f]{32}$/);
-    expect(storedSessions().some(s=>s.session_id===selected())).toBe(false);
-    expect(ownList("研究员")).toBeNull();
-    expect(ownList("艾拉")).not.toBeNull();
+    expect(selected()).toBe("Research history");
+    expect(tab("Research history").getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector(".session-tab[data-temporary]")).toBeNull();
+    expect(member("研究员").textContent).not.toContain("草稿");
+  });
+  it("opens an empty input when the member has no chats", async () => {
+    await render();
     const empty = member("项目经理");
     expect(member("项目经理").querySelector(".sidebar-chevron")).toBeNull();
     expect(ownList("项目经理")).toBeNull();
@@ -1055,12 +1059,12 @@ describe("member sidebar navigation", () => {
     expect(host.querySelector(".context-sidebar .lucide-panel-right-open")).toBeNull();
     expect(document.querySelector(".bot-panel")).toBeNull();
     await click(member("开发派派"));
-    await click(findSession("开发派派", "Dev previous"));
+    await click(findSession("开发派派", "Dev recent"));
     expect(heading()).toBe("开发派派");
     expect(storedSessions()).toHaveLength(count);
     await click(titleButton("展开派派详情"));
     const panel = document.querySelector(".bot-panel")!;
-    expect(panel.textContent).toContain("Dev previous");
+    expect(panel.textContent).toContain("Dev recent");
     const info = [...panel.querySelectorAll<HTMLButtonElement>(".tabs button")].find(b=>b.textContent === "信息")!;
     await click(info);
     expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe("开发派派");
@@ -1069,7 +1073,7 @@ describe("member sidebar navigation", () => {
     expect(heading()).toBe("开发派派");
     expect(storedSessions()).toHaveLength(count);
     expect(selected()).toMatch(/^[0-9a-f]{32}$/);
-    expect(tab("草稿")?.closest(".session-tab")?.getAttribute("data-temporary")).toBe("true");
+    expect(tab("新会话")?.closest(".session-tab")?.getAttribute("data-temporary")).toBe("true");
   });
   it("uses the compose pen in English without expanding its Pai", async () => {
     localStorage.setItem("skiff.language", "en");
@@ -1093,8 +1097,8 @@ describe("member sidebar navigation", () => {
     expect(ownList("艾拉")?.querySelector(".sidebar-session-row.selected")).not.toBeNull();
     expect(member("艾拉").querySelector(".sidebar-chevron-slot, .sidebar-chevron, small")).toBeNull();
     expect(member("艾拉").title).toContain(previewSeed().bots.find(b=>b.bot_id==="bot-secretary")!.summary);
-    expect(member("开发派派").querySelector(".sidebar-fold-count")?.textContent).toBe("6");
-    expect(member("研究员").querySelector(".sidebar-fold-count")).toBeNull();
+    expect(member("开发派派").querySelector(".sidebar-fold-count")?.textContent).toBe("4");
+    expect(member("研究员").querySelector(".sidebar-fold-count")?.textContent).toBe("1");
     expect(compose("艾拉").querySelector("svg")?.getAttribute("width")).toBe("15");
     await click(member("艾拉"));
     expect(member("艾拉").parentElement!.classList.contains("selected")).toBe(true);
@@ -1117,13 +1121,13 @@ describe("member sidebar navigation", () => {
     expect(row.classList.contains("selected")).toBe(false);
     expect(findSession("开发派派","Dev recent").classList.contains("selected")).toBe(true);
     expect(document.activeElement).not.toBe(input());
-    await click(member("研究员"));
+    await click(member("项目经理"));
     const empty=selected();
-    expect(member("研究员").parentElement!.classList.contains("selected")).toBe(true);
+    expect(member("项目经理").parentElement!.classList.contains("selected")).toBe(true);
     expect(document.activeElement).toBe(input());
-    await click(compose("研究员"));
+    await click(compose("项目经理"));
     expect(selected()).toBe(empty);
-    expect(member("研究员").querySelector(".sidebar-chevron")).toBeNull();
+    expect(member("项目经理").querySelector(".sidebar-chevron")).toBeNull();
     expect(storedSessions()).toHaveLength(count);
   });
   it("preserves navigation from the project details drawer", async () => {
@@ -1152,10 +1156,10 @@ describe("member sidebar navigation", () => {
     await render();
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(mutate).toHaveBeenCalledWith({type:"session.read", session_id:"Secretary chat"});
-    await click(member("研究员"));
-    expect(heading()).toBe("研究员");const draft=selected();
+    await click(member("项目经理"));
+    expect(heading()).toBe("项目经理");const draft=selected();
     await act(async () => { releaseRead(); await vi.advanceTimersByTimeAsync(50); });
-    expect(heading()).toBe("研究员");
+    expect(heading()).toBe("项目经理");
     expect(selected()).toBe(draft);
     expect(storedSessions().some(s=>s.session_id===draft)).toBe(false);
   });
@@ -1167,26 +1171,26 @@ describe("member sidebar navigation", () => {
     await click(member("开发派派"));
     expect(document.querySelector(".context-sidebar")).not.toBeNull();
     expect(heading()).toBe("艾拉");
-    await click(findSession("开发派派", "Dev previous"));
+    await click(findSession("开发派派", "Dev recent"));
     expect(document.querySelector(".context-sidebar")).toBeNull();
     expect(heading()).toBe("开发派派");
-    expect(selected()).toBe("Dev previous");
+    expect(selected()).toBe("Dev recent");
     await click(topbarDetail("展开"));
     expect(document.querySelector(".context-sidebar")).toBeNull();
-    expect(document.querySelector("dialog[open] .bot-panel")?.textContent).toContain("Dev previous");
+    expect(document.querySelector("dialog[open] .bot-panel")?.textContent).toContain("Dev recent");
     const close = document.querySelector<HTMLButtonElement>(".bot-panel .tabs button[aria-label='折叠派派详情']")!;
     expect(close.querySelector("svg.lucide-x")).not.toBeNull();
     expect(document.querySelector(".bot-panel .panel-title")).toBeNull();
     await click(close);
     await openDrawer();
-    await click(member("研究员"));
+    await click(member("项目经理"));
     expect(document.querySelector(".context-sidebar")).toBeNull();
     expect(document.querySelector(".bot-panel")).toBeNull();
     expect(selected()).toMatch(/^[0-9a-f]{32}$/);
     expect(storedSessions().some(s=>s.session_id===selected())).toBe(false);
     await openDrawer();
     expect(ownList("开发派派")).not.toBeNull();
-    expect(ownList("研究员")).toBeNull();
+    expect(ownList("项目经理")).toBeNull();
   });
 });
 
@@ -1394,7 +1398,7 @@ describe("workspace title bar", () => {
     await act(async () => vi.advanceTimersByTimeAsync(0));
     assertRing("Dev unread", "complete-read", "已完成");
     await click(titleButton("新建会话"));
-    expect(tab("草稿").querySelector(".session-status-ring")).toBeNull();
+    expect(tab("新会话").querySelector(".session-status-ring")).toBeNull();
     expect(findSession("开发派派","新会话")).toBeUndefined();
     expect(details("新会话")).toBeNull();
   });
@@ -1403,20 +1407,21 @@ describe("workspace title bar", () => {
     expect(tabs().map(t => t.querySelector(".session-tab-title")?.textContent)).toEqual(["Secretary chat"]);
     expect(tabs().every(t=>!t.querySelector(".avatar"))).toBe(true);
     await click(member("开发派派"));
-    await click(findSession("开发派派", "Dev previous"));
+    await click(findSession("开发派派", "Dev recent"));
     const shortcuts = [...ownList("开发派派")!.querySelectorAll(".session-name")].map(t => t.textContent);
     expect(tabs().map(t => t.querySelector(".session-tab-title")?.textContent)).toEqual(shortcuts);
-    expect(shortcuts).toHaveLength(6);
+    expect(shortcuts).toHaveLength(4);
     expect(tab("Secretary chat")).toBeUndefined();
     expect(tab("Dev unread").querySelector(".session-unread")).toBeNull();
     expect(findSession("开发派派", "Dev unread").querySelector(".session-unread")).toBeNull();
     await click(findSession("艾拉", "Secretary chat"));
     expect(tabs()).toHaveLength(1);
     expect(heading()).toBe("艾拉");
-    await click(findSession("开发派派", "Dev previous"));
-    await click(titleButton("关闭会话 Dev previous"));
-    expect(tab("Dev previous")).toBeUndefined();
-    expect(findSession("开发派派", "Dev previous")).toBeUndefined();
+    await click(findSession("开发派派", "Dev recent"));
+    await click(titleButton("关闭会话 Dev recent"));
+    expect(tab("Dev recent")).toBeUndefined();
+    expect(findSession("开发派派", "Dev recent")).toBeUndefined();
+    expect(findSession("开发派派", "Dev previous")).toBeTruthy();
     expect(heading()).toBe("开发派派");
     await click(titleButton("关闭会话 Dev running"));
     expect(document.querySelector("dialog[open]")?.textContent).toContain("进行中");
@@ -1452,7 +1457,9 @@ describe("workspace title bar", () => {
     await click(findSession("开发派派", "Dev recent"));
     await openDetails();
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
-    expect(tabs()).toHaveLength(6);
+    expect(tabs()).toHaveLength(5);
+    expect(tab("Dev previous").getAttribute("aria-selected")).toBe("true");
+    expect(ownList("开发派派")?.querySelectorAll(".session-row")).toHaveLength(4);
     expect(document.querySelector(".bot-panel")).toBeNull();
     await openDetails();
     expect(document.querySelector('[aria-label="打开会话 Dev running"] [data-status="running"]')).toBeTruthy();
@@ -2416,7 +2423,7 @@ describe("global notifications and async member deletion", () => {
     expect(tab("老会话")).toBeUndefined();
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 老会话"]')!);
     expect(tab("老会话")).toBeTruthy();
-    expect(findSession("开发派派","老会话")).toBeTruthy();
+    expect(findSession("开发派派","老会话")).toBeUndefined();
     await click(titleButton("关闭会话 老会话"));
     expect(tab("老会话")).toBeUndefined();
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 老会话"]')!);
@@ -2612,7 +2619,8 @@ describe("composer activity bookmark", () => {
     expect(popover()).toBeNull();
     await click(bookmark()!);
     expect(popover()?.querySelector(".running-session-item")).toBeNull();
-    await click(findSession("开发派派","Dev previous"));
+    await click(titleButton("展开派派详情"));
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
     expect(selected()).toBe("Dev previous");
     expect(bookmark()?.getAttribute("aria-expanded")).toBe("false");
     expect(popover()).toBeNull();
@@ -3080,7 +3088,9 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   const finalMessage=()=>({message_id:"live-assistant",role:"assistant" as const,turn_id:turn,content:"第一段第二段",created_at:at()});
   const bubbles=()=>host.querySelectorAll(".assistant-message[data-live-stream=true]");
   it("syncs node and session events without a full load, keeps the selected draft, and renders a remote prefix on opening its session",async()=>{
-    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派","Dev previous"));
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派","Dev recent"));
+    await openDetails();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
     const input=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
     await typeText(input(),"未发送的草稿");
     f.revise({status:"running",active_turn_id:turn,messages:[userMessage()]});
@@ -3166,7 +3176,8 @@ it("allows independent foreground turns in different conversations and keeps eac
   await click(findSession("开发派派","Dev recent"));
   await typeText(composer(), "first");await click(button());
   await typeText(composer(), "pending draft");expect(button().disabled).toBe(false);
-  await click(findSession("开发派派","Dev previous"));
+  await openDetails();
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
   await typeText(composer(), "second");expect(button().disabled).toBe(false);await click(button());
   expect([...readers.keys()]).toEqual(["Dev recent","Dev previous"]);
   const finish = async (id:string) => {
@@ -3880,6 +3891,75 @@ describe("unused chat drafts",()=>{
    Object.defineProperty(picker,"files",{value:files,configurable:true});
    await act(async()=>picker.dispatchEvent(new Event("change",{bubbles:true})));
  };
+ it.each(["", "   \n\t"])("discards an empty new chat (%j) on session and member switches", async text => {
+   await render();
+   await click(newChat());
+   const first = selected();
+   await typeText(input(), text);
+   expect(member("艾拉").textContent).not.toContain("草稿");
+   expect(tab("新会话").getAttribute("aria-selected")).toBe("true");
+   expect(tab("草稿")).toBeUndefined();
+   await click(findSession("艾拉", "Secretary chat"));
+   expect(temporary()).toHaveLength(0);
+   await click(newChat());
+   expect(selected()).not.toBe(first);
+   expect(input().value).toBe("");
+   await click(member("项目经理"));
+   const other = selected();
+   await typeText(input(), text);
+   await click(findSession("艾拉", "Secretary chat"));
+   expect(temporary()).toHaveLength(0);
+   expect(member("项目经理").textContent).not.toContain("草稿");
+   await click(member("项目经理"));
+   expect(selected()).not.toBe(other);
+   expect(input().value).toBe("");
+ });
+ it("counts a one-character draft once and restores the fourth history row when cleared", async () => {
+   const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+   fixture.sessions = [...fixture.sessions.filter(s => s.bot_id !== "bot-secretary"),
+     ...[5, 3, 1, 6, 2, 4].map(day => ({
+       ...emptySession(`h${day}`, "bot-secretary", `History ${day}`),
+       last_message_at:new Date(Date.now() - (day + 2) * 24 * hour).toISOString(),
+     }))];
+   localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
+   await render();
+   const rows = () => [...ownList("艾拉")!.querySelectorAll(".session-name")].map(row => row.textContent);
+   expect(selected()).toBe("h1");
+   await click(newChat());
+   const id = selected();
+   expect(rows()).toEqual(["History 1", "History 2", "History 3", "History 4"]);
+   await typeText(input(), "字");
+   expect(member("艾拉").querySelector(".sidebar-fold-count")?.textContent).toBe("草稿");
+   expect(tab("草稿").getAttribute("aria-selected")).toBe("true");
+   expect(rows()).toEqual(["History 1", "History 2", "History 3"]);
+   await click(member("项目经理"));
+   expect(member("艾拉").textContent).toContain("草稿");
+   await click(member("艾拉"));
+   expect(selected()).toBe(id);
+   expect(input().value).toBe("字");
+   await typeText(input(), "");
+   expect(member("艾拉").textContent).not.toContain("草稿");
+   expect(tab("草稿")).toBeUndefined();
+   expect(rows()).toEqual(["History 1", "History 2", "History 3", "History 4"]);
+   await click(findSession("艾拉", "History 1"));
+   expect(temporary()).toHaveLength(0);
+ });
+ it("keeps an opened tab when a draft fills the fourth priority slot", async () => {
+   await render();
+   await click(member("开发派派"));
+   await click(findSession("开发派派", "Dev recent"));
+   await click(newChat());
+   await typeText(input(), "a");
+   expect(findSession("开发派派", "Dev recent")).toBeUndefined();
+   expect(ownList("开发派派")?.querySelectorAll(".session-row")).toHaveLength(3);
+   await click(tab("Dev recent"));
+   expect(selected()).toBe("Dev recent");
+   await click(tab("草稿"));
+   expect(input().value).toBe("a");
+   await typeText(input(), " ");
+   expect(findSession("开发派派", "Dev recent")).toBeTruthy();
+   expect(member("开发派派").textContent).not.toContain("草稿");
+ });
  it.each(["untouched","edited","deleted"] as const)("settles a failed durable send in the original chat after navigation (%s)",async edit=>{
    let fail!:(error:Error)=>void;
    vi.spyOn(api,"send").mockImplementationOnce(()=>new Promise((_resolve,reject)=>{fail=reject;}));
@@ -3913,12 +3993,12 @@ describe("unused chat drafts",()=>{
    expect(localStorage.getItem("skiff.preview.v2")).toBe(before);
    await click(findSession("艾拉","Secretary chat"));expect(temporary()).toHaveLength(1);
    await click(newChat());expect(selected()).toBe(draft);expect(input().value).toBe("not in history 226");
-   await click(member("研究员"));const other=selected();
+   await click(member("项目经理"));const other=selected();
    await typeText(input(),"research unsent");
-   expect(other).not.toBe(draft);expect(ownList("研究员")).toBeNull();
+   expect(other).not.toBe(draft);expect(ownList("项目经理")).toBeNull();
    await click(findSession("艾拉","Secretary chat"));await click(newChat());
    expect(selected()).toBe(draft);expect(input().value).toBe("not in history 226");
-   await click(member("研究员"));expect(selected()).toBe(other);expect(input().value).toBe("research unsent");
+   await click(member("项目经理"));expect(selected()).toBe(other);expect(input().value).toBe("research unsent");
    await click(titleButton("关闭会话 草稿"));
    expect(selected()).toBe("");expect(input()).toBeNull();expect(document.querySelector("dialog[open]")).toBeNull();
    await click(host.querySelector<HTMLButtonElement>(".chat-scroll .empty .primary")!);
@@ -4160,8 +4240,15 @@ describe("unused chat drafts",()=>{
    await click(newChat());const empty=selected();
    await selectFiles([new File(["x"],"only.png",{type:"image/png"})]);await act(async()=>vi.advanceTimersByTimeAsync(150));
    expect(storedSessions().some(s=>s.session_id===empty)).toBe(true);
+   expect(member("艾拉").textContent).toContain("草稿");
+   expect(findSession("艾拉", "新会话")).toBeUndefined();
+   await click(findSession("艾拉", "Secretary chat"));
+   await click(member("艾拉"));
+   expect(selected()).toBe(empty);
    await click(titleButton("移除附件 only.png"));await act(async()=>vi.advanceTimersByTimeAsync(150));
    expect(storedSessions().some(s=>s.session_id===empty)).toBe(false);
+   expect(member("艾拉").textContent).not.toContain("草稿");
+   expect(tab("草稿")).toBeUndefined();
    expect(selected()).toBe(empty);await click(newChat());expect(selected()).toBe(empty);
  });
  it("clears memory on sign-out and does not restore it when the same account signs in again",async()=>{
@@ -4178,18 +4265,18 @@ it("invalidates the member's in-memory chat draft on deletion and all draft text
  let state=await api.load(),emit!:(event?:WorkspaceEvent)=>void;
  bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,subscribe:async(_uid,_signal,listener)=>{emit=listener;}};
  const input=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
- await render();await typeText(input(),"private text in a durable chat");await click(member("研究员"));const removed=selected();await typeText(input(),"deleted member text");
+ await render();await typeText(input(),"private text in a durable chat");await click(compose("研究员"));const removed=selected();await typeText(input(),"deleted member text");
  const original=state;
  state={...state,bots:state.bots.filter(b=>b.bot_id!=="bot-research"),sessions:state.sessions.filter(s=>s.bot_id!=="bot-research")};
  await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
  expect(selected()).not.toBe(removed);expect(document.querySelector(".sidebar-member-row.selected")?.textContent??"").not.toContain("研究员");
  state=original;
  await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
- await click(member("研究员"));expect(selected()).not.toBe(removed);expect(input().value).toBe("");
+ await click(compose("研究员"));expect(selected()).not.toBe(removed);expect(input().value).toBe("");
  await typeText(input(),"account A draft");const accountA=selected();
  state={...state,account:{...state.account!,user_id:"account-b"}};
  await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
- await click(member("研究员"));expect(selected()).not.toBe(accountA);expect(input().value).toBe("");
+ await click(compose("研究员"));expect(selected()).not.toBe(accountA);expect(input().value).toBe("");
  await click(findSession("艾拉","Secretary chat"));expect(input().value).toBe("");
 });
 
@@ -4250,6 +4337,24 @@ describe("desktop local file references", () => {
     Object.defineProperty(e,event==="drop"?"dataTransfer":"clipboardData",{value:{files,items:[],types:["Files"]}});
     return act(async()=>{form.dispatchEvent(e);});
   }
+  it("counts a local reference alone and discards the empty slot after removal", async () => {
+    markLocalNode();
+    vi.stubGlobal("skiffDesktop", {isDesktop:true, pickChatFiles:async () => ({
+      local_files:[archive], images:[], skipped:false, image_limit:false,
+    })});
+    await render();
+    await click(titleButton("新建会话"));
+    const id = selected();
+    await click(titleButton("添加附件"));
+    expect(member("艾拉").textContent).toContain("草稿");
+    await click(member("项目经理"));
+    await click(member("艾拉"));
+    expect(selected()).toBe(id);
+    await click(titleButton("移除本机文件 build.tar"));
+    expect(member("艾拉").textContent).not.toContain("草稿");
+    await click(findSession("艾拉", "Secretary chat"));
+    expect(host.querySelector(".session-tab[data-temporary]")).toBeNull();
+  });
   it("picks metadata instantly, restores a rejected draft, and sends it alone without an upload or shell reservation", async () => {
     markLocalNode();
     const pickChatFiles=vi.fn(async()=>({local_files:[archive,folder],images:[],skipped:false,image_limit:false}));
@@ -4316,6 +4421,25 @@ describe("desktop local file references", () => {
     expect(upload).not.toHaveBeenCalled();
     expect(host.querySelector(".draft-local-file")?.textContent).toContain("云电脑");
     expect(host.querySelector(".draft-local-file")?.getAttribute("title")).toContain("/uploads/");
+  });
+  it("keeps a document-only draft while its device upload finishes in the background", async () => {
+    const upload = api.uploadCloudFile.bind(api);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(api, "uploadCloudFile").mockImplementationOnce(async (...args) => {
+      await gate;
+      return upload(...args);
+    });
+    await render();
+    await click(titleButton("新建会话"));
+    const id = selected();
+    await transfer(host.querySelector(".composer")!, "drop", [new File(["test"], "report.pdf")]);
+    expect(member("艾拉").textContent).toContain("草稿");
+    await click(member("项目经理"));
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(150); });
+    await click(member("艾拉"));
+    expect(selected()).toBe(id);
+    expect(host.querySelector(".draft-local-file")?.textContent).toContain("report.pdf");
   });
   it("reserves a new cloud draft once, submitting images and device receipts separately",async()=>{
     mockImageUrls();

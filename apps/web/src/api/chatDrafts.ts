@@ -1,6 +1,11 @@
 import {useReducer, useRef} from "react";
 import {maxLocalFiles, type LocalFileRef, type Session} from "./models";
 import {emptySession} from "./sessions";
+import type {AttachmentDraft} from "./attachmentDrafts";
+
+export function hasDraftContent(text: string, attachments: readonly AttachmentDraft[], localFiles: readonly LocalFileRef[]) {
+  return text.trim().length > 0 || attachments.length > 0 || localFiles.length > 0;
+}
 
 export type LocalFileDraft = {
   files: LocalFileRef[];
@@ -30,6 +35,7 @@ export type ChatDraft = {
   prepared?: Session;
   preparing?: Promise<Session>;
   preparationAttempted?: boolean;
+  uploadingFiles?: boolean;
 };
 
 /** Owned by one App instance. Never serialized or included in Workspace. */
@@ -62,7 +68,11 @@ export function useChatDrafts(accountScope: string | undefined) {
     changed();
   }
   return {
-    get,byId,isCurrent,update,remove,
+    byId,isCurrent,update,remove,
+    hasContent(draft: ChatDraft, attachments: readonly AttachmentDraft[]) {
+      // Device uploads produce a local reference only once the transfer finishes.
+      return draft.uploadingFiles || hasDraftContent(draft.text, attachments, fileSlots.current.get(draft.draftSessionId)?.files ?? []);
+    },
     sendIntent(id:string,fingerprint:string){
       const previous=intents.current.get(id);
       if(previous?.fingerprint===fingerprint)return previous.key;
