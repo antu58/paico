@@ -154,3 +154,26 @@
   .ops-modal { --dialog-gap: 8px; }
   .ops-modal .modal-body { scroll-padding-block: 10px; }
 }
+
+/* Preserve the interrupted form and its native focus stack during verification. */
+body:has(.ops-verify[open]) .ops-modal:not(.ops-verify),
+body:has(.ops-verify[open]) .ops-modal:not(.ops-verify)::backdrop { visibility:hidden; }
+.ops-verify .modal-body > p { margin:0 0 16px; color:var(--muted); }
+.ops-verify button:disabled { font-variant-numeric:tabular-nums; }
+.ops-environment-label { margin-right:auto; flex:1; min-width:0; font-size:13px; color:var(--ink-muted); }
+.ops-modal .task-filters button[aria-pressed=true] { color:var(--text); background:var(--selection-bg); }
+.ops-modal .task-filters button { font-size:13px; min-height:32px; }
+.ops-apns-fields:not([hidden]) { display:grid; gap:14px; }
+.ops-skill-editor { height:min(760px,calc(100dvh - var(--overlay-inset) * 2)); }
+.ops-skill-editor .modal-form { flex:1; }
+.ops-skill-editor .modal-body { flex:1; display:flex; flex-direction:column; overflow:hidden; gap:14px; padding-bottom:0; }
+.ops-skill-editor .task-filters { flex:none; }
+.ops-skill-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; align-content:start; padding-bottom:22px; }
+.ops-skill-scroll button:focus-visible { outline-offset:-2px; }
+.ops-file-editor { min-width:0; scroll-margin:10px; border-top:1px solid var(--line); padding-top:10px; }
+.ops-file-editor .entity-row > div:first-child { flex:1; min-width:0; }
+.ops-file-editor .entity-row .ops-strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ops-file-editor .entity-row > div:last-child { display:flex; gap:8px; }
+@media(max-width:767px) {
+  .ops-modal .task-filters button { min-height:44px; }
+}

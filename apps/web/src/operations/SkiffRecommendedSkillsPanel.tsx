@@ -80,7 +80,18 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<SkillForm | null>(null);
+  const [filesTab, setFilesTab] = useState(false);
+  const pathInput = useRef<HTMLInputElement>(null);
   const [expandedFile, setExpandedFile] = useState<number | null>(null);
+  useEffect(() => {
+    const input = pathInput.current;
+    if (!filesTab || !input || expandedFile === null) return;
+    input.focus({preventScroll:true});
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.closest(".ops-file-editor")?.scrollIntoView?.({
+      block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+    });
+  }, [expandedFile, filesTab]);
   const [importForm, setImportForm] = useState<ImportForm | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<Skill | null>(null);
@@ -110,6 +121,7 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
     setBusy(true);
     try {
       const detail = await client.request<Skill>(resourcePath(ADMIN_SKILLS, skill.id));
+      setFilesTab(false);
       setExpandedFile(null);
       setForm(skillDraft({ ...skill, ...detail }));
     } catch (error) { onError(error); }
@@ -156,7 +168,7 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
     <PaginatedList items={skills} loading={loading} label={t("推荐技能列表", "Recommended skills")} emptyText={t("暂无推荐技能", "No recommended skills")} header={<PageHeader title={t("推荐技能", "Recommended skills")} loading={loading} actions={<>
       <Refresh onClick={() => void load()} disabled={loading || busy || Boolean(form || importForm || deleteTarget)} />
       <Button icon={<Upload />} onClick={() => { if (!busy) setImportForm(newImport()); }}>{t("上传 / 导入", "Import")}</Button>
-      <Button appearance="primary" icon={<Plus />} onClick={() => { if (!busy) { setExpandedFile(null); setForm(newSkill()); } }}>{t("新建推荐技能", "New skill")}</Button>
+      <Button appearance="primary" icon={<Plus />} onClick={() => { if (!busy) { setFilesTab(false); setExpandedFile(null); setForm(newSkill()); } }}>{t("新建推荐技能", "New skill")}</Button>
     </>} />}>
       {rows => <ResponsiveTable headers={[t("技能", "Skill"), t("描述", "Description"), t("适用范围", "Scope"), t("附属文件", "Files"), t("来源", "Source"), t("排序", "Order"), t("状态", "Status"), t("操作", "Actions")]}>
         {rows.map(skill => <tr key={skill.id}>
@@ -172,8 +184,12 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
       </ResponsiveTable>}
     </PaginatedList>
 
-    {form && <Modal closeLabel={t("关闭", "Close")} className="ops-modal ops-wide" title={form?.id ? t("编辑推荐技能", "Edit skill") : t("新建推荐技能", "New skill")} close={() => !busy && setForm(null)} onSubmit={save} footer={<div className="actions"><Button type="button" disabled={busy} onClick={() => setForm(null)}>{t("取消", "Cancel")}</Button><Button appearance="primary" type="submit" disabled={busy || !formValid}>{busy ? t("保存中...", "Saving…") : t("保存", "Save")}</Button></div>}>
-      {form ? <div className="dialog-form form-grid">
+    {form && <Modal closeLabel={t("关闭", "Close")} className="ops-modal ops-wide ops-skill-editor" dismissible={!busy} title={form?.id ? t("编辑推荐技能", "Edit skill") : t("新建推荐技能", "New skill")} close={() => !busy && setForm(null)} onSubmit={save} footer={<div className="actions"><Button type="button" disabled={busy} onClick={() => setForm(null)}>{t("取消", "Cancel")}</Button><Button appearance="primary" type="submit" disabled={busy || !formValid}>{busy ? t("保存中...", "Saving…") : t("保存", "Save")}</Button></div>}>
+      <div className="task-filters" role="group" aria-label={t("编辑区域", "Editing section")}>
+        <button type="button" aria-pressed={!filesTab} onClick={() => setFilesTab(false)}>{t("基础与正文", "Skill & content")}</button>
+        <button type="button" aria-pressed={filesTab} onClick={() => setFilesTab(true)}>{t("附属文件", "Files")} · {form.files.length}</button>
+      </div>
+      {!filesTab ? <div className="dialog-form form-grid ops-skill-scroll">
         <Field label={t("名称", "Name")} required><input value={form.name} onChange={({target: data}) => change("name", data.value)} /></Field>
         <Field label="Slug" required><input value={form.slug} readOnly={Boolean(form.id)} placeholder="skill-name" onChange={({target: data}) => change("slug", data.value)} /></Field>
         <Field className="form-wide" label={t("描述", "Description")}><textarea value={form.description} onChange={({target: data}) => change("description", data.value)} /></Field>
@@ -182,21 +198,21 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
         <Field className="form-wide" label={t("标签", "Tags")} hint={t("用逗号分隔，支持中英文逗号", "Separate tags with commas")}><input value={form.tags} onChange={({target: data}) => change("tags", data.value)} /></Field>
         <Switch className="form-wide" checked={form.enabled} label={t("启用推荐技能", "Enable recommendation")} onChange={enabled => change("enabled", enabled)} />
         <Field className="form-wide" label={t("Markdown 正文", "Markdown")} required><textarea className="code-textarea" value={form.content} onChange={({target: data}) => change("content", data.value)} /></Field>
-        <div className="form-wide dialog-form">
+      </div> : <div className="ops-skill-scroll dialog-form">
           <div className="dialog-toolbar"><span className="ops-strong">{t("附属参考文件", "Reference files")}</span><Button type="button" icon={<Plus />} disabled={form.files.length >= 128} onClick={() => {
             const key = ++fileKey;
             change("files", [...form.files, { key, path: "references/", content: "", changed: true }]);
             setExpandedFile(key);
           }}>{t("新增文件", "Add file")}</Button></div>
-          {form.files.map((file, index) => <div key={file.key} className="dialog-form">
+          {form.files.map((file, index) => <div key={file.key} className="dialog-form ops-file-editor">
             <div className="entity-row"><div><span className="ops-strong" title={file.path}>{file.path || `${t("文件", "File")} ${index + 1}`}</span></div><div><Button type="button" appearance="quiet" aria-label={`${t("编辑文件", "Edit file")} ${file.path}`} aria-expanded={expandedFile === file.key} onClick={() => setExpandedFile(expandedFile === file.key ? null : file.key)}>{expandedFile === file.key ? t("收起", "Collapse") : t("编辑", "Edit")}</Button><Button type="button" appearance="quiet" className="danger-text" aria-label={`${t("删除文件", "Remove file")} ${file.path}`} onClick={() => change("files", form.files.filter(item => item.key !== file.key))}>{t("删除", "Delete")}</Button></div></div>
             {expandedFile === file.key ? <>
-              <Field label={t("相对路径", "Relative path")} required><input value={file.path} readOnly={file.binary && !file.changed} placeholder="references/guide.md" onChange={({target: data}) => changeFile(file.key, { path: data.value })} /></Field>
+              <Field label={t("相对路径", "Relative path")} required><input ref={pathInput} value={file.path} readOnly={file.binary && !file.changed} placeholder="references/guide.md" onChange={({target: data}) => changeFile(file.key, { path: data.value })} /></Field>
               {file.binary && !file.changed ? <Button type="button" onClick={() => changeFile(file.key, { changed: true, binary: false, content: "" })}>{t("替换文件内容", "Replace contents")}</Button> : <Field label={t("文件内容", "File contents")}><textarea className="code-textarea" value={file.content} onChange={({target: data}) => changeFile(file.key, { content: data.value, changed: true })} /></Field>}
             </> : null}
           </div>)}
-        </div>
-      </div> : null}
+          {!form.files.length && <p className="section-empty">{t("暂无附属文件", "No files yet")}</p>}
+      </div>}
     </Modal>}
 
     {importForm && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={t("上传 / 导入", "Import")} close={() => !busy && setImportForm(null)}

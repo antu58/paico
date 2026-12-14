@@ -74,9 +74,10 @@ describe("Operations authorization", () => {
     await expect(client.request("//other.example.com/")).rejects.toThrow();
     expect(fetcher).not.toHaveBeenCalled();
     fetcher.mockResolvedValueOnce(Response.json({error: "reauthentication_required"}, {status: 428}))
-      .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({disabled: true}));
+      .mockResolvedValueOnce(Response.json({identifier:"a***@example.test"})).mockResolvedValueOnce(Response.json({disabled: true}));
     await expect(client.request("/admin/users/fixture", {method: "PATCH", body: JSON.stringify({disabled: true})})).resolves.toEqual({disabled: true});
     expect(verify).toHaveBeenCalledOnce();
+    expect(verify).toHaveBeenCalledWith({identifier:"a***@example.test"});
     expect(fetcher.mock.calls.map(([url]) => url.pathname)).toEqual(["/admin/users/fixture", "/api/reauth/verification-codes", "/admin/users/fixture"]);
   });
 });

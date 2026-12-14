@@ -110,6 +110,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const {show: showToast, clear: clearToasts} = useToast();
   const noticeSuccess = (message: string) => showToast(message, {tone: "success"});
   const noticeError = (message: string) => showToast(message, {tone: "error"});
+  const [refreshingDevices, setRefreshingDevices] = useState(false);
   const [pageHeaderHost, setPageHeaderHost] = useState<HTMLDivElement | null>(null);
   const [state, setState] = useState<Workspace | null>(null);
   const workspaceRef=useRef(state);
@@ -680,6 +681,22 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("focus", foreground);
     };
   }, [state?.account?.user_id,state?.offline]);
+  async function refreshDevices() {
+    if (refreshingDevices) return;
+    const epoch = authEpoch.current;
+    const before = revision.current;
+    setRefreshingDevices(true);
+    try {
+      const next = await (api.sync?.({domains:["nodes"]}) ?? api.load());
+      if (epoch === authEpoch.current && before === revision.current && !mutationLock.current) {
+        setState(prev => prev && !prev.nodes.length ? reconcileWorkspace(prev, next) : prev);
+      }
+    } catch (cause) {
+      if (epoch === authEpoch.current) noticeError(cleanClientError(cause, lang));
+    } finally {
+      setRefreshingDevices(false);
+    }
+  }
   async function load(afterLogin = false, recover = false) {
     const epoch=authEpoch.current;
     setError("");
@@ -805,7 +822,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       else if (action.type === "schedule.toggle") noticeSuccess(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
       else if (action.type === "skill.delete") noticeSuccess(lang==="zh"?"已删除技能":"Skill deleted");
       else if (action.type === "skill.save") noticeSuccess(lang==="zh"?"已保存技能":"Skill saved");
-      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
+      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
@@ -1835,7 +1852,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openList={() => setDrawer(true)}
         />
       ) : (
-        <Empty title={lang === "zh" ? "暂无设备" : "No devices"} />
+        <Empty title={lang === "zh" ? "暂无设备" : "No devices"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
+          <p>{lang === "zh" ? "在电脑上打开派派协作桌面端，登录同一账号后刷新。" : "Open PaiCo on your computer, sign in with the same account, then refresh."}</p>
+          <button className="secondary" disabled={refreshingDevices} onClick={refreshDevices}>
+            {refreshingDevices ? (lang === "zh" ? "刷新中…" : "Refreshing…") : (lang === "zh" ? "刷新" : "Refresh")}
+          </button>
+        </Empty>
       )
     ) : page === "schedules" ? (
       <SchedulesPage state={state} lang={lang} mutate={mutate}
@@ -1970,7 +1992,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <PageHeaderHost.Provider value={mergePageHeader ? pageHeaderHost : undefined}>
       {showList &&
         (mobile
-          ? drawer && (
+          ? drawer && (page !== "nodes" || currentNode) && (
               <Drawer
                 label={sidebarTitle + "列表"}
                 side="left"
@@ -1982,7 +2004,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           : (page!=="bots"||sidebarOpen)&&listSidebar)}
       <main className={"main-area"+(state.offline?" offline-main":"")}>
         {state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>}
-        {mobileEmptyHeader && <header className="topbar mobile-empty-header"><IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton><strong>{sidebarTitle}</strong>{mobileNotification}</header>}{detail}
+        {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{detail}
       </main>
       </PageHeaderHost.Provider>
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} asyncAccepted={Boolean(api.deleteBotAsync)} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
@@ -2025,6 +2047,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                   return;
                 }
                 setSearchOpen(false);
+                if (n.id === "nodes" && !currentNode) {
+                  switchPage("nodes");
+                  setDrawer(false);
+                  return;
+                }
                 if (n.id === page && n.id !== "profile" && n.id !== "projects") setDrawer(true);
                 else {
                   switchPage(n.id);

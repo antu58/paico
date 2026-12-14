@@ -64,6 +64,13 @@ async function audit(browser, { theme, lang, width, height }) {
     const dialog = page.getByRole("dialog", { name: t("设置", "Settings"), exact: true });
     await dialog.getByRole("button", { name: t("本机设备", "Local Device"), exact: true }).click();
     const panel = dialog.locator(".folder-permissions-setting");
+    const directory = dialog.locator(".receive-directory");
+    await directory.locator(".transfer-path").waitFor();
+    assert.equal(await panel.locator("details[open]").count(),0);
+    const gap = await directory.evaluate(el => el.closest(".settings-content").getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+    assert.ok(gap >= 0, "Receiving directory clipped");
+    console.log("directory", name, gap);
+    await page.screenshot({path:join(out,"desktop-"+name+"-directory.png"),animations:"disabled"});
     const rows = panel.locator("li");
     await rows.last().waitFor();
     assert.equal(await rows.count(), 4);
@@ -107,7 +114,7 @@ async function audit(browser, { theme, lang, width, height }) {
 (async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
-    for (const [width, height] of [[1440, 900], [780, 560]]) {
+    for (const [width, height] of [[1440, 900], [1280, 800], [780, 560]]) {
       for (const theme of ["dark", "light"]) {
         for (const lang of ["zh", "en"]) await audit(browser, { theme, lang, width, height });
       }

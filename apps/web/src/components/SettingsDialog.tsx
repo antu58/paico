@@ -96,17 +96,16 @@ export function SettingsDialog({lang, preview, initialTab = "general", close, la
                 {uploadTarget!=="cloud"&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
               </select>
             </label>
-            {desktop?.isDesktop&&<p className="upload-target-note">{t("桌面端直接发送本机文件路径，无需上传。此设置用于网页端与移动端上传非图片文件。","Desktop shares local paths without uploading. This setting applies to non-image files on web and mobile.")}</p>}
           </>}
         </>}
         {tab === "device" && <>
           <PreventSleepSetting lang={lang} preview={preview} minimal />
-          <SkillCacheSetting lang={lang} state={skillCache}/>
-          <FolderPermissionsSetting lang={lang} state={folderPermissions}/>
-          <section className="settings-block">
+          <section className="settings-block receive-directory">
             <strong>{t("文件接收目录", "Incoming files directory")}</strong>
             <ReceiveDirectorySetting lang={lang} preview={preview}/>
           </section>
+          <SkillCacheSetting lang={lang} state={skillCache}/>
+          <FolderPermissionsSetting lang={lang} state={folderPermissions}/>
         </>}
         {tab === "about" && <>
           <div className="account-detail-row"><strong>{t("应用版本", "App version")}</strong><div className="account-row-actions"><span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : "Web"}</span></div></div>

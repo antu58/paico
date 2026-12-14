@@ -374,7 +374,6 @@ export function WorkspaceSidebar({
         )}
         {page === "nodes" && (
           <>
-            {!state.nodes.length && <p className="sidebar-empty">{lang === "zh" ? "暂无设备" : "No devices"}</p>}
             {nodes.map(n=>(
               <button key={n.node_id} className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
                 <span className="node-card-heading"><DeviceIcon node={n} size={18}/><strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong><Dot online={n.online}/></span>

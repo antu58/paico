@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { previewSeed } from "./seed";
-import { formatScheduleDate, formatScheduleFrequency, scheduleErrorMessage } from "./schedules";
+import { formatScheduleDate, formatScheduleFrequency, scheduleErrorMessage, scheduleFailure } from "./schedules";
 import type { ScheduledTask } from "./models";
 
 const task = previewSeed().schedules[0];
 const freq = (patch: Partial<ScheduledTask>, lang: "zh" | "en") => formatScheduleFrequency({...task,...patch},lang);
+
+describe("localized schedule failures", () => {
+  it("isolates the current language and keeps technical output out of the summary", () => {
+    const raw = "模型服务暂时不可用 / Model service unavailable";
+    expect(scheduleFailure(raw,"zh")).toBe("模型服务暂时不可用，请稍后重试。");
+    expect(scheduleFailure(raw,"en")).toBe("Model service unavailable. Try again later.");
+    expect(scheduleFailure("No access / 无权限","en")).toBe("No access · Try again later.");
+    expect(scheduleFailure("No access / 无权限","zh")).toBe("无权限 · 请稍后重试。");
+    expect(scheduleFailure("ERR_UNKNOWN","en")).toBe("Run failed. Check the task settings and retry.");
+    expect(scheduleFailure("Gateway timeout","zh")).toBe("执行超时，请稍后重试。");
+  });
+});
 
 describe("localized schedule time", () => {
   it.each([

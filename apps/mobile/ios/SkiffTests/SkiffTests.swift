@@ -1653,6 +1653,14 @@ final class SkiffTests: XCTestCase {
         await app.signOut()
     }
 
+    func testScheduleFailureSummary() {
+        let error = "模型服务暂时不可用 / Model service unavailable"
+        XCTAssertEqual(scheduleFailure(error, chinese: true), "模型服务暂时不可用，请稍后重试。")
+        XCTAssertEqual(scheduleFailure(error, chinese: false), "Model service unavailable. Try again later.")
+        XCTAssertEqual(scheduleFailure("No access / 无权限", chinese: false), "No access · Try again later.")
+        XCTAssertFalse(scheduleFailure("ERR_UNKNOWN", chinese: true).contains("ERR"))
+    }
+
     func testScheduleFrequencyInBothLanguages() throws {
         var task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
         XCTAssertEqual(task.frequency(chinese: true), "每天 09:00 · Asia/Shanghai")

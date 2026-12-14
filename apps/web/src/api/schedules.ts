@@ -88,3 +88,15 @@ export function scheduleErrorMessage(error: unknown, lang: Lang, maxActive: numb
     return zh ? "任务正在执行或等待执行，请稍后重试。" : "This task is running or queued. Try again later.";
   return raw;
 }
+
+export function scheduleFailure(raw: string, lang: Lang) {
+  const zh = lang === "zh";
+  if (/模型|model/i.test(raw) && /不可用|unavailable/i.test(raw)) {
+    return zh ? "模型服务暂时不可用，请稍后重试。" : "Model service unavailable. Try again later.";
+  }
+  if (/超时|timeout|timed out/i.test(raw)) return zh ? "执行超时，请稍后重试。" : "The run timed out. Try again later.";
+  const reason = raw.split(" / ").map(s => s.trim()).find(s =>
+    s && s.length <= 90 && !/[{}_/\n\r]/.test(s) && /[一-鿿]/.test(s) === zh);
+  if (reason) return reason + (zh ? " · 请稍后重试。" : " · Try again later.");
+  return zh ? "执行失败，请检查任务设置后重试。" : "Run failed. Check the task settings and retry.";
+}

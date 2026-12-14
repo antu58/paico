@@ -3,7 +3,7 @@ import { memberDisplayName } from "../api/memberNames";
 import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, CheckCircle2, Clock, LoaderCircle, MessageSquare, PauseCircle, Play, Trash2 } from "lucide-react";
 import type { Action, ScheduledTask, Workspace } from "../api/models";
-import { formatScheduleDate, formatScheduleFrequency } from "../api/schedules";
+import { formatScheduleDate, formatScheduleFrequency, scheduleFailure } from "../api/schedules";
 import type { Lang } from "../preferences";
 import type { Mutate } from "./BotView";
 import { IconButton, Modal, Toggle } from "./ui";
@@ -53,7 +53,13 @@ function ScheduleRow({task, lang, mutate, openSession, confirmDelete}: {
       <div><dt>{zh ? "执行派派" : "Executor"}</dt><dd>{task.executor_bot_name || "—"}</dd></div>
       <div><dt>{zh ? "创建派派" : "Created by"}</dt><dd>{task.creator_bot_name || "—"}</dd></div>
     </dl>
-    {!running(task) && task.last_error && <p className="schedule-last-error" title={task.last_error}><strong>{zh ? "最近失败" : "Last failure"}</strong> {task.last_error}</p>}
+    {!running(task) && task.last_error?.trim() && <div className="schedule-last-error">
+      <p><strong>{zh ? "最近失败" : "Last failure"}</strong> {scheduleFailure(task.last_error, lang)}</p>
+      <details key={task.last_error}>
+        <summary>{zh ? "查看详情" : "Details"}</summary>
+        <div>{task.last_error}</div>
+      </details>
+    </div>}
     <footer className="schedule-row-actions">
       <button type="button" className="schedule-action" disabled={busy || running(task)} onClick={() => void run({type:"schedule.run", schedule_id:task.id})}><Play size={15} strokeWidth={1.8} />{zh ? "立即执行一次" : "Run now"}</button>
       {task.session_id && <button type="button" className="schedule-action" onClick={openSession}><MessageSquare size={15} strokeWidth={1.8} />{zh ? "查看会话" : "View chat"}</button>}

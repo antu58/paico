@@ -27,6 +27,8 @@ export function PushPanel({client, notify, onError}: PanelProps) {
   const [busy, setBusy] = useState(true);
   const [editing, setEditing] = useState<typeof channels[number]>();
   const [enabled, setEnabled] = useState(false);
+  const [environment, setEnvironment] = useState<"production" | "sandbox">("production");
+  const environments = {production: t("生产环境", "Production"), sandbox: t("沙箱环境", "Sandbox")};
   const [clearSandbox, setClearSandbox] = useState(false);
   const load = useCallback(async () => {
     setBusy(true);
@@ -45,7 +47,7 @@ export function PushPanel({client, notify, onError}: PanelProps) {
     setBusy(true);
     try {
       await client.request(`${path}/${editing.key}`, {method: "PUT", body: JSON.stringify({
-        enabled, environment: read("environment") || config?.environment || "production",
+        enabled, environment: editing.key === "apns" ? environment : config?.environment || "production",
         public_config, credentials, clear_sandbox_credentials: clearSandbox,
       })});
       setEditing(undefined); notify(t("已保存", "Saved")); await load();
@@ -62,20 +64,50 @@ export function PushPanel({client, notify, onError}: PanelProps) {
         <td data-label={headers[2]}>{!configs ? "—" : <Status active={!!row?.enabled}>{row?.enabled ? t("已启用", "Enabled") : t("已停用", "Off")}</Status>}</td>
         <td data-label={headers[3]}><Button disabled={busy || !configs} onClick={() => {
           setEditing(channel); setEnabled(!!row?.enabled); setClearSandbox(false);
+          setEnvironment(row?.environment === "sandbox" ? "sandbox" : "production");
         }}>{t("配置", "Configure")}</Button></td></tr>;
     })}</ResponsiveTable>
     {editing && <Modal closeLabel={t("关闭", "Close")} title={editing.name} className="ops-modal" close={() => setEditing(undefined)} dismissible={!busy}
       onSubmit={event => {event.preventDefault(); void save(new FormData(event.currentTarget));}}
-      footer={<Button type="submit" appearance="primary" disabled={busy}>{t("保存", "Save")}</Button>}>
+      footer={<>
+        {editing.key === "apns" && <span className="ops-environment-label">
+          {t("保存环境", "Save for")} · {environments[environment]}
+          {clearSandbox && t(" · 移除沙箱凭据", " · Remove sandbox credentials")}
+        </span>}
+        <Button type="submit" appearance="primary" disabled={busy}>{t("保存", "Save")}</Button>
+      </>}>
       <Switch label={t("启用", "Enabled")} checked={enabled} onChange={setEnabled} />
-      {editing.key === "apns" && <Field label={t("环境", "Environment")}><select name="environment" defaultValue={config?.environment || "production"}>
-        <option value="production">Production</option><option value="sandbox">Sandbox</option></select></Field>}
-      {editing.fields.map(key => <Field key={key} label={labels[key]}><input name={key} disabled={clearSandbox && key === "sandbox_key_id"} defaultValue={config?.public_config?.[key] || ""} /></Field>)}
-      {editing.secrets.map(key => {
-        const props = {name: key, autoComplete: "off", placeholder: config?.credentials_configured ? t("留空保留原凭据", "Leave blank to keep") : ""};
-        return <Field key={key} label={labels[key]}>{/p8|json/.test(key) ? <textarea {...props} spellCheck={false} disabled={clearSandbox && key.startsWith("sandbox")} /> : <input {...props} type="password" />}</Field>;
-      })}
-      {editing.key === "apns" && config?.public_config?.sandbox_key_id && <Switch label={t("移除沙箱凭据", "Remove sandbox credentials")} checked={clearSandbox} onChange={setClearSandbox} />}
+      {editing.key === "apns" ? <div className="dialog-form">
+        <div className="dialog-form form-grid">
+          {["bundle_id", "team_id"].map(key => <Field key={key} label={labels[key]}>
+            <input name={key} defaultValue={config?.public_config?.[key] || ""} />
+          </Field>)}
+        </div>
+        <div className="task-filters" role="group" aria-label={t("环境", "Environment")}>
+          {(["production", "sandbox"] as const).map(env =>
+            <button key={env} type="button" disabled={busy} aria-pressed={environment === env}
+              onClick={() => setEnvironment(env)}>{environments[env]}</button>)}
+        </div>
+        {/* Both sets stay in the form so switching environments never drops an edit. */}
+        {(["production", "sandbox"] as const).map(env => {
+          const sandbox = env === "sandbox";
+          const id = sandbox ? "sandbox_key_id" : "key_id";
+          const secret = sandbox ? "sandbox_private_key_p8" : "private_key_p8";
+          const configured = sandbox ? config?.public_config?.sandbox_key_id : config?.credentials_configured;
+          return <div className="ops-apns-fields" key={env} hidden={environment !== env}>
+            <Field label={labels[id]}><input name={id} disabled={sandbox && clearSandbox} defaultValue={config?.public_config?.[id] || ""} /></Field>
+            <Field label={labels[secret]}><textarea name={secret} rows={5} spellCheck={false} autoComplete="off"
+              disabled={sandbox && clearSandbox} placeholder={configured ? t("留空保留原凭据", "Leave blank to keep") : ""} /></Field>
+            {sandbox && configured && <Switch label={t("移除沙箱凭据", "Remove sandbox credentials")} checked={clearSandbox} onChange={setClearSandbox} />}
+          </div>;
+        })}
+      </div> : <>
+        {editing.fields.map(key => <Field key={key} label={labels[key]}><input name={key} defaultValue={config?.public_config?.[key] || ""} /></Field>)}
+        {editing.secrets.map(key => {
+          const props = {name: key, autoComplete: "off", placeholder: config?.credentials_configured ? t("留空保留原凭据", "Leave blank to keep") : ""};
+          return <Field key={key} label={labels[key]}>{key.endsWith("json") ? <textarea {...props} spellCheck={false} /> : <input {...props} type="password" />}</Field>;
+        })}
+      </>}
     </Modal>}
   </>;
 }

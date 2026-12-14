@@ -1,5 +1,52 @@
 import SwiftUI
 
+func scheduleFailure(_ raw: String, chinese: Bool) -> String {
+    let lower = raw.lowercased()
+    if (lower.contains("模型") || lower.contains("model")) &&
+        (lower.contains("不可用") || lower.contains("unavailable")) {
+        return chinese ? "模型服务暂时不可用，请稍后重试。" : "Model service unavailable. Try again later."
+    }
+    if lower.contains("超时") || lower.contains("timeout") || lower.contains("timed out") {
+        return chinese ? "执行超时，请稍后重试。" : "The run timed out. Try again later."
+    }
+    let parts = raw.components(separatedBy: " / ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    if let reason = parts.first(where: {
+        !$0.isEmpty && $0.count <= 90 && !$0.contains(where: \.isNewline) &&
+        $0.range(of: #"[{}_/]|://"#, options: .regularExpression) == nil &&
+        ($0.range(of: #"[一-鿿]"#, options: .regularExpression) != nil) == chinese
+    }) {
+        return reason + (chinese ? " · 请稍后重试。" : " · Try again later.")
+    }
+    return chinese ? "执行失败，请检查任务设置后重试。" : "Run failed. Check the task settings and retry."
+}
+
+private struct ScheduleFailureView: View {
+    let raw: String
+    let chinese: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text((chinese ? "最近失败 · " : "Last failure · ") + scheduleFailure(raw, chinese: chinese))
+                .foregroundStyle(SkiffTheme.danger)
+            Button {
+                expanded.toggle()
+            } label: {
+                Label(expanded ? (chinese ? "收起详情" : "Hide details") : (chinese ? "查看详情" : "Details"),
+                      systemImage: expanded ? "chevron.down" : "chevron.right")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("skiff-schedule-error-toggle")
+            if expanded {
+                Text(verbatim: raw).textSelection(.enabled).accessibilityIdentifier("skiff-schedule-error-detail")
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(SkiffTheme.muted)
+    }
+}
+
 extension ScheduledTask {
     func frequency(chinese: Bool) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
@@ -205,10 +252,8 @@ struct SchedulesView: View {
                     }
                 }
 
-                if !task.enabled && !task.last_error.isEmpty && !task.completed {
-                    Text(p.text("最近失败：", "Last failure: ") + task.last_error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SkiffTheme.danger)
+                if !task.running && !task.last_error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ScheduleFailureView(raw: task.last_error, chinese: p.chinese).id(task.last_error)
                 }
 
                 SkiffHairlineDivider()

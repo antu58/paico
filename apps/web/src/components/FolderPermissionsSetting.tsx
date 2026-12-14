@@ -75,7 +75,6 @@ export function useFolderPermissionsSetting(preview: boolean, visible: boolean, 
 
 export function FolderPermissionsSetting({ lang, state }: { lang: Lang; state: ReturnType<typeof useFolderPermissionsSetting> }) {
   const headingId = useId();
-  const descriptionId = useId();
   const { enabled, entries, busy, error, load, check, authorizeAll, openSettings } = state;
   if (!enabled) return null;
 
@@ -91,16 +90,17 @@ export function FolderPermissionsSetting({ lang, state }: { lang: Lang; state: R
     error: t("检查失败", "Check failed"),
   };
   const fullDiskAccess = t("打开完全磁盘访问权限", "Open Full Disk Access");
-  return <section className="settings-block folder-permissions-setting" aria-labelledby={headingId} aria-describedby={descriptionId}>
+  return <section className="settings-block folder-permissions-setting" aria-labelledby={headingId}>
     <div className="folder-permissions-heading">
       <strong id={headingId}>{t("本机目录权限", "Local folder permissions")}</strong>
       <button className="secondary" type="button" disabled={Boolean(busy) || !entries?.length} onClick={() => void authorizeAll()}>
         {busy?.kind === "all" ? t("授权中…", "Authorizing…") : t("一键预授权", "Authorize all")}
       </button>
     </div>
-    <p className="folder-permissions-description" id={descriptionId}>
-      {t("默认按需弹出系统授权；提前授权可避免远程任务被系统弹窗打断。", "macOS prompts as needed; pre-authorize to avoid interrupting remote tasks.")}
-    </p>
+    <details className="folder-permissions-description">
+      <summary>{t("何时需要授权？", "When is access needed?")}</summary>
+      {t("macOS 会在访问目录时询问。提前授权可避免远程任务中断。", "macOS asks when a folder is accessed. Grant access in advance to avoid interrupting remote tasks.")}
+    </details>
     {entries ? <ul className="folder-permissions-list" aria-busy={Boolean(busy)}>
       {entries.map(entry => {
         const name = entry.kind === "volume" ? entry.name : names[entry.kind];

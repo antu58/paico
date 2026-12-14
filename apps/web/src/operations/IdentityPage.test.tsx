@@ -2,7 +2,13 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { IdentityPage } from "./IdentityPage";
+import { IdentityPage, verificationDestination } from "./IdentityPage";
+
+it("names only masked verification destinations", () => {
+  expect(verificationDestination({identifier:"a***@example.test"})).toMatch(/邮箱|email/);
+  expect(verificationDestination({identifier:"12***0000"})).toMatch(/短信|SMS/);
+  expect(verificationDestination({identifier:"user@example.test"})).not.toContain("user@example.test");
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

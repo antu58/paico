@@ -7,6 +7,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SchedulesTest {
+    @Test fun localizedFailureSummary() {
+        val raw = "模型服务暂时不可用 / Model service unavailable"
+        assertEquals("模型服务暂时不可用，请稍后重试。", scheduleFailure(raw, false))
+        assertEquals("Model service unavailable. Try again later.", scheduleFailure(raw, true))
+        assertFalse(scheduleFailure("No access / 无权限", true).contains("无权限"))
+        assertFalse(scheduleFailure("ERR_UNKNOWN", false).contains("ERR"))
+    }
+
     @Test fun frequenciesAndDatesInBothLanguages() {
         val task = ScheduledTask("task", interval_seconds = 43200, timezone = "Asia/Shanghai")
         assertEquals("每 12 小时", task.frequencyText(false))

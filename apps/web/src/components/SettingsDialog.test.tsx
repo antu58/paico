@@ -63,6 +63,11 @@ it("loads the macOS directory list only on the device tab, without probing or op
   await click(button("本机设备", document));
   expect(calls.folderPermissionsList).toHaveBeenCalledOnce();
   expect(panel().textContent).toContain("本机目录权限");
+  const directory=document.querySelector(".receive-directory")!;
+  expect(directory.compareDocumentPosition(panel()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(panel().querySelector("details")!.open).toBe(false);
+  await click(panel().querySelector("summary")!);
+  expect(panel().querySelector("details")!.open).toBe(true);
   expect(rows().map(row => row.querySelector(".folder-permissions-name")?.textContent)).toEqual(["桌面", "文稿", "下载", "Backup"]);
   expect(rows().every(row => row.textContent?.includes("未检测"))).toBe(true);
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();

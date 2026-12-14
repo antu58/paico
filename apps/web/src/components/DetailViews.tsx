@@ -1,5 +1,5 @@
 import { memberDisplayName } from "../api/memberNames";
-import { DialogActions, Popover } from "./overlays";
+import { Popover } from "./overlays";
 import { DetailHeader } from "./DetailHeader";
 export { NodeView } from "./NodeView";
 import { useRef, useState } from "react";
@@ -70,7 +70,7 @@ function SkillDetail({
   };
 
   return (
-    <div className="detail-view skill-detail">
+    <div className={"detail-view skill-detail" + (editing ? " skill-editing" : "")}>
       {mobile && <DetailHeader title={t("技能","Skills")} openList={openList} notificationEntry={notificationEntry}/>}
       <div className="detail-scroll">
         <div className="detail-inner">
@@ -94,22 +94,24 @@ function SkillDetail({
                 if (await mutate({type:"skill.save",skill:{...draft,tags:parseSkillTags(tagDraft),recommended_roles:skill.recommended_roles,source_ref:draft.source_type==="link"?draft.source_ref.trim():""}})) setEditing(false);
               } finally {setSaving(false);}
             }}>
-              <fieldset className="question-choices" disabled={saving}>
-                <Section title={t("技能信息","Skill information")}>
-                  <Field label={t("技能名称","Name")}><input autoFocus required value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
-                  {mode!=="remote" && <Field label={t("版本","Version")}><input required value={draft.version} onChange={e=>setDraft({...draft,version:e.target.value})}/></Field>}
-                  <Field label={t("简介","Description")}><textarea rows={2} value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></Field>
-                  <Field label={t("标签（逗号分隔）","Tags (comma separated)")}><input value={tagDraft} onChange={e=>setTagDraft(e.target.value)}/></Field>
-                </Section>
-                <Section title={t("技能内容","Skill content")}>
-                  <SkillMode lang={lang} value={draft.source_type} onChange={source_type=>setDraft({...draft,source_type})}/>
-                  {draft.source_type==="link"?<Field label={t("来源链接","Source URL")}><input required type="url" pattern="https://.*" placeholder="https://…" value={draft.source_ref} onChange={e=>setDraft({...draft,source_ref:e.target.value})}/></Field>:<textarea className="code-editor" rows={11} aria-label={t("技能正文","Skill content")} required value={draft.content} onChange={e=>setDraft({...draft,content:e.target.value})}/>}
-                </Section>
-                <DialogActions>
-                  <button type="button" className="secondary" onClick={cancelEditing}>{t("取消","Cancel")}</button>
-                  <button className="primary" disabled={saving}>{saving?t("保存中…","Saving…"):t("保存","Save")}</button>
-                </DialogActions>
-              </fieldset>
+              <div className="skill-edit-scroll">
+                <fieldset className="question-choices" disabled={saving}>
+                  <Section title={t("技能信息","Skill information")}>
+                    <Field label={t("技能名称","Name")}><input autoFocus required value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
+                    {mode!=="remote" && <Field label={t("版本","Version")}><input required value={draft.version} onChange={e=>setDraft({...draft,version:e.target.value})}/></Field>}
+                    <Field label={t("简介","Description")}><textarea rows={2} value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></Field>
+                    <Field label={t("标签（逗号分隔）","Tags (comma separated)")}><input value={tagDraft} onChange={e=>setTagDraft(e.target.value)}/></Field>
+                  </Section>
+                  <Section title={t("技能内容","Skill content")}>
+                    <SkillMode lang={lang} value={draft.source_type} onChange={source_type=>setDraft({...draft,source_type})}/>
+                    {draft.source_type==="link"?<Field label={t("来源链接","Source URL")}><input required type="url" pattern="https://.*" placeholder="https://…" value={draft.source_ref} onChange={e=>setDraft({...draft,source_ref:e.target.value})}/></Field>:<textarea className="code-editor" rows={11} aria-label={t("技能正文","Skill content")} required value={draft.content} onChange={e=>setDraft({...draft,content:e.target.value})}/>}
+                  </Section>
+                </fieldset>
+              </div>
+              <footer className="skill-edit-actions actions justify-end">
+                <button type="button" className="secondary" disabled={saving} onClick={cancelEditing}>{t("取消","Cancel")}</button>
+                <button className="primary" disabled={saving}>{saving?t("保存中…","Saving…"):t("保存","Save")}</button>
+              </footer>
             </form>
           ) : <>
             {!!tags.length && <div className="skill-tags" aria-label={t("标签","Tags")}>{tags.map(tag=><span key={tag} className="skill-tag" data-tone={tagTone(tag)}>{tag}</span>)}</div>}

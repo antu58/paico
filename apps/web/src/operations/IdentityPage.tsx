@@ -7,7 +7,7 @@ import { LoginScreen } from "../components/WorkspaceDialogs";
 import { ToastProvider, useToast } from "../components/Toast";
 import { Modal } from "../components/overlays";
 import { useLanguagePreference, useThemePreference } from "../preferences";
-import { AccountError, authorizeOperations, t, type AccountClient } from "./api";
+import { AccountError, authorizeOperations, t, type AccountClient, type VerificationReceipt } from "./api";
 import { Button, Field } from "./ui";
 import { UsersPanel } from "./UsersPanel";
 import { PushPanel } from "./PushPanel";
@@ -25,23 +25,70 @@ const panels = [
 ];
 const currentPanel = () => panels.find(panel => location.hash === `#${panel.id}`) || panels[0];
 const message = (error: unknown) => error instanceof AccountError ? error.message : typeof error === "string" ? error : t("连接失败，请重试", "Connection failed. Please retry.");
-type Verification = {resolve: () => void; reject: (error: Error) => void};
+type Verification = {receipt: VerificationReceipt; resolve: () => void; reject: (error: Error) => void};
+
+export function verificationDestination(receipt: VerificationReceipt) {
+  const recipient = receipt?.identifier?.trim();
+  if (!recipient || !/[*•]/.test(recipient)) return t("验证码已发送至已验证的联系方式。", "A code was sent to your verified contact.");
+  if (recipient.includes("@")) return t("验证码已发送至邮箱 ", "Code sent by email to ") + recipient;
+  if (/^[+0-9*• -]+$/.test(recipient) && /[0-9]/.test(recipient)) return t("验证码已通过短信发送至 ", "Code sent by SMS to ") + recipient;
+  return t("验证码已发送至已验证的联系方式。", "A code was sent to your verified contact.");
+}
+
 function Verify({client, pending, close}: {client: AccountClient; pending: Verification; close: () => void}) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"sending" | "verifying" | null>(null);
   const [error, setError] = useState("");
+  const [receipt, setReceipt] = useState(pending.receipt);
+  const [until, setUntil] = useState(() => Date.now() + 60_000);
+  const [remaining, setRemaining] = useState(60);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function tick() {
+      const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      setRemaining(seconds);
+      if (seconds) timer = setTimeout(tick, 1000);
+    }
+    tick();
+    return () => clearTimeout(timer);
+  }, [until]);
+
+  async function resend() {
+    if (busy || remaining) return;
+    setBusy("sending");
+    setError("");
+    try {
+      setReceipt(await client.sendVerificationCode());
+      setUntil(Date.now() + 60_000);
+      if (input.current) {
+        input.current.value = "";
+        input.current.focus();
+      }
+    } catch (cause) { setError(message(cause)); }
+    finally { setBusy(null); }
+  }
+
   async function verify(code: string) {
-    setBusy(true);
+    if (busy) return;
+    setBusy("verifying");
+    setError("");
     try {
       await client.request("/api/reauth", {method: "POST", body: JSON.stringify({verification_code: code})}, false);
       close(); pending.resolve();
-    } catch (cause) { setError(message(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) { setError(message(cause)); input.current?.select(); }
+    finally { setBusy(null); }
   }
-  return <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={t("验证身份", "Verify your identity")} dismissible={!busy}
+  return <Modal closeLabel={t("关闭", "Close")} className="ops-modal ops-verify" title={t("验证身份", "Verify your identity")} dismissible={!busy}
     close={() => {close(); pending.reject(new AccountError(t("已取消", "Canceled")));}}
     onSubmit={event => {event.preventDefault(); void verify(String(new FormData(event.currentTarget).get("code")));}}
-    footer={<Button type="submit" appearance="primary" disabled={busy}>{t("确认", "Confirm")}</Button>}>
-    <Field label={t("验证码", "Verification code")} validationMessage={error}><input autoFocus name="code" autoComplete="one-time-code" required pattern="[0-9]{6}" inputMode="numeric" /></Field>
+    footer={<>
+      <Button appearance="quiet" disabled={!!busy || remaining > 0} onClick={resend}>
+        {busy === "sending" ? t("发送中…", "Sending…") : t("重新发送", "Resend code") + (remaining ? " (" + remaining + "s)" : "")}
+      </Button>
+      <Button type="submit" appearance="primary" disabled={!!busy}>{busy === "verifying" ? t("验证中…", "Verifying…") : t("确认", "Confirm")}</Button>
+    </>}>
+    <p role="status">{verificationDestination(receipt)}</p>
+    <Field label={t("验证码", "Verification code")} validationMessage={error}><input ref={input} autoFocus name="code" readOnly={!!busy} autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6} inputMode="numeric" /></Field>
   </Modal>;
 }
 
@@ -78,7 +125,7 @@ function IdentityContent({login, languagePreference}: {login: boolean; languageP
     if (login || started.current) return;
     started.current = true;
     const deny = () => { setSession(undefined); setNotFound(true); };
-    authorizeOperations(() => new Promise<void>((resolve, reject) => setPending({resolve, reject})), deny)
+    authorizeOperations(receipt => new Promise<void>((resolve, reject) => setPending({receipt, resolve, reject})), deny)
       .then(result => {setPanel(currentPanel()); setSession(result);})
       .catch(deny);
   }, [login]);

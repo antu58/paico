@@ -78,7 +78,13 @@ class Stage4ScheduleUiTest {
                 hasAnyAncestor(hasTestTag("schedule-card-schedule-1"))).assertIsDisplayed()
             shot("list")
             reveal("schedule-card-schedule-2")
-            compose.onNodeWithText(t("最近失败 · 模型暂不可用", "Last failure · Model temporarily unavailable")).assertIsDisplayed()
+            reveal("schedule-failure-schedule-2")
+            compose.onNodeWithText(t("最近失败 · 模型服务暂时不可用，请稍后重试。", "Last failure · Model service unavailable. Try again later.")).assertIsDisplayed()
+            shot("failure")
+            node("schedule-failure-schedule-2").performClick()
+            compose.onNodeWithText(t("模型暂不可用", "Model temporarily unavailable")).assertExists()
+            shot("failure-expanded")
+            node("schedule-failure-schedule-2").performClick()
             reveal("schedule-card-schedule-3")
             node("schedule-switch-schedule-3").assertDoesNotExist()
             compose.onNodeWithText(t("已完成", "Completed")).assertIsDisplayed()
@@ -96,7 +102,9 @@ class Stage4ScheduleUiTest {
             ready { model.workspace.schedules.first { it.id == "schedule-1" }.last_run_at != lastRun }
             node("notification-toast").assertExists()
             shot("run-requested")
-            compose.mainClock.advanceTimeBy(3_200)
+            // Two toggles and Run can have separate, sequential notices.
+            val lifetime = compose.runOnIdle { model.notificationCenter.toasts.sumOf { it.durationMillis } }
+            compose.mainClock.advanceTimeBy(lifetime + 1_000)
             compose.waitForIdle()
             node("notification-toast").assertDoesNotExist()
 

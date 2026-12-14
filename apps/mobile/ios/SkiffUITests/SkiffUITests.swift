@@ -2076,6 +2076,12 @@ final class SkiffUITests: XCTestCase {
             XCTAssertEqual(toggle.value as? String, "1")
             XCTAssertFalse(app.switches["skiff-schedule-toggle-" + completed].exists)
             screenshot("Stage4 schedules " + suffix)
+            let details = app.buttons["skiff-schedule-error-toggle"].firstMatch
+            XCTAssertTrue(details.waitForExistence(timeout: 4))
+            details.tap()
+            XCTAssertTrue(app.staticTexts["skiff-schedule-error-detail"].firstMatch.waitForExistence(timeout: 4))
+            screenshot("Stage4 failure " + suffix)
+            details.tap()
             let delete = app.buttons["skiff-schedule-delete-" + active]
             delete.tap()
             let alert = app.alerts.firstMatch

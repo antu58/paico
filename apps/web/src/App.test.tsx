@@ -895,7 +895,13 @@ describe("scheduled tasks", () => {
     expect(row("schedule-daily").textContent).toContain("每天 09:00");
     expect(row("schedule-daily").textContent).toContain("项目经理");
     expect(row("schedule-daily").textContent).toContain("艾拉");
-    expect(row("schedule-research").textContent).toContain("最近失败");
+    const failure = row("schedule-research").querySelector(".schedule-last-error")!;
+    expect(failure.querySelector("p")!.textContent).toContain("模型服务暂时不可用，请稍后重试。");
+    expect(failure.querySelector("p")!.textContent).not.toContain("Model service");
+    expect(failure.querySelector("details")!.open).toBe(false);
+    await click(failure.querySelector("summary")!);
+    expect(failure.querySelector("details")!.open).toBe(true);
+    expect(failure.querySelector("details")!.textContent).toContain("Model service unavailable");
     expect(toggle("schedule-review")).toBeNull();
     expect(row("schedule-review").textContent).toContain("已完成");
     await click(toggle("schedule-daily"));
@@ -3318,6 +3324,8 @@ it("renames cloud and personal devices, uses the live display name on task cards
   await typeText(input,"  云编译机  ");await submit(dialog);
   expect(document.querySelector("dialog")).toBeNull();
   expect(detailTitle()).toBe("云编译机");expect(device("云编译机")).toBeTruthy();
+  expect(document.querySelectorAll(".toast")).toHaveLength(1);
+  expect(document.querySelector(".toast")!.textContent).toContain("设备名称已更新");
   expect(host.querySelector(".device-original-name")?.textContent).toBe("原名称云电脑");
   await click(titleButton("项目"));
   expect(host.querySelector("[data-worker-id=worker-web] .project-task-meta")?.textContent).toContain("云编译机");

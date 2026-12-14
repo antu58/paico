@@ -195,9 +195,11 @@ async function run() {
             dispatchEvent(new StorageEvent("storage",{key,oldValue,newValue}));
           });
           await nav(t("设备","Devices"));
-          await check("node-sidebar",".sidebar-empty",".sidebar-empty",false,!mobile);
-          if(mobile) await closeList();
+          assert.equal(await loc(".context-sidebar .sidebar-empty").count(),0);
+          if(mobile) assert.equal(await loc(".context-sidebar:visible").count(),0);
           await mainEmpty("nodes");
+          assert.equal(await page.getByText(t("暂无设备","No devices"),{exact:true}).count(),1);
+          await loc(".main-area > .empty").getByRole("button",{name:t("刷新","Refresh")}).click();
           // An empty member selection with the mobile header above it must also center.
           await patch({bots:[],sessions:[]});
           await mainEmpty("no-members");

@@ -10,6 +10,9 @@ export const ADMIN_CLOUD_AGENTS = "/api/v1/admin/cloud-agents";
 const clientID = "identity-account-frontend";
 const pendingKey = "paico.operations.pending";
 
+export type VerificationReceipt = {identifier?: string};
+type Reauthenticate = (receipt: VerificationReceipt) => Promise<void>;
+
 export interface Profile {
   id: string; name: string; email?: string; phone?: string; is_admin: boolean; disabled: boolean;
 }
@@ -24,7 +27,7 @@ export class AccountError extends Error {
 
 // Separate PKCE transaction from the workspace. Only the pending verifier lives
 // in sessionStorage. An admin token is never persisted or sent to a different origin.
-export async function authorizeOperations(reauthenticate: () => Promise<void>, deny?: () => void) {
+export async function authorizeOperations(reauthenticate: Reauthenticate, deny?: () => void) {
   const redirect = location.origin + path;
   const params = new URLSearchParams(location.search);
   if (!params.has("code") && !params.has("error")) {
@@ -59,7 +62,11 @@ export async function authorizeOperations(reauthenticate: () => Promise<void>, d
 }
 
 export class AccountClient {
-  constructor(private token: string, private reauthenticate: () => Promise<void>, private deny?: () => void) {}
+  constructor(private token: string, private reauthenticate: Reauthenticate, private deny?: () => void) {}
+
+  sendVerificationCode() {
+    return this.request<VerificationReceipt>("/api/reauth/verification-codes", {method: "POST", body: "{}"}, false);
+  }
 
   async request<T = unknown>(url: string, init: RequestInit = {}, retry = true): Promise<T> {
     const target = new URL(url, location.origin);
@@ -77,8 +84,8 @@ export class AccountClient {
       throw new AccountError("Not found", response.status);
     }
     if (retry && response.status === 428 && body?.error === "reauthentication_required") {
-      await this.request("/api/reauth/verification-codes", {method: "POST", body: "{}"}, false);
-      await this.reauthenticate();
+      const receipt = await this.sendVerificationCode();
+      await this.reauthenticate(receipt);
       return this.request<T>(url, init, false);
     }
     const message = response.status === 409 ? t("记录已存在或已变更，请刷新后重试", "Record exists or has changed. Refresh and retry.") :

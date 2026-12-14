@@ -15,6 +15,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+internal fun scheduleFailure(raw: String, english: Boolean): String {
+    val lower = raw.lowercase()
+    if (("模型" in lower || "model" in lower) && ("不可用" in lower || "unavailable" in lower)) {
+        return if (english) "Model service unavailable. Try again later." else "模型服务暂时不可用，请稍后重试。"
+    }
+    if ("超时" in lower || "timeout" in lower || "timed out" in lower) {
+        return if (english) "The run timed out. Try again later." else "执行超时，请稍后重试。"
+    }
+    val reason = raw.split(" / ").map { it.trim() }.firstOrNull { part ->
+        part.length in 1..90 && part.none { it in "{}_/\n\r" } && part.any { it in '一'..'鿿' } != english
+    }
+    if (reason != null) return reason + if (english) " · Try again later." else " · 请稍后重试。"
+    return if (english) "Run failed. Check the task settings and retry." else "执行失败，请检查任务设置后重试。"
+}
+
 @Composable
 internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
     val snapshot = model.workspace.scheduleSnapshot
@@ -147,8 +162,18 @@ private fun ScheduleCard(model: AppModel, task: ScheduledTask, wide: Boolean, re
                 Text(model.t("执行 · ", "Executor · ") + model.memberName(task.executor_bot_id, task.executor_bot_name), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                 Text(model.t("创建 · ", "Creator · ") + model.memberName(task.creator_bot_id.orEmpty(), task.creator_bot_name), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
             }
-            if (task.displayStatus == ScheduleStatus.Paused && task.last_error.isNotBlank()) {
-                Text(model.t("最近失败 · ", "Last failure · ") + task.last_error, color = linear.danger, style = MaterialTheme.typography.labelSmall)
+            if (task.displayStatus != ScheduleStatus.Running && task.last_error.isNotBlank()) {
+                var expanded by remember(task.id, task.last_error) { mutableStateOf(false) }
+                Text(model.t("最近失败 · ", "Last failure · ") + scheduleFailure(task.last_error, english),
+                    color = linear.danger, style = MaterialTheme.typography.labelSmall)
+                LinearTextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.heightIn(min = 44.dp).testTag("schedule-failure-"+task.id),
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(if (expanded) model.t("收起详情", "Hide details") else model.t("查看详情", "Details"))
+                }
+                if (expanded) Text(task.last_error, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
             }
             HorizontalDivider(color = linear.border)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
