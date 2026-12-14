@@ -35,7 +35,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
   const log=(event,fields)=>console.error(JSON.stringify({event,correlation_id:correlationID,...fields}));
   async function decide(id,[operation,target,reply]){
     const started=Date.now();
-    let status=auto?"allowed":"expired";
+    let status=auto?"allowed":"failed";
     if(!auto){
       log("approval_requested",{operation});
       try{
@@ -45,13 +45,16 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
           signal:AbortSignal.any([controller.signal,AbortSignal.timeout(seconds*1000+1500)])
         });
         const data=await response.json();
-        if(response.ok&&["allowed","denied"].includes(data.status))status=data.status;
-      }catch{/* Closing the callback expires the corresponding server card. */}
+        if(response.ok&&["allowed","denied","expired"].includes(data.status))status=data.status;
+      }catch(error){
+        if(error.name==="TimeoutError")status="expired";
+      }
     }
     pending.delete(id);
     log("approval_result",{operation,status,elapsed_ms:Date.now()-started});
     if(controller.signal.aborted)return;
-    if(status==="expired"){fail();return}
+    if(status==="expired")result.expiredApproval=true;
+    if(status==="expired"||status==="failed"){fail();return}
     write({id,result:reply(status==="allowed")});
   }
   const onMessage=({method,id,result:response,error,params:p={}})=>{

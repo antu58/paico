@@ -352,6 +352,16 @@ describe("workspace mutations", () => {
     proposal=await send("退出 PaiCo Web");const unlinked=await api.mutate({type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"unlink"});expect(unlinked.bots.find(b=>b.bot_id===bot)?.memory).toContain("[P-003] 已不再参与");
     proposal=await send("负责 PaiCo Server 的测试");const duplicate=await api.mutate({type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"create_and_link"});expect(duplicate.projects.at(-1)?.code).toBe("P-005");expect(duplicate.sessions.find(s=>s.session_id===session_id)?.needs_you).toBe(false);
   });
+  it("does not turn a discussion about creating a project group into a pending decision",async()=>{
+    const storage=new Map<string,string>(),api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
+    const state=await api.load();
+    const id="a".repeat(32);
+    const next=await api.send({bot_id:"bot-secretary",new_session_id:id,client_message_id:"b".repeat(32),content:"为什么要创建项目组？",agent_id:""},()=>{});
+    const reply=next.sessions.find(s=>s.session_id===id)!.messages.at(-1)!;
+    expect(reply.role).toBe("assistant");
+    expect(reply.question_card).toBeUndefined();
+    expect(next.groups).toEqual(state.groups);
+  });
   it("creates empty and single-project groups and clears a handled decision in its conversation",()=>{
     const start=previewSeed();
     const empty=reduceWorkspace(start,{type:"group.bootstrap",data:{name:"体验提升",description:"",project_ids:[]}});

@@ -85,7 +85,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// B02: unavailable/offline cards keep the online default-ready choices.
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,online) VALUES($1,'offline',$2,'Offline','desktop',true,false),($1,'not-ready',$2,'Unavailable','desktop',true,true)", p.UserID, p.Subject)
 	for _, node := range []string{"offline", "not-ready"} {
-		route := a.resolveExecution(ctx, db, p, member, "", node, "", "", "")
+		route := a.resolveExecution(ctx, db, p, member, "", node)
 		if route.Status != "node_offline" && route.Status != "agent_unavailable" || len(route.Options) != 1 || route.Options[0].ID != "cloud" {
 			t.Fatal(route)
 		}
@@ -218,9 +218,11 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	must(db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
 	groupSession := a.createChatSession(ctx, db, p, secretary, "项目组")
 	invoke(a.plainChat, "POST", secretary, `{"session_id":"`+groupSession+`","message":"创建项目组"}`, 200)
-	invoke(a.answerGroup, "POST", groupSession, decisionInput(db, groupSession, `{"cancel":true}`), 200)
+	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='普通回复' AND question_card IS NULL", groupSession) {
+		t.Fatal("group keywords should reach the chat model")
+	}
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR group_state IS NOT NULL)", groupSession) {
-		t.Fatal("group cancel not closed")
+		t.Fatal("group keywords intercepted the chat")
 	}
 	relationSession := a.createChatSession(ctx, db, p, member, "关系")
 	turn := id()

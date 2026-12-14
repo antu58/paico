@@ -76,6 +76,7 @@ func (c callContext) workspaceMode() string {
 }
 
 func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
+	call.AllowOwnerWorkerMemorySave = false
 	if call.Collaboration {
 		var origin, kind string
 		var collaborativeWorker bool
@@ -92,9 +93,7 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 		if kind == "request" || kind == "receipt" || collaborativeWorker {
 			call.WorkspaceWriteMode = "self_skills"
 		} else if kind == "worker_receipt" && origin == originOwner {
-			// Raw session provenance for memory evidence only. workspaceMode()
-			// still returns none for all scheduled/collaboration config writes.
-			call.WorkspaceWriteMode = "direct"
+			call.AllowOwnerWorkerMemorySave = true
 		}
 		return
 	}

@@ -303,6 +303,7 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND alias='开发电脑' AND default_worker_engine='codex'", p.UserID)
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND model='gpt-5' AND thinking='high'", codex)
 	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "cloud", "engine": "codex"}, 409)
+	f.tool(f.sender, "set_device_defaults", map[string]any{"node_id": "cloud", "default_worker_engine": "codex", "model": "ignored"}, 409)
 	worker := id()
 	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,$4,'desk','codex','fixture','queued')", p.UserID, worker, f.bots[1], p.Subject)
 	f.tool(f.sender, "disable_device_agent", map[string]any{"node_id": "desk", "engine": "codex"}, 409)

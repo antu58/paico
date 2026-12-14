@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 func (a *app) me(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +208,6 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	if t == "bots" || t == "skills" || t == "projects" {
 		defer a.quotaWriteLock(ctx, p.UserID)()
 	}
-	allowed := map[string][]string{"projects": {"name", "description", "group_id"}, "bots": {"name", "summary", "persona", "avatar"}, "items": {"title", "description", "status", "decision", "project_id", "question_card"}}
 	if t == "projects" {
 		tx(ctx, a.db, func(t *sql.Tx) { userLock(ctx, t, p.UserID); a.updateProjectEntity(ctx, t, p, key, false, i) })
 	} else if t == "skills" {
@@ -222,63 +220,28 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				a.updateBotProfileTx(ctx, tx, p, key, i)
 				return
 			}
-			if t == "items" && i["decision"] != nil {
+			require(t == "items", 404, "not found")
+			if i["decision"] != nil {
 				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
                 WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, safeID(i.str("activity_id"))), 409, "item decision no longer active")
 			}
-			for _, f := range allowed[t] {
+			for _, f := range []string{"title", "description", "status", "decision", "project_id", "question_card"} {
 				if _, ok := i[f]; !ok {
 					continue
 				}
 				var value any = i.raw(f)
-				if f == "name" || f == "title" {
+				switch f {
+				case "title":
 					value = required(i.str(f))
-					if t == "bots" {
-						require(len([]rune(value.(string))) <= 60, 400, "name too long")
-					}
-				}
-				if f == "avatar" {
-					canonical := validateAvatarChoice(i.str(f), false)
-					asset := a.avatarAsset(canonical)
-					exec(ctx, tx, "UPDATE bots SET avatar=$3,avatar_file_id=$4,avatar_filename=$5 WHERE user_id=$1 AND id=$2", p.UserID, key, asset.ID, asset.FileID, asset.Filename)
-					continue
-				}
-				if f == "summary" {
-					value = strings.TrimSpace(i.raw(f))
-					require(len([]rune(value.(string))) <= 120, 400, "summary too long")
-				}
-				if t == "items" && f == "project_id" {
+				case "project_id":
 					require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND (bot_id<>'' OR EXISTS(SELECT 1 FROM workers w WHERE (w.user_id,w.task_id)=(items.user_id,items.id)) OR EXISTS(SELECT 1 FROM bot_collaborations c WHERE (c.user_id,c.task_id)=(items.user_id,items.id)))", p.UserID, key), 409, "cannot move a managed task")
-				}
-				if f == "project_id" || f == "group_id" || f == "default_node_id" {
 					value = i.nullable(f)
-				}
-				if f == "enabled" {
-					value = i.yes(f)
-				}
-				if f == "question_card" {
+				case "question_card":
 					value = validatedQuestion(i)
 				}
-				if f == "default_engine" {
-					engine := configString(i, f)
-					require(engine == "" || validAgentKind(engine), 400, "invalid default engine")
-					value = engine
-				}
-				if f == "thinking" || f == "worker_thinking" {
-					level := configString(i, f)
-					validateThinking(level)
-					value = level
-				}
-				if f == "worker_model" {
-					model := configString(i, f)
-					validateWorkerModel(model)
-					value = model
-				}
-				exec(ctx, tx, "UPDATE "+t+" SET "+f+"=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, value)
+				exec(ctx, tx, "UPDATE items SET "+f+"=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, value)
 			}
-			if t == "items" {
-				a.syncItemSession(ctx, tx, p, key, "")
-			}
+			a.syncItemSession(ctx, tx, p, key, "")
 		})
 	}
 	q, args := a.listQuery(r, t, key)
@@ -484,6 +447,15 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
+			content = i.raw("content")
+			require(len(content) > 0 && len(content) < 1<<20, 400, "non-empty memory content required")
+			if r.Method == "POST" {
+				require(!strings.Contains(content, nodePreferencePrefix) && !strings.Contains(content, legacyNodePreferencePrefix) && !strings.Contains(content, devicePreferencePrefix), 400, "受控记忆由服务端维护")
+				content = a.appendPersonalMemoryTx(ctx, t, p.UserID, bot, "", func(m *memoryEdit) {
+					m.remember(a.safeMemoryText(content, ""), "", "", false)
+				})
+				return
+			}
 			defer a.fileLocks.lock(p.UserID)()
 			b, err := os.ReadFile(path)
 			must(err)
@@ -494,35 +466,21 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 					_ = os.Remove(backup)
 				}
 			}()
-			content = i.raw("content")
-			require(len(content) > 0 && len(content) < 1<<20, 400, "non-empty memory content required")
-			if r.Method == "POST" {
-				require(!strings.Contains(content, "<!-- skiff:project-memory:") && !strings.Contains(content, nodePreferencePrefix) && !strings.Contains(content, legacyNodePreferencePrefix) && !strings.Contains(content, devicePreferencePrefix), 400, "受控记忆由服务端维护")
-				m := memoryEdit{core: memoryFile{body: string(b), exists: true}, idx: parsePersonalIndex(string(b)), date: time.Now().In(memoryZone).Format("2006-01-02")}
-				m.remember(a.safeMemoryText(content, ""), "", "", false)
-				if len(m.changes) == 0 {
-					content = string(b)
-					return
-				}
-				content = m.changes[0].next.body
-				a.checkQuota(ctx, t, p.UserID, int64(len(content)-len(b)))
-			} else {
-				require(i.yes("confirm") && i.str("content_hash") == digest(string(b)), 409, "explicit confirmation and current content hash required")
-				managed := managedProjectMemory(string(b))
-				if strings.Contains(content, "<!-- skiff:project-memory:") {
-					require(managed != "" && managedProjectMemory(content) == managed && strings.Count(content, "<!-- skiff:project-memory:") == 2, 409, "project memory block is managed by the server")
-				} else if managed != "" {
-					content += "\n" + managed + "\n"
-				}
-				var node, engine string
-				must(t.QueryRowContext(ctx, "SELECT COALESCE(last_node_id,''),COALESCE(last_engine,'') FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&node, &engine))
-				content = replaceNodePreference(content, node, engine)
-				content = a.checkedMemoryReplacement(string(b), content)
-				// The retained backup replaces the old original's storage.
-				a.checkQuota(ctx, t, p.UserID, int64(len(content)))
-				backup = path + ".backup-" + id()
-				must(os.WriteFile(backup, b, 0600))
+			require(i.yes("confirm") && i.str("content_hash") == digest(string(b)), 409, "explicit confirmation and current content hash required")
+			managed := managedProjectMemory(string(b))
+			if strings.Contains(content, "<!-- skiff:project-memory:") {
+				require(managed != "" && managedProjectMemory(content) == managed && strings.Count(content, "<!-- skiff:project-memory:") == 2, 409, "project memory block is managed by the server")
+			} else if managed != "" {
+				content += "\n" + managed + "\n"
 			}
+			var node, engine string
+			must(t.QueryRowContext(ctx, "SELECT COALESCE(last_node_id,''),COALESCE(last_engine,'') FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&node, &engine))
+			content = replaceNodePreference(content, node, engine)
+			content = a.checkedMemoryReplacement(string(b), content)
+			// The retained backup replaces the old original's storage.
+			a.checkQuota(ctx, t, p.UserID, int64(len(content)))
+			backup = path + ".backup-" + id()
+			must(os.WriteFile(backup, b, 0600))
 			must(replaceMemoryFile(path, []byte(content)))
 			replaced = true
 			onTransactionRollback(t, func() {

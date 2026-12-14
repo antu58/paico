@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import type { Message, Workspace } from "../api/models";
 import type { Mutate } from "./BotView";
 
-export function AgentApproval({message,sessionId,state,lang,mutate}:{
+export function AgentApproval({message,sessionId,state,lang,mutate,notificationsReady}:{
+  notificationsReady:boolean;
   message:Message; sessionId:string; state:Workspace; lang:"zh"|"en"; mutate:Mutate;
 }) {
   const zh=lang==="zh";
-  const {task_id,activity_id,approval_id,description,operation,target,expires_at}=message.question_card!;
+  const {task_id,activity_id,approval_id,description,engine_name,operation,target,expires_at}=message.question_card!;
   const [busy,setBusy]=useState(false);
   const deadline=Date.parse(expires_at??"");
   const [expired,setExpired]=useState(()=>!(deadline>Date.now()));
@@ -17,16 +18,21 @@ export function AgentApproval({message,sessionId,state,lang,mutate}:{
   },[deadline,expired,message.card_status]);
   const task=state.tasks?.find(t=>t.id===task_id);
   const status=message.card_status||(expired?"expired":null);
-  const disabled=busy||Boolean(state.offline||status||!task_id||!approval_id||activity_id!==message.message_id);
+  const disabled=busy||!notificationsReady||Boolean(state.offline||!sessionId||status||!task_id||!approval_id||activity_id!==message.message_id);
   const submit=async(decision:"allow"|"deny")=>{
     if(disabled||!task_id||!activity_id||!approval_id||Date.now()>=deadline)return;
     setBusy(true);
     try{await mutate({type:"approval.answer",session_id:sessionId,task_id,activity_id,approval_id,decision})}
     finally{setBusy(false)}
   };
-  const actions:Record<string,string>={command:"Run a command",file:"Change files",permissions:"Expand access",tool:"Call a tool"};
-  const targets:Record<string,string>={workspace:"Current workspace",network:"Network",external:"External service",skiff:"PaiCo"};
-  const summary=zh?description:[actions[operation??""]||description,targets[target??""]].filter(Boolean).join(" · ");
+  const actions:Record<string,string>=zh
+    ?{command:"执行命令",file:"修改文件",permissions:"扩大访问权限",tool:"调用外部工具"}
+    :{command:"Run a command",file:"Change files",permissions:"Expand access",tool:"Call a tool"};
+  const targets:Record<string,string>=zh
+    ?{workspace:"当前工作区",network:"网络资源",external:"外部服务",skiff:"派派协作工具"}
+    :{workspace:"Current workspace",network:"Network",external:"External service",skiff:"PaiCo"};
+  const action=actions[operation??""],scope=targets[target??""];
+  const summary=action&&scope?[engine_name,action,scope].filter(Boolean).join(" · "):description;
   const title=zh?"权限申请":"Permission request";
   return <section className="question-card worker-decision-card agent-approval" aria-label={title} data-task-id={task_id} data-activity-id={activity_id}>
     <h3>{title}{task&&<code className="task-code" title={task.title}>{task.code}</code>}</h3>

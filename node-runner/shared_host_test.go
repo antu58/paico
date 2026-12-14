@@ -13,6 +13,33 @@ import (
 	"time"
 )
 
+func TestSharedHomeIsolatedCLIProfiles(t *testing.T) {
+	src := t.TempDir()
+	t.Setenv("HOME", src)
+	profiles := map[string]string{"copilot": ".copilot/hosts.json", "cursor": ".config/cursor/auth.json", "kimi": ".kimi/credentials/kimi-code.json"}
+	for _, rel := range profiles {
+		path := filepath.Join(src, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for engine := range profiles {
+		home, err := prepareSharedHome(config{StateDir: t.TempDir()}, engine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for other, rel := range profiles {
+			_, err := os.Stat(filepath.Join(home, rel))
+			if other == engine && err != nil || other != engine && !os.IsNotExist(err) {
+				t.Errorf("%s: unexpected profile scope for %s: %v", engine, other, err)
+			}
+		}
+	}
+}
+
 func TestSharedSandboxCancellationLetsSupervisorReap(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux sandbox")

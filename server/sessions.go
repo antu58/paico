@@ -23,25 +23,13 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
       SELECT 1 FROM bot_collaborations c WHERE c.user_id=bot_sessions.user_id AND
         ((c.origin_session_id=bot_sessions.id AND c.expect_reply) OR c.target_session_id=bot_sessions.id) AND c.status IN ('queued','running','waiting_user'))
     THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,has_unread,needs_you,last_read_at,last_message_at,
-    CASE WHEN needs_you AND last_message_preview='节点执行需要你确认' THEN '任务执行需要你确认' ELSE last_message_preview END AS last_message_preview,created_at,updated_at,
+    last_message_preview,created_at,updated_at,
     COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
         CROSS JOIN LATERAL jsonb_array_elements(m.worker_ids) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS worker_ids,
     COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
         CROSS JOIN LATERAL jsonb_array_elements(m.workers) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS workers` + "," + sessionDraftAttachments
 
-// Keep the checksummed baseline and stored history intact. Only translate the
-// exact platform-generated task receipt prefixes in the public projection;
-// user messages and arbitrary model replies are not rewritten.
-const publicSessionMessageColumns = `m.id,m.session_id,m.role,
-    CASE
-      WHEN m.role='assistant' AND m.turn_id IS NULL AND
-        (m.content LIKE '节点任务已完成%' OR m.content LIKE '节点任务执行失败%' OR m.content LIKE '节点任务已取消%') AND
-        EXISTS (SELECT 1 FROM workers w WHERE w.user_id=(SELECT user_id FROM bot_sessions WHERE id=m.session_id)
-          AND w.session_id=m.session_id AND m.id=md5(w.id||'worker-final'))
-        THEN regexp_replace(m.content,'^节点任务','任务')
-      WHEN m.role='assistant' AND m.worker_ids<>'[]'::jsonb AND m.content LIKE '已提交任务，工作节点：%'
-        THEN regexp_replace(m.content,'^已提交任务，工作节点：','已提交任务，设备：')
-      ELSE m.content END AS content,
+const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,
     m.item_id,m.worker_ids,m.workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
     m.queue_input->>'client_message_id' AS client_message_id,m.reply_to_message_id,m.webhook_origin,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
@@ -419,9 +407,17 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 			return
 		}
 		// Publish the failed original message before sending the HTTP response.
-		a.finishPlainChat(p, key, turn, "", "", false)
+		reason := ""
+		if failureClass(err) == approvalExpired {
+			reason = approvalExpired.reason()
+		}
+		a.finishPlainChat(p, key, turn, "", "", false, reason)
 		completed = true
 		if w == nil {
+			return
+		}
+		if reason != "" {
+			jsonOut(w, http.StatusConflict, map[string]any{"error": reason, "code": approvalExpiredCode, "session_id": key, "message_id": messageID})
 			return
 		}
 		if quota, ok := err.(quotaExceeded); ok {
@@ -473,7 +469,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		until = p.Expires
 	}
 	collaboration, _ := ctx.Value(collaborationContextKey{}).(bool)
-	call := callContext{Actor: p, Bot: bot, External: im, IM: im, Collaboration: collaboration, Permission: "plain_chat", Session: key, Turn: turn, SourceMessageID: messageID, Until: until, Scheduled: scheduled}
+	call := callContext{Actor: p, Bot: bot, ChatEngine: target.Engine, External: im, IM: im, Collaboration: collaboration, Permission: "plain_chat", Session: key, Turn: turn, SourceMessageID: messageID, Until: until, Scheduled: scheduled}
 	if len(webhook) > 0 {
 		call.Webhook, call.External = webhook[0], true
 		payload["webhook_permission"] = call.Webhook.Permission
@@ -530,7 +526,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		payload["owner_memory_write"] = direct
 		if canSave && evidence.WorkerReceipt {
 			payload["owner_worker_memory_save"] = true
-			payload["workspace_write_mode"] = "direct" // MCP still fences every other direct action on !background.
 		}
 		if direct {
 			memoryNotice, seq := a.memoryNotice(ctx, t, call, messageID)

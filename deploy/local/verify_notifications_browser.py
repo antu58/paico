@@ -21,7 +21,7 @@ async (page) => {
   await page.addInitScript({path: options.sessionScript});
   const subscribed = page.waitForResponse(r => r.url().includes("/notifications/stream") && r.status() === 200);
   await page.reload();
-  await page.locator("nav[aria-label='主导航']").getByRole("button", {name:"工作节点",exact:true}).click();
+  await page.locator("nav[aria-label='主导航']").getByRole("button", {name:"设备",exact:true}).click();
   await subscribed;
   const token = await page.evaluate(() => JSON.parse(sessionStorage.getItem("skiff.auth.session")).token);
   const headers = {Authorization:"Bearer "+token};

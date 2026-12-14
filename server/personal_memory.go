@@ -382,6 +382,49 @@ func (m *memoryEdit) setTopic(topic, detail string, replace bool) {
 	}
 	m.change(topicPath(topic), old, body, true)
 }
+
+// Both owner appends and system-maintained preferences run under the
+// caller's user lock and storage lease. Duplicates publish no event.
+func (a *app) appendPersonalMemoryTx(ctx context.Context, t *sql.Tx, user, bot, source string, edit func(*memoryEdit)) string {
+	defer a.fileLocks.lock(user)()
+	root := openMemoryRoot(a.root, user, bot)
+	defer root.Close()
+	old := loadMemoryFile(root, "MEMORY.md", 0)
+	require(old.exists, 409, "核心记忆不存在")
+	m := memoryEdit{core: old, idx: parsePersonalIndex(old.body), date: time.Now().In(memoryZone).Format("2006-01-02")}
+	edit(&m)
+	if len(m.changes) == 0 {
+		return old.body
+	}
+	next := m.changes[0].next
+	a.checkQuota(ctx, t, user, int64(len(next.body)-len(old.body)))
+	onTransactionRollback(t, func() {
+		defer a.fileLocks.lock(user)()
+		restore := openMemoryRoot(a.root, user, bot)
+		defer restore.Close()
+		if err := writeMemoryFile(restore, "MEMORY.md", old); err != nil {
+			log.Print("member memory restore failed")
+		}
+	})
+	must(writeMemoryFile(root, "MEMORY.md", next))
+	a.recordMemoryEvent(ctx, t, user, bot, source, m.action, m.summary)
+	return next.body
+}
+
+// Only Core can add this managed preference. It is not a user-editable fact.
+func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, user, bot, session, note string) {
+	entry := "暂不关联的项目位置：" + memoryQuoted(strings.TrimSpace(a.memoryRuntimeText(note, "")))
+	a.appendPersonalMemoryTx(ctx, t, user, bot, session, func(m *memoryEdit) {
+		for _, n := range m.idx.managed {
+			if strings.HasSuffix(m.idx.lines[n], " "+entry) {
+				return
+			}
+		}
+		m.index(m.idx.prepend("- " + m.date + " " + entry))
+		m.action, m.summary = "remember", "新增："+entry
+	})
+}
+
 func (m *memoryEdit) remember(fact, topic, detail string, replace bool) map[string]any {
 	date := m.date
 	normalized := strings.Join(strings.Fields(fact), " ")
@@ -538,7 +581,7 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
 		return
 	}
 	var err error
-	if call.Collaboration && call.Scheduled && call.WorkspaceWriteMode == "direct" {
+	if call.Collaboration && call.Scheduled && call.AllowOwnerWorkerMemorySave {
 		err = q.QueryRowContext(ctx, `SELECT q.id,src.content,latest.content,q.body,w.status
 			FROM bot_sessions s JOIN bot_collaboration_turns q ON (q.user_id,q.session_id,q.turn_id)=(s.user_id,s.id,s.active_turn_id)
 			JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(s.user_id,s.bot_id,s.id,q.worker_id)

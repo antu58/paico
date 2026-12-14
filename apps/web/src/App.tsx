@@ -114,6 +114,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [refreshingDevices, setRefreshingDevices] = useState(false);
   const [pageHeaderHost, setPageHeaderHost] = useState<HTMLDivElement | null>(null);
   const [state, setState] = useState<Workspace | null>(null);
+  const [readyAccount,setReadyAccount]=useState<string>();
   const workspaceRef=useRef(state);
   workspaceRef.current=state;
   const [desktopAuthState,setDesktopAuthState]=useState(getDesktopAuthState);
@@ -595,16 +596,27 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     let streamController:AbortController|undefined;
     let lastForeground=-Infinity, immediatePending=false;
-    const restartStream=()=>{
+    const offline=()=>{
+      lastForeground=-Infinity;
+      setReadyAccount(undefined);
+    };
+    const disconnectStream=()=>{
+      setReadyAccount(undefined);
       streamController?.abort();
       memorySaveStore.clear();
+    };
+    const restartStream=()=>{
+      disconnectStream();
       const attempt=new AbortController();streamController=attempt;
       void api.subscribe!(state.account!.user_id,attempt.signal,(event)=>{
         if(attempt.signal.aborted||!isCurrent())return;
         onChange(event);
       },()=>{
         if(attempt.signal.aborted||!isCurrent())return;
+        setReadyAccount(undefined);
         memorySaveStore.clear();
+      },()=>{
+        if(!attempt.signal.aborted&&isCurrent()&&navigator.onLine!==false)setReadyAccount(state.account!.user_id);
       });
     };
     const foreground=()=>{
@@ -673,12 +685,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     restartStream();
     document.addEventListener("visibilitychange", foreground);
     window.addEventListener("online", foreground);
+    window.addEventListener("offline", offline);
     window.addEventListener("pageshow", foreground);
     window.addEventListener("focus", foreground);
     return () => {
-      controller.abort();streamController?.abort();snapshotController?.abort();restoring?.abort();
+      controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
       clearTimeout(timer);
-      memorySaveStore.clear();
+      window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", foreground);
       window.removeEventListener("online", foreground);
       window.removeEventListener("pageshow", foreground);
@@ -1537,7 +1550,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       // without telling the user that an accepted turn failed.
       if(e instanceof RemoteRequestError&&e.status===409&&/session (?:is )?busy/i.test(e.message))return false;
       const code = (e as {code?: string} | undefined)?.code;
-      noticeError(code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
+      noticeError(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
         : (lang === "zh" ? "发送失败，请重试。" : "Could not send. Try again."));
       return false;
@@ -1761,6 +1774,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     page === "bots" ? (
       bot ? (
         <BotView
+          notificationsReady={api.mode==="preview"||readyAccount===state.account.user_id}
           lang={lang}
           state={state}
           bot={bot}

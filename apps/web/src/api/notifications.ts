@@ -121,6 +121,7 @@ export async function subscribeWorkspace(
   signal: AbortSignal,
   onChange: (event?: WorkspaceEvent) => void,
   onDisconnect?: () => void,
+  onReady?: () => void,
 ) {
   let delay = 250;
   const seen = new Set<string>();
@@ -168,6 +169,7 @@ export async function subscribeWorkspace(
             if (signal.aborted || attempt.signal.aborted || !getAuth()) return;
             if (type === "ready") {
               delay = 250;
+              onReady?.();
               onChange(); // reconcile the durable cursor and active streams after subscribing
               return;
             }

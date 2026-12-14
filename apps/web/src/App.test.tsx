@@ -3931,6 +3931,38 @@ describe("stage 2 projects and workspace configuration",()=>{
   });
 });
 
+it("enables remote approvals only after SSE ready and invalidates a stale stream on reconnect",async()=>{
+  const state=previewSeed();
+  const session=emptySession("approval-session","bot-secretary","Approval");
+  session.last_message_at=new Date().toISOString();
+  session.needs_you=true;
+  session.messages=[{message_id:"m",role:"assistant",content:"",created_at:session.last_message_at,
+    question_card:{kind:"agent-approval",approval_id:"a",task_id:"t",activity_id:"m",target:"workspace",
+      operation:"command",expires_at:new Date(Date.now()+60_000).toISOString()}}];
+  state.sessions=[session];
+  const streams:{ready:()=>void;disconnect:()=>void}[]=[];
+  bridge.apiOverride={...api,mode:"remote",load:async()=>state,sync:async()=>state,
+    subscribe:async(_user,_signal,_change,disconnect,ready)=>{streams.push({ready:ready!,disconnect:disconnect!})}};
+  vi.spyOn(document,"hidden","get").mockReturnValue(false);
+  await render();
+  const disabled=()=>host.querySelector<HTMLButtonElement>(".agent-approval button")!.disabled;
+  expect(disabled()).toBe(true);
+  const first=streams.at(-1)!;
+  await act(async()=>first.ready());
+  expect(disabled()).toBe(false);
+  await act(async()=>first.disconnect());
+  expect(disabled()).toBe(true);
+  await act(async()=>first.ready());
+  expect(disabled()).toBe(false);
+  await act(async()=>{window.dispatchEvent(new Event("offline"))});
+  expect(disabled()).toBe(true);
+  await act(async()=>{window.dispatchEvent(new Event("online"))});
+  await act(async()=>first.ready());
+  expect(disabled()).toBe(true);
+  await act(async()=>streams.at(-1)!.ready());
+  expect(disabled()).toBe(false);
+});
+
 describe("memory save status hint", () => {
   const hint = () => host.querySelector<HTMLElement>(".memory-save-hint");
   const memoryEvent = (

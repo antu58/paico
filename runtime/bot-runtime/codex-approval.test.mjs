@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { realpath, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,6 +29,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
    assert.equal(params.threadId,threadId);assert.equal(params.input[0].type,'text');
    write({id,result:{turn:{id:turnId,status:'inProgress'}}});
    write({method:'item/commandExecution/requestApproval',id:40,params:{threadId,turnId,itemId:'c',kind:'command',startedAtMs:Date.now(),command:'private fixture details',cwd:process.cwd()}});
+   if(scenario==='stream')write({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'a',delta:'partial '.repeat(2000)}});
    if(scenario==='exit')setTimeout(()=>process.exit(7),350);
    return;
  }
@@ -36,6 +39,52 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  write({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
 });
 `}
+
+test("approval timeout survives HTTP and an already-open NDJSON response",{timeout:15000},async t=>{
+  const root=await mkdtemp(join(await realpath(tmpdir()),"approval-http-")),agents=join(root,"agents");
+  const token="f".repeat(64),secret="fixture-runtime-secret".repeat(3);
+  const callback=createServer(async(req,res)=>{
+    req.resume();
+    if(req.url==="/internal/v1/approvals"){
+      assert.equal(req.headers.authorization,"Bearer "+token);
+      await delay(250);
+      res.end(JSON.stringify({status:"expired"}));
+    }else res.end(JSON.stringify({lease:"fixture"}));
+  });
+  const reservation=createServer();
+  for(const server of [callback,reservation]){server.listen(0,"127.0.0.1");await once(server,"listening")}
+  const port=reservation.address().port,url="http://127.0.0.1:"+port;
+  await new Promise(resolve=>reservation.close(resolve));
+  const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))], {stdio:"ignore",env:{
+    ...process.env,WORKSPACE_ROOT:root,CLOUD_AGENTS_DIR:agents,BOT_RUNTIME_SECRET:secret,BOT_RUNTIME_PORT:String(port),
+    SKIFF_CALLBACK_URL:"http://127.0.0.1:"+callback.address().port,CLOUD_CLI_APPROVAL_MODE:"prompt",
+  }});
+  t.after(async()=>{
+    if(child.exitCode===null){child.kill();await once(child,"exit")}
+    callback.close();callback.closeAllConnections();await rm(root,{recursive:true,force:true});
+  });
+  for(const dir of ["home","bin"])await mkdir(join(agents,dir),{recursive:true});
+  for(let n=0;n<100;n++){
+    if(await fetch(url+"/healthz").then(r=>r.ok,()=>false))break;
+    await delay(25);
+  }
+  for(const scenario of ["timeout","stream"]){
+    await writeFile(join(agents,"bin","codex"),fixture(scenario),{mode:0o700});
+    const body={engine:"codex",permission:"plain_chat",task_write_allowed:true,root_origin:"owner_workbench",workspace_write_mode:"direct",
+      user_id:"a".repeat(32),bot_id:"b".repeat(32),turn_id:"c".repeat(32),session_key:(scenario==="stream"?"1":"2").repeat(64),token,message:"test"};
+    const res=await fetch(url+"/chat",{method:"POST",headers:{Authorization:"Bearer "+secret,Accept:"application/x-ndjson"},body:JSON.stringify(body)});
+    if(scenario==="stream"){
+      const frames=(await res.text()).trim().split("\n").map(line=>JSON.parse(line));
+      assert.ok(frames.length>1);
+      assert.equal(frames.at(-1).type,"error");
+      assert.equal(frames.at(-1).status,409);
+      assert.equal(frames.at(-1).body.code,"APPROVAL_EXPIRED");
+    }else{
+      assert.equal(res.status,409);
+      assert.equal((await res.json()).code,"APPROVAL_EXPIRED");
+    }
+  }
+});
 
 test("only prompt and full_auto are valid",()=>{
   assert.deepEqual(approvalConfig({}),{mode:"prompt",seconds:150});
@@ -66,7 +115,7 @@ for(const scenario of ["allow","deny","timeout","exit","auto"])test(`sandbox Cod
     checkAbort(){},checkQuota(){},mcpURL:"http://localhost",mcpToken:"grant",mcpToolNames:[],setMCPRedactor(){},
   });
   if(["exit","timeout"].includes(scenario)){
-    await assert.rejects(result);
+    await assert.rejects(result,{publicCode:scenario==="timeout"?"approval_expired":"chat_external_failed"});
     for(let i=0;!expired&&i<50;i++)await delay(10);
     assert.ok(expired);
   }else assert.equal((await result).text,scenario==="deny"?"decline":"accept");

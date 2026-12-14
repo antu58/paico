@@ -2,12 +2,31 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotView } from "./BotView";
+import { AgentApproval } from "./AgentApproval";
 import { previewSeed } from "../api/seed";
 import { createPreviewApi } from "../api/preview";
 import { emptySession } from "../api/sessions";
 import type { Message } from "../api/models";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("shows the approval scope in both languages and waits for a live notification stream",()=>{
+  const message:Message={message_id:"m",role:"assistant",content:"",created_at:"",question_card:{
+    kind:"agent-approval",approval_id:"a",activity_id:"m",task_id:"t",operation:"file",
+    target:"network",engine_name:"Claude Code",expires_at:new Date(Date.now()+60_000).toISOString(),
+  }};
+  const render=(notificationsReady:boolean,offline:boolean,lang:"zh"|"en")=>{
+    const markup=renderToStaticMarkup(<AgentApproval message={message} lang={lang} sessionId="s"
+      state={{...previewSeed(),offline}} notificationsReady={notificationsReady} mutate={async()=>true}/>);
+    return new DOMParser().parseFromString(markup,"text/html");
+  };
+  expect(render(false,false,"en").querySelectorAll("button:disabled")).toHaveLength(2);
+  expect(render(true,true,"zh").querySelectorAll("button:disabled")).toHaveLength(2);
+  const online=render(true,false,"en");
+  expect(online.querySelectorAll("button:enabled")).toHaveLength(2);
+  expect(online.body.textContent).toContain("Claude Code · Change files · Network");
+  expect(render(true,false,"zh").body.textContent).toContain("Claude Code · 修改文件 · 网络资源");
+});
 
 it("keeps pure worker cards compact, renders mixed historical messages and retains cancellation and status", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));

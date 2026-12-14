@@ -18,7 +18,7 @@ Core 校验会话和所有权后传入图片或文本附件，运行时按外部
 
 ### 个人记忆
 
-主人个人工作台和记忆整理轮次从 `bot-workspace/MEMORY.md` 读取热索引（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，系统受管区完整加载。退役原文按月自动分卷；历史 `memory/archive.md` 仍可读取。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 异步提交长期记忆要点（`note` 1–400 Unicode 码点，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），返回 `save_id` 和逐项状态。`queued` 表示已持久受理，只有 `saved` 表示已写入。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。ZCode 的独立临时 HOME 使用它的 HTTP MCP 配置，提供当轮允许的个人记忆、设备查询与自身业务事件订阅工具，并仅在获准的艾拉直发轮次额外提供 `pais.create`。[ZCode MCP 文档](https://zcode.z.ai/en/docs/mcp-services)
+主人个人工作台和记忆整理轮次从 `bot-workspace/MEMORY.md` 读取热索引（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，系统受管区完整加载。退役原文按月自动分卷；历史 `memory/archive.md` 仍可读取。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 异步提交长期记忆要点（`note` 1–400 Unicode 码点，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），返回 `save_id` 和逐项状态。`queued` 表示已持久受理，只有 `saved` 表示已写入。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。ZCode 的独立临时 HOME 使用它的 HTTP MCP 配置，与其他引擎一致，按 Core 当轮授权提供工具。[ZCode MCP 文档](https://zcode.z.ai/en/docs/mcp-services)
 
 Core 传入 `memory_audience`，运行时结合来源、渠道和权限限制读取范围。外部 IM、Webhook、项目受限会话、跨派派协作、外部来源设备回执和普通定时任务的私人记忆快照为空，无法列出或读取私人主题及归档。主人直发派工且仅回到主人个人工作台的回执沿用该受众。外部轮次只接续 Core 标记为同一受众的记录。同一会话按渠道和 `audience_key` 隔离工作区、原生历史和回复缓存，不带入主人的跨引擎历史。
 
@@ -46,7 +46,7 @@ Codex 的首次和续聊命令只对本轮 `tools/list` 中的 `skiff` 工具逐
 
 ## 交互审批
 
-主人授权的 Codex 轮次使用 0.177.4 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限与无需填写字段的 MCP 确认经 Core 挂起，主人单次允许或拒绝；超时、断连或子进程退出后重新发起。诊断只记录类别、结果、关联标识与耗时。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
+主人授权的 Codex 轮次使用 0.177.4 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限与无需填写字段的 MCP 确认经 Core 挂起，主人单次允许或拒绝；超时、断连或子进程退出后重新发起。审批过期返回 HTTP 409 和 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。诊断只记录类别、结果、关联标识与耗时。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
 
 需全自动时将模式改为 `full_auto` 并重建 Runtime 容器。Codex 在现有容器和 Landlock 边界内自动执行，Core 仍复核每次业务操作；切回 `prompt` 同样重建容器。派派不能代表主人确认。
 

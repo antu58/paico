@@ -269,6 +269,7 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     while(projecting)await projecting;
     checkAbort();
     result.finish();
+    if(result.expiredApproval)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
     if(spawnError||code!==0||result.failed||result.rpc&&!result.terminal){
       if(!spawnError)result.diagnostics.report(code===125?"cli_launch_failed":"cli_failed");

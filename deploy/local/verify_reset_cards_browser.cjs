@@ -14,7 +14,7 @@ async function check(page, theme, lang, viewport, label) {
   await page.addInitScript(({theme,lang})=>{localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);},{theme,lang});
   await page.reload();
   const mobile=viewport.width<768;
-  const nodes=t("工作节点","Work nodes");
+  const nodes=t("设备","Devices");
   if(mobile){
     await page.locator(".mobile-nav").getByRole("button",{name:t("我的","Me"),exact:true}).click();
     await page.locator(".profile-page").getByRole("button",{name:nodes,exact:true}).click();

@@ -480,6 +480,31 @@ describe("chat attachment wire contract",()=>{
   });
 });
 
+it("keeps cancelled legacy items canceled and distinguishes approval expiry from a model outage",async()=>{
+  const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
+  vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
+  const items=["doing","cancelled","canceled","done"].map((status,n)=>({id:String(n),title:"Task",status}));
+  const writes:unknown[]=[];
+  let chatStatus=409;
+  vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
+    if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
+    if(path==="/api/v1/workspace")return Response.json({items});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    if(path==="/api/v1/bots/bot/chat")return Response.json({code:"APPROVAL_EXPIRED",message_id:"turn"},{status:chatStatus});
+    writes.push([path,init.method,JSON.parse(String(init.body))]);
+    return new Response(null,{status:204});
+  });
+  const {createRemoteApi}=await import("./remote");
+  const api=createRemoteApi(""),state=await api.load();
+  expect(state.items.map(i=>i.status)).toEqual(["in-progress","cancelled","cancelled","completed"]);
+  await api.mutate({type:"item.update",item:{...state.items[0],status:"cancelled"}});
+  expect(writes).toEqual([["/api/v1/items/0","PATCH",{status:"canceled"}]]);
+  for(chatStatus of [409,503]){
+    await expect(api.send({bot_id:"bot",session_id:"s",content:"test",agent_id:""},()=>{}))
+      .rejects.toMatchObject({code:"APPROVAL_EXPIRED",message:"审批已超时，请重新发起。",message_id:"turn"});
+  }
+});
+
 it("normalizes Worker cards, failed turns and server drafts before retry and cancel",async()=>{
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"local-fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});

@@ -87,7 +87,7 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		token := data["token"].(string)
 		switch r.URL.Path {
 		case "/collaboration-chat":
-			if data["owner_worker_memory_save"] != true || data["owner_memory_write"] != false || data["search_restricted"] != true || data["workspace_write_mode"] != "direct" {
+			if data["owner_worker_memory_save"] != true || data["owner_memory_write"] != false || data["search_restricted"] != true || data["workspace_write_mode"] != "none" {
 				t.Error("incorrect receipt grant")
 			}
 			f.tool(token, "create_project", map[string]any{"name": "forbidden"}, 403)

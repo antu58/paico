@@ -247,7 +247,7 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 确认请求从对应消息的 `question_card` 取 `task_id,activity_id`，连同业务选项提交；执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 仅汇总待办，不作为授权或归属依据。
 
-Codex 挂起时，Runtime 用本轮能力调用内部 `POST /internal/v1/approvals`，只提交操作和目标类别及等待秒数。主人向 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。校验账号、活跃轮次、有效期和卡片，事务提交后唤醒原请求；重复或失效返回 409。消息 `card_status` 从 null 变为 `allowed`、`denied` 或 `expired`，以 `question.updated`、`task.updated` 和会话事件刷新。连接断开、轮次取消或进程重启不恢复授权。
+Codex 挂起时，Runtime 用本轮能力调用内部 `POST /internal/v1/approvals`，只提交操作和目标类别及等待秒数。`question_card.target` 为 `workspace/network/external/skiff`，`engine_name` 来自本轮引擎。审批超时后对话请求返回 HTTP 409 `APPROVAL_EXPIRED`，原消息标为失败并保留超时原因。主人向 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。校验账号、活跃轮次、有效期和卡片，事务提交后唤醒原请求；重复或失效返回 409。消息 `card_status` 从 null 变为 `allowed`、`denied` 或 `expired`，以 `question.updated`、`task.updated` 和会话事件刷新。连接断开、轮次取消或进程重启不恢复授权。
 
 ## 对话式工作台配置
 
@@ -267,7 +267,7 @@ Core 将最初触发源头 `root_origin` 与当轮 `workspace_write_mode`（`dir
 | `create_skill/update_skill/delete_skill` | 创建：`name,content,description?,scope?`；修改：`skill_id` 与可选上述字段；删除：`skill_id`。独占/无人挂载的修改直接生效；任何删除或他人也挂载的修改返回 202 确认卡 |
 | `install_recommended_skill` | 复制平台推荐到个人库，`mount_self:true` 可同步挂载自身；不接受其他派派身份 |
 | `rename_device` | `node_id,alias` |
-| `set_device_defaults` | `node_id,default_worker_engine?,engine?,model?,thinking?`，模型/思考可显式选择引擎，未选则使用设备默认值或唯一就绪引擎；仅影响后续新任务 |
+| `set_device_defaults` | `node_id,default_worker_engine?,engine?,model?,thinking?`，模型/思考可显式选择引擎，未选则使用设备默认值或唯一就绪引擎；仅影响后续新任务。云电脑返回 409 `CLOUD_AGENT_ADMIN_MANAGED` |
 | `disable_device_agent` | `node_id,engine`；有 queued/running/waiting_user 任务返回 409，管理员管控拒绝；否则 202 确认卡，确认时再校验 |
 | `rename_session/close_session` | `session_id?`（省略为当前会话）、改名需 `title`；仅当前派派的单条会话。关闭有在途任务、待确认、排队输入或其他正在生成的会话返回 409；当前轮请求关闭时仅在答复成功并重新确认空闲后设置 closed_at |
 | `create_project_group/move_project_to_group` | 创建：`name,description?,context_note?`；移动：`project_code,group_code?`，省略/空组编号移出项目组 |
@@ -353,7 +353,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令，云端先中止运行，再异步回收运行文件。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers:[{id,status,summary,error,updated_at}]`，状态 queued/running/succeeded/failed/canceled；确认派工后会话 running 直到全部关联 Worker 终态，更新原消息卡并标记未读，广播 worker.updated、session.updated、message.created。已处理确认卡有 `card_status:confirmed|canceled|expired`，未处理为 null；needs_you 由待决事项、关系、建组、执行状态共同派生。消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。已持久化的项目关系提议在失败、复位、重启后仍可确认或取消。前端顺序未读 > 已读需要你 > 进行中 > 已读，前三类不裁减，普通已读只显示 24 小时内活跃会话；历史在派派会话页查看。
+BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers:[{id,status,summary,error,updated_at}]`，状态 queued/running/succeeded/failed/canceled；确认派工后会话 running 直到全部关联 Worker 终态，更新原消息卡并标记未读，广播 worker.updated、session.updated、message.created。已处理确认卡有 `card_status:confirmed|canceled|expired`，未处理为 null；needs_you 由待决事项、关系、建组、执行状态共同派生。消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。已持久化的项目关系提议在失败、复位、重启后仍可确认或取消。前端顺序：待你处理 > 未读 > 进行中 > 已读，前三类不裁减，普通已读只显示 24 小时内活跃会话；历史在派派会话页查看。
 
 未使用新会话由客户端内存草稿持有，首发复用预生成 ID 和消息幂等键（最多 128 字节），有效附件先准备会话再上传；列表、工作台全量/增量及搜索仅隐藏原始无业务引用的纯空壳，不物理删除。已使用及系统会话保留；详见[会话历史可见性](../docs/okf/data-models/个人工作台与项目模型.md#会话历史可见性)及[附件契约](../docs/okf/data-models/会话附件模型.md)。
 
@@ -392,7 +392,7 @@ BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unre
 
 基线 `001_initial.sql` 定义与 `bot_sessions` 关联的附件表。原件经私有 `skiff-chat-attachments` workload 完成校验并永久 retain；取消未认领排队消息或删除会话、派派、草稿时按具体对象身份 release + delete，404 幂等，不写 TTL、不定时自动删除，不向客户端或模型交付底层文件服务凭据。先持久化删除状态，成功单个对象独立收敛，远端清理失败返回 503、保留剩余待清理记录供幂等重试（File Platform 与 PostgreSQL 无分布式事务）。运行中会话删除立即释放原件并阻断旧回复，RPC 结算后清理可能尚在写入的运行历史。系统头像的独立 workload 保持受保护。私有附件不直接触发 Worker 派工；设备引用仅按主人授权委派。
 
-QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项、明确执行及项目组确认均在对应会话处理。普通对话使用平台默认引擎、模型及工具。
+QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。建组通过 `projects.create_group` 或 REST `POST /api/v1/project-groups` 发起，普通对话不按关键词触发建组。
 
 ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/cloud_agent_setup_required，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。云电脑使用当前模式的 `exec_selection`；物理节点使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法核验，设备独立校验存在性与原生权限，并按原生项目主目录执行；云电脑保留沙箱隔离。
 

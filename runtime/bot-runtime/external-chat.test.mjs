@@ -146,7 +146,6 @@ const emit=text=>{
       }
     }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
-    else if(engine==="zcode")assert.deepEqual(names.sort(),["devices","event_subscriptions","memory"]);
     if(prompt.includes("first fixture")){
       assert.deepEqual(actions("memory"),["list_topics","read_topic","save"]);
       for(const action of ["remember","demote","forget"]){
@@ -160,7 +159,7 @@ const emit=text=>{
     }else{
       assert.ok(!actions("memory").includes("save"));
     }
-    if(engine!=="zcode"&&!prompt.includes("lookup only fixture"))for(const name of ["devices","device_tasks","collaborations"])assert.ok(names.includes(name),name);
+    if(!prompt.includes("lookup only fixture"))for(const name of ["devices","device_tasks","collaborations"])assert.ok(names.includes(name),name);
   }
   for(const heading of ["身份与授权","项目与任务","记忆记录规范","设备与协作","depends_on_id","collaborations","device_tasks"])assert.ok(read("AGENTS.md").includes(heading));
   const managedRules=read("AGENTS.md");

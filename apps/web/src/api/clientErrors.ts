@@ -4,6 +4,7 @@ import type { Lang } from "../preferences";
 // Preserve a useful business message, but never expose the IPC channel or wrapper.
 export function cleanClientError(error: unknown, lang: Lang): string {
   const code = (error as {code?:string}|null)?.code || (error instanceof Error ? error.message : undefined);
+  if(code==="APPROVAL_EXPIRED" || error==="审批已超时，请重新发起。") return lang==="zh"?"审批已超时，请重新发起。":"Approval timed out. Please request again.";
   if(code==="SESSION_CLOSED") return lang==="zh"?"当前会话已关闭，请新建或选择其他会话。":"This chat is closed. Start a new chat or select another.";
   if(code==="SESSION_ENGINE_UNAVAILABLE") return lang==="zh"?"当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。":"The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.";
   let message = (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim();

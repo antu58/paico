@@ -533,22 +533,20 @@ const server=http.createServer(async(req,res)=>{
   } catch(error) {
     if(conversation){
       const category=error.quota?"quota_exceeded":error.name==="TimeoutError"?"model_timeout":
-        ["storage_busy","storage_unavailable","model_timeout","empty_reply","session_unavailable","chat_canceled","chat_external_failed"].includes(error.publicCode)?error.publicCode:"runtime_failed";
+        ["storage_busy","storage_unavailable","model_timeout","empty_reply","session_unavailable","chat_canceled","chat_external_failed","approval_expired"].includes(error.publicCode)?error.publicCode:"runtime_failed";
       console.error(JSON.stringify({event:"chat_failure",class:category,correlation_id:control?.correlationID??randomUUID(),elapsed_ms:Date.now()-started,attempt:1}));
     }
     if(res.destroyed)return;
+    const expired=error.publicCode==="approval_expired";
+    const status=error.quota?413:expired?409:error.publicCode?422:503;
+    const code=expired?"APPROVAL_EXPIRED":error.publicCode;
+    const body=error.quota||{...(code?{code}:{}),error:String(error.message).slice(0,400)};
     if(stream){
-      sendEvent({type:"error",...(error.quota||{code:error.publicCode||"chat_external_failed",error:String(error.message).slice(0,400)})});
+      sendEvent({type:"error",code:"chat_external_failed",...body});
       res.end();
-    }
-    else if(chatFrames&&res.headersSent){
-      const status=error.quota?413:error.publicCode?422:503;
-      const body=error.quota||{...(error.publicCode?{code:error.publicCode}:{}),error:String(error.message).slice(0,400)};
+    }else if(chatFrames&&res.headersSent){
       res.end(JSON.stringify({type:"error",status,body})+"\n");
-    }
-    else if(error.quota)output(res,413,error.quota);
-    else if(error.publicCode)output(res,422,{code:error.publicCode,error:String(error.message).slice(0,400)});
-    else output(res,503,{error:String(error.message).slice(0,400)});
+    }else output(res,status,body);
   }finally{
     // Cached replies, validation errors and cancellation can skip staging.
     staged?.();

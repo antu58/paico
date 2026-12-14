@@ -149,7 +149,7 @@ func TestDeviceAliasLifecycle(t *testing.T) {
 			t.Fatal(message, matched)
 		}
 	}
-	route := a.resolveExecution(ctx, a.db, p, bot, "", node, "", "", "")
+	route := a.resolveExecution(ctx, a.db, p, bot, "", node)
 	if route.NodeName != "工作电脑" {
 		t.Fatal(route)
 	}

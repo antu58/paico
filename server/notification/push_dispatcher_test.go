@@ -83,7 +83,7 @@ func TestPushRequestPrivacyAndContract(t *testing.T) {
 	if req.Title != "派派协作" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session || req.CollapseKey != "session:"+session || req.IdempotencyKey != "skiff:notification.created:123" || req.TTLSeconds != 3600 || !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || !reflect.DeepEqual(req.SuppressIfActivePlatforms, []string{"desktop", "web"}) {
 		t.Fatalf("wrong contract: %+v", req)
 	}
-	invalid := pushRequest(c, pushNotice{body: "轻舟", bot: "invalid/path", session: session}, "identity-subject")
+	invalid := pushRequest(c, pushNotice{body: "派派协作", bot: "invalid/path", session: session}, "identity-subject")
 	if invalid.DeepLink != "skiff://home" {
 		t.Fatal("invalid deep link")
 	}

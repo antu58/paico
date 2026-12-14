@@ -11,6 +11,7 @@ import {
   ProjectRelationQuestion,
   QuestionOptions,
 } from "./QuestionCard";
+import { cleanClientError } from "../api/clientErrors";
 import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -370,6 +371,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
 }
 export function BotView({
   lang = "zh",
+  notificationsReady = false,
   state,
   bot,
   session,
@@ -414,6 +416,7 @@ export function BotView({
   userAvatarUrl,
 }: {
   lang?: "zh" | "en";
+  notificationsReady?: boolean;
   state: Workspace;
   bot: Bot;
   session?: Session;
@@ -863,7 +866,7 @@ export function BotView({
                         </div>}
                       </div>}
                       {m.status === "failed" && <div className="failed-turn">
-                        <small role="status">{m.error || (lang === "zh" ? "发送失败" : "Could not send")}</small>
+                        <small role="status">{m.error ? cleanClientError(m.error,lang) : (lang === "zh" ? "发送失败" : "Could not send")}</small>
                         {m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
                           setSending(true);
                           try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
@@ -890,7 +893,7 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
-                    {m.question_card?.kind==="agent-approval"?<AgentApproval message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
+                    {m.question_card?.kind==="agent-approval"?<AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
                           lang={lang} select={selectSession} cancel={cancelCollaboration}/>

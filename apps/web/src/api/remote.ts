@@ -110,6 +110,7 @@ const statusMap: Record<string, Item["status"]> = {
   "needs-you": "needs-you",
   done: "completed",
   canceled: "cancelled",
+  cancelled: "cancelled",
   doing: "in-progress",
   todo: "in-progress",
   blocked: "needs-you",
@@ -119,7 +120,7 @@ const wireStatus: Record<Item["status"], string> = {
   "needs-you": "needs-you",
   "in-progress": "doing",
   completed: "done",
-  cancelled: "done",
+  cancelled: "canceled",
 };
 const diff = <T>(a: T[], b: T[]) =>
   a.filter((x) => !b.some((y) => JSON.stringify(x) === JSON.stringify(y)));
@@ -160,6 +161,8 @@ export function createRemoteApi(base: string): SkiffApi {
       // Do not carry arbitrary CLI/provider diagnostics into client errors.
       if (personalCloud)
         throw new RemoteRequestError("Cloud agent request failed",r.status,undefined,typeof response?.code === "string" ? response.code : undefined);
+      if (response?.code === "APPROVAL_EXPIRED")
+        throw new RemoteRequestError("审批已超时，请重新发起。",r.status,response.message_id,response.code);
       if (r.status === 503 && path.endsWith("/chat"))
         throw new RemoteRequestError("云端模型未配置或暂不可用，请联系管理员检查模型配置。",r.status,response.message_id);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.error || "服务请求失败 (" + r.status + ")",r.status,response.message_id,response.code,response.status);
@@ -594,7 +597,7 @@ export function createRemoteApi(base: string): SkiffApi {
       case "item.update": {
         const i = a.item;
         if (i.status === "cancelled")
-          await write("/items/" + i.item_id, "DELETE");
+          await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status]});
         else {
           await write("/items/" + i.item_id, "PATCH", {
             task_id:i.item_id,activity_id:cache.sessions.flatMap(s=>s.messages).find(m=>!m.card_status&&m.item_ids?.includes(i.item_id))?.message_id,
@@ -841,7 +844,7 @@ export function createRemoteApi(base: string): SkiffApi {
     },
     resetCredits:(node,agent,signal)=>request<ResetCredits>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits"),"GET",undefined,signal),
     consumeResetCredit:(node,agent,creditId,idempotencyKey)=>request<ResetCreditResult>(path("/nodes/"+encodeURIComponent(node)+"/agents/"+encodeURIComponent(agent)+"/reset-credits/consume"),"POST",{credit_id:creditId,idempotency_key:idempotencyKey}),
-    subscribe: (userId, signal, onChange, onDisconnect) => subscribeWorkspace(base, userId, signal, onChange, onDisconnect),
+    subscribe: (userId, signal, onChange, onDisconnect, onReady) => subscribeWorkspace(base, userId, signal, onChange, onDisconnect, onReady),
     mutate,
     async cancelCollaboration(id) {
       await write("/collaborations/" + encodeURIComponent(id) + "/cancel", "POST");

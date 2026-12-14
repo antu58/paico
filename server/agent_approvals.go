@@ -26,8 +26,9 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	op := i.str("operation")
 	label := map[string]string{"command": "执行命令", "file": "修改文件", "permissions": "扩大访问权限", "tool": "调用外部工具"}[op]
 	require(label != "", 400, "invalid operation")
-	target := map[string]string{"workspace": "当前工作区", "network": "网络资源", "external": "外部服务", "skiff": "派派协作工具"}[i.str("target")]
-	require(target != "", 400, "invalid target")
+	target := i.str("target")
+	targetLabel := map[string]string{"workspace": "当前工作区", "network": "网络资源", "external": "外部服务", "skiff": "派派协作工具"}[target]
+	require(targetLabel != "", 400, "invalid target")
 	seconds := 150
 	if _, found := i["timeout_seconds"]; found {
 		require(json.Unmarshal(i["timeout_seconds"], &seconds) == nil && seconds >= 1 && seconds <= 180, 400, "invalid timeout")
@@ -41,8 +42,9 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	answer := make(chan string, 1)
 	a.approvals.Store(activity, answer)
 	defer a.approvals.Delete(activity)
-	summary := "Codex 请求" + label + " · " + target
-	card := map[string]any{"kind": "agent-approval", "title": "权限申请", "description": summary, "approval_id": approval, "operation": op, "target": target, "expires_at": deadline.UTC(), "options": []string{"allow", "deny"}}
+	engine := firstConfigured(externalAgentNames[call.ChatEngine], "智能体")
+	summary := engine + " 请求" + label + " · " + targetLabel
+	card := map[string]any{"kind": "agent-approval", "title": "权限申请", "description": summary, "engine_name": engine, "approval_id": approval, "operation": op, "target": target, "expires_at": deadline.UTC(), "options": []string{"allow", "deny"}}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)

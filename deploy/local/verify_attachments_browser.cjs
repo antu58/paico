@@ -28,7 +28,7 @@ async function main() {
   monitor(watcher,watcherErrors);
   const subscribed = watcher.waitForResponse(r=>r.url().includes('/notifications/stream')&&r.status()===200);
   await watcher.goto(web); await watcher.locator('.app-shell').waitFor(); await subscribed;
-  await watcher.locator('.rail').getByRole('button',{name:'工作节点',exact:true}).click();
+  await watcher.locator('.rail').getByRole('button',{name:'设备',exact:true}).click();
   await watcher.locator('.list-row .cloud-storage').first().waitFor();
   const usage = async () => {
     const response = await watcher.request.get(new URL('/api/me',web).href,{headers});

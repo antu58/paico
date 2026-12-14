@@ -50,26 +50,6 @@ func (f *imFixture) submit(e connector.Inbound, text string) (connector.Inbound,
 	return e, session
 }
 
-func TestIMReplyTextBrandCompatibility(t *testing.T) {
-	for _, tc := range []struct {
-		name, eventID, text, want string
-		systemGenerated           bool
-	}{
-		{"legacy trigger", "skiff.attention.123", legacyIMAttentionText, imAttentionText, true},
-		{"new trigger", "skiff.attention.123", imAttentionText, imAttentionText, true},
-		{"ordinary AI reply", "message-id", legacyIMAttentionText, legacyIMAttentionText, false},
-		{"external event with reserved prefix", "skiff.attention.123", legacyIMAttentionText, legacyIMAttentionText, false},
-		{"other system message", "other-system-event", legacyIMAttentionText, legacyIMAttentionText, true},
-		{"nonexact trigger text", "skiff.attention.123", "前文\n" + legacyIMAttentionText, "前文\n" + legacyIMAttentionText, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := imReplyText(tc.eventID, tc.systemGenerated, tc.text); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestIMConversationLifecycle(t *testing.T) {
 	f := newIMFixture(t)
 	manual := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "手动会话")
@@ -269,10 +249,8 @@ func TestIMRedeliveryRecoveryAndAsyncConfirmation(t *testing.T) {
 	if !d.workReply(f.ctx) || d.workReply(f.ctx) || attention.ChatID != e.ChatID || attention.ReplyID != "" || attention.Text != imAttentionText {
 		t.Fatal("missing asynchronous workbench confirmation", attention)
 	}
-	// The old trigger remains intact; the outbound mapping must not change
-	// the stored notice, nor an ordinary model reply containing the same text.
-	if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND external_message_id LIKE 'skiff.attention.%' AND reply_text=$2 AND state='done'", session, legacyIMAttentionText) {
-		t.Fatal("legacy trigger notice should remain unchanged at rest")
+	if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND external_message_id LIKE 'skiff.attention.%' AND reply_text=$2 AND state='done'", session, imAttentionText) {
+		t.Fatal("trigger must persist current branding at rest")
 	}
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',pending_question=NULL,pending_question_id=NULL WHERE id=$1", worker)
 	reply, _ := f.submit(e, "请逐字引用原通知")
@@ -280,8 +258,8 @@ func TestIMRedeliveryRecoveryAndAsyncConfirmation(t *testing.T) {
 	if quoted == nil {
 		t.Fatal("missing ordinary turn")
 	}
-	d.persistOutcome(quoted, chatModelReply{Text: legacyIMAttentionText}, nil)
-	if !d.workReply(f.ctx) || attention.ReplyID != reply.ReplyID || attention.Text != legacyIMAttentionText {
+	d.persistOutcome(quoted, chatModelReply{Text: "通知原文"}, nil)
+	if !d.workReply(f.ctx) || attention.ReplyID != reply.ReplyID || attention.Text != "通知原文" {
 		t.Fatal("ordinary model reply must not be rebranded", attention)
 	}
 }

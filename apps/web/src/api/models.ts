@@ -221,7 +221,7 @@ export type WorkerDecisionCard = {
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
-export type QuestionCard = DecisionRef & { approval_id?:string; expires_at?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
+export type QuestionCard = DecisionRef & { approval_id?:string; expires_at?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
 export type MemberRelation={bot_id:string;relation_description:string;name?:string;summary?:string;updated_at?:string|null;direct?:boolean};
 export type ProjectRelation={entity_id:string;kind:"project"|"project_group";project_id?:string|null;group_id?:string|null;code:string;name:string;relation_description:string;updated_at?:string};
 export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string;bot_ids?:string[];member_relations?:MemberRelation[]};
@@ -514,7 +514,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   probeNodeAgents(nodeId: string): Promise<AgentCapability[]>;
   resetCredits(nodeId:string,agentId:string,signal?:AbortSignal):Promise<ResetCredits>;
   consumeResetCredit(nodeId:string,agentId:string,creditId:string|null,idempotencyKey:string):Promise<ResetCreditResult>;
-  subscribe?(userId: string, signal: AbortSignal, onChange: (event?: import("./notifications").WorkspaceEvent) => void, onDisconnect?: () => void): Promise<void>;
+  subscribe?(userId: string, signal: AbortSignal, onChange: (event?: import("./notifications").WorkspaceEvent) => void, onDisconnect?: () => void, onReady?: () => void): Promise<void>;
   mutate(action: Action): Promise<Workspace>;
   cancelWorker(workerId: string): Promise<void>;
   cancelCollaboration(id: string): Promise<void>;

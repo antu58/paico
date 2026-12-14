@@ -17,7 +17,7 @@ func (a *app) memoryAudience(ctx context.Context, q querier, c callContext) stri
 	if c.Collaboration || c.Scheduled {
 		// A device reporting back to the same owner's private session is
 		// distinct from a message from another Pai, even on the shared queue.
-		if c.Collaboration && c.Scheduled && c.origin() == originOwner && c.WorkspaceWriteMode == "direct" &&
+		if c.Collaboration && c.Scheduled && c.origin() == originOwner && c.AllowOwnerWorkerMemorySave &&
 			exists(ctx, q, `SELECT 1 FROM bot_sessions s JOIN bot_collaboration_turns j ON (j.user_id,j.session_id,j.turn_id)=(s.user_id,s.id,s.active_turn_id)
             JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(s.user_id,s.bot_id,s.id,j.worker_id)
             WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.source_bot_id IS NULL

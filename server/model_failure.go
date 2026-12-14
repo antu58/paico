@@ -15,20 +15,24 @@ type modelFailure string
 func (f modelFailure) Error() string { return string(f) }
 
 const (
-	modelTimeout       modelFailure = "model_timeout"
-	storageBusy        modelFailure = "storage_busy"
-	storageUnavailable modelFailure = "storage_unavailable"
-	sessionUnavailable modelFailure = "session_unavailable"
-	modelEmpty         modelFailure = "empty_reply"
-	runtimeUnavailable modelFailure = "runtime_unavailable"
-	modelRejected      modelFailure = "model_rejected"
-	modelQuota         modelFailure = "quota_exceeded"
+	modelTimeout        modelFailure = "model_timeout"
+	approvalExpired     modelFailure = "approval_expired"
+	approvalExpiredCode              = "APPROVAL_EXPIRED"
+	storageBusy         modelFailure = "storage_busy"
+	storageUnavailable  modelFailure = "storage_unavailable"
+	sessionUnavailable  modelFailure = "session_unavailable"
+	modelEmpty          modelFailure = "empty_reply"
+	runtimeUnavailable  modelFailure = "runtime_unavailable"
+	modelRejected       modelFailure = "model_rejected"
+	modelQuota          modelFailure = "quota_exceeded"
 )
 
 func runtimeFailure(status int, body []byte) modelFailure {
 	var e struct{ Code modelFailure }
 	_ = json.Unmarshal(body, &e)
 	switch e.Code {
+	case approvalExpiredCode, approvalExpired:
+		return approvalExpired
 	case storageBusy, storageUnavailable, modelTimeout, modelEmpty:
 		return e.Code
 	case "chat_canceled", "chat_engine_unavailable", "chat_session_unrecoverable", sessionUnavailable:
@@ -72,6 +76,8 @@ func (f modelFailure) retryable() bool {
 }
 func (f modelFailure) reason() string {
 	switch f {
+	case approvalExpired:
+		return "审批已超时，请重新发起。"
 	case modelTimeout:
 		return "模型响应超时"
 	case storageBusy:

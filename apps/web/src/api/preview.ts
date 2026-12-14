@@ -30,7 +30,7 @@ import {previewChatResources, previewAgentProbes, isReadyAgent, supportedAgents,
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { canHideEmptyChat, emptySession, isActiveWorker, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
-import { executionIntent, groupCard, previewCreateProject, previewGroup, previewRoute, memberSummary } from "./bootstrap";
+import { executionIntent, previewCreateProject, previewGroup, previewRoute, memberSummary } from "./bootstrap";
 import { currentLanguage } from "../preferences";
 import { migratePreviewConnectors, previewConnectors } from "./previewConnectors";
 import { parsePaiCreationMessage } from "./paiCreation";
@@ -839,9 +839,7 @@ export function createPreviewApi(
     const pending=session.messages.some(hasPendingCard);
     const creation=!hasLocalFiles&&bot&&(bot.kind==="secretary"||bot.is_protected)&&parsePaiCreationMessage(content);
     const relation=hasLocalFiles||pending||creation?undefined:previewProposal(s,content);
-    const isGroup=!hasLocalFiles&&!pending&&!creation&&!relation&&bot?.kind==="secretary"&&/项目组|project group/i.test(content);
-    const card=relation||(isGroup?groupCard(s,content):undefined);
-    const route=!pending&&!creation&&!relation&&!isGroup&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
+    const route=!pending&&!creation&&!relation&&bot?.kind==="project"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
     const zh=currentLanguage()==="zh";
     let creationReply: string | undefined;
     if(creation&&s.account){
@@ -854,7 +852,7 @@ export function createPreviewApi(
         `已为你创建 **${member.name}**。\n\n**自我介绍**\n\n${member.summary}\n\n我已将你的完整描述写入 TA 的自我认知。你现在可以在派派列表中找到 TA，直接开始对话。`:
         `I've created **${member.name}** for you.\n\n**Introduction**\n\n${member.summary}\n\nYour full description is part of this Pai’s self-identity. You can find your new Pai in the list and start a chat.`;
     }
-    const response=creationReply??(relation?"请确认项目关系。":isGroup?"请确认项目组名称及要纳入的独立项目。":route?route.message:
+    const response=creationReply??(relation?"请确认项目关系。":route?route.message:
       zh?"收到，我会先确认目标和交付范围，再整理需要核对的内容，方便你随时跟进。\n\n**本地预览模式**：当前不会调用真实模型。\n\n"+
       (req.dispatch?"设备："+(agent?nodeDisplayName(agent.node,currentLanguage()):"未选择")+"。":"")+"连接后端后，将在这里实时呈现回复、任务状态与待确认事项。":
       "Got it. I'll review the goals and deliverables, then organize the details that need checking so you can follow along.\n\n**Local preview**: no real model is called.\n\n"+
@@ -876,10 +874,10 @@ export function createPreviewApi(
       if(!latest||latest.active_turn_id!==turn)throw new RemoteRequestError("会话已重置或删除",409,messageId);
       const timestamp=now();
       const reply:Message={message_id:uid("msg"),turn_id:turn,reply_to_message_id:messageId,role:"assistant",status:"sent",
-        content:response,question_card:card,execution_route:route,created_at:timestamp};
+        content:response,question_card:relation,execution_route:route,created_at:timestamp};
       const updated:Session={...latest,status:backgroundRunning(current,latest)?"running":"idle",active_turn_id:null,
         unread_count:latest.unread_count+1,has_unread:true,
-        needs_you:Boolean(relation||isGroup||route||needsAttention(latest.messages,current.items)),updated_at:timestamp,last_message_at:timestamp,
+        needs_you:Boolean(relation||route||needsAttention(latest.messages,current.items)),updated_at:timestamp,last_message_at:timestamp,
         last_message_preview:response.slice(0,160),messages:[...latest.messages.map(m=>m.message_id===messageId?{...m,status:"sent"}:m),reply]};
       publishSession(current,updated);
       if(streams.get(sessionId)?.turn_id===turn)streams.delete(sessionId);

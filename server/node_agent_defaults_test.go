@@ -19,27 +19,18 @@ import (
 
 func TestWorkerEnginePriority(t *testing.T) {
 	codex := "codex"
-	node := executionNode{ID: "desktop", DeviceType: "desktop", DefaultWorkerEngine: &codex}
-	for _, tc := range []struct{ explicit, preferred, lastNode, lastEngine, expected string }{
-		{"agy", "gemini", "desktop", "gemini", "agy"},
-		{"", "gemini", "desktop", "gemini", "gemini"},
-		{"", "", "desktop", "gemini", "gemini"},
-		{"", "", "other", "gemini", "codex"},
-		{"", "", "", "", "codex"},
-	} {
-		if got := selectExecutionEngine(node, tc.explicit, tc.preferred, tc.lastNode, tc.lastEngine); got != tc.expected {
-			t.Errorf("%+v: got %q", tc, got)
-		}
+	node := executionNode{DefaultWorkerEngine: &codex, Engines: []string{"agy", "codex"}}
+	if got := readyExecutionEngine(node); got != "codex" {
+		t.Fatalf("node default: %s", got)
+	}
+	node.Engines = []string{"agy"}
+	if got := readyExecutionEngine(node); got != "agy" {
+		t.Fatalf("only ready engine: %s", got)
 	}
 	node.DefaultWorkerEngine = nil
-	if got := selectExecutionEngine(node, "", "", "", ""); got != "" {
-		t.Fatalf("desktop external CLI: %s", got)
-	}
-	if got := selectExecutionEngine(executionNode{DeviceType: "cloud"}, "", "", "", ""); got != "" {
-		t.Fatalf("cloud external CLI: %s", got)
-	}
-	if got := selectExecutionEngine(executionNode{DeviceType: "server"}, "", "", "", ""); got != "" {
-		t.Fatalf("server external CLI preference: %s", got)
+	node.Engines = []string{"agy", "codex"}
+	if got := readyExecutionEngine(node); got != "" {
+		t.Fatalf("unexpected inferred default: %s", got)
 	}
 }
 

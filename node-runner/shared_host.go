@@ -257,14 +257,23 @@ func prepareSharedHome(c config, engine string) (string, error) {
 		return "", err
 	}
 	// Copy only the selected CLI's operator-provisioned login files.
-	paths := map[string][]string{"gemini": {".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json"}, "zcode": {".zcode/auth.json", ".zcode/v2/credentials.json", ".zcode/config.json"}, "agy": {".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/oauth_creds.json", ".gemini/credentials.json", ".gemini/settings.json"}, "codex": {".codex/auth.json", ".codex/config.toml"}, "claude": {".claude/.credentials.json", ".claude.json"}}
+	// Copilot, Cursor and Kimi refresh from the same cliProfiles allowlist
+	// as personal login, using the isolated profile reader and writer.
 	if isolatedCLI(engine) {
 		if err := copyCLIProfile(os.Getenv("HOME"), home, engine); err != nil {
 			return "", err
 		}
 		return home, nil
 	}
-	for _, rel := range paths[engine] {
+	paths := cliProfiles[engine]
+	// Keep the platform-specific scopes for these two legacy adapters.
+	switch engine {
+	case "agy":
+		paths = []string{".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/oauth_creds.json", ".gemini/credentials.json", ".gemini/settings.json"}
+	case "zcode":
+		paths = []string{".zcode/auth.json", ".zcode/v2/credentials.json", ".zcode/config.json"}
+	}
+	for _, rel := range paths {
 		src := filepath.Join(os.Getenv("HOME"), rel)
 		f, err := os.Open(src)
 		if os.IsNotExist(err) {

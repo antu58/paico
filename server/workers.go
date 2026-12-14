@@ -673,7 +673,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		job.TaskID, job.ProjectID = resolveTaskAttachment(ctx, t, p.UserID, bot, job.ProjectID, i)
 		require(projectScope == "" || job.ProjectID == projectScope, 403, "project scope mismatch")
-		route := a.resolveExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"), configString(i, "engine"), configString(i, "model"), configString(i, "thinking"))
+		route := a.resolveExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"))
 		if route.Status != "ready" {
 			panic(executionRouteError{route})
 		}

@@ -6,7 +6,7 @@ for(const theme of ['dark','light'])for(const viewport of [{width:1280,height:80
  const context=await browser.newContext({viewport});const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',e=>{if(e.type()==='error')errors.push(e.text());});
  await page.addInitScript(({theme})=>{localStorage.setItem('skiff.theme',theme);localStorage.setItem('skiff.language','zh');},{theme});await page.goto(url);
  const mobile=viewport.width<768;
- if(mobile){await page.getByRole('navigation',{name:'手机导航'}).getByRole('button',{name:'我的',exact:true}).click();await page.getByRole('button',{name:'工作节点',exact:true}).click();}else await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'工作节点',exact:true}).click();
+ if(mobile){await page.getByRole('navigation',{name:'手机导航'}).getByRole('button',{name:'我的',exact:true}).click();await page.getByRole('button',{name:'设备',exact:true}).click();}else await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'设备',exact:true}).click();
  const list=page.locator('.context-sidebar');await list.getByText('我的设备',{exact:true}).waitFor();
  assert.equal(await list.getByText('云端默认节点',{exact:true}).count(),0);
  const cloud=list.locator('.cloud-node-card');assert.equal(await cloud.locator('.status-dot').count(),0);assert.equal(await cloud.locator('progress').count(),1);assert.match(await cloud.innerText(),/云电脑\s+已用.*5\.0 GB/s);assert.doesNotMatch(await cloud.innerText(),/CPU|GPU|硬盘|在线|Agent/);

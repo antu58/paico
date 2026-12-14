@@ -14,6 +14,23 @@ import (
 	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
+func TestRouteToProjectlessTaskSession(t *testing.T) {
+	f := newCollaborationFixture(t)
+	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "无项目会话")
+	worker, task := f.worker(target, f.bots[0], "desk", "running"), id()
+	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'核对页面','doing')`, f.p.UserID, task, f.bots[0], target)
+	exec(f.ctx, f.a.db, "UPDATE workers SET task_id=$2,project_id=NULL WHERE id=$1", worker, task)
+	for field, key := range map[string]string{"target_worker_id": worker, "target_session_id": target} {
+		args := map[string]any{field: key, "message": "补充范围"}
+		got := f.tool(f.sender, "route_to_active_task_session", args, 202)
+		if got["session_id"] != target || got["project_id"] != "" || got["status"] != "queued" {
+			t.Fatalf("%s: %v", field, got)
+		}
+		args["project_id"] = f.project
+		f.tool(f.sender, "route_to_active_task_session", args, 403)
+	}
+}
+
 func TestRouteToActiveTaskSessionScope(t *testing.T) {
 	f := newCollaborationFixture(t)
 	target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "活动会话")

@@ -32,7 +32,7 @@ const domains={
     disable_agent:op("disable_device_agent","node_id engine",{},["node_id","engine"]),
   }],
   device_tasks:["Dispatch with task_id or task_code; inspect live progress.",{
-    dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id task_code node_id engine local_path",{},["task"]),
+    dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id task_code node_id local_path",{},["task"]),
     list:op("list_workers","session_id worker_id",{active_only:B}),inspect:op("inspect_worker_progress","worker_id",{},["worker_id"]),cancel:op("cancel_worker","worker_id",{},["worker_id"]),
   }],
   projects:["Find shared projects, propose joining or leaving for owner confirmation, or append new locations with append_context_note.",{
@@ -122,7 +122,7 @@ function permitted(g){
         if(plain&&!g.project)add("forward_to_session","send_to_bot");
       }
     }
-    if(plain&&owner&&g.workspaceWriteMode==="direct"&&g.background&&g.ownerWorkerMemorySave)add("save_memory");
+    if(plain&&owner&&g.workspaceWriteMode==="none"&&g.background&&g.ownerReceipt&&g.ownerWorkerMemorySave)add("save_memory");
     if(direct||self)add("list_skill_library","list_project_node_relations","mount_skill","unmount_skill");
     if(owner&&plain&&g.taskWriteAllowed)add("create_project_task","update_project_task");
     if(direct){
@@ -131,10 +131,6 @@ function permitted(g){
       if(plain)add("create_schedule","update_schedule","delete_schedule");
       if(plain&&privateMemory(g)&&g.ownerMemoryWrite&&!g.searchRestricted)add("save_memory");
     }
-  }
-  if(g.memoryOnly){
-    const scoped=new Set([...memoryRead,...memoryMutations,"create_pai","lookup_nodes","update_session_title","list_event_subscriptions","create_event_subscription","update_event_subscription","delete_event_subscription"]);
-    for(const name of result)if(!scoped.has(name))result.delete(name);
   }
   return result;
 }
@@ -268,7 +264,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
       userID:body.user_id,botID:body.bot_id,sessionKey:body.session_key,
       ...conversationScope(body),isSecretary:body.is_secretary===true,
       hasConnectors:body.has_connectors===true,hasReceivedCollaborations:body.has_received_collaborations,
-      memoryOnly:body.engine==="zcode",memoryAppendOnly:body.memory_append_only===true,sessionTitleWrite:body.session_title_write===true,ownerMemoryWrite:body.owner_memory_write===true,ownerWorkerMemorySave:body.owner_worker_memory_save===true,searchRestricted:body.search_restricted===true,taskWriteAllowed:body.task_write_allowed===true,session,revoked:false,activeTurn:null,
+      memoryAppendOnly:body.memory_append_only===true,sessionTitleWrite:body.session_title_write===true,ownerMemoryWrite:body.owner_memory_write===true,ownerWorkerMemorySave:body.owner_worker_memory_save===true,searchRestricted:body.search_restricted===true,taskWriteAllowed:body.task_write_allowed===true,session,revoked:false,activeTurn:null,
     };
     grants.set(token,grant);
     return token;

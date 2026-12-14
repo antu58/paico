@@ -180,19 +180,15 @@ test("grant matrix narrows both actions and their parameter fields",()=>{
     assert.deepEqual(actions(s,"memory"),["list_topics","read_topic","remember","demote","forget"]);assert.ok(!("note" in s.memory.properties));
     for(const forbidden of [{background:false},{external:true},{im:true},{project:"p"},{webhookPermission:"auto_dispatch"}])assert.deepEqual(schemas({...upkeep,...forbidden}),{});
   }
-  for(const isSecretary of [true,false]){
-    const s=schemas({...owner,memoryOnly:true,isSecretary});
-    assert.deepEqual(Object.keys(s).sort(),["devices","event_subscriptions","memory",...(isSecretary?["pais"]:[])].sort());
-    assert.deepEqual(actions(s,"devices"),["list"]);assert.deepEqual(actions(s,"pais"),isSecretary?["create"]:[]);
-  }
+  assert.ok(!("engine" in schemas(owner).device_tasks.properties));
 });
 test("only a Core-verified owner worker receipt may queue a background save",async()=>{
   const calls=[];
   const callback=http.createServer(async(req,res)=>{calls.push([req.url,await readBody(req)]);json(res,200,{queued:true,async:true,save_id:"5".repeat(32),status:"queued"})});
   const mcp=await startSkiffMCP({callback:await listen(callback)});
   try{
-    const receipt={background:true,root_origin:"owner_workbench",workspace_write_mode:"direct",owner_worker_memory_save:true,search_restricted:true};
-    for(const [extra,expected] of [[{},true],[{owner_worker_memory_save:false},false],[{workspace_write_mode:"self_skills"},false],[{root_origin:"schedule"},false],[{root_origin:"external_webhook",webhook_permission:"auto_dispatch"},false],[{external:true,im_connector:true},false],[{project_id:"fixture"},false]]){
+    const receipt={background:true,root_origin:"owner_workbench",workspace_write_mode:"none",owner_worker_receipt:true,owner_worker_memory_save:true,search_restricted:true};
+    for(const [extra,expected] of [[{},true],[{owner_worker_receipt:false},false],[{workspace_write_mode:"direct"},false],[{owner_worker_memory_save:false},false],[{workspace_write_mode:"self_skills"},false],[{root_origin:"schedule"},false],[{root_origin:"external_webhook",webhook_permission:"auto_dispatch"},false],[{external:true,im_connector:true},false],[{project_id:"fixture"},false]]){
       const grant=mcp.issueGrant(body(userA,tokenA,{...receipt,...extra}));
       const tools=(await rpc(mcp.url,grant,"tools/list",{})).body.result.tools;
       const actions=name=>tools.find(t=>t.name===name)?.inputSchema.properties.action.enum||[];

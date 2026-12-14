@@ -40,6 +40,11 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", session, turn)
 			token = f.cap(p, bot, session, turn)
 		}
+		a.callsMu.Lock()
+		call := a.calls[token]
+		call.ChatEngine = "claude"
+		a.calls[token] = call
+		a.callsMu.Unlock()
 		callback, cancel := context.WithCancel(ctx)
 		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":1}`)).WithContext(callback)
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -60,6 +65,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 			t.Fatalf("missing or misrouted card: %d %s", w.Code, w.Body)
 		}
 		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", session)
+		f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'target'='workspace' AND question_card->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
 		f.fact("SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'activity_id'=$1", activity)
 		path := "/api/v1/sessions/" + session + "/approvals/" + approval
 		answer := func(key, choice string, status int) {

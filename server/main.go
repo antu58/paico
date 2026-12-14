@@ -96,6 +96,8 @@ type callContext struct {
 	External                       bool
 	Webhook                        webhookTurn
 	RootOrigin, WorkspaceWriteMode string
+	ChatEngine                     string
+	AllowOwnerWorkerMemorySave     bool
 	MemorySourceSession            string
 	MemoryTitleSessions            map[string]bool
 	MemorySaveResult               *memorySaveResult

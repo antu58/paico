@@ -162,7 +162,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		t.Fatal(pr)
 	}
 	exec(ctx, db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,allowed_repos,os_version) VALUES($1,'desktop',$2,'My computer','desktop',true,ARRAY['/fixture/Desktop'],'macOS 26.2'),($1,'phone',$2,'Phone','ios',true,'{}','iOS 26.2'),($3,'other-device','other','Other account','desktop',true,ARRAY['/private/other'],'Windows 10.0.22631')`, p.UserID, p.Subject, other)
-	route := a.resolveExecution(ctx, db, p, bot, "", "", "", "", "")
+	route := a.resolveExecution(ctx, db, p, bot, "", "")
 	if route.Status != "select_node" || route.CanAssociate {
 		t.Fatal(route)
 	}
@@ -304,6 +304,17 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 			t.Fatal("skipped location must be remembered without creating a project", mem())
 		}
 		answer(propose(body), "skip", 200)
+		prefix := "- " + time.Now().In(memoryZone).Format("2006-01-02") + " 暂不关联的项目位置："
+		lines := strings.Split(mem(), "\n")
+		if strings.HasPrefix(lines[0], "#") {
+			lines = lines[1:]
+		}
+		if len(lines) == 0 || !strings.HasPrefix(lines[0], prefix) {
+			t.Fatal("managed fact not prepended", mem())
+		}
+		if !exists(ctx, db, "SELECT 1 FROM bot_memory_events WHERE bot_id=$1 AND source_session_id=$2 AND action='remember' GROUP BY bot_id HAVING count(*)=1", bot, session) {
+			t.Fatal("skip must publish one memory event")
+		}
 		if strings.Count(mem(), skipped) != 1 {
 			t.Fatal("skip memory is not idempotent", mem())
 		}

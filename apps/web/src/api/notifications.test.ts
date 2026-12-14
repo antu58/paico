@@ -50,10 +50,12 @@ it("delivers schedule.updated through the authenticated notification stream", as
   const controller=new AbortController(), received: (WorkspaceEvent|undefined)[]=[];
   try {
     const {subscribeWorkspace}=await import("./notifications");
+    const ready=vi.fn();
     await subscribeWorkspace("","owner",controller.signal,change=>{
       received.push(change);
       if(change)controller.abort();
-    });
+    },undefined,ready);
+    expect(ready).toHaveBeenCalledTimes(1);
     expect(received).toEqual([undefined,event]);
     expect(fetcher).toHaveBeenCalledTimes(1);
   } finally {

@@ -35,17 +35,6 @@ type imDispatcher struct {
 }
 
 const imAttentionText = "需要你在派派协作工作台确认，请打开此会话处理。"
-const legacyIMAttentionText = "需要你在轻舟工作台确认，请打开此会话处理。"
-
-// The immutable initial migration still enqueues the old system notice.
-// Only translate standalone notices produced by that trigger, never a
-// model's reply or a user's ordinary message (even verbatim matches).
-func imReplyText(eventID string, systemGenerated bool, text string) string {
-	if systemGenerated && strings.HasPrefix(eventID, "skiff.attention.") && text == legacyIMAttentionText {
-		return imAttentionText
-	}
-	return text
-}
 
 func (a *app) imDispatcher() *imDispatcher {
 	a.imOnce.Do(func() {
@@ -247,8 +236,7 @@ func (d *imDispatcher) persistOutcome(j *imJob, r chatModelReply, runErr error) 
 
 func (d *imDispatcher) workReply(ctx context.Context) bool {
 	var seq int64
-	var user, key, session, eventID string
-	var systemGenerated bool
+	var user, key, session string
 	var delivery connector.Delivery
 	// SKIP LOCKED allows independent sessions to deliver concurrently. The
 	// earlier-row predicate keeps one conversation's replies in input order.
@@ -259,14 +247,12 @@ func (d *imDispatcher) workReply(ctx context.Context) bool {
 		AND NOT EXISTS(SELECT 1 FROM connector_inbox prev WHERE prev.session_id=i.session_id AND prev.seq<i.seq AND prev.state IN ('reply','sending','queued','running'))
 		ORDER BY i.seq LIMIT 1 FOR UPDATE OF i SKIP LOCKED)
 		UPDATE connector_inbox i SET state='sending',attempts=attempts+1 FROM next WHERE i.seq=next.seq
-		RETURNING i.seq,i.user_id,i.connector_id,i.session_id,i.external_chat_id,i.reply_id,i.reply_text,i.source_app_id,
-			i.external_message_id,(i.turn_id IS NULL AND i.sender_id='' AND i.body='' AND i.reply_id='')`).Scan(&seq, &user, &key, &session, &delivery.ChatID, &delivery.ReplyID, &delivery.Text, &delivery.AppID, &eventID, &systemGenerated)
+		RETURNING i.seq,i.user_id,i.connector_id,i.session_id,i.external_chat_id,i.reply_id,i.reply_text,i.source_app_id`).Scan(&seq, &user, &key, &session, &delivery.ChatID, &delivery.ReplyID, &delivery.Text, &delivery.AppID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false
 	}
 	must(err)
 	signalWebhook(d.wakeReply)
-	delivery.Text = imReplyText(eventID, systemGenerated, delivery.Text)
 	delivery.DeliveryID = digest(fmt.Sprintf("im-reply|%s|%s|%d", user, key, seq))[:32]
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

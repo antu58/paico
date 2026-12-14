@@ -197,6 +197,7 @@ func (a *app) workspaceDeviceTool(ctx context.Context, call callContext, tool st
 			require(i["alias"] != nil, 400, "alias required")
 			a.updateNodeTx(ctx, t, p, node, i)
 		case "set_device_defaults":
+			require(node != "cloud", 409, cloudAgentManaged)
 			scheduleFields(i, "default_worker_engine", "engine", "model", "thinking")
 			require(i["default_worker_engine"] != nil || i["model"] != nil || i["thinking"] != nil, 400, "device preferences required")
 			a.updateNodeTx(ctx, t, p, node, i)
@@ -209,9 +210,6 @@ func (a *app) workspaceDeviceTool(ctx context.Context, call callContext, tool st
 				err := t.QueryRowContext(ctx, "SELECT id,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND enabled", p.UserID, node, engine).Scan(&key, &model, &thinking)
 				require(err != sql.ErrNoRows, 404, "enabled agent not found")
 				must(err)
-				if node == "cloud" {
-					require(a.cloudAgentSnapshot().enabled[engine] && exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND enabled AND ready", p.UserID, node, key), 409, cloudAgentUnavailable)
-				}
 				a.updateNodeAgentPreferencesTx(ctx, t, p, node, key, engine, model, thinking, i)
 			}
 		case "disable_device_agent":

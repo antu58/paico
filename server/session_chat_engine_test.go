@@ -151,6 +151,9 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 			return
 		}
 		switch body["message"] {
+		case "approval timeout fixture":
+			jsonOut(w, 409, map[string]string{"code": "APPROVAL_EXPIRED", "error": "fixture"})
+			return
 		case "retry fixture":
 			if failTurn.Load() {
 				jsonOut(w, 503, map[string]string{"error": "fixture"})
@@ -286,6 +289,11 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	readCall("/chat", map[string]any{"engine": "agy", "model": "beta", "thinking": "low", "external_session_id": "agy-context", "session_key": sessionKey})
 	assertState(empty, "agy", "agy-context", "idle")
 	failTurn.Store(true)
+	expired := chat(empty, "approval timeout fixture", 409)
+	readCall("/chat", map[string]any{"engine": "agy"})
+	if expired["code"] != "APPROVAL_EXPIRED" || expired["error"] != approvalExpired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", expired["message_id"], approvalExpired.reason()) {
+		t.Fatal("approval timeout lost", expired)
+	}
 	failed := chat(empty, "retry fixture", 503)
 	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
 	failTurn.Store(false)
@@ -396,12 +404,13 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	if exists(ctx, a.db, "SELECT 1 FROM session_messages WHERE id=md5($1||'worker-final')", fallbackWorker) {
 		t.Fatal("trigger produced a synthetic terminal reply")
 	}
-	// Stored historical receipts retain their public terminology projection.
-	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES(md5($1||'worker-final'),$2,'assistant','节点任务已完成：fallback fixture')", fallbackWorker, empty)
+	// Public reads must not rewrite stored history or model text.
+	const historicalReceipt = "任务已完成：fallback fixture"
+	exec(ctx, a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES(md5($1||'worker-final'),$2,'assistant',$3)", fallbackWorker, empty, historicalReceipt)
 	var receipt string
 	must(a.db.QueryRowContext(ctx, "SELECT content FROM (SELECT "+publicSessionMessageColumns+" FROM session_messages m WHERE id=md5($1||'worker-final')) x", fallbackWorker).Scan(&receipt))
-	if receipt != "任务已完成：fallback fixture" {
-		t.Fatalf("public task receipt used internal terminology: %q", receipt)
+	if receipt != historicalReceipt {
+		t.Fatalf("public task receipt changed: %q", receipt)
 	}
 	select {
 	case c := <-calls:

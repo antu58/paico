@@ -38,11 +38,11 @@ func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSe
 		require(session != sourceSession, 403, "cannot route to the current session")
 		return session, projectID, worker
 	}
-	err := t.QueryRowContext(ctx, `SELECT s.id,p.id,w.id FROM workers w
+	err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,''),w.id FROM workers w
 		JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(w.user_id,w.bot_id,w.session_id)
 		JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
 		LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
-        JOIN projects p ON p.user_id=w.user_id AND p.id=CASE WHEN i.id IS NULL THEN w.project_id ELSE i.project_id END
+		LEFT JOIN projects p ON p.user_id=w.user_id AND p.id=CASE WHEN i.id IS NULL THEN w.project_id ELSE i.project_id END
 		WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR s.id=$3) AND ($4='' OR w.id=$4)
 		  AND ($5='' OR p.id=$5) AND ($6='' OR p.code=$6)
 		  AND ($7 OR w.status IN `+collaborationActive+`) AND s.deleting_at IS NULL

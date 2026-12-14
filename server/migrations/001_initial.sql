@@ -1227,7 +1227,7 @@ BEGIN
       THEN 'running' ELSE 'idle' END,
       needs_you=CASE WHEN NEW.status='waiting_user' THEN true ELSE skiff_session_pending(s.id) END,
       unread_count=unread_count+1,has_unread=true,last_message_at=now(),
-      last_message_preview=CASE WHEN NEW.status='waiting_user' THEN '节点执行需要你确认' WHEN NEW.status='succeeded' THEN '任务已完成' WHEN NEW.status='failed' THEN '任务执行失败' ELSE '任务已取消' END,
+      last_message_preview=CASE WHEN NEW.status='waiting_user' THEN '任务执行需要你确认' WHEN NEW.status='succeeded' THEN '任务已完成' WHEN NEW.status='failed' THEN '任务执行失败' ELSE '任务已取消' END,
       updated_at=now()
     WHERE id=NEW.session_id AND user_id=NEW.user_id;
   ELSE
@@ -1465,7 +1465,7 @@ CREATE INDEX connector_inbox_delivery ON connector_inbox(user_id,connector_id,ex
 CREATE FUNCTION enqueue_im_attention() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO connector_inbox(user_id,bot_id,connector_id,session_id,external_chat_id,external_message_id,source_app_id,reply_id,sender_id,body,state,reply_text)
-    SELECT c.user_id,c.bot_id,c.id,NEW.id,v.external_chat_id,'skiff.attention.'||gen_random_uuid(),c.app_id,'','','','reply','需要你在轻舟工作台确认，请打开此会话处理。'
+    SELECT c.user_id,c.bot_id,c.id,NEW.id,v.external_chat_id,'skiff.attention.'||gen_random_uuid(),c.app_id,'','','','reply','需要你在派派协作工作台确认，请打开此会话处理。'
     FROM connector_conversations v JOIN connectors c ON (c.user_id,c.id,c.bot_id)=(v.user_id,v.connector_id,v.bot_id)
     WHERE v.session_id=NEW.id AND c.enabled AND NEW.deleting_at IS NULL AND NEW.closed_at IS NULL
       AND v.last_activity_at>clock_timestamp()-interval '12 hours'

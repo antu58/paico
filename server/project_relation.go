@@ -4,12 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 )
 
 type projectRelationProposal struct {
@@ -121,36 +117,6 @@ func appendProjectContextNote(ctx context.Context, t *sql.Tx, user, project, pro
 	exec(ctx, t, "UPDATE projects SET context_note=$3 WHERE user_id=$1 AND id=$2", user, project, merged)
 }
 
-// A skipped discovery is a personal preference, not a project fact. The
-// managed runtime memory is read-only, so persist it at the confirmation
-// boundary rather than relying on a subsequent model turn to write memory.
-func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, user, bot, note string) {
-	path := filepath.Join(a.root, user, "bots", bot, "MEMORY.md")
-	defer a.fileLocks.lock(user)()
-	old, err := os.ReadFile(path)
-	must(err)
-	entry := " 暂不关联的项目位置：" + memoryQuoted(strings.TrimSpace(note))
-	for _, line := range strings.Split(string(old), "\n") {
-		if strings.HasSuffix(line, entry) {
-			return
-		}
-	}
-	content := string(old)
-	if !strings.HasSuffix(content, "\n") {
-		content += "\n"
-	}
-	content += "\n- " + time.Now().UTC().Format("2006-01-02") + entry + "\n"
-	a.checkQuota(ctx, t, user, int64(len(content)-len(old)))
-	must(replaceMemoryFile(path, []byte(content)))
-	onTransactionRollback(t, func() {
-		defer a.fileLocks.lock(user)()
-		if err := replaceMemoryFile(path, old); err != nil {
-			log.Print("skipped project location memory restore failed")
-		}
-	})
-	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('bot.updated',$1,'bot',$2,'{}')`, user, bot)
-}
-
 func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session := who(r), r.Context(), safeID(r.PathValue("id"))
 	i := readInput(w, r)
@@ -199,7 +165,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 		switch choice {
 		case "skip":
 			if proposal.RememberSkippedLocation {
-				a.rememberSkippedProjectLocation(ctx, t, p.UserID, bot, proposal.ContextNote)
+				a.rememberSkippedProjectLocation(ctx, t, p.UserID, bot, session, proposal.ContextNote)
 			}
 			resultText = "已取消此次项目调整。"
 		case "create_and_link":

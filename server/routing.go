@@ -39,26 +39,12 @@ type executionRoute struct {
 
 type executionRouteError struct{ route executionRoute }
 
-// The selected engine remains a node-owned preference.
-func selectExecutionEngine(node executionNode, explicit, preferred, lastNode, lastEngine string) string {
-	if explicit != "" {
-		return explicit
-	}
-	if preferred != "" {
-		return preferred
-	}
-	if lastNode == node.ID && lastEngine != "" {
-		return lastEngine
-	}
-	if node.DefaultWorkerEngine != nil && *node.DefaultWorkerEngine != "" {
-		return *node.DefaultWorkerEngine
-	}
-	return ""
-}
-
-// Only an enabled, ready engine on this node can be selected.
+// Prefer the node's own default. A single ready engine is unambiguous.
 func readyExecutionEngine(node executionNode) string {
-	preferred := selectExecutionEngine(node, "", "", "", "")
+	var preferred string
+	if node.DefaultWorkerEngine != nil {
+		preferred = *node.DefaultWorkerEngine
+	}
 	if slices.Contains(node.Engines, preferred) {
 		return preferred
 	}
@@ -110,7 +96,7 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	}
 	return executionNode{}, "select_node"
 }
-func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, project, explicit, engine, model, thinking string) executionRoute {
+func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
 	if project != "" {
@@ -260,25 +246,12 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	q := r.URL.Query()
-	jsonOut(w, 200, a.resolveExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id"), q.Get("engine"), q.Get("model"), q.Get("thinking")))
-}
-
-func executionIntent(s string) bool {
-	m := strings.ToLower(strings.TrimSpace(s))
-	for _, phrase := range []string{"帮我执行", "执行任务", "开始工作", "帮我开发", "帮我实现", "帮我编写", "运行任务", "继续开发", "execute the task", "run the task", "implement the"} {
-		if strings.Contains(m, phrase) {
-			return true
-		}
-	}
-	return false
+	jsonOut(w, 200, a.resolveExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("project_id"), q.Get("node_id")))
 }
 
 type executionState struct {
-	Task     string         `json:"task"`
-	Route    executionRoute `json:"route"`
-	Engine   string         `json:"engine,omitempty"`
-	Model    string         `json:"model,omitempty"`
-	Thinking string         `json:"thinking,omitempty"`
+	Task  string         `json:"task"`
+	Route executionRoute `json:"route"`
 }
 
 func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, message string, i input) (bool, map[string]any) {
@@ -296,13 +269,12 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 			explicit = matched[0]
 		}
 	}
-	engine, model, thinking := configString(i, "engine"), configString(i, "model"), configString(i, "thinking")
-	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit, engine, model, thinking)
+	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit)
 	content := route.Message
 	if route.Status == "ready" {
 		content += "。请确认提交本次任务。"
 	}
-	encoded, err := json.Marshal(executionState{Task: message, Route: route, Engine: engine, Model: model, Thinking: thinking})
+	encoded, err := json.Marshal(executionState{Task: message, Route: route})
 	must(err)
 	routeJSON, err := json.Marshal(route)
 	must(err)
@@ -342,7 +314,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	explicit := i.def("node_id", state.Route.NodeID)
-	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit, "", "", "")
+	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit)
 	var job protocol.Job
 	if route.Status == "ready" {
 		func() {
@@ -363,7 +335,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 	if route.Status != "ready" {
 		// A user choosing a node or confirming after an Agent disconnect sees
 		// the actual unavailable target and fresh alternatives in the conversation.
-		state.Route, state.Engine, state.Model, state.Thinking = route, "", "", ""
+		state.Route = route
 		encoded, err := json.Marshal(state)
 		must(err)
 		routeJSON, err := json.Marshal(route)
