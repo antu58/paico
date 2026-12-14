@@ -1560,9 +1560,10 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(app.buttons["skiff-avatar-option-mascot:panda"].exists)
                 screenshot("Soft Avatar picker " + suffix)
                 next.tap()
-                XCTAssertTrue(next.waitForNonExistence(timeout: 8))
+                // Avoid two full XCTest polling intervals inside the toast's 3.3s lifetime.
+                if next.exists { XCTAssertTrue(next.waitForNonExistence(timeout: 8)) }
                 let toast = app.staticTexts["skiff-operation-toast"].firstMatch
-                XCTAssertTrue(toast.waitForExistence(timeout: 3))
+                XCTAssertTrue(toast.exists || toast.waitForExistence(timeout: 3))
                 XCTAssertEqual(toast.label, zh ? "派派头像已更新" : "Pai avatar updated")
                 screenshot("Avatar success toast " + suffix)
                 app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
