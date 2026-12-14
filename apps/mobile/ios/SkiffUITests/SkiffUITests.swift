@@ -24,16 +24,72 @@ final class SkiffUITests: XCTestCase {
             let suffix = "\(language)-\(theme)"
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-onboarding"]
             app.launch()
-            let step = app.staticTexts["cloud-step"].firstMatch
-            XCTAssertTrue(step.waitForExistence(timeout: 10))
-            XCTAssertEqual(step.label, "1/3")
+            let zh = language == "zh"
+            let title = app.staticTexts[zh ? "登录你要使用的智能体" : "Sign in to the agent you want to use"].firstMatch
+            let subtitle = app.staticTexts[zh ? "与派派对话或者云端执行任务时使用" : "Used for chatting with Pai and running cloud tasks."].firstMatch
             let next = button("cloud-next")
+            func assertActions(step: Int, row: String) {
+                let cardRow = element(row)
+                XCTAssertTrue(cardRow.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.staticTexts["cloud-step"].exists)
+                XCTAssertFalse(button(step == 1 ? "cloud-back" : "cloud-sign-out").exists)
+                let secondary = button(step == 1 ? "cloud-sign-out" : "cloud-back")
+                XCTAssertEqual(secondary.label, step == 1 ? (zh ? "退出登录" : "Sign out") : (zh ? "上一步" : "Back"))
+                XCTAssertTrue(secondary.isEnabled)
+                XCTAssertEqual(next.label, step == 3 ? (zh ? "开始使用" : "Get Started") : (zh ? "下一步" : "Next"))
+                let left = secondary.frame, right = next.frame, card = cardRow.frame
+                XCTAssertGreaterThanOrEqual(left.height, 48)
+                XCTAssertEqual(left.height, right.height, accuracy: 1)
+                XCTAssertEqual(left.midY, right.midY, accuracy: 1)
+                XCTAssertGreaterThan(left.minY, card.maxY)
+                XCTAssertEqual(left.minX, card.minX, accuracy: 1)
+                let edge = step == 1 ? button("cloud-engine-claude").frame : card
+                XCTAssertEqual(right.maxX, edge.maxX, accuracy: 1)
+                if step == 1 {
+                    XCTAssertTrue(secondary.isHittable)
+                    XCTAssertLessThanOrEqual(next.frame.maxY, app.frame.maxY)
+                    XCTAssertGreaterThanOrEqual(title.frame.minY, app.frame.minY)
+                    XCTAssertLessThanOrEqual(subtitle.frame.maxY, card.minY)
+                    if app.frame.width >= 600 {
+                        XCTAssertEqual(card.midY, edge.midY, accuracy: 1)
+                        XCTAssertEqual(card.width, edge.width, accuracy: 1)
+                        XCTAssertLessThanOrEqual(card.maxX, edge.minX + 1)
+                        XCTAssertTrue(button("cloud-engine-kimi").isHittable)
+                    } else {
+                        XCTAssertLessThanOrEqual(card.maxY, edge.minY + 1)
+                    }
+                }
+                XCTAssertEqual(right.minX - left.maxX, 12, accuracy: 1)
+                XCTAssertEqual(right.width, 2 * left.width, accuracy: 2)
+            }
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            XCTAssertTrue(subtitle.exists)
             XCTAssertFalse(next.isEnabled)
             XCTAssertTrue(button("cloud-engine-codex").waitForExistence(timeout: 5))
             for id in ["claude", "gemini", "agy", "zcode", "copilot", "cursor", "kimi"] {
                 XCTAssertTrue(button("cloud-engine-" + id).exists)
             }
+            assertActions(step: 1, row: "cloud-engine-codex")
             screenshot("Cloud step 1 " + suffix)
+            let checkShortScreen = phone && suffix == "en-light"
+            let list = app.scrollViews["cloud-agent-scroll"].firstMatch
+            if checkShortScreen {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                XCTAssertTrue(list.waitForExistence(timeout: 5))
+            }
+            if list.exists {
+                list.swipeUp()
+                XCTAssertTrue(button("cloud-engine-kimi").isHittable)
+                XCTAssertTrue(button("cloud-sign-out").isHittable)
+                XCTAssertTrue(title.isHittable)
+                screenshot("Cloud scrolled " + suffix)
+                list.swipeDown()
+            }
+            if checkShortScreen {
+                XCUIDevice.shared.orientation = .portrait
+                XCTAssertTrue(list.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(button("cloud-engine-codex").waitForExistence(timeout: 5))
+            }
             if suffix == "en-light" {
                 button("cloud-engine-codex").tap()
                 XCTAssertTrue(element("cloud-device-code").waitForExistence(timeout: 5))
@@ -58,14 +114,24 @@ final class SkiffUITests: XCTestCase {
             }
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true AND enabled == true"), object: next)
             XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+            XCTAssertTrue(subtitle.exists)
             next.tap()
-            XCTAssertEqual(step.label, "2/3")
+            assertActions(step: 2, row: "cloud-chat-model")
             XCTAssertEqual(element("cloud-chat-model").value as? String, "Swift")
             screenshot("Cloud step 2 " + suffix)
             next.tap()
-            XCTAssertEqual(step.label, "3/3")
+            assertActions(step: 3, row: "cloud-exec-model")
             XCTAssertEqual(element("cloud-exec-model").value as? String, "Pro")
             screenshot("Cloud step 3 " + suffix)
+            if suffix == "en-light" {
+                button("cloud-back").tap()
+                XCTAssertTrue(button("cloud-chat-model").exists)
+                button("cloud-back").tap()
+                XCTAssertTrue(subtitle.exists)
+                XCTAssertTrue(button("cloud-sign-out").exists)
+                next.tap()
+                next.tap()
+            }
             next.tap()
             let greeting = language == "zh" ? "你好，我是艾拉。" : "Hi, I’m Ella."
             XCTAssertTrue(app.staticTexts[greeting].firstMatch.waitForExistence(timeout: 10))
@@ -98,8 +164,8 @@ final class SkiffUITests: XCTestCase {
                 menu.tap()
                 button("cloud-remove-claude").tap()
                 alert.buttons["Remove"].tap()
-                XCTAssertTrue(step.waitForExistence(timeout: 8))
-                XCTAssertEqual(step.label, "1/3")
+                XCTAssertTrue(title.waitForExistence(timeout: 8))
+                XCTAssertTrue(button("cloud-sign-out").exists)
             }
             app.terminate()
         }

@@ -203,36 +203,36 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
 @Composable
 private fun CloudWizard(model: AppModel, draft: CloudDraft, complete: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas).safeDrawingPadding().testTag("cloud-onboarding")) {
-        val height = maxHeight
-        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = height).padding(24.dp), contentAlignment = Alignment.Center) {
+        val step = draft.step
+        val catalog = draft.catalog
+        val pinActions = step == 1 && !catalog?.installed.isNullOrEmpty() && maxHeight >= 300.dp
+        val twoColumns = maxWidth >= 600.dp && (catalog?.installed?.size ?: 0) > 4
+        val pageScroll = rememberScrollState()
+        val page = if (pinActions) Modifier else Modifier.verticalScroll(pageScroll).heightIn(min = maxHeight)
+        Box(Modifier.fillMaxSize().then(page).padding(24.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                val step = draft.step
                 val role = if (step == 2) CloudModelUse.Chat else CloudModelUse.Execution
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("$step/3", Modifier.testTag("cloud-step"), style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                        Spacer(Modifier.weight(1f))
-                        LinearTextButton({ model.logout() }) { Text(model.t("退出登录", "Sign out")) }
-                    }
-                    Text(if (step == 1) model.t("登录智能体", "Sign in to an agent") else model.cloudTitle(role),
+                    Text(if (step == 1) model.t("登录你要使用的智能体", "Sign in to the agent you want to use") else model.cloudTitle(role),
                         style = MaterialTheme.typography.headlineMedium, color = linear.ink)
                     when (step) {
+                        1 -> Guidance(model.t("与派派对话或者云端执行任务时使用", "Used for chatting with Pai and running cloud tasks."))
                         2 -> Guidance(model.t("对话建议选响应快、性价比均衡的模型——平时和派派聊想法、拆任务更顺手，后续随时可在云电脑页修改。",
                             "Choose a fast, balanced model for chat — great for daily conversations and planning. You can change this anytime in Cloud Computer."))
                         3 -> Guidance(model.t("执行工作建议选能力更强的旗舰模型——写代码、排障和长链路工具操作更稳妥，后续随时可在云电脑页修改。",
                             "Choose a stronger flagship model for task execution — more reliable for coding, debugging, and multi-step work. You can change this anytime in Cloud Computer."))
                     }
                 }
-                val catalog = draft.catalog
                 if (catalog == null) CloudLoading(model, draft)
                 else if (step == 1) {
                     if (catalog.installed.isEmpty()) {
                         Guidance(model.t("暂没有可登录的智能体。", "No agents are available to sign in."))
                         CloudRetry(model, draft)
                     } else {
-                        if (catalog.loggedIn.isEmpty()) Guidance(model.t("派派对话和云端执行暂时不可用。请选择一个智能体登录。",
-                            "Chat and cloud execution are unavailable. Choose an agent to sign in."))
-                        CloudAgentList(catalog.installed) { agent ->
+                        CloudAgentList(
+                            catalog.installed, modifier = if (pinActions) Modifier.weight(1f, fill = false) else Modifier,
+                            twoColumns = twoColumns, scrollable = pinActions, signIn = model.t("登录", "Sign in")
+                        ) { agent ->
                             draft.preferred = agent.engine
                             if (agent.loggedIn) draft.apply(catalog, onboarding = true, resetChoices = true)
                             else draft.login = CloudDraft.LoginTarget(agent.engine)
@@ -253,14 +253,21 @@ private fun CloudWizard(model: AppModel, draft: CloudDraft, complete: () -> Unit
                     2 -> catalog?.validated(draft.chat) != null
                     else -> catalog?.validated(draft.chat) != null && catalog.validated(draft.exec) != null
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (step > 1) LinearSecondaryButton({ draft.step-- }, Modifier.testTag("cloud-back"), !draft.saving) {
-                        Text(model.t("上一步", "Back"))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LinearSecondaryButton(
+                        { if (step == 1) model.logout() else draft.step-- },
+                        Modifier.weight(1f).heightIn(min = 48.dp).testTag(if (step == 1) "cloud-sign-out" else "cloud-back"),
+                        enabled = !draft.saving, contentPadding = PaddingValues(8.dp)
+                    ) {
+                        Text(if (step == 1) model.t("退出登录", "Sign out") else model.t("上一步", "Back"), maxLines = 1)
                     }
-                    Spacer(Modifier.weight(1f))
-                    LinearPrimaryButton({ if (step < 3) draft.step++ else complete() }, Modifier.testTag("cloud-next"), canAdvance && !draft.saving) {
+                    LinearPrimaryButton(
+                        { if (step < 3) draft.step++ else complete() },
+                        Modifier.weight(2f).heightIn(min = 48.dp).testTag("cloud-next"),
+                        enabled = canAdvance && !draft.saving
+                    ) {
                         if (draft.saving) CircularProgressIndicator(Modifier.size(14.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
-                        Text(if (step == 3) model.t("开始使用", "Get Started") else model.t("下一步", "Next"))
+                        Text(if (step == 3) model.t("开始使用", "Get Started") else model.t("下一步", "Next"), maxLines = 1)
                     }
                 }
             }
@@ -344,18 +351,33 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
     }
 }
 
-@Composable private fun CloudAgentList(agents: List<CloudAgent>, choose: (CloudAgent) -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, border = linearBorder, color = linear.panel) {
-        Column {
-            agents.forEachIndexed { i, agent ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("cloud-engine-${agent.engine.wire}")
-                    .clickable(role = Role.Button) { choose(agent) }.padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("›_", color = linear.muted, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                    Text(agent.name, Modifier.weight(1f), color = linear.ink, fontWeight = FontWeight.Medium)
-                    Text(if (agent.loggedIn) "✓" else "›", color = if (agent.loggedIn) linear.success else linear.muted)
+@Composable
+private fun CloudAgentList(
+    agents: List<CloudAgent>, modifier: Modifier = Modifier, twoColumns: Boolean = false,
+    scrollable: Boolean = false, signIn: String? = null, choose: (CloudAgent) -> Unit
+) {
+    val columns = if (twoColumns) 2 else 1
+    Surface(modifier.fillMaxWidth(), shape = LinearTokens.lg, border = linearBorder, color = linear.panel) {
+        Column(if (scrollable) Modifier.verticalScroll(rememberScrollState()).testTag("cloud-agent-scroll") else Modifier) {
+            agents.chunked(columns).forEachIndexed { index, agentsInRow ->
+                if (index > 0) HorizontalDivider(color = linear.border)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    agentsInRow.forEachIndexed { column, agent ->
+                        if (column > 0) VerticalDivider(Modifier.height(44.dp), color = linear.border)
+                        Row(Modifier.weight(1f).heightIn(min = 44.dp).testTag("cloud-engine-${agent.engine.wire}")
+                            .clickable(role = Role.Button) { choose(agent) }.padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("›_", color = linear.muted, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                            Text(agent.name, Modifier.weight(1f), color = linear.ink, fontWeight = FontWeight.Medium, maxLines = 1)
+                            when {
+                                agent.loggedIn -> Text("✓", color = linear.success)
+                                signIn != null -> Text(signIn, color = linear.link, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                else -> Text("›", color = linear.muted)
+                            }
+                        }
+                    }
+                    if (agentsInRow.size < columns) Spacer(Modifier.weight(1f))
                 }
-                if (i != agents.lastIndex) HorizontalDivider(color = linear.border)
             }
         }
     }

@@ -43,6 +43,7 @@ struct CloudPanel: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let onboarding: Bool
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var catalog: CloudCatalog?
     @State private var step = 1
     @State private var preferred: CloudEngine?
@@ -64,8 +65,11 @@ struct CloudPanel: View {
         Group {
             if onboarding {
                 ViewThatFits(in: .vertical) {
-                    wizard.frame(maxWidth: 520).padding(24)
-                    ScrollView { wizard.frame(maxWidth: 520).padding(24).frame(maxWidth: .infinity) }
+                    wizard().frame(maxWidth: 520).padding(24)
+                    if step == 1, let catalog, !catalog.installed.isEmpty {
+                        wizard(scrollAgents: true).frame(maxWidth: 520).padding(24)
+                    }
+                    ScrollView { wizard().frame(maxWidth: 520).padding(24).frame(maxWidth: .infinity) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(SkiffTheme.canvas.ignoresSafeArea())
@@ -112,21 +116,15 @@ struct CloudPanel: View {
         }
     }
 
-    private var wizard: some View {
+    private func wizard(scrollAgents: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("\(step)/3").font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(SkiffTheme.muted).accessibilityIdentifier("cloud-step")
-                    Spacer()
-                    Button(p.text("退出登录", "Sign out")) { Task { await state.signOut() } }
-                        .font(.footnote).foregroundStyle(SkiffTheme.muted).buttonStyle(.plain)
-                        .frame(minHeight: 44)
-                }
-                Text(step == 1 ? p.text("登录智能体", "Sign in to an agent") : p.cloudTitle(step == 2 ? .chat : .execution))
+                Text(step == 1 ? p.text("登录你要使用的智能体", "Sign in to the agent you want to use") : p.cloudTitle(step == 2 ? .chat : .execution))
                     .font(.system(.title, weight: .semibold)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
-                if step == 2 {
+                if step == 1 {
+                    guidance(p.text("与派派对话或者云端执行任务时使用", "Used for chatting with Pai and running cloud tasks."))
+                } else if step == 2 {
                     guidance(p.text("对话建议选响应快、性价比均衡的模型——平时和派派聊想法、拆任务更顺手，后续随时可在云电脑页修改。",
                                     "Choose a fast, balanced model for chat — great for daily conversations and planning. You can change this anytime in Cloud Computer."))
                 } else if step == 3 {
@@ -140,11 +138,8 @@ struct CloudPanel: View {
                         guidance(p.text("暂没有可登录的智能体。", "No agents are available to sign in."))
                         retry
                     } else {
-                        if catalog.loggedIn.isEmpty {
-                            guidance(p.text("派派对话和云端执行暂时不可用。请选择一个智能体登录。",
-                                            "Chat and cloud execution are unavailable. Choose an agent to sign in."))
-                        }
-                        agentList(catalog.installed) { agent in
+                        agentList(catalog.installed, twoColumns: horizontalSizeClass == .regular && catalog.installed.count > 4,
+                                  scrollable: scrollAgents, signIn: p.text("登录", "Sign in")) { agent in
                             preferred = agent.engine
                             if agent.logged_in { apply(catalog, resetChoices: true) }
                             else { login = LoginTarget(engine: agent.engine) }
@@ -162,21 +157,45 @@ struct CloudPanel: View {
                 }
             } else { loading }
             failure
-            HStack(spacing: 8) {
-                if step > 1 {
-                    SkiffSecondaryButton(title: p.text("上一步", "Back")) { step -= 1 }
-                        .disabled(working).accessibilityIdentifier("cloud-back")
-                }
-                Spacer(minLength: 0)
-                SkiffPrimaryButton(title: step == 3 ? p.text("开始使用", "Get Started") : p.text("下一步", "Next"), busy: working) {
-                    if step < 3 { step += 1 } else { mutate(complete: true) }
-                }
-                .disabled(working || !canAdvance)
-                .accessibilityIdentifier("cloud-next")
-            }
+            wizardActions
         }
         .foregroundStyle(SkiffTheme.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var wizardActions: some View {
+        GeometryReader { proxy in
+            let spacing: CGFloat = 12
+            HStack(spacing: spacing) {
+                Button {
+                    if step == 1 { Task { await state.signOut() } }
+                    else { step -= 1 }
+                } label: {
+                    Text(step == 1 ? p.text("退出登录", "Sign out") : p.text("上一步", "Back"))
+                        .frame(minHeight: 48)
+                }
+                .buttonStyle(SkiffSecondaryButtonStyle(fullWidth: true))
+                .frame(width: max(0, proxy.size.width - spacing) / 3)
+                .disabled(working)
+                .accessibilityIdentifier(step == 1 ? "cloud-sign-out" : "cloud-back")
+
+                Button {
+                    if step < 3 { step += 1 } else { mutate(complete: true) }
+                } label: {
+                    HStack(spacing: 8) {
+                        if working { ProgressView().tint(.white).controlSize(.small) }
+                        Text(step == 3 ? p.text("开始使用", "Get Started") : p.text("下一步", "Next"))
+                    }
+                    .frame(minHeight: 48)
+                }
+                .buttonStyle(SkiffPrimaryButtonStyle(fullWidth: true))
+                .disabled(working || !canAdvance)
+                .accessibilityIdentifier("cloud-next")
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .frame(height: 48)
     }
 
     private var canAdvance: Bool {
@@ -362,27 +381,59 @@ struct CloudPanel: View {
     }
 }
 
-private func agentList(_ agents: [CloudAgent], choose: @escaping (CloudAgent) -> Void) -> some View {
-    SkiffGroupedCard {
-        ForEach(agents) { agent in
-            Button { choose(agent) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "terminal").foregroundStyle(SkiffTheme.muted)
-                    Text(agent.title).font(.system(size: 14, weight: .medium)).foregroundStyle(SkiffTheme.ink)
-                    Spacer(minLength: 0)
-                    Image(systemName: agent.logged_in ? "checkmark.circle" : "chevron.right")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(agent.logged_in ? SkiffTheme.success : SkiffTheme.muted)
-                        .accessibilityHidden(true)
+private func agentList(_ agents: [CloudAgent], twoColumns: Bool = false, scrollable: Bool = false,
+                       signIn: String? = nil, choose: @escaping (CloudAgent) -> Void) -> some View {
+    let columns = twoColumns ? 2 : 1
+    let rows = VStack(spacing: 0) {
+        ForEach(Array(stride(from: 0, to: agents.count, by: columns)), id: \.self) { start in
+            HStack(spacing: 0) {
+                agentButton(agents[start], signIn: signIn, choose: choose)
+                if twoColumns {
+                    Divider().frame(height: 44)
+                    if start + 1 < agents.count {
+                        agentButton(agents[start + 1], signIn: signIn, choose: choose)
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 44)
+                    }
                 }
-                .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(agent.logged_in ? .isSelected : [])
-            .accessibilityIdentifier("cloud-engine-\(agent.engine.rawValue)")
-            if agent.id != agents.last?.id { Divider() }
+            if start + columns < agents.count { Divider() }
         }
     }
+    return SkiffGroupedCard {
+        if scrollable {
+            ScrollView { rows }
+                .frame(minHeight: 44, idealHeight: 44)
+                .layoutPriority(-1)
+                .accessibilityIdentifier("cloud-agent-scroll")
+        } else {
+            rows
+        }
+    }
+}
+
+private func agentButton(_ agent: CloudAgent, signIn: String?, choose: @escaping (CloudAgent) -> Void) -> some View {
+    Button { choose(agent) } label: {
+        HStack(spacing: 10) {
+            Image(systemName: "terminal").foregroundStyle(SkiffTheme.muted)
+            Text(agent.title).font(.system(size: 14, weight: .medium)).foregroundStyle(SkiffTheme.ink)
+                .lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if !agent.logged_in, let signIn {
+                Text(signIn).font(.system(size: 13, weight: .medium)).foregroundStyle(SkiffTheme.accentText)
+                    .fixedSize()
+            } else {
+                Image(systemName: agent.logged_in ? "checkmark.circle" : "chevron.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(agent.logged_in ? SkiffTheme.success : SkiffTheme.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(agent.logged_in ? .isSelected : [])
+    .accessibilityIdentifier("cloud-engine-\(agent.engine.rawValue)")
 }
 
 private struct CloudModelFields: View {
