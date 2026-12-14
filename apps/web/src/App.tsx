@@ -1669,7 +1669,7 @@ function App() {
   const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   if (showCloudSetup && state.cloud_setup) return <>
     {accountDialog}
-    <CloudOnboarding key={cloudUser} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
+    <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
       onDefer={!desktop && cloudUser ? ()=>setCloudDeferredUser({user:cloudUser,workspace:true}) : undefined}
       onProjection={applyCloudProjection} onModeChange={cloudModeChanged} notice={cloudHint} onSignOut={()=>void mutate({type:"account.logout"})}
       chrome={desktop?.windowChrome?.immersive && <header className="cloud-window-bar" style={{height:desktop.windowChrome.titleBarHeight,paddingLeft:desktop.windowChrome.insetLeft,paddingRight:desktop.windowChrome.insetRight}}>

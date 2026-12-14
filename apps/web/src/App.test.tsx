@@ -165,19 +165,42 @@ describe("personal Cloud Computer", () => {
     return [...host.querySelectorAll(".cloud-wizard-footer > button")].map(el=>el.textContent);
   }
 
-  it.each([2,4,5,8])("lays out %i installed agents based on the visible onboarding rows",async count=>{
+  it.each([1,2,3,4,5,8])("lays out %i installed agents based on the visible onboarding rows",async count=>{
     const fixture = useCloudFixture("onboarding");
     const catalog = await fixture.listCloudAgents();
     vi.spyOn(fixture,"listCloudAgents").mockResolvedValue({
       ...catalog,available_engines:catalog.available_engines.map((agent,i)=>({...agent,found:i<count})),
     });
     await render();
-    const list = host.querySelector(".cloud-wizard .cloud-agent-list")!;
+    const list = host.querySelector(".cloud-wizard .cloud-agent-tiles")!;
     expect(list.children).toHaveLength(count);
     expect([...list.querySelectorAll("strong")].map(el=>el.textContent)).toEqual(
       catalog.available_engines.slice(0,count).map(agent=>agent.name),
     );
-    expect(list.classList.contains("cloud-agent-list--grid")).toBe(count > 4);
+    expect(list.classList.contains("cloud-agent-tiles--grid")).toBe(count >= 4);
+    const buttons = [...list.querySelectorAll<HTMLButtonElement>("li > button.cloud-agent-tile")];
+    expect(buttons).toHaveLength(count);
+    const badges = [...list.querySelectorAll(".cloud-agent-mark svg")];
+    expect(badges).toHaveLength(count);
+    expect(new Set(badges.map(badge => badge.innerHTML)).size).toBe(count);
+    expect(list.querySelector(".lucide-terminal")).toBeNull();
+    buttons.forEach((button,i) => {
+      expect(button.type).toBe("button");
+      expect(button.getAttribute("aria-label")).toBe(`Sign in to ${catalog.available_engines[i].name}`);
+      expect(button.querySelector(".cloud-tile-action")?.textContent).toBe("Sign in");
+      expect(button.querySelector("button")).toBeNull();
+    });
+  });
+
+  it("uses the terminal badge for a newly installed engine", async()=>{
+    const fixture = useCloudFixture("onboarding");
+    const catalog = await fixture.listCloudAgents();
+    const agent = catalog.available_engines[0];
+    vi.spyOn(fixture,"listCloudAgents").mockResolvedValue({
+      ...catalog, available_engines:[{...agent,engine:"future" as typeof agent.engine,name:"Future Agent"}],
+    });
+    await render();
+    expect(host.querySelector('[aria-label="Sign in to Future Agent"] .cloud-agent-mark .lucide-terminal')).not.toBeNull();
   });
 
   it("starts with agent sign-in and keeps the Web workspace shortcut below the two actions",async()=>{
@@ -185,7 +208,8 @@ describe("personal Cloud Computer", () => {
     useCloudFixture("onboarding");
     await render();
     const wizard = host.querySelector(".cloud-wizard")!;
-    expect(wizard.firstElementChild).toBe(wizard.querySelector("h1"));
+    expect(wizard.firstElementChild).toBe(wizard.querySelector("img.app-icon"));
+    expect(wizard.querySelector("button.cloud-agent-tile[aria-label='登录 Codex'] strong")?.textContent).toBe("Codex");
     expect(wizard.querySelector("h1")?.textContent).toBe("登录你要使用的智能体");
     expect(wizard.querySelector(".cloud-wizard-intro")?.textContent).toBe("与派派对话或者云端执行任务时使用");
     expect(wizard.textContent).not.toMatch(/云电脑设置|[123]\/3/);
@@ -211,12 +235,17 @@ describe("personal Cloud Computer", () => {
     expect(button("Next").disabled).toBe(true);
     await signIn("Codex");
     expect(host.querySelector("code")?.textContent).toBe("DEMO-CODE");
+    expect(host.querySelector(".cloud-login-card h3 .cloud-agent-mark svg")).not.toBeNull();
+    expect(host.querySelector(".cloud-login-actions [role=status]")?.textContent).toBe("Waiting for authorization…");
     expect(host.querySelector("a.cloud-auth-link")).toMatchObject({target:"_blank",rel:"noopener noreferrer"});
     await click(button("Copy code"));
     expect(clipboard).toHaveBeenCalledWith("DEMO-CODE");
     await advance(3200);
     expect(host.querySelector("code")).toBeNull();
     expect(button("Next").disabled).toBe(false);
+    expect(host.querySelector(".cloud-agent-tile.is-signed strong")?.textContent).toBe("Codex");
+    expect(host.querySelector(".cloud-connected")?.textContent).toBe("Signed in");
+    expect(host.querySelector('[aria-label="Sign in to Codex"]')).toBeNull();
     await signIn("Claude Code");
     expect(button("Sign out").disabled).toBe(true);
     expect(button("Next").disabled).toBe(true);
@@ -315,7 +344,7 @@ describe("personal Cloud Computer", () => {
     expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"codex",model:"codex-max",thinking:"high"}});
     await click(button("Add agent"));
     expect(document.querySelectorAll(".cloud-modal .cloud-agent-list li").length).toBeGreaterThan(4);
-    expect(document.querySelector(".cloud-agent-list--grid")).toBeNull();
+    expect(document.querySelector(".cloud-agent-tiles")).toBeNull();
     await signIn("Claude Code");
     await typeText(document.querySelector("dialog input")!,"preview-code");await click(button("Submit"));await advance(650);
     expect(document.querySelector("dialog")).toBeNull();

@@ -5,11 +5,13 @@ import {
   type CloudAgent, type CloudAgentsApi, type CloudCatalog, type CloudEngine, type CloudRole, type CloudSetup, type PersonalCloudSelection,
 } from "../api/cloudAgents";
 import { thinkingLabel } from "../api/agentModels";
-import type { Lang } from "../preferences";
+import type { Lang, ResolvedTheme } from "../preferences";
+import { AppIcon } from "./AppIcon";
 import { CloudLogin, cloudError, cloudText } from "./CloudLogin";
 import { DialogActions } from "./overlays";
 import { Field, Modal, Section } from "./ui";
 import "./cloud-models.css";
+import "./cloud-onboarding.css";
 
 export type CloudProjectionChange = (catalog: CloudCatalog, reason: "preferences" | "onboarding" | "login" | "removed") => void;
 export type CloudPanelProps = {
@@ -109,7 +111,7 @@ export function CloudModelReadOnly({setup,lang}: Pick<CloudPanelProps,"setup"|"l
   </Section>;
 }
 
-export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNode; onDefer?: () => void; onSignOut: () => void; notice?: string}) {
+export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; chrome?: React.ReactNode; onDefer?: () => void; onSignOut: () => void; notice?: string}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
   const {catalog,loading,error,update,refresh} = useCloudCatalog(props);
@@ -156,13 +158,14 @@ export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNo
       }
     } finally { submitting.current = false; if (alive.current) setBusy(false); }
   }
-  return <div className="cloud-onboarding" data-auth-state="signed-in">
+  return <div className="cloud-onboarding" data-appearance={props.theme} data-auth-state="signed-in">
     {props.chrome}
     <main className="cloud-wizard">
+      <AppIcon theme={props.theme}/>
       <h1 tabIndex={-1} ref={heading}>{step===1?t("登录你要使用的智能体","Sign in to the agent you want to use"):step===2?t("选择对话模型","Choose a chat model"):t("选择执行模型","Choose an execution model")}</h1>
       <p className="cloud-wizard-intro">{step===1?t("与派派对话或者云端执行任务时使用","Used for chatting with Pai and running cloud tasks."):step===2?
-        t("对话建议选响应快、性价比均衡的模型——平时和派派聊想法、拆任务更顺手，后续随时可在云电脑页修改。","Choose a fast, balanced model for chat — great for daily conversations and planning. You can change this anytime in Cloud Computer."):
-        t("执行工作建议选能力更强的旗舰模型——写代码、排障和长链路工具操作更稳妥，后续随时可在云电脑页修改。","Choose a stronger flagship model for task execution — more reliable for coding, debugging, and multi-step work. You can change this anytime in Cloud Computer.")}</p>
+        t("对话建议选响应快、性价比均衡的模型，后续随时可在云电脑页修改。","Choose a fast, cost-effective model for chat. You can change it anytime in Cloud Computer."):
+        t("执行工作建议选能力更强的旗舰模型，写代码与长链路任务更稳妥。","Choose a powerful flagship model for more reliable coding and multi-step tasks.")}</p>
       {step===1 ? <CloudLogin mode="onboarding" client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
         onRefresh={refresh} onModeChange={onModeChange} onActiveChange={setLoginActive}
         onComplete={(engine,nextCatalog)=>{

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, Copy, Terminal } from "lucide-react";
-import { cloudErrorCode, cloudErrorStatus, installedCloudAgents, isCloudConflict, type CloudAgentsApi, type CloudCatalog, type CloudEngine, type CloudLoginSession } from "../api/cloudAgents";
+import { ArrowUpRight, Check, ChevronRight, Copy, Terminal } from "lucide-react";
+import { cloudErrorCode, cloudErrorStatus, installedCloudAgents, isCloudConflict, type CloudAgent, type CloudAgentsApi, type CloudCatalog, type CloudEngine, type CloudLoginSession } from "../api/cloudAgents";
 import { desktop } from "../desktop";
+import { CloudAgentMark } from "./CloudAgentMark";
 import type { Lang } from "../preferences";
 
 export function cloudText(lang: Lang) {
@@ -44,6 +45,7 @@ type LoginProps = {
 // intentionally never shared with Workspace, events, alerts, or storage.
 export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disabled,mode,onRefresh,onModeChange,onComplete,onActiveChange}: LoginProps) {
   const t = cloudText(lang);
+  const onboarding = mode === "onboarding";
   const [engine,setEngine] = useState<CloudEngine>();
   const [session,setSession] = useState<CloudLoginSession>();
   const [starting,setStarting] = useState(false);
@@ -203,8 +205,11 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
     const pending = session?.status === "pending";
     const code = pending && session.flow === "device_code" ? session.user_code : undefined;
     const terminal = !starting && !pending;
+    const status = (starting || pending) && <p className="cloud-status" role="status"><span className="cloud-spinner" aria-hidden="true"/>{starting || !url ? t("正在准备授权…","Preparing authorization…") : t("等待授权完成…","Waiting for authorization…")}</p>;
     return <section className="cloud-login-card" aria-label={t("授权登录","Agent authorization")}>
-      <h3 ref={heading} tabIndex={-1}><Terminal size={16} aria-hidden="true"/>{name}</h3>
+      <h3 ref={heading} tabIndex={-1}>
+        {onboarding ? <><CloudAgentMark engine={engine}/>{t(`${name} 授权登录`,`Authorize ${name}`)}</> : <><Terminal size={16} aria-hidden="true"/>{name}</>}
+      </h3>
       {pending && url && <>
         {session.instructions?.[lang] ? <p className="cloud-help">{session.instructions[lang]}</p> :
           session.flow === "device_code" && <p className="cloud-help">{code ? t("打开授权页，输入设备码。","Open the authorization page and enter the device code.") : t("在授权页登录后返回。","Sign in on the authorization page, then return.")}</p>}
@@ -216,7 +221,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
           }}>{copied ? <Check size={14}/> : <Copy size={14}/>} {copied?t("已复制","Copied"):t("复制设备码","Copy code")}</button>
         </div>}
         {/* Electron's existing window-open handler dispatches HTTP(S) to shell.openExternal. */}
-        <a className="secondary cloud-auth-link" href={url} target="_blank" rel="noopener noreferrer">{t("前往官方授权页","Open authorization page")}<ArrowUpRight size={15}/></a>
+        <a className={onboarding ? "primary cloud-auth-link" : "secondary cloud-auth-link"} href={url} target="_blank" rel="noopener noreferrer">{t("前往官方授权页","Open authorization page")}<ArrowUpRight size={15}/></a>
         {session.flow === "callback_url" && !submitted && <form className="cloud-inline-form" autoComplete="off" onSubmit={e=>{e.preventDefault();void submit();}}>
           <input className="cloud-callback-input" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={8192} aria-label={t("回调链接或授权码","Callback link or authorization code")}
             placeholder={t("粘贴回调链接或授权码","Paste callback link or code")} value={callback} disabled={submitting||disabled}
@@ -224,10 +229,11 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
           <button type="submit" className="primary" disabled={disabled||submitting||!callback.trim()}>{submitting?t("提交中…","Submitting…"):t("提交","Submit")}</button>
         </form>}
       </>}
-      {(starting || pending) && <p className="cloud-status" role="status"><span className="cloud-spinner" aria-hidden="true"/>{starting || !url ? t("正在准备授权…","Preparing authorization…") : t("等待授权完成…","Waiting for authorization…")}</p>}
+      {!onboarding && status}
       {terminal && !error && <p className="cloud-help" role="status">{session?.status === "expired"?t("授权已超时，请重试。","Authorization expired. Try again."):session?.status === "canceled"?t("登录已取消。","Sign-in canceled."):t("登录未完成，请重试。","Sign-in did not finish. Try again.")}</p>}
       {error && <p className="cloud-error" role="alert">{error}</p>}
       <div className="cloud-login-actions">
+        {onboarding && status}
         <button type="button" className="secondary" onClick={closeLogin}>{terminal?t("返回列表","Back to agents"):t("取消登录","Cancel sign-in")}</button>
         {terminal && <button type="button" className="primary" disabled={disabled} onClick={()=>void start(engine)}>{t("重试","Retry")}</button>}
       </div>
@@ -235,21 +241,52 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
   }
   const installed = installedCloudAgents(catalog);
   const rows = mode === "add" ? installed.filter(agent => !agent.logged_in) : installed;
-  const grid = mode === "onboarding" && rows.length > 4;
   if (catalogError) return <div className="cloud-empty">
     <p role="alert" className="cloud-error">{catalogError}</p>
     <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>
   </div>;
+  if (!rows.length) return <div className="cloud-empty">
+    <p role="status">{catalogLoading ? t("正在加载智能体…","Loading agents…") : installed.length
+      ? t("所有可用智能体均已登录。","All available agents are signed in.") : t("云电脑尚未安装智能体。","No agents are installed on Cloud Computer.")}</p>
+    {!catalogLoading && <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>}
+  </div>;
+
+  const login = (agent: CloudAgent) => ({
+    disabled: disabled || catalogLoading,
+    "aria-label": t(`登录 ${agent.name}`,`Sign in to ${agent.name}`),
+    onClick: () => void start(agent.engine),
+  });
+  if (!onboarding) return <ul className="cloud-agent-list">{rows.map(agent => <li key={agent.engine}>
+    <Terminal size={16} aria-hidden="true"/>
+    <strong title={agent.name}>{agent.name}</strong>
+    <button type="button" className="secondary" {...login(agent)}>{t("登录","Sign in")}</button>
+  </li>)}</ul>;
+
+  return <AgentTiles count={rows.length} lang={lang}>
+    {rows.map(agent => {
+      const identity = <><CloudAgentMark engine={agent.engine}/><strong title={agent.name}>{agent.name}</strong></>;
+      return <li key={agent.engine}>
+        {agent.logged_in ? <div className="cloud-agent-tile is-signed">
+          {identity}
+          <span className="cloud-connected"><Check size={13} strokeWidth={2.4} aria-hidden="true"/>{t("已登录","Signed in")}</span>
+        </div> : <button type="button" className="cloud-agent-tile" {...login(agent)}>
+          {identity}
+          <span className="cloud-tile-action">{t("登录","Sign in")}<ChevronRight size={14} aria-hidden="true"/></span>
+        </button>}
+      </li>;
+    })}
+  </AgentTiles>;
+}
+
+function AgentTiles({count,lang,children}: {count: number; lang: Lang; children: React.ReactNode}) {
+  const [atEnd,setAtEnd] = useState(false);
   return <>
-    {rows.length ? <ul className={grid ? "cloud-agent-list cloud-agent-list--grid" : "cloud-agent-list"}>{rows.map(agent => <li key={agent.engine}>
-      <Terminal size={16} aria-hidden="true"/>
-      <strong title={agent.name}>{agent.name}</strong>
-      {agent.logged_in ? <span className="cloud-connected"><Check size={14}/>{t("已登录","Signed in")}</span>
-        : <button type="button" className="secondary" disabled={disabled || catalogLoading} aria-label={t(`登录 ${agent.name}`,`Sign in to ${agent.name}`)} onClick={()=>void start(agent.engine)}>{t("登录","Sign in")}</button>}
-    </li>)}</ul> : <div className="cloud-empty">
-      <p role="status">{catalogLoading ? t("正在加载智能体…","Loading agents…") : installed.length
-        ? t("所有可用智能体均已登录。","All available agents are signed in.") : t("云电脑尚未安装智能体。","No agents are installed on Cloud Computer.")}</p>
-      {!catalogLoading && <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>}
-    </div>}
+    <ul className={count >= 4 ? "cloud-agent-tiles cloud-agent-tiles--grid" : "cloud-agent-tiles"}
+      onScroll={({currentTarget: list}) => setAtEnd(list.scrollHeight - list.clientHeight - list.scrollTop <= 1)}>
+      {children}
+    </ul>
+    {count > 6 && <p className="cloud-scroll-hint" aria-hidden="true" style={{visibility:atEnd ? "hidden" : "visible"}}>
+      {cloudText(lang)(`向上滑动查看更多（共 ${count} 家智能体）`,`Scroll for more (${count} agents)`)}
+    </p>}
   </>;
 }
