@@ -65,6 +65,14 @@ describe("ordinary session priority", () => {
       "running",
     ]);
   });
+  it("includes old text drafts once without moving visible tabs when editing", () => {
+    const rows = ["a", "b", "c", "d", "e"].map((id, index) => session(id, index));
+    const drafts = new Map([["b", "unfinished"]]);
+    expect(ids(sidebarSessions(rows, false, drafts))).toEqual(["a", "b", "c", "d"]);
+    drafts.set("e", "older draft");
+    expect(ids(sidebarSessions(rows, false, drafts))).toEqual(["a", "b", "c", "e"]);
+    expect(ids(sidebarSessions(rows, true, drafts))).toEqual(["a", "b", "e"]);
+  });
   it("does not clip any attention-needed conversations", () => {
     const input = Array.from({ length: 5 }, (_, i) =>
       session(`a${i}`, i, "idle", false, true),

@@ -81,6 +81,16 @@ export function useChatDrafts(accountScope: string | undefined) {
     finishIntent(id:string,key:string) {
       if(intents.current.get(id)?.key===key)intents.current.delete(id);
     },
+    previews() {
+      const result = new Map<string, string>();
+      function add(id: string, text: string) {
+        const preview = text.trim().replace(/\s+/g, " ");
+        if (preview) result.set(id, preview);
+      }
+      for (const [id, text] of texts.current) if (typeof text === "string") add(id, text);
+      for (const draft of registry.current.values()) add(draft.draftSessionId, draft.text);
+      return result;
+    },
     composer(id:string) {
       const entries=texts.current;
       const setText=(value:string)=>{

@@ -23,6 +23,7 @@ import type {
 } from "../api/models";
 import type { Creation } from "./WorkspaceDialogs";
 import { Avatar, Dot, IconButton } from "./ui";
+import { DraftPreview } from "./SessionList";
 import { SessionSource } from "./CollaborationCard";
 import { DeviceIcon } from "./NodeActions";
 
@@ -119,6 +120,7 @@ export function WorkspaceSidebar({
   selectGroup,
   expandedBots,
   draftStatus,
+  draftPreviews,
   clickBot,
   selectSession,
   newSession,
@@ -143,6 +145,7 @@ export function WorkspaceSidebar({
   select: (page: Page, id: string) => void;
   selectGroup: (id: string) => void;
   expandedBots: ReadonlySet<string>;
+  draftPreviews: ReadonlyMap<string, string>;
   draftStatus: (botId:string)=>"active"|"resume"|undefined;
   clickBot: (bot: Bot) => void;
   selectSession: (id: string) => void;
@@ -156,8 +159,7 @@ export function WorkspaceSidebar({
 }) {
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
-    const draft=draftStatus(b.bot_id);
-    const resume=draft==="resume";
+    const resume=draftStatus(b.bot_id)==="resume";
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
     const hasShortcuts = ownSidebarSessions.length > 0;
     const expanded = hasShortcuts && expandedBots.has(b.bot_id);
@@ -178,7 +180,7 @@ export function WorkspaceSidebar({
             className="sidebar-pai-main"
             aria-expanded={hasShortcuts && !resume ? expanded : undefined}
             aria-label={mainLabel}
-            title={b.summary ? `${name} — ${b.summary}` : mainLabel}
+            title={b.summary ? `${name} — ${b.summary}` : name}
             onMouseDown={e => e.preventDefault()}
             onClick={() => clickBot(b)}
             disabled={Boolean(b.deleting_at)}
@@ -188,8 +190,7 @@ export function WorkspaceSidebar({
             </span>
             <span className="list-row-text">
               <strong>{name}</strong>
-              {draft && <span className="sidebar-fold-count">{zh?"草稿":"Draft"}</span>}
-              {!draft && !expanded && hasShortcuts && <span className="sidebar-fold-count">{ownSidebarSessions.length}</span>}
+              {!expanded && hasShortcuts && <span className="sidebar-fold-count">{ownSidebarSessions.length}</span>}
             </span>
             {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
           </button>
@@ -222,6 +223,7 @@ export function WorkspaceSidebar({
           <div className="session-list sidebar-shortcuts">
             {ownSidebarSessions.map(s => {
               const status = sidebarSessionStatus(s);
+              const preview = draftPreviews.get(s.session_id);
               return <button
                 key={s.session_id}
                 className={"session-row sidebar-session-row " + (s.session_id === session?.session_id ? "selected " : "") + (status !== "complete-read" ? "highlighted" : "")}
@@ -230,7 +232,7 @@ export function WorkspaceSidebar({
                 title={sessionDisplayTitle(s,lang)}
               >
                 <span className="session-label">
-                  <span className="session-name">{sessionDisplayTitle(s,lang)}</span>
+                  <span className="session-name">{preview ? <DraftPreview text={preview} lang={lang}/> : sessionDisplayTitle(s,lang)}</span>
                   <SessionSource sourceId={s.source_bot_id} bots={state.bots} lang={lang}/>
                 </span>
                 <SessionChannel session={s} lang={lang}/>

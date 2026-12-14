@@ -466,6 +466,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal fun memberListCandidates() = sessionShelf.listCandidates(book.sessions)
     internal fun memberShortcuts(bot: String) = sessionShelf.visible(book.sessions, bot, draftIds, reservedDrafts(bot))
+    internal fun conversationRows(bot: String, sidebar: Boolean = false): List<Conversation> {
+        val rows = if (sidebar) memberShortcuts(bot) else book.sessions.filter { it.botId == bot }.sortedWith(conversationOrder)
+        val local = localDraft(bot)?.takeIf { it.text.isNotBlank() } ?: return rows
+        return if (rows.any { it.id == local.draftSessionId }) rows else listOf(local.render()) + rows
+    }
     private fun updateSessionShelf(next: SessionShelf) { sessionShelf = next }
     private var pendingConversationView = false
     var viewedConversation by mutableStateOf("")
@@ -1653,7 +1658,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal fun openSidebarDraft(botId: String) {
         if (!focusNewChat(botId)) return
-        preservePaiExpansion = true
+        // A Pai without shortcuts has no existing group to keep folded.
+        preservePaiExpansion = memberShortcuts(botId).isNotEmpty()
         page = Page.Bots
         chatNavigation++
     }

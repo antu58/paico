@@ -322,7 +322,7 @@ struct BotChat: View {
         (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.isEmpty)
     }
     private var headerTitle: String {
-        [bot.displayName(chinese: p.chinese), state.hasDraftContent(selected) ? p.text("草稿", "Draft") : current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
+        [bot.displayName(chinese: p.chinese), current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -337,7 +337,7 @@ struct BotChat: View {
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
-                        .truncationMode(state.hasDraftContent(selected) ? .middle : .tail)
+                        .accessibilityIdentifier("skiff-chat-title")
                         .accessibilityAddTraits(.isHeader)
                 }, trailing: {
                     HStack(spacing: 2) {
@@ -2350,6 +2350,7 @@ struct BotPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            let rows = state.conversationRows(for: bot.id)
             SkiffSegmentedControl(options: [
                 (false, p.text("会话", "Conversations")),
                 (true, p.text("信息", "Information"))
@@ -2363,12 +2364,13 @@ struct BotPanel: View {
                     choose(id)
                     information = false
                 }).id(bot.id)
-            } else if state.conversations(for: bot.id).isEmpty {
+            } else if rows.isEmpty {
                 SkiffEmptyState(title: p.text("暂无会话", "No conversations"), symbol: "bubble.left.and.bubble.right")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 4) {
-                        ForEach(state.conversations(for: bot.id)) { session in
+                        ForEach(rows) { session in
+                            let local = state.newChatDraft(for: session.id) != nil
                             let isSelected = selectedSession == session.id
                             HStack(spacing: 4) {
                                 Button { state.revealConversation(session.id); choose(session.id) } label: {
@@ -2379,16 +2381,18 @@ struct BotPanel: View {
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("skiff-history-session-" + session.id)
 
-                                Button { requestDelete(session) } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 36, height: 36)
-                                        .contentShape(Rectangle())
+                                if !local {
+                                    Button { requestDelete(session) } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(SkiffTheme.muted)
+                                            .frame(width: 36, height: 36)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(p.text("删除会话", "Delete conversation") + " · " + session.displayTitle(chinese: p.chinese))
+                                    .accessibilityIdentifier("skiff-history-delete-" + session.id)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(p.text("删除会话", "Delete conversation") + " · " + session.displayTitle(chinese: p.chinese))
-                                .accessibilityIdentifier("skiff-history-delete-" + session.id)
                             }
                             .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -2398,8 +2402,10 @@ struct BotPanel: View {
                                         Task { _ = await state.closeConnectorConversation(session) }
                                     }
                                 }
-                                recoveryActions(session)
-                                Button(p.text("删除会话", "Delete conversation"), systemImage: "trash", role: .destructive) { requestDelete(session) }
+                                if !local {
+                                    recoveryActions(session)
+                                    Button(p.text("删除会话", "Delete conversation"), systemImage: "trash", role: .destructive) { requestDelete(session) }
+                                }
                             }
                         }
                     }

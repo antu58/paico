@@ -39,6 +39,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -353,7 +356,7 @@ private fun MemberList(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
-                    val sessions = model.memberShortcuts(member.id)
+                    val sessions = model.conversationRows(member.id, sidebar = true)
                     val pending = model.resumableChat(member.id)
                     val resumeDraft = pending != null && (!wide || model.selection != pending)
                     val expanded = member.id in expandedIds
@@ -399,7 +402,6 @@ private fun MemberList(
                                         color = linear.ink,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
-                                    if (pending != null) Text(model.t("草稿", "Draft"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                                     count?.let {
                                         Text(it.toString(),
                                             modifier = Modifier.testTag("member-fold-count-${member.id}"),
@@ -463,6 +465,23 @@ private fun MemberList(
 }
 
 @Composable
+private fun DraftPreview(model: AppModel, text: String, compact: Boolean) {
+    val prefixColor = linear.draftPrefix
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = prefixColor, fontWeight = FontWeight(550))) {
+                append(model.t("[草稿]", "[Draft]"))
+            }
+            append(" ")
+            append(text.trim().lineSequence().joinToString(" ") { it.trim() })
+        },
+        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall,
+        color = linear.secondary, fontWeight = FontWeight.Normal,
+        maxLines = 1, overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
 private fun SidebarConversationRow(model: AppModel, session: Conversation, selected: Boolean, open: () -> Unit) {
     val state = sidebarRingState(session, model.workspace)
     val emphasized = selected || state != SessionRingState.CompletedRead
@@ -474,7 +493,9 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            val draft = model.composerText(Selection(session.botId, session.id))
+            if (draft.isNotBlank()) DraftPreview(model, draft, compact = true)
+            else Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal
                 ), color = if (emphasized) linear.ink else linear.secondary)
@@ -520,22 +541,27 @@ private fun ConversationRow(
         ) {
             SessionStatusRing(model, session)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    sessionTitle(model, session),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = when {
-                            session.unread -> FontWeight.SemiBold
-                            selected -> FontWeight.Medium
-                            else -> FontWeight.Normal
-                        }
-                    ),
-                    color = if (selected || session.unread) linear.ink else linear.muted
-                )
-                ConnectorSource(model, session)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        sessionTitle(model, session), Modifier.weight(1f, fill = false),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = when {
+                                session.unread -> FontWeight.SemiBold
+                                selected -> FontWeight.Medium
+                                else -> FontWeight.Normal
+                            }
+                        ),
+                        color = if (selected || session.unread) linear.ink else linear.muted
+                    )
+                    ConnectorSource(model, session)
+                }
                 val summary = session.preview.ifBlank { session.realMessages.lastOrNull()?.text.orEmpty() }.trim()
                 val source = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
-                if (source != null) {
+                val draft = model.composerText(Selection(session.botId, session.id))
+                if (draft.isNotBlank()) {
+                    DraftPreview(model, draft, compact = false)
+                } else if (source != null) {
                     Text(
                         model.t("来自 $source", "From $source"),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -675,22 +701,14 @@ private fun Chat(
         if (!wide) MemberTopBar(
             title = {
                 val source = conversation?.let { sourceLabel(model, it) }
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            model.memberName(member),
-                            Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        source?.let { LinearStatus(it) }
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
-                        if (hasDraft) model.t("草稿", "Draft")
-                        else conversation?.let { sessionTitle(model, it) } ?: model.t("新会话", "New conversation"),
-                        color = linear.secondary, style = MaterialTheme.typography.labelSmall,
+                        model.memberName(member),
+                        Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                    source?.let { LinearStatus(it) }
                 }
             },
             wide = false,
@@ -1004,7 +1022,7 @@ private fun MemberDetails(
             modifier = Modifier.testTag("member-details-top-bar"),
             height = 46.dp
         )
-        val sessions = model.book.sessions.filter { it.botId == member.id }.sortedWith(conversationOrder)
+        val sessions = model.conversationRows(member.id)
         if (!info && sessions.isEmpty()) {
             EmptyState(model.t("暂无会话", "No conversations"), Modifier.weight(1f).testTag("member-history-empty"))
         } else {
@@ -1016,12 +1034,13 @@ private fun MemberDetails(
             ) {
                 if (!info) {
                     sessions.forEach { session ->
+                        val local = model.sessionDraft(Selection(member.id, session.id)) != null
                         ConversationRow(
                             model, session, session.id == model.selection.conversation,
                             { select(session.id) },
-                            { model.markRead(session.id) },
-                            { removeSession(session) },
-                            manage = true
+                            if (local) null else ({ model.markRead(session.id) }),
+                            if (local) null else ({ removeSession(session) }),
+                            manage = !local
                         )
                     }
                 } else {

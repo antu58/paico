@@ -58,7 +58,7 @@ async function verify(page,width,theme,lang){
  assert.equal(await currentTitle.textContent(),t("新会话","New chat"));
  await roundTrip();await create().click();const id=await selected();assert.notEqual(id,empty);
  assert.equal(await input().inputValue(),"");
- await input().fill("x");assert.equal(await currentTitle.textContent(),t("草稿","Draft"));
+ await input().fill("x");assert.equal(await currentTitle.textContent(),t("新会话","New chat"));
  await input().fill("");assert.equal(await currentTitle.textContent(),t("新会话","New chat"));
  await input().fill(t("未发送的草稿","Unsent draft"));
  await create().click();assert.equal(await selected(),id);
@@ -71,14 +71,15 @@ async function verify(page,width,theme,lang){
    await row("History").locator("xpath=../..").locator(".sidebar-compose").click();
    assert.equal(await selected(),id);
  }
- assert.equal(await loc(mobile?".session-select option:checked":".session-tab[data-temporary=true] .session-tab-title").textContent(),t("草稿","Draft"));
+ assert.equal(await loc(mobile?".session-select option:checked":".session-tab[data-temporary=true] .session-tab-title").textContent(),t("新会话","New chat"));
  await shot("draft");
  const detail=btn(mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details"));
  await detail.click();await loc(".bot-panel").waitFor();
- assert.equal(await loc(".bot-panel").getByRole("button",{name:t("打开会话 新会话","Open chat New chat"),exact:true}).count(),0);
- assert.equal(await loc(".bot-panel").getByText(t("新会话","New chat"),{exact:true}).count(),0);
+ const previews=loc(".bot-panel .draft-preview");
+ assert.deepEqual(await previews.allTextContents(),[t("[草稿] 未发送的草稿","[Draft] Unsent draft"),t("[草稿] History unsent","[Draft] History unsent")]);
+ assert.equal(await loc(".all-session-row").first().locator(".session-delete").count(),0);
  assert.equal(await loc(".bot-panel").getByText(/重置为空闲|Reset to idle/i).count(),0);
- await shot("history-excludes-draft");await page.keyboard.press("Escape");await loc(".bot-panel").waitFor({state:"detached"});
+ await shot("history-local-previews");await page.keyboard.press("Escape");await loc(".bot-panel").waitFor({state:"detached"});
  // Switch same member then another member with no history.
  await openHistory();
  assert.equal(await input().inputValue(),"History unsent");
@@ -96,7 +97,7 @@ async function verify(page,width,theme,lang){
  assert.equal(await input().inputValue(),t("未发送的草稿","Unsent draft"));
  await openDrawer();assert.equal(await research.getAttribute("aria-expanded"),null);await research.click();
  assert.equal(await selected(),other);assert.equal(await input().inputValue(),"research unsent");
- await btn(mobile?t("关闭会话","Close chat"):t("关闭会话 草稿","Close chat Draft")).click();
+ await btn(mobile?t("关闭会话","Close chat"):t("关闭会话 新会话","Close chat New chat")).click();
  assert.equal(await selected(),"");assert.equal(await input().count(),0);await shot("guide");
  await loc(".chat-scroll .empty .primary").click();assert.notEqual(await selected(),other);assert.equal(await input().inputValue(),"");
  // Confirm search only sees durable state.
@@ -136,7 +137,7 @@ async function verify(page,width,theme,lang){
  assert.notEqual(await selected(),reloadId);
  assert.equal((await snapshot()).sessions.some(s=>s.session_id===reloadId),false);
  assert.deepEqual(errors,[]);
- console.log("PASS "+prefix+" — reuse, hidden history/search, scoped text, close, promote, follow-up, attachment cancellation and reload");
+ console.log("PASS "+prefix+" — reuse, local previews and private search, scoped text, close, promote, follow-up, attachment cancellation and reload");
 }
 (async()=>{
  mkdirSync(output,{recursive:true});

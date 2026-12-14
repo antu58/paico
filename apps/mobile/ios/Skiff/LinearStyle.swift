@@ -82,6 +82,7 @@ enum LinearStyle {
     static let danger = adaptive(dark: 0xEC8589, light: 0xB84043)
     static let dangerBg = adaptive(dark: 0x352124, light: 0xFBEDEE)
     static let dangerStrong = Color(uiColor: rgb(0xB84043))
+    static let draftPrefix = adaptive(dark: 0xEA7E83, light: 0xC44249)
     static let unread = adaptive(dark: 0xE06364, light: 0xC44249)
 
     // Four-state session ring colors

@@ -260,8 +260,8 @@ export function ItemCard({
     </div>
   );
 }
-export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],connectorApi,connectorSyncVersion=0,openConnectorSession,onIdentityActive}: {
-  bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];
+export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,openProject=()=>{},openGroup=()=>{},draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession,onIdentityActive}: {
+  bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;openProject?:(id:string)=>void;openGroup?:(id:string)=>void;draftSessionIds?:string[];draftPreviews?:ReadonlyMap<string, string>;localRows?:Session[];
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
   onIdentityActive?: (active: boolean) => void;
 }) {
@@ -320,7 +320,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
       {showClose&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
     </div>
-    <div className="panel-scroll">{tab==="sessions"?<AllSessions bots={state.bots} sessions={sessions} selected={selectedSession} select={selectSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
+    <div className="panel-scroll">{tab==="sessions"?<AllSessions draftPreviews={draftPreviews} localRows={localRows} bots={state.bots} sessions={sessions} selected={selectedSession} select={selectSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
       <div className="member-profile">
         <div className="member-avatar-field">
           <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} size={54}/></button>
@@ -361,6 +361,7 @@ export function BotView({
   composerDraft,
   localFileDraft,
   newDrafts=[],
+  draftPreviews,
   composerFocus,
   finishComposerFocus,
   sessions,
@@ -404,6 +405,7 @@ export function BotView({
   composerFocus?: {targetSessionID: string; requestSeq: number};
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
   newDrafts?: Session[];
+  draftPreviews?: ReadonlyMap<string, string>;
   composerDraft?: {text:string;setText:(text:string)=>void;takeText?:()=>((ok:boolean)=>void);temporary?:boolean;submitting?:boolean;defaults?:PlatformChatDefaults};
   localFileDraft?: LocalFileDraft;
   sessions: Session[];
@@ -737,6 +739,8 @@ export function BotView({
       selectSession={selectSession}
       requestDeleteMember={requestDeleteMember}
       draftSessionIds={draftSessionIds}
+      draftPreviews={draftPreviews}
+      localRows={newDrafts.filter(s => draftPreviews?.has(s.session_id))}
       openProject={openProject}
       openGroup={openGroup}
       connectorApi={connectorApi}

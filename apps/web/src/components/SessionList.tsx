@@ -10,7 +10,13 @@ import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
 
+export function DraftPreview({text, lang}: {text: string; lang: "zh" | "en"}) {
+  return <span className="draft-preview"><span className="draft-prefix">{lang === "zh" ? "[草稿]" : "[Draft]"}</span> {text}</span>;
+}
+
 export function AllSessions({
+  draftPreviews,
+  localRows = [],
   sessions,
   bots = [],
   selected,
@@ -19,6 +25,8 @@ export function AllSessions({
   draftSessionIds = [],
   lang = "zh",
 }: {
+  draftPreviews?: ReadonlyMap<string, string>;
+  localRows?: Session[];
   sessions: Session[];
   bots?: Bot[];
   selected?: string;
@@ -30,8 +38,15 @@ export function AllSessions({
   const [pendingId, setPendingId] = useState<string>();
   const pending=sessions.find(s=>s.session_id===pendingId);
   const [busy, setBusy] = useState(false);
-  const all = recentSessions(sessions);
+  const localIds = new Set(localRows.map(row => row.session_id));
+  const all = [...localRows, ...recentSessions(sessions.filter(row => !localIds.has(row.session_id)))];
   const hasAttachments = (session: Session) => Boolean(session.draft_attachments?.length) || draftSessionIds.includes(session.session_id) || session.messages.some(m=>m.attachments?.length);
+  function preview(session: Session) {
+    const text = draftPreviews?.get(session.session_id);
+    if (text) return <small><DraftPreview text={text} lang={lang}/></small>;
+    if (session.source_bot_id) return <SessionSource sourceId={session.source_bot_id} bots={bots} lang={lang}/>;
+    return <small>{session.last_message_preview || (lang === "zh" ? "暂无消息" : "No messages")}</small>;
+  }
   async function remove(session: Session, confirmed = false) {
     if (!confirmed && (needsDeleteConfirmation(session)||hasAttachments(session))) {
       setPendingId(session.session_id);
@@ -65,11 +80,10 @@ export function AllSessions({
                 <SessionStatusRing session={s} lang={lang} />
                 <span className="all-session-text">
                   <strong>{sessionDisplayTitle(s,lang)} <SessionChannel session={s} lang={lang}/></strong>
-                  {s.source_bot_id ? <SessionSource sourceId={s.source_bot_id} bots={bots} lang={lang}/> :
-                    <small>{s.last_message_preview || (lang === "zh" ? "暂无消息" : "No messages")}</small>}
+                  {preview(s)}
                 </span>
               </button>
-              <button
+              {!localIds.has(s.session_id) && <button
                 type="button"
                 className="icon-button session-delete"
                 aria-label={`${lang === "zh" ? "删除会话" : "Delete chat"} ${sessionDisplayTitle(s,lang)}`}
@@ -78,7 +92,7 @@ export function AllSessions({
                 onClick={event => { event.stopPropagation(); void remove(s); }}
               >
                 <X size={15} strokeWidth={1.5} />
-              </button>
+              </button>}
             </div>
             {(s.has_unread || s.needs_you) && (
               <div className="session-recovery-actions">

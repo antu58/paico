@@ -64,7 +64,7 @@ export function sidebarSessions<
     Session,
     "status" | "has_unread" | "needs_you" | "last_message_at" | "session_id"
   >,
->(sessions: readonly T[], hasDraft = false): T[] {
+>(sessions: readonly T[], hasDraft = false, previews?: ReadonlyMap<string, string>): T[] {
   const recent = recentSessions(sessions);
   const unread = recent.filter((s) => s.has_unread);
   const attention = recent.filter((s) => !s.has_unread && s.needs_you);
@@ -75,8 +75,11 @@ export function sidebarSessions<
     (s) => !s.has_unread && !s.needs_you && s.status !== "running",
   );
   const priority = [...unread, ...attention, ...running];
-  const priorityCount = priority.length + Number(hasDraft);
-  return [...priority, ...history.slice(0, Math.max(0, 4 - priorityCount))];
+  // Keep draft rows visible without reordering the tabs on every edit.
+  const drafts = history.filter(s => previews?.has(s.session_id));
+  const remaining = Math.max(0, 4 - priority.length - Number(hasDraft) - drafts.length);
+  const ordinary = history.filter(s => !previews?.has(s.session_id)).slice(0, remaining);
+  return [...priority, ...recentSessions([...drafts, ...ordinary])];
 }
 
 export function needsDeleteConfirmation(

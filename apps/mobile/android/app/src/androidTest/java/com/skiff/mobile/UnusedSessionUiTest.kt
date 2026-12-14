@@ -48,6 +48,41 @@ class UnusedSessionUiTest {
         captureUxScreenshot("unused-$scene")
     }
 
+    @Test fun draftPreviewAppearsInRowsOnly() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "phone")
+        val model = open(PreviewEndpoint(true))
+        for (language in listOf(Language.en, Language.zh)) for (appearance in listOf(Appearance.dark, Appearance.light)) {
+            val zh = language == Language.zh
+            val label = if (zh) "草稿" else "Draft"
+            val text = if (zh) "帮我把移动端 Toast 高度统一下，再对比两种主题下的显示效果" else "Align mobile toast position across devices and compare both themes"
+            val scene = "preview-${language.name}-${appearance.name}"
+            compose.runOnIdle {
+                model.changeLanguage(language)
+                model.changeAppearance(appearance)
+                model.openChat("bot-1", "s-1")
+            }
+            ready(model) { model.viewedConversation == "s-1" }
+            val input = compose.onNodeWithTag("composer-input")
+            input.performTextReplacement(text)
+            compose.onNodeWithText(label).assertDoesNotExist()
+            shot("$scene-chat")
+            compose.openChatMemberDetails(if (zh) "详情" else "Details")
+            compose.onNodeWithText("[$label] $text").assertIsDisplayed()
+            shot("$scene-history")
+            compose.closeChatMemberDetails(if (zh) "收起" else "Close")
+            compose.onNodeWithContentDescription(if (zh) "返回列表" else "Back to list").performClick()
+            compose.onNodeWithText(label).assertDoesNotExist()
+            val row = compose.onNodeWithText("[$label] $text")
+            row.assertIsDisplayed()
+            shot("$scene-list")
+            row.performClick()
+            input.performTextClearance()
+            compose.openChatMemberDetails(if (zh) "详情" else "Details")
+            compose.onAllNodesWithText("[$label]", substring = true).assertCountEquals(0)
+            compose.closeChatMemberDetails(if (zh) "收起" else "Close")
+        }
+    }
+
     @Test fun blankComposerNeverResumesAndOldHistoryIsTheDefault() {
         val model = open(PreviewEndpoint(true))
         compose.runOnIdle {
@@ -72,7 +107,10 @@ class UnusedSessionUiTest {
         val draft = model.selection
         input.performTextReplacement("x")
         assertEquals(draft, model.resumableChat("bot-2"))
-        compose.onAllNodes(marker).onFirst().assertExists()
+        compose.onAllNodes(marker).assertCountEquals(0)
+        compose.openChatMemberDetails()
+        compose.onNode(hasText("[Draft] x") and hasAnyAncestor(hasTestTag("member-details"))).assertIsDisplayed()
+        compose.closeChatMemberDetails()
         shot("typed-light")
         compose.runOnIdle { model.selectBot("bot-1"); model.selectBot("bot-2") }
         assertEquals(draft, model.selection)
@@ -87,7 +125,7 @@ class UnusedSessionUiTest {
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         val input = compose.onNodeWithTag("composer-input")
         val history = model.book.sessions.map { it.id }.toSet()
-        compose.runOnIdle { model.openChat("secretary") }
+        compose.runOnIdle { model.openSidebarDraft("secretary") }
         compose.onNodeWithTag("chat-composer").assertExists()
         assertNull(model.resumableChat("secretary"))
         ready(model) { model.activeSessionDraft != null }
@@ -106,8 +144,13 @@ class UnusedSessionUiTest {
             assertTrue(repo.search(SearchOptions("draft-only marker 226")).hits(SearchScope.All).isEmpty())
         }
         compose.openChatMemberDetails()
-        compose.onNodeWithTag("member-history-empty").assertIsDisplayed()
+        compose.onNode(hasText("[Draft] draft-only marker 226") and hasAnyAncestor(hasTestTag("member-details"))).assertIsDisplayed()
+        compose.onNodeWithTag("session-delete-${first.conversation}").assertDoesNotExist()
         compose.closeChatMemberDetails()
+        if (!wide) compose.onNodeWithContentDescription("Back to list").performClick()
+        val localRow = compose.onNodeWithTag("conversation-row-${first.conversation}")
+        localRow.assertTextContains("[Draft] draft-only marker 226").performClick()
+        input.assertTextContains("draft-only marker 226")
         fun member(id: String) {
             if (!wide) compose.onNodeWithContentDescription("Back to list").performClick()
             compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("member-row-$id"))
@@ -181,6 +224,9 @@ class UnusedSessionUiTest {
         assertEquals(history.size + 1, model.book.sessions.size)
         assertEquals("codex", model.book.sessions.single { it.id == chosen.conversation }.chatEngine)
         assertEquals("", model.composerText(chosen))
+        compose.openChatMemberDetails()
+        compose.onAllNodesWithText("[Draft] accepted first 226").assertCountEquals(0)
+        compose.closeChatMemberDetails()
         input.performTextInput("queued second 226")
         compose.onNodeWithTag("composer-send").performClick()
         ready(model) { model.book.sessions.any { it.id == chosen.conversation &&

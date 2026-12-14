@@ -997,7 +997,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     group.push(s);
     sessionsByBot.set(s.bot_id, group);
   }
-  const sidebar = [...sessionsByBot].flatMap(([id, rows]) => sidebarSessions(rows, draftByBot.has(id)));
+  const draftPreviews = drafts.previews();
+  const localRows = temporaryChats.filter(d => draftPreviews.has(d.draftSessionId)).map(d => d.session);
+  const sidebar = [...sessionsByBot].flatMap(([id, rows]) => sidebarSessions(rows, draftByBot.has(id), draftPreviews));
+  const sidebarRows = [...localRows, ...sidebar];
   const selectedSession = sessions.find((s) => s.session_id === sessionId);
   const activeDraft=bot&&sessionId?drafts.byId(sessionId):undefined;
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
@@ -1043,7 +1046,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   openTabs.push(...recentSessions(visibleMemberSessions.filter(s => openedTabs.includes(s.session_id) && !shortcutIds.has(s.session_id))));
   const memberDrafts = temporaryChats
     .filter(d => d.botId === bot?.bot_id && (d === activeDraft || validDrafts.has(d)))
-    .map(d => validDrafts.has(d) ? {...d.session, title:lang === "zh" ? "草稿" : "Draft"} : d.session);
+    .map(d => d.session);
   const draftIds = memberDrafts.map(s => s.session_id);
   const titleTabs = [...openTabs, ...memberDrafts];
   const previousTabs = useRef<{bot?: string; ids: string[]}>({ids: []});
@@ -1323,7 +1326,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   function clickBot(b: Bot) {
     const draft = draftByBot.get(b.bot_id);
     if (draft && draftStatus(b.bot_id) === "resume") {expandBot(b.bot_id);showDraft(draft);}
-    else if (sidebar.some(s => s.bot_id === b.bot_id)) toggleBot(b.bot_id);
+    else if (sidebarRows.some(s => s.bot_id === b.bot_id)) toggleBot(b.bot_id);
     else void newSession(b);
   }
   async function prepareAttachmentSession(draft:ChatDraft) {
@@ -1734,10 +1737,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           finishComposerFocus={request => setComposerFocus(current => current === request ? undefined : current)}
           composerDraft={draftSession&&activeDraft?{
             temporary:true,text:activeDraft.text,submitting:activeDraft.submitting,
-            setText:text=>drafts.update(activeDraft,{text}),defaults:chatDefaults,
+            setText: text => {
+              if (!activeDraft.text.trim() && text.trim()) expandBot(activeDraft.botId);
+              drafts.update(activeDraft, {text});
+            }, defaults:chatDefaults,
           }:session?drafts.composer(session.session_id):undefined}
           localFileDraft={session?drafts.localFiles(session.session_id):undefined}
           newDrafts={memberDrafts}
+          draftPreviews={draftPreviews}
           sessions={sessions}
           selectSession={selectSession}
           newSession={() => void newSession()}
@@ -1863,8 +1870,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       lang={lang}
       sidebarTitle={sidebarTitle}
       bot={bot}
-      sidebar={sidebar}
-      session={draftSession?undefined:session}
+      sidebar={sidebarRows}
+      draftPreviews={draftPreviews}
+      session={session}
       currentGroup={currentGroup}
       currentProject={currentProject}
       currentSkill={currentSkill}

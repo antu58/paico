@@ -1429,7 +1429,7 @@ struct SessionTabBar: View {
                                         if !temporary && (status == .running || status == .needsYou) {
                                             SessionStatusRing(status: status).accessibilityHidden(true)
                                         }
-                                        Text([state.hasDraftContent(tab.sessionID) ? p.text("草稿", "Draft") : conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
+                                        Text([conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
                                             .font(.footnote.weight(active || conversation.unread ? .semibold : .regular))
                                             .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
                                             .lineLimit(1)

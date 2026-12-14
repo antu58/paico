@@ -266,13 +266,14 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   if(mobile)assert.equal(await sidebar.count(),0);
   await input().fill("Keep this draft");
   await openList();
-  assert.equal(await main(manager).locator(".sidebar-fold-count").textContent(),t("草稿","Draft"));
+  assert.doesNotMatch(await main(manager).textContent(),/草稿|Draft/);
+  assert.equal(await pai(manager).locator(".draft-preview").textContent(),t("[草稿] Keep this draft","[Draft] Keep this draft"));
   await shot("active-draft");
   if(mobile) {
     assert.equal(await main(manager).getAttribute("aria-expanded"),null);
     assert.equal(await main(manager).getAttribute("aria-label"),t("返回项目经理的草稿","Resume draft with Project lead"));
-  } else assert.equal(await main(manager).getAttribute("aria-expanded"),"false");
-  assert.equal(await pai(manager).locator(".sidebar-shortcuts").count(),0);
+  } else assert.equal(await main(manager).getAttribute("aria-expanded"),"true");
+  assert.equal(await pai(manager).locator(".sidebar-shortcuts").count(),1);
   assert.equal(await mainStatus.count(),0);
   if(!touch)await main(manager).hover();
   await composed.click();

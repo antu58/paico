@@ -320,6 +320,41 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testConversationDraftPreviews() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for (lang, theme) in [("en", "light"), ("zh", "dark"), ("zh", "light"), ("en", "dark")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-connectors",
+                                   "--preview-" + lang, "--preview-" + theme]
+            app.launch()
+            let row = app.buttons["skiff-sidebar-session-preview-channel"]
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            row.tap()
+            let input = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            input.tap()
+            let text = "Align mobile toast position across devices"
+            input.typeText(text)
+            let label = lang == "zh" ? "草稿" : "Draft"
+            let title = app.staticTexts["skiff-chat-title"]
+            XCTAssertTrue(title.exists)
+            XCTAssertFalse(title.label.contains(label))
+            let scene = "ios-" + lang + "-" + theme
+            screenshot(scene + "-chat")
+            app.buttons["skiff-chat-member-details"].tap()
+            let record = app.buttons["skiff-history-session-preview-channel"]
+            XCTAssertTrue(record.waitForExistence(timeout: 8))
+            XCTAssertTrue(record.label.contains("[\(label)] " + text), record.label)
+            screenshot(scene + "-history")
+            app.buttons["skiff-nav-back"].tap()
+            app.buttons["skiff-nav-back"].tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            XCTAssertTrue(row.label.contains("[\(label)] " + text))
+            screenshot(scene + "-list")
+            app.terminate()
+        }
+    }
+
     @MainActor func testResumeDraftFromMemberWithHistory() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -352,7 +387,8 @@ final class SkiffUITests: XCTestCase {
                     app.buttons["skiff-phone-tab-" + tab].tap()
                 }
             }
-            XCTAssertTrue(member.label.contains(label))
+            XCTAssertFalse(member.label.contains(label))
+            XCTAssertTrue(history.label.contains("[\(label)] History text"))
             app.buttons["skiff-sidebar-session-pattern-intro"].tap()
             if phone { back.tap() }
             member.tap()
@@ -383,6 +419,7 @@ final class SkiffUITests: XCTestCase {
             let plus = app.buttons["skiff-chat-new-conversation"]
             let sidebar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-sidebar-session-"))
             let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-tablet-tab-"))
+            let originalCount = sidebar.count
             let originalSession = try XCTUnwrap(sidebar.allElementsBoundByIndex.first?.identifier)
             empty.tap()
             XCTAssertTrue(composer.waitForExistence(timeout: 8))
@@ -408,7 +445,8 @@ final class SkiffUITests: XCTestCase {
             if !phone {
                 XCTAssertEqual(tabs.count, 1)
                 XCTAssertTrue(app.buttons[temporary].exists)
-                XCTAssertEqual(sidebar.count, 1)
+                XCTAssertFalse(app.buttons[temporary].label.contains("Draft"))
+                XCTAssertEqual(sidebar.count, originalCount + 1)
                 app.buttons[originalSession].tap()
                 XCTAssertTrue(app.buttons[temporary].waitForNonExistence(timeout: 8))
                 empty.tap()
@@ -418,14 +456,15 @@ final class SkiffUITests: XCTestCase {
             app.buttons["skiff-chat-member-details"].tap()
             let history = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-history-session-"))
             XCTAssertTrue(app.descendants(matching: .any)["skiff-member-details-tabs"].waitForExistence(timeout: 8))
-            XCTAssertEqual(history.count, 0)
-            screenshot("Unused draft absent from history " + theme)
+            XCTAssertEqual(history.count, 1)
+            XCTAssertTrue(history.firstMatch.label.contains("[Draft] Retain this text"))
+            screenshot("Local text in history " + theme)
             if phone {
                 app.buttons["skiff-nav-back"].tap()
                 app.buttons["skiff-nav-back"].tap()
                 XCTAssertTrue(empty.waitForExistence(timeout: 8))
-                XCTAssertTrue(empty.label.contains("Draft"))
-                XCTAssertEqual(sidebar.count, 1)
+                XCTAssertFalse(empty.label.contains("Draft"))
+                XCTAssertEqual(sidebar.count, originalCount + 1)
                 empty.tap()
                 XCTAssertTrue(composer.waitForExistence(timeout: 8))
                 XCTAssertEqual(composer.value as? String, "Retain this text")

@@ -2011,6 +2011,21 @@ final class AppState: ObservableObject {
         guard let id else { return "" }
         return newChatDraft(for: id)?.text ?? unsentMessages[id] ?? ""
     }
+    func draftPreview(for id: String) -> String? {
+        let text = draftText(for: id).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.isEmpty ? nil : text
+    }
+
+    // Present unsent text locally without inserting a synthetic record in server history.
+    func conversationRows(for botID: String, sidebar: Bool = false) -> [Conversation] {
+        let rows = conversations(for: botID, shortlist: sidebar)
+        guard let draft = newChatDrafts[botID], draft.accountID == workspace.account?.user_id,
+              draftPreview(for: draft.draftSessionId) != nil,
+              !rows.contains(where: { $0.id == draft.draftSessionId }),
+              let row = chatConversation(draft.draftSessionId) else { return rows }
+        return [row] + rows
+    }
+
     func discardEmptyComposer(_ id: String) {
         guard !hasDraftContent(id) else { return }
         if let draft = newChatDraft(for: id) {
@@ -2669,7 +2684,7 @@ final class AppState: ObservableObject {
             $0.botID == botID && collapsedConversations[$0.id] == nil && ($0.closed_at == nil || revealedClosedConversations.contains($0.id))
         }
         let drafts = Set(rows.filter { hasDraftContent($0.id) }.map(\.id))
-        // A local draft has a member badge and a tablet tab but no server row yet.
+        // Reserve room for the local conversation before adding it to the visible rows.
         let reserved = newChatDrafts[botID].map { hasDraftContent($0.draftSessionId) ? 1 : 0 } ?? 0
         return Conversation.shortlist(rows, draftIDs: drafts, reservedDrafts: reserved)
     }

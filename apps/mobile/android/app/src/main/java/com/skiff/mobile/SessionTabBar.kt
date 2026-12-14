@@ -166,7 +166,7 @@ internal fun SessionTabBar(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    if (model.hasDraftContent(tab)) model.t("草稿", "Draft") else sessionTitle(model, session),
+                                    sessionTitle(model, session),
                                     Modifier.weight(1f, fill = false),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

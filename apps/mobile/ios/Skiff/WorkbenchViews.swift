@@ -472,7 +472,7 @@ struct WorkspaceList: View {
     }
 
     private func memberSection(_ bot: Bot) -> some View {
-        let short = state.sidebarConversations(for: bot.id)
+        let short = state.conversationRows(for: bot.id, sidebar: true)
         let pending = state.resumableChat(bot.id)
         let indicator = expansion.indicator(bot.id, visibleSessions: short)
         let entries = expansion.entries(bot.id, visibleSessions: short)
@@ -498,12 +498,6 @@ struct WorkspaceList: View {
                                 .minimumScaleFactor(0.92)
                                 .foregroundStyle(SkiffTheme.ink)
                                 .lineLimit(1)
-                            if pending != nil {
-                                Text(p.text("草稿", "Draft"))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                    .fixedSize()
-                            }
                             if let count = expansion.collapsedCount(bot.id, visibleSessions: short) {
                                 Text(count.formatted())
                                     .font(.system(size: 11, weight: .medium))
@@ -1618,7 +1612,23 @@ struct BotAvatar: View {
     }
 }
 
-// Only the shortcuts use this single status column; full history uses SessionLabel.
+private struct ConversationPreview: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let conversation: Conversation
+
+    var body: some View {
+        if let draft = state.draftPreview(for: conversation.id) {
+            Text("\(Text(p.text("[草稿]", "[Draft]")).fontWeight(.medium).foregroundColor(SkiffTheme.draftPrefix)) \(draft)")
+                .fontWeight(.regular)
+                .foregroundStyle(SkiffTheme.muted)
+                .lineLimit(1)
+        } else {
+            Text(conversation.displayTitle(chinese: p.chinese))
+        }
+    }
+}
+
 struct SidebarSessionLabel: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1632,16 +1642,16 @@ struct SidebarSessionLabel: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(conversation.displayTitle(chinese: p.chinese))
+                    ConversationPreview(conversation: conversation)
                         .font((compact ? Font.footnote : .subheadline).weight(selected ? .semibold : (highlighted ? .medium : .regular)))
                         .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.muted)
                         .lineLimit(1)
-                        .layoutPriority(1)
                     if let channel = conversation.channelLabel(p) {
                         Text(channel)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(SkiffTheme.muted)
                             .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
                             .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4))
@@ -1675,7 +1685,7 @@ struct SessionLabel: View {
             SessionStatusRing(conversation: conversation).padding(.top, compact ? 2 : 3)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Text(conversation.displayTitle(chinese: p.chinese))
+                    ConversationPreview(conversation: conversation)
                         .font(.system(size: compact ? 13 : 14, weight: conversation.unread || selected ? .semibold : .regular))
                         .foregroundStyle(selected || conversation.unread ? SkiffTheme.ink : SkiffTheme.inkMuted)
                         .lineLimit(1)
