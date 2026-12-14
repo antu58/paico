@@ -20,12 +20,12 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 
 ## Why PaiCo
 
-- **A team of specialists.** Give each Pai a distinct role and its own conversations. Equip it with recommended skills or skills you write yourself.
-- **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also carries your preferences and working habits across projects in its own long-term memory.
-- **Async handoffs, decisions in your hands.** Pais delegate work to one another and report back in the original conversation. The **Needs you** view brings approvals and decisions to you.
-- **The right machine for each job.** Use one workspace to run local work on your Mac, compute-heavy jobs on a GPU workstation, and server tasks on Linux. Share conversation attachments across clients and send files directly to connected computers and mobile devices.
+- **A team of specialists.** Give each Pai a distinct role and its own conversations. Equip it with recommended skills or ones you write yourself.
+- **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
+- **Async handoffs, decisions in your hands.** Pais delegate work to one another and report back in the original conversation. The **Needs you** view surfaces requests that require your approval or decision.
+- **The right machine for each job.** Use a single workspace to run tasks locally on your Mac, compute-intensive jobs on a GPU workstation, and server-side tasks on Linux. Access conversation attachments across clients and send files directly to connected computers and mobile devices.
 - **Separate models for chat and execution.** Install and sign in to any of eight supported CLIs: Codex, Claude Code, Gemini CLI, Agy, ZCode, GitHub Copilot CLI, Cursor CLI, and Kimi Code CLI. Run jobs on the isolated cloud computer included with your account or on your own machine.
-- **One workspace across platforms.** Pick up conversations, projects, and approvals on Web/PWA, Electron desktop (including macOS), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and ask it to schedule one-off or recurring work.
+- **One workspace across platforms.** Pick up conversations, projects, and approvals on the web (including PWA), desktop (Electron), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and schedule one-off or recurring tasks.
 
 <a name="本机快速启动"></a>
 
