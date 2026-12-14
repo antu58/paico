@@ -328,16 +328,17 @@ class ConversationRulesTest {
             session("needsOld", 96, needs = true), session("unreadOld", 120, unread = true),
             session("needsNew", 25, needs = true, status = "running"), session("running2", 2, status = "running"),
             session("unreadNew", 1, unread = true, needs = true, status = "running"))
-        assertEquals(listOf("unreadNew","unreadOld","needsNew","needsOld","running1","running2"), visibleConversations(input.shuffled()).map { it.id })
+        assertEquals(listOf("unreadNew","needsNew","needsOld","unreadOld","running1","running2"), visibleConversations(input.shuffled()).map { it.id })
         assertEquals(listOf("r1","r2","r3","r4"), visibleConversations((1..7).map { session("r$it", it.toLong()) } + session("old", 25)).map { it.id })
     }
     @Test fun defaultConversationAllPriorityLevelsAndOldHistory() {
         val history = session("history", 1)
         val running = session("running", 20, status = "running")
         val needs = session("needs", 120, needs = true)
-        val unread = session("unread", 200, unread = true)
-        assertEquals(unread, defaultConversation(listOf(history, running, needs, unread)))
-        assertEquals(needs, defaultConversation(listOf(history, running, needs)))
+        val unread = session("unread", 1).copy(hasUnread = true)
+        assertEquals(listOf(needs, unread), visibleConversations(listOf(unread, needs)))
+        assertEquals(needs, defaultConversation(listOf(history, running, needs, unread)))
+        assertEquals(unread, defaultConversation(listOf(history, running, unread)))
         assertEquals(running, defaultConversation(listOf(history, running)))
         assertEquals(history, defaultConversation(listOf(history)))
         assertNotNull(defaultConversation(listOf(session("twenty-four", 24))))

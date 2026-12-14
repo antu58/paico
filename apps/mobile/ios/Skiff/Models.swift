@@ -1679,7 +1679,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         requiresCloseConfirmation || foregroundBusy || activeWorkers || !messages.isEmpty ||
             !(last_message_preview ?? "").isEmpty || !(draft_attachments ?? []).isEmpty
     }
-    var priority: Int { unread ? 0 : needs_you ? 1 : status == "running" ? 2 : 3 }
+    var priority: Int { needs_you ? 0 : unread ? 1 : status == "running" ? 2 : 3 }
     init(id: String = UUID().uuidString, botID: String, title: String = "", status: String = "idle",
          unread: Int = 0, needsYou: Bool = false, lastMessageAt: String? = nil) {
         self.id = id; bot_id = botID; self.title = title; self.status = status
@@ -1739,6 +1739,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     static func ordered(_ list: [Self]) -> [Self] {
         list.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
+            if $0.needs_you && $0.unread != $1.unread { return $0.unread }
             if $0.lastMessageDate != $1.lastMessageDate { return $0.lastMessageDate > $1.lastMessageDate }
             return $0.id < $1.id
         }

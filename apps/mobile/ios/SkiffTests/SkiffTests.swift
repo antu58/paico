@@ -5862,7 +5862,7 @@ final class SkiffTests: XCTestCase {
     }
     func testOldHistoryFillsOnlyVacantSlotsAfterPriorityAndDrafts() {
         let history = (0..<6).map { c("h\($0)", days: 1, hour: $0) }
-        let priority = [c("u", unread: 1), c("n", needsYou: true), c("r", status: "running"),
+        let priority = [c("n", needsYou: true), c("u", unread: 1), c("r", status: "running"),
                         c("r2", status: "running"), c("r3", status: "running")]
         for count in [0, 2, 4, 5] {
             let rows = history + priority.prefix(count)
@@ -5885,7 +5885,8 @@ final class SkiffTests: XCTestCase {
         previouslyUnread.markRead()
         XCTAssertFalse(previouslyUnread.unread)
         XCTAssertTrue(previouslyUnread.needs_you)
-        XCTAssertEqual(previouslyUnread.priority, 1)
+        let ordinaryUnread = c("ordinary", unread: 1)
+        XCTAssertEqual(Conversation.shortlist([ordinaryUnread, previouslyUnread]).map(\.id), ["u", "ordinary"])
         XCTAssertTrue(previouslyUnread.requiresDeleteConfirmation)
     }
     func testDefaultConversationAndDuplicateHistory() {

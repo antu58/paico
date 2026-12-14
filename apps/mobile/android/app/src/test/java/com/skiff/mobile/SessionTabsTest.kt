@@ -44,7 +44,7 @@ class SessionTabsTest {
 
     @Test fun oldHistoryFillsOnlyVacantSlotsAfterPriorityAndDrafts() {
         val history = (1..6).map { Conversation("h$it", "a", lastMessageAt = now.minusSeconds(it * 90_000L).toString()) }
-        val priority = listOf(Conversation("u", "a", hasUnread = true), Conversation("n", "a", needsYou = true)) +
+        val priority = listOf(Conversation("n", "a", needsYou = true), Conversation("u", "a", hasUnread = true)) +
             (1..3).map { Conversation("r$it", "a", status = "running") }
         val shelf = SessionShelf()
         for (count in listOf(0, 2, 4, 5)) {

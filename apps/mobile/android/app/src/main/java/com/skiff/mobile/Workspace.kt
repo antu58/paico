@@ -684,7 +684,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         (message.isApproval || message.execution_route != null || message.question_card?.kind in setOf("project-relation", "group-bootstrap", "project-bootstrap"))
     fun pendingItem(message: Message, item: WorkItem): Boolean =
         message.isPendingCard && item.status in setOf("needs-you", "blocked")
-    val priority get() = when { unread -> 1; needsYou -> 2; status == "running" -> 3; else -> 4 }
+    val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
     val latest get() = runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "unread_count" to unreadCount, "has_unread" to hasUnread, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
@@ -707,7 +707,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             connectorId = row.str("connector_id"), externalChatId = row.str("external_chat_id"), deletingAt = row.str("deleting_at"))
     }
 }
-internal val conversationOrder = compareBy<Conversation> { it.priority }.thenByDescending { it.latest }.thenBy { it.id }
+internal val conversationOrder = compareBy<Conversation> { it.priority }
+    .thenByDescending { it.needsYou && it.unread }.thenByDescending { it.latest }.thenBy { it.id }
 fun visibleConversations(
     sessions: List<Conversation>, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
 ): List<Conversation> {
