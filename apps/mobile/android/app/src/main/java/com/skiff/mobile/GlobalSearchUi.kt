@@ -48,7 +48,7 @@ internal fun GlobalSearchAction(model: AppModel, compact: Boolean = false) {
     val label = model.t("全局搜索", "Search workspace")
     val color = linear.secondary
     Box(
-        Modifier.size(if (compact) 36.dp else 38.dp)
+        Modifier.size(48.dp)
             .clip(LinearTokens.md)
             .testTag("global-search-open")
             .clickable(role = Role.Button) { model.globalSearchOpen = true }
@@ -138,7 +138,7 @@ internal fun GlobalSearchDialog(model: AppModel) {
                         title = { Text(model.t("搜索", "Search")) },
                         windowInsets = WindowInsets(0, 0, 0, 0),
                         containerColor = if (wide) linear.floating else linear.canvas,
-                        navigationIcon = { LinearIconAction("‹", model.t("关闭搜索", "Close search"), close) }
+                        navigationIcon = { LinearIconAction("‹", model.t("关闭搜索", "Close search"), modifier = Modifier.size(48.dp), onClick = close) }
                     )
                     GlobalSearchBody(model = model, autoFocus = true, modifier = Modifier.fillMaxWidth().weight(1f))
                 }
@@ -205,7 +205,7 @@ private fun GlobalSearchBody(model: AppModel, autoFocus: Boolean, modifier: Modi
             enabled = !opening, singleLine = true,
             placeholder = { Text(model.t("搜索消息、会话、项目", "Search messages, chats, projects"), maxLines = 1) },
             trailingIcon = if (query.isNotEmpty() && !opening) ({
-                LinearIconAction("×", model.t("清空搜索", "Clear search"), modifier = Modifier.size(32.dp).testTag("global-search-clear")) { query = ""; openError = null }
+                LinearIconAction("×", model.t("清空搜索", "Clear search"), modifier = Modifier.size(48.dp).testTag("global-search-clear")) { query = ""; openError = null }
             }) else null,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() })

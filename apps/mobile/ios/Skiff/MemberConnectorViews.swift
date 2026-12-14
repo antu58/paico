@@ -140,12 +140,12 @@ struct MemberConnectorSection: View {
                         .frame(width: 24, height: 24)
                         .background(SkiffTheme.card, in: Circle())
                         .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                        .frame(width: 36, height: 34, alignment: .trailing)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(p.text("添加连接器", "Add connector"))
                 .accessibilityIdentifier("skiff-add-connector")
-                .padding(.trailing, 12)
+                .padding(.trailing, 2)
             }
 
             SkiffGroupedCard {
@@ -207,7 +207,7 @@ struct MemberConnectorSection: View {
                                 Image(systemName: "ellipsis")
                                     .font(.system(size: 14))
                                     .foregroundStyle(SkiffTheme.muted)
-                                    .frame(width: 30, height: 34)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
                             .accessibilityLabel(p.text("管理", "Manage") + " · " + row.name)
@@ -239,7 +239,8 @@ private struct ConnectorCopyRow: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 14))
                     .foregroundStyle(copied ? SkiffTheme.success : SkiffTheme.muted)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(copied ? p.text("已复制", "Copied") : p.text("复制", "Copy"))
@@ -502,6 +503,8 @@ struct MemberConnectorEditor: View {
                             }
                             .padding(.horizontal, 10).frame(height: 32)
                             .linearPanel(SkiffTheme.canvas, radius: 6)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {

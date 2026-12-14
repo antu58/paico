@@ -137,12 +137,12 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
                         val verified = info.str("${type}_verified") == "true"
                         AccountRow(label, info.str(type).ifBlank { model.t("未绑定", "Not linked") }) {
                             if (verified) LinearStatus(model.t("已验证", "Verified"), color = linear.success)
-                            LinearTextButton(onClick = { contact = type to false }, modifier = Modifier.testTag("account-edit-$type")) {
+                            LinearTextButton(onClick = { contact = type to false }, modifier = Modifier.heightIn(min = 48.dp).testTag("account-edit-$type")) {
                                 Text(if (info.str(type).isBlank()) model.t("添加", "Add") else model.t("更换", "Change"))
                             }
                         }
                         if (verified && info.str("email_verified") == "true" && info.str("phone_verified") == "true") {
-                            LinearTextButton(onClick = { contact = type to true }) {
+                            LinearTextButton(onClick = { contact = type to true }, modifier = Modifier.heightIn(min = 48.dp).testTag("account-unlink-$type")) {
                                 Text(model.t("解绑", "Unlink"), color = linear.danger)
                             }
                         }
@@ -159,7 +159,7 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
                     Heading(model.t("个人访问令牌", "Personal access tokens")) {
                         LinearPrimaryButton(
                             onClick = { creating = true }, enabled = !busy,
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("account-create-token"),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) { Text(model.t("创建", "Create"), style = MaterialTheme.typography.bodySmall) }
                     }

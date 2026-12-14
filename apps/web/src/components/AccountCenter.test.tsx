@@ -23,6 +23,20 @@ const profile:AccountProfile={id:user.user_id,name:user.name,email:user.email,em
 const row=(name:string):PersonalToken=>({id:"pat",name,token_prefix:"prefix",admin_enabled:false,status:"active"});
 
 describe("embedded account center",()=>{
+  it("expands just one mobile contact and routes unlink to its verification step",async()=>{
+    const request=vi.fn(async()=>profile) as AccountRequest;
+    await act(async()=>root.render(<AccountCenter mobile account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request}/>));
+    const rows=top().querySelectorAll<HTMLButtonElement>(".account-contact-toggle");
+    expect(rows).toHaveLength(2);
+    expect(top().textContent).not.toContain("Unlink");
+    await act(async()=>rows[0].click());
+    await act(async()=>rows[1].click());
+    expect([...rows].map(row=>row.getAttribute("aria-expanded"))).toEqual(["false","true"]);
+    await click("Unlink");
+    expect(top().textContent).toContain("Unlink Phone");
+    expect(top().textContent).toContain(profile.phone);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it("replays a PAT creation after 428 and reveals the token only once",async()=>{
     let recent=false,tokens:PersonalToken[]=[];
     const request=vi.fn(async (path:string,method="GET",body?:object)=>{

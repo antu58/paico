@@ -989,6 +989,8 @@ describe("scheduled tasks", () => {
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Projects","Devices","Search","Me"]);
     await click(mobile()[4]);
+    expect([...host.querySelectorAll(".profile-card button")].map(b=>b.textContent)).toEqual(["Account Center","Settings","Skills","Schedules","Sign out"]);
+    expect(host.querySelector(".profile-card:last-of-type")?.textContent).toBe("Sign out");
     const link = [...host.querySelectorAll<HTMLButtonElement>(".profile-link")].find(b=>b.textContent==="Schedules")!;
     await click(link);
     expect(host.querySelector(".schedules-top h1")?.textContent).toBe("Schedules");

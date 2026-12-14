@@ -1056,6 +1056,11 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(add.waitForExistence(timeout: 5))
             }
             showAdd()
+            for control in [add, app.buttons["skiff-connector-actions-preview-alerts"]] {
+                XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+                print("Touch target", control.identifier, control.frame.size)
+            }
             screenshot("Member connectors " + suffix)
             for kind in ["feishu", "wechat", "webhook"] {
                 add.tap()
@@ -3476,7 +3481,13 @@ final class GlobalSearchUITests: XCTestCase {
                 select("skiff-search-channel", choice: zh ? "工作台" : "Workbench")
                 XCTAssertTrue(app.buttons["skiff-search-message-preview-search-history-message"].waitForExistence(timeout: 6))
                 let filters = [scope, menu("skiff-search-member"), menu("skiff-search-channel")]
-                XCTAssertTrue(filters.allSatisfy { $0.isHittable && $0.frame.height <= 44.5 && app.frame.contains($0.frame) })
+                for control in filters + [app.buttons["skiff-search-clear"]] {
+                    XCTAssertTrue(control.isHittable && app.frame.contains(control.frame))
+                    XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+                    XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+                    print("Touch target", control.identifier, control.frame.size)
+                }
+                XCTAssertTrue(filters.allSatisfy { $0.frame.height <= 44.5 })
                 XCTAssertEqual(filters[0].frame.midY, filters[1].frame.midY, accuracy: 2)
                 XCTAssertEqual(filters[1].frame.midY, filters[2].frame.midY, accuracy: 2)
                 capture("Compact filters " + suffix)

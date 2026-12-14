@@ -1,6 +1,6 @@
 import { useToast } from "./Toast";
 import { useEffect, useState, useRef } from "react";
-import { UserRound, KeyRound, Copy, Plus, Check, Trash2, ExternalLink } from "lucide-react";
+import { UserRound, KeyRound, Copy, Plus, Check, Trash2, ExternalLink, ChevronDown } from "lucide-react";
 import { Modal, Field } from "./ui";
 import { DialogActions } from "./overlays";
 import { accountRequest, confirmation, needsReauthentication, previewAccount, operationsUrl, type AccountProfile, type AccountRequest, type CodeReceipt, type PersonalToken } from "../api/account";
@@ -50,13 +50,14 @@ function CodeField({code,setCode,t,disabled=false}:{code:string;setCode:(v:strin
 }
 function ErrorLine({error}:{error:string}) {return error?<p className="danger-text small" role="alert">{error}</p>:null;}
 
-export function AccountCenter({account,lang,preview,close,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;lang:Lang;preview:boolean;close:()=>void;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
+export function AccountCenter({account,mobile=false,lang,preview,close,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;mobile?:boolean;lang:Lang;preview:boolean;close:()=>void;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
   const t:T=(zh,en)=>lang==="zh"?zh:en;
   const [request]=useState(()=>provided||(preview?previewAccount(account):accountRequest));
   const [tab,setTab]=useState<"profile"|"tokens">("profile"),[profile,setProfile]=useState<AccountProfile>(),[tokens,setTokens]=useState<PersonalToken[]>([]);
   const [name,setName]=useState("");
   const {show} = useToast();
   const setToast = (text: string) => show(text, {tone:"success"});
+  const [expandedContact,setExpandedContact]=useState<Contact>();
   const [contact,setContact]=useState<{kind:Contact;action:"bind"|"unbind"}>();
   const [deletion,setDeletion]=useState(false),[create,setCreate]=useState(false),[revoke,setRevoke]=useState<PersonalToken>();
   const [secret,setSecret]=useState(""),[reauth,setReauth]=useState<{receipt:CodeReceipt;replay:()=>Promise<void>}>();
@@ -101,7 +102,28 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
           try { saved(await request<AccountProfile>("/api/me","PATCH",{name:name.trim()})); }
           catch (cause) { show(message(cause,t), {tone:"error"}); }
         });}}><input autoComplete="nickname" aria-label={t("昵称","Display name")} value={name} required onChange={e=>setName(e.target.value)}/><button className="primary" disabled={busy||!name.trim()||name.trim()===profile.name}>{t("保存","Save")}</button></form></div>
-          {(["email","phone"] as const).map(kind=><div className="account-detail-row" key={kind}><div><strong>{contactLabel(kind,t)}</strong><p>{profile[kind]||t("未绑定","Not linked")}{profile[kind+"_verified" as "email_verified"|"phone_verified"]&&<span className="account-verified"><Check size={12}/>{t("已验证","Verified")}</span>}</p></div><div className="account-row-actions"><button className="secondary" onClick={()=>setContact({kind,action:"bind"})}>{profile[kind]?(profile[kind+"_verified" as "email_verified"|"phone_verified"]?t("更换","Change"):t("验证","Verify")):t("绑定","Link")}</button>{profile.email_verified&&profile.phone_verified&&<button className="text-button" onClick={()=>setContact({kind,action:"unbind"})}>{t("解绑","Unlink")}</button>}</div></div>)}
+          {(["email","phone"] as const).map(kind=>{
+            const verified = kind === "email" ? profile.email_verified : profile.phone_verified;
+            const expanded = expandedContact === kind;
+            const action = !profile[kind] ? t("绑定","Link") : verified ? t("更换","Change") : t("验证","Verify");
+            const summary = <span className="account-contact-summary">
+              <strong>{contactLabel(kind,t)}</strong>
+              <span>{profile[kind] || t("未绑定","Not linked")}
+                {verified && <span className="account-verified"><Check size={12}/>{t("已验证","Verified")}</span>}
+              </span>
+            </span>;
+            return <div key={kind} className="account-detail-row account-contact">
+              {mobile ? <button type="button" className="account-contact-toggle" aria-expanded={expanded}
+                onClick={()=>setExpandedContact(expanded ? undefined : kind)}>
+                {summary}<ChevronDown size={16} aria-hidden="true"/>
+              </button> : summary}
+              {(!mobile || expanded) && <div className="account-row-actions">
+                <button className="secondary" onClick={()=>setContact({kind,action:"bind"})}>{action}</button>
+                {profile.email_verified && profile.phone_verified &&
+                  <button className="danger-text" onClick={()=>setContact({kind,action:"unbind"})}>{t("解绑","Unlink")}</button>}
+              </div>}
+            </div>;
+          })}
           {operationsHref && <div className="account-detail-row"><a className="secondary account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a></div>}
           <div className="account-detail-row account-delete-row"><button className="danger-text" onClick={()=>setDeletion(true)}>{t("注销账号","Delete account")}</button></div></>:<p className="muted">{busy?t("加载中…","Loading…"):<button className="secondary" onClick={()=>void run(loadProfile)}>{t("重试","Retry")}</button>}</p>}
         </>:<>

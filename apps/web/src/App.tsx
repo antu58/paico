@@ -1665,7 +1665,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setState(prev => (prev ? { ...prev, profile } : prev));
     noticeSuccess(lang === "zh" ? "已恢复默认头像" : "Default avatar restored");
   }
-  const accountOptions = (
+  const logoutButton = (
+    <button onClick={() => void mutate({ type: "account.logout" })}>
+      <LogOut size={16} strokeWidth={1.5} />
+      {lang === "zh" ? "退出登录" : "Sign out"}
+    </button>
+  );
+  const accountOptions = (includeLogout: boolean) => (
     <>
       <div className="account-identity">
         <UserAvatar
@@ -1687,11 +1693,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <Settings2 size={16} strokeWidth={1.5}/>
           {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
         </button>
-        <div className="menu-divider" />
-        <button onClick={() => void mutate({ type: "account.logout" })}>
-          <LogOut size={16} strokeWidth={1.5} />
-          {lang === "zh" ? "退出登录" : "Sign out"}
-        </button>
+        {includeLogout && <><div className="menu-divider" />{logoutButton}</>}
       </div>
     </>
   );
@@ -1732,7 +1734,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </button>
       </div>
     </>);
-  const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
+  const accountDialog = accountCenterOpen && <AccountCenter mobile={mobile} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   if (showCloudSetup && state.cloud_setup) return <>
     {accountDialog}
     <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
@@ -1870,10 +1872,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ) : (
       <div className="profile-page">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
-        <div className="profile-card">{accountOptions}</div>
+        <div className="profile-card">{accountOptions(false)}</div>
         <div className="profile-card">
           {nav
-            .filter((n) => ["nodes", "skills", "schedules"].includes(n.id))
+            .filter((n) => ["skills", "schedules"].includes(n.id))
             .map((n) => (
               <button
                 className="profile-link"
@@ -1889,6 +1891,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               </button>
             ))}
         </div>
+        <div className="profile-card account-options">{logoutButton}</div>
         <p className="muted small">
           {lang === "zh" ? "派派协作" : "PaiCo"}{api.mode === "preview" ? (lang === "zh" ? " · 本地预览" : " · Local preview") : ""}
         </p>
@@ -1983,7 +1986,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 label="用户菜单"
                 close={() => setAccountPinned(false)}
               >
-                {accountOptions}
+                {accountOptions(true)}
               </Popover>
             )}
           </div>

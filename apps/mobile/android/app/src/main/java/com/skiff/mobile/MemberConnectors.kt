@@ -61,7 +61,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
                     glyph = "+",
                     description = model.t("添加连接器", "Add connector"),
                     onClick = { addMenu = true },
-                    modifier = Modifier.size(34.dp).testTag("add-connector")
+                    modifier = Modifier.size(48.dp).testTag("add-connector")
                 )
                 LinearDropdownMenu(addMenu, { addMenu = false }) {
                     connectorKinds.forEach { kind ->
@@ -93,7 +93,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
                                     glyph = "⋯",
                                     description = model.t("管理 ${row.name}", "Manage ${row.name}"),
                                     onClick = { menu = true },
-                                    modifier = Modifier.size(34.dp).testTag("connector-menu-${row.id}")
+                                    modifier = Modifier.size(48.dp).testTag("connector-menu-${row.id}")
                                 )
                                 LinearDropdownMenu(menu, { menu = false }) {
                                     LinearDropdownItem(
@@ -351,7 +351,7 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
                 connectorEvents.forEach { event ->
                     val checked = event in events
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 42.dp).toggleable(checked, role = Role.Checkbox) {
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {
                             events = if (it) events + event else events - event
                         },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)

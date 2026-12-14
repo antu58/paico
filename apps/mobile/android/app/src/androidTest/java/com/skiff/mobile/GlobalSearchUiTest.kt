@@ -24,7 +24,7 @@ class GlobalSearchUiTest {
     private fun openSearch() {
         val english = model.display.english()
         if (exists("rail-Bots")) {
-            tag("global-search-open").performClick()
+            tag("global-search-open").assertTouchTarget().performClick()
             tag("global-search-dialog").assertIsDisplayed()
             return
         }
@@ -53,9 +53,9 @@ class GlobalSearchUiTest {
     }
     private fun resetFilters() {
         tag("search-scope-all").performScrollTo().performClick()
-        tag("search-filter-member").performScrollTo().performClick()
+        tag("search-filter-member").performScrollTo().assertTouchTarget().performClick()
         tag("search-member-all").performClick()
-        tag("search-filter-channel").performScrollTo().performClick()
+        tag("search-filter-channel").performScrollTo().assertTouchTarget().performClick()
         tag("search-channel-all").performClick()
     }
 
@@ -103,20 +103,25 @@ class GlobalSearchUiTest {
         }
         openSearch()
         captureUxScreenshot("global-search-$suffix-tab-empty")
+        val emptyHeight = tag("global-search-query").fetchSemanticsNode().boundsInRoot.height
         tag("global-search-query").performClick().assertIsFocused()
         captureUxScreenshot("global-search-$suffix-focused")
         query("搜索 Search")
         awaitTag("search-results")
         tag("search-hit-message-m-search-recent").assertIsDisplayed()
         compose.onNodeWithTag("search-scope-all").assertTextContains(if (english) "All 7" else "全部 7")
+        tag("global-search-clear").assertTouchTarget()
+        assertEquals(emptyHeight, tag("global-search-query").fetchSemanticsNode().boundsInRoot.height, 0.5f)
         captureUxScreenshot("global-search-$suffix-results")
+        SearchScope.entries.forEach { tag("search-scope-${it.wire}").performScrollTo().assertTouchTarget() }
+        tag("search-scope-messages").performScrollTo()
         tag("search-scope-messages").performClick()
         awaitTag("search-hit-message-m-search-history")
         compose.onNodeWithTag("search-scope-messages").assertTextContains(if (english) "Messages 3" else "消息 3")
         compose.onNodeWithTag("search-filter-member").assertTextContains(if (english) "All Pais" else "全部派派")
-        tag("search-filter-member").performScrollTo().performClick()
+        tag("search-filter-member").performScrollTo().assertTouchTarget().performClick()
         tag("search-member-bot-2").performClick()
-        tag("search-filter-channel").performScrollTo().performClick()
+        tag("search-filter-channel").performScrollTo().assertTouchTarget().performClick()
         tag("search-channel-manual").performClick()
         awaitTag("search-hit-message-m-search-history")
         tag("search-hit-message-m-search-recent").assertDoesNotExist()

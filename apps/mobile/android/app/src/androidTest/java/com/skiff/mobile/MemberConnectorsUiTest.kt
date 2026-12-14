@@ -61,7 +61,8 @@ class MemberConnectorsUiTest {
 
     @Test fun imFormsAndWebhookDirections() {
         begin()
-        show("connector-menu-c-2")
+        show("add-connector").assertTouchTarget()
+        show("connector-menu-c-2").assertTouchTarget()
         shot("member")
         for (kind in listOf("feishu", "wechat")) {
             add(kind)

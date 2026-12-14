@@ -2871,9 +2871,21 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
     height: 100%;
     overflow: auto;
   }
-  .profile-link {
-    padding: 15px;
+  .profile-card { padding: 4px 8px; }
+  .profile-card .account-options { padding: 0; }
+  .profile-card button {
+    min-height: 48px;
+    padding: 8px 10px;
+    font-size: 15px;
   }
+  .profile-card button > svg:first-child {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    stroke-width: 1.5;
+    color: var(--muted);
+  }
+  .profile-card button > svg:last-child:not(:first-child) { width: 16px; height: 16px; }
   :root {
     --dialog-padding: 16px;
     --dialog-gap: 12px;
@@ -3204,7 +3216,20 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .panel-scroll .primary, .modal .primary, .modal .secondary, .modal .danger,
   .detail-inner .primary, .detail-inner .secondary, .profile-link { min-height: 44px; }
   .sidebar-head .icon-button { min-width: 44px; min-height: 44px; }
-  .bot-panel .tabs button { min-height: 44px; }
+  .bot-panel .tabs { gap: 14px; }
+  .bot-panel .tabs button, .bot-panel .panel-scroll button { min-width: 44px; min-height: 44px; }
+  .bot-panel .tabs > button:not(.panel-close) { padding-inline: 9px; }
+  .bot-panel .panel-scroll .section { padding-block: 12px; }
+  .bot-panel .section-heading:has(button) { margin-bottom: 2px; }
+  .bot-panel .compact-row { margin-top: 0; font-size: 13px; }
+  .bot-panel .compact-row .text-button { font-size: 13px; color: var(--muted); }
+  .bot-panel .member-connector { padding-block: 6px; }
+  .bot-panel .member-connector-heading .toggle {
+    border: solid transparent;
+    border-width: 12px 5px;
+    background-clip: padding-box;
+    border-radius: 22px;
+  }
   .bot-panel .tabs .panel-close { width: 44px; height: 44px; }
   .chat-inner { padding: 16px 12px; }
   .remote-terminal { padding: 8px; }
@@ -3737,12 +3762,15 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .account-center-content h3 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
 .account-detail-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); padding: 10px 0; }
 .account-detail-row strong { font-size: 13px; font-weight: 550; }
-.account-detail-row p { color: var(--muted); margin: 5px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.account-contact-summary { display: block; min-width: 0; }
+.account-contact-summary > span { display: block; color: var(--muted); margin: 5px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .account-detail-row > div:first-child { min-width: 0; }
 .account-operations-link { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 .account-name-row form { display: flex; gap: 8px; align-items: center; width: min(100%, 280px); }
 .account-name-row input { min-width: 0; flex: 1; }
 .account-row-actions { display: flex; gap: 9px; align-items: center; flex: none; }
+.account-row-actions .danger-text { font-size: 13px; padding: 6px; }
+.account-row-actions .danger-text:hover { text-decoration: underline; }
 .account-contact-code-row { align-items: end; }
 .account-contact-code-row > .field { margin-bottom: 0; min-width: 0; }
 .account-contact-code-row input, .account-contact-code-row .secondary { min-height: 44px; }
@@ -3764,11 +3792,32 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .account-token dd { margin: 2px 0 0; }
 .account-secret { display:flex; align-items:center; gap:8px; border:1px solid var(--line); padding:10px; border-radius:8px; }
 .account-secret code { flex:1; overflow-wrap:anywhere; min-width:0; }
+@media (max-width: 767px) {
+  .account-center-modal .account-center-nav button, .account-center-modal .modal-title button,
+  .account-center-modal .user-avatar-actions button, .account-delete-row .danger-text { min-width: 44px; min-height: 44px; }
+  .account-center-modal .account-contact { display: block; padding: 0; }
+  .account-contact-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 0;
+    color: var(--text);
+  }
+  .account-contact-toggle > svg { flex: none; color: var(--muted); }
+  .account-contact-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+  .account-contact .account-row-actions { padding-bottom: 10px; gap: 12px; }
+  .account-contact .account-row-actions button { min-width: 44px; min-height: 44px; font-size: 14px; padding: 8px 14px; }
+}
 @media (max-width: 600px) {
  .account-center-modal { height: min(660px, calc(100dvh - 16px)); }
  .account-center-layout { flex-direction: column; }
  .account-center-nav { flex-direction: row; width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
- .account-center-nav button { flex: 1; }
+ .account-center-nav button { flex: 1; min-width: 0; justify-content: center; gap: 5px; padding-inline: 5px; }
+ .account-center-nav button svg { flex: none; }
  .account-center-content { padding: 18px; }
  .account-detail-row { flex-wrap: wrap; gap: 8px; }
 }
@@ -4250,9 +4299,9 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   .connector-outgoing-fields { grid-template-columns:minmax(84px,0.75fr) minmax(0,1.5fr); }
   .connector-events { grid-template-columns:1fr; gap:0; }
 }
-@media (pointer:coarse) {
-  .member-connector-heading .icon-button, .section-heading > .connector-menu-wrap .icon-button { min-width:36px; min-height:36px; }
-  .connector-kind-menu button { min-height:40px; }
+@media (pointer:coarse), (max-width:767px) {
+  .member-connector-heading .icon-button, .section-heading > .connector-menu-wrap .icon-button { min-width:44px; min-height:44px; }
+  .connector-kind-menu button, .agent-menu > button { min-height:44px; }
 }
 .recommended-library { height:100%; min-height:0; display:flex; flex-direction:column; gap:16px; padding:28px max(24px,calc((100% - 760px)/2)); }
 .recommended-library h1 { font-size:21px; font-weight:600; letter-spacing:-.4px; margin:0; flex:none; }
@@ -4426,15 +4475,21 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
     height: min(740px, calc(100dvh - 57px - env(safe-area-inset-bottom) - 24px));
     margin: auto auto calc(57px + env(safe-area-inset-bottom) + 10px);
   }
-  .search-input-row { padding: 12px; gap: 8px; }
+  .search-input-row { padding: 6px 8px 6px 14px; gap: 8px; }
+  .global-search .search-input-row input { height: 44px; }
+  .search-input-row .icon-button { min-width: 44px; min-height: 44px; }
   .search-filters { padding: 8px; align-items: stretch; flex-direction: column; gap: 7px; }
-  .search-scopes { overflow-x: auto; justify-content: space-between; scrollbar-width: none; }
-  .search-selects select { flex: 1; max-width: none; }
+  .search-scopes button { flex: 1 1 auto; justify-content: center; min-width: 44px; min-height: 44px; gap: 3px; padding: 4px; }
+  .search-selects select { flex: 1; max-width: none; height: 44px; font-size: 13px; }
   .search-hit { gap: 7px; padding: 9px 6px; }
   .search-hit-head { flex-wrap: wrap; row-gap: 3px; }
   .search-hit-title { flex: 1; min-width: 38px; }
   .search-hit-head time { white-space: nowrap; }
   .search-footer { display: none; }
+}
+@media (max-width: 374px) {
+  .search-scopes { gap: 2px; }
+  .search-scopes button { flex-direction: column; gap: 0; padding-inline: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .search-spinner, .search-message-highlight, .user-message.search-message-highlight > div { animation: none; }
@@ -4542,14 +4597,24 @@ button.structured-task-link:hover { background:var(--hover); }
   .projects-top .task-view-switch { width: 44px; justify-content: center; }
   .projects-top .task-view-switch span { display:none; }
   .task-search, .task-search input[type="search"] { width:100%; }
-  .task-search input[type="search"] { font-size: 16px; height: 42px; }
+  .task-search input[type="search"] { font-size: 16px; height: 44px; }
+  .projects-top button, .structured-task .task-start, .structured-task .task-more,
+  .structured-tasks button.structured-task-link, .structured-tasks button.project-activity-row { min-width: 44px; min-height: 44px; }
+  button.project-task-overflow, .project-task-overflow button, .project-task-history {
+    width: 100%; min-height: 44px; text-align: left; font-size: 13px;
+  }
   .workspace-tasks .task-filters { width: 100%; }
-  .task-filters button { flex: 1 1 auto; min-height: 40px; padding: 5px; }
-  .structured-task .task-start,.structured-task .task-more { min-height:36px; min-width:32px; }
-  .workspace-tasks .structured-task-head { flex-wrap:wrap; padding: 8px; align-items: flex-start; }
-  .workspace-tasks .structured-task-link { flex:1 1 55%; }
+  .task-filters button { flex: 1 1 auto; min-height: 44px; padding: 5px; }
+  .structured-task .task-start { justify-content: center; }
+  .structured-task .task-start span { display: none; }
+  .workspace-tasks .structured-task-head { flex-wrap: wrap; padding: 8px; align-items: flex-start; gap: 6px; }
+  .workspace-tasks .structured-task-link { flex: 1 1 0; }
   .workspace-tasks .project-task-heading strong { white-space:normal; overflow-wrap:anywhere; }
-  .workspace-tasks .task-project { order:1; max-width:100%; margin-left:17px; flex-basis:100%; text-align:left; }
+  .workspace-tasks .task-project {
+    order: 1; flex: 1 0 100%; min-height: 44px; max-width: 100%;
+    text-align: left; padding-left: 24px; font-size: 13px;
+    border-top: 1px solid var(--line); border-radius: 0;
+  }
 }
 /* Keep feedback outside the detail drawer's controls on wide screens. */
 

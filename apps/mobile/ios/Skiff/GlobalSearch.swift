@@ -333,7 +333,7 @@ struct GlobalSearchButton: View {
                 Area.search.icon.image(size: 18)
                     .foregroundStyle(SkiffTheme.muted)
                     .frame(width: 32, height: 32)
-                    .frame(minWidth: 34, minHeight: 34)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
         }
@@ -400,7 +400,11 @@ private struct GlobalSearchContent: View {
                 })
             } else {
                 SkiffSheetHeader(title: p.text("全局搜索", "Search workspace"), leading: {
-                    Button(p.text("关闭", "Close")) { dismiss() }
+                    Button { dismiss() } label: {
+                        Text(p.text("关闭", "Close"))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
                         .font(.system(size: 14))
                         .foregroundStyle(SkiffTheme.muted)
                         .keyboardShortcut("k", modifiers: .command)
@@ -428,14 +432,17 @@ private struct GlobalSearchContent: View {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 14))
                                 .foregroundStyle(SkiffTheme.weak)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("清除搜索", "Clear search"))
                         .accessibilityIdentifier("skiff-search-clear")
                     }
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 42)
+                .padding(.leading, 12)
+                .padding(.trailing, query.isEmpty ? 12 : 0)
+                .frame(height: 44)
                 .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -537,6 +544,8 @@ private struct GlobalSearchContent: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
             .linearPanel(SkiffTheme.card, radius: 7)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
         .accessibilityValue(value)

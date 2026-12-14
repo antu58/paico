@@ -378,6 +378,11 @@ internal fun LinearInput(
                             ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
                         }
                     }
+                    val verticalPadding = when {
+                        !singleLine -> 10.dp
+                        trailingIcon != null -> 0.dp
+                        else -> 6.dp
+                    }
                     Row(
                         Modifier.fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -387,8 +392,7 @@ internal fun LinearInput(
                             .padding(
                                 start = 12.dp,
                                 end = if (trailingIcon != null) 4.dp else 12.dp,
-                                top = if (singleLine) 6.dp else 10.dp,
-                                bottom = if (singleLine) 6.dp else 10.dp
+                                top = verticalPadding, bottom = verticalPadding
                             ),
                         verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top
                     ) {
@@ -636,7 +640,7 @@ internal fun LinearSwitch(
     }
 }
 
-/** Compact hairline filter chip matching Skiff Web without Material 3 tonal tint. */
+/** Keep the search scope borderless and distinguish dropdowns with a hairline. */
 @Composable
 internal fun LinearFilterPill(
     label: String, selected: Boolean, onClick: () -> Unit,
@@ -646,10 +650,10 @@ internal fun LinearFilterPill(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 32.dp),
+        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
         shape = LinearTokens.sm,
-        color = if (selected) linear.selected else linear.panel,
-        border = BorderStroke(1.dp, if (selected) linear.strongBorder else linear.border),
+        color = if (selected) linear.selected else if (trailingChevron) linear.panel else Color.Transparent,
+        border = if (trailingChevron) linearBorder else null,
         tonalElevation = 0.dp
     ) {
         Row(
