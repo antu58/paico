@@ -437,13 +437,13 @@ private fun SkiffWebRail(
                 Box(
                     Modifier.size(44.dp)
                         .clip(LinearTokens.md)
-                        .background(if (selected) linear.selected else Color.Transparent)
+                        .background(if (selected) linear.railActiveBg else Color.Transparent)
                         .testTag("rail-${page.name}")
                         .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(page) })
                         .semantics { contentDescription = title },
                     contentAlignment = Alignment.Center
                 ) {
-                    PageGlyph(page, size = 21.dp, tint = if (selected) linear.link else linear.secondary)
+                    PageGlyph(page, size = 21.dp, tint = if (selected) linear.railActiveFg else linear.secondary)
                     if (page == Page.Bots && unreadChats > 0) {
                         Box(
                             Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)

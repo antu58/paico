@@ -151,7 +151,7 @@ internal fun SessionTabBar(
                             Modifier.widthIn(min = 112.dp, max = 204.dp)
                                 .heightIn(min = 38.dp)
                                 .clip(LinearTokens.md)
-                                .background(if (active) linear.selected else Color.Transparent)
+                                .background(if (active) linear.selectionBg else Color.Transparent)
                                 .testTag("session-tab-${session.id}")
                                 .semantics { if (read) stateDescription = readLabel }
                                 .selectable(selected = active, onClick = { onSelect(tab) }, role = Role.Tab)

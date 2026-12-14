@@ -1257,9 +1257,9 @@ private struct TabletIconRail: View {
                 let active = area == entry
                 Button { area = entry } label: {
                     entry.icon.image()
-                        .foregroundStyle(active ? SkiffTheme.accentText : SkiffTheme.muted)
+                        .foregroundStyle(active ? SkiffTheme.railActiveFg : SkiffTheme.muted)
                         .frame(width: 38, height: 38)
-                        .background(active ? SkiffTheme.accent.opacity(0.12) : Color.clear,
+                        .background(active ? SkiffTheme.railActiveBg : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -1458,7 +1458,7 @@ struct SessionTabBar: View {
                             }
                             .buttonStyle(.plain)
                             .padding(.trailing, 2)
-                            .background(active ? SkiffTheme.selected : Color.clear,
+                            .background(active ? SkiffTheme.selectionBg : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .id(tab)
                             if tab != tabs.entries.last, !active {

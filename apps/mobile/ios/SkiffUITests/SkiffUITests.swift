@@ -1629,6 +1629,37 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testWorkspaceThemeComposerStates() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+
+        for theme in ["light", "dark"] {
+            let prefix = "workspace-theme-\(phone ? "iphone" : "ipad")-\(theme)"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-\(theme)",
+                                   "--preview-notifications", "--preview-session-switch"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            let row = app.buttons["skiff-sidebar-session-preview-recent"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            row.tap()
+            if !phone { XCTAssertTrue(row.isSelected) }
+            let input = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+            let send = app.buttons["skiff-send-message"]
+            XCTAssertTrue(send.waitForExistence(timeout: 8))
+            XCTAssertFalse(send.isEnabled)
+            screenshot(prefix + "-empty")
+            input.tap()
+            input.typeText("Status update for visual review")
+            XCTAssertTrue(send.isEnabled)
+            screenshot(prefix + "-focused")
+            app.terminate()
+        }
+    }
+
     @MainActor func testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -113,11 +113,13 @@ async function verify(page, surface, theme, lang, touch, mobile) {
       assert.equal(await dot.getAttribute("data-status"),status);
       assert.equal(await item.locator(".sidebar-status-slot").getAttribute("aria-label"),labels[status]);
       assert.equal(await item.locator(".sidebar-status-slot").getAttribute("title"),labels[status]);
-      assert.ok(await dot.evaluate((el,size)=>el.offsetWidth===size&&el.offsetHeight===size,size));
+      const markSize = touch ? size : status === "running" ? 12 : 6;
+      assert.ok(await dot.evaluate((el,size)=>el.offsetWidth===size&&el.offsetHeight===size,markSize));
     }
     assert.equal(await item.locator(".session-status-ring").count(),0);
     assert.equal(await item.evaluate(el=>el.firstElementChild.classList.contains("session-label")),true);
-    assert.equal(await item.locator(".session-name").evaluate(el=>getComputedStyle(el).fontWeight),status==="complete-read"?"400":"550");
+    assert.equal(await item.locator(".session-name").evaluate(el=>getComputedStyle(el).fontWeight),
+      status==="complete-read"?"400":touch?"550":"500");
   }
   assert.equal(await sidebar.locator(".new-session").count(),0);
   assert.equal(await sidebar.locator(".session-status-ring").count(),0);
@@ -171,11 +173,11 @@ async function verify(page, surface, theme, lang, touch, mobile) {
       penWidth:getComputedStyle(penSvg).width,
     };
   });
-  assert.equal(scaleMetrics.headingSize,"15px",JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.avatarWidth,touch?36:32,JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.headingSize,touch?"15px":"13.5px",JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.avatarWidth,touch?36:28,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.headingDelta,0,JSON.stringify(scaleMetrics));
-  assert.ok(scaleMetrics.memberMinHeight>=(touch?48:42),JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.nameSize,touch?"15px":"14px",JSON.stringify(scaleMetrics));
+  assert.ok(scaleMetrics.memberMinHeight>=(touch?48:38),JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.nameSize,touch?"15px":"13px",JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.summarySize,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.chevronWidth,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.penWidth,"15px",JSON.stringify(scaleMetrics));
@@ -200,14 +202,14 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.equal(sessionRowMetrics.paddingLeft,"8px");
   assert.equal(sessionRowMetrics.guideWidth,"1px");
   assert.equal(sessionRowMetrics.gap,12);
-  assert.equal(sessionRowMetrics.fontSize,"13px");
+  assert.equal(sessionRowMetrics.fontSize,touch?"13px":"12.5px");
   assert.ok(Math.abs(sessionRowMetrics.guideX-avatarX)<=1,JSON.stringify({avatarX,sessionRowMetrics}));
-  assert.ok(await row(titles[0][0]).evaluate(el=>el.offsetHeight)>=(touch?42:32));
+  assert.ok(await row(titles[0][0]).evaluate(el=>el.offsetHeight)>=(touch?44:30));
   const composed=compose(manager);
   if(touch){
     assert.ok(await sidebar.locator(".sidebar-compose").evaluateAll(elements=>elements.every(el=>getComputedStyle(el).opacity==="1"&&el.offsetWidth===44&&el.offsetHeight===44)));
     assert.ok(await main(manager).evaluate(el=>el.parentElement.offsetHeight>=48));
-    assert.ok(await row(titles[0][0]).evaluate(el=>el.offsetHeight>=42));
+    assert.ok(await row(titles[0][0]).evaluate(el=>el.offsetHeight>=44));
     await shot("touch");
   }else{
     await settle();
@@ -224,7 +226,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     await shot("hover");
     await composed.hover();
     await settle();
-    assert.equal(await composed.evaluate(el=>getComputedStyle(el).backgroundColor),theme==="light"?"rgba(94, 106, 210, 0.14)":"rgba(110, 123, 242, 0.22)");
+    assert.equal(await composed.evaluate(el=>getComputedStyle(el).backgroundColor),theme==="light"?"rgb(238, 240, 243)":"rgb(24, 26, 29)");
     await page.mouse.move(1,1);await main(manager).focus();await page.keyboard.press("Tab");await settle();
     await composed.evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await settle();
@@ -273,7 +275,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.equal(await selected(),"pattern-read");
   assert.ok(await input().evaluate(e=>e!==document.activeElement),"history switch stole focus");
   if(!mobile){
-    assert.equal(await row(titles[3][0]).locator(".session-name").evaluate(el=>getComputedStyle(el).fontWeight),"550");
+    assert.equal(await row(titles[3][0]).locator(".session-name").evaluate(el=>getComputedStyle(el).fontWeight),touch?"550":"500");
     assert.equal(await main(orange).locator("xpath=..").evaluate(el=>el.classList.contains("selected")),false);
     assert.equal(await row(titles[3][0]).evaluate(el=>el.classList.contains("selected")),true);
   }

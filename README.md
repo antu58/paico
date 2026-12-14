@@ -112,6 +112,8 @@ flowchart LR
 | Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
 | Where do files go? | Chat images are stored in the cloud. Other files from Web and mobile go to the cloud computer by default. | You can send those files directly to an online computer instead. Desktop references local non-image files and folders by path and metadata only. |
 
+Read [DESIGN.md](./DESIGN.md) and reuse the platform Design Tokens when developing or reviewing UI and UX.
+
 - [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md)
 - [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md) · [Cloud models & guided sign-in](./docs/okf/services/云端模型与受控登录.md)
 - Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [Mobile](./apps/mobile/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)

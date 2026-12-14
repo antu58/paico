@@ -90,10 +90,16 @@ internal data class LinearPalette(
     val warningSurface: Color = raised,
     val warningBorder: Color = border,
     val unreadDot: Color = danger,
-    val composerSendBg: Color = ink,
-    val composerSendFg: Color = canvas,
-    val composerSendDisabledBg: Color = Color(0xFF858585),
-    val composerSendDisabledFg: Color = Color.White,
+    val surfaceHoverSoft: Color,
+    val selectionBg: Color,
+    val railActiveBg: Color,
+    val railActiveFg: Color,
+    val composerBg: Color,
+    val composerShadow: Color,
+    val composerSendBg: Color,
+    val composerSendShadow: Color,
+    val composerSendDisabledBg: Color,
+    val composerSendDisabledFg: Color,
     val composerStopBg: Color = Color(0xFFF2F2F2),
     val composerStopFg: Color = Color(0xFF181818),
     val dark: Boolean = false
@@ -105,7 +111,7 @@ internal data class LinearPalette(
 internal val LinearDark = LinearPalette(
     canvas = Color(0xFF08090A), navigation = Color(0xFF0F1011), panel = Color(0xFF141517),
     raised = Color(0xFF191A1B), selected = Color(0xFF1F2023), border = Color(0xFF23252A),
-    strongBorder = Color(0xFF34343A), tertiaryBorder = Color(0xFF3E3E44),
+    strongBorder = Color(0xFF393C44), tertiaryBorder = Color(0xFF3E3E44),
     ink = Color(0xFFF7F8F8), muted = Color(0xFFD0D6E0), secondary = Color(0xFF8A8F98), weak = Color(0xFF7E838D),
     danger = Color(0xFFEC777C), dangerSurface = Color(0xFF352124), success = Color(0xFF52BF78),
     link = Color(0xFFA4AAFF), warning = Color(0xFFD5AF76), running = Color(0xFFE8A25C), completedRead = Color(0xFF8B8D92),
@@ -114,8 +120,11 @@ internal val LinearDark = LinearPalette(
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFF17271C),
     warningSurface = Color(0xFF221E18), warningBorder = Color(0xFF3D3325),
     unreadDot = Color(0xFFE06364),
-    composerSendBg = Color(0xFFF7F8F8), composerSendFg = Color(0xFF0E0F12),
-    composerSendDisabledBg = Color(0xFF3D4047), composerSendDisabledFg = Color(0xFF9AA0AA),
+    surfaceHoverSoft = Color(0xFF181A1D), selectionBg = Color(0xFF242630),
+    railActiveBg = Color(0xFF22242D), railActiveFg = Color(0xFFA4AAFF),
+    composerBg = Color(0xFF111215), composerShadow = Color(0x6B000000),
+    composerSendBg = Color(0xFF636FE0), composerSendShadow = Color(0x57636FE0),
+    composerSendDisabledBg = Color(0xFF23252A), composerSendDisabledFg = Color(0xFF62666D),
     composerStopBg = Color(0xFF2A2C31), composerStopFg = Color(0xFFF7F8F8),
     dark = true
 )
@@ -123,7 +132,7 @@ internal val LinearDark = LinearPalette(
 internal val LinearLight = LinearPalette(
     canvas = Color.White, navigation = Color(0xFFF7F8F9), panel = Color(0xFFF7F8F9),
     raised = Color(0xFFF0F1F4), selected = Color(0xFFE9EBEF), border = Color(0xFFE4E6EB),
-    strongBorder = Color(0xFFD2D5DC), tertiaryBorder = Color(0xFFBFC3CC),
+    strongBorder = Color(0xFFC8CDD6), tertiaryBorder = Color(0xFFBFC3CC),
     ink = Color(0xFF111318), muted = Color(0xFF363B45), secondary = Color(0xFF5E6470), weak = Color(0xFF686E79),
     danger = Color(0xFFD44750), dangerSurface = Color(0xFFFBEDEE), success = Color(0xFF268B49),
     link = Color(0xFF515DC4), warning = Color(0xFF916326), running = Color(0xFFC46B1E), completedRead = Color(0xFF6E7176),
@@ -132,8 +141,11 @@ internal val LinearLight = LinearPalette(
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFFEDF7EF),
     warningSurface = Color(0xFFFCF8EE), warningBorder = Color(0xFFE9DCC1),
     unreadDot = Color(0xFFC44249),
-    composerSendBg = Color(0xFF181818), composerSendFg = Color.White,
-    composerSendDisabledBg = Color(0xFF858585), composerSendDisabledFg = Color.White,
+    surfaceHoverSoft = Color(0xFFEEF0F3), selectionBg = Color(0xFFDFE3EC),
+    railActiveBg = Color(0xFFE2E5EE), railActiveFg = Color(0xFF5E6AD2),
+    composerBg = Color.White, composerShadow = Color(0x160F172A),
+    composerSendBg = Color(0xFF5E6AD2), composerSendShadow = Color(0x475E6AD2),
+    composerSendDisabledBg = Color(0xFFE6E8EC), composerSendDisabledFg = Color(0xFF9AA0AA),
     composerStopBg = Color(0xFFF2F2F2), composerStopFg = Color(0xFF181818),
     dark = false
 )
@@ -271,7 +283,7 @@ internal fun LinearSecondaryButton(
     val hovered by interactions.collectIsHoveredAsState()
     val focused by interactions.collectIsFocusedAsState()
     val container = when {
-        pressed || hovered -> linear.raised
+        pressed || hovered -> linear.surfaceHoverSoft
         linear.dark -> linear.navigation
         else -> linear.canvas
     }

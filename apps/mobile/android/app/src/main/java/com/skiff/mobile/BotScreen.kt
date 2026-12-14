@@ -468,7 +468,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
     val emphasized = selected || state != SessionRingState.CompletedRead
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
-            .background(if (selected) linear.selected else Color.Transparent)
+            .background(if (selected) linear.selectionBg else Color.Transparent)
             .testTag("conversation-row-${session.id}").clickable(onClick = open)
             .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -503,7 +503,7 @@ private fun ConversationRow(
     Column(
         Modifier.fillMaxWidth()
             .clip(LinearTokens.sm)
-            .background(if (selected) linear.selected else Color.Transparent)
+            .background(if (selected) linear.selectionBg else Color.Transparent)
             .testTag("conversation-row-${session.id}")
             .clickable(onClick = open)
             .padding(

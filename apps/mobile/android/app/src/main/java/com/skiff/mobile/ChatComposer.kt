@@ -2,6 +2,7 @@
 package com.skiff.mobile
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -15,6 +16,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -110,6 +114,11 @@ internal fun ChatComposer(
     val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
     val target = Selection(conversation.botId, conversation.id)
     val focusRequester = remember(target) { FocusRequester() }
+    val editorInteraction = remember(target) { MutableInteractionSource() }
+    val editorFocused by editorInteraction.collectIsFocusedAsState()
+    val composerBorder by animateColorAsState(
+        if (editorFocused) linear.strongBorder else linear.border, tween(150), label = "composer border"
+    )
     val keyboard = LocalSoftwareKeyboardController.current
     val request = model.composerFocusRequest?.takeIf { it.target == target }
     LaunchedEffect(target, request?.token) {
@@ -170,10 +179,13 @@ internal fun ChatComposer(
                 }
             }
             Surface(
-                Modifier.fillMaxWidth().testTag("composer-frame"),
+                Modifier.fillMaxWidth().testTag("composer-frame").shadow(
+                    3.dp, LinearTokens.xl, clip = false,
+                    ambientColor = linear.composerShadow, spotColor = linear.composerShadow
+                ),
                 shape = LinearTokens.xl,
-                color = if (linear.dark) linear.panel else linear.canvas,
-                border = BorderStroke(1.dp, linear.strongBorder),
+                color = linear.composerBg,
+                border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
             ) {
                 Column(Modifier.padding(3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -193,9 +205,10 @@ internal fun ChatComposer(
                                 value = input, onValueChange = update, readOnly = submitting,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
+                                interactionSource = editorInteraction,
                                 maxLines = maxDraftLines,
                                 textStyle = inputStyle.copy(color = linear.ink),
-                                cursorBrush = SolidColor(LinearTokens.accent),
+                                cursorBrush = SolidColor(linear.ink),
                                 decorationBox = { field ->
                                     Box(Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 2.dp), contentAlignment = Alignment.CenterStart) {
                                         if (input.isBlank()) {
@@ -218,7 +231,12 @@ internal fun ChatComposer(
                                     .semantics { contentDescription = model.t("停止生成", "Stop") }
                             ) {
                                 Box(
-                                    Modifier.size(32.dp).clip(CircleShape)
+                                    Modifier.size(30.dp)
+                                        .shadow(
+                                            if (canSend) 3.dp else 0.dp, CircleShape, clip = false,
+                                            ambientColor = linear.composerSendShadow, spotColor = linear.composerSendShadow
+                                        )
+                                        .clip(CircleShape)
                                         .background(linear.composerStopBg.copy(alpha = if (stopEnabled) 1f else 0.55f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -234,9 +252,14 @@ internal fun ChatComposer(
                                 modifier = Modifier.size(48.dp).testTag("composer-send")
                                     .semantics { contentDescription = model.t("发送", "Send") }
                             ) {
-                                val tint = if (canSend) linear.composerSendFg else linear.composerSendDisabledFg
+                                val tint = if (canSend) Color.White else linear.composerSendDisabledFg
                                 Box(
-                                    Modifier.size(32.dp).clip(CircleShape)
+                                    Modifier.size(30.dp)
+                                        .shadow(
+                                            if (canSend) 3.dp else 0.dp, CircleShape, clip = false,
+                                            ambientColor = linear.composerSendShadow, spotColor = linear.composerSendShadow
+                                        )
+                                        .clip(CircleShape)
                                         .background(
                                             if (canSend) linear.composerSendBg
                                             else linear.composerSendDisabledBg

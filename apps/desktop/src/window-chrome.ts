@@ -1,7 +1,7 @@
 import type { BrowserWindowConstructorOptions, BrowserWindow } from "electron";
 import { windowBackgroundColor } from "./branding";
 
-export const TITLE_BAR_HEIGHT = 48;
+export const TITLE_BAR_HEIGHT = 42;
 export type TitleBarTheme = "light" | "dark";
 
 export type WindowChrome = Readonly<{
@@ -19,7 +19,7 @@ export function getWindowChrome(platform: NodeJS.Platform): WindowChrome {
   return {
     platform,
     immersive,
-    titleBarHeight: immersive ? TITLE_BAR_HEIGHT : 42,
+    titleBarHeight: TITLE_BAR_HEIGHT,
     controlsSide: platform === "darwin" ? "left" : platform === "win32" ? "right" : "none",
     customWindowControls: platform === "win32",
     insetLeft: platform === "darwin" ? 80 : 0,

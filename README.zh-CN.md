@@ -110,6 +110,8 @@ flowchart LR
 | 会上传仓库吗？ | 接收会话、文件引用中的路径、进度和结果摘要。 | 接入不会自动上传仓库。所选 CLI 可能向模型服务发送代码片段。 |
 | 发文件会怎样？ | 会话图片存云端；网页和手机发送的其他文件默认存云电脑。 | 也可指定在线电脑直收文件。桌面端引用本机非图片文件或目录时只发路径等信息。 |
 
+开发或评审 UI／UE 前先读 [DESIGN.md](./DESIGN.md)，复用各端 Design Tokens。
+
 - [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md) · [设计规范](./DESIGN.md)
 - [本机 Docker 部署](./deploy/local/README.md) · [HTTPS 部署](./deploy/dev/README.md) · [云端模型与受控登录](./docs/okf/services/云端模型与受控登录.md)
 - 客户端指南：[Web](./apps/web/README.md) · [桌面](./apps/desktop/README.md) · [移动端](./apps/mobile/README.md) · [iOS／iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)

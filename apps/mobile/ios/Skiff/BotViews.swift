@@ -709,7 +709,7 @@ struct BotChat: View {
                                 .padding(.horizontal, message.user ? 14 : 0)
                                 .padding(.top, message.user ? 11 : 0)
                                 .padding(.bottom, message.user ? (message.allowsQueuedActions ? 6 : 11) : 0)
-                                .background(message.user ? SkiffTheme.card : Color.clear,
+                                .background(message.user ? SkiffTheme.userBubble : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 .overlay {
                                     if message.user {
@@ -903,6 +903,7 @@ struct BotChat: View {
                           axis: .vertical)
                     .font(.callout)
                     .foregroundStyle(SkiffTheme.ink)
+                    .tint(SkiffTheme.ink)
                     .lineLimit(1...(stackActions ? 4 : 5))
                     .textFieldStyle(.plain)
                     .focused($composerFocused)
@@ -1000,8 +1001,12 @@ struct BotChat: View {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(canSend ? SkiffTheme.composerSendFg : SkiffTheme.composerSendDisabledFg)
-                                .frame(width: 32, height: 32)
-                                .background(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg, in: Circle())
+                                .frame(width: 30, height: 30)
+                                .background {
+                                    Circle()
+                                        .fill(canSend ? SkiffTheme.composerSendBg : SkiffTheme.composerSendDisabledBg)
+                                        .shadow(color: canSend ? SkiffTheme.composerSendShadow : .clear, radius: 3, y: 2)
+                                }
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -1013,7 +1018,17 @@ struct BotChat: View {
                 }
             }
             .padding(4)
-            .linearPanel(SkiffTheme.input, radius: 22, border: SkiffTheme.lineStrong)
+            .background {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(SkiffTheme.composerBg)
+                    .shadow(color: SkiffTheme.composerShadow, radius: 5, y: 3)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
+                    .allowsHitTesting(false)
+            }
+            .animation(.easeInOut(duration: 0.15), value: composerFocused)
             .frame(maxWidth: 740)
             .onGeometryChange(for: Bool.self) { $0.size.width < 460 } action: { compactComposer = $0 }
         }
@@ -2375,7 +2390,7 @@ struct BotPanel: View {
                                 .accessibilityLabel(p.text("删除会话", "Delete conversation") + " · " + session.displayTitle(chinese: p.chinese))
                                 .accessibilityIdentifier("skiff-history-delete-" + session.id)
                             }
-                            .background(isSelected ? SkiffTheme.selected : Color.clear,
+                            .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .contextMenu {
                                 if session.connector_kind != nil, session.closed_at == nil {

@@ -12,11 +12,11 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
     const bar=await header(p).evaluate(el=>{
       const {top,height}=el.getBoundingClientRect();
       const offAxis=[...el.querySelectorAll("button, .session-tab, .session-tab-title, .window-controls-divider")]
-        .filter(e=>{const r=e.getBoundingClientRect();return r.height>0&&r.top+r.height/2!==24;})
+        .filter(e=>{const r=e.getBoundingClientRect();return r.height>0&&r.top+r.height/2!==21;})
         .map(e=>e.getAttribute("aria-label")||e.className);
       return {top,height,offAxis};
     });
-    assert(bar.top===0&&bar.height===48&&!bar.offAxis.length,name+": expected all titlebar elements at y=24 "+JSON.stringify(bar));
+    assert(bar.top===0&&bar.height===42&&!bar.offAxis.length,name+": expected all titlebar elements at y=21 "+JSON.stringify(bar));
   }
   async function checkTabStates(p, name, theme) {
     const strip = header(p).getByRole("tablist");
@@ -32,19 +32,17 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
           flat: style.boxShadow === "none" && style.outlineStyle === "none" &&
             ["Top", "Right", "Bottom", "Left"].every(edge => style[`border${edge}Width`] === "0px"),
           radius: style.borderRadius,
+          fontSize: title.fontSize,
           divider: getComputedStyle(tab, "::before").content !== "none",
           color: title.color,
           weight: title.fontWeight,
           closeOpacity: close.opacity,
           closeFill: close.backgroundColor,
+          closeSize: [close.width, close.height].join(" "),
         };
       }),
     }));
     const dividerPattern = state => state.tabs.map(tab => tab.divider).join();
-    const brightness = fill => {
-      const [r, g, b] = fill.match(/\d+/g).map(Number);
-      return 0.2126*r + 0.7152*g + 0.0722*b;
-    };
     const waitForHoveredClose = () => p.waitForFunction(() => {
       const close = document.querySelector(".session-tab:hover .session-tab-close");
       return close && getComputedStyle(close).opacity === "1";
@@ -74,12 +72,18 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
     const hovered = await read();
     const hover = hovered.tabs[1], active = hovered.tabs[3];
     assert(dividerPattern(hovered) === "false,false,false,false", name+": divider visible beside hovered tab");
-    assert(hover.flat && active.flat && hover.radius === "8px" && active.radius === "8px", name+": tab fill has a border, shadow or wrong radius");
-    const direction = theme === "light" ? -1 : 1;
-    assert([hover.fill, active.fill].every(fill => fill.startsWith("rgb(")) &&
-      (brightness(hover.fill) - brightness(hovered.bar))*direction >= 8 &&
-      (brightness(active.fill) - brightness(hover.fill))*direction >= 8,
-    name+": top bar, hover and active fills need distinct steps "+JSON.stringify([hovered.bar, hover.fill, active.fill]));
+    assert(hover.flat && active.flat && hover.radius === "7px" && active.radius === "7px", name+": tab fill has a border, shadow or wrong radius");
+    assert(hover.fontSize === "12px" && active.fontSize === "12px" && active.closeSize === "20px 20px",
+      name+": wrong compact tab text or close button dimensions");
+    const palette = theme === "light"
+      ? {hover:"rgb(238, 240, 243)", selected:"rgb(223, 227, 236)", rail:"rgb(226, 229, 238)", railInk:"rgb(94, 106, 210)", send:"rgb(94, 106, 210)", sendHover:"rgb(81, 93, 196)",
+        disabled:"rgb(230, 232, 236)", disabledInk:"rgb(154, 160, 170)", surface:"rgb(255, 255, 255)",
+        line:"rgb(228, 230, 235)", strongLine:"rgb(200, 205, 214)"}
+      : {hover:"rgb(24, 26, 29)", selected:"rgb(36, 38, 48)", rail:"rgb(34, 36, 45)", railInk:"rgb(164, 170, 255)", send:"rgb(99, 111, 224)", sendHover:"rgb(113, 124, 240)",
+        disabled:"rgb(35, 37, 42)", disabledInk:"rgb(98, 102, 109)", surface:"rgb(17, 18, 21)",
+        line:"rgb(35, 37, 42)", strongLine:"rgb(57, 60, 68)"};
+    assert(hover.fill === palette.hover && active.fill === palette.selected,
+      name+": unexpected hover or selection color "+JSON.stringify([hover.fill, active.fill]));
     assert(active.weight === "550" && hover.weight === "400" && hover.color !== regular.color &&
       hover.closeOpacity === "1" && active.closeOpacity === "1", name+": wrong active or hover text/close style");
 
@@ -87,11 +91,61 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
     const closeHovered = await read();
     assert(closeHovered.tabs[1].fill === hover.fill &&
       closeHovered.tabs[1].closeFill !== transparent, name+": close hover changes the tab fill or has no feedback");
+
+    const selectedRow = p.locator(".chat-sidebar .sidebar-session-row.selected");
+    const rail = p.locator(".rail-button.active");
+    const selectedFill = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+    const rowTitle = await selectedRow.locator(".session-name").evaluate(el => {
+      const style = getComputedStyle(el);
+      return { color: style.color, size: style.fontSize, weight: style.fontWeight };
+    });
+    assert(await selectedFill(selectedRow) === active.fill && rowTitle.color === active.color &&
+      rowTitle.size === "12.5px" && rowTitle.weight === "500",
+    name+": sidebar and tab need the same selected colors and compact sidebar type");
+    assert(await selectedFill(rail) === palette.rail &&
+      await rail.evaluate(el => getComputedStyle(el).color) === palette.railInk,
+    name+": rail must use its own subtle fill and brand icon");
+    for (const target of [row(p,"项目计划"), p.locator(".chat-sidebar .sidebar-member-row:not(.selected)").first()]) {
+      await target.hover();
+      await target.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+      assert(await selectedFill(target) === hover.fill, name+": sidebar hover must use the tab hover gray");
+    }
+
+    const input = p.locator(".composer textarea");
+    const send = p.locator(".composer .send-button");
+    const readComposer = () => send.evaluate(el => {
+      const control = getComputedStyle(el);
+      const composer = el.closest(".composer");
+      const frame = getComputedStyle(composer);
+      return {
+        send: control.backgroundColor, ink: control.color, sendShadow: control.boxShadow, disabled: el.disabled,
+        surface: frame.backgroundColor, line: frame.borderTopColor, borderWidth: frame.borderTopWidth,
+        shadow: frame.boxShadow, focused: composer.matches(":focus-within"),
+      };
+    });
+    const restingComposer = await readComposer();
+    assert(restingComposer.disabled && restingComposer.send === palette.disabled && restingComposer.ink === palette.disabledInk &&
+      restingComposer.sendShadow === "none" && restingComposer.surface === palette.surface &&
+      restingComposer.borderWidth === "1px" && restingComposer.line === palette.line && restingComposer.shadow !== "none",
+    name+": wrong empty composer style "+JSON.stringify(restingComposer));
+    await p.screenshot({path:`${output}/${name}-empty.png`});
+
+    await input.fill("我会整理今天的进度，补上需要确认的事项。");
+    await p.waitForFunction(color => getComputedStyle(document.querySelector(".composer")).borderTopColor === color, palette.strongLine);
+    await send.hover();
+    assert((await readComposer()).send === palette.sendHover, name+": wrong send hover color");
     await tabs.nth(2).hover();
     await waitForHoveredClose();
     assert(dividerPattern(await read()) === "false,true,false,false", name+": divider didn't follow the pointer");
-    await p.screenshot({path:`${output}/${name}-states.png`});
-    results.push({name:`${name}-states`, bar:hovered.bar, hover:hover.fill, active:active.fill});
+    const focusedComposer = await readComposer();
+    assert(focusedComposer.focused && !focusedComposer.disabled && focusedComposer.send === palette.send &&
+      focusedComposer.ink === "rgb(255, 255, 255)" && focusedComposer.sendShadow !== "none" &&
+      focusedComposer.line === palette.strongLine && focusedComposer.shadow === restingComposer.shadow,
+    name+": focused composer needs a neutral edge and branded send button "+JSON.stringify(focusedComposer));
+    await p.screenshot({path:`${output}/${name}-workspace.png`});
+    await input.fill("");
+    await input.blur();
+    results.push({name:`${name}-workspace`, bar:hovered.bar, hover:hover.fill, active:active.fill, send:focusedComposer.send});
   }
   const shot=async(p,name)=>{
     await p.mouse.move(600,65);
@@ -124,7 +178,7 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
         composerAligned:!attach||!send||Math.abs(attach.getBoundingClientRect().y+attach.getBoundingClientRect().height/2-send.getBoundingClientRect().y-send.getBoundingClientRect().height/2)<=1};
     });
     assert(g.header.top===0&&g.leading.top===0,name+": titlebar vertically offset");
-    assert([...g.tabs,...g.chatActions].every(b=>b.height===30),name+": session tabs and action heights changed");
+    assert([...g.tabs,...g.chatActions].every(b=>b.height===28),name+": session tabs and action heights changed");
     assert(g.header.x===(side==="none"?48:0),name+": incorrect rail/titlebar origin");
     if(left){
       assert(g.sidebar&&near(g.leading.right,g.sidebar.right)&&g.leading.br==="1px",name+": sidebar divider mismatch");
@@ -186,7 +240,7 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
       await p.addInitScript(({theme,side,origin})=>{
         localStorage.setItem("skiff.language","zh");
         localStorage.setItem("skiff.theme",theme);
-        if(side!=="none")window.skiffDesktop={isDesktop:true,hostname:"Fixture",windowChrome:{platform:side==="right"?"win32":"darwin",immersive:true,titleBarHeight:48,controlsSide:side,insetLeft:side==="left"?80:0,insetRight:0,customWindowControls:side==="right"},
+        if(side!=="none")window.skiffDesktop={isDesktop:true,hostname:"Fixture",windowChrome:{platform:side==="right"?"win32":"darwin",immersive:true,titleBarHeight:42,controlsSide:side,insetLeft:side==="left"?80:0,insetRight:0,customWindowControls:side==="right"},
           serverSettings:async()=>({baseUrl:origin,clientId:"skiff-local-cli",proxyMode:"direct",proxyUrl:""}),runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{}};
       },{theme,side,origin:new URL(url).origin});
       await p.goto(url);

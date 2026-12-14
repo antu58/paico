@@ -551,7 +551,7 @@ struct WorkspaceList: View {
                             let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
                             target(bot.id, conversation: c.id) {
                                 SidebarSessionLabel(conversation: c, status: status, selected: isSelected, compact: embeddedSidebar)
-                                    .background(isSelected ? SkiffTheme.selected : Color.clear,
+                                    .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
                                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
                             .buttonStyle(.plain)
@@ -606,7 +606,7 @@ struct WorkspaceList: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(isSelected ? SkiffTheme.selected : Color.clear,
+                .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
@@ -1589,7 +1589,7 @@ struct RowInfo: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(minHeight: 44)
-        .background(selected ? SkiffTheme.selected : Color.clear,
+        .background(selected ? SkiffTheme.selectionBg : Color.clear,
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contentShape(Rectangle())
     }

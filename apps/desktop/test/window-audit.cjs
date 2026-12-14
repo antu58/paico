@@ -41,11 +41,11 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
     const chrome = getWindowChrome(process.platform);
     assert.deepEqual(await page.evaluate(() => window.skiffDesktop.windowChrome), chrome);
     assert.equal(await page.evaluate(() => Object.isFrozen(window.skiffDesktop.windowChrome)), true);
-    if (chrome.immersive) assert.equal(chrome.titleBarHeight, 48);
+    if (chrome.immersive) assert.equal(chrome.titleBarHeight, 42);
     if (process.platform === "darwin") {
       const position = await electron.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].getWindowButtonPosition());
-      assert.deepEqual(position, { x: 14, y: 18 });
+      assert.deepEqual(position, { x: 14, y: 15 });
       assert.equal(position.y + 6, chrome.titleBarHeight / 2);
     }
     if (process.platform === "win32")
@@ -60,12 +60,12 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
         const offAxis = [...header.querySelectorAll("button, .session-tab, .session-tab-title, .window-controls-divider")]
           .filter((element) => {
             const bounds = element.getBoundingClientRect();
-            return bounds.height > 0 && bounds.top + bounds.height / 2 !== 24;
+            return bounds.height > 0 && bounds.top + bounds.height / 2 !== 21;
           })
           .map((element) => element.getAttribute("aria-label") || element.className);
         return { top, height, offAxis };
       });
-      assert.deepEqual(layout, { top: 0, height: 48, offAxis: [] }, label);
+      assert.deepEqual(layout, { top: 0, height: 42, offAxis: [] }, label);
     };
 
     const setViewport = async (width, height) => {

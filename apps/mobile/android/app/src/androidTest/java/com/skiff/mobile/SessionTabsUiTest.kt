@@ -26,6 +26,33 @@ class SessionTabsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun workspaceThemeComposerStates() {
+        assertEquals(EXPECTED_UI_TEST_APP_ID, compose.activity.packageName)
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val input = compose.onNodeWithTag("composer-input")
+        val send = compose.onNodeWithTag("composer-send")
+        val circle = compose.onNodeWithTag("composer-send-circle", useUnmergedTree = true)
+        for ((appearance, palette) in listOf(Appearance.light to LinearLight, Appearance.dark to LinearDark)) {
+            compose.runOnIdle {
+                model.changeAppearance(appearance)
+                model.openChat("bot-1", "s-1")
+            }
+            input.assertIsDisplayed()
+            input.performTextClearance()
+            send.assertIsNotEnabled()
+            assertColor(circle, palette.composerSendDisabledBg)
+            captureUxScreenshot("workspace-theme-${appearance.name}-empty")
+            input.performClick().assertIsFocused()
+            input.performTextInput("Status update for visual review")
+            send.assertIsEnabled()
+            assertColor(circle, palette.composerSendBg)
+            captureUxScreenshot("workspace-theme-${appearance.name}-focused")
+        }
+    }
+
     @Test fun widePaiDetailsToggleUsesLocalizedAccessibilityLabels() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]

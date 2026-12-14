@@ -24,8 +24,12 @@ enum LinearStyle {
     static let card = adaptive(dark: 0x141517, light: 0xF7F8F9)
     static let input = adaptive(dark: 0x141517, light: 0xFFFFFF)
     static let raised = adaptive(dark: 0x191A1B, light: 0xF0F1F4)
-    static let hover = raised
+    static let hover = adaptive(dark: 0x181A1D, light: 0xEEF0F3)
     static let selected = adaptive(dark: 0x1F2023, light: 0xE9EBEF)
+    static let selectionBg = adaptive(dark: 0x242630, light: 0xDFE3EC)
+    static let railActiveBg = adaptive(dark: 0x22242D, light: 0xE2E5EE)
+    static let userBubble = adaptive(dark: 0x17181C, light: 0xF2F3F6)
+    static let railActiveFg = adaptive(dark: 0xA4AAFF, light: 0x5E6AD2)
     static let paiAvatar = adaptive(dark: 0x23252A, light: 0xE2E5EA)
     static let paiAvatarSelected = adaptive(dark: 0x2C2E34, light: 0xDCE0E6)
     static let floatingBg = adaptive(dark: 0x1B1C1E, light: 0xFFFFFF)
@@ -37,7 +41,7 @@ enum LinearStyle {
     static let line = adaptive(dark: 0x23252A, light: 0xE4E6EB)
     static let sidebarGuide = adaptive(dark: 0x26282E, light: 0xDFE2E8)
     static let sidebarCount = muted
-    static let lineStrong = adaptive(dark: 0x34343A, light: 0xD2D5DC)
+    static let lineStrong = adaptive(dark: 0x393C44, light: 0xC8CDD6)
     static let hairlineBorder = adaptive(dark: 0xFFFFFF, light: 0x111318, darkAlpha: 0.08, lightAlpha: 0.08)
 
     // Typography ink
@@ -55,11 +59,14 @@ enum LinearStyle {
     static let active = adaptive(dark: 0x7170FF, light: 0x515DC4)
     static let focus = accentFocus
 
-    // Chat composer send / stop / disabled neutral action buttons
-    static let composerSendBg = adaptive(dark: 0xF7F8F8, light: 0x181818)
-    static let composerSendFg = adaptive(dark: 0x0E0F12, light: 0xFFFFFF)
-    static let composerSendDisabledBg = adaptive(dark: 0x303238, light: 0xE1E4EA)
-    static let composerSendDisabledFg = muted
+    // Chat composer
+    static let composerBg = adaptive(dark: 0x111215, light: 0xFFFFFF)
+    static let composerShadow = adaptive(dark: 0x000000, light: 0x0F172A, darkAlpha: 0.28, lightAlpha: 0.05)
+    static let composerSendBg = adaptive(dark: 0x636FE0, light: 0x5E6AD2)
+    static let composerSendFg = Color.white
+    static let composerSendShadow = adaptive(dark: 0x636FE0, light: 0x5E6AD2, darkAlpha: 0.34, lightAlpha: 0.28)
+    static let composerSendDisabledBg = adaptive(dark: 0x23252A, light: 0xE6E8EC)
+    static let composerSendDisabledFg = adaptive(dark: 0x62666D, light: 0x9AA0AA)
     static let composerStopBg = adaptive(dark: 0x2A2C31, light: 0xF2F2F2)
     static let composerStopFg = adaptive(dark: 0xF7F8F8, light: 0x181818)
 
