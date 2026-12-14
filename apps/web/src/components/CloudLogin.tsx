@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronRight, Copy, Terminal } from "lucide-react";
 import { cloudErrorCode, cloudErrorStatus, installedCloudAgents, isCloudConflict, type CloudAgent, type CloudAgentsApi, type CloudCatalog, type CloudEngine, type CloudLoginSession } from "../api/cloudAgents";
+import { loginPoll } from "./loginPoll";
 import { desktop } from "../desktop";
 import { CloudAgentMark } from "./CloudAgentMark";
 import type { Lang } from "../preferences";
@@ -91,7 +92,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
     if (value.status !== "pending") {
       setCallback(""); setCopied(false); setError(""); setSubmitted(false);
     }
-    if (value.status === "completed") {
+    if (value.status === "completed" || value.status === "succeeded") {
       closeLogin();
       props.current.onComplete(value.engine,value.agents);
     } else if (value.status === "pending") setSession(value);
@@ -134,20 +135,26 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
     return () => clearTimeout(timer);
   }, [client,session?.session_id,session?.status,session?.expires_at]);
   useEffect(() => {
+    if (session?.status !== "pending" || pending.current !== session.session_id || submitting || disabled) return;
+    // App already refreshes the catalog on foreground and cloud node updates.
+    if (installedCloudAgents(catalog).some(agent => agent.engine === session.engine && agent.logged_in)) {
+      accept({...session,status:"completed",agents:catalog});
+    }
+  }, [catalog,session,submitting,disabled]);
+
+  useEffect(() => {
     if (session?.status !== "pending" || submitting || disabled) return;
     const value = session;
     const control = new AbortController();
     const current = operation.current;
     const id = session.session_id;
     let delay = 600;
-    let timer: ReturnType<typeof setTimeout>;
-    const alive = () => !control.signal.aborted && current === operation.current;
-    function schedule() { timer = setTimeout(poll,delay); }
-    async function poll() {
-      if (!alive()) return;
-      if (submission.current) { schedule(); return; }
+    const schedule = loginPoll(control.signal, poll);
+    async function poll(signal: AbortSignal) {
+      const alive = () => !signal.aborted && current === operation.current && pending.current === id;
+      if (!alive() || submission.current) return;
       try {
-        const result = await client.getCloudLogin(id,control.signal);
+        const result = await client.getCloudLogin(id,signal);
         if (!alive() || submission.current) return;
         accept(result);
         if (result.status !== "pending") return;
@@ -163,10 +170,10 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
         }
       }
       delay = Math.min(4000,Math.ceil(delay*1.6));
-      schedule();
+      schedule(delay);
     }
-    schedule();
-    return () => { clearTimeout(timer); control.abort(); };
+    schedule(delay);
+    return () => control.abort();
   }, [client,session?.session_id,session?.status,submitting,disabled,lang]);
 
   async function submit() {

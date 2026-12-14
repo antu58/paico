@@ -54,7 +54,8 @@ struct DeviceToolLogin: Codable {
 
     init(session_id: String, node_id: String, tool: String, status: String, flow: String, expires_at: String,
          auth_url: String? = nil, user_code: String? = nil, tools: [DeviceTool]? = nil) {
-        self.session_id = session_id; self.node_id = node_id; self.tool = tool; self.status = status
+        self.session_id = session_id; self.node_id = node_id; self.tool = tool
+        self.status = status == "succeeded" ? "completed" : status
         self.flow = flow; self.expires_at = expires_at; self.auth_url = auth_url; self.user_code = user_code; self.tools = tools
     }
     init(from decoder: Decoder) throws {
@@ -257,6 +258,11 @@ struct RemoteDeviceToolsClient: DeviceToolsClient {
         guard let context, let id = presentation else { return }
         guard let node = context.read(), node.showsDeviceTools else { detach(); return }
         guard context.online() else { bootstrap?.cancel(); bootstrap = nil; close(); return }
+        if let attempt, attempt.session != nil, node.tools?.contains(where: { $0.id == attempt.tool && $0.state == .loggedIn }) == true {
+            attempt.session = nil
+            close()
+            return
+        }
         guard node.tools?.isEmpty != false, !didBootstrap, foreground else { return }
         didBootstrap = true
         bootstrap = Task { [weak self] in

@@ -55,6 +55,7 @@ class DeviceToolsTest {
         val partial = DeviceToolLogin(login().apply { addProperty("user_code", "TEST-1234") })
         assertTrue(partial.hasChallenge); assertNull(partial.challenge)
         assertNull(DeviceToolLogin(challenge(login("completed"))).challenge)
+        assertEquals("completed", DeviceToolLogin(login("succeeded")).status)
         assertEquals(Instant.parse("2030-01-01T00:05:00.123Z").toEpochMilli(),
             DeviceToolLogin(login(expires = "2030-01-01T08:05:00.123456+08:00")).expiry)
         assertNull(DeviceToolLogin(login(expires = "not a date")).expiry)
@@ -118,7 +119,8 @@ class DeviceToolsTest {
             }
         }
         val c = DeviceToolsController(this, this, { now }, { mono }); val id = Any()
-        c.attach(id, DeviceToolsController.Context("desktop", ::nodeFixture, { client }, { tools, _ -> applied = tools }))
+        var current = node()
+        c.attach(id, DeviceToolsController.Context("desktop", { current }, { client }, { tools, _ -> applied = tools }))
         c.begin(id, signedOut); yield()
         assertEquals("TEST-1234", c.code)
         c.setForeground(false); assertNull(c.code); assertEquals(0, cancelCount)
@@ -131,6 +133,12 @@ class DeviceToolsTest {
         c.retry(id); yield(); mode = "completed"
         c.setForeground(false); c.setForeground(true); yield()
         assertEquals(finalTools, applied); assertNull(c.code); assertNull(c.dialog); assertEquals(1, cancelCount)
+        c.begin(id, signedOut); yield()
+        assertNotNull(c.dialog)
+        c.setForeground(false)
+        current = node(finalTools)
+        c.setForeground(true); yield()
+        assertNull(c.dialog); assertEquals(1, cancelCount); assertEquals(2, count)
         c.detach()
     }
 

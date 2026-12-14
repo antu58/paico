@@ -44,7 +44,7 @@ export type CloudLoginSession = {
   session_id: string;
   engine: CloudEngine;
   expires_at: string;
-  status: "pending" | "completed" | "failed" | "expired" | "canceled";
+  status: "pending" | "completed" | "succeeded" | "failed" | "expired" | "canceled";
   flow?: "device_code" | "callback_url";
   auth_url?: string;
   user_code?: string;

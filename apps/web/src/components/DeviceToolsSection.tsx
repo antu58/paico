@@ -2,6 +2,7 @@ import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {ArrowUpRight, Check, Copy, Github, Plug} from "lucide-react";
 import {deviceChallenge, githubAuthorizationPage, type DeviceTool, type DeviceToolsApi, type ToolLogin} from "../api/deviceTools";
 import type {Node} from "../api/models";
+import {loginPoll} from "./loginPoll";
 import {desktop} from "../desktop";
 import type {Lang} from "../preferences";
 import {DialogActions, Modal} from "./overlays";
@@ -52,6 +53,14 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
     return ()=>control.abort();
   },[id,client,available,node.tools?.length]);
 
+  useEffect(()=>{
+    const attempt = active.current;
+    if (attempt?.session && dialog && tools?.some(tool=>tool.id===dialog.id && tool.logged_in)) {
+      attempt.session = undefined;
+      close();
+    }
+  },[tools,dialog]);
+
   function open(tool:DeviceTool) {
     close();
     setDialog(tool);
@@ -59,8 +68,15 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
     const control = new AbortController();
     const attempt = active.current = {control,session:undefined as string|undefined};
     const {signal} = control;
-    let timeout:ReturnType<typeof setTimeout>, next:ReturnType<typeof setTimeout>;
-    signal.addEventListener("abort",()=>{clearTimeout(timeout);clearTimeout(next);},{once:true});
+    let timeout:ReturnType<typeof setTimeout>;
+    signal.addEventListener("abort",()=>clearTimeout(timeout),{once:true});
+    const schedule = loginPoll(signal, async read => {
+      if (!attempt.session) return;
+      try {
+        const result = await client.getDeviceToolLogin(id,attempt.session,read);
+        if (!read.aborted) accept(result);
+      } catch { if (!read.aborted) fail(); }
+    });
     const fail = (expired=false) => {
       if(signal.aborted) return;
       invalidate(); setCode("");
@@ -71,7 +87,7 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
       if (signal.aborted) return;
       if (value.node_id!==id || value.tool!==tool.id || !value.session_id || attempt.session && attempt.session!==value.session_id) return fail();
       attempt.session = value.status==="pending" ? value.session_id : undefined;
-      if (value.status==="completed" && value.tools) {
+      if ((value.status==="completed" || value.status==="succeeded") && value.tools) {
         setResult({base:current.current,tools:value.tools}); close(); return;
       }
       if (value.status!=="pending") return fail(value.status==="expired");
@@ -82,9 +98,7 @@ export function DeviceToolsSection({client,node,lang,offline}:Props) {
       setCode(challenge||"");
       clearTimeout(timeout);
       timeout = setTimeout(()=>fail(true),Math.min(remaining,300000));
-      next = setTimeout(()=>{
-        void client.getDeviceToolLogin(id,value.session_id,signal).then(accept,()=>fail());
-      },challenge?1800:600);
+      schedule(challenge?1800:600);
     };
     void client.startDeviceToolLogin(id,tool.id).then(value=>{
       // A delayed start must not orphan a session after navigation.

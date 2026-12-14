@@ -3,6 +3,7 @@ package com.skiff.mobile
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -98,6 +99,23 @@ class CloudPreferencesUiTest {
             assertEquals(grid, first.top == second.top)
             if (wide) assertEquals(if (grid) 275f else 440f, (first.right - first.left).value, 1f)
             if (!grid) assertEquals(first.left, compose.onNodeWithTag("cloud-sign-out").getUnclippedBoundsInRoot().left)
+        }
+    }
+
+    @Test fun codexDialogDismissesAfterForegroundReturn() {
+        val state = model
+        for ((language, theme) in listOf(Language.en to Appearance.light, Language.zh to Appearance.dark)) {
+            enter(CloudPreviewMode.Onboarding, language, theme)
+            waitForTag("cloud-engine-codex")
+            compose.onNodeWithTag("cloud-engine-codex").performClick()
+            waitForTag("cloud-device-code")
+            captureUxScreenshot("codex-pending-${theme.name}")
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(10_000) { state.workspace.cloudSetup?.loggedInCount == 1 }
+            compose.onNodeWithTag("cloud-browser").assertDoesNotExist()
+            compose.onNodeWithTag("cloud-next").assertIsEnabled()
+            captureUxScreenshot("codex-signed-in-${theme.name}")
         }
     }
 

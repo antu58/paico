@@ -47,6 +47,28 @@ it.each(["node-cloud","node-mac"])("isolates and cancels a pending authorization
   expect((await client.listDeviceTools(other)).tools[0].logged_in).toBe(other==="node-cloud");
 });
 
+it("resumes the GitHub challenge once and closes without canceling the completed session",async()=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;
+  const get=client.getDeviceToolLogin.bind(client);
+  const read=vi.spyOn(client,"getDeviceToolLogin").mockImplementation(async (node,id)=>{
+    await get(node,id); await get(node,id);
+    return {...await get(node,id),status:"succeeded"};
+  });
+  const cancel=vi.spyOn(client,"cancelDeviceToolLogin");
+  await act(async()=>root.render(<DeviceToolsSection node={node} client={client} lang="en"/>));
+  await act(async()=>host.querySelector("button")!.click());
+  await act(async()=>{
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(read).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(host.textContent).toContain("@octocat");
+});
+
 it("cancels a delayed start on unmount, and refuses other origins and URL parameters",async()=>{
   const client=createPreviewApi(localStorage,0);
   const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;

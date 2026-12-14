@@ -2,6 +2,28 @@ import XCTest
 import UIKit
 
 final class SkiffUITests: XCTestCase {
+    @MainActor func testCodexSheetDismissesAfterForegroundReturn() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for (language, theme) in [("en", "light"), ("zh", "dark")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-onboarding"]
+            app.launch()
+            let codex = app.buttons["cloud-engine-codex"]
+            XCTAssertTrue(codex.waitForExistence(timeout: 10))
+            codex.tap()
+            let browser = app.buttons["cloud-browser"]
+            XCTAssertTrue(browser.waitForExistence(timeout: 5))
+            screenshot("Codex pending " + theme)
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            XCTAssertTrue(browser.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["cloud-next"].isEnabled)
+            screenshot("Codex signed in " + theme)
+            app.terminate()
+        }
+    }
+
     @MainActor func testCloudOnboardingAndManagementMatrix() {
         continueAfterFailure = false
         let app = XCUIApplication()

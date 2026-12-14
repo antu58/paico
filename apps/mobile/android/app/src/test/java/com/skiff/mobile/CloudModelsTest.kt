@@ -4,7 +4,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,6 +36,65 @@ class CloudModelsTest {
     }
 
     private fun newRepo(mode: CloudPreviewMode) = Repository(PreviewEndpoint(true, cloudMode = mode), "preview@example.invalid")
+
+    private suspend fun CoroutineScope.pending(repo: Repository, engine: CloudEngine): CloudLoginState {
+        val state = CloudLoginState(repo, this) { true }
+        state.start(engine, { state.accept(it) { _, _ -> fail() } }, { fail() }, { fail() })
+        withTimeout(1_000) { while (state.busy) yield() }
+        assertNotNull(state.session)
+        return state
+    }
+
+    @Test fun codexResumeReadsImmediatelyAndCompletesOnceWithCatalog() = runBlocking {
+        val repo = newRepo(CloudPreviewMode.Onboarding)
+        val state = pending(repo, CloudEngine.Codex)
+        val id = requireNotNull(state.session).id
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            state.poll({ fail() }, { fail() }, { fail() })
+        }.cancelAndJoin()
+        repeat(2) { repo.cloudLogin(id) }
+        var receipts = 0
+        fun complete(engine: CloudEngine, catalog: CloudCatalog?) {
+            assertEquals(CloudEngine.Codex, engine)
+            assertEquals(engine, catalog?.loggedIn?.single()?.engine)
+            receipts++
+        }
+        withTimeout(1_000) {
+            state.poll({ state.accept(it, ::complete) }, { fail() }, { fail() })
+        }
+        state.reconcile(repo.cloudAgents(), ::complete)
+        assertEquals(1, receipts)
+        assertFalse(state.usable())
+        assertNull(state.session)
+    }
+
+    @Test fun callbackAndCatalogRespectThePendingEngineAndTerminalStatus() = runBlocking {
+        val repo = newRepo(CloudPreviewMode.Onboarding)
+        val agy = pending(repo, CloudEngine.Agy)
+        agy.submit("demo", { result ->
+            agy.accept(result) { engine, catalog -> assertEquals(engine, catalog?.loggedIn?.single()?.engine) }
+        }, { fail() }, { fail() })
+        withTimeout(1_000) { while (agy.busy) yield() }
+        assertFalse(agy.usable())
+        for (status in listOf("failed", "expired", "canceled", "succeeded")) {
+            val state = pending(repo, CloudEngine.Codex)
+            state.reconcile(repo.cloudAgents()) { _, _ -> fail("Agy is not Codex") }
+            val wire = requireNotNull(state.session).wire().apply { addProperty("status", status) }
+            var refresh = false
+            state.accept(CloudLoginSession.from(wire)) { _, catalog -> refresh = catalog == null }
+            assertEquals(status == "succeeded", refresh)
+            assertEquals(!refresh, state.usable())
+            assertEquals(!refresh, state.issue != null)
+        }
+        val resumed = pending(repo, CloudEngine.Codex)
+        val id = requireNotNull(resumed.session).id
+        repeat(3) { repo.cloudLogin(id) }
+        resumed.reconcile(repo.cloudAgents()) { engine, catalog ->
+            assertTrue(catalog!!.loggedIn.any { it.engine == engine })
+        }
+        assertFalse(resumed.usable())
+        resumed.accept(repo.cloudLogin(id)) { _, _ -> fail() }
+    }
 
     @Test fun workspaceProjectionKeepsAbsentCloudSetupAndClearsExplicitNull() = runBlocking {
         val initial = newRepo(CloudPreviewMode.Onboarding).load()

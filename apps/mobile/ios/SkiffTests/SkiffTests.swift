@@ -129,6 +129,96 @@ final class ChatDeviceFilesTests: XCTestCase {
 }
 
 final class CloudPreferencesTests: XCTestCase {
+    @MainActor private func pendingLogin(_ engine: CloudEngine, client: PreviewCloudClient) async throws -> CloudLoginState {
+        let flow = CloudLoginState()
+        flow.start(engine, client: client, usable: { true }, accept: { value in
+            flow.accept(value) { _, _ in XCTFail("Unexpected completion") }
+        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        while flow.busy { await Task.yield() }
+        XCTAssertNotNil(flow.session)
+        return flow
+    }
+
+    @MainActor func testCodexResumeReadsImmediatelyAndCompletesOnceWithCatalog() async throws {
+        let client = PreviewCloudClient(.onboarding)
+        let flow = try await pendingLogin(.codex, client: client)
+        let pending = try XCTUnwrap(flow.session)
+        let started = expectation(description: "Polling in foreground")
+        let initial = Task {
+            await flow.poll(client: client, usable: { started.fulfill(); return true }, accept: { _ in XCTFail() },
+                            modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        }
+        await fulfillment(of: [started], timeout: 1)
+        initial.cancel()
+        await initial.value
+        // The next read observes authorization completed while the app was inactive.
+        for _ in 0..<2 { _ = try await client.cloudLogin(pending.session_id) }
+        var receipts = 0
+        func complete(_ engine: CloudEngine, _ catalog: CloudCatalog?) {
+            XCTAssertEqual(engine, .codex)
+            XCTAssertEqual(catalog?.loggedIn.map(\.engine), [.codex])
+            receipts += 1
+        }
+        let start = ContinuousClock.now
+        await flow.poll(client: client, usable: { true }, accept: { flow.accept($0, completed: complete) },
+                        modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+        XCTAssertFalse(flow.isOpen)
+        XCTAssertNil(flow.session)
+        flow.reconcile(client.catalog, completed: complete)
+        XCTAssertEqual(receipts, 1)
+    }
+
+    @MainActor func testCloudLoginReconcilesOnlyPendingEngineAndAcceptsSucceeded() async throws {
+        let client = PreviewCloudClient(.onboarding)
+        let flow = try await pendingLogin(.codex, client: client)
+        let id = try XCTUnwrap(flow.session?.session_id)
+        flow.reconcile(client.catalog) { _, _ in XCTFail() }
+        let wire = MockProtocol.json(["session_id": id, "engine": "codex", "status": "succeeded", "expires_at": ""])
+        let success = try JSONDecoder().decode(CloudLoginSession.self, from: wire)
+        var refresh = false
+        flow.accept(success) { engine, catalog in refresh = engine == .codex && catalog == nil }
+        XCTAssertTrue(refresh)
+        XCTAssertFalse(flow.isOpen)
+
+        let resumed = try await pendingLogin(.codex, client: client)
+        let pending = try XCTUnwrap(resumed.session)
+        for _ in 0..<3 { _ = try await client.cloudLogin(pending.session_id) }
+        var signedIn: [CloudEngine] = []
+        resumed.reconcile(client.catalog) { _, catalog in signedIn = catalog?.loggedIn.map(\.engine) ?? [] }
+        XCTAssertEqual(signedIn, [.codex])
+        XCTAssertFalse(resumed.isOpen)
+        resumed.accept(pending) { _, _ in XCTFail() }
+        XCTAssertNil(resumed.session)
+    }
+
+    @MainActor func testAgyCallbackAndNonSuccessLoginStates() async throws {
+        let client = PreviewCloudClient(.onboarding)
+        let flow = try await pendingLogin(.agy, client: client)
+        var signedIn = false
+        flow.submit("demo", client: client, usable: { true }, accept: { value in
+            flow.accept(value) { engine, catalog in signedIn = catalog?.loggedIn.first?.engine == engine && engine == .agy }
+        }, modeChanged: { XCTFail() }, expiredIdentity: { XCTFail() })
+        while flow.busy { await Task.yield() }
+        XCTAssertTrue(signedIn)
+        XCTAssertFalse(flow.isOpen)
+        for status in [CloudLoginSession.Status.failed, .expired, .canceled] {
+            let attempt = try await pendingLogin(.codex, client: client)
+            attempt.reconcile(client.catalog) { _, _ in XCTFail("Agy is not Codex") }
+            var next = try XCTUnwrap(attempt.session)
+            next.status = status
+            attempt.accept(next) { _, _ in XCTFail() }
+            XCTAssertTrue(attempt.isOpen)
+            XCTAssertNotNil(attempt.issue)
+            XCTAssertNil(attempt.session)
+        }
+        let canceled = try await pendingLogin(.codex, client: client)
+        var late = try XCTUnwrap(canceled.session)
+        canceled.close(client: client, usable: { true })
+        late.status = .completed
+        canceled.accept(late) { _, _ in XCTFail() }
+    }
+
     func testFutureLoginIsDecodedWithoutExposingAuthorizationMaterial() throws {
         let wire = MockProtocol.json(["session_id": "private-session", "engine": "next-cli", "status": "pending",
             "expires_at": "2027-01-01T00:00:00Z", "flow": "device_code", "auth_url": "https://example.invalid/authorize",

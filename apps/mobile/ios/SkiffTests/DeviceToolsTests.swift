@@ -174,6 +174,9 @@ final class DeviceToolsTests: XCTestCase {
         var polls = 0
         var cancels = 0
         let final = [DeviceTool.preview(.loggedIn)]
+        let success = try JSONEncoder().encode(login(status: "succeeded", tools: final))
+        XCTAssertEqual(try JSONDecoder().decode(DeviceToolLogin.self, from: success).status, "completed")
+        var current = node()
         var written: [DeviceTool]?
         let client = Client { route in
             switch route {
@@ -188,7 +191,7 @@ final class DeviceToolsTests: XCTestCase {
         }
         let controller = DeviceToolsController(now: { now }, monotonic: { monotonic })
         let id = UUID()
-        controller.attach(id, context: .init(node: "desktop", read: { self.node() }, online: { true }, client: { client },
+        controller.attach(id, context: .init(node: "desktop", read: { current }, online: { true }, client: { client },
             apply: { tools, _ in written = tools }))
         controller.begin(id, .preview(.loggedOut))
         await eventually { controller.code == "TEST-1234" }
@@ -207,6 +210,12 @@ final class DeviceToolsTests: XCTestCase {
         controller.setForeground(false); controller.setForeground(true)
         await eventually { written == final }
         XCTAssertNil(controller.code); XCTAssertNil(controller.dialog); XCTAssertEqual(cancels, 1)
+        controller.begin(id, .preview(.loggedOut))
+        await eventually { controller.code != nil }
+        controller.setForeground(false)
+        current.tools = final
+        controller.setForeground(true)
+        XCTAssertNil(controller.dialog); XCTAssertEqual(cancels, 1); XCTAssertEqual(polls, 2)
         controller.detach()
     }
 }

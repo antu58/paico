@@ -75,7 +75,7 @@ struct CloudPanel: View {
         }
         .sheet(item: $login) { target in
             if let catalog, let account = state.workspace.account?.user_id {
-                CloudLoginSheet(client: state.cloudClient, installed: catalog.installed.filter { !$0.logged_in },
+                CloudLoginSheet(client: state.cloudClient, catalog: catalog,
                     initialEngine: target.engine, preview: state.preview,
                     canUseClient: { state.workspace.account?.user_id == account },
                     expiredIdentity: { state.cloudSessionExpired() },
@@ -84,9 +84,14 @@ struct CloudPanel: View {
                         preferred = engine
                         mutation += 1
                         error = nil
-                        apply(next, resetChoices: step == 1 && onboarding)
-                        state.applyCloudReceipt(next.setup, account: account)
                         login = nil
+                        if let next {
+                            apply(next, resetChoices: step == 1 && onboarding)
+                            state.applyCloudReceipt(next.setup, account: account)
+                        } else {
+                            refresh += 1
+                            state.refreshCloudWorkspace()
+                        }
                     }, modeChanged: {
                         login = nil
                         state.refreshCloudWorkspace()
@@ -433,7 +438,7 @@ private struct CloudModelFields: View {
     }
 }
 
-@MainActor private final class CloudLoginState: ObservableObject {
+@MainActor final class CloudLoginState: ObservableObject {
     enum Issue { case failed, expired, canceled, callback, network }
     @Published private(set) var engine: CloudEngine?
     @Published private(set) var session: CloudLoginSession?
@@ -442,13 +447,15 @@ private struct CloudModelFields: View {
     @Published private(set) var issue: Issue?
     private var closed = false
     var isOpen: Bool { !closed }
+    private var pollingStarted = false
     private var polls = 0
     private var networkFailures = 0
 
     func start(_ engine: CloudEngine, client: any CloudClient, usable: @escaping () -> Bool,
                accept: @escaping (CloudLoginSession) async -> Void, modeChanged: @escaping () -> Void, expiredIdentity: @escaping () -> Void) {
-        guard !closed, !busy, usable() else { return }
+        guard !closed, !busy, session == nil, usable() else { return }
         self.engine = engine
+        pollingStarted = false
         issue = nil; session = nil; busy = true; submitted = false; polls = 0; networkFailures = 0
         // Let an in-flight start return its ID even if the sheet is closed before the reply.
         Task {
@@ -469,25 +476,45 @@ private struct CloudModelFields: View {
         }
     }
 
-    func update(_ next: CloudLoginSession) {
-        guard !closed else { return }
+    func accept(_ next: CloudLoginSession, completed: (CloudEngine, CloudCatalog?) -> Void) {
+        guard !closed, next.engine == engine, session == nil || session?.session_id == next.session_id else { return }
         networkFailures = 0
         session = next.status == .pending ? next : nil
         switch next.status {
-        case .pending, .completed: break
+        case .pending: break
+        case .completed:
+            closed = true
+            completed(next.engine, next.agents)
         case .expired: issue = .expired
         case .canceled: issue = .canceled
         case .failed: issue = .failed
         }
     }
 
+    // The workspace may refresh before the login GET returns (e.g. after Safari).
+    func reconcile(_ catalog: CloudCatalog, completed: (CloudEngine, CloudCatalog?) -> Void) {
+        guard !closed, !busy, let pending = session,
+              catalog.loggedIn.contains(where: { $0.engine == pending.engine }) else { return }
+        closed = true
+        session = nil
+        completed(pending.engine, catalog)
+    }
+
     func poll(client: any CloudClient, usable: () -> Bool, accept: (CloudLoginSession) async -> Void, modeChanged: () -> Void, expiredIdentity: () -> Void) async {
+        guard !Task.isCancelled, session != nil else { return }
+        // SwiftUI cancels this task when inactive. Only a restart skips the first delay.
+        var resuming = pollingStarted
+        pollingStarted = true
         while !Task.isCancelled, !closed, usable(), let previous = session, let id = previous.pendingID {
             let wait = networkFailures > 0 ? min(15, 2 << min(networkFailures, 3)) : (polls < 5 ? 2 : 4)
-            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
-            guard !closed, usable(), session?.pendingID == id else { return }
+            let immediate = resuming
+            resuming = false
+            if !immediate {
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            }
+            guard !Task.isCancelled, !closed, usable(), session?.pendingID == id else { return }
             guard !busy else { continue }
-            if let deadline = previous.deadline, deadline <= .now {
+            if !immediate, let deadline = previous.deadline, deadline <= .now {
                 session = nil; issue = .expired
                 _ = try? await client.cancelCloudLogin(id)
                 return
@@ -495,7 +522,7 @@ private struct CloudModelFields: View {
             do {
                 polls += 1
                 let next = try await client.cloudLogin(id)
-                guard !Task.isCancelled, !closed, !busy, session?.pendingID == id else { continue }
+                guard !Task.isCancelled, !closed, !busy, usable(), session?.pendingID == id else { continue }
                 await accept(next)
             } catch SkiffError.expired {
                 if usable() { expiredIdentity() }; return
@@ -556,12 +583,12 @@ private struct CloudLoginSheet: View {
     @FocusState private var callbackFocused: Bool
     @State private var copied = false
     let client: any CloudClient
-    let installed: [CloudAgent]
+    let catalog: CloudCatalog
     let initialEngine: CloudEngine?
     let preview: Bool
     let canUseClient: () -> Bool
     let expiredIdentity: () -> Void
-    let completed: (CloudEngine, CloudCatalog) -> Void
+    let completed: (CloudEngine, CloudCatalog?) -> Void
     let modeChanged: () -> Void
 
     var body: some View {
@@ -569,6 +596,7 @@ private struct CloudLoginSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if flow.engine == nil {
+                        let installed = catalog.installed.filter { !$0.logged_in }
                         CloudAgentTiles(agents: installed, layout: .init(width: 0, agentCount: installed.count)) { start($0.engine) }
                     } else if let session = flow.session {
                         if let url = session.browserURL {
@@ -623,17 +651,23 @@ private struct CloudLoginSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("取消", "Cancel"), systemImage: "xmark") { dismiss() }
-                    .accessibilityIdentifier("cloud-cancel-login")
+                Button(p.text("取消", "Cancel"), systemImage: "xmark") {
+                    flow.close(client: client, usable: canUseClient)
+                    dismiss()
+                }
+                .accessibilityIdentifier("cloud-cancel-login")
             }
         }
         .skiffSheetNavigation()
         .foregroundStyle(SkiffTheme.ink)
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .overlay { if phase != .active { SkiffTheme.canvas.ignoresSafeArea() } }
-        .task { if let initialEngine { start(initialEngine) } }
+        .task { if let initialEngine, flow.engine == nil { start(initialEngine) } }
         .task(id: phase == .active ? flow.session?.pendingID : nil) {
             if phase == .active { await flow.poll(client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity) }
+        }
+        .onChange(of: phase == .active && !flow.busy && catalog.loggedIn.contains { $0.engine == flow.session?.engine }) { _, signedIn in
+            if signedIn && canUseClient() { flow.reconcile(catalog, completed: completed) }
         }
         .onDisappear { callback = ""; flow.close(client: client, usable: canUseClient) }
     }
@@ -675,21 +709,7 @@ private struct CloudLoginSheet: View {
     private func accept(_ next: CloudLoginSession) async {
         guard flow.isOpen, canUseClient() else { return }
         if next.status != .pending || next.flow != .callback_url { callback = "" }
-        guard next.status == .completed else { flow.update(next); return }
-        do {
-            let catalog: CloudCatalog
-            if let agents = next.agents { catalog = agents } else { catalog = try await client.cloudAgents() }
-            guard flow.isOpen, canUseClient() else { return }
-            flow.update(next)
-            completed(next.engine, catalog)
-        } catch SkiffError.expired {
-            if canUseClient() { expiredIdentity() }
-        } catch {
-            guard !Task.isCancelled, flow.isOpen else { return }
-            var failed = next
-            failed.status = .failed
-            flow.update(failed)
-        }
+        flow.accept(next, completed: completed)
     }
 
     private func message(_ issue: CloudLoginState.Issue) -> String {

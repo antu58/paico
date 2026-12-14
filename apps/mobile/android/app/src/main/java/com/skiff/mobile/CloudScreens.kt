@@ -35,7 +35,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
@@ -174,8 +176,9 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
         })
 
     draft.login?.let { target ->
+        val catalog = draft.catalog ?: return@let
         key(target) {
-            CloudLoginDialog(model, repo, draft.catalog?.installed.orEmpty().filterNot { it.loggedIn }, target.engine,
+            CloudLoginDialog(model, repo, catalog, target.engine,
                 dismiss = { draft.login = null }, modeChanged = {
                     draft.login = null
                     model.refreshCloudWorkspace()
@@ -185,9 +188,14 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
                 draft.mutation++
                 draft.error = null
                 draft.preferred = engine
-                draft.apply(next, onboarding, resetChoices = onboarding && draft.step == 1)
                 draft.login = null
-                model.applyCloudReceipt(repo, next.setup)
+                if (next != null) {
+                    draft.apply(next, onboarding, resetChoices = onboarding && draft.step == 1)
+                    model.cloudScope.launch { model.applyCloudReceipt(repo, next.setup) }
+                } else {
+                    draft.refresh++
+                    model.refreshCloudWorkspace()
+                }
             }
         }
     }
@@ -377,7 +385,7 @@ private fun ModelOption(label: String, value: String, tag: String, enabled: Bool
     }
 }
 
-private class CloudLoginState(private val repo: Repository, private val scope: CoroutineScope, private val active: () -> Boolean) {
+internal class CloudLoginState(private val repo: Repository, private val scope: CoroutineScope, private val active: () -> Boolean) {
     enum class Issue { Failed, Expired, Canceled, Callback, Network }
     var engine by mutableStateOf<CloudEngine?>(null)
         private set
@@ -390,12 +398,14 @@ private class CloudLoginState(private val repo: Repository, private val scope: C
     var issue by mutableStateOf<Issue?>(null)
         private set
     private var closed = false
+    private var pollingStarted = false
     private var polls = 0
     private var networkFailures = 0
 
     fun start(engine: CloudEngine, accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
-        if (closed || busy || !active()) return
+        if (closed || busy || session != null || !active()) return
         this.engine = engine
+        pollingStarted = false
         busy = true; submitted = false; issue = null; session = null; polls = 0; networkFailures = 0
         // If the dialog leaves during POST, retrieve its session ID so it can still be canceled.
         scope.launch {
@@ -414,10 +424,15 @@ private class CloudLoginState(private val repo: Repository, private val scope: C
         }
     }
 
-    fun update(next: CloudLoginSession) {
-        if (closed) return
+    fun accept(next: CloudLoginSession, completed: (CloudEngine, CloudCatalog?) -> Unit) {
+        if (!usable() || next.engine != engine || (session != null && session?.id != next.id)) return
         networkFailures = 0
         session = next.takeIf { it.status == CloudLoginSession.Status.Pending }
+        if (next.status == CloudLoginSession.Status.Completed) {
+            closed = true
+            completed(next.engine, next.agents)
+            return
+        }
         issue = when (next.status) {
             CloudLoginSession.Status.Failed -> Issue.Failed
             CloudLoginSession.Status.Expired -> Issue.Expired
@@ -426,17 +441,31 @@ private class CloudLoginState(private val repo: Repository, private val scope: C
         }
     }
 
-    fun receiptUnavailable() { if (!closed) issue = Issue.Network }
+    // A foreground or SSE refresh can observe the new login before the session GET.
+    fun reconcile(catalog: CloudCatalog, completed: (CloudEngine, CloudCatalog?) -> Unit) {
+        val pending = session ?: return
+        if (!usable() || busy || catalog.loggedIn.none { it.engine == pending.engine }) return
+        closed = true
+        session = null
+        completed(pending.engine, catalog)
+    }
     fun usable() = !closed && active()
 
     suspend fun poll(accept: suspend (CloudLoginSession) -> Unit, modeChanged: () -> Unit, expired: () -> Unit) {
+        if (session == null) return
+        var resuming = pollingStarted
+        pollingStarted = true
         while (usable()) {
             val previous = session ?: return
             val id = previous.pendingId ?: return
-            delay(if (networkFailures > 0) minOf(15_000L, 2_000L shl minOf(networkFailures, 3)) else if (polls < 5) 2_000L else 4_000L)
+            val immediate = resuming
+            resuming = false
+            if (!immediate) {
+                delay(if (networkFailures > 0) minOf(15_000L, 2_000L shl minOf(networkFailures, 3)) else if (polls < 5) 2_000L else 4_000L)
+            }
             if (!usable() || session?.pendingId != id) return
             if (busy) continue
-            if (previous.expiresAt <= Instant.now()) {
+            if (!immediate && previous.expiresAt <= Instant.now()) {
                 session = null; issue = Issue.Expired
                 scope.launch { cancel(id) }
                 return
@@ -444,6 +473,7 @@ private class CloudLoginState(private val repo: Repository, private val scope: C
             try {
                 polls++
                 val next = repo.cloudLogin(id)
+                currentCoroutineContext().ensureActive()
                 if (usable() && !busy && session?.pendingId == id) accept(next)
             } catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { expired(); return }
@@ -496,8 +526,9 @@ private class CloudLoginState(private val repo: Repository, private val scope: C
 }
 
 @Composable
-private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<CloudAgent>, initialEngine: CloudEngine?,
-                             dismiss: () -> Unit, modeChanged: () -> Unit, completed: suspend (CloudEngine, CloudCatalog) -> Unit) {
+private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCatalog, initialEngine: CloudEngine?,
+                             dismiss: () -> Unit, modeChanged: () -> Unit, completed: (CloudEngine, CloudCatalog?) -> Unit) {
+    val agents = catalog.installed.filterNot { it.loggedIn }
     val state = remember(repo) { CloudLoginState(repo, model.cloudScope) { model.cloudRepository === repo } }
     val context = LocalContext.current
     val clipboard = remember(context) { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
@@ -513,20 +544,8 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
     suspend fun accept(next: CloudLoginSession) {
         if (!state.usable()) return
         if (next.status != CloudLoginSession.Status.Pending || next.flow != CloudLoginSession.Flow.CallbackUrl) callback = ""
-        if (next.status != CloudLoginSession.Status.Completed) {
-            if (next.deviceCode == null) clearClip()
-            state.update(next)
-            return
-        }
-        clearClip()
-        val catalog = try { next.agents ?: repo.cloudAgents() }
-        catch (e: CancellationException) { throw e }
-        catch (_: SessionExpired) { expired(); return }
-        catch (_: Exception) { state.update(next); state.receiptUnavailable(); return }
-        if (state.usable()) {
-            state.update(next)
-            completed(next.engine, catalog)
-        }
+        if (next.deviceCode == null) clearClip()
+        state.accept(next, completed)
     }
     fun start(engine: CloudEngine) {
         callback = ""; clearClip()
@@ -537,8 +556,12 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
     LaunchedEffect(state, state.session?.pendingId, model.foreground) {
         if (model.foreground) state.poll(::accept, modeChanged, expired)
     }
+    LaunchedEffect(catalog, state.session?.pendingId, state.busy, model.foreground) {
+        if (model.foreground) state.reconcile(catalog, completed)
+    }
     LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
+    fun cancel() { state.close(); dismiss() }
+    Dialog(onDismissRequest = ::cancel, properties = DialogProperties(usePlatformDefaultWidth = false,
         securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn)) {
         ToastDialogHost()
         Surface(Modifier.widthIn(max = 510.dp).fillMaxWidth(0.92f), shape = LinearTokens.floating,
@@ -549,7 +572,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
                     title = { Text(state.engine?.title ?: model.t("添加可用 Agent", "Add an agent")) },
                     containerColor = linear.floating,
                     navigationIcon = {
-                        LinearIconAction("×", model.t("取消", "Cancel"), modifier = Modifier.testTag("cloud-cancel-login"), onClick = dismiss)
+                        LinearIconAction("×", model.t("取消", "Cancel"), modifier = Modifier.testTag("cloud-cancel-login"), onClick = ::cancel)
                     }
                 )
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),

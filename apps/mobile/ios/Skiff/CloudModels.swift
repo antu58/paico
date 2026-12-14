@@ -171,7 +171,18 @@ struct CloudLoginSession: Decodable, CustomStringConvertible {
     // Keep session IDs, links, codes and instructions out of diagnostic interpolation.
     var description: String { "CloudLoginSession(\(status.rawValue))" }
 
-    enum Status: String, Decodable { case pending, completed, failed, expired, canceled }
+    enum Status: String, Decodable {
+        case pending, completed, failed, expired, canceled
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            let raw = try value.decode(String.self)
+            guard let status = Self(rawValue: raw == "succeeded" ? "completed" : raw) else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown login status")
+            }
+            self = status
+        }
+    }
     enum Flow: String, Decodable { case device_code, callback_url }
     struct Instructions: Decodable { let zh: String; let en: String }
 

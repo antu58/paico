@@ -61,7 +61,7 @@ internal class DeviceToolLogin(private val row: JsonObject) {
     val session = row.toolString("session_id").orEmpty()
     val node = row.toolString("node_id").orEmpty()
     val tool = row.toolString("tool").orEmpty()
-    val status = row.toolString("status").orEmpty()
+    val status = row.toolString("status").orEmpty().let { if (it == "succeeded") "completed" else it }
     val flow = row.toolString("flow").orEmpty()
     val expiry: Long? get() = row.toolString("expires_at")?.takeIf(expiryPattern::matches)?.let {
         runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
@@ -179,6 +179,12 @@ internal class DeviceToolsController(
         val id = presentation ?: return
         val node = context.read()?.takeIf { it.showsDeviceTools } ?: return detach()
         if (!node.online) { bootstrap?.cancel(); bootstrap = null; close(); return }
+        val pending = attempt
+        if (pending?.session != null && node.tools.any { it.id == pending.tool && it.state == DeviceTool.State.LoggedIn }) {
+            pending.session = null
+            close()
+            return
+        }
         if (node.tools.isNotEmpty() || didBootstrap || !foreground) return
         didBootstrap = true
         bootstrap = scope.launch {

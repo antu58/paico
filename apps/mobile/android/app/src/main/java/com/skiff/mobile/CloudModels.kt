@@ -156,7 +156,9 @@ internal class CloudLoginSession(
     companion object {
         fun validCallback(text: String) = text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= 8192
         fun from(row: JsonObject): CloudLoginSession {
-            val status = Status.entries.firstOrNull { it.wire == row.str("status") } ?: throw CloudFailure(CloudCode.Unavailable)
+            val raw = row.str("status")
+            val status = if (raw == "succeeded") Status.Completed
+                else Status.entries.firstOrNull { it.wire == raw } ?: throw CloudFailure(CloudCode.Unavailable)
             val engine = CloudEngine.from(row.str("engine")) ?: throw CloudFailure(CloudCode.Unavailable)
             val deadline = runCatching { Instant.parse(row.str("expires_at")) }.getOrNull() ?: throw CloudFailure(CloudCode.Unavailable)
             val id = row.str("session_id").takeIf(cloudSessionId::matches) ?: throw CloudFailure(CloudCode.Unavailable)

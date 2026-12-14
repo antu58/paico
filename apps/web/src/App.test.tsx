@@ -284,6 +284,87 @@ describe("personal Cloud Computer", () => {
     Reflect.deleteProperty(navigator,"clipboard");
   });
 
+  it("replaces a stalled Codex read once on browser return and applies the success receipt",async()=>{
+    const fixture = useCloudFixture("onboarding");
+    const get = fixture.getCloudLogin.bind(fixture);
+    const read = vi.spyOn(fixture,"getCloudLogin")
+      .mockImplementationOnce(()=>new Promise(()=>{}))
+      .mockImplementationOnce(async id=>{
+        await get(id); await get(id);
+        return {...await get(id),status:"succeeded"};
+      });
+    const cancel = vi.spyOn(fixture,"cancelCloudLogin");
+    await render(); await signIn("Codex"); await advance(610);
+    const stale = read.mock.calls[0][1];
+    await act(async()=>{
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    await advance(1);
+    expect(stale?.aborted).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(host.querySelector(".cloud-login-card")).toBeNull();
+    expect(host.querySelector(".cloud-agent-tile.is-signed strong")?.textContent).toBe("Codex");
+    expect(button("Next").disabled).toBe(false);
+    await act(async()=>{window.dispatchEvent(new Event("focus"));});
+    await advance(5000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Agy callback field on return and accepts the submission receipt",async()=>{
+    const fixture = useCloudFixture("onboarding");
+    const start = fixture.startCloudLogin.bind(fixture), get = fixture.getCloudLogin.bind(fixture);
+    // Unlike the generic web preview, the runtime offers Agy a callback flow.
+    vi.spyOn(fixture,"startCloudLogin").mockImplementation(async engine=>({...await start(engine),flow:"callback_url"}));
+    vi.spyOn(fixture,"getCloudLogin").mockImplementation(async id=>({...await get(id),flow:"callback_url"}));
+    const submit = vi.spyOn(fixture,"submitCloudLogin").mockImplementation(async id=>{
+      await get(id);
+      return {...await get(id),status:"succeeded"};
+    });
+    await render(); await signIn("Agy");
+    await act(async()=>{window.dispatchEvent(new Event("focus"));});
+    await advance(1);
+    await typeText(host.querySelector<HTMLInputElement>(".cloud-callback-input")!,"preview-code");
+    await click(button("Submit"));
+    expect(submit).toHaveBeenCalledOnce();
+    expect(host.querySelector(".cloud-login-card")).toBeNull();
+    expect(host.querySelector(".cloud-agent-tile.is-signed strong")?.textContent).toBe("Agy");
+  });
+
+  it("closes Add agent when the refreshed catalog confirms the pending engine",async()=>{
+    const fixture = useCloudFixture("personal");
+    const get = fixture.getCloudLogin.bind(fixture);
+    const read = vi.spyOn(fixture,"getCloudLogin").mockImplementation(()=>new Promise(()=>{}));
+    const cancel = vi.spyOn(fixture,"cancelCloudLogin");
+    const start = vi.spyOn(fixture,"startCloudLogin");
+    await render(); await cloudDevice(); await click(button("Add agent")); await signIn("Cursor CLI");
+    await advance(610);
+    expect(read).toHaveBeenCalledOnce();
+    const {session_id} = await start.mock.results[0].value;
+    await act(async()=>{
+      await get(session_id); await get(session_id); await get(session_id);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await advance(1);
+    expect(read.mock.calls[0][1]?.aborted).toBe(true);
+    expect(document.querySelector(".cloud-modal")).toBeNull();
+    expect(host.querySelector(".cloud-signed-in-list")?.textContent).toContain("Cursor CLI");
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it.each(["failed","expired","canceled"] as const)("keeps a %s login open for retry on return",async status=>{
+    const fixture = useCloudFixture("onboarding");
+    const get = fixture.getCloudLogin.bind(fixture);
+    vi.spyOn(fixture,"getCloudLogin").mockImplementation(async id=>({...await get(id),status}));
+    await render(); await signIn("Codex");
+    await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+    await advance(1);
+    expect(button("Retry")).toBeTruthy();
+    expect(button("Next").disabled).toBe(true);
+    expect(host.querySelector(".cloud-device-code")).toBeNull();
+  });
+
   it("cancels active login, stops reads on leaving, and cancels a late start response",async()=>{
     const fixture = useCloudFixture("onboarding");
     const cancel = vi.spyOn(fixture,"cancelCloudLogin"), read = vi.spyOn(fixture,"getCloudLogin");

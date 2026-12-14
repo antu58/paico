@@ -15,7 +15,7 @@ export type ToolLogin = {
   session_id: string;
   node_id: string;
   tool: string;
-  status: "pending" | "completed" | "expired" | "failed" | "canceled";
+  status: "pending" | "completed" | "succeeded" | "expired" | "failed" | "canceled";
   flow: DeviceTool["login_flow"];
   auth_url?: string;
   user_code?: string;
