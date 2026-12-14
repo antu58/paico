@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -83,6 +85,48 @@ func TestContainerMountTranslation(t *testing.T) {
 				t.Fatal("unsafe setting accepted")
 			}
 		})
+	}
+}
+
+func TestUserContainerCommandProxyEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Docker fixture requires /bin/sh")
+	}
+	root := t.TempDir()
+	m := &userContainers{docker: filepath.Join(root, "docker"), tools: mountRoot{host: root}}
+	if err := os.WriteFile(m.docker, []byte("#!/bin/sh\n[ \"$1\" = ps ] && echo running\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	box := &userContainer{manager: m, dir: root, user: strings.Repeat("a", 32), id: strings.Repeat("b", 64)}
+	c := config{StateDir: root, turnDir: root}
+	for _, name := range []string{"runtime", "home", "router-bot/memory"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "router-bot/MEMORY.md"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	proxies := []string{
+		"HTTP_PROXY=http://proxy.invalid", "HTTPS_PROXY=http://proxy.invalid", "ALL_PROXY=socks5://proxy.invalid", "NO_PROXY=skiff-server,localhost",
+		"http_proxy=http://proxy.invalid", "https_proxy=http://proxy.invalid", "all_proxy=socks5://proxy.invalid", "no_proxy=skiff-server,localhost",
+	}
+	env := append(slices.Clone(proxies), "HTTP_PROXY=", "https_proxy= \t", "ALL_PROXY=bad\nvalue", "no_proxy=bad\rvalue", "http_proxy=bad\x00value",
+		"NO_PROXY", "Http_Proxy=invalid", "CUSTOM_PROXY=invalid", "PATH=/host", "CLOUD_NODE_SECRET=fixture", "OPENAI_API_KEY=fixture")
+	if !slices.Equal(localProcessEnv(env), append(slices.Clone(proxies), "PATH=/host")) {
+		t.Fatal("local CLI proxy allowlist mismatch")
+	}
+	cmd, err := box.command(t.Context(), c, "/usr/bin/agy", nil, nil, append(env, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=/host/selection.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{m.docker, "exec"}
+	for _, item := range proxies {
+		want = append(want, "--env", item)
+	}
+	want = append(want, "--env", "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE="+containerHome+"/.zcode/v2/selection.json", box.id, "/usr/bin/setsid", "--wait", "--", "/usr/bin/agy")
+	if !slices.Equal(cmd.Args, want) {
+		t.Fatal("unexpected docker exec arguments or environment")
 	}
 }
 

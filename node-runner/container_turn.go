@@ -191,7 +191,13 @@ func (b *userContainer) command(ctx context.Context, c config, exe string, args,
 		}
 	}
 	for _, item := range env {
-		if strings.HasPrefix(item, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=") {
+		key, value, ok := strings.Cut(item, "=")
+		if !ok {
+			continue
+		}
+		if validProxyEnv(key, value) {
+			opts = append(opts, "--env", item)
+		} else if key == "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE" {
 			opts = append(opts, "--env", "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE="+containerHome+"/.zcode/v2/selection.json")
 		}
 	}

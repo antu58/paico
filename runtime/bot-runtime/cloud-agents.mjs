@@ -62,16 +62,20 @@ export async function resolveAgent(engine,location) {
   }
   return null;
 }
+export function proxyEnv(env=process.env) {
+  const result={};
+  for(const key of proxyKeys){
+    const value=env[key];
+    if(typeof value==="string"&&value.trim()!==""&&!/[\0\r\n]/.test(value))result[key]=value;
+  }
+  return result;
+}
 export function agentEnv(engine,home,path,env=process.env) {
   const result={HOME:home,PATH:path,LANG:"C.UTF-8",LC_ALL:"C.UTF-8",TERM:"dumb",NO_COLOR:"1"};
   if(engine==="cursor")Object.assign(result,{NO_OPEN_BROWSER:"1",XDG_CONFIG_HOME:join(home,".config")});
   if(engine==="copilot")result.COPILOT_HOME=join(home,".copilot");
   for(const key of engineKeys[engine])if(env[key])result[key]=env[key];
-  for(const key of proxyKeys){
-    const value=env[key];
-    if(typeof value==="string"&&value.length>0&&!/[\0\r\n]/.test(value))result[key]=value;
-  }
-  return result;
+  return Object.assign(result,proxyEnv(env));
 }
 // Metadata and credentials are bounded, regular files, never followed through
 // symlinks (including parent components).

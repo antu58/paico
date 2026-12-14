@@ -1,22 +1,43 @@
 package main
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"unicode"
 )
+
+var proxyEnvKeys = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+
+func validProxyEnv(key, value string) bool {
+	return slices.Contains(proxyEnvKeys, key) && strings.TrimSpace(value) != "" && !strings.ContainsAny(value, "\x00\r\n")
+}
+
+func processProxyEnv() []string {
+	var env []string
+	for _, key := range proxyEnvKeys {
+		if value := os.Getenv(key); validProxyEnv(key, value) {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
 
 // Shared commands and Git inherit process essentials, not the supervisor's credentials.
 func localProcessEnv(base []string) []string {
 	out := []string{}
 	for _, value := range base {
-		key, _, ok := strings.Cut(value, "=")
+		key, v, ok := strings.Cut(value, "=")
 		if !ok {
 			continue
 		}
 		switch key {
-		case "PATH", "HOME", "USER", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "SystemRoot", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM",
-			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy":
+		case "PATH", "HOME", "USER", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "SystemRoot", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM":
 			out = append(out, value)
+		default:
+			if validProxyEnv(key, v) {
+				out = append(out, value)
+			}
 		}
 	}
 	return out

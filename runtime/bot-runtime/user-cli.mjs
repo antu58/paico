@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm,
 import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { agentConfiguration, agentEnv, engines, probe, resolveAgent, validModel } from "./cloud-agents.mjs";
+import { agentConfiguration, agentEnv, engines, probe, proxyEnv, resolveAgent, validModel } from "./cloud-agents.mjs";
 
 // No shell, PTY, provider selection, argv or arbitrary stdin from the client.
 // Google's models-list command calls refreshAuth in browser-suppressed mode
@@ -24,7 +24,7 @@ const domains = {
 };
 const instructions = {
   device_code: {zh:"打开官方授权页，输入设备码，完成后返回。", en:"Open the official link, enter the device code and return."},
-  callback_url: {zh:"在官方页面登录，粘贴回环回调链接或一次性授权码。", en:"Sign in and paste the loopback redirect URL or one-time code."}
+  callback_url: {zh:"在官方页面登录，粘贴完整回调链接或一次性授权码。", en:"Sign in and paste the full redirect URL or one-time code."}
 };
 const uid = /^[a-f0-9]{32}$/;
 const reject = (status=400)=>{throw Object.assign(new Error("Login unavailable"),{status})};
@@ -57,9 +57,7 @@ export async function userLocation(user,engine,env=process.env){
   const paths=[join(dir,"bin"),...(env.PATH||"").split(delimiter).filter(isAbsolute)];
   return {home,dir,paths:[...new Set(paths)],personal:true};
 }
-export function personalEnv(env=process.env){
-  return Object.fromEntries(Object.entries(env).filter(([k])=>/^(https?|all|no)_proxy$/i.test(k)));
-}
+export const personalEnv=proxyEnv;
 
 const preferences={
   copilot:[[/mini|haiku|flash/i,/sonnet|^auto$/i],[/opus|codex|pro/i,/sonnet/i]],
@@ -136,6 +134,15 @@ function loopback(raw){
   const url=URL.parse(raw);
   if(url&&Number(url.port)>=1024&&!url.pathname.includes("//"))return url;
 }
+// HTTPS callbacks are never fetched. Only a code bound to the exact
+// provider endpoint advertised by the CLI may reach its stdin.
+function httpsCallback(engine,raw){
+  if(!raw?.startsWith("https://")||/[\x00-\x20\x7f#\\]/.test(raw))return;
+  const url=URL.parse(raw);
+  if(!url||url.port||!domains[engine].includes(url.hostname))return;
+  if(raw.split("?",1)[0]!==url.origin+url.pathname)return;
+  return url;
+}
 function parseLogin(engine,text){
   text=stripVTControlCharacters(text);
   for(const match of text.matchAll(/https:\/\/[^\s<>"'`]+/g)){
@@ -151,9 +158,12 @@ function parseLogin(engine,text){
       text.match(/(?:^|\s)([A-Z0-9]{3,6}-[A-Z0-9]{3,6})(?=\s|$)/)?.[1]);
     if(engine==="kimi"&&!device&&!/verif|authoriz|device/i.test(url.pathname))continue;
     if((engine==="codex"||engine==="copilot")&&!device)continue;
-    const redirect=loopback(url.searchParams.get("redirect_uri")||url.searchParams.get("redirect_url")||url.searchParams.get("redirect")||"");
+    const uri=url.searchParams.get("redirect_uri");
+    const redirect=loopback(uri||url.searchParams.get("redirect_url")||url.searchParams.get("redirect")||"");
+    const endpoint=httpsCallback(engine,uri);
+    const httpsRedirect=endpoint&&endpoint.origin+endpoint.pathname;
     const flow=device||engine==="cursor"||engine==="kimi"||engine==="zcode"&&!redirect?"device_code":"callback_url";
-    return {redirect,state:url.searchParams.get("state"),public:{flow,auth_url:url.href,user_code:device||undefined,instructions:flow==="device_code"&&!device?{zh:"打开官方授权页，登录后返回。",en:"Open the official link, sign in and return."}:instructions[flow]}};
+    return {redirect,httpsRedirect,state:url.searchParams.get("state"),public:{flow,auth_url:url.href,user_code:device||undefined,instructions:flow==="device_code"&&!device?{zh:"打开官方授权页，登录后返回。",en:"Open the official link, sign in and return."}:instructions[flow]}};
   }
 }
 async function ownsListener(pid,port){
@@ -180,9 +190,18 @@ async function ownsListener(pid,port){
   return false;
 }
 async function forward(s,value){
-  const {redirect,state}=s.info;
+  const {redirect,httpsRedirect,state}=s.info;
   const code=/^[A-Za-z0-9_./~-]{6,2048}(?:#[A-Za-z0-9_-]{1,512})?$/;
   if(!redirect){
+    if(httpsRedirect&&value.startsWith("https://")){
+      const url=httpsCallback(s.engine,value);
+      if(!url||url.origin+url.pathname!==httpsRedirect)reject();
+      const params=url.searchParams;
+      if(params.getAll("code").length!==1||params.getAll("state").length>1)reject();
+      if(state!==null&&params.get("state")!==state)reject();
+      for(const [key,v] of params)if(/[\x00-\x1f\x7f]/.test(key+v))reject();
+      value=params.get("code");
+    }
     if(!code.test(value)||value.startsWith("/")||value.startsWith("-")||s.child.stdin.destroyed)reject();
     s.child.stdin.end(value+"\n");
     return;

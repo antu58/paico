@@ -28,6 +28,8 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 
 Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，使用 `CLOUD_NODE_SECRET` 校验共享节点。按[安装说明](../../runtime/bot-runtime/README.md)向运行时和云节点提供外部 CLI。个人模式受控登录；平台模式需先配置可用对话与执行目标。
 
+云端 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
+
 ## 业务事实投递
 
 `up.sh` 从 `platform/event-platform/tools` 只读构建 eventctl，用同一 `event-init` 镜像先 render（私有 `event-config` 卷，0600），再对健康 Broker 幂等 apply [事件清单](../events/skiff-events.json)。`event-broker` 固定 `nats:2.12.12-alpine`，存储卷 `event-data`，不发布宿主端口。例行部署不自动修改不兼容的流/订阅；调整保留期或重放前须单独审核范围。

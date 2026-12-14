@@ -135,9 +135,16 @@ func TestAgentProxyEnvironment(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 	t.Setenv("http_proxy", "http://127.0.0.1:7890")
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("all_proxy", " \t")
 	t.Setenv("SKIFF_TOKEN", "fixture-not-for-agents")
 	env := safeEnv()
-	for _, e := range [][]string{env, localProcessEnv(env)} {
+	for _, e := range [][]string{env, localProcessEnv(env), toolCommand(t.Context(), "gh").Env} {
+		for _, entry := range e {
+			if strings.HasPrefix(entry, "all_proxy=") || strings.HasPrefix(entry, "ALL_PROXY=") {
+				t.Fatal("blank or invalid proxy passed to CLI")
+			}
+		}
 		joined := strings.Join(e, "\n")
 		if !strings.Contains(joined, "HTTPS_PROXY=http://127.0.0.1:7890") || !strings.Contains(joined, "http_proxy=http://127.0.0.1:7890") || !strings.Contains(joined, "NO_PROXY=localhost,127.0.0.1,::1") || strings.Contains(joined, "SKIFF_TOKEN=") {
 			t.Fatal("Agent proxy propagation must preserve proxy settings but isolate Skiff credentials")

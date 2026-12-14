@@ -1,5 +1,15 @@
 name: skiff-local
 
+x-outbound-proxy: &outbound-proxy
+  HTTP_PROXY: ${SKIFF_OUTBOUND_PROXY:-${HTTP_PROXY:-}}
+  HTTPS_PROXY: ${SKIFF_OUTBOUND_PROXY:-${HTTPS_PROXY:-}}
+  ALL_PROXY: ${ALL_PROXY:-}
+  NO_PROXY: &outbound-no-proxy ${SKIFF_OUTBOUND_NO_PROXY:-skiff-server,skiff-bot-runtime,skiff-cloud-node,identity-provider,gateway,file-service,push-service,postgres,redis,event-broker,127.0.0.1,localhost,::1}
+  http_proxy: ${SKIFF_OUTBOUND_PROXY:-${HTTP_PROXY:-}}
+  https_proxy: ${SKIFF_OUTBOUND_PROXY:-${HTTPS_PROXY:-}}
+  all_proxy: ${ALL_PROXY:-}
+  no_proxy: *outbound-no-proxy
+
 x-identity: &identity
   image: ${IDENTITY_IMAGE:-skiff-local-identity-provider:local}
   environment: &identity-env
@@ -331,6 +341,7 @@ services:
     build:
       context: ../../runtime/bot-runtime
     environment:
+      <<: *outbound-proxy
       BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
       SKIFF_CALLBACK_URL: http://skiff-server:8080
       BOT_WORKSPACES_DIR: /data/bot-workspaces
@@ -373,6 +384,7 @@ services:
       context: ../..
       dockerfile: node-runner/Dockerfile
     environment:
+      <<: *outbound-proxy
       CORE_SERVICE_URL: http://skiff-server:8080
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       WORKER_WORKSPACES_DIR: /data/worker-workspaces

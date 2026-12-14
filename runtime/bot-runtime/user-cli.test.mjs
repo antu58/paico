@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, mkdir, writeFile, symlink, lstat, readFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { LoginManager, recommend, probeUser, userLocation, personalAgent } from "./user-cli.mjs";
+import { LoginManager, recommend, probeUser, userLocation, personalAgent, personalEnv } from "./user-cli.mjs";
 import { argumentsFor } from "./external-cli.mjs";
 
 const alice="a".repeat(32),bob="b".repeat(32);
@@ -17,6 +17,7 @@ function save(name,obj){fs.mkdirSync(path.dirname(name),{recursive:true});fs.wri
 console.error('private fixture diagnostic');
 if(engine==='codex'){
  if(process.argv.slice(2).join(' ')!=='login --device-auth')process.exit(1);
+ if('HTTP_PROXY' in process.env||'https_proxy' in process.env||process.env.HTTPS_PROXY!=='http://proxy.invalid')process.exit(1);
  console.log('https://auth.openai.com/codex/device');
  console.error('ABCD-1234');
  setTimeout(()=>{
@@ -64,6 +65,8 @@ async function setup(t,ttl){
 
 test("isolated device login, exact capabilities, no diagnostic disclosure, delete scope",async t=>{
  const {env,start,call,completed}=await setup(t);
+ Object.assign(env,{HTTP_PROXY:"",https_proxy:" \t",HTTPS_PROXY:"http://proxy.invalid",all_proxy:"bad\nproxy",NO_PROXY:"skiff-server"});
+ assert.deepEqual(personalEnv(env),{HTTPS_PROXY:"http://proxy.invalid",NO_PROXY:"skiff-server"});
  const writes=[];
  for(const stream of [process.stdout,process.stderr]){
   const original=stream.write;stream.write=function(chunk,...args){writes.push(String(chunk));return original.call(this,chunk,...args)};
@@ -117,8 +120,9 @@ test("ZCode device polling uses the selected v2 model, no invented flags",async 
  const done=await completed(s.session_id);
  assert.deepEqual(done.recommended_exec,{engine:"zcode",model:"zai/glm-example",thinking:""});
 });
-test("Agy personal families survive canceled replacement and never use sibling variants",async t=>{
- const {env,start,call,completed}=await setup(t);
+async function setupAgy(t,redirect="https://antigravity.google/oauth-callback"){
+ const ctx=await setup(t);
+ const {env}=ctx;
  await writeFile(join(env.CLOUD_AGENTS_DIR,"bin/agy"),`#!${process.execPath}
  const fs=require('fs');
  if(process.argv[2]==='--version'){console.log('fixture 2.0.0');process.exit(0)}
@@ -127,13 +131,42 @@ test("Agy personal families survive canceled replacement and never use sibling v
    process.exit(0);
  }
  if(process.argv.slice(2).join(' ')!=='login --no-browser')process.exit(1);
- console.log('https://accounts.google.com/o/oauth2/auth?state=fixture');
- process.stdin.once('data',()=>{
+ console.log('https://accounts.google.com/o/oauth2/auth?state=fixture&redirect_uri=${encodeURIComponent(redirect)}');
+ process.stdin.once('data',b=>{
+   if(b.toString()!=='4/fixture-code\\n')process.exit(1);
    fs.mkdirSync('.gemini/antigravity-cli',{recursive:true});
    fs.writeFileSync('.gemini/antigravity-cli/antigravity-oauth-token','fixture-login');
    process.exit(0);
  });
  `);
+ return ctx;
+}
+test("Agy accepts only the advertised HTTPS callback and writes just its decoded code",async t=>{
+ const {start,call,completed}=await setupAgy(t);
+ const s=await start("agy");
+ assert.equal(s.flow,"callback_url");
+ const submit=callback=>call("POST","/login/"+s.session_id+"/callback",{callback});
+ const url="https://antigravity.google/oauth-callback?state=fixture&code=4%2Ffixture-code&scope=openid";
+ for(const bad of [
+   url.replace("antigravity.google","antigravity.google.evil.test"),url.replace("antigravity.google","accounts.google.com"),
+   url.replace("oauth-callback","other"),url.replace("oauth-callback","other/../oauth-callback"),
+   url.replace("https:","http:"),url.replace("://","://evil@"),url+"#fragment",
+   url.replace("state=fixture","state=other"),url.replace("state=fixture&",""),url+"&state=fixture",
+   url.replace("code=","missing="),url+"&code=duplicate",url.replace("4%2F","--"),
+   url.replace("4%2F","4%0A"),url.replace("4%2F","4\n"),url+"&extra=%00"
+ ])await assert.rejects(submit(bad),{status:400});
+ await submit(url);
+ await assert.rejects(submit(url),{status:409});
+ assert.equal((await completed(s.session_id)).logged_in_count,1);
+});
+test("Agy ignores a redirect outside its provider allowlist",async t=>{
+ const endpoint="https://other.invalid/oauth-callback";
+ const {start,call}=await setupAgy(t,endpoint);
+ const s=await start("agy");
+ await assert.rejects(call("POST","/login/"+s.session_id+"/callback",{callback:endpoint+"?state=fixture&code=4/fixture-code"}),{status:400});
+});
+test("Agy accepts a bare code and personal families survive canceled replacement without sibling variants",async t=>{
+ const {env,start,call,completed}=await setupAgy(t);
  const s=await start("agy");
  await call("POST","/login/"+s.session_id+"/callback",{callback:"4/fixture-code"});
  const done=await completed(s.session_id);

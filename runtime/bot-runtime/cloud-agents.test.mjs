@@ -25,7 +25,7 @@ test("agent environment allows only the configured engine keys and eight valid p
     OPENAI_API_KEY:"fixture-key",...allowed
   });
   const invalid={HTTP_PROXY:"bad\nvalue",HTTPS_PROXY:"bad\rvalue",ALL_PROXY:"bad\0value",NO_PROXY:"",
-    http_proxy:"bad\nvalue",https_proxy:"bad\rvalue",all_proxy:"bad\0value",no_proxy:""};
+    http_proxy:"bad\nvalue",https_proxy:"bad\rvalue",all_proxy:"bad\0value",no_proxy:" \t"};
   assert.deepEqual(agentEnv("codex","/home","/bin",invalid),agentEnv("codex","/home","/bin",{}));
 });
 
