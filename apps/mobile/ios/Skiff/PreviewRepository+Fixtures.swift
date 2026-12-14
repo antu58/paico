@@ -1,0 +1,766 @@
+import SwiftUI
+
+extension AppState {
+    func startPreview(includeWorkerDecisions: Bool = false, includeActiveWorkers: Bool = false, includeCollaborations: Bool = false, emptyPanels: Bool = false, includeChatQueue: Bool = false, includeProjectTasks: Bool = false, includeGlobalSearch: Bool = false, includeStage2: Bool = false, includeMemoryHint: Bool = false) async {
+        guard storage.isIsolated else { return }
+        await perform {
+            try await auth.clear()
+            resetWorkspace()
+            let source = PreviewRepository()
+            endpoint = source
+            source.seed(self, includeWorkerDecisions: includeWorkerDecisions, includeActiveWorkers: includeActiveWorkers, includeCollaborations: includeCollaborations, emptyPanels: emptyPanels, includeChatQueue: includeChatQueue, includeProjectTasks: includeProjectTasks, includeGlobalSearch: includeGlobalSearch, includeStage2: includeStage2, includeMemoryHint: includeMemoryHint)
+        }
+    }
+
+    func receivePreviewIM(botID: String, connectorID: String, externalChat: String, senderID: String, text: String) -> String? {
+        guard preview, !externalChat.isEmpty, !text.isEmpty,
+              let row = memberConnectors(botID).first(where: { $0.id == connectorID && $0.enabled && $0.configured && $0.kind != .webhook })
+        else { return nil }
+        let allowed = row.config.allowed_senders ?? []
+        guard allowed.isEmpty || allowed.contains(senderID) else { return nil }
+        let active = conversations.lastIndex {
+            $0.botID == botID && $0.connector_id == connectorID && $0.external_chat_id == externalChat &&
+                $0.closed_at == nil && Date.now.timeIntervalSince($0.lastMessageDate) < 12 * 3600
+        }
+        var chat = active.map { conversations[$0] } ?? Conversation(botID: botID, title: String(text.prefix(60)))
+        chat.connector_kind = row.kind
+        chat.connector_id = connectorID
+        chat.external_chat_id = externalChat
+        chat.messages.append(.init(user: true, content: text))
+        chat.last_message_at = Conversation.now()
+        chat.last_message_preview = text
+        chat.has_unread = activeConversation != chat.id
+        chat.unread_count = chat.has_unread ? chat.unread_count + 1 : 0
+        conversations.upsert(chat)
+        return chat.id
+    }
+}
+
+extension PreviewRepository {
+    fileprivate func seed(_ state: AppState, includeWorkerDecisions: Bool, includeActiveWorkers: Bool, includeCollaborations: Bool, emptyPanels: Bool, includeChatQueue: Bool, includeProjectTasks: Bool, includeGlobalSearch: Bool, includeStage2: Bool, includeMemoryHint: Bool) {
+        state.avatarPool = SoftAvatarCatalog.shared.assets
+        previewIdentity = PreviewAccountAPI()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-no-phone") {
+            previewIdentity = PreviewAccountAPI(hasPhone: false)
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-dark") { state.preferences.appearance = .dark }
+        if ProcessInfo.processInfo.arguments.contains("--preview-light") { state.preferences.appearance = .light }
+        if ProcessInfo.processInfo.arguments.contains("--preview-notifications") || ProcessInfo.processInfo.arguments.contains("--preview-en") { state.preferences.language = .en }
+        if ProcessInfo.processInfo.arguments.contains("--preview-zh") { state.preferences.language = .zh }
+        #endif
+        var initialWorkspace = Workspace.preview(chinese: state.preferences.chinese)
+        #if DEBUG
+        let cloudArgs = ProcessInfo.processInfo.arguments
+        if cloudArgs.contains("--preview-upload-quota-full"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud) {
+            initialWorkspace.nodes[index].storage_quota_bytes = initialWorkspace.nodes[index].storage_used_bytes
+            if var usage = initialWorkspace.account?.cloud_storage {
+                usage.quota_bytes = usage.used_bytes
+                usage.free_bytes = 0
+                initialWorkspace.account?.cloud_storage = usage
+            }
+        }
+        if cloudArgs.contains("--preview-cloud-onboarding") { previewCloud = PreviewCloudClient(.onboarding, expireNextLogin: cloudArgs.contains("--preview-expire-login")) }
+        else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
+        else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
+        initialWorkspace.cloudSetup = previewCloud?.catalog.setup
+        #endif
+        state.recommendedSkills = RecommendedSkill.preview(chinese: state.preferences.chinese)
+        state.recommendedSkillsLoaded = true
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-legacy-skills") {
+            initialWorkspace.skills.append(.init(id: "preview-system", name: "project-bootstrap", builtin: true))
+            initialWorkspace.botDetails["preview-bot", default: .init()].skills.insert("preview-system")
+            initialWorkspace.skillContent["preview-system"] = "# Internal"
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-empty-skills") {
+            initialWorkspace.skills = initialWorkspace.skills.filter { !$0.isPersonal }
+        }
+        #endif
+        initialWorkspace.hideSystemSkills()
+        #if DEBUG
+        previewDeviceTools = PreviewDeviceToolsClient(nodes: initialWorkspace.nodes)
+        #endif
+        state.workspace = initialWorkspace
+        if ProcessInfo.processInfo.arguments.contains("--preview-notifications") { state.workspace.notifications = [.preview(name: state.preferences.text("开发助手", "Developer"))] }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-transfer-notification") {
+            var notice = UserNotification.preview(resourceID: "preview-transfer", name: "report.pdf")
+            notice.kind = "transfer.failed"; notice.resource_type = "transfer"
+            notice.title = "文件传输失败"; notice.title_en = "File transfer failed"
+            notice.message = "建立直连超时"; notice.message_en = "Direct connection timed out"
+            notice.retry_action = ""; notice.retry_payload = [:]
+            state.workspace.notifications = [notice]
+        }
+        #endif
+        state.localNodeID = "preview-ios"
+        state.transfers.configure(api: nil, nodeID: state.localNodeID, preview: true)
+        if let bot = state.workspace.bots.first {
+            var c = Conversation(botID: bot.id, title: state.preferences.text("产品计划", "Product roadmap"), needsYou: true)
+            c.receive(state.preferences.text("请确认下一步计划；你可以在这里处理。", "Please confirm the next steps here."), isVisible: false)
+            state.conversations = [c]
+            if !state.workspace.items.isEmpty { state.workspace.items[0].session_id = c.id; state.conversations[0].messages[0].item_id = state.workspace.items[0].id }
+        }
+        #if DEBUG
+        if cloudArgs.contains("--preview-cloud-onboarding"), let ella = state.workspace.secretary {
+            var welcome = Conversation(id: "preview-cloud-welcome", botID: ella.id,
+                title: state.preferences.text("欢迎使用派派协作", "Welcome to PaiCo"))
+            welcome.receive(state.preferences.text("你好，我是艾拉。", "Hi, I’m Ella."), isVisible: false)
+            state.conversations.append(welcome)
+        }
+        #endif
+        if let owner = state.workspace.secretary, let i = state.workspace.bots.firstIndex(where: { $0.id == owner.id }) {
+            let alerts = Connector(id: "preview-alerts", bot_id: owner.id, kind: .webhook,
+                name: state.preferences.text("发布提醒", "Release alerts"), enabled: true, configured: true, status: "configured",
+                config: .init(inbound_enabled: true, outbound_enabled: false, adapter: "github",
+                              inbound_url: "https://preview.example.test/api/v1/webhooks/inbound/preview", inbound_secret_hint: "••••7e52"))
+            state.workspace.bots[i].connectors = [alerts]
+            if ProcessInfo.processInfo.arguments.contains("--preview-connectors") {
+                var chat = Conversation(id: "preview-channel", botID: owner.id, title: state.preferences.text("发布确认", "Release check"))
+                chat.connector_kind = .webhook
+                chat.connector_id = alerts.id
+                chat.receive(state.preferences.text("新版本已发布。", "The new release is live."), isVisible: true)
+                state.conversations.append(chat)
+                state.workspace.bots[i].connectors?[0].deliveries = [
+                    .init(id: "preview-delivery", event_key: "release", session_id: chat.id, status: "succeeded",
+                          signature_valid: true, is_sample: false, payload_preview: "", error_message: "", created_at: Conversation.now())
+                ]
+            }
+        }
+        // A scheduled conversation remains available even after it ages out of the sidebar.
+        state.conversations.append(Conversation(id: "preview-schedule-session", botID: "preview-manager",
+            title: state.preferences.text("项目进度汇报", "Project progress report"),
+            lastMessageAt: ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-48 * 3600))))
+        #if DEBUG
+        if includeProjectTasks || ProcessInfo.processInfo.arguments.contains("--preview-project-tasks") { seedPreviewProjectTasks(state) }
+        if includeStage2 || ProcessInfo.processInfo.arguments.contains("--preview-stage2") { seedPreviewStage2(state) }
+        if ProcessInfo.processInfo.arguments.contains("--preview-approvals"), let bot = state.workspace.bots.first {
+            let title = state.preferences.text("检查构建", "Review build")
+            var chat = Conversation(id: "approval-session", botID: bot.id, title: title, needsYou: true)
+            chat.active_turn_id = "live"
+            chat.status = "running"
+            var task = ProjectTask(id: "personal", project_id: nil, bot_id: bot.id, session_id: chat.id,
+                                   title: title, status: "doing", code: "T-010")
+            for n in 1...2 {
+                let summary = n == 1 ? state.preferences.text("Codex 请求执行命令", "Codex requests a command")
+                                     : state.preferences.text("Codex 请求修改文件", "Codex requests file changes")
+                var message = ChatMessage(id: "approval-\(n)", user: false, content: summary)
+                message.turn_id = chat.active_turn_id
+                var card = QuestionCard(kind: "agent-approval", title: state.preferences.text("权限申请", "Permission request"),
+                                        name: "", description: summary, fields: [], selections: nil)
+                card.task_id = task.id; card.activity_id = message.id; card.approval_id = "request-\(n)"
+                card.operation = n == 1 ? "command" : "file"; card.target = "workspace"
+                card.expires_at = Date.now.addingTimeInterval(150).ISO8601Format()
+                message.question_card = card
+                chat.messages.append(message)
+                var activity = ProjectActivity(id: message.id, activity_type: "needs_you", status: "needs-you",
+                    summary: summary, task_id: task.id, bot_id: bot.id, session_id: chat.id)
+                activity.activity_id = message.id; activity.approval_id = card.approval_id
+                activity.expires_at = card.expires_at; activity.decision_kind = card.kind
+                task.activities.append(activity)
+            }
+            state.workspace.tasks = [task]
+            state.conversations.append(chat)
+        }
+        if includeMemoryHint || ProcessInfo.processInfo.arguments.contains("--preview-memory-hint") { seedPreviewMemoryHints(state) }
+        if includeGlobalSearch || ProcessInfo.processInfo.arguments.contains("--preview-global-search") { seedPreviewGlobalSearch(state) }
+        if includeCollaborations || ProcessInfo.processInfo.arguments.contains("--preview-collaborations") { seedPreviewCollaborations(state) }
+        if includeWorkerDecisions || ProcessInfo.processInfo.arguments.contains("--preview-worker-decisions") {
+            seedPreviewWorkerDecisions(state)
+        }
+        if includeActiveWorkers || ProcessInfo.processInfo.arguments.contains("--preview-active-workers") {
+            seedPreviewActiveWorkers(state)
+        }
+        if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-stream-resize") {
+            seedPreviewStreamResize(state)
+        }
+        if includeChatQueue || ProcessInfo.processInfo.arguments.contains("--preview-chat-queue") {
+            previewQueueScenario = true
+            if !state.conversations.contains(where: { $0.id == "preview-active-workers" }) { seedPreviewActiveWorkers(state) }
+            let id = "preview-active-workers"
+            if let i = state.conversations.firstIndex(where: { $0.id == id }) {
+                var message = ChatMessage(user: true, content: state.preferences.text("请总结这些进展", "Summarize the progress"))
+                message.status = "queued"
+                state.conversations[i].messages.append(message)
+                _ = beginPreviewTurn(state, sessionID: id, messageID: message.id)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-sidebar-b2-sparse") {
+            let t = state.preferences.text
+            state.workspace.bots = Array(state.workspace.bots.prefix(3))
+            state.conversations = [
+                .init(id: "pattern-hello", botID: "preview-bot", title: t("你好", "Hello")),
+                .init(id: "pattern-intro", botID: "preview-member", title: t("介绍一下你自己", "Introduce yourself"))
+            ]
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-sidebar-pattern-b") {
+            let t = state.preferences.text
+            let old = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-48 * 3600))
+            state.conversations = [
+                .init(id: "pattern-running", botID: "preview-bot", title: t("登录页视觉评审", "Login design review"), status: "running"),
+                .init(id: "pattern-attention", botID: "preview-bot", title: t("确认交付方案", "Confirm delivery plan"), needsYou: true),
+                .init(id: "pattern-unread", botID: "preview-bot", title: t("统一头像底色", "Shared avatar colors"), unread: 1),
+                .init(id: "pattern-read", botID: "preview-bot", title: t("同步品牌名称", "Sync brand name")),
+                .init(id: "pattern-manager-attention", botID: "preview-manager", title: t("确认客户名单", "Confirm client list"), needsYou: true),
+                .init(id: "pattern-manager-read", botID: "preview-manager", title: t("双端发版里程碑核对", "Release milestones")),
+                .init(id: "pattern-member-unread", botID: "preview-member", title: t("测试验收报告", "Test report"), unread: 1),
+                .init(id: "pattern-old", botID: "preview-independent-manager", title: t("历史讨论", "Old discussion"), lastMessageAt: old)
+            ]
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-notifications") {
+            let old = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-48 * 3600))
+            state.conversations += [
+                Conversation(id: "preview-recent", botID: "preview-bot", title: "Release notes"),
+                Conversation(id: "preview-history", botID: "preview-bot", title: "Previous sprint", lastMessageAt: old),
+                Conversation(id: "preview-other", botID: "preview-manager", title: "Delivery plan", status: ProcessInfo.processInfo.arguments.contains("--preview-running") ? "running" : "idle"),
+                Conversation(id: "preview-other-unread", botID: "preview-manager", title: "Review", unread: 1)
+            ]
+            if ProcessInfo.processInfo.arguments.contains("--preview-session-switch"),
+               let index = state.conversations.firstIndex(where: { $0.id == "preview-recent" }) {
+                state.conversations[index].messages = [.init(user: true, content: state.preferences.text("请整理项目进度。", "Summarize the project progress."))]
+                var historical = ChatMessage(id: "preview-old-switch", user: false, content: "Historical engine switch")
+                historical.role = "system"
+                historical.engine_switch = .init(from_engine: "codex", to_engine: "agy", to_model: "legacy")
+                state.conversations[index].messages.append(historical)
+                state.conversations[index].receive(state.preferences.text("已整理当前进度。", "The current progress is ready."), isVisible: true)
+            }
+            if ProcessInfo.processInfo.arguments.contains("--preview-running") {
+                state.setDraftText("Status update", sessionID: "preview-recent")
+            }
+        }
+        #endif
+        if emptyPanels || ProcessInfo.processInfo.arguments.contains("--preview-empty-panels") {
+            state.workspace.bots = Array(state.workspace.bots.prefix(1))
+            state.workspace.projects = []
+            state.workspace.groups = []
+            state.workspace.skills = []
+            state.workspace.nodes = []
+            state.workspace.schedules = []
+            state.workspace.items = []
+            state.workspace.botDetails = [:]
+            state.recommendedSkills = []
+            state.conversations = []
+        }
+        for index in state.conversations.indices where state.conversations[index].hasHistory {
+            state.conversations[index].chatEngine = state.workspace.cloudSetup?.chat_selection?.engine ?? "codex"
+        }
+        state.ensureConversations()
+        syncPreviewRelations(state)
+    }
+    #if DEBUG
+    private func seedPreviewGlobalSearch(_ state: AppState) {
+        let old = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-72 * 3600))
+        let now = Conversation.now()
+        let keyword = "😀 飞书 12小时 · Feishu release"
+        func message(_ id: String, _ text: String, date: String, user: Bool = false) -> ChatMessage {
+            var m = ChatMessage(id: id, user: user, content: text)
+            m.created_at = date
+            return m
+        }
+        var current = Conversation(id: "preview-search-current", botID: "preview-bot",
+            title: state.preferences.text("飞书 12小时协作", "Feishu release coordination"), lastMessageAt: now)
+        current.messages = [message("preview-search-current-message", keyword + state.preferences.text("：已确认新版本。", ": New version confirmed."), date: now, user: true)]
+        current.last_message_preview = current.messages.last?.content
+        var historic = Conversation(id: "preview-search-history", botID: "preview-member",
+            title: state.preferences.text("飞书 12小时历史记录", "Feishu release history"), lastMessageAt: old)
+        // Put the target outside both the first and last screenful, so a
+        // successful acceptance jump proves actual scroll-to-message behavior.
+        historic.messages = (1...14).map { i in
+            message("preview-search-history-prefix-\(i)", state.preferences.text("前序记录 \(i)：这是一条历史记录。", "Earlier entry \(i): prior context."), date: old)
+        }
+        historic.messages.append(message("preview-search-history-message", keyword + state.preferences.text("：历史验收目标。", ": Historic acceptance target."), date: old))
+        for i in 1...18 {
+            historic.messages.append(message("preview-search-history-filler-\(i)",
+                state.preferences.text("历史记录 \(i)：这是一条后续记录。", "Follow-up \(i): another historical entry."), date: old))
+        }
+        historic.last_message_preview = historic.messages.last?.content
+        var closed = Conversation(id: "preview-search-closed", botID: "preview-manager",
+            title: state.preferences.text("飞书 12小时发布确认", "Feishu release confirmation"), lastMessageAt: old)
+        closed.connector_kind = .feishu
+        closed.closed_at = old
+        closed.messages = [message("preview-search-closed-message", keyword + state.preferences.text("：已关闭会话的确认。", ": Confirmation in a closed chat."), date: old)]
+        closed.last_message_preview = closed.messages.last?.content
+        state.conversations.append(contentsOf: [current, historic, closed])
+        if let i = state.workspace.projects.firstIndex(where: { $0.id == "preview-project" }) {
+            state.workspace.projects[i].context_note = "# " + keyword + state.preferences.text("：共享档案。", ": Shared project notes.")
+        }
+        if let i = state.workspace.groups.firstIndex(where: { $0.id == "preview-group" }) {
+            state.workspace.groups[i].context_note = "# " + keyword + state.preferences.text("：项目组共享档案。", ": Shared group notes.")
+            state.workspace.groups[i].updated_at = now
+        }
+    }
+
+    private func seedPreviewProjectTasks(_ state: AppState) {
+        guard let index = state.workspace.projects.firstIndex(where: { $0.id == "preview-independent" }),
+              let bot = state.workspace.bots.first(where: { $0.id == "preview-independent-manager" }),
+              let sender = state.workspace.bots.first(where: { $0.id == "preview-manager" }) else { return }
+        let p = state.preferences
+        let deviceName = state.workspace.nodes.first { $0.id == "preview-mac" }?.displayName ?? "Mac Studio"
+        let running = ProjectActiveTask(worker_id: "feedback-themes", bot_id: bot.id, bot_name: bot.name, node_name: deviceName,
+            session_id: "feedback-research", title: p.text("归纳访谈主题", "Group interview themes"),
+            description: p.text("对照本周访谈，整理反复出现的需求。", "Find recurring requests in this week’s interviews."), status: "running", node_id: "preview-mac")
+        let review = ProjectActiveTask(worker_id: "feedback-review", bot_id: bot.id, bot_name: bot.name, node_name: deviceName,
+            session_id: "feedback-review-chat", title: p.text("确认回访名单", "Review the follow-up list"),
+            description: p.text("选出下轮访谈要联系的客户。", "Choose customers for the next round of interviews."), status: "waiting_user", node_id: "preview-mac")
+        let queued = ProjectActiveTask(worker_id: "feedback-brief", bot_id: bot.id, bot_name: bot.name, node_name: deviceName,
+            session_id: nil, title: p.text("准备周报", "Prepare the weekly brief"),
+            description: p.text("汇总本周反馈与后续行动。", "Summarize feedback and next steps."), status: "queued", node_id: "preview-mac")
+        state.workspace.projects[index].active_tasks = [running, review, queued]
+        var researchChat = Conversation(id: "feedback-research", botID: bot.id, title: running.title, status: "running")
+        var researchRequest = ChatMessage(id: "feedback-request", user: true, content: running.description)
+        researchRequest.worker_ids = [running.id]
+        researchChat.messages = [researchRequest]
+        researchChat.workers = [.init(id: running.id, status: running.status, summary: nil, error: nil, updated_at: Conversation.now())]
+        state.workspace.workers.append(.init(id: running.id, bot_id: running.bot_id, task: running.title,
+                                       status: running.status, node_id: running.node_id ?? "preview-mac", engine: "codex",
+                                       log_summary: "", session_id: researchChat.id))
+        var reviewChat = Conversation(id: "feedback-review-chat", botID: bot.id, title: review.title, needsYou: true)
+        let item = Item(id: "follow-up-list", title: review.title, description: review.description, status: "needs-you", project_id: state.workspace.projects[index].id, session_id: reviewChat.id)
+        state.workspace.items.append(item)
+        var confirmation = ChatMessage(id: "review-candidates", user: false, content: "")
+        confirmation.item_id = item.id
+        confirmation.worker_ids = [review.id]
+        var collaboration = ChatMessage(id: "feedback-collaboration", user: true, content: p.text("请把无障碍反馈纳入回访。", "Include accessibility feedback in the follow-up."))
+        collaboration.source = MessageSource(kind: "collaboration", channel: "session", bot_name: sender.name)
+        collaboration.status = "queued"
+        var forwarded = ChatMessage(id: "feedback-forward", user: true, content: p.text("两位客户可以参加周四的访谈。", "Two customers can join Thursday’s interviews."))
+        forwarded.source = MessageSource(kind: "forward", channel: "feishu")
+        forwarded.status = "queued"
+        reviewChat.messages = [confirmation, collaboration, forwarded]
+        state.conversations += [researchChat, reviewChat]
+    }
+
+    private func seedPreviewStage2(_ state: AppState) {
+        let p = state.preferences
+        func t(_ zh: String, _ en: String) -> String { p.text(zh, en) }
+        let at = Conversation.now()
+        let botID = "preview-member"
+        let botName = state.workspace.bots.first(where: { $0.id == botID })?.displayName(chinese: p.chinese) ?? t("开发助手", "Developer")
+        let managerName = state.workspace.bots.first(where: { $0.id == "preview-manager" })?.displayName(chinese: p.chinese) ?? t("项目助手", "Project assistant")
+        let researchName = state.workspace.bots.first(where: { $0.id == "preview-independent-manager" })?.displayName(chinese: p.chinese) ?? t("客户研究", "Customer research")
+        let ellaName = state.workspace.bots.first(where: { $0.id == "preview-bot" })?.displayName(chinese: p.chinese) ?? t("艾拉", "Ella")
+        let macNode = state.workspace.nodes.first(where: { $0.id == "preview-mac" })
+        let macAlias = macNode?.displayName ?? "Studio Workspace"
+        let macName = macNode?.name ?? "Mac Studio"
+        let sharedSessionID = "session-workspace-stage2"
+        let sharedTitle = t("发布与配置", "Release & configuration")
+        previewProjectSequence = max(previewProjectSequence, 3)
+        if !state.workspace.items.isEmpty { state.workspace.items[0].code = "T-008" }
+        state.workspace.items.append(contentsOf: [
+            Item(id: "preview-item-notes", title: t("更新项目资料", "Update project notes"), status: "doing", code: "T-009"),
+            Item(id: "preview-item-archive", title: t("归档发布资料", "Archive release notes"), status: "done", code: "T-010")
+        ])
+
+        // Ensure extra personal skill for delete confirmation sample and mount preview-skill on multiple members.
+        let reviewSkill = Skill(id: "skill-stage2-review", name: t("代码审查", "Code review"),
+                                description: t("核查边界条件与回归测试。", "Review edge cases and regression tests."),
+                                tags: [t("研发", "Engineering")])
+        state.workspace.skills.upsert(reviewSkill)
+        state.workspace.skillContent[reviewSkill.id] = "# " + reviewSkill.name + "\n- " + reviewSkill.description
+        state.workspace.botDetails["preview-manager", default: .init()].skills.insert("preview-skill")
+        if let idx = state.workspace.bots.firstIndex(where: { $0.id == "preview-manager" }) {
+            var ids = state.workspace.bots[idx].skill_ids ?? []
+            if !ids.contains("preview-skill") { ids.append("preview-skill") }
+            state.workspace.bots[idx].skill_ids = ids
+        }
+
+        // Ensure preview-member participates in both preview-independent and preview-project.
+        if let idx = state.workspace.projects.firstIndex(where: { $0.id == "preview-independent" }) {
+            if !state.workspace.projects[idx].bot_ids.contains(botID) {
+                state.workspace.projects[idx].bot_ids.append(botID)
+            }
+            var members = state.workspace.projects[idx].members ?? []
+            if !members.contains(where: { $0.bot_id == botID }) {
+                members.append(.init(bot_id: botID, relation_description: t("负责界面验收与发布", "Owns UI review and release")))
+                state.workspace.projects[idx].members = members
+            }
+        }
+
+        let runActivity = ProjectActivity(
+            id: "worker-stage2-run", activity_type: "device_run", status: "running",
+            summary: t("检查导航和响应式布局", "Review navigation and responsive layouts"),
+            project_id: "preview-independent", task_id: "task-preview-release",
+            bot_id: botID, session_id: sharedSessionID,
+            node_id: "preview-mac", node_name: macName, node_alias: macAlias, updated_at: at
+        )
+        let collabActivity = ProjectActivity(
+            id: "activity-stage2-review", activity_type: "collaboration", status: "running",
+            summary: t("正在复核交付范围", "Reviewing release scope"),
+            project_id: "preview-independent", task_id: "task-preview-release",
+            bot_id: botID, session_id: sharedSessionID,
+            target_bot_id: "preview-manager", target_bot_name: managerName, updated_at: at
+        )
+        var needsYouActivity = ProjectActivity(
+            id: "workspace-stage2-update", activity_type: "needs_you", status: "needs-you",
+            summary: "", project_id: "preview-independent", task_id: "task-preview-config",
+            bot_id: botID, session_id: sharedSessionID, updated_at: at
+        )
+
+        needsYouActivity.activity_id = needsYouActivity.id
+        needsYouActivity.decision_kind = "workspace-action"
+        let independentTasks: [ProjectTask] = [
+            ProjectTask(id: "task-preview-release", project_id: "preview-independent",
+                        project_code: "P-003", project_name: state.workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("发布前界面验收", "Release UI review"),
+                        summary: t("已完成主要页面检查，正在验证深浅主题。", "Main screens reviewed; checking both themes."),
+                        status: "doing", created_at: at, updated_at: at,
+                        activities: [runActivity, collabActivity], code: "T-001"),
+            ProjectTask(id: "task-preview-config", project_id: "preview-independent",
+                        project_code: "P-003", project_name: state.workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("更新共享文档技能", "Update shared writing skill"),
+                        summary: t("等待主人确认技能变更。", "Waiting for approval of skill changes."),
+                        status: "needs-you", created_at: at, updated_at: at,
+                        activities: [needsYouActivity], code: "T-002"),
+            ProjectTask(id: "task-preview-docs", project_id: "preview-independent",
+                        project_code: "P-003", project_name: state.workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("整理上线清单", "Prepare rollout checklist"),
+                        summary: t("汇总界面验收结果。", "Collect UI review results."),
+                        status: "todo", created_at: at, updated_at: at, code: "T-003"),
+            ProjectTask(id: "task-preview-plan", project_id: "preview-independent", project_code: "P-003",
+                        project_name: state.workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("安排发布演练", "Plan release test"), status: "planned", created_at: at, updated_at: at, code: "T-006")
+        ]
+
+        // Same session creates a parallel task in another project (preview-project inside preview-group).
+        let groupedTasks: [ProjectTask] = [
+            ProjectTask(id: "task-preview-api", project_id: "preview-project",
+                        project_code: "P-002", project_name: state.workspace.projects.first(where: { $0.id == "preview-project" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("核对任务接口", "Review task endpoints"),
+                        summary: t("等待接口验收资料。", "Waiting for API acceptance notes."),
+                        status: "blocked", created_at: at, updated_at: at, code: "T-004"),
+            ProjectTask(id: "task-preview-notes", project_id: "preview-project", project_code: "P-002",
+                        project_name: state.workspace.projects.first(where: { $0.id == "preview-project" })?.name,
+                        bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+                        title: t("准备变更说明", "Draft change notes"), status: "planned", created_at: at, updated_at: at, code: "T-007")
+        ]
+
+        let independentUnlinked = ProjectActivity(
+            id: "worker-stage2-unlinked", activity_type: "device_run", status: "running",
+            summary: t("梳理前端工作台结构", "Review the workspace layout"),
+            project_id: "preview-independent", task_id: nil,
+            bot_id: botID, session_id: sharedSessionID,
+            node_id: "cloud", node_name: t("云电脑", "Cloud Computer"), updated_at: at
+        )
+        let groupedUnlinked = ProjectActivity(
+            id: "activity-stage2-unlinked", activity_type: "collaboration", status: "queued",
+            summary: t("准备发布摘要", "Preparing release summary"),
+            project_id: "preview-project", task_id: nil,
+            bot_id: botID, session_id: sharedSessionID,
+            target_bot_id: "preview-independent-manager", target_bot_name: researchName, updated_at: at
+        )
+
+        let historyTask = ProjectTask(
+            id: "task-preview-history", project_id: "preview-independent",
+            project_code: "P-003", project_name: state.workspace.projects.first(where: { $0.id == "preview-independent" })?.name,
+            bot_id: botID, bot_name: botName, session_id: sharedSessionID, session_title: sharedTitle,
+            title: t("完成任务接口接入", "Connect task endpoints"),
+            summary: t("接口和数据契约已验证。", "API and data contracts verified."),
+            status: "done", created_at: at, updated_at: at, closed_at: at, code: "T-005"
+        )
+        state.workspace.projectTaskHistory["preview-independent"] = [historyTask]
+        if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-project-grid") {
+            let samples = [
+                (t("设计规范", "Design system"), t("同步组件与排版规则", "Align typography and components")),
+                (t("发布日志", "Release notes"), ""),
+                (t("移动端体验", "Mobile experience"), t("测试手机和平板布局", "Test phone and tablet layouts")),
+                (t("团队知识库", "Team library"), t("维护共享文档", "Maintain shared documents")),
+                (t("新手引导", "Onboarding"), t("梳理首次登录流程", "Review the first login"))
+            ]
+            for (index, sample) in samples.enumerated() {
+                state.workspace.projects.append(Project(id: "grid-\(index)", name: sample.0, description: sample.1,
+                    bot_ids: ["preview-manager", "preview-member"], code: "P-00\(index + 4)",
+                    created_at: "2025-01-0\(6 - index)T12:00:00Z"))
+            }
+        }
+
+        for i in state.workspace.projects.indices {
+            if state.workspace.projects[i].id == "preview-independent" {
+                state.workspace.projects[i].code = "P-003"
+                state.workspace.projects[i].tasks = independentTasks
+                state.workspace.projects[i].activities = [independentUnlinked]
+                state.workspace.projects[i].node_relations = [
+                    ProjectNodeRelation(project_id: "preview-independent", node_id: "preview-mac",
+                                        node_name: macAlias,
+                                        relation_description: t("界面开发与发布前视觉验收", "UI development and pre-release visual review"))
+                ]
+            } else if state.workspace.projects[i].id == "preview-project" {
+                state.workspace.projects[i].code = "P-002"
+                state.workspace.projects[i].tasks = groupedTasks
+                state.workspace.projects[i].activities = [groupedUnlinked]
+                state.workspace.projects[i].node_relations = []
+            } else {
+                state.workspace.projects[i].tasks = []
+                state.workspace.projects[i].activities = []
+                state.workspace.projects[i].node_relations = []
+            }
+        }
+        state.workspace.tasks = independentTasks + groupedTasks
+        state.workspace.activities = [independentUnlinked, groupedUnlinked]
+
+        // Running worker linked to task-preview-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)
+        let stage2Worker = Worker(id: runActivity.id, bot_id: botID, task: independentTasks[0].title,
+                                  status: "running", node_id: "preview-mac", engine: "codex",
+                                  log_summary: runActivity.summary, session_id: sharedSessionID)
+        state.workspace.workers.upsert(stage2Worker)
+
+        let reviewCollab = BotCollaboration(
+            id: collabActivity.id, kind: "ask", from_bot_id: botID, to_bot_id: "preview-manager",
+            origin_session_id: sharedSessionID, target_session_id: "session-stage2-collab-review",
+            title: t("复核交付范围", "Review release scope"), status: "running",
+            progress_note: collabActivity.summary
+        )
+        let summaryCollab = BotCollaboration(
+            id: groupedUnlinked.id, kind: "delegate", from_bot_id: botID, to_bot_id: "preview-independent-manager",
+            origin_session_id: sharedSessionID, target_session_id: "session-stage2-collab-summary",
+            title: groupedUnlinked.summary, status: "queued"
+        )
+        state.workspace.collaborations.upsert(reviewCollab)
+        state.workspace.collaborations.upsert(summaryCollab)
+
+        func makeWorkspaceCardMessage(id: String, action: String, targetID: String, label: String, members: [String]) -> ChatMessage {
+            var message = ChatMessage(id: id, user: false, content: "")
+            message.created_at = at
+            message.question_card = QuestionCard(
+                kind: "workspace-action", title: t("确认工作台配置", "Confirm workspace configuration"), name: "", description: "「\(label)」",
+                fields: [], selections: nil,
+                workspace_action: WorkspaceAction(proposal_id: id, action: action, target_id: targetID, affected_members: members)
+            )
+            message.question_card?.task_id = id == "workspace-stage2-update" ? "task-preview-config" : "task-" + id
+            message.question_card?.activity_id = id
+            return message
+        }
+
+        // 1) Shared session: update_skill confirmation card + running worker
+        var sharedSession = Conversation(id: sharedSessionID, botID: botID, title: sharedTitle, status: "running", needsYou: true)
+        var reqMsg = ChatMessage(id: "workspace-stage2-request", user: true,
+                                 content: t("更新会议纪要技能并推进发布验收。", "Update the meeting notes skill and advance release review."))
+        reqMsg.worker_ids = [runActivity.id]
+        reqMsg.workers = [.init(id: runActivity.id, status: "running", summary: runActivity.summary, error: nil, updated_at: at)]
+        let updateCard = makeWorkspaceCardMessage(
+            id: "workspace-stage2-update", action: "update_skill", targetID: "preview-skill",
+            label: state.workspace.skills.first(where: { $0.id == "preview-skill" })?.name ?? t("会议纪要", "Meeting notes"),
+            members: [ellaName, managerName]
+        )
+        sharedSession.messages = [reqMsg, updateCard]
+        sharedSession.worker_ids = [runActivity.id]
+        sharedSession.workers = [.init(id: runActivity.id, status: "running", summary: runActivity.summary, error: nil, updated_at: at)]
+
+        // 2) Delete skill confirmation session
+        var deleteSession = Conversation(id: "session-stage2-delete", botID: botID, title: t("技能清理", "Skill cleanup"), needsYou: true)
+        deleteSession.messages = [
+            ChatMessage(id: "workspace-stage2-delete-req", user: true, content: t("移除不再使用的代码审查技能。", "Remove the unused code review skill.")),
+            makeWorkspaceCardMessage(id: "workspace-stage2-delete", action: "delete_skill", targetID: reviewSkill.id, label: reviewSkill.name, members: [])
+        ]
+
+        // 3) Disable device agent conflict session (409 ACTIVE_WORKERS_EXIST keeps card pending)
+        var disableSession = Conversation(id: "session-stage2-disable", botID: botID, title: t("关停设备智能体", "Disable device agent"), needsYou: true)
+        disableSession.messages = [
+            ChatMessage(id: "workspace-stage2-disable-req", user: true, content: t("暂时停用 Mac Studio 上的 Codex。", "Temporarily disable Codex on Mac Studio.")),
+            makeWorkspaceCardMessage(id: "workspace-stage2-disable", action: "disable_device_agent", targetID: "preview-codex", label: "\(macAlias)」「Codex", members: [managerName])
+        ]
+
+        // 4) Expired workspace action session (409 expired transitions card to terminal "已失效")
+        var expiredSession = Conversation(id: "session-stage2-expired", botID: botID, title: t("已变化的配置确认", "Changed config request"), needsYou: true)
+        expiredSession.messages = [
+            ChatMessage(id: "workspace-stage2-expired-req", user: true, content: t("更新已移除的旧技能。", "Update the removed legacy skill.")),
+            makeWorkspaceCardMessage(id: "workspace-stage2-expired", action: "update_skill", targetID: "skill-already-removed", label: t("旧发布模板", "Legacy release template"), members: [ellaName])
+        ]
+
+        state.conversations.upsert(sharedSession)
+        state.conversations.upsert(deleteSession)
+        state.conversations.upsert(disableSession)
+        state.conversations.upsert(expiredSession)
+    }
+
+    private func seedPreviewMemoryHints(_ state: AppState) {
+        let p = state.preferences
+        guard let bot = state.workspace.bots.first else { return }
+        let at = Conversation.now()
+        var savingChat = Conversation(id: "preview-memory-saving", botID: bot.id,
+                                      title: p.text("记忆保存中", "Memory saving"), lastMessageAt: at)
+        savingChat.messages = [
+            ChatMessage(id: "preview-memory-saving-user", user: true,
+                        content: p.text("记住以后周报统一用简洁要点，每周五下午四点发给我。",
+                                        "Remember to keep weekly reports in concise bullets and send them every Friday at 4 PM.")),
+            ChatMessage(id: "preview-memory-saving-reply", user: false,
+                        content: p.text("好的，我会按简洁要点整理周报，并在每周五下午四点发给你。",
+                                        "Got it. I will format weekly reports as concise bullets and send them every Friday at 4 PM."))
+        ]
+
+        var savedChat = Conversation(id: "preview-memory-saved", botID: bot.id,
+                                     title: p.text("记忆已保存", "Memory saved"), lastMessageAt: at)
+        savedChat.messages = [
+            ChatMessage(id: "preview-memory-saved-user", user: true,
+                        content: p.text("另外把我的默认汇报风格改成先给结论再列要点。",
+                                        "Also update my default summary style to lead with the conclusion followed by key bullets.")),
+            ChatMessage(id: "preview-memory-saved-reply", user: false,
+                        content: p.text("已了解，之后的汇报都会先给结论再列要点。",
+                                        "Understood. Future summaries will start with the takeaway followed by concise bullets."))
+        ]
+
+        var idleChat = Conversation(id: "preview-memory-idle", botID: bot.id,
+                                    title: p.text("常规对话", "General chat"), lastMessageAt: at)
+        idleChat.messages = [
+            ChatMessage(id: "preview-memory-idle-user", user: true,
+                        content: p.text("帮我看下今天的日程安排。", "Check my schedule for today.")),
+            ChatMessage(id: "preview-memory-idle-reply", user: false,
+                        content: p.text("下午两点有产品评审，四点有发布同步。", "Product review at 2 PM and release sync at 4 PM."))
+        ]
+
+        state.conversations.upsert(savingChat)
+        state.conversations.upsert(savedChat)
+        state.conversations.upsert(idleChat)
+        state.setMemorySaveHint(.saving, for: savingChat.id, autoClearAfter: nil)
+        state.setMemorySaveHint(.saved(summary: p.text("新增：周报偏好；更正：汇报风格",
+                                                 "Added: weekly report preference; Updated: summary style")),
+                          for: savedChat.id, autoClearAfter: nil)
+    }
+
+    private func seedPreviewCollaborations(_ state: AppState) {
+        guard let from = state.workspace.bots.first, let to = state.workspace.bots.first(where: { $0.id == "preview-manager" }) else { return }
+        let p = state.preferences
+        var origin = Conversation(id: "collab-origin", botID: from.id, title: p.text("发布准备", "Release preparation"), status: "running", needsYou: true)
+        let tasks = [("queued","核对译文","Check translations"), ("running","校对变更说明","Review release notes"),
+                     ("failed","查验导入结果","Check import"), ("canceled","整理旧草稿","Organize drafts"),
+                     ("completed","核对发布日期","Verify release date"), ("waiting_user","确认交付格式","Choose delivery format")]
+        for (status,zh,en) in tasks {
+            let title = p.text(zh,en)
+            let c = BotCollaboration(id: status, kind: "delegate", from_bot_id: from.id, to_bot_id: to.id,
+                                     origin_session_id: origin.id, target_session_id: "target-" + status, title: title, status: status,
+                                     progress_note: status == "running" ? p.text("正在检查第二章。","Reviewing chapter two.") : nil,
+                                     result_summary: status == "completed" ? p.text("已核对日历，周五发布。","Calendar checked. Release is Friday.") : nil,
+                                     error_message: status == "failed" ? p.text("缺少源文件。","Source file missing.") : nil,
+                                     expect_reply: status == "queued" ? false : nil)
+            state.workspace.collaborations.append(c)
+            var message = ChatMessage(id: "message-" + status, user: false, content: "")
+            var card = QuestionCard(kind: "bot-collaboration", title: "", name: "", description: "", fields: [], selections: nil)
+            card.collaboration = c
+            message.question_card = card
+            origin.messages.append(message)
+            var target = Conversation(id: c.target_session_id, botID: to.id, title: title,
+                                      status: c.active ? "running" : "idle", needsYou: status == "waiting_user")
+            target.source_bot_id = from.id
+            target.collaboration_id = c.id
+            target.messages.append(ChatMessage(user: true, content: title))
+            if status == "waiting_user" {
+                let decision = WorkerDecision(worker_id: "format-worker", question_id: "delivery-format", kind: "decision", title: title,
+                                              summary: p.text("交付报告要用哪种格式？","Which format should the report use?"),
+                                              options: [.init(id: "pdf", label: "PDF", style: "primary")])
+                var question = ChatMessage(id: "delivery-question", user: false, content: "")
+                question.question_card = .init(kind: "worker-decision", title: title, name: "", description: decision.summary,
+                                               fields: [], selections: nil, worker_decision: decision)
+                question.question_card?.task_id = "task-delivery"
+                question.question_card?.activity_id = question.id
+                target.messages.append(question)
+            }
+            state.conversations.append(target)
+        }
+        state.conversations.append(origin)
+        if ProcessInfo.processInfo.arguments.contains("--preview-collaboration-draft") {
+            state.setDraftText(p.text("进展怎么样？", "Any update?"), sessionID: "target-waiting_user")
+        }
+    }
+    #endif
+    private func seedPreviewWorkerDecisions(_ state: AppState) {
+        let p = state.preferences
+        guard let bot = state.workspace.bots.first else { return }
+        let decisions: [WorkerDecision] = [
+            .init(worker_id: "preview-worker-permission", question_id: "preview-permission", kind: "permission",
+                  node_id: "preview-mac", node_name: state.workspace.nodes.first { $0.id == "preview-mac" }?.displayName,
+                  title: p.text("需要访问项目文件", "Project file access needed"),
+                  summary: p.text("此任务需要读取项目报告，请确认是否继续。", "This task needs to read the project report. Confirm whether to continue."),
+                  guide: p.text("在来源设备上确认文件访问权限后，再继续任务。", "Confirm file access on the source device before continuing."),
+                  blocked_path: "/Users/demo/Projects/report.md",
+                  options: [.init(id: "continue", label: p.text("继续任务", "Continue"), style: "primary"),
+                            .init(id: "cancel", label: p.text("取消任务", "Cancel task"), style: "danger")], allow_custom_input: true),
+            .init(worker_id: "preview-worker-decision", question_id: "preview-decision", kind: "decision",
+                  node_id: "preview-mac", node_name: state.workspace.nodes.first { $0.id == "preview-mac" }?.displayName,
+                  title: p.text("选择报告格式", "Choose the report format"),
+                  summary: p.text("你希望将本次分析整理为哪种格式？", "Which format should be used for this analysis?"),
+                  options: [.init(id: "markdown", label: "Markdown", style: "primary"),
+                            .init(id: "pdf", label: "PDF", style: "secondary")])
+        ]
+        for decision in decisions {
+            let sessionID = decision.question_id
+            var conversation = Conversation(id: sessionID, botID: bot.id, title: decision.title, needsYou: true)
+            var message = ChatMessage(id: sessionID + "-message", user: false, content: "")
+            message.question_card = .init(kind: "worker-decision", title: decision.title, name: "", description: decision.summary,
+                                          fields: [], selections: nil, worker_decision: decision)
+            message.question_card?.task_id = "task-" + sessionID
+            message.question_card?.activity_id = message.id
+            let worker = SessionWorker(id: decision.worker_id, status: "waiting_user", summary: nil, error: nil, updated_at: Conversation.now())
+            message.worker_ids = [worker.id]
+            message.workers = [worker]
+            conversation.messages = [message]
+            conversation.workers = [worker]
+            conversation.worker_ids = [worker.id]
+            state.conversations.append(conversation)
+            state.workspace.workers.append(.init(id: worker.id, bot_id: bot.id, task: decision.title, status: worker.status,
+                                           node_id: decision.node_id ?? "", engine: "codex", log_summary: "", session_id: sessionID))
+        }
+    }
+    private func seedPreviewActiveWorkers(_ state: AppState) {
+        let p = state.preferences
+        guard let bot = state.workspace.bots.first else { return }
+        var conversation = Conversation(id: "preview-active-workers", botID: bot.id,
+                                        title: p.text("任务进度", "Task progress"), status: "running")
+        for (status, task) in [("queued", p.text("整理会议纪要", "Organize meeting notes")),
+                               ("running", p.text("汇总项目进展", "Summarize project progress"))] {
+            let id = "preview-worker-" + status
+            let worker = SessionWorker(id: id, status: status, summary: nil, error: nil, updated_at: Conversation.now())
+            var message = ChatMessage(user: false, content: "")
+            message.worker_ids = [id]
+            message.workers = [worker]
+            conversation.messages.append(message)
+            conversation.worker_ids = (conversation.worker_ids ?? []) + [id]
+            conversation.workers = (conversation.workers ?? []) + [worker]
+            state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: task, status: status,
+                                           node_id: "preview-mac", engine: "codex", log_summary: "", session_id: conversation.id))
+        }
+        conversation.messages.append(.init(user: false, content: p.text("我会跟进这两项任务的进展。", "I'll follow up on both tasks.")))
+        if ProcessInfo.processInfo.arguments.contains("--preview-timestamps") {
+            let first = ChatMessage(id: "request", user: true, content: p.text("请整理会议纪要。", "Organize the meeting notes."))
+            let reply = ChatMessage(id: "reply", user: false, content: p.text("好的，我会列出待办事项。", "I’ll list the action items."))
+            let next = ChatMessage(id: "follow-up", user: true, content: p.text("再汇总项目进展。", "Summarize project progress too."))
+            conversation.messages[0].id = "notes"
+            conversation.messages[1].id = "progress"
+            conversation.messages[2].id = "summary"
+            conversation.messages.insert(contentsOf: [first, reply, next], at: 0)
+            let start = Date.now.addingTimeInterval(-300)
+            for i in conversation.messages.indices {
+                conversation.messages[i].created_at = start.addingTimeInterval(Double(i * 60)).ISO8601Format()
+            }
+        }
+        state.conversations.append(conversation)
+    }
+    #if DEBUG
+    private func seedPreviewStreamResize(_ state: AppState) {
+        guard let bot = state.workspace.bots.first else { return }
+        var session = Conversation(id: "preview-stream-resize", botID: bot.id, title: "Release review")
+        for index in 1...9 {
+            let content = """
+            ### History checkpoint \(index)
+
+            The release review tracks the long-form notes for each milestone. Check the revised interaction, contrast in both appearances, and whether the conversation can be read without leaving the current tab. Repeated checks deliberately wrap at different widths.
+
+            | Area | Review |
+            | --- | --- |
+            | Keyboard | Viewport |
+            | Transcript | Readability |
+
+            ```text
+            Review the viewport after opening the software keyboard.
+            Scroll upward to keep reading while the reply grows.
+            ```
+            """
+            session.messages.append(.init(id: "resize-history-\(index)", user: false, content: content))
+        }
+        state.conversations.append(session)
+    }
+    #endif
+}

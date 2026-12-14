@@ -25,6 +25,7 @@ import {
   type AvatarAsset,
   type Bot,
   type Collaboration,
+  type DecisionRef,
   type DeviceType,
   type Node,
   type Project,
@@ -534,6 +535,10 @@ export function createRemoteApi(base: string): SkiffApi {
     if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
     return {...state,has_active_workers};
   }
+  function decisionFields({task_id, activity_id}: DecisionRef) {
+    if (!task_id?.trim() || !activity_id?.trim()) throw new RemoteRequestError("Invalid decision reference", 409);
+    return {task_id, activity_id};
+  }
   async function mutate(a: Action): Promise<Workspace> {
     let created_id: string | undefined, created_session_id: string | undefined, has_active_workers: boolean | undefined;
     switch (a.type) {
@@ -600,7 +605,7 @@ export function createRemoteApi(base: string): SkiffApi {
           await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status]});
         else {
           await write("/items/" + i.item_id, "PATCH", {
-            task_id:i.item_id,activity_id:cache.sessions.flatMap(s=>s.messages).find(m=>!m.card_status&&m.item_ids?.includes(i.item_id))?.message_id,
+            ...decisionFields({task_id:i.item_id,activity_id:a.activity_id}),
             status: wireStatus[i.status],
             decision: i.resolution || "",
           });
@@ -619,9 +624,9 @@ export function createRemoteApi(base: string): SkiffApi {
         const result=await write("/project-groups/bootstrap","POST",a.data);created_id=result.group_id;created_session_id=result.session_id;break;
       }
       case "approval.answer":
-        await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{task_id:a.task_id,activity_id:a.activity_id,decision:a.decision});break;
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{...decisionFields(a),decision:a.decision});break;
       case "workspace.action.answer":
-        await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{task_id:a.task_id,activity_id:a.activity_id,proposal_id:a.proposal_id,choice:a.choice});break;
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{...decisionFields(a),proposal_id:a.proposal_id,choice:a.choice});break;
       case "project.node.relation":
         await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
       case "task.create":
@@ -636,15 +641,15 @@ export function createRemoteApi(base: string): SkiffApi {
       case "task.edit":
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",a.patch);break;
       case "worker.decision":
-        await write("/sessions/"+a.session_id+"/worker-decision","POST",{task_id:a.task_id,activity_id:a.activity_id,worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
-      case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{task_id:a.task_id,activity_id:a.activity_id,proposal_id:a.proposal_id,choice:a.choice});break;
+        await write("/sessions/"+a.session_id+"/worker-decision","POST",{...decisionFields(a),worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
+      case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{...decisionFields(a),proposal_id:a.proposal_id,choice:a.choice});break;
       case "group.answer": {
-        const result=await write("/sessions/"+a.session_id+"/group-question","POST",{task_id:a.task_id,activity_id:a.activity_id,...a.data,confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
+        const result=await write("/sessions/"+a.session_id+"/group-question","POST",{...a.data,...decisionFields(a),confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
       }
       case "group.update":{const old=cache.groups.find(g=>g.group_id===a.group.group_id);if(!old)throw Error("项目组不存在");const nextIds=a.group.direct_bot_ids||[],oldIds=old.direct_bot_ids||[];await write("/project-groups/"+a.group.group_id,"PATCH",{name:a.group.name,description:a.group.description,context_note:a.group.context_note,link_bot_ids:diff(nextIds,oldIds),unlink_bot_ids:diff(oldIds,nextIds),member_relations:a.group.members?.filter(m=>nextIds.includes(m.bot_id)&&old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description).map(({bot_id,relation_description})=>({bot_id,relation_description}))});break;}
       case "group.delete":await write("/project-groups/"+a.group_id,"DELETE");break;
       case "execution.confirm":
-        await write("/sessions/"+a.session_id+"/execution","POST",{task_id:a.task_id,activity_id:a.activity_id,confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
+        await write("/sessions/"+a.session_id+"/execution","POST",{...decisionFields(a),confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
       case "session.stop":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/stop","POST",{turn_id:a.turn_id});break;
       case "session.queue.cancel":

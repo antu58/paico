@@ -86,7 +86,7 @@ function previewDecisionSessions(lang: "zh" | "en"): Session[] {
       messages: [
         {message_id: card.question_id + "-user", role: "user", content: request, created_at: timestamp},
         {message_id: card.question_id + "-card", role: "assistant", content: "", created_at: timestamp,
-          question_card: {kind: "worker-decision", worker_decision: card}},
+          question_card: {kind: "worker-decision", task_id: "task-" + card.question_id, activity_id: card.question_id + "-card", worker_decision: card}},
       ],
     };
   });

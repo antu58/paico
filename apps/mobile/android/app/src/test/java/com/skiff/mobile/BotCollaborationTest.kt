@@ -33,7 +33,8 @@ class BotCollaborationTest {
         val target = Conversation("target", "b")
         val workspace = Workspace(collaborations = listOf(oneWay))
         assertEquals(SessionRingState.CompletedRead, sidebarRingState(origin, workspace))
-        assertEquals(SessionRingState.NeedsYou, sidebarRingState(target, workspace))
+        assertEquals(SessionRingState.CompletedRead, sidebarRingState(target, workspace))
+        assertEquals(SessionRingState.NeedsYou, sidebarRingState(target.copy(needsYou = true), workspace))
         assertTrue(origin.attentionMessages(workspace).isEmpty())
     }
 

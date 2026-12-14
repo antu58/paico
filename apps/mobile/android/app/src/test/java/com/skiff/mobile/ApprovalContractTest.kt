@@ -91,7 +91,7 @@ class ApprovalContractTest {
         assertEquals(ApprovalState.Expired, request.approvalState(true, false, deadline))
         val invalid = request.copy(question_card = request.question_card!!.copy(activity_id = null))
         assertEquals(ApprovalState.Invalid, invalid.approvalState(true, false, before))
-        assertThrows(IllegalArgumentException::class.java) { invalid.decisionFields(json()) }
+        assertThrows(IllegalArgumentException::class.java) { invalid.decisionFields("agent-approval", json()) }
         assertEquals(request, request.settleDecision("other", "m", "allowed"))
         assertEquals(request, request.settleDecision("task", "other", "allowed"))
         val settled = request.settleDecision("task", "m", "allowed")

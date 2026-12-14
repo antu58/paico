@@ -479,7 +479,7 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
             row.rows("fields").map { field ->
                 QuestionField(field.str("id"), field.str("label"), field.str("mode"), field.rows("options").map { it.decode<QuestionOption>() },
                     field.strings("default"), field.str("custom_input") == "true")
-            }, row.obj("selections"), row.obj("relation")?.let(ProjectRelationProposal::from),
+            }, row.obj("selections"), row.obj("relation")?.takeIf { row.str("kind") == "project-relation" }?.let(ProjectRelationProposal::from),
             row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
             row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
             row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
@@ -554,8 +554,13 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val decisionTaskId get() = item_id ?: question_card?.task_id ?: execution_route?.task_id
     val activityId get() = if (item_id != null) id else question_card?.activity_id ?: execution_route?.activity_id
     val bound get() = !decisionTaskId.isNullOrBlank() && id.isNotBlank() && activityId == id
-    fun decisionFields(fields: JsonObject): JsonObject {
-        require(bound)
+    val decisionKind get() = when {
+        item_id != null -> "item"
+        execution_route != null -> "execution-route"
+        else -> question_card?.kind
+    }
+    fun decisionFields(kind: String, fields: JsonObject): JsonObject {
+        require(bound && isPendingCard && decisionKind == kind)
         return fields.deepCopy().apply {
             addProperty("task_id", decisionTaskId)
             addProperty("activity_id", activityId)
@@ -730,13 +735,9 @@ data class SessionBook(val sessions: List<Conversation> = emptyList()) {
             lastMessageAt = Instant.now().toString(), preview = response, status = status,
             unreadCount = if (viewed) 0 else s.unreadCount + 1, hasUnread = !viewed) else s })
     fun status(id: String, value: String) = copy(sessions = sessions.map { if (it.id == id) it.copy(status = value) else it })
-    fun clearNeedsYou(id: String) = copy(sessions = sessions.map { if (it.id == id) it.copy(needsYou = false) else it })
     fun remove(id: String) = copy(sessions = sessions.filterNot { it.id == id })
     fun messages(id: String, entries: List<Message>) = copy(sessions = sessions.map { if (it.id == id) it.copy(messages = entries) else it })
-    fun executionQuestion(id: String, route: ExecutionRoute) = copy(sessions = sessions.map { session ->
-        if (session.id != id) session else session.copy(status = "idle", needsYou = true,
-            messages = session.messages.map { if (it.execution_route != null && it.card_status == null) it.copy(card_status = "expired") else it } + Message("assistant", route.message, id = UUID.randomUUID().toString(), execution_route = route))
-    })
+
 }
 
 data class Selection(val bot: String = "", val conversation: String = "") {
@@ -908,7 +909,7 @@ class Repository(
         val approval = requireNotNull(message.question_card?.approval_id)
         val result = try {
             objectAt("/sessions/${enc(sessionId)}/approvals/${enc(approval)}", "POST",
-                message.decisionFields(json("decision" to decision)))
+                message.decisionFields("agent-approval", json("decision" to decision)))
         } catch (e: ApiFailure) {
             if (e.status != 409) throw e
             // Never replay a decision. Resolve only this original card, even during a live turn.
@@ -921,21 +922,21 @@ class Repository(
         return result.str("status")
     }
     suspend fun cancelQuestion(id: String, message: Message) =
-        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields(json("confirm" to false)))
+        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields("group-bootstrap", json("confirm" to false)))
     suspend fun cancelExecution(id: String, message: Message) =
-        objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields(json("confirm" to false)))
+        objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields("execution-route", json("confirm" to false)))
     suspend fun answerQuestion(id: String, message: Message, input: JsonObject) =
-        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields(input).apply { addProperty("confirm", true) })
+        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields("group-bootstrap", input).apply { addProperty("confirm", true) })
     suspend fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val decision = requireNotNull(message.question_card?.worker_decision)
-        require(message.question_card?.kind == "worker-decision")
-        request("/sessions/${enc(sessionId)}/worker-decision", "POST", message.decisionFields(decision.submission(optionId, customInput)))
+        require(message.pendingWorkerDecision)
+        request("/sessions/${enc(sessionId)}/worker-decision", "POST", message.decisionFields("worker-decision", decision.submission(optionId, customInput)))
     }
     suspend fun answerWorkspaceAction(sessionId: String, message: Message, choice: String): JsonObject {
         val proposalId = requireNotNull(message.question_card?.workspace_action?.proposal_id)
-        require(proposalId.isNotBlank() && choice in setOf("confirm", "cancel"))
+        require(message.pendingWorkspaceAction && proposalId.isNotBlank() && choice in setOf("confirm", "cancel"))
         return objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST",
-            message.decisionFields(json("proposal_id" to proposalId, "choice" to choice)))
+            message.decisionFields("workspace-action", json("proposal_id" to proposalId, "choice" to choice)))
     }
     suspend fun cancelCollaboration(id: String) { request("/collaborations/${enc(id)}/cancel", "POST", json()) }
     suspend fun cancelWorker(workerId: String) {
@@ -944,7 +945,7 @@ class Repository(
     /** A conflict containing a new route is a new question, not a failed dispatch to retry automatically. */
     suspend fun confirmExecution(id: String, message: Message, confirmation: ExecutionConfirmation): ExecutionRoute? {
         try {
-            objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields(confirmation.payload()))
+            objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields("execution-route", confirmation.payload()))
             return null
         } catch (e: ApiFailure) {
             if (e.status == 409) e.body.obj("execution_route")?.let { return it.decode<ExecutionRoute>() }
@@ -1118,7 +1119,7 @@ class Repository(
         else memberRels(kind, id, listOf(ProjectMember(botId, relation_description = description)))
     }
     suspend fun confirmProjectRelation(sessionId: String, message: Message, choice: String) =
-        objectAt("/sessions/${enc(sessionId)}/project-relation", "POST", message.decisionFields(
+        objectAt("/sessions/${enc(sessionId)}/project-relation", "POST", message.decisionFields("project-relation",
             json("proposal_id" to requireNotNull(message.question_card?.relation?.proposal_id), "choice" to choice)))
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
         endpoint.uploadAttachment(botId, sessionId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
@@ -1163,7 +1164,7 @@ class Repository(
     suspend fun updateItem(item: WorkItem, status: String, decision: String, message: Message) {
         require(message.item_id == item.id)
         if (status == "cancelled") delete("items", item.id)
-        else save("items", item.id, message.decisionFields(json("status" to status, "decision" to decision)))
+        else save("items", item.id, message.decisionFields("item", json("status" to status, "decision" to decision)))
     }
     suspend fun createConversation(bot: String, sessionId: String = newDraftSessionId()): Conversation {
         require(sessionId.matches(Regex("[0-9a-f]{32}")))

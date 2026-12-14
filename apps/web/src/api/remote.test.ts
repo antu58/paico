@@ -283,8 +283,12 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   expect(loaded.sessions[0].messages[0].question_card).toEqual(question);
   expect(loaded.workers[0].status).toBe("waiting_user");
   const action = {...ref,type:"worker.decision" as const,session_id:"session",worker_id:"worker",question_id:"question",option_id:"merge"};
+  await expect(api.mutate({...action,activity_id:""})).rejects.toMatchObject({status:409});
+  await expect(api.mutate({...action,task_id:" "})).rejects.toMatchObject({status:409});
+  expect(writes).toHaveLength(0);
   const handled = await api.mutate(action);
   expect(handled.sessions[0].messages[0].card_status).toBe("confirmed");
+  expect(handled.sessions[0].needs_you).toBe(true); // The snapshot, not the card receipt, owns attention.
   await api.mutate({...action,custom_input:"Keep dates"});
   await api.mutate({...action,option_id:"cancel"});
   expect(writes).toEqual([

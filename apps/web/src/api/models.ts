@@ -437,10 +437,10 @@ export type Action =
   | { type: "session.read"; session_id: string }
   | { type: "session.delete"; session_id: string }
   | { type: "session.state"; session_id: string; patch: SessionPatch }
-  | { type: "item.update"; item: Item }
+  | { type: "item.update"; item: Item; activity_id?: string }
   | { type: "project.save"; project: Project }
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
-  | DecisionRef & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
+  | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"project.node.relation"; project_id:string; node_id:string; relation_description:string }
   | { type:"task.create"; project_id:string; title:string; description:string }
   | { type:"task.start"|"task.complete"|"task.cancel"; task_id:string }
@@ -448,12 +448,12 @@ export type Action =
   | { type:"task.edit"; task_id:string; patch:{title:string;summary:string} | {project_id:string|null} }
   | { type: "project.delete"; project_id: string }
   | {type:"group.bootstrap";data:GroupInput}
-  | DecisionRef & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
-  | DecisionRef & {type:"project.relation.answer";session_id:string;proposal_id:string;choice:RelationChoice}
-  | DecisionRef & {type:"group.answer";session_id:string;data:GroupInput;confirm?:boolean}
+  | Required<DecisionRef> & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
+  | Required<DecisionRef> & {type:"project.relation.answer";session_id:string;proposal_id:string;choice:RelationChoice}
+  | Required<DecisionRef> & {type:"group.answer";session_id:string;data:GroupInput;confirm?:boolean}
   | {type:"group.update";group:ProjectGroup}
   | {type:"group.delete";group_id:string}
-  | DecisionRef & { type:"execution.confirm"; session_id:string; node_id?:string;local_path?:string;confirm?:boolean }
+  | Required<DecisionRef> & { type:"execution.confirm"; session_id:string; node_id?:string;local_path?:string;confirm?:boolean }
   | { type: "skill.save"; skill: Skill }
   | { type: "skill.delete"; skill_id: string }
   | { type: "node.save"; node: Node }

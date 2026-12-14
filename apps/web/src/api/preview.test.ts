@@ -6,7 +6,7 @@ import { onlineAgents } from "./models";
 import { previewRoute } from "./bootstrap";
 import { resolveItem } from "../components/BotView";
 import { publicWorkspace } from "./publicWorkspace";
-import { emptySession } from "./sessions";
+import { decisionRef, emptySession } from "./sessions";
 import { paiCreationMessage } from "./paiCreation";
 import { previewAgentProbes } from "./agentModels";
 
@@ -280,7 +280,9 @@ it("simulates a decision and rejects stale, invalid or duplicate responses", asy
   const api = createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
   const session = seed.sessions.find(s=>s.session_id==="session-preview-decision")!;
   const question = session.messages[1].question_card!.worker_decision!;
-  const action = {type:"worker.decision" as const,session_id:session.session_id,worker_id:question.worker_id,question_id:question.question_id,option_id:"merge",custom_input:"Keep dates"};
+  const action = {...decisionRef(session.messages[1])!,type:"worker.decision" as const,session_id:session.session_id,worker_id:question.worker_id,question_id:question.question_id,option_id:"merge",custom_input:"Keep dates"};
+  await expect(api.mutate({...action,task_id:"wrong"})).rejects.toThrow();
+  await expect(api.mutate({...action,activity_id:"wrong"})).rejects.toThrow();
   await expect(api.mutate({...action,option_id:"unknown"})).rejects.toThrow();
   await expect(api.mutate({...action,question_id:"old"})).rejects.toThrow();
   const followup = await api.send({session_id:session.session_id,agent_id:"",content:"Continue"},()=>{});
@@ -346,11 +348,11 @@ describe("workspace mutations", () => {
     const created=await api.mutate({type:"project.create",data:{name:"共享项目",description:"短简介",context_note:"# 公共信息\n目录 /docs",member_relations:[{bot_id:bot,relation_description:"部署"}]}});const p=created.projects.at(-1)!;
     expect(p.context_note).toContain("目录 /docs");expect(created.bots.find(b=>b.bot_id===bot)?.memory).toContain("部署");
     const time=new Date().toISOString(),session_id="a".repeat(32);await api.mutate({type:"session.create",session:{session_id,bot_id:bot,title:"新会话",updated_at:time,last_message_at:time,last_message_preview:"",status:"idle",unread_count:0,has_unread:false,needs_you:false,messages:[]}});
-    const send=async(content:string)=>{const state=await api.send({session_id,content,agent_id:""},()=>{});return state.sessions.find(s=>s.session_id===session_id)!.messages.at(-1)!.question_card!.relation!;};
+    const send=async(content:string)=>{const state=await api.send({session_id,content,agent_id:""},()=>{});const message=state.sessions.find(s=>s.session_id===session_id)!.messages.at(-1)!;return {...message.question_card!.relation!,ref:decisionRef(message)!};};
     let proposal=await send("帮我负责 PaiCo Web 的接口开发");expect(proposal.action).toBe("link_existing");expect((await api.load()).projects.find(p=>p.code==="P-003")?.bot_ids).not.toContain(bot);
-    const linked=await api.mutate({type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"link_existing"});expect(linked.projects.find(p=>p.code==="P-003")?.members?.find(m=>m.bot_id===bot)?.relation_description).toContain("接口开发");
-    proposal=await send("退出 PaiCo Web");const unlinked=await api.mutate({type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"unlink"});expect(unlinked.bots.find(b=>b.bot_id===bot)?.memory).toContain("[P-003] 已不再参与");
-    proposal=await send("负责 PaiCo Server 的测试");const duplicate=await api.mutate({type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"create_and_link"});expect(duplicate.projects.at(-1)?.code).toBe("P-005");expect(duplicate.sessions.find(s=>s.session_id===session_id)?.needs_you).toBe(false);
+    const linked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"link_existing"});expect(linked.projects.find(p=>p.code==="P-003")?.members?.find(m=>m.bot_id===bot)?.relation_description).toContain("接口开发");
+    proposal=await send("退出 PaiCo Web");const unlinked=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"unlink"});expect(unlinked.bots.find(b=>b.bot_id===bot)?.memory).toContain("[P-003] 已不再参与");
+    proposal=await send("负责 PaiCo Server 的测试");const duplicate=await api.mutate({...proposal.ref,type:"project.relation.answer",session_id,proposal_id:proposal.proposal_id,choice:"create_and_link"});expect(duplicate.projects.at(-1)?.code).toBe("P-005");expect(duplicate.sessions.find(s=>s.session_id===session_id)?.needs_you).toBe(false);
   });
   it("does not turn a discussion about creating a project group into a pending decision",async()=>{
     const storage=new Map<string,string>(),api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
@@ -370,12 +372,12 @@ describe("workspace mutations", () => {
     const merged=reduceWorkspace(empty,{type:"group.bootstrap",data:{name:"",description:"",project_ids:[start.projects[0].project_id]}});
     expect(merged.groups.at(-1)?.name).toContain(start.projects[0].name);
     const item=start.items.find(i=>i.item_id==="item-scope")!;
-    const next=reduceWorkspace(start,{type:"item.update",item:resolveItem(item,"确认","负责人")});
+    const next=reduceWorkspace(start,{type:"item.update",activity_id:"m2",item:resolveItem(item,"确认","负责人")});
     expect(start.sessions.find(s=>s.session_id==="session-launch")?.needs_you).toBe(true);
     expect(next.sessions.find(s=>s.session_id==="session-launch")?.needs_you).toBe(false);
     const session = start.sessions.find(s => s.session_id === "session-launch")!;
     session.messages.push({...session.messages[0], message_id:"pending-group", question_card:{kind:"group-bootstrap", title:"新建项目组"}});
-    const retained = reduceWorkspace(start, {type:"item.update", item:resolveItem(item,"确认","负责人")});
+    const retained = reduceWorkspace(start, {type:"item.update",activity_id:"m2", item:resolveItem(item,"确认","负责人")});
     expect(retained.sessions.find(s => s.session_id === session.session_id)?.needs_you).toBe(true);
   });
   it("confirmed Skill deletion detaches every Bot without deleting memory", () => {
@@ -402,7 +404,7 @@ describe("workspace mutations", () => {
   it("resolve a needs-you item once and retain the comment and decision", () => {
     const s = previewSeed();
     const item = resolveItem(s.items[0], "同意", "负责人");
-    const next = reduceWorkspace(s, { type: "item.update", item });
+    const next = reduceWorkspace(s, { type: "item.update", activity_id:"m2", item });
     expect(next.items[0].status).toBe("completed");
     expect(next.items[0].resolution).toBe("同意");
     expect(next.items[0].comments.at(-1)?.text).toBe("同意");
@@ -631,7 +633,7 @@ it.each(["queued", "running", "waiting_user"] as const)("cancels a %s Worker and
     expect(state.workers.find(w=>w.worker_id===id)?.status).toBe("canceled");
     expect(state.sessions.find(s=>s.session_id===otherSession.session_id)).toMatchObject({needs_you:true});
     if (typeof window !== "undefined") expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({type:"worker.updated",resource_id:id}));
-    await api.mutate({type:"item.update",item:{...seed.items[0],status:"completed"}});
+    await api.mutate({type:"item.update",activity_id:"m2",item:{...seed.items[0],status:"completed"}});
     await api.cancelWorker("other-active");
     state = await api.load();
     updated = state.sessions.find(s => s.session_id === session.session_id)!;
@@ -893,11 +895,32 @@ it("reopens historical tasks by ID in preview, retains their activity and suppor
   expect((await api.load()).tasks!.find(t=>t.id===done.id)?.summary).toBe("New follow-up");
 });
 
+it("settles only the chosen activity even when sibling workspace cards share their proposal", async () => {
+  const {previewStage2} = await import("./preview");
+  const seed = previewStage2("en");
+  const chat = seed.sessions.find(s=>s.session_id==="session-workspace-stage2")!;
+  const original = chat.messages.at(-1)!;
+  const card = original.question_card!;
+  chat.messages.push({...original,message_id:"sibling",question_card:{...card,activity_id:"sibling"}});
+  const store = new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
+  const api = createPreviewApi({getItem:k=>store.get(k)??null,setItem:(k,v)=>{store.set(k,v);}},0);
+  const answer = {type:"workspace.action.answer" as const,session_id:chat.session_id,task_id:card.task_id!,
+    activity_id:original.message_id,proposal_id:card.workspace_action!.proposal_id,choice:"cancel" as const};
+  const after = await api.mutate(answer);
+  const current = after.sessions.find(s=>s.session_id===chat.session_id)!;
+  expect(current.needs_you).toBe(true);
+  expect(current.messages.at(-1)?.card_status).toBeFalsy();
+  expect(after.tasks?.find(t=>t.id===card.task_id)?.activities[0].status).toBe("canceled");
+  await expect(api.mutate(answer)).rejects.toMatchObject({status:409});
+  const done = await api.mutate({...answer,activity_id:"sibling"});
+  expect(done.sessions.find(s=>s.session_id===chat.session_id)?.needs_you).toBe(false);
+});
+
 it("previews workspace action confirmation and cancellation without canceling a Worker; persists expiry and retains conflicts",async()=>{
   const {previewStage2}=await import("./preview"),seed=previewStage2("en"),store=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>store.get(k)||null,setItem:(k,v)=>{store.set(k,v);}},0);
   const answer={type:"workspace.action.answer" as const,session_id:"session-workspace-stage2",task_id:"task-preview-config",activity_id:"workspace-stage2-update",proposal_id:"workspace-stage2-update",choice:"confirm" as const};
-  await expect(api.mutate({type:"worker.decision",session_id:answer.session_id,worker_id:answer.proposal_id,question_id:answer.proposal_id,option_id:"confirm"})).rejects.toThrow();
+  await expect(api.mutate({task_id:answer.task_id,activity_id:answer.activity_id,type:"worker.decision",session_id:answer.session_id,worker_id:answer.proposal_id,question_id:answer.proposal_id,option_id:"confirm"})).rejects.toThrow();
   await expect(api.mutate({...answer,activity_id:"other"})).rejects.toMatchObject({status:409});
   await expect(api.mutate({...answer,task_id:"other"})).rejects.toMatchObject({status:409});
   const confirmed=await api.mutate(answer);
@@ -966,9 +989,10 @@ it("confirms dispatch with exactly one pure worker card and no synthetic Pai rep
   const memory = new Map([["skiff.preview.v2", JSON.stringify(seed)]]);
   const api = createPreviewApi({getItem: k => memory.get(k) ?? null, setItem: (k,v) => {memory.set(k,v);}}, 0);
   await api.send({session_id: session.session_id, content: "Execute the task", agent_id: "", dispatch: true}, () => {});
-  const before = (await api.load()).sessions.find(s => s.session_id === session.session_id)!.messages.length;
+  const messages = (await api.load()).sessions.find(s => s.session_id === session.session_id)!.messages;
+  const before = messages.length;
   const node = seed.nodes.find(n => n.type === "cloud")!;
-  const next = await api.mutate({type: "execution.confirm", session_id: session.session_id, node_id: node.node_id});
+  const next = await api.mutate({...decisionRef(messages.at(-1)!)!, type: "execution.confirm", session_id: session.session_id, node_id: node.node_id});
   const updated = next.sessions.find(s => s.session_id === session.session_id)!;
   expect(updated.messages).toHaveLength(before + 1);
   const card = updated.messages[before];

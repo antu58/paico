@@ -170,7 +170,7 @@ describe("delete confirmation", () => {
   it("protects history summaries, active work and drafts", () => {
     const empty = session("read", 1);
     for (const signal of [{last_message_preview:"Earlier reply"}, {active_turn_id:"turn"}, {unread_count:1},
-      {replying:true}, {background_running:true}, {collaboration_needs_you:true}, {collaboration_unread:true}]) {
+      {replying:true}, {background_running:true}, {needs_you:true}, {collaboration_unread:true}]) {
       expect(needsDeleteConfirmation({...empty, ...signal})).toBe(true);
     }
     expect(needsDeleteConfirmation(empty, true)).toBe(true);
@@ -232,7 +232,7 @@ describe("sidebar-only status priority", () => {
   const running = {...unread, background_running:true};
   const attention = {...running, needs_you:true};
   it("uses attention, activity, collaboration receipt, then read", () => {
-    expect(sidebarSessionStatus({...running, collaboration_needs_you:true})).toBe("attention");
+    expect(sidebarSessionStatus({...running, collaboration_needs_you:true})).toBe("running");
     expect(sidebarSessionStatus(attention)).toBe("attention");
     expect(sidebarSessionStatus(running)).toBe("running");
     expect(sidebarSessionStatus({...unread, active_turn_id:"turn"})).toBe("running");

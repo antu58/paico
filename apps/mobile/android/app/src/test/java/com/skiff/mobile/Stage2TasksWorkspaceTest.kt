@@ -25,6 +25,14 @@ class Stage2TasksWorkspaceTest {
         assertEquals(updateMsg, Message.from(updateMsg.wire()))
         assertTrue(updateSession.attentionMessages(initial).any { it.id == updateMsg.id })
 
+        assertEquals("task-preview-config", updateMsg.decisionTaskId)
+        val card = requireNotNull(updateMsg.question_card)
+        assertTrue(runCatching { repo.cancelQuestion(updateSession.id, updateMsg) }.exceptionOrNull() is IllegalArgumentException)
+        for (invalid in listOf(updateMsg.copy(question_card = card.copy(task_id = "other")),
+            updateMsg.copy(id = "wrong", question_card = card.copy(activity_id = "wrong")))) {
+            val failure = runCatching { repo.answerWorkspaceAction(updateSession.id, invalid, "cancel") }.exceptionOrNull()
+            assertEquals(409, (failure as ApiFailure).status)
+        }
         // Confirm update_skill via dedicated workspace-action endpoint (never worker cancel)
         val beforeVersion = initial.skills.single { it.id == "skill-1" }.version
         repo.answerWorkspaceAction(updateSession.id, updateMsg, "confirm")

@@ -875,6 +875,7 @@ private fun Chat(
                                             card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
                                                 model = model,
                                                 sessionId = conversation.id,
+                                                message = message,
                                                 card = card,
                                                 action = card.workspace_action,
                                                 canSubmit = message.pendingWorkspaceAction && !model.isGenerating(conversation),
@@ -1229,14 +1230,14 @@ private fun ApprovalCard(model: AppModel, sessionId: String, message: Message, c
 
 @Composable
 private fun WorkspaceActionCard(
-    model: AppModel, sessionId: String, card: QuestionCard, action: WorkspaceAction,
+    model: AppModel, sessionId: String, message: Message, card: QuestionCard, action: WorkspaceAction,
     canSubmit: Boolean, status: String?
 ) {
     val settledStatus = status?.takeUnless { it == "pending" }
     val scope = rememberCoroutineScope()
     var pending by remember(action.proposal_id) { mutableStateOf<String?>(null) }
     var error by remember(action.proposal_id) { mutableStateOf("") }
-    val inFlight = pending != null || action.proposal_id in model.workspaceActionsInFlight
+    val inFlight = pending != null || message.id in model.workspaceActionsInFlight
     val heading = workspaceActionHeading(model, card, action)
     val answer: (String) -> Unit = { choice ->
         if (!inFlight && settledStatus == null && canSubmit && !model.busy) {
@@ -1244,7 +1245,7 @@ private fun WorkspaceActionCard(
             error = ""
             scope.launch {
                 try {
-                    val failure = model.answerWorkspaceAction(sessionId, action.proposal_id, choice)
+                    val failure = model.answerWorkspaceAction(sessionId, message, choice)
                     if (!failure.isNullOrBlank()) error = failure
                 } finally {
                     pending = null

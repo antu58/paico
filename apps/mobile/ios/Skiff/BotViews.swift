@@ -1649,7 +1649,7 @@ struct WorkspaceActionCard: View {
     @State private var errorText = ""
 
     private var inFlight: Bool {
-        pendingChoice != nil || state.workspaceActionsInFlight.contains(action.proposal_id)
+        pendingChoice != nil || state.workspaceActionsInFlight.contains(messageID)
     }
 
     private var quotedParts: [String] {

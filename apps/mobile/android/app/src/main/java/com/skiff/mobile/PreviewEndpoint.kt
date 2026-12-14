@@ -211,7 +211,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     "create_and_link" to t("新建并关联", "Create and link"))
                 else -> listOf("create_and_link" to t("新建并关联", "Create and link"))
             } + ("skip" to t("暂不关联", "Skip"))).map { (id, label) -> json("id" to id, "label" to label) })))
-    private val pendingRelations = mutableMapOf<String, JsonObject>()
     private var conversations = SessionBook()
     private val explicitShells = mutableSetOf<String>()
     private val intentFingerprints = mutableMapOf<Pair<String,String>, String>()
@@ -286,7 +285,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         attachments.getValue(image.str("id")).messageId = "m-1"
         val relation = relationCard("proposal-preview", list("projects").first { it.str("id") == "p-3" }, name = t("新研究项目", "New research project"),
             description = t("提供工程支持", "Provides engineering support"))
-        pendingRelations["s-5"] = relation
         val sampleWorker = SessionWorker("w-preview", "succeeded", t("已检查全部共享资料。", "Shared documents reviewed."),
             updated_at = old(1))
         val terminalWorkers = listOf(sampleWorker,
@@ -447,7 +445,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             target_bot_id = "bot-2", target_bot_name = t("开发助手", "Developer"), updated_at = stage2At
         )
         val stage2NeedsYouActivity = ProjectActivity(
-            id = stage2SessionId, activity_type = "needs_you", status = "needs-you",
+            id = "m-wa-preview-update", activity_id = "m-wa-preview-update", decision_kind = "workspace-action", activity_type = "needs_you", status = "needs-you",
             project_id = "p-1", task_id = "task-preview-config", bot_id = "bot-1", session_id = stage2SessionId,
             updated_at = stage2At
         )
@@ -521,6 +519,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             Message("assistant", "", id = "m-$proposalId", question_card = QuestionCard(
                 kind = "workspace-action", title = t("确认工作台配置", "Confirm workspace configuration"),
                 name = "", description = summary, fields = emptyList(),
+                task_id = if (proposalId == "wa-preview-update") "task-preview-config" else "task-$proposalId",
                 workspace_action = WorkspaceAction(proposalId, action, targetId, members)
             ))
         val stage2Session = Conversation(
@@ -644,12 +643,32 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             ModelCapability("claude-sonnet-4.6",supported_thinking_levels=listOf("medium","high"),default_thinking="medium")),default_model="gemini-3")
         return listOf(chatCodexProbe(), agy, AgentProbe("claude", true, false))
     }
-    private fun settleCard(session: String, status: String, predicate: (Message) -> Boolean) {
-        conversations = conversations.copy(sessions = conversations.sessions.map { s ->
-            if (s.id != session) s else s.copy(messages = s.messages.map {
-                if (it.isPendingCard && predicate(it)) it.copy(card_status = status) else it
+    private fun pendingDecision(session: String, input: JsonObject, kind: String): Message =
+        previewSession(session).messages.singleOrNull { row ->
+            val card = row.previewBinding()
+            card.decisionKind == kind && card.bound && card.isPendingCard && card.id == input.str("activity_id") &&
+                card.decisionTaskId == input.str("task_id")
+        }?.previewBinding() ?: throw ApiFailure(409)
+
+    private fun needsAttention(session: String, messages: List<Message>) =
+        messages.any { message -> message.isPendingCard && (message.item_id == null ||
+            list("items").any { it.str("id") == message.item_id && it.str("status") in setOf("needs-you", "blocked") })
+        } || collaborations.any { it.origin_session_id == session && it.expect_reply && it.status == "waiting_user" } ||
+            list("workers").any { it.str("session_id") == session && it.str("status") == "waiting_user" }
+
+    private fun settleCard(session: String, message: Message, status: String) {
+        val taskId = requireNotNull(message.decisionTaskId)
+        val chat = previewSession(session)
+        val messages = chat.messages.map { row ->
+            if (row.id == message.id) row.previewBinding().settleDecision(taskId, message.id, status) else row
+        }
+        updatePreviewSession(chat.copy(messages = messages, needsYou = needsAttention(session, messages)))
+        val index = projectTasks.indexOfFirst { it.id == taskId }
+        if (index >= 0) projectTasks[index] = projectTasks[index].let { task ->
+            task.copy(activities = task.activities.map {
+                if (it.session_id == session && it.activity_id == message.id) it.copy(status = status) else it
             })
-        })
+        }
     }
     private fun cancelWorker(workerId: String): JsonObject {
         val worker = list("workers").firstOrNull { it.str("id") == workerId } ?: throw ApiFailure(404)
@@ -674,10 +693,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val remaining = (workers + messages.flatMap { it.workers }).distinctBy { it.id }
             session.copy(workers = workers, messages = messages,
                 status = if (remaining.any { it.canCancel } || messages.any { it.status == "sending" }) "running" else "idle",
-                needsYou = remaining.any { it.status == "waiting_user" } || messages.any { message ->
-                    message.isPendingCard && (message.item_id == null ||
-                        list("items").any { it.str("id") == message.item_id && it.str("status") in setOf("needs-you", "blocked") })
-                },
+                needsYou = remaining.any { it.status == "waiting_user" } || needsAttention(session.id, messages),
                 unreadCount = session.unreadCount + 1, hasUnread = true,
                 lastMessageAt = now, updatedAt = now, preview = reply)
         })
@@ -1045,7 +1061,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             activeTurnId = null, status = if (background) "running" else "idle",
             messages = messages, preview = reply, lastMessageAt = Instant.now().toString(),
             unreadCount = session.unreadCount + 1, hasUnread = true, needsYou = session.needsYou || card != null))
-        if (card != null) pendingRelations[id] = card
         streamEvent(id, "end", turnId, 2, "status" to if (stopped) "canceled" else "completed", "message_id" to assistant.id)
         changed(id)
         if (stopped) descriptor.waiter?.completeExceptionally(ApiFailure(409, json("error" to "session was reset or deleted", "session_id" to id)))
@@ -1098,9 +1113,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         conversations = conversations.copy(sessions = conversations.sessions.map { s ->
             if (s.id != session) s else s.copy(messages = s.messages + user + assistant,
                 title = s.title.ifBlank { message.take(32).ifBlank { fileRows.firstOrNull()?.str("filename").orEmpty() } },
-                status = "idle", unreadCount = s.unreadCount + 1, hasUnread = true, needsYou = card != null || route != null ||
-                    s.messages.any { m -> m.pendingWorkerDecision || (m.item_id != null && m.isPendingCard &&
-                        list("items").any { it.str("id") == m.item_id && it.str("status") in setOf("needs-you", "blocked") }) },
+                status = "idle", unreadCount = s.unreadCount + 1, hasUnread = true, needsYou = needsAttention(session, s.messages + assistant),
                 lastMessageAt = Instant.now().toString(), preview = reply)
         })
     }
@@ -1456,7 +1469,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     return result
                 }
                 appendTurn(session, message, response, files.map { it.metadata }, card = card, clientId = clientId, refs = refs)
-                if (card != null) pendingRelations[session] = card else pendingRelations.remove(session)
                 if (lazy) return previewReceipt(session, previewSession(session).messages.first().id).apply {
                     addProperty("queued", true)
                     lazyReceipts[session to clientId] = deepCopy()
@@ -1466,21 +1478,15 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             if (parts[0] == "sessions") {
                 if (sub == "approvals" && method == "POST") {
-                    val message = previewSession(id).messages.singleOrNull { it.id == input.str("activity_id") &&
-                        it.decisionTaskId == input.str("task_id") && it.question_card?.approval_id == parts.getOrNull(3) &&
-                        it.approvalState(true, false) == ApprovalState.Pending } ?: throw ApiFailure(409)
+                    val message = pendingDecision(id, input, "agent-approval")
+                    if (message.question_card?.approval_id != parts.getOrNull(3) ||
+                        message.approvalState(true, false) != ApprovalState.Pending) throw ApiFailure(409)
                     val status = when (input.str("decision")) {
                         "allow" -> "allowed"
                         "deny" -> "denied"
                         else -> throw ApiFailure(400)
                     }
-                    settleCard(id, status) { it.id == message.id }
-                    val session = previewSession(id)
-                    updatePreviewSession(session.copy(needsYou = session.messages.any { it.isPendingCard }))
-                    val index = projectTasks.indexOfFirst { it.id == message.decisionTaskId }
-                    if (index >= 0) projectTasks[index] = projectTasks[index].let { task ->
-                        task.copy(activities = task.activities.map { if (it.id == message.id) it.copy(status = status) else it })
-                    }
+                    settleCard(id, message, status)
                     return json("task_id" to message.decisionTaskId, "activity_id" to message.id,
                         "approval_id" to message.question_card?.approval_id, "status" to status)
                 }
@@ -1527,13 +1533,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     return json("session_id" to id, "message_id" to message.id, "text" to reply)
                 }
                 if (sub == "workspace-action" && method == "POST") {
-                    val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
                     val proposalId = input.str("proposal_id")
                     val choice = input.str("choice")
                     if (choice !in setOf("confirm", "cancel")) throw ApiFailure(400, json("error" to "invalid confirmation choice"))
-                    val message = session.messages.find {
-                        it.pendingWorkspaceAction && it.question_card?.workspace_action?.proposal_id == proposalId
-                    } ?: throw ApiFailure(409, json("error" to "no pending workspace action"))
+                    val message = pendingDecision(id, input, "workspace-action")
+                    if (message.question_card?.workspace_action?.proposal_id != proposalId) throw ApiFailure(409)
                     val action = requireNotNull(message.question_card?.workspace_action)
                     val now = Instant.now().toString()
                     if (choice == "confirm") {
@@ -1541,10 +1545,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                             "update_skill", "delete_skill" -> {
                                 val skill = list("skills").find { it.str("id") == action.target_id && it.str("builtin") != "true" }
                                 if (skill == null) {
-                                    settleCard(id, "expired") { it.question_card?.workspace_action?.proposal_id == proposalId }
-                                    conversations = conversations.copy(sessions = conversations.sessions.map { s ->
-                                        if (s.id != id) s else s.copy(needsYou = s.messages.any { it.isPendingCard })
-                                    })
+                                    settleCard(id, message, "expired")
                                     throw ApiFailure(409, json("status" to "expired", "error" to "workspace action expired"))
                                 }
                                 if (action.action == "delete_skill") {
@@ -1563,10 +1564,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                                 val node = agents.getOrNull(nodeIndex)
                                 val agent = node?.agents?.firstOrNull { it.id == action.target_id || "${node.node_id}:${it.engine}" == action.target_id }
                                 if (node == null || agent == null || !agent.enabled) {
-                                    settleCard(id, "expired") { it.question_card?.workspace_action?.proposal_id == proposalId }
-                                    conversations = conversations.copy(sessions = conversations.sessions.map { s ->
-                                        if (s.id != id) s else s.copy(needsYou = s.messages.any { it.isPendingCard })
-                                    })
+                                    settleCard(id, message, "expired")
                                     throw ApiFailure(409, json("status" to "expired", "error" to "workspace action expired"))
                                 }
                                 val busyWorkers = list("workers").any { w ->
@@ -1583,18 +1581,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     val cardStatus = if (choice == "confirm") "confirmed" else "canceled"
                     val reply = if (choice == "confirm") t("已完成工作台配置变更。", "Workspace configuration updated.")
                         else t("已取消工作台配置变更。", "Workspace configuration change canceled.")
-                    settleCard(id, cardStatus) { it.question_card?.workspace_action?.proposal_id == proposalId }
-                    if (proposalId == "wa-preview-update") {
-                        projectTasks.indexOfFirst { it.id == "task-preview-config" }.takeIf { it >= 0 }?.let { idx ->
-                            projectTasks[idx] = projectTasks[idx].copy(
-                                status = if (choice == "confirm") "done" else "canceled",
-                                closed_at = now, updated_at = now, activities = emptyList()
-                            )
-                        }
-                    }
+                    settleCard(id, message, cardStatus)
                     conversations = conversations.copy(sessions = conversations.sessions.map { s ->
                         if (s.id != id) s else s.copy(
-                            needsYou = s.messages.any { it.isPendingCard },
                             lastMessageAt = now, updatedAt = now, preview = reply
                         )
                     })
@@ -1602,10 +1591,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     return json("session_id" to id, "status" to cardStatus, "text" to reply)
                 }
                 if (sub == "worker-decision" && method == "POST") {
-                    val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
-                    val message = session.messages.find { message -> message.pendingWorkerDecision &&
-                        message.question_card?.worker_decision?.let { it.worker_id == input.str("worker_id") &&
-                            it.question_id == input.str("question_id") } == true } ?: throw ApiFailure(409)
+                    val message = pendingDecision(id, input, "worker-decision")
+                    if (!message.pendingWorkerDecision || message.question_card?.worker_decision?.let {
+                            it.worker_id == input.str("worker_id") && it.question_id == input.str("question_id")
+                        } != true) throw ApiFailure(409)
                     val question = requireNotNull(message.question_card?.worker_decision)
                     val option = question.optionsWithCancellation(t("取消任务", "Cancel task"))
                         .find { it.id == input.str("option_id") } ?: throw ApiFailure(400)
@@ -1617,10 +1606,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     val cardStatus = "confirmed"
                     val workerStatus = "succeeded"
                     val reply = t("【预览】已确认：", "[Preview] Confirmed: ") + option.label
-                    settleCard(id, cardStatus) { it.question_card?.worker_decision == question }
                     list("workers").firstOrNull { it.str("id") == question.worker_id }?.apply { addProperty("status", workerStatus) }
+                    settleCard(id, message, cardStatus)
                     conversations = conversations.copy(sessions = conversations.sessions.map { s ->
-                        if (s.id != id) s else s.copy(needsYou = s.messages.any { it.isPendingCard },
+                        if (s.id != id) s else s.copy(
                             workers = s.workers.map { if (it.id == question.worker_id) it.copy(status = workerStatus, updated_at = Instant.now().toString()) else it },
                             lastMessageAt = Instant.now().toString(), preview = reply)
                     })
@@ -1628,7 +1617,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 }
                 if (sub == "project-relation" && method == "POST") {
                     val session = conversations.sessions.find { it.id == id && it.needsYou } ?: throw ApiFailure(409)
-                    val card = pendingRelations[id] ?: throw ApiFailure(409)
+                    val message = pendingDecision(id, input, "project-relation")
+                    val card = message.wire().obj("question_card") ?: throw ApiFailure(409)
                     val relation = card.obj("relation") ?: throw ApiFailure(409)
                     if (relation.str("proposal_id") != input.str("proposal_id")) throw ApiFailure(409)
                     val choice = input.str("choice")
@@ -1642,53 +1632,56 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         "unlink" -> updateRelations((entity ?: throw ApiFailure(409)).str("id"), json("unlink_bot_ids" to listOf(session.botId)))
                         "skip" -> Unit
                     }
-                    pendingRelations.remove(id)
-                    settleCard(id, if (choice == "skip") "canceled" else "confirmed") { it.question_card?.kind == "project-relation" }
+                    settleCard(id, message, if (choice == "skip") "canceled" else "confirmed")
                     val reply = t("项目关系已确认。", "Project relationship confirmed.")
                     appendTurn(id, card.rows("fields").first().rows("options").first { it.str("id") == choice }.str("label"), reply)
                     return json("session_id" to id, "text" to reply, "code" to entity?.str("code"), "entity_id" to entity?.str("id"))
                 }
                 if (sub == "group-question" && method == "POST") {
-                    val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
-                    if (session.messages.none { it.isPendingCard && it.question_card?.kind == "group-bootstrap" }) throw ApiFailure(409)
+                    val message = pendingDecision(id, input, "group-bootstrap")
                     if (input.str("confirm") == "false" || input.str("cancel") == "true") {
-                        settleCard(id, "canceled") { it.question_card?.kind == "group-bootstrap" }
+                        settleCard(id, message, "canceled")
                         val reply = t("已取消建组。", "Group creation canceled.")
-                        conversations = conversations.appendReply(id, reply, viewed = false).clearNeedsYou(id)
+                        conversations = conversations.appendReply(id, reply, viewed = false)
                         return json("session_id" to id, "text" to reply, "canceled" to true)
                     }
                     val entity = saveEntity("project-groups", "", input, true)
-                    settleCard(id, "confirmed") { it.question_card?.kind == "group-bootstrap" }
-                    conversations = conversations.appendReply(id, t("已创建项目组。", "Group created."), viewed = false).clearNeedsYou(id)
+                    settleCard(id, message, "confirmed")
+                    conversations = conversations.appendReply(id, t("已创建项目组。", "Group created."), viewed = false)
                     return entity
                 }
                 if (sub == "execution") {
                     val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
-                    val previous = session.messages.lastOrNull { it.isPendingCard && it.execution_route != null }?.execution_route ?: throw ApiFailure(409)
+                    val message = pendingDecision(id, input, "execution-route")
+                    val previous = requireNotNull(message.execution_route)
                     if (input.str("confirm") == "false" || input.str("cancel") == "true") {
-                        settleCard(id, "canceled") { it.execution_route != null }
+                        settleCard(id, message, "canceled")
                         val reply = t("已取消本次执行。", "Execution canceled.")
-                        conversations = conversations.appendReply(id, reply, viewed = false).clearNeedsYou(id)
+                        conversations = conversations.appendReply(id, reply, viewed = false)
                         return json("session_id" to id, "text" to reply, "canceled" to true)
                     }
                     val node = input.str("node_id", previous.node_id.orEmpty())
                     val route = previewRoute(session.botId, node)
                     if (route.status != "ready") {
-                        conversations = conversations.executionQuestion(id, route)
+                        settleCard(id, message, "expired")
+                        val next = Message("assistant", route.message, id = UUID.randomUUID().toString(),
+                            execution_route = route.copy(task_id = message.decisionTaskId)).previewBinding()
+                        val chat = previewSession(id)
+                        updatePreviewSession(chat.copy(status = "idle", needsYou = true, messages = chat.messages + next))
                         throw ApiFailure(409, json("execution_route" to route, "error" to route.message))
                     }
                     list("bots").first { it.str("id") == session.botId }.apply {
                         addProperty("last_node_id", node); addProperty("last_engine", route.engine)
                     }
                     val timestamp = Instant.now().toString()
-                    val title = session.messages.takeWhile { it.execution_route !== previous }.lastOrNull { it.role == "user" }?.text.orEmpty().ifBlank { t("演示任务", "Demo task") }
+                    val title = session.messages.takeWhile { it.id != message.id }.lastOrNull { it.role == "user" }?.text.orEmpty().ifBlank { t("演示任务", "Demo task") }
                     val worker = SessionWorker(UUID.randomUUID().toString(), "succeeded", t("模拟执行", "Simulated run"), updated_at = timestamp)
                     seed("workers", Worker(worker.id, session.botId, title, worker.status, node, route.engine.orEmpty(), worker.summary))
                     list("workers").last().addProperty("session_id", id)
-                    settleCard(id, "confirmed") { it.execution_route != null }
+                    settleCard(id, message, "confirmed")
                     conversations = conversations.copy(sessions = conversations.sessions.map { s ->
                         if (s.id != id) s else s.copy(worker_ids = s.worker_ids + worker.id, workers = s.workers + worker,
-                            status = "idle", needsYou = false, hasUnread = true, unreadCount = s.unreadCount + 1,
+                            status = "idle", hasUnread = true, unreadCount = s.unreadCount + 1,
                             lastMessageAt = timestamp, preview = title.take(160),
                             messages = s.messages + Message("assistant", "", id = UUID.randomUUID().toString(),
                                 worker_ids = listOf(worker.id), workers = listOf(worker)))
@@ -1720,7 +1713,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                             json("error" to "session was reset or deleted", "session_id" to id)))
                     }
                     conversations = conversations.remove(id)
-                    pendingRelations.remove(id)
                     removeAttachments { it.session == id }
                 }
                 return JsonObject()
@@ -2059,8 +2051,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 if (conversations.sessions.any { session -> session.botId == id &&
                         session.workers.any { it.status in setOf("queued", "running", "waiting_user") } })
                     throw ApiFailure(409, json("code" to "ACTIVE_WORKERS_EXIST"))
-                val removedSessions = conversations.sessions.filter { it.botId == id }.map { it.id }.toSet()
-                pendingRelations.keys.removeAll(removedSessions)
                 conversations = SessionBook(conversations.sessions.filterNot { it.botId == id })
                 removeAttachments { it.bot == id }
                 relations.values.forEach { it.remove(id) }
@@ -2076,8 +2066,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             if (type in setOf("projects", "project-groups")) relations.remove(id)
             if (type == "project-groups") list("projects").filter { it.str("group_id") == id }.forEach { it.add("group_id", com.google.gson.JsonNull.INSTANCE) }
-            if (type == "items" && id == "i-1") conversations = conversations.copy(sessions = conversations.sessions.map { if (it.id == "s-2") it.copy(needsYou = false) else it })
             list(type).remove(row)
+            if (type == "items") conversations.sessions.filter { chat ->
+                chat.messages.any { it.item_id == id }
+            }.forEach { chat ->
+                updatePreviewSession(chat.copy(needsYou = needsAttention(chat.id, chat.messages)))
+            }
             return empty
         }
         if (type == "bots" && method == "POST") {
@@ -2087,6 +2081,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             return memberRow(created)
         }
         val saved = if (method == "POST") json("id" to UUID.randomUUID().toString()) else row ?: throw ApiFailure(404)
+        val itemDecision = if (type == "items" && saved.str("status") in setOf("needs-you", "blocked")) {
+            val chat = conversations.sessions.singleOrNull { session ->
+                session.messages.any { it.item_id == id && it.id == input.str("activity_id") }
+            } ?: throw ApiFailure(409)
+            chat.id to pendingDecision(chat.id, input, "item")
+        } else null
         val normalizedAvatar = if (type == "bots" && input.has("avatar")) {
             val catalog = SoftAvatarCatalog.preview()
             val raw = input.str("avatar")
@@ -2107,9 +2107,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 if (input.has("content") && !saved.str("source_ref").startsWith("recommended:")) saved.addProperty("source_ref", "")
             }
         }
-        if (type == "items" && saved.str("id") == "i-1" && saved.str("status") != "needs-you") {
-            settleCard("s-2", "confirmed") { it.item_id == "i-1" }
-            conversations = conversations.copy(sessions = conversations.sessions.map { if (it.id == "s-2") it.copy(needsYou = false) else it })
+        if (itemDecision != null && saved.str("status") !in setOf("needs-you", "blocked")) {
+            settleCard(itemDecision.first, itemDecision.second, "confirmed")
         }
         if (method == "POST") list(type).add(saved)
         return if (type == "bots") memberRow(saved) else saved.deepCopy()

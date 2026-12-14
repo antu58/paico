@@ -24,7 +24,7 @@ export function previewCreateProject(state:Workspace,data:ProjectInput):Workspac
  const members=bot_ids.map(bot_id=>({bot_id,relation_description:data.member_relations?.find(m=>m.bot_id===bot_id)?.relation_description||""}));
  return {...state,project_code_next:n+1,projects:[...state.projects,{...data,name,code,project_id,bot_ids,members,node_ids:[],created_at:now()}],groups:state.groups.map(g=>g.group_id===data.group_id?{...g,project_ids:[...g.project_ids,project_id]}:g),created_id:project_id};
 }
-export function previewGroup(state:Workspace,data:GroupInput,existing?:Session):Workspace{
+export function previewGroup(state:Workspace,data:GroupInput,existing?:Session,activityID?:string):Workspace{
  const projects=state.projects.filter(p=>data.project_ids.includes(p.project_id)&&!p.group_id);
  if(projects.length!==new Set(data.project_ids).size)throw Error("请选择独立项目");
  const name=data.name.trim()||(projects.length?projects.map(p=>p.name).join(" · ").slice(0,30).replace(/项目$/,"")+"项目组":"");if(!name)throw Error("请填写项目组名称");
@@ -32,7 +32,7 @@ export function previewGroup(state:Workspace,data:GroupInput,existing?:Session):
  const description=data.description.trim()||projects.map(p=>p.description?p.name+"："+p.description:p.name).join("；");
  const next={...state,group_code_next:n+1,groups:[...state.groups,{...data,name,description,group_id,code,direct_bot_ids:[...new Set([...(data.bot_ids||[]),...(data.member_relations||[]).map(m=>m.bot_id)])],members:data.member_relations||[],created_at:now(),updated_at:now()}],projects:state.projects.map(p=>data.project_ids.includes(p.project_id)?{...p,group_id}:p),created_id:group_id};
  if(!existing)return next;
- const pending = existing.messages.slice().reverse().find(m => !m.card_status && m.question_card?.kind === "group-bootstrap");
+ const pending = existing.messages.find(m => m.message_id === activityID && !m.card_status && m.question_card?.kind === "group-bootstrap");
  const content="已创建项目组："+code+" "+name,ts=now();
  return {...next,created_session_id:existing.session_id,sessions:state.sessions.map(s=>s.session_id===existing.session_id?{...s,needs_you:needsAttention(s.messages.filter(m => m !== pending), state.items),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...s.messages.map(m=>m===pending?{...m,card_status:"confirmed" as const}:m),{message_id:uid("msg"),role:"assistant" as const,content,created_at:ts,created_group_id:group_id}]}:s)};
 }

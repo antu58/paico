@@ -8,16 +8,17 @@ import type { Action, Message } from "./models";
 it.each(["project", "group", "execution"] as const)("retains the pending %s card across a new turn and settles the exact original message", async kind => {
   const state = previewSeed(), session = emptySession("followup", state.bots[0].bot_id);
   const message: Message = {message_id:"pending",created_at:new Date().toISOString(),role:"assistant",content:""};
+  const binding = {task_id:"task",activity_id:message.message_id};
   let action: Action;
   if (kind === "project") {
-    message.question_card = {kind:"project-relation",relation:{proposal_id:"proposal",action:"create_and_link",name:"New project",relation_description:"Review"}};
-    action={type:"project.relation.answer",session_id:"followup",proposal_id:"proposal",choice:"skip"};
+    message.question_card = {...binding,kind:"project-relation",relation:{proposal_id:"proposal",action:"create_and_link",name:"New project",relation_description:"Review"}};
+    action={...binding,type:"project.relation.answer",session_id:"followup",proposal_id:"proposal",choice:"skip"};
   } else if (kind === "group") {
-    message.question_card={kind:"group-bootstrap",title:"Group"};
-    action={type:"group.answer",session_id:"followup",confirm:false,data:{name:"",description:"",project_ids:[]}};
+    message.question_card={...binding,kind:"group-bootstrap",title:"Group"};
+    action={...binding,type:"group.answer",session_id:"followup",confirm:false,data:{name:"",description:"",project_ids:[]}};
   } else {
-    message.execution_route={status:"ready",message:"Review",node_id:"cloud"};
-    action={type:"execution.confirm",session_id:"followup",confirm:false};
+    message.execution_route={...binding,status:"ready",message:"Review",node_id:"cloud"};
+    action={...binding,type:"execution.confirm",session_id:"followup",confirm:false};
   }
   session.needs_you=true;session.messages=[message];state.sessions=[session];
   const store=new Map([["skiff.preview.v2",JSON.stringify(state)]]);

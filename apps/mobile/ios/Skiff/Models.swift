@@ -1157,7 +1157,7 @@ struct QuestionCard: Codable, Equatable {
         kind = try c.decode(String.self, forKey: .kind)
         workspace_action = kind == "workspace-action" ? try c.decodeIfPresent(WorkspaceAction.self, forKey: .workspace_action) : nil
         worker_decision = kind == "worker-decision" ? try c.decodeIfPresent(WorkerDecision.self, forKey: .worker_decision) : nil
-        collaboration = try c.decodeIfPresent(BotCollaboration.self, forKey: .collaboration)
+        collaboration = kind == "bot-collaboration" ? try c.decodeIfPresent(BotCollaboration.self, forKey: .collaboration) : nil
         task_id = try c.decodeIfPresent(String.self, forKey: .task_id)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         approval_id = try c.decodeIfPresent(String.self, forKey: .approval_id)
@@ -1169,7 +1169,7 @@ struct QuestionCard: Codable, Equatable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? worker_decision?.summary ?? ""
         fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
         selections = try c.decodeIfPresent(QuestionSelections.self, forKey: .selections)
-        relation = try c.decodeIfPresent(RelationProposal.self, forKey: .relation)
+        relation = kind == "project-relation" ? try c.decodeIfPresent(RelationProposal.self, forKey: .relation) : nil
     }
 }
 struct ExecutionRoute: Codable, Equatable {
@@ -1526,8 +1526,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
 
     func decisionFields(_ input: [String: Any]) throws -> [String: Any] {
         guard let task = decisionTaskID, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let activity = activityID, !activity.isEmpty, activity == id else { throw SkiffError.invalidInput }
-        return input.merging(["task_id": task, "activity_id": activity]) { _, original in original }
+              let activity = activityID, !activity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, activity == id else { throw SkiffError.invalidInput }
+        return input.merging(["task_id": task, "activity_id": activity]) { _, bound in bound }
     }
 
     func approvalState(online: Bool, submitting: Bool, now: Date = Date()) -> ApprovalState {
@@ -1596,17 +1596,22 @@ struct Conversation: Codable, Identifiable, Equatable {
     var worker_ids: [String]? = nil
     var workers: [SessionWorker]? = nil
     var draft_attachments: [Attachment]? = nil
-    // Each confirmation endpoint owns its latest card. Decisions on different
-    // workers and independent confirmation kinds can coexist in one chat.
     var pendingStandardCards: [ChatMessage] {
-        var seen = Set<String>()
-        return messages.reversed().filter { message in
-            guard message.workspaceAction == nil, message.item_id == nil else { return false }
-            let kind = message.execution_route != nil ? "execution" : message.question_card?.kind
-            guard let kind, kind != "bot-collaboration", kind != "worker-decision",
-                  seen.insert(message.activityID ?? kind).inserted else { return false }
-            return message.pendingCard
-        }.reversed()
+        messages.filter { message in
+            guard message.item_id == nil, message.pendingCard else { return false }
+            switch message.question_card?.kind {
+            case "worker-decision", "workspace-action", "bot-collaboration": return false
+            default: return true
+            }
+        }
+    }
+    func pendingDecision(_ messageID: String?, kind: String) -> ChatMessage? {
+        let candidates = pendingStandardCards.filter {
+            ($0.execution_route != nil ? "execution-route" : $0.question_card?.kind) == kind &&
+            (messageID == nil || $0.id == messageID)
+        }
+        guard candidates.count == 1 else { return nil }
+        return candidates.first
     }
     var pendingStandardCard: ChatMessage? { pendingStandardCards.last }
     var pendingWorkspaceActions: [ChatMessage] { messages.filter { $0.workspaceAction != nil && $0.pendingCard } }

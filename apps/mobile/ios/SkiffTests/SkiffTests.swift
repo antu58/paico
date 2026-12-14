@@ -2602,6 +2602,8 @@ final class SkiffTests: XCTestCase {
         func card(_ kind: String, _ id: String) -> ChatMessage {
             var message = ChatMessage(id: id, user: false, content: "")
             message.question_card = QuestionCard(kind: kind, title: kind, name: "", description: "", fields: [], selections: nil)
+            message.question_card?.task_id = "task"
+            message.question_card?.activity_id = id
             return message
         }
         var route = ChatMessage(id: "route", user: false, content: "Select a device")
@@ -2609,11 +2611,11 @@ final class SkiffTests: XCTestCase {
         let item = Item(id: "action", title: "Review", status: "needs-you")
         var linked = ChatMessage(id: "linked", user: false, content: "Review")
         linked.item_id = item.id
-        conversation.messages = [card("project-relation","replaced"), route, card("group-bootstrap","group"),
+        conversation.messages = [card("project-relation","first"), route, card("group-bootstrap","group"),
                                  card("project-relation","project"), linked, ChatMessage(user: true, content: "Progress?")]
-        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [item]).map(\.id), ["route","group","project","linked"])
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [item]).map(\.id), ["first","route","group","project","linked"])
         conversation.messages[3].card_status = "confirmed"
-        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [item]).map(\.id), ["route","group","linked"])
+        XCTAssertEqual(conversation.attentionEntries(collaborations: [], items: [item]).map(\.id), ["first","route","group","linked"])
     }
 
     @MainActor func testWorkerFollowupAndReceiptInOriginalConversation() async throws {
@@ -2713,11 +2715,12 @@ final class SkiffTests: XCTestCase {
         row.needs_you = false
         row.unread_count = 0
         row.has_unread = false
-        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: statuses), .needsYou)
+        XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: statuses), .running)
         let target = try XCTUnwrap(app.conversations.first { $0.id == "target-waiting_user" })
         var targetWithoutProjection = target
         targetWithoutProjection.needs_you = false
-        XCTAssertEqual(SidebarSessionStatus.resolve(targetWithoutProjection, collaborations: statuses), .needsYou)
+        targetWithoutProjection.status = "idle" // Isolate the collaboration from the session's running state.
+        XCTAssertEqual(SidebarSessionStatus.resolve(targetWithoutProjection, collaborations: statuses), .completedRead)
         let running = statuses.filter(\.executing)
         XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: running), .running)
         var oneWay = try XCTUnwrap(statuses.first { $0.status == "waiting_user" })
@@ -2725,7 +2728,7 @@ final class SkiffTests: XCTestCase {
         oneWay.expect_reply = false
         let decoded = try JSONDecoder().decode(BotCollaboration.self, from: JSONEncoder().encode(oneWay))
         XCTAssertEqual(SidebarSessionStatus.resolve(row, collaborations: [decoded]), .completedRead)
-        XCTAssertEqual(SidebarSessionStatus.resolve(targetWithoutProjection, collaborations: [decoded]), .needsYou)
+        XCTAssertEqual(SidebarSessionStatus.resolve(targetWithoutProjection, collaborations: [decoded]), .completedRead)
         XCTAssertFalse(row.attentionEntries(collaborations: [decoded]).contains { $0.target?.id == decoded.id })
         row.active_turn_id = "turn"
         row.has_unread = true
@@ -6165,7 +6168,8 @@ final class SkiffTests: XCTestCase {
         failSnapshot = true
         let waiting = await app.cancelWorker(workerID: "waiting")
         XCTAssertTrue(waiting)
-        try assertCanceled("waiting", running: false, needsYou: false)
+        // Missing delta: close the matching card but retain the last server aggregate.
+        try assertCanceled("waiting", running: false, needsYou: true)
         XCTAssertEqual(app.conversations.first?.messages.last?.card_status, "canceled")
         XCTAssertNil(app.conversations.first?.pendingCard)
         XCTAssertFalse(app.conversations.first?.activeWorkers ?? true)
@@ -8689,6 +8693,34 @@ final class GlobalSearchTests: XCTestCase {
         let cleared = try await repo.saveProjectNodeRelation(projectID: "p1", nodeID: "n1", description: "")
         XCTAssertEqual(cleared.relation_description, "")
         XCTAssertEqual(methods, ["GET /api/v1/projects/p1/nodes", "PATCH /api/v1/projects/p1/nodes/n1"])
+    }
+
+    @MainActor func testPreviewRejectsCrossBoundWorkspaceDecisionAndPreservesSibling() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await state.startPreview(includeStage2: true)
+        let id = "session-workspace-stage2"
+        let index = try XCTUnwrap(state.conversations.firstIndex { $0.id == id })
+        let message = try XCTUnwrap(state.conversations[index].messages.last)
+        let action = try XCTUnwrap(message.workspaceAction)
+        XCTAssertEqual(message.decisionTaskID, "task-preview-config")
+        XCTAssertEqual(message.activityID, message.id)
+        var sibling = message
+        sibling.id = "second"
+        sibling.question_card?.activity_id = sibling.id
+        state.conversations[index].messages.append(sibling)
+        var stale = message
+        stale.question_card?.task_id = "other"
+        do {
+            try await state.endpoint.answerWorkspace(state, sessionID: id, message: stale, action: action, choice: "confirm")
+            XCTFail("Mismatched task must not be applied")
+        } catch SkiffError.invalidInput {}
+        let result = await state.answerWorkspaceAction(sessionID: id, messageID: message.id, action: action, choice: "cancel")
+        XCTAssertNil(result)
+        let chat = state.conversations[index]
+        XCTAssertTrue(chat.needs_you)
+        XCTAssertEqual(chat.pendingWorkspaceActions.map(\.id), [sibling.id])
+        XCTAssertEqual(state.workspace.activeTaskRows.first { $0.id == "task-preview-config" }?.activities.first?.status, "canceled")
     }
 
     @MainActor func testStage2PreviewTasksActivitiesActionsAndWorkspaceCards() async throws {

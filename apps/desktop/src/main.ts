@@ -36,8 +36,7 @@ import { localOSVersion } from "./os-version";
 import { createInterface } from "node:readline";
 import { patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
-import { createServer, request as httpRequest, type Server } from "node:http";
-import type { Socket } from "node:net";
+import { createPageServer } from "./page-server";
 import { terminateChild } from "./runner-lifecycle";
 import { SkillCacheControl } from "./skill-cache";
 import { FolderPermissions } from "./folder-permissions";
@@ -45,7 +44,6 @@ import {
   removeRetiredDefaultAgentFiles,
   runnerEnvironment,
 } from "./managed-agent";
-import { request as httpsRequest } from "node:https";
 import { clearUserAvatarCache, readAvatarCache, readUserAvatarCache, writeAvatarCache, writeUserAvatarCache } from "./avatar-cache";
 import { AppIconManager, appIconPath, trayIconPath } from "./app-icon";
 import { PowerSaveManager, preventSleepMenuItem } from "./power-save";
@@ -55,7 +53,6 @@ import {
   loadServerSettings,
   resolveProxy,
   toElectronProxyRules,
-  requestAgent,
   proxyEnvironment,
   type ServerSettings,
 } from "./server-settings";
@@ -106,7 +103,6 @@ async function applyProxy() {
 }
 let window: BrowserWindow | null = null,
   tray: Tray | null = null,
-  server: Server | null = null,
   runner: ChildProcess | null = null,
   quitting = false;
 let trustedOrigin = "";
@@ -628,187 +624,10 @@ function installIpc() {
     return row;
   }));
 }
-const mime: Record<string, string> = {
-  html: "text/html; charset=utf-8",
-  js: "text/javascript; charset=utf-8",
-  css: "text/css; charset=utf-8",
-  svg: "image/svg+xml",
-  png: "image/png",
-  webp: "image/webp",
-  json: "application/json; charset=utf-8",
-  glsl: "text/plain; charset=utf-8",
-  ico: "image/x-icon",
-  webmanifest: "application/manifest+json",
-};
-const relaySockets = new Set<Socket>();
-async function pageURL(): Promise<string> {
-  let devURL: URL | undefined;
-  if (!app.isPackaged && process.env.SKIFF_WEB_URL) {
-    const url = new URL(process.env.SKIFF_WEB_URL);
-    if (
-      url.protocol !== "http:" ||
-      !["localhost", "127.0.0.1"].includes(url.hostname)
-    )
-      throw Error("Dev URL must be loopback HTTP");
-    devURL = url;
-  } else if (!existsSync(join(webRoot, "index.html"))) {
-    throw Error("未找到 Web 构建产物；先在 apps/web 执行 npm run build。");
-  }
-  if (server && trustedOrigin) return trustedOrigin + "/";
-  // Serve exactly the shared Vite dist and relay the configured gateway. No UI copy.
-  server = createServer(async (req, res) => {
-    const target = new URL(gateway());
-    const raw = req.url || "/";
-    const parsed = new URL(raw, "http://127.0.0.1");
-    const pathname = parsed.pathname;
-    if (trustedOrigin && req.headers.host !== new URL(trustedOrigin).host) {
-      res.writeHead(403).end();
-      return;
-    }
-    if (/^\/(api|identity-api|oauth2|login|notifications|push)(\/|$)/.test(pathname)) {
-      if (req.headers.origin && req.headers.origin !== trustedOrigin) {
-        res.writeHead(403).end();
-        return;
-      }
-      const agent = requestAgent(
-        target,
-        await proxyFor(target.origin + pathname + parsed.search),
-      );
-      if (res.destroyed) return;
-      const upstream = (
-        target.protocol === "https:" ? httpsRequest : httpRequest
-      )(
-        new URL(target.origin + pathname + parsed.search),
-        {
-          method: req.method,
-          agent,
-          headers: { ...req.headers, host: target.host, origin: target.origin },
-        },
-        (response) => {
-          res.writeHead(response.statusCode || 502, response.headers);
-          response.pipe(res);
-        },
-      );
-      upstream.on("error", () => {
-        if (!res.headersSent) res.writeHead(502);
-        res.end();
-      });
-      // Closing a renderer SSE request must close its upstream connection.
-      res.on("close", () => upstream.destroy());
-      req.pipe(upstream);
-      return;
-    }
-    if (devURL) {
-      const upstream = httpRequest(
-        new URL(pathname + parsed.search, devURL),
-        { method: req.method, headers: { ...req.headers, host: devURL.host } },
-        (response) => {
-          res.writeHead(response.statusCode || 502, response.headers);
-          response.pipe(res);
-        },
-      );
-      upstream.on("error", () => {
-        if (!res.headersSent) res.writeHead(502);
-        res.end();
-      });
-      res.on("close", () => upstream.destroy());
-      req.pipe(upstream);
-      return;
-    }
-    const file = resolve(
-      webRoot,
-      "." + (pathname === "/" ? "/index.html" : pathname),
-    );
-    if (!file.startsWith(webRoot + "/") || !existsSync(file)) {
-      res.writeHead(404).end();
-      return;
-    }
-    try {
-      const body = readFileSync(file);
-      res
-        .writeHead(200, {
-          "Content-Type":
-            mime[file.split(".").at(-1) || ""] || "application/octet-stream",
-          "Cache-Control": "no-cache",
-          "Content-Security-Policy":
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
-        })
-        .end(body);
-    } catch {
-      res.writeHead(404).end();
-    }
-  });
-  server.on("connection", (socket) => {
-    relaySockets.add(socket);
-    socket.once("close", () => relaySockets.delete(socket));
-  });
-  // Keep the renderer's WebSocket origin local, just like its API origin.
-  // Only the two authenticated device-session paths may be upgraded.
-  server.on("upgrade", async (req, socket, head) => {
-    const parsed = new URL(req.url || "/", "http://127.0.0.1");
-    const devUpgrade =
-      !!devURL && req.headers["sec-websocket-protocol"] === "vite-hmr";
-    const target = devUpgrade ? devURL! : new URL(gateway());
-    if (
-      !trustedOrigin ||
-      req.headers.host !== new URL(trustedOrigin).host ||
-      req.headers.origin !== trustedOrigin ||
-      (!devUpgrade &&
-        !/^\/ws\/(terminal|desktop)\/[A-Za-z0-9_-]{1,64}$/.test(
-          parsed.pathname,
-        ))
-    ) {
-      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-      return;
-    }
-    const agent = requestAgent(
-      target,
-      await proxyFor(target.origin + parsed.pathname + parsed.search),
-    );
-    if (socket.destroyed) return;
-    const upstream = (
-      target.protocol === "https:" ? httpsRequest : httpRequest
-    )(new URL(target.origin + parsed.pathname + parsed.search), {
-      headers: { ...req.headers, host: target.host, origin: target.origin },
-      method: "GET",
-      agent,
-    });
-    socket.on("error", () => upstream.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("upgrade", (response, upstreamSocket, upstreamHead) => {
-      const pairs = response.rawHeaders;
-      let header = "HTTP/1.1 101 Switching Protocols\r\n";
-      for (let i = 0; i < pairs.length; i += 2)
-        header += pairs[i] + ": " + pairs[i + 1] + "\r\n";
-      socket.write(header + "\r\n");
-      if (upstreamHead.length) socket.write(upstreamHead);
-      if (head.length) upstreamSocket.write(head);
-      socket.on("error", () => upstreamSocket.destroy());
-      upstreamSocket.on("error", () => socket.destroy());
-      socket.on("close", () => upstreamSocket.destroy());
-      upstreamSocket.on("close", () => socket.destroy());
-      socket.pipe(upstreamSocket).pipe(socket);
-    });
-    upstream.on("response", (response) => {
-      socket.end(
-        "HTTP/1.1 " + response.statusCode + " Upgrade Rejected\r\n\r\n",
-      );
-      response.resume();
-    });
-    upstream.on("error", () => socket.destroy());
-    upstream.end();
-  });
-  await new Promise<void>((done, reject) => {
-    server!.once("error", reject);
-    server!.listen(0, "127.0.0.1", done);
-  });
-  const address = server.address();
-  if (!address || typeof address === "string")
-    throw Error("Local server unavailable");
-  return "http://127.0.0.1:" + address.port + "/";
-}
+const pageServer = createPageServer({ webRoot, packaged: app.isPackaged, gateway, proxyFor });
+
 async function createWindow() {
-  const url = await pageURL();
+  const url = await pageServer.pageURL();
   trustedOrigin = new URL(url).origin;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
   const chrome = getWindowChrome(process.platform);
@@ -1047,8 +866,7 @@ app.on("before-quit", (event) => {
       authStore?.dispose();
       authWindow?.close();
       for (const channel of ipcChannels) ipcMain.removeHandler(channel);
-      for (const socket of relaySockets) socket.destroy();
-      server?.close();
+      pageServer.close();
       tray?.destroy();
       quitReady = true;
       app.quit();

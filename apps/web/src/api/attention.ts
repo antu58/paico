@@ -19,7 +19,7 @@ export function hasPendingCard(message: Message): boolean {
 export function needsAttention(messages: Message[], items: Item[]): boolean {
   const pendingItems = new Set(items.filter(i => i.status === "needs-you").map(i => i.item_id));
   return messages.some(m => {
-    const order = m.question_card?.collaboration;
+    const order = m.question_card?.kind === "bot-collaboration" ? m.question_card.collaboration : undefined;
     return hasPendingCard(m) || (order?.status === "waiting_user" && order.expect_reply !== false) ||
       m.item_ids?.some(id => pendingItems.has(id));
   });
@@ -35,7 +35,7 @@ export function attentionEntries(state: Workspace, lang: Lang): AttentionEntry[]
     for (const m of session.messages) {
       const base = {session: session.session_id, bot: session.bot_id, message: m.message_id};
       if (hasPendingCard(m)) {
-        const title = m.question_card?.kind==="agent-approval" ? [state.tasks?.find(t=>t.id===m.question_card?.task_id)?.code,m.question_card.description].filter(Boolean).join(" · ") : m.question_card?.kind==="workspace-action" && m.question_card.workspace_action ? workspaceActionLabel(m.question_card.workspace_action.action, lang) : m.question_card?.worker_decision?.title || m.question_card?.title ||
+        const title = m.question_card?.kind==="agent-approval" ? [state.tasks?.find(t=>t.id===m.question_card?.task_id)?.code,m.question_card.description].filter(Boolean).join(" · ") : m.question_card?.kind==="workspace-action" && m.question_card.workspace_action ? workspaceActionLabel(m.question_card.workspace_action.action, lang) : (m.question_card?.kind === "worker-decision" && m.question_card.worker_decision?.title) || m.question_card?.title ||
           (m.execution_route ? (lang === "zh" ? "确认执行任务" : "Review task") : session.title);
         entries.push({...base, key: m.message_id, title});
         targets.add(session.session_id);

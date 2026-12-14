@@ -1,0 +1,189 @@
+import SwiftUI
+import NetworkBasePush
+import CryptoKit
+
+extension AppState {
+    func deviceToolsOnline(_ node: Node) -> Bool { node.showsDeviceTools && node.online && (preview || networkAvailable != false) }
+
+    func attachDeviceTools(_ presentation: UUID, node id: String) {
+        guard let account = workspace.account else { return }
+        let read: () -> Node? = { [weak self] in
+            guard let self, self.signedIn, self.workspace.account?.user_id == account.user_id,
+                  self.workspace.account?.subject == account.subject else { return nil }
+            return self.workspace.nodes.first { $0.id == id && $0.showsDeviceTools }
+        }
+        deviceTools.attach(presentation, context: .init(node: id, read: read, online: { [weak self] in
+            guard let self, let node = read() else { return false }
+            return self.deviceToolsOnline(node)
+        }, client: { [weak self] in
+            guard let self, read() != nil else { throw DeviceToolFailure.forbidden }
+            let client = try await self.endpoint.tools(self)
+            guard read() != nil else { throw DeviceToolFailure.forbidden }
+            return client
+        }, apply: { [weak self] tools, bootstrap in
+            guard let self, let node = read(), !bootstrap || node.tools?.isEmpty != false,
+                  let index = self.workspace.nodes.firstIndex(where: { $0.id == id }) else { return }
+            if node.tools != tools { self.workspace.nodes[index].tools = tools }
+        }))
+    }
+
+    var cloudClient: any CloudClient { endpoint.cloud(self) }
+
+    func applyCloudReceipt(_ setup: CloudSetup, account: String) {
+        guard workspace.account?.user_id == account else { return }
+        revision += 1
+        workspace.cloudSetup = setup
+        refreshCloudWorkspace()
+    }
+
+    func refreshCloudWorkspace() {
+        requestSync(workspace: true, transfers: false, immediate: true, refreshCloud: true)
+    }
+
+    func openExistingCloudWelcome() {
+        guard let ella = workspace.secretary else { return }
+        let titles = ["欢迎使用派派协作", "Welcome to PaiCo"]
+        let welcome = conversations.filter {
+            $0.botID == ella.id && $0.deleting_at == nil && $0.closed_at == nil &&
+                $0.connector_kind == nil && titles.contains($0.title)
+        }
+        guard welcome.count == 1, let session = welcome.first else { return }
+        revealConversation(session.id)
+        navigationRequest = Destination(id: ella.id, conversation: session.id)
+    }
+
+    func cloudSessionExpired() {
+        resetWorkspace()
+        error = SkiffError.expired
+    }
+    func sessionURL(node: Node, kind: String) async throws -> URL {
+        guard !preview, let session,
+              let current = workspace.nodes.first(where: { $0.id == node.id }),
+              kind == "terminal" ? current.canTerminal : current.canDesktop else { throw SkiffError.invalidInput }
+        return try await DeviceAPI(repository: repository).ticketURL(node: node.id, kind: kind, origin: session.origin)
+    }
+    func nodeDeletionProtection(_ nodeID: String) -> NodeDeletionProtection? {
+        if nodeID == "cloud" { return .cloud }
+        guard let node = workspace.nodes.first(where: { $0.id == nodeID }) else { return .missing }
+        if node.isBrowser { return .browser }
+        if workspace.workers.contains(where: { $0.node_id == nodeID && $0.active }) ||
+            transfers.records.contains(where: { ($0.source_node_id == nodeID || $0.target_node_id == nodeID) && !["completed", "failed"].contains($0.status) }) {
+            return .busy
+        }
+        return nil
+    }
+    func deleteNode(_ node: Node) async -> Bool {
+        await perform {
+            if let protection = nodeDeletionProtection(node.id) { throw SkiffError.nodeDeletionProtected(protection) }
+            try await endpoint.deleteNode(self, node: node)
+            if node.id == localNodeID { deviceRemoved = true; transfers.stopConnection() }
+            try await reload(refreshNodes: true, refreshProfile: true)
+        }
+    }
+    func renameNode(nodeID: String, alias: String) async -> Bool {
+        await perform {
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }) else {
+                throw SkiffError.http(404, "device not found")
+            }
+            guard !workspace.nodes[index].isBrowser else { throw SkiffError.invalidInput }
+            let value = try Node.normalizedAlias(alias)
+            try await endpoint.renameNode(self, nodeID: nodeID, index: index, value: value)
+            try await reload(refreshNodes: true)
+        }
+    }
+    func setDefaultWorker(nodeID: String, engine: String?) async -> Bool {
+        await perform {
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), workspace.nodes[index].supportsAgents else { throw SkiffError.invalidInput }
+            let value = engine.flatMap { $0.isEmpty ? nil : $0 }
+            guard value == nil || workspace.nodes[index].defaultWorkerCandidates.contains(where: { $0.engine == value }) else { throw SkiffError.invalidInput }
+            try await endpoint.defaultWorker(self, nodeID: nodeID, index: index, value: value)
+            try await reload()
+        }
+    }
+    func probeAgents(nodeID: String) async -> Bool {
+        await perform {
+            guard let node = workspace.nodes.first(where: { $0.id == nodeID }),
+                  node.canManageExternalAgents, node.online else { throw SkiffError.invalidInput }
+            let account = workspace.account?.user_id
+            let probes = try await endpoint.probe(self, node: node)
+            guard workspace.account?.user_id == account else { throw CancellationError() }
+            @MainActor func applyProbes() {
+                guard workspace.account?.user_id == account,
+                      let index = workspace.nodes.firstIndex(where: { $0.id == nodeID && $0.created_at == node.created_at }) else { return }
+                workspace.nodes[index].agent_probes = probes
+            }
+            // Keep the explicit scan result visible even if the subsequent snapshot is stale or fails.
+            applyProbes()
+            defer { applyProbes() }
+            try await reload(refreshNodes: true)
+        }
+    }
+    func setAgentEnabled(nodeID: String, engine: String, enabled: Bool) async -> Bool {
+        await perform {
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+                  workspace.nodes[index].canSetExternalAgent(engine, enabled: enabled) else { throw SkiffError.invalidInput }
+            let existing = workspace.nodes[index].externalAgent(engine)
+            try await endpoint.setAgent(self, nodeID: nodeID, index: index, existing: existing, engine: engine, enabled: enabled)
+            try await reload(refreshNodes: true)
+        }
+    }
+
+    func resetCardAgent(nodeID: String, agentID: String) throws -> NodeAgent {
+        guard let node = workspace.nodes.first(where: { $0.id == nodeID }),
+              node.owned != false, let agent = node.registeredAgents.first(where: { $0.id == agentID && $0.engine == "codex" && $0.enabled }) else {
+            throw SkiffError.http(409, "CODEX_RESET_UNAVAILABLE")
+        }
+        guard preview || node.online else { throw SkiffError.http(409, "CODEX_RESET_OFFLINE") }
+        return agent
+    }
+    func applyResetQuota(_ quota: AgentQuota?, nodeID: String, agentID: String) {
+        guard let quota, let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+              let agentIndex = workspace.nodes[index].agents?.firstIndex(where: { $0.id == agentID }) else { return }
+        let previous = workspace.nodes[index].agents?[agentIndex].quota
+        if Conversation.parseDate(quota.updated_at) >= Conversation.parseDate(previous?.updated_at) {
+            workspace.nodes[index].agents?[agentIndex].quota = quota
+        }
+    }
+    func resetCredits(nodeID: String, agentID: String) async throws -> CodexResetCredits {
+        let agent = try resetCardAgent(nodeID: nodeID, agentID: agentID)
+        return try await endpoint.credits(self, nodeID: nodeID, agentID: agentID, agent: agent)
+    }
+    func consumeResetCredit(nodeID: String, agentID: String, creditID: String?, idempotencyKey: String) async throws -> CodexResetResult {
+        let agent = try resetCardAgent(nodeID: nodeID, agentID: agentID)
+        return try await endpoint.consumeCredit(self, nodeID: nodeID, agentID: agentID, agent: agent, creditID: creditID, idempotencyKey: idempotencyKey)
+    }
+    func saveAgent(nodeID: String, agent: NodeAgent) async -> Bool {
+        await perform {
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), NodeAgent.thinkingLevels.contains(agent.thinking ?? "") else { throw SkiffError.invalidInput }
+            guard workspace.nodes[index].supportsAgents else { throw SkiffError.invalidInput }
+            guard var updated = workspace.nodes[index].registeredAgents.first(where: { $0.id == agent.id }) else {
+                throw SkiffError.invalidInput // Mobile edits existing registrations only.
+            }
+            guard updated.enabled else {
+                throw SkiffError.invalidInput
+            }
+            updated.model = agent.model
+            if let model = workspace.nodes[index].probe(updated.engine)?.models?.first(where: { $0.id == agent.model }),
+               model.levels.isEmpty {
+                updated.thinking = ""
+            } else { updated.thinking = agent.thinking }
+            try await endpoint.saveAgent(self, nodeID: nodeID, index: index, agent: agent, updated: updated)
+            try await reload()
+        }
+    }
+    func clearInvalidDefaultWorker(_ index: Int) {
+        if let engine = workspace.nodes[index].default_worker_engine,
+           !workspace.nodes[index].defaultWorkerCandidates.contains(where: { $0.engine == engine }) {
+            workspace.nodes[index].default_worker_engine = nil
+        }
+    }
+    func deleteAgent(nodeID: String, agent: NodeAgent) async -> Bool {
+        await perform {
+            guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }),
+                  !workspace.nodes[index].isCloud,
+                  workspace.nodes[index].registeredAgents.contains(where: { $0.id == agent.id }) else { throw SkiffError.invalidInput }
+            try await endpoint.deleteAgent(self, nodeID: nodeID, index: index, agent: agent)
+            try await reload()
+        }
+    }
+}

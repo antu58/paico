@@ -119,11 +119,10 @@ internal fun sidebarRingState(session: Conversation, workspace: Workspace): Sess
         it.affectsSession(session.id)
     }
     val linkedWorkers = session.workerRows(workspace.workers.associateBy { it.id }).values
-    val attention = session.needsYou || collaborations.any { it.status == "waiting_user" }
     val running = session.activeTurnId?.isNotBlank() == true || session.status == "running" ||
         linkedWorkers.any { it.canCancel } || collaborations.any { it.status in setOf("queued", "running") }
     // Collaboration receipts advance the authoritative session unread flag too.
-    return sessionRingState(if (running) "running" else session.status, attention, session.unread)
+    return sessionRingState(if (running) "running" else session.status, session.needsYou, session.unread)
 }
 
 internal data class ComposerFocusRequest(val target: Selection, val token: Long)

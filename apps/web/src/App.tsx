@@ -994,7 +994,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const background = backgroundSessions.has(s.session_id) || sessionWorkers(s, state?.workers || []).some(w => isActiveWorker(w.status));
     const unread = s.has_unread && (latestReceipts.get(s.session_id) ?? 0) > (s.last_read_at ? Date.parse(s.last_read_at) : 0);
     if (!waiting && !background && !active && !unread) return s;
-    return {...s, needs_you: waiting || s.needs_you, collaboration_needs_you: waiting, collaboration_unread: unread, background_running: background,
+    return {...s, collaboration_needs_you: waiting, collaboration_unread: unread, background_running: background,
       ...(active ? {replying: true, status: "running" as const, last_message_at: Date.parse(active.startedAt)>Date.parse(s.last_message_at)?active.startedAt:s.last_message_at} : {})};
   });
   const sessions = recentSessions(allSessions.filter(s => s.bot_id === bot?.bot_id));

@@ -147,7 +147,7 @@ struct SessionStatusRing: View {
 enum SidebarSessionStatus {
     static func resolve(_ conversation: Conversation, collaborations: [BotCollaboration]) -> SessionRingState {
         let related = collaborations.filter { $0.affectsSession(conversation.id) }
-        if conversation.needs_you || related.contains(where: { $0.status == "waiting_user" }) {
+        if conversation.needs_you {
             return .needsYou
         }
         if conversation.foregroundBusy || conversation.status == "running" || conversation.executingWorkers || related.contains(where: \.executing) {

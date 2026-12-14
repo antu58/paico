@@ -28,7 +28,7 @@ import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageA
 import {canonicalAvatarId, ellaAvatarId, unusedAvatar} from "./avatars";
 import {previewChatResources, previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
-import { canHideEmptyChat, emptySession, isActiveWorker, matchesWorkspaceAction, sessionWorkers } from "./sessions";
+import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
 import { executionIntent, previewCreateProject, previewGroup, previewRoute, memberSummary } from "./bootstrap";
 import { currentLanguage } from "../preferences";
@@ -271,6 +271,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       };
     }
     case "item.update": {
+      const id = a.item.item_id;
+      if (a.item.status !== "cancelled" && !s.sessions.some(chat => chat.messages.some(m =>
+        !m.card_status && m.message_id === a.activity_id && m.item_ids?.includes(id)))) {
+        throw new RemoteRequestError("Invalid decision reference", 409);
+      }
       const items = upsert(s.items, a.item, "item_id");
       const sessions = s.sessions.map(session =>
         session.messages.some(m => m.item_ids?.includes(a.item.item_id))
@@ -280,7 +285,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "approval.answer": {
       const chat=s.sessions.find(x=>x.session_id===a.session_id);
-      const card=chat?.messages.find(m=>!m.card_status&&m.message_id===a.activity_id&&m.question_card?.kind==="agent-approval"&&m.question_card.approval_id===a.approval_id&&m.question_card.task_id===a.task_id);
+      const card=chat?.messages.find(m=>matchesDecision(m,a)&&m.question_card?.kind==="agent-approval"&&m.question_card.approval_id===a.approval_id&&m.question_card.task_id===a.task_id);
       if(!chat||!card||!(Date.parse(card.question_card?.expires_at??"")>Date.now()))throw new RemoteRequestError("Approval expired",409);
       const status=a.decision==="allow"?"allowed" as const:"denied" as const;
       const messages=chat.messages.map(m=>m===card?{...m,card_status:status}:m);
@@ -373,7 +378,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "group.bootstrap":return previewGroup(s,a.data);
     case "project.relation.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
-      const pending = session?.messages.find(m => !m.card_status && m.question_card?.relation?.proposal_id === a.proposal_id);
+      const pending = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "project-relation" && m.question_card.relation?.proposal_id === a.proposal_id);
       const proposal = pending?.question_card?.relation;
       if(!session?.needs_you||!proposal||proposal.proposal_id!==a.proposal_id)throw Error("项目关系确认已失效");
       if(!relationCard(proposal).fields![0].options.some(o=>o.id===a.choice))throw Error("无效选择");
@@ -391,7 +396,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "worker.decision": {
       const session = s.sessions.find(x => x.session_id === a.session_id);
-      const message = session?.messages.find(m => !m.card_status && m.question_card?.kind === "worker-decision" &&
+      const message = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "worker-decision" &&
         m.question_card.worker_decision?.worker_id === a.worker_id &&
         m.question_card.worker_decision.question_id === a.question_id);
       const card = message?.question_card?.kind === "worker-decision" ? message.question_card.worker_decision : undefined;
@@ -415,10 +420,10 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "group.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
-      const pending = session?.messages.slice().reverse().find(m => !m.card_status && m.question_card?.kind === "group-bootstrap");
+      const pending = session?.messages.find(m => matchesDecision(m,a) && m.question_card?.kind === "group-bootstrap");
       if(!session?.needs_you||!pending)throw Error("没有待确认项目组");
       if(a.confirm===false)return cancelCard(s,session.session_id,pending.message_id,"已取消创建项目组。");
-      return previewGroup(s,a.data,session);
+      return previewGroup(s,a.data,session,pending.message_id);
     }
     case "group.update": {
       const previous=s.groups.find(g=>g.group_id===a.group.group_id);
@@ -432,15 +437,16 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "execution.confirm": {
       const session=s.sessions.find(x=>x.session_id===a.session_id),bot=s.bots.find(b=>b.bot_id===session?.bot_id);
-      const pending = session?.messages.slice().reverse().find(m => !m.card_status && m.execution_route);
+      const pending = session?.messages.find(m => matchesDecision(m,a) && m.execution_route);
       const route = pending?.execution_route;
       if(!session||!bot||!session.needs_you||!route)throw Error("无待确认任务");
       if(a.confirm===false)return cancelCard(s,session.session_id,pending!.message_id,"已取消提交任务。");
       const node=a.node_id||route.node_id;
       const ready=previewRoute(s,bot,node);
       if(ready.status!=="ready"){
+        const replacement = uid("msg");
         const timestamp=now();
-        return {...s,sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:true,status:"idle",last_message_at:timestamp,updated_at:timestamp,last_message_preview:ready.message,messages:[...x.messages.map(m=>m===pending?{...m,card_status:"expired" as const}:m),{message_id:uid("msg"),role:"assistant",content:ready.message,created_at:timestamp,execution_route:ready}]}:x)};
+        return {...s,sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:true,status:"idle",last_message_at:timestamp,updated_at:timestamp,last_message_preview:ready.message,messages:[...x.messages.map(m=>m===pending?{...m,card_status:"expired" as const}:m),{message_id:replacement,role:"assistant",content:ready.message,created_at:timestamp,execution_route:{...ready,task_id:a.task_id,activity_id:replacement}}]}:x)};
       }
       const timestamp=now(),worker_id=uid("worker");
       const title=session.messages.slice(0,session.messages.indexOf(pending!)).reverse().find(m=>m.role==="user")?.content.trim() || (lang==="zh"?"演示任务":"Demo task");
@@ -603,10 +609,15 @@ export function createPreviewApi(
   function withDrafts(state:PreviewWorkspace):PreviewWorkspace {
     return publicWorkspace({...state,cloud_setup:cloud.setup(),sessions:state.sessions.map(s=>{
       const hasOldCard=s.messages.some(m=>m.question_card?.kind==="project-bootstrap");
-      const messages=s.messages.map(m=>m.question_card?.kind==="project-bootstrap"?{...m,question_card:undefined,card_status:"expired" as const}:m);
-      const pendingItems=state.items.some(i=>i.status==="needs-you"&&messages.some(m=>m.item_ids?.includes(i.item_id)));
-      const pendingCards=messages.some(hasPendingCard);
-      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment),needs_you:hasOldCard?pendingItems||pendingCards:s.needs_you};
+      const messages=s.messages.map(m=>{
+        if (m.question_card?.kind === "project-bootstrap") return {...m,question_card:undefined,card_status:"expired" as const};
+        const card = m.question_card ?? m.execution_route;
+        if (!card || card.task_id || card.activity_id || !hasPendingCard(m)) return m;
+        const binding = {task_id:"task-"+m.message_id, activity_id:m.message_id};
+        return m.question_card ? {...m,question_card:{...m.question_card,...binding}}
+          : {...m,execution_route:{...m.execution_route!,...binding}};
+      });
+      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment),needs_you:hasOldCard?needsAttention(messages,state.items):s.needs_you};
     })});
   }
   function load(): PreviewWorkspace {
@@ -701,7 +712,10 @@ export function createPreviewApi(
     const activeActivity=(a:ProjectActivity)=>["queued","running","waiting_user"].includes(a.status);
     const refreshTask=(t:ProjectTask):ProjectTask=>({...t,activities:t.activities.map(a=>{
       if(a.activity_type!=="needs_you")return refreshActivity(a);
-      const message=s.sessions.find(chat=>chat.session_id===a.session_id)?.messages.find(m=>m.message_id===a.id&&m.question_card?.task_id===t.id);
+      const message=s.sessions.find(chat=>chat.session_id===a.session_id)?.messages.find(m=>{
+        const bound=decisionRef(m);
+        return bound?.task_id===t.id && bound.activity_id===(a.activity_id??a.id);
+      });
       return message?.card_status?{...a,status:message.card_status}:a;
     })});
     const first_chat_receipts=s.first_chat_receipts&&Object.fromEntries(Object.entries(s.first_chat_receipts).filter(([id])=>s.sessions.some(row=>row.session_id===id)));

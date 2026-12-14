@@ -1,0 +1,117 @@
+import SwiftUI
+import NetworkBasePush
+import CryptoKit
+
+extension AppState {
+    func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int? = nil, error: Bool = false, informational: Bool = false) {
+        applyOperationToast(OperationToast(
+            kind: error ? "local.failed" : (informational ? "local.info" : "local.notice"), title: zh, title_en: en, message: "", message_en: "",
+            resource_type: resourceType, resource_id: resourceID, resource_name: "",
+            resolved_notification_id: nil, transfer_id: nil, duration_ms: durationMs ?? (error ? 4800 : 3300)
+        ))
+    }
+
+    var pendingNotifications: [UserNotification] {
+        workspace.notifications.filter(\.pending).sorted { ($0.updated_at, $0.id) > ($1.updated_at, $1.id) }
+    }
+    var currentOperationToast: OperationToast? { operationToasts.first }
+    var hasPendingNotifications: Bool { !pendingNotifications.isEmpty }
+
+    func applyNotification(_ notice: UserNotification) {
+        notificationRevision += 1; revision += 1
+        pendingNotificationActions.remove(notice.id)
+        if notice.pending { workspace.notifications.upsert(notice) }
+        else { workspace.notifications.removeAll { $0.id == notice.id } }
+        if notice.resource_type == "bot" {
+            deletingBotIDs.remove(notice.resource_id)
+            if let index = workspace.bots.firstIndex(where: { $0.id == notice.resource_id }) {
+                workspace.bots[index].deleting_at = nil
+            }
+        }
+    }
+    func applyNotificationEvent(_ event: WorkspaceEvent) {
+        switch event.type {
+        case "notification.created", "notification.updated":
+            if let notice = event.payload.notification { applyNotification(notice) }
+        case "toast":
+            if let toast = event.payload.toast { applyOperationToast(toast) }
+        case "bot.deleted":
+            notificationRevision += 1; revision += 1
+            deletingBotIDs.remove(event.resource_id)
+            removeBots([event.resource_id])
+        default: break
+        }
+    }
+    func applyOperationToast(_ toast: OperationToast) {
+        notificationRevision += 1; revision += 1
+        if let id = toast.resolved_notification_id {
+            workspace.notifications.removeAll { $0.id == id }
+            pendingNotificationActions.remove(id)
+        }
+        if toast.kind == "bot.delete" {
+            deletingBotIDs.remove(toast.resource_id)
+            removeBots([toast.resource_id])
+        }
+        if let id = toast.completedTransferID, !transfers.claimCompletionToast(id) { return }
+        guard !operationToasts.contains(toast) else { return }
+        if operationToasts.count < 4 { operationToasts.append(toast) }
+        else { operationToasts[operationToasts.count - 1] = toast }
+        startOperationToastTimer()
+    }
+
+    func dismissOperationToast() {
+        guard !operationToasts.isEmpty else { return }
+        toastTask?.cancel()
+        toastTask = nil
+        operationToasts.removeFirst()
+        startOperationToastTimer()
+    }
+
+    func startOperationToastTimer() {
+        guard !operationToasts.isEmpty else { return }
+        guard toastTask == nil else { return }
+        toastTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let duration = self?.operationToasts.first?.displayDurationMs ?? 2800
+                do { try await Task.sleep(for: .milliseconds(duration)) } catch { return }
+                guard let self else { return }
+                if !self.operationToasts.isEmpty { self.operationToasts.removeFirst() }
+                if self.operationToasts.isEmpty { self.toastTask = nil; return }
+            }
+        }
+    }
+    func refreshNotifications() async {
+        guard !preview, signedIn else { return }
+        let identity = session
+        let version = notificationRevision
+        do {
+            let page = try await repository.pendingNotifications()
+            guard session == identity, notificationRevision == version else { return }
+            workspace.notifications = page.notifications
+        } catch SkiffError.expired {
+            if let identity { await expireSession(identity) }
+        } catch { /* Keep the snapshot during transient network failures. */ }
+    }
+    func retryNotification(_ notice: UserNotification) async {
+        guard pendingNotifications.contains(where: { $0.id == notice.id && $0.canRetry }),
+              !pendingNotificationActions.contains(notice.id), !busy else { return }
+        pendingNotificationActions.insert(notice.id)
+        if notice.resource_type == "bot" { deletingBotIDs.insert(notice.resource_id) }
+        let accepted = await perform {
+            try await endpoint.retryNotification(self, notice: notice)
+        }
+        if !accepted {
+            pendingNotificationActions.remove(notice.id)
+            if notice.resource_type == "bot" { deletingBotIDs.remove(notice.resource_id) }
+        }
+    }
+    func dismissNotification(_ notice: UserNotification) async {
+        guard pendingNotifications.contains(where: { $0.id == notice.id }),
+              !pendingNotificationActions.contains(notice.id), !busy else { return }
+        pendingNotificationActions.insert(notice.id)
+        _ = await perform {
+            try await endpoint.dismissNotification(self, notice: notice)
+        }
+        pendingNotificationActions.remove(notice.id)
+    }
+}

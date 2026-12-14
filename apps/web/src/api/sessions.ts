@@ -1,9 +1,19 @@
 import { type Collaboration, type DecisionRef, type Message, type Session, type Worker, type WorkerSummary, now } from "./models";
 
+export function decisionRef(message: Message): Required<DecisionRef> | undefined {
+  const card = message.question_card ?? message.execution_route;
+  if (!card?.task_id?.trim() || !message.message_id.trim() || card.activity_id !== message.message_id) return;
+  return {task_id:card.task_id, activity_id:message.message_id};
+}
+
+export function matchesDecision(message: Message, ref: DecisionRef): boolean {
+  const bound = decisionRef(message);
+  return !message.card_status && !!bound && bound.task_id === ref.task_id && bound.activity_id === ref.activity_id;
+}
+
 export function matchesWorkspaceAction(message: Message, ref: DecisionRef & { proposal_id: string }): boolean {
   const card = message.question_card;
-  return !message.card_status && card?.kind === "workspace-action" &&
-    !!ref.task_id && card.task_id === ref.task_id && !!ref.activity_id && card.activity_id === ref.activity_id &&
+  return matchesDecision(message, ref) && card?.kind === "workspace-action" &&
     card.workspace_action?.proposal_id === ref.proposal_id;
 }
 
@@ -59,7 +69,7 @@ type SidebarStatusSession = Pick<Session, "status" | "needs_you" | "has_unread" 
   "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id" | "replying">;
 
 export function sidebarSessionStatus(session: SidebarStatusSession): SidebarSessionStatus {
-  if (session.needs_you || session.collaboration_needs_you) return "attention";
+  if (session.needs_you) return "attention";
   if (session.active_turn_id || session.replying || session.status === "running" || session.background_running) return "running";
   if (session.has_unread || session.collaboration_unread) return "complete-unread";
   return "complete-read";

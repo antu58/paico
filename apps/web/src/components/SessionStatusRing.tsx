@@ -5,7 +5,7 @@ export function SessionStatusRing({ session, lang = "zh" }: {
   session: Pick<Session, "status" | "needs_you" | "has_unread" | "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id">;
   lang?: "zh" | "en";
 }) {
-  const status = session.collaboration_needs_you ? "attention"
+  const status = session.needs_you && session.collaboration_needs_you ? "attention"
     : session.collaboration_unread ? "complete-unread"
     : (session.active_turn_id || session.status === "running" || session.background_running) ? "running"
     : session.needs_you ? "attention"

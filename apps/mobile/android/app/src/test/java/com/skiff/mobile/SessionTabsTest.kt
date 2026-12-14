@@ -172,7 +172,7 @@ class SessionTabsTest {
         assertNull(memory.remove(draft).find(draft.selection))
     }
 
-    @Test fun sidebarRowStatesUseLiveCollaborationAndDoNotAffectSharedRing() {
+    @Test fun sidebarUsesServerAttentionEvenWithStaleCollaborations() {
         val read = a.session()
         val unread = c.session().copy(hasUnread = true)
         val run = read.copy(id = "running", activeTurnId = "turn")
@@ -183,11 +183,11 @@ class SessionTabsTest {
         val shelf = SessionShelf()
         val visible = shelf.visible(rows, "a")
         assertEquals(mapOf(read.id to SessionRingState.CompletedRead, unread.id to SessionRingState.CompletedUnread,
-            run.id to SessionRingState.Running, waiting.id to SessionRingState.NeedsYou),
+            run.id to SessionRingState.Running, waiting.id to SessionRingState.CompletedRead),
             visible.associate { it.id to sidebarRingState(it, workspace) })
         assertEquals(listOf(read.id, unread.id, run.id).toSet(),
             shelf.hide(waiting).visible(rows, "a").map { it.id }.toSet())
-        assertEquals(SessionRingState.NeedsYou, sidebarRingState(waiting.copy(activeTurnId = "turn", hasUnread = true), workspace))
+        assertEquals(SessionRingState.NeedsYou, sidebarRingState(waiting.copy(activeTurnId = "turn", hasUnread = true, needsYou = true), workspace))
         assertEquals(SessionRingState.Running, sidebarRingState(run.copy(hasUnread = true), Workspace()))
         assertEquals(SessionRingState.Running, sidebarRingState(read.copy(workers = listOf(SessionWorker("worker", "queued"))), Workspace()))
         assertEquals(SessionRingState.CompletedRead, sessionRingState(waiting.status, waiting.needsYou, waiting.unread))

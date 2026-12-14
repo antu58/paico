@@ -1770,19 +1770,21 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun answerQuestion(id: String, message: Message, input: com.google.gson.JsonObject) = mutate { answerQuestion(id, message, input) }
     fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
-        if (session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
+        if (!message.bound || session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
         mutate { submitWorkerDecision(sessionId, message, optionId, customInput) }
     }
-    internal suspend fun answerWorkspaceAction(sessionId: String, proposalId: String, choice: String): String? {
+    internal suspend fun answerWorkspaceAction(sessionId: String, message: Message, choice: String): String? {
         val repo = repository ?: return workspaceActionErrorText(ApiFailure(401), display.english())
-        if (proposalId.isBlank() || proposalId in workspaceActionsInFlight) return null
+        if (!message.bound || message.id in workspaceActionsInFlight) return null
         val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.singleOrNull {
-            it.pendingWorkspaceAction && it.question_card?.workspace_action?.proposal_id == proposalId
+            it.id == message.id && it.pendingWorkspaceAction && it.question_card == message.question_card
         } ?: return null
-        workspaceActionsInFlight = workspaceActionsInFlight + proposalId
+        val proposalId = pending.question_card?.workspace_action?.proposal_id ?: return null
+        workspaceActionsInFlight = workspaceActionsInFlight + message.id
         return try {
             repo.answerWorkspaceAction(sessionId, pending, choice)
             if (repository === repo) {
+                settleDecision(sessionId, pending.decisionTaskId.orEmpty(), pending.id, if (choice == "confirm") "confirmed" else "canceled")
                 syncWorkspace(repo, forceNodes = true, forceProjects = true, requestedSessions = setOf(sessionId))
                 receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", proposalId,
                     json("title" to "已更新", "title_en" to "Updated")))
@@ -1798,21 +1800,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             runCatching { syncWorkspace(repo, requestedSessions = setOf(sessionId)) }
             if (e is ApiFailure && e.status == 409 && e.body.str("status") == "expired" && repository === repo) {
-                fun expire(sessions: List<Conversation>) = sessions.map { s ->
-                    if (s.id != sessionId) s else s.copy(
-                        messages = s.messages.map { m ->
-                            if (m.question_card?.workspace_action?.proposal_id == proposalId) m.copy(card_status = "expired") else m
-                        }
-                    ).let { updated ->
-                        updated.copy(needsYou = updated.messages.any { it.isPendingCard })
-                    }
-                }
-                book = book.copy(sessions = expire(book.sessions))
-                workspace = workspace.copy(sessions = expire(workspace.sessions))
+                settleDecision(sessionId, pending.decisionTaskId.orEmpty(), pending.id, "expired")
             }
             workspaceActionErrorText(e, display.english())
         } finally {
-            if (repository === repo) workspaceActionsInFlight = workspaceActionsInFlight - proposalId
+            if (repository === repo) workspaceActionsInFlight = workspaceActionsInFlight - message.id
         }
     }
     fun cancelCollaboration(id: String) = mutate { cancelCollaboration(id) }

@@ -495,12 +495,12 @@ describe("personal Cloud Computer", () => {
     const ella=workspace.sessions.find(s=>s.session_id==="session-preview-welcome")!;
     ella.needs_you=true;
     ella.messages.push({message_id:"dispatch-proposal",role:"assistant",content:"Run on Cloud Computer?",created_at:new Date().toISOString(),
-      execution_route:{status:"ready",node_id:"node-cloud",message:"Confirm cloud dispatch"}});
+      execution_route:{task_id:"cloud-task",activity_id:"dispatch-proposal",status:"ready",node_id:"node-cloud",message:"Confirm cloud dispatch"}});
     fixture.load=vi.fn(async()=>workspace);
     fixture.sync=vi.fn(async()=>({...workspace,cloud_setup:{...workspace.cloud_setup!,setup_required:true}}));
     const mutate=vi.spyOn(fixture,"mutate").mockRejectedValueOnce(new RemoteRequestError("unready",409,undefined,"CLOUD_AGENT_SETUP_REQUIRED"));
     await render();await click(button("Confirm task"));
-    expect(mutate).toHaveBeenCalledExactlyOnceWith({type:"execution.confirm",session_id:ella.session_id,node_id:"node-cloud",local_path:undefined});
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({type:"execution.confirm",task_id:"cloud-task",activity_id:"dispatch-proposal",session_id:ella.session_id,node_id:"node-cloud",local_path:undefined});
     expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
     expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Cloud Computer models, then try again.");
   });
