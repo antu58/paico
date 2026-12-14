@@ -163,7 +163,7 @@ export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNo
       <p className="cloud-wizard-intro">{step===1?t("与派派对话或者云端执行任务时使用","Used for chatting with Pai and running cloud tasks."):step===2?
         t("对话建议选响应快、性价比均衡的模型——平时和派派聊想法、拆任务更顺手，后续随时可在云电脑页修改。","Choose a fast, balanced model for chat — great for daily conversations and planning. You can change this anytime in Cloud Computer."):
         t("执行工作建议选能力更强的旗舰模型——写代码、排障和长链路工具操作更稳妥，后续随时可在云电脑页修改。","Choose a stronger flagship model for task execution — more reliable for coding, debugging, and multi-step work. You can change this anytime in Cloud Computer.")}</p>
-      {step===1 ? <CloudLogin client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
+      {step===1 ? <CloudLogin mode="onboarding" client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
         onRefresh={refresh} onModeChange={onModeChange} onActiveChange={setLoginActive}
         onComplete={(engine,nextCatalog)=>{
           setFreshEngine(engine); setChat(null); setExec(null);
@@ -270,7 +270,7 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
       {formError && !remove && <p className="cloud-error" role="alert">{formError}</p>}
     </Section>
     {add && <Modal className="cloud-modal" title={t("添加智能体","Add agent")} close={()=>setAdd(false)} closeLabel={t("关闭","Close")}>
-      <CloudLogin client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline} hideSignedIn
+      <CloudLogin mode="add" client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
         onRefresh={refresh} onModeChange={onModeChange} onComplete={(_,next)=>{
           if (next && !next.user_managed_models) { onModeChange(); return; }
           if (next) { update(next);onProjection(next,"login"); } else refresh();

@@ -165,6 +165,21 @@ describe("personal Cloud Computer", () => {
     return [...host.querySelectorAll(".cloud-wizard-footer > button")].map(el=>el.textContent);
   }
 
+  it.each([2,4,5,8])("lays out %i installed agents based on the visible onboarding rows",async count=>{
+    const fixture = useCloudFixture("onboarding");
+    const catalog = await fixture.listCloudAgents();
+    vi.spyOn(fixture,"listCloudAgents").mockResolvedValue({
+      ...catalog,available_engines:catalog.available_engines.map((agent,i)=>({...agent,found:i<count})),
+    });
+    await render();
+    const list = host.querySelector(".cloud-wizard .cloud-agent-list")!;
+    expect(list.children).toHaveLength(count);
+    expect([...list.querySelectorAll("strong")].map(el=>el.textContent)).toEqual(
+      catalog.available_engines.slice(0,count).map(agent=>agent.name),
+    );
+    expect(list.classList.contains("cloud-agent-list--grid")).toBe(count > 4);
+  });
+
   it("starts with agent sign-in and keeps the Web workspace shortcut below the two actions",async()=>{
     localStorage.setItem("skiff.language","zh");
     useCloudFixture("onboarding");
@@ -298,7 +313,10 @@ describe("personal Cloud Computer", () => {
     const cards=()=>[...host.querySelectorAll("fieldset.cloud-model-card")];
     await change(cards()[0].querySelectorAll("select")[1],"codex-fast");
     expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"codex",model:"codex-max",thinking:"high"}});
-    await click(button("Add agent"));await signIn("Claude Code");
+    await click(button("Add agent"));
+    expect(document.querySelectorAll(".cloud-modal .cloud-agent-list li").length).toBeGreaterThan(4);
+    expect(document.querySelector(".cloud-agent-list--grid")).toBeNull();
+    await signIn("Claude Code");
     await typeText(document.querySelector("dialog input")!,"preview-code");await click(button("Submit"));await advance(650);
     expect(document.querySelector("dialog")).toBeNull();
     await change(cards()[1].querySelector("select")!,"claude");

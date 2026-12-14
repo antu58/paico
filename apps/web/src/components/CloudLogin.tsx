@@ -33,7 +33,7 @@ type LoginProps = {
   catalogError: string;
   lang: Lang;
   disabled?: boolean;
-  hideSignedIn?: boolean;
+  mode: "onboarding" | "add";
   onRefresh: () => void;
   onModeChange: () => void;
   onComplete: (engine: CloudEngine, catalog?: CloudCatalog) => void;
@@ -42,7 +42,7 @@ type LoginProps = {
 
 // Mounted only on the first wizard step or inside Add Agent. Login material is
 // intentionally never shared with Workspace, events, alerts, or storage.
-export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disabled,hideSignedIn,onRefresh,onModeChange,onComplete,onActiveChange}: LoginProps) {
+export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disabled,mode,onRefresh,onModeChange,onComplete,onActiveChange}: LoginProps) {
   const t = cloudText(lang);
   const [engine,setEngine] = useState<CloudEngine>();
   const [session,setSession] = useState<CloudLoginSession>();
@@ -234,13 +234,14 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
     </section>;
   }
   const installed = installedCloudAgents(catalog);
-  const rows = installed.filter(agent => !hideSignedIn || !agent.logged_in);
+  const rows = mode === "add" ? installed.filter(agent => !agent.logged_in) : installed;
+  const grid = mode === "onboarding" && rows.length > 4;
   if (catalogError) return <div className="cloud-empty">
     <p role="alert" className="cloud-error">{catalogError}</p>
     <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>
   </div>;
   return <>
-    {rows.length ? <ul className="cloud-agent-list">{rows.map(agent => <li key={agent.engine}>
+    {rows.length ? <ul className={grid ? "cloud-agent-list cloud-agent-list--grid" : "cloud-agent-list"}>{rows.map(agent => <li key={agent.engine}>
       <Terminal size={16} aria-hidden="true"/>
       <strong title={agent.name}>{agent.name}</strong>
       {agent.logged_in ? <span className="cloud-connected"><Check size={14}/>{t("已登录","Signed in")}</span>
