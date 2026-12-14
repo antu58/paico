@@ -1,6 +1,7 @@
 package com.skiff.mobile
 
 import android.graphics.Bitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.WindowCompat
@@ -151,10 +152,35 @@ class MemberProfileUiTest {
         ready(model) { model.workspace.bots.single { it.protected }.avatarId == ellaId }
     }
 
-    @Test fun avatarSaveFailureAndRetryUseToastWithoutMovingProfile() {
+    @Test fun avatarSaveFailureAndRetryUseToastWithoutMovingProfile() = toastMatrix(english = true)
+
+    @Test fun avatarToastAndChatInChinese() = toastMatrix(english = false)
+
+    private fun toastMatrix(english: Boolean) {
         val model = init()
+        compose.runOnIdle { model.changeLanguage(if (english) Language.en else Language.zh) }
+        val save = compose.onNodeWithText(if (english) "Save" else "保存")
+        val dismiss = compose.onNodeWithContentDescription(if (english) "Dismiss toast" else "关闭提示")
+        val screen = compose.activity.window.decorView
+        val safeTop = screen.rootWindowInsets.getInsets(
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+        ).top
+        val expected = safeTop + with(compose.density) { 62.dp.roundToPx() }
+        fun checkToast(scene: String) {
+            val toast = compose.onNodeWithTag("notification-toast").assertIsDisplayed().fetchSemanticsNode()
+            val origin = toast.positionOnScreen
+            assertEquals(scene, expected.toFloat(), origin.y, 0f)
+            assertEquals(scene, screen.width / 2f, origin.x + toast.size.width / 2f, 1f)
+            assertTrue(origin.x >= with(compose.density) { 16.dp.roundToPx() })
+            if (compose.activity.resources.configuration.screenWidthDp < 768) {
+                val bar = compose.onNodeWithTag("page-top-bar").fetchSemanticsNode()
+                val gap = origin.y - bar.positionOnScreen.y - bar.size.height
+                assertEquals(scene, with(compose.density) { 11.dp.toPx() }, gap, 2f)
+            }
+            shot(if (english) scene else "zh-$scene")
+        }
         for ((appearance, name) in listOf(Appearance.light to "light", Appearance.dark to "dark")) {
-            val preview = PreviewEndpoint(english = true)
+            val preview = PreviewEndpoint(english = english)
             var throwOnce = true
             val endpoint = object : Endpoint by preview {
                 override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
@@ -167,25 +193,38 @@ class MemberProfileUiTest {
             }
             compose.runOnIdle { model.changeAppearance(appearance); model.enterPreview(endpoint) }
             ready(model) { model.preview && model.workspace.bots.any { it.id == "bot-1" } }
-            openInfo(model, "bot-1", "s-1")
+            openInfo(model, "bot-1", "s-1", english)
             val avatar = compose.onNodeWithTag("member-avatar")
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
             avatar.performScrollTo().performClick()
             compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().performClick()
-            compose.onNodeWithText("Save").performClick()
+            save.performClick()
             ready(model) { model.notificationCenter.toasts.any { it.isError } }
             assertFalse(throwOnce)
-            shot("avatar-save-error-$name")
-            compose.onNodeWithText("Could not save the avatar. Try again.").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Dismiss toast").performClick()
-            compose.onNodeWithText("Save").performClick()
+            checkToast("avatar-save-error-$name")
+            compose.onNodeWithText(if (english) "Could not save the avatar. Try again." else "头像保存失败，请重试。").assertIsDisplayed()
+            dismiss.performClick()
+            save.performClick()
             ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId == "mascot:panda" }
-            compose.onNodeWithText("Pai avatar updated").assertIsDisplayed()
+            compose.onNodeWithText(if (english) "Pai avatar updated" else "派派头像已更新").assertIsDisplayed()
             assertEquals(originalBounds, profile.fetchSemanticsNode().boundsInRoot)
-            shot("avatar-save-success-$name")
-            compose.onNodeWithContentDescription("Dismiss toast").performClick()
-            compose.closeChatMemberDetails()
+            checkToast("avatar-save-success-$name")
+            dismiss.performClick()
+            compose.closeChatMemberDetails(if (english) "Close" else "收起")
+            compose.onNodeWithTag("chat-composer").assertIsDisplayed()
+            compose.runOnIdle { model.showOperationToast("派派资料已更新", "Pai details updated") }
+            checkToast("avatar-chat-$name")
+            dismiss.performClick()
+            if (!english) {
+                compose.onNodeWithTag("composer-input").performClick()
+                compose.runOnIdle {
+                    model.receiveNotification(WorkspaceEvent("notice-$name", "toast", "fixture", taskCanceledNotice(true)))
+                }
+                checkToast("avatar-keyboard-$name")
+                dismiss.performClick()
+                hideKeyboard()
+            }
         }
     }
 

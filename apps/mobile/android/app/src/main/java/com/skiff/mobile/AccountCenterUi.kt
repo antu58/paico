@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -76,7 +75,7 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
             finally { busy = false }
         }
     }
-    fun toast() = Toast.makeText(context, model.t("已保存", "Saved"), Toast.LENGTH_SHORT).show()
+    fun toast() = model.showOperationToast("已保存", "Saved")
     fun finishPat(result: JsonObject) {
         secret = result.str("token").ifBlank { null }
         creating = false; revoking = null; reauth = null; reauthNeeded = false
@@ -202,11 +201,13 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
     }
     contact?.let { (type, unbind) ->
         ContactChangeDialog(model, profile!!, type, unbind, request, { contact = null }) { updated ->
-            val phoneMessage = if (profile?.str("phone").isNullOrBlank())
-                model.t("手机号已绑定", "Phone number linked") else model.t("手机号已更换", "Phone number updated")
+            val firstPhone = profile?.str("phone").isNullOrBlank()
             profile = updated
             contact = null
-            if (type == "phone" && !unbind) Toast.makeText(context, phoneMessage, Toast.LENGTH_SHORT).show() else toast()
+            if (type == "phone" && !unbind) {
+                if (firstPhone) model.showOperationToast("手机号已绑定", "Phone number linked")
+                else model.showOperationToast("手机号已更换", "Phone number updated")
+            } else toast()
         }
     }
     if (deleting) DeletionDialog(model, profile!!, request, { deleting = false })

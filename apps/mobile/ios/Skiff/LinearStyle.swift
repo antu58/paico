@@ -573,15 +573,17 @@ struct SkiffSegmentedControl<Option: Hashable>: View {
 
 // MARK: - Navigation Bars & Sheet Headers
 
+let skiffTopBarHeight: CGFloat = 48
+
 struct SkiffTopBar<Leading: View, Center: View, Trailing: View>: View {
     var background: Color = SkiffTheme.canvas
     var showsDivider: Bool = true
-    var height: CGFloat = 48
+    var height: CGFloat
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let center: () -> Center
     @ViewBuilder let trailing: () -> Trailing
 
-    init(background: Color = SkiffTheme.canvas, showsDivider: Bool = true, height: CGFloat = 48,
+    init(background: Color = SkiffTheme.canvas, showsDivider: Bool = true, height: CGFloat = skiffTopBarHeight,
          @ViewBuilder leading: @escaping () -> Leading = { EmptyView() },
          @ViewBuilder center: @escaping () -> Center = { EmptyView() },
          @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {

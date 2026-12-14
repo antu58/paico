@@ -182,7 +182,6 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
     }
     if (editing == null && rotating == null) credential?.let { (url, secret) ->
         LinearDialog(
-            feedback = model,
             onDismissRequest = { credential = null },
             title = { Text(model.t("保存签名密钥", "Save signing secret")) },
             text = {
@@ -435,7 +434,6 @@ private fun DeleteConnectorDialog(model: AppModel, hook: Connector, close: () ->
         }
     }
     LinearDialog(
-        feedback = model,
         onDismissRequest = { if (submitted == null) close() },
         title = { Text(model.t("删除连接器？", "Delete connector?")) },
         text = {

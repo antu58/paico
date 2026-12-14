@@ -2836,7 +2836,6 @@ struct MemberInformation: View {
         .fullScreenCover(item: $editField) { field in
             MemberProfileDialog(bot: bot, editingName: field == .name)
                 .presentationBackground(.clear)
-                .modifier(OperationToastSheet())
         }
         .sheet(isPresented: $avatarSheet) {
             VStack(spacing: 0) {
@@ -2880,11 +2879,9 @@ struct MemberInformation: View {
             }
             .background(SkiffTheme.canvas.ignoresSafeArea())
             .task { await state.loadAvatars() }
-            .modifier(OperationToastSheet())
         }
         .sheet(isPresented: $addSkill) {
             MemberSkillPicker(bot: bot, skills: state.workspace.skills, mounted: mounts)
-                .modifier(OperationToastSheet())
         }
     }
 }

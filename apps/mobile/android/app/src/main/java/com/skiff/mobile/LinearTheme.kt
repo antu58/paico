@@ -416,7 +416,6 @@ internal fun LinearDialog(
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit,
-    feedback: AppModel? = null
 ) {
     KeyboardDismissDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = securePolicy)) {
         Surface(
@@ -448,7 +447,6 @@ internal fun LinearDialog(
                 }
             }
         }
-        if (feedback != null) DialogNotificationToast(feedback)
     }
 }
 
@@ -524,12 +522,14 @@ internal fun LinearStatus(label: String, color: Color = linear.muted, dot: Boole
     }
 }
 
+internal val navigationBarHeight = 50.dp
+
 @Composable
 internal fun LinearTopBar(
     title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit = {},
     windowInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
     containerColor: Color = linear.canvas,
-    height: Dp = 50.dp,
+    height: Dp = navigationBarHeight,
     showDivider: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {}
 ) {

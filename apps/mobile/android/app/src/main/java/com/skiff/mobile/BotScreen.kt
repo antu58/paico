@@ -288,7 +288,7 @@ private fun MemberTopBar(
         title = title,
         navigationIcon = navigationIcon,
         containerColor = if (wide) linear.navigation else linear.canvas,
-        height = if (wide) 48.dp else 50.dp,
+        height = if (wide) 48.dp else navigationBarHeight,
         showDivider = true,
         actions = actions
     )

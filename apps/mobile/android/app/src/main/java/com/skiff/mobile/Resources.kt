@@ -256,11 +256,10 @@ private fun SkillDetail(model: AppModel, skill: Skill, wide: Boolean, edit: () -
         )
         if (hasSource) {
             val uriHandler = LocalUriHandler.current
-            val context = LocalContext.current
             LinearTextButton(
                 onClick = {
                     runCatching { uriHandler.openUri(skill.source_ref) }.onFailure {
-                        android.widget.Toast.makeText(context, model.t("无法打开来源", "Unable to open source"), android.widget.Toast.LENGTH_SHORT).show()
+                        model.showOperationToast("无法打开来源", "Unable to open source", error = true)
                     }
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = linear.link),
@@ -461,14 +460,17 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             else ops.targetUnavailable(target.node_id)
         }
     }
+    fun chooseTree(uri: android.net.Uri?) {
+        if (ops?.chooseTree(uri) == false) model.showOperationToast("无法使用所选目录", "Cannot use this folder", error = true)
+    }
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) ops?.chooseTree(uri)
+        if (uri != null) chooseTree(uri)
     }
     fun selectAction(target: Node, action: NodeDetailAction) {
         when (action) {
             NodeDetailAction.SendFile -> filePicker.launch(arrayOf("*/*"))
             NodeDetailAction.ReceiveFolder -> treePicker.launch(ops?.tree?.let(android.net.Uri::parse))
-            NodeDetailAction.ResetReceiveFolder -> ops?.chooseTree(null)
+            NodeDetailAction.ResetReceiveFolder -> chooseTree(null)
             NodeDetailAction.ConnectionSettings -> stunDialog = true
             NodeDetailAction.Terminal -> operation = NodeAction.Terminal
             NodeDetailAction.Desktop -> operation = NodeAction.Desktop

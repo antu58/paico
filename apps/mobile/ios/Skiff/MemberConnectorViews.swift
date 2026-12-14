@@ -111,7 +111,6 @@ struct MemberConnectorManagement: ViewModifier {
                     }
                 }
                 .interactiveDismissDisabled(state.busy)
-                .modifier(OperationToastSheet())
             }
             .alert(p.text("操作失败", "Operation failed"), isPresented: Binding(get: { presentation.failure != nil }, set: { if !$0 { presentation.failure = nil } })) {
                 Button(p.text("关闭", "Close"), role: .cancel) {}

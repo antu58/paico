@@ -10,7 +10,6 @@ import java.io.IOException
 import java.util.UUID
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -103,6 +102,7 @@ internal fun projectTaskErrorText(e: Throwable, english: Boolean): String {
 }
 
 internal fun taskCanceledNotice(hasActiveWorkers: Boolean): JsonObject = if (hasActiveWorkers) json(
+    "kind" to "local.info",
     "title" to "任务已取消；设备仍在执行，如需停止请前往会话或设备取消。",
     "title_en" to "Task canceled. Device runs continue. Stop them from the chat or device if needed.",
     "duration_ms" to 5000L
@@ -720,7 +720,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.event(event)
         retryingNotifications = retryingNotifications - event.resourceId - event.payload.str("resolved_notification_id")
     }
-    internal var operationToastDialogs by mutableIntStateOf(0)
     internal fun showOperationToast(zh: String, en: String, error: Boolean = false) {
         notificationCenter = notificationCenter.showToast(ToastNotice(
             "local:$actionId:$en", zh, en, "", "", if (error) 4800L else 3300L, error

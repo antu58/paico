@@ -540,6 +540,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
     LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
         securePolicy = if (model.preview) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn)) {
+        ToastDialogHost()
         Surface(Modifier.widthIn(max = 510.dp).fillMaxWidth(0.92f), shape = LinearTokens.floating,
             color = linear.floating, border = linearFloatingBorder, tonalElevation = 0.dp) {
             Column {

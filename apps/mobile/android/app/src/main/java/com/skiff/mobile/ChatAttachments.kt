@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,13 +100,13 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
                 }.onFailure {
                     if (cameraPath.isNotBlank()) File(cameraPath).delete()
                     cameraPath = ""; cameraUri = ""
-                    Toast.makeText(context, model.t("无法打开相机", "Camera unavailable"), Toast.LENGTH_SHORT).show()
+                    model.showOperationToast("无法打开相机", "Camera unavailable", error = true)
                 }
             })
             LinearDropdownItem(text = model.t("文件", "Files"), onClick = {
                 menu = false
                 runCatching { files.launch(arrayOf("*/*")) }.onFailure {
-                    Toast.makeText(context, model.t("无法打开文件选择器", "File picker unavailable"), Toast.LENGTH_SHORT).show()
+                    model.showOperationToast("无法打开文件选择器", "File picker unavailable", error = true)
                 }
             })
         }
@@ -320,7 +319,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                                 }
                                 context.startActivity(Intent.createChooser(intent, model.t("打开文件", "Open file")))
                             } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { Toast.makeText(context, model.t("无法下载或打开文件", "Unable to download or open file"), Toast.LENGTH_SHORT).show() }
+                            catch (_: Exception) { model.showOperationToast("无法下载或打开文件", "Unable to download or open file", error = true) }
                             finally { downloading = false }
                         }
                     }.semantics { contentDescription = model.t("下载并打开 ", "Download and open ") + attachment.filename }

@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.widget.Toast
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -514,13 +513,14 @@ class NodeOperations internal constructor(
         prefs.edit().putString("stun_servers", stunConfig).apply()
         factory?.close(); factory = null
     }
-    fun chooseTree(uri: Uri?) {
-        if (demo) return
+    fun chooseTree(uri: Uri?): Boolean {
+        if (demo) return true
         try {
             if (uri != null) resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             directory.choose(uri?.toString())
             tree = directory.current()
-        } catch (_: Exception) { Toast.makeText(context, if (english()) "Cannot use this folder" else "无法使用所选目录", Toast.LENGTH_LONG).show() }
+            return true
+        } catch (_: Exception) { return false }
     }
     fun stop() {
         socketJob?.cancel(); socketJob = null

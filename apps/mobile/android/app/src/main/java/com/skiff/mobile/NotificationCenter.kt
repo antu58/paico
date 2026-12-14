@@ -1,10 +1,17 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.skiff.mobile
 
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.WindowManager.LayoutParams
+import androidx.activity.ComponentActivity
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,28 +32,23 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.google.gson.JsonObject
-import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 data class UserNotification(
     val id: String, val kind: String, val title: String, val titleEn: String,
@@ -70,7 +72,7 @@ data class UserNotification(
 }
 
 internal data class ToastNotice(val id: String, val title: String, val titleEn: String, val message: String, val messageEn: String,
-                                val durationMillis: Long = 3300L, val isError: Boolean = false) {
+                                val durationMillis: Long = 3300L, val isError: Boolean = false, val isInfo: Boolean = false) {
     fun title(english: Boolean) = if (english) titleEn.ifBlank { title } else title.ifBlank { titleEn }
     fun message(english: Boolean) = if (english) messageEn.ifBlank { message } else message.ifBlank { messageEn }
 }
@@ -107,7 +109,8 @@ internal data class NotificationCenterState(
                 val failed = payload.str("kind").endsWith(".failed")
                 val notice = ToastNotice(
                     event.id, payload.str("title"), payload.str("title_en"), payload.str("message"), payload.str("message_en"),
-                    payload.str("duration_ms").toLongOrNull()?.takeIf { it > 0 } ?: if (failed) 4800L else 3300L, failed
+                    payload.str("duration_ms").toLongOrNull()?.takeIf { it > 0 } ?: if (failed) 4800L else 3300L,
+                    isError = failed, isInfo = payload.str("kind") == "local.info"
                 )
                 copy(
                     pending = pending.filterNot { it.id == payload.str("resolved_notification_id") },
@@ -172,6 +175,7 @@ internal fun NotificationSheet(model: AppModel) {
         tonalElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     ) {
+        ToastDialogHost()
         Column(
             Modifier.fillMaxWidth().heightIn(max = 540.dp).padding(horizontal = 16.dp)
                 .testTag("notification-center"),
@@ -179,7 +183,6 @@ internal fun NotificationSheet(model: AppModel) {
         ) {
             Text(model.t("通知", "Notifications"), style = MaterialTheme.typography.titleLarge)
             ErrorBanner(model)
-            if (model.notificationCenter.toasts.isNotEmpty()) NotificationToast(model, Modifier.align(Alignment.CenterHorizontally))
             val rows = model.notificationCenter.pending
             if (rows.isEmpty()) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
             else LazyColumn(
@@ -220,19 +223,66 @@ internal fun NotificationSheet(model: AppModel) {
     }
 }
 
+private val toastShadowPadding = 12.dp
+
+// Dialogs and bottom sheets create new Android windows. Reattach a visible
+// toast above a newly opened window, without restarting its lifetime.
+private val LocalDialogOpened = staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
-internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
+internal fun ToastDialogHost() {
+    val opened = LocalDialogOpened.current
+    LaunchedEffect(Unit) { opened() }
+}
+
+@Composable
+internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel, content: @Composable () -> Unit) {
+    var generation by remember { mutableIntStateOf(0) }
+    val opened = remember { { generation += 1 } }
+    CompositionLocalProvider(LocalDialogOpened provides opened, content = content)
+    val parent = rememberCompositionContext()
+    // The shadow extends outside the card. Only the card edge counts toward the 12dp gap.
+    val top = with(LocalDensity.current) {
+        (navigationBarHeight + 12.dp).roundToPx() - toastShadowPadding.roundToPx()
+    }
     val toast = model.notificationCenter.toasts.firstOrNull()
     LaunchedEffect(toast?.id) {
         if (toast != null) { delay(toast.durationMillis); model.consumeToast(toast.id) }
     }
-    AnimatedContent(
-        targetState = toast, modifier = modifier,
-        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(180)) },
-        label = "Notification toast"
+    val transition = remember { MutableTransitionState<ToastNotice?>(null) }
+    transition.targetState = toast
+    if (toast == null && transition.currentState == null) return
+    DisposableEffect(activity, generation, top) {
+        val view = ComposeView(activity).apply {
+            setViewTreeLifecycleOwner(activity)
+            setViewTreeSavedStateRegistryOwner(activity)
+            setParentCompositionContext(parent)
+            setContent { NotificationToast(model, transition) }
+        }
+        val params = LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, LayoutParams.TYPE_APPLICATION,
+            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            setFitInsetsTypes(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            y = top
+        }
+        activity.windowManager.addView(view, params)
+        onDispose { activity.windowManager.removeViewImmediate(view) }
+    }
+}
+
+@Composable
+private fun NotificationToast(model: AppModel, state: MutableTransitionState<ToastNotice?>) {
+    val slide = with(LocalDensity.current) { 6.dp.roundToPx() }
+    rememberTransition(state, label = "Notification toast").AnimatedContent(
+        contentAlignment = Alignment.TopCenter,
+        transitionSpec = {
+            ((fadeIn(tween(160)) + slideInVertically(tween(160)) { -slide }) togetherWith fadeOut(tween(160))).using(null)
+        }
     ) { notice ->
         if (notice != null) Surface(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 420.dp)
+            Modifier.padding(horizontal = 16.dp, vertical = toastShadowPadding).widthIn(max = 420.dp)
                 .semantics { liveRegion = if (notice.isError) LiveRegionMode.Assertive else LiveRegionMode.Polite }
                 .testTag("notification-toast"),
             shape = LinearTokens.floating,
@@ -246,7 +296,11 @@ internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val tint = if (notice.isError) linear.danger else linear.success
+                val tint = when {
+                    notice.isError -> linear.danger
+                    notice.isInfo -> linear.link
+                    else -> linear.success
+                }
                 Canvas(Modifier.size(17.dp)) {
                     val stroke = 1.5.dp.toPx()
                     val unit = size.width / 17
@@ -256,6 +310,9 @@ internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
                     if (notice.isError) {
                         line(8.5f, 4.5f, 8.5f, 8.8f)
                         drawCircle(tint, stroke / 2, Offset(8.5f * unit, 11.8f * unit))
+                    } else if (notice.isInfo) {
+                        drawCircle(tint, stroke / 2, Offset(8.5f * unit, 5f * unit))
+                        line(8.5f, 8f, 8.5f, 12f)
                     } else {
                         line(5f, 8.5f, 7.4f, 10.8f)
                         line(7.4f, 10.8f, 12f, 6.3f)
@@ -270,33 +327,6 @@ internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
                 }
                 LinearIconAction("×", model.t("关闭提示", "Dismiss toast"), onClick = { model.consumeToast(notice.id) })
             }
-        }
-    }
-}
-
-@Composable
-internal fun DialogNotificationToast(model: AppModel, belowHeader: Boolean = false) {
-    DisposableEffect(model) {
-        model.operationToastDialogs++
-        onDispose { model.operationToastDialogs-- }
-    }
-    val header = with(LocalDensity.current) { 52.dp.roundToPx() }
-    val view = LocalView.current
-    val position = remember(view, header, belowHeader) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-                val location = IntArray(2)
-                view.getLocationOnScreen(location)
-                val safeTop = view.rootWindowInsets?.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars())?.top ?: 0
-                val above = location[1] - popupContentSize.height >= safeTop
-                return IntOffset((windowSize.width - popupContentSize.width) / 2,
-                    if (belowHeader || !above) header else -popupContentSize.height)
-            }
-        }
-    }
-    if (model.notificationCenter.toasts.isNotEmpty()) {
-        Popup(popupPositionProvider = position, properties = PopupProperties(clippingEnabled = belowHeader)) {
-            NotificationToast(model)
         }
     }
 }

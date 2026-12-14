@@ -3646,7 +3646,7 @@ final class AppState: ObservableObject {
                 showLocalToast(
                     zh: "任务已取消；设备仍在执行，如需停止请前往会话或设备取消。",
                     en: "Task canceled. Device runs continue. Stop them from the chat or device if needed.",
-                    resourceType: "task", resourceID: taskID, durationMs: 5000
+                    resourceType: "task", resourceID: taskID, durationMs: 5000, informational: true
                 )
             } else {
                 showLocalToast(zh: "任务已取消", en: "Task canceled", resourceType: "task", resourceID: taskID)
@@ -3951,9 +3951,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int? = nil, error: Bool = false) {
+    func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int? = nil, error: Bool = false, informational: Bool = false) {
         applyOperationToast(OperationToast(
-            kind: error ? "local.failed" : "local.notice", title: zh, title_en: en, message: "", message_en: "",
+            kind: error ? "local.failed" : (informational ? "local.info" : "local.notice"), title: zh, title_en: en, message: "", message_en: "",
             resource_type: resourceType, resource_id: resourceID, resource_name: "",
             resolved_notification_id: nil, transfer_id: nil, duration_ms: durationMs ?? (error ? 4800 : 3300)
         ))
@@ -3996,6 +3996,9 @@ final class AppState: ObservableObject {
                           message: NewPaiDelegation.message(value, chinese: preferences.chinese),
                           dispatch: false, agent: nil)
     }
+    #if DEBUG
+    private var failNextPreviewAvatarSave = ProcessInfo.processInfo.arguments.contains("--preview-avatar-save-failure")
+    #endif
     func saveBotProfile(_ bot: Bot, baseline: Bot) async -> Bool {
         let avatarChanged = bot.avatar != baseline.avatar
         let saved = await perform(onFailure: {
@@ -4009,6 +4012,12 @@ final class AppState: ObservableObject {
             let fields = bot.profileChanges(from: baseline)
             guard !fields.isEmpty else { return }
             if preview {
+                #if DEBUG
+                if avatarChanged && failNextPreviewAvatarSave {
+                    failNextPreviewAvatarSave = false
+                    throw SkiffError.invalidInput
+                }
+                #endif
                 var next = bot
                 next.absorbProfile(current, baseline: baseline)
                 workspace.bots.upsert(next)
@@ -4079,7 +4088,6 @@ final class AppState: ObservableObject {
     @Published private(set) var deletingBotIDs: Set<String> = []
     @Published private(set) var operationToasts: [OperationToast] = []
     @Published var showsNotificationCenter = false
-    @Published var operationToastSheetCount = 0
     private var notificationRevision = 0
     private var deletedBotIDs: Set<String> = []
     private var toastTask: Task<Void, Never>?

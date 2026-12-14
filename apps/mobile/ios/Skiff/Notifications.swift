@@ -103,6 +103,7 @@ struct OperationToast: Codable, Hashable {
     var transfer_id: String? = nil
     var duration_ms: Int? = nil
     var isError: Bool { kind.hasSuffix(".failed") }
+    var isInfo: Bool { kind == "local.info" }
     var displayDurationMs: Int { max(1500, duration_ms ?? 2800) }
     var completedTransferID: String? {
         guard kind == "transfer.completed" else { return nil }
@@ -514,58 +515,138 @@ struct NotificationCenterSheet: View {
         } message: {
             if let error = state.error { Text(p.message(error)) }
         }
-        .overlay(alignment: .top) { OperationToastView() }
     }
 }
 
-struct OperationToastView: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
+// A non-key window keeps the same scene coordinates above sheets, without
+// taking keyboard focus or intercepting taps outside the dismiss control.
+private final class ToastWindow: UIWindow {
+    weak var dismissControl: UIView?
+    override var canBecomeKey: Bool { false }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let control = dismissControl, control.window === self,
+              control.bounds.contains(control.convert(point, from: self)) else { return nil }
+        return super.hitTest(point, with: event)
+    }
+}
+
+private struct ToastTouchArea: UIViewRepresentable {
+    final class Marker: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            (window as? ToastWindow)?.dismissControl = self
+        }
+    }
+    func makeUIView(context: Context) -> Marker { Marker() }
+    func updateUIView(_ view: Marker, context: Context) {}
+}
+
+struct ToastWindowHost: UIViewRepresentable {
+    let state: AppState
+    let preferences: Preferences
+
+    final class Host: UIView {
+        fileprivate var content: ToastLayer?
+        private var overlay: ToastWindow?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            overlay?.isHidden = true
+            overlay = nil
+            guard let scene = window?.windowScene, let content else { return }
+            let controller = UIHostingController(rootView: content)
+            controller.safeAreaRegions = .container
+            controller.view.backgroundColor = .clear
+            let overlay = ToastWindow(windowScene: scene)
+            overlay.windowLevel = .normal + 1
+            overlay.rootViewController = controller
+            overlay.isHidden = false
+            self.overlay = overlay
+        }
+    }
+
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.content = ToastLayer(state: state, preferences: preferences, transfers: state.transfers)
+        host.isUserInteractionEnabled = false
+        return host
+    }
+
+    func updateUIView(_ view: Host, context: Context) {}
+}
+
+private struct ToastLayer: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var preferences: Preferences
+    @ObservedObject var transfers: DeviceTransferController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Group {
+        ZStack(alignment: .top) {
             if let toast = state.currentOperationToast {
-                HStack(spacing: 10) {
-                    Image(systemName: toast.isError ? "exclamationmark.circle" : "checkmark.circle")
-                        .foregroundStyle(toast.isError ? SkiffTheme.danger : SkiffTheme.success)
-                        .accessibilityHidden(true)
-                    Text(toast.displayTitle(chinese: p.chinese))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .accessibilityIdentifier("skiff-operation-toast")
-                    Button { state.dismissOperationToast() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(p.text("关闭提示", "Dismiss toast"))
-                }
-                .font(.system(size: 13.5, weight: .medium))
-                .padding(.leading, 13)
-                .padding(.trailing, 4)
-                .skiffFloating(radius: 13)
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .transition(.opacity)
-                .id(toast)
-                .onAppear {
-                    AccessibilityNotification.Announcement(toast.displayTitle(chinese: p.chinese)).post()
-                }
+                OperationToastView(toast: toast)
+                    .id(toast)
+                    .transition(transition)
+            } else if let transfer = transfers.toast {
+                TransferToastView(controller: transfers)
+                    .id(transfer.id)
+                    .transition(transition)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: state.currentOperationToast)
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 16)
+        .padding(.top, skiffTopBarHeight + 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: state.currentOperationToast)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: transfers.toast?.id)
+        .environmentObject(preferences)
+        .environmentObject(state)
+        .environment(\.locale, preferences.locale)
+        .preferredColorScheme(preferences.appearance.scheme)
+    }
+
+    private var transition: AnyTransition {
+        reduceMotion ? .identity : .asymmetric(insertion: .offset(y: -6).combined(with: .opacity), removal: .opacity)
     }
 }
 
-struct OperationToastSheet: ViewModifier {
+private struct OperationToastView: View {
+    let toast: OperationToast
+    @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) { OperationToastView().padding(.top, 48) }
-            .onAppear { state.operationToastSheetCount += 1 }
-            .onDisappear { state.operationToastSheetCount = max(0, state.operationToastSheetCount - 1) }
+
+    private var icon: (symbol: String, tint: Color) {
+        if toast.isError { return ("exclamationmark.circle", SkiffTheme.danger) }
+        if toast.isInfo { return ("info.circle", SkiffTheme.accentText) }
+        return ("checkmark.circle", SkiffTheme.success)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon.symbol)
+                .foregroundStyle(icon.tint)
+                .accessibilityHidden(true)
+            Text(toast.displayTitle(chinese: p.chinese))
+                .foregroundStyle(SkiffTheme.ink)
+                .accessibilityIdentifier(toast.resource_type == "account" ? "skiff-account-saved" : "skiff-operation-toast")
+            Button { state.dismissOperationToast() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 44, height: 44)
+                    .background { ToastTouchArea().allowsHitTesting(false) }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(p.text("关闭提示", "Dismiss toast"))
+        }
+        .font(.system(size: 13.5, weight: .medium))
+        .padding(.leading, 13)
+        .padding(.trailing, 4)
+        .skiffFloating(radius: 13)
+        .onAppear {
+            AccessibilityNotification.Announcement(toast.displayTitle(chinese: p.chinese)).post()
+        }
     }
 }

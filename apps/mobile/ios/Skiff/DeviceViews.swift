@@ -972,8 +972,6 @@ struct TransferToastView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .skiffFloating(radius: 10)
-            .padding(.top, 12)
-            .padding(.horizontal)
             .allowsHitTesting(false)
             .accessibilityIdentifier("skiff-transfer-toast")
         }

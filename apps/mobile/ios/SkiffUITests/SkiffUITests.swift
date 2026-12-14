@@ -1471,6 +1471,61 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testToastStaysBelowTopBarAcrossAvatarSheetProfileAndChat() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications",
+                                   "--preview-session-switch", "--preview-avatar-save-failure",
+                                   "--preview-zh", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons["skiff-sidebar-session-preview-recent"].tap()
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertTrue(details.waitForExistence(timeout: 8))
+            let chatBarBottom = details.frame.midY + 24
+            details.tap()
+            app.buttons["信息"].tap()
+            let avatar = app.buttons["skiff-member-avatar"]
+            XCTAssertTrue(avatar.waitForExistence(timeout: 8))
+            let back = app.buttons["skiff-nav-back"].firstMatch
+            let profileBarBottom = back.frame.midY + 24
+            XCTAssertEqual(chatBarBottom, profileBarBottom, accuracy: 0.5)
+            let dismiss = app.buttons["关闭提示"].firstMatch
+            let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+            var firstTop: CGFloat?
+            func verify(_ name: String) {
+                XCTAssertTrue(dismiss.exists)
+                // The full-height 44pt dismiss control shares the toast's top edge.
+                let top = dismiss.frame.minY
+                XCTAssertEqual(top, chatBarBottom + 12, accuracy: 0.5)
+                if let firstTop { XCTAssertEqual(top, firstTop) } else { firstTop = top }
+                screenshot("ios-" + theme + "-" + name)
+            }
+            avatar.tap()
+            let option = app.buttons["skiff-avatar-option-mascot:scallop"]
+            option.tap()
+            XCTAssertTrue(toast.waitForExistence(timeout: 3))
+            XCTAssertEqual(toast.label, "头像保存失败，请重试。")
+            verify("picker-error")
+            app.buttons["取消"].tap()
+            verify("profile-error")
+            dismiss.tap()
+            XCTAssertTrue(toast.waitForNonExistence(timeout: 2))
+            avatar.tap()
+            option.tap()
+            XCTAssertFalse(option.exists)
+            XCTAssertEqual(toast.label, "派派头像已更新")
+            verify("profile-success")
+            back.tap()
+            XCTAssertTrue(app.buttons["skiff-send-message"].exists)
+            verify("chat")
+            app.terminate()
+        }
+    }
+
     // Run with the simulator hardware keyboard disconnected so the real
     // on-screen keyboard participates in the safe-area layout.
     @MainActor func testSoftAvatarPickerThemeMatrix() throws {

@@ -51,6 +51,7 @@ internal fun KeyboardDismissDialog(
     content: @Composable () -> Unit
 ) {
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
+        ToastDialogHost()
         Box(Modifier.dismissKeyboardOnBlankTap(), propagateMinConstraints = true) { content() }
     }
 }

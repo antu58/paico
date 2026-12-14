@@ -123,7 +123,6 @@ private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean,
         }
     }
     LinearDialog(
-        feedback = model,
         onDismissRequest = { if (submitted == null) close() },
         title = { Text(if (name) model.t("修改名称", "Rename") else model.t("编辑简介", "Edit summary")) },
         text = {
@@ -203,7 +202,6 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            DialogNotificationToast(model, belowHeader = true)
             val wide = maxWidth >= 768.dp
             Surface(
                 modifier = if (wide) Modifier.widthIn(max = 600.dp).fillMaxWidth(0.86f).heightIn(max = 600.dp).testTag("member-skill-picker")

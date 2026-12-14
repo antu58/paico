@@ -309,6 +309,7 @@ internal fun ChatComposer(
             tonalElevation = 0.dp,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
+            ToastDialogHost()
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -363,6 +364,7 @@ internal fun ChatComposer(
             tonalElevation = 0.dp,
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
         ) {
+            ToastDialogHost()
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("running-sessions-sheet"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

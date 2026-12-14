@@ -28,7 +28,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -124,7 +123,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             LinearTheme(dark) {
-                AuthStateContent(model)
+                NotificationToastHost(this@MainActivity, model) { AuthStateContent(model) }
                 // The isolated instrumented app must not contact the live release service.
             }
         }
@@ -368,9 +367,6 @@ fun AppShell(model: AppModel) {
                             }
                         }
                     }
-                }
-                if (!model.notificationOpen && model.operationToastDialogs == 0) {
-                    NotificationToast(model, Modifier.align(BiasAlignment(0f, 0.25f)))
                 }
             }
         }
@@ -898,7 +894,6 @@ fun FormDialog(
     }
     val submitting = submitted != null
     LinearDialog(
-        feedback = model.takeIf { toastFeedback },
         onDismissRequest = { if (submitted == null) close() },
         title = { Text(title) },
         text = {

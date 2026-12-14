@@ -218,16 +218,7 @@ struct SkiffApp: App {
                     await state.setSceneActive(false, stopTransfers: phase == .background)
                 }
             }
-            .overlay(alignment: .top) { TransferToastView(controller: state.transfers) }
-            .overlay {
-                if state.currentOperationToast != nil && !state.showsNotificationCenter && state.operationToastSheetCount == 0 {
-                    GeometryReader { geometry in
-                        OperationToastView().environmentObject(preferences).environmentObject(state)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: geometry.size.height * 0.65, alignment: .bottom)
-                    }
-                }
-            }
+            .background { ToastWindowHost(state: state, preferences: preferences) }
             .alert(preferences.text("提示", "Notice"), isPresented: Binding(
                 get: { state.error != nil }, set: { if !$0 { state.error = nil } }
             )) {

@@ -60,8 +60,7 @@ enum AccountPATOperation: Equatable {
     @Published private(set) var retryAt = Date.distantPast
     @Published private(set) var busy = false
     @Published var error: Error?
-    @Published private(set) var saved = false
-    private var toastTask: Task<Void, Never>?
+    var showSaved: () -> Void = {}
     private static let patPath = "/api/me/personal-access-tokens"
 
     init(request: @escaping Request, updated: @escaping (IdentityPerson) -> Void = { _ in }) {
@@ -93,14 +92,6 @@ enum AccountPATOperation: Equatable {
         await run {
             accept(try await read(IdentityPerson.self, "/api/me", "PATCH", ["name": name]))
             showSaved()
-        }
-    }
-    func showSaved() {
-        saved = true
-        toastTask?.cancel()
-        toastTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            self?.saved = false
         }
     }
     func beginPAT(_ operation: AccountPATOperation) async {
@@ -320,6 +311,9 @@ struct AccountCenterView: View {
             let next = AccountCenterModel(request: { path, method, fields in
                 try await state.identityRequest(path, method: method, fields: fields)
             }, updated: { state.accountUpdated($0) })
+            next.showSaved = { [state] in
+                state.showLocalToast(zh: "已保存", en: "Saved", resourceType: "account", resourceID: "profile", durationMs: 2000)
+            }
             model = next
             await next.load()
         }
@@ -465,20 +459,6 @@ private struct AccountCenterForm: View {
             .frame(maxWidth: .infinity)
         }
         .refreshable { await model.load() }
-        .overlay(alignment: .top) {
-            if model.saved {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(SkiffTheme.success)
-                    Text(p.text("已保存", "Saved")).font(.system(size: 13.5, weight: .medium)).foregroundStyle(SkiffTheme.ink)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .skiffFloating(radius: 999)
-                .padding(.top, 10)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("skiff-account-saved")
-            }
-        }
         .confirmationDialog(p.text("撤销此令牌？", "Revoke this token?"), isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible) {
             if let revoke { Button(p.text("撤销令牌", "Revoke token"), role: .destructive) { Task { await model.beginPAT(.revoke(revoke.id)) } } }
         } message: { Text(p.text("此令牌将立即失效。", "This token will stop working immediately.")) }
