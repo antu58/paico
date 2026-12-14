@@ -71,7 +71,7 @@ async function run() {
           await nav(t("我的","Me"));
           await page.locator(".profile-link").filter({hasText:t("技能","Skills")}).click();
         } else await nav(t("技能","Skills"));
-        await page.locator(".context-sidebar:visible .sidebar-head").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
+        await page.locator(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
         const catalog=page.locator(".add-skill-modal[open]");
         const row=catalog.locator(".recommended-row").filter({has:page.getByRole("button",{name:"skiff-design",exact:true})});
         const add=row.locator(".recommended-add");

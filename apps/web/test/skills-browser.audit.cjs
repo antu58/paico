@@ -48,7 +48,7 @@ async function run() {
       const add=()=>page.locator(".add-skill-modal[open]");
       const row=slug=>add().locator(".recommended-row").filter({has:page.getByRole("button",{name:slug,exact:true})});
       const close=dialog=>dialog.locator(".modal-title .icon-button").click();
-      const openAdd=async()=>{if(mobile)await page.getByRole("button",{name:t("展开列表","Open list"),exact:true}).click();await page.locator(".context-sidebar").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();};
+      const openAdd=async()=>{if(mobile)await page.getByRole("button",{name:t("展开列表","Open list"),exact:true}).click();await page.locator(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();};
       const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")));
       try {
         await page.goto(url);

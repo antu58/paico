@@ -358,10 +358,10 @@ internal fun LinearInput(
     val selection = TextSelectionColors(handleColor = linear.link, backgroundColor = LinearTokens.accent.copy(alpha = 0.30f))
     val borderColor = when {
         isError -> linear.danger
-        focused -> LinearTokens.accentPressed
+        focused -> linear.strongBorder
         else -> linear.border
     }
-    val borderWidth = if (focused || isError) 1.5.dp else 1.dp
+    val borderWidth = if (isError) 1.5.dp else 1.dp
     CompositionLocalProvider(LocalTextSelectionColors provides selection) {
         BasicTextField(
             value = value, onValueChange = onValueChange,

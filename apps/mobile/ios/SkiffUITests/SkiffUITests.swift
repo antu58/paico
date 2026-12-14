@@ -3587,6 +3587,8 @@ final class GlobalSearchUITests: XCTestCase {
                     let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch
                     XCTAssertTrue(scope.exists || scope.waitForExistence(timeout: 6))
                 } else { openSearch() }
+                app.textFields["skiff-search-input"].tap()
+                screenshot("Focused search " + suffix)
                 enter(zh ? "飞书 12小时" : "Feishu release")
                 let historical = app.buttons["skiff-search-message-preview-search-history-message"]
                 XCTAssertTrue(historical.waitForExistence(timeout: 8))

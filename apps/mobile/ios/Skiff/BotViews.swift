@@ -62,7 +62,7 @@ struct MemberCreateView: View {
                     .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(focused ? SkiffTheme.accentFocus : SkiffTheme.line, lineWidth: focused ? 1.5 : 1)
+                            .strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
                             .allowsHitTesting(false)
                     }
 
@@ -2929,7 +2929,7 @@ private struct MemberProfileDialog: View {
                         .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(focused ? SkiffTheme.accentFocus : SkiffTheme.line, lineWidth: focused ? 1.5 : 1)
+                                .strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
                         }
                         .accessibilityIdentifier("skiff-edit-member-summary")
                     Text("\(text.count)/120")

@@ -322,7 +322,7 @@ struct SkiffInputFrame<Content: View>: View {
             .background(fill, in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
-                    .strokeBorder(focused ? SkiffTheme.accentFocus : SkiffTheme.lineStrong, lineWidth: focused ? 1.5 : 1)
+                    .strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }
@@ -386,7 +386,7 @@ struct SkiffTextEditor: View {
             .background(fill, in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
-                    .strokeBorder(isFocused ? SkiffTheme.accentFocus : SkiffTheme.line, lineWidth: isFocused ? 1.5 : 1)
+                    .strokeBorder(isFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }

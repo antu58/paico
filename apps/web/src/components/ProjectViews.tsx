@@ -1,14 +1,15 @@
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { ProjectTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
 import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
-import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Folder, FolderPlus, ListTodo, LoaderCircle, Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Ellipsis, Trash2, Folder, FolderPlus, ListTodo, LoaderCircle, Plus, X } from "lucide-react";
 import type { Bot, Node, Project, ProjectActiveTask, ProjectGroup, Workspace, MemberRelation, SkiffApi } from "../api/models";
 import { memberSummary } from "../api/bootstrap";
 import type { Mutate } from "./BotView";
 import { Avatar, Field, Modal, Markdown } from "./ui";
-import { Drawer, DialogActions } from "./overlays";
+import { Drawer, DialogActions, Popover } from "./overlays";
 
 type Lang = "zh" | "en";
 type OpenTaskChat = (botId: string, sessionId: string) => void;
@@ -97,17 +98,13 @@ export function ProjectsGrid({
 }) {
   const zh = lang === "zh";
   const [showTasks,setShowTasks]=useState(false);
-  const cards = [
-    ...state.groups.map((g) => ({ kind: "group" as const, data: g })),
-    ...state.projects
-      .filter((p) => !p.group_id)
-      .map((p) => ({ kind: "project" as const, data: p })),
-  ].sort((a, b) =>
-    (b.data.created_at || "").localeCompare(a.data.created_at || ""),
-  );
+  const newest = (a: Project | ProjectGroup, b: Project | ProjectGroup) =>
+    (b.created_at || "").localeCompare(a.created_at || "");
+  const groups = [...state.groups].sort(newest);
+  const projects = state.projects.filter(p => !p.group_id).sort(newest);
   return (
     <div className="projects-page">
-      <header className="projects-top workspace-page-header">
+      <WorkspacePageHeader className="projects-top workspace-page-header">
         <h1 className="workspace-page-title">{showTasks?(zh?"任务":"Tasks"):(zh?"项目":"Projects")}</h1>
         <div className="actions">
           <button className="secondary task-view-switch" onClick={()=>setShowTasks(!showTasks)}
@@ -123,43 +120,41 @@ export function ProjectsGrid({
           </button></>}
           {notificationEntry}
         </div>
-      </header>
+      </WorkspacePageHeader>
       <div className="projects-scroll" key={String(showTasks)}>
         {showTasks?<WorkspaceTasks state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
+        {groups.length > 0 && <div className="project-groups">
+          {groups.map(group => (
+            <article key={group.group_id} className="project-card group-card">
+              <span className="project-pill group-pill">{group.code}</span>
+              <div className="group-summary">
+                <h2><button type="button" className="project-card-open" title={group.name}
+                  onClick={() => openGroup(group.group_id)}>{group.name}</button></h2>
+                {group.description && <p>{group.description}</p>}
+              </div>
+              <Avatars lang={lang} bots={groupMembers(state, group)} />
+              <span className="group-count">{group.project_ids.length} {zh ? "个项目" : group.project_ids.length === 1 ? "project" : "projects"}</span>
+            </article>
+          ))}
+        </div>}
         <div className="projects-grid">
-          {cards.map((card) => {
-            const group = card.kind === "group" ? card.data : undefined,
-              project = card.kind === "project" ? card.data : undefined;
-            const data = card.data,
-              bots = group
-                ? groupMembers(state, group)
-                : members(state, project!);
-            return (
-              <article
-                key={group?.group_id || project!.project_id}
-                className={"project-card" + (group ? " group-card" : "")}
-              >
-                <div className="project-card-meta">
-                  <span
-                    className={"project-pill" + (group ? " group-pill" : "")}
-                  >
-                    {data.code}
-                  </span>
-                  <time>{date(data.created_at, lang)}</time>
-                </div>
-                <h2><button type="button" className="project-card-open"
-                  onClick={() => group ? openGroup(group.group_id) : openProject(project!.project_id)}>{data.name}</button></h2>
-                <p>{data.description}</p>
-                {project && (hasStructuredTasks(project,state)?<ProjectTasks project={project} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask} compact openAll={()=>openProject(project.project_id)}/>:<ActiveTasks tasks={project.active_tasks} nodes={state.nodes} lang={lang} openTask={openTask} openAll={() => openProject(project.project_id)}/>) }
-                <div className="project-card-foot">
-                  <Avatars lang={lang} bots={bots} />
-                  {group&&<span>{zh?`${group.project_ids.length} 个项目`:`${group.project_ids.length} projects`}</span>}
-                </div>
-              </article>
-            );
-          })}
+          {projects.map(project => (
+            <article key={project.project_id} className="project-card">
+              <div className="project-card-meta">
+                <span className="project-pill">{project.code}</span>
+                <time>{date(project.created_at, lang)}</time>
+              </div>
+              <h2><button type="button" className="project-card-open" title={project.name}
+                onClick={() => openProject(project.project_id)}>{project.name}</button></h2>
+              {project.description && <p>{project.description}</p>}
+              {hasStructuredTasks(project,state)
+                ? <ProjectTasks project={project} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask} compact openAll={()=>openProject(project.project_id)}/>
+                : <ActiveTasks tasks={project.active_tasks} nodes={state.nodes} lang={lang} openTask={openTask} openAll={() => openProject(project.project_id)}/>}
+              <div className="project-card-foot"><Avatars lang={lang} bots={members(state, project)} /></div>
+            </article>
+          ))}
         </div>
-        {!cards.length && (
+        {!groups.length && !projects.length && (
           <p className="projects-empty">
             {zh ? "还没有项目" : "No projects yet"}
           </p>
@@ -309,13 +304,30 @@ export function ProjectDrawer({
 }) {
   const zh = lang === "zh",
     data = project || group;
+  const [info, setInfo] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   if (!data) return null;
+  const more = zh ? "更多操作" : "More actions";
+  const cancelDelete = () => setConfirm(false);
+  const remove = async () => {
+    setDeleting(true);
+    try {
+      if (await mutate(project
+        ? {type:"project.delete", project_id:project.project_id}
+        : {type:"group.delete", group_id:group!.group_id})) close();
+    } finally {
+      setDeleting(false);
+    }
+  };
   const parent = project
     ? state.groups.find((g) => g.group_id === project.group_id)
     : undefined;
   return (
     <Drawer
-      label={zh ? "项目详情" : "Project details"}
+      label={project ? (zh ? "项目详情" : "Project details") : (zh ? "项目组详情" : "Group details")}
       side="right"
       close={close}
       wide
@@ -332,6 +344,19 @@ export function ProjectDrawer({
                 {zh ? "返回" : "Back to"} {parent.name}
               </button>
             )}
+            <div className="project-card-meta">
+              <span className={"project-pill" + (!project ? " group-pill" : "")}>
+                {data.code}
+              </span>
+              <time>{date(data.created_at, lang)}</time>
+            </div>
+            <button className="icon-button project-more" ref={anchor} aria-label={more} aria-haspopup="true"
+              aria-expanded={menu} onClick={() => setMenu(v => !v)}><Ellipsis size={18}/></button>
+            {menu && <Popover anchor={anchor} label={more} placement="below" className="agent-menu project-menu" close={() => setMenu(false)}>
+              <button className="danger" onClick={() => {setMenu(false); anchor.current?.focus(); setConfirm(true);}}>
+                <Trash2 size={15}/>{project ? (zh ? "删除项目" : "Delete project") : (zh ? "删除项目组" : "Delete group")}
+              </button>
+            </Popover>}
             <button
               className="icon-button"
               aria-label={zh ? "关闭" : "Close"}
@@ -340,22 +365,23 @@ export function ProjectDrawer({
               <X size={19} />
             </button>
           </div>
-          <div className="project-card-meta">
-            <span className={"project-pill" + (!project ? " group-pill" : "")}>
-              {data.code}
-            </span>
-            <time>{date(data.created_at, lang)}</time>
-          </div>
           <h2>{data.name}</h2>
           <div className="project-drawer-avatars"><Avatars lang={lang} bots={project?members(state,project):groupMembers(state,group!)}/></div>
+          {project && <div className="project-detail-switch">
+            <div className="task-filters">
+              <button aria-pressed={!info} onClick={() => setInfo(false)}>{zh ? "任务" : "Tasks"}</button>
+              <button aria-pressed={info} onClick={() => setInfo(true)}>{zh ? "资料" : "Details"}</button>
+            </div>
+            {!info && hasStructuredTasks(project,state) && <NewPlan project={project} lang={lang} mutate={mutate}/>}
+          </div>}
         </header>
         <div
           className="project-drawer-body"
-          key={project?.project_id || group!.group_id}
+          key={String(info)}
         >
           {project ? (
             <ProjectDetail
-              project={project} focusCode={focusCode}
+              project={project} info={info} focusCode={focusCode}
               state={state}
               lang={lang}
               mutate={mutate}
@@ -371,7 +397,6 @@ export function ProjectDrawer({
               state={state}
               lang={lang}
               mutate={mutate}
-              close={close}
               openBot={openBot}
               openProject={openProject}
               openTask={openTask}
@@ -381,11 +406,24 @@ export function ProjectDrawer({
           )}
         </div>
       </div>
+      {confirm && <Modal
+        title={project ? (zh ? "确认删除项目" : "Delete project?") : (zh ? "确认删除项目组" : "Delete group?")}
+        close={cancelDelete} closeLabel={zh ? "关闭" : "Close"} dismissible={!deleting}>
+        <p>{project
+          ? (zh ? `删除「${project.name}」后会同步相关派派的记忆，派派本身及会话将保留。`
+            : `Delete ${project.name} and sync Pai memory. Pais and conversations are retained.`)
+          : (zh ? `删除「${data.name}」后同步相关派派记忆，组内项目恢复独立，派派及会话保留。`
+            : `Delete ${data.name} and sync Pai memory. Projects become independent. Pais and conversations are retained.`)}</p>
+        <DialogActions>
+          <button className="secondary" disabled={deleting} onClick={cancelDelete}>{zh ? "取消" : "Cancel"}</button>
+          <button className="danger" disabled={deleting} onClick={remove}>{zh ? "删除" : "Delete"}</button>
+        </DialogActions>
+      </Modal>}
     </Drawer>
   );
 }
 function ProjectDetail({
-  project, focusCode,
+  project, focusCode, info,
   state,
   lang,
   mutate,
@@ -397,6 +435,7 @@ function ProjectDetail({
   listProjectActiveTasks,
 }: {
   project: Project;
+  info: boolean;
   focusCode?: string;
   state: Workspace;
   lang: Lang;
@@ -408,7 +447,7 @@ function ProjectDetail({
   historyRevision: number;
   listProjectActiveTasks: SkiffApi["listProjectActiveTasks"];
 }) {
-  const zh=lang==="zh",[confirm,setConfirm]=useState(false),[memberPicker,setMemberPicker]=useState(false);
+  const zh=lang==="zh",[memberPicker,setMemberPicker]=useState(false);
   const save=(patch:Partial<Project>)=>mutate({type:"project.save",project:{...project,...patch}});
   const linkedMembers=members(state,project);
   // The drawer is keyed by project. A later workspace projection wins over
@@ -416,18 +455,21 @@ function ProjectDetail({
   const [initialTasks] = useState(project.active_tasks);
   const [detailTasks, setDetailTasks] = useState<ProjectActiveTask[]>();
   useEffect(() => {
-    if(hasStructuredTasks(project,state))return;
+    if(info || hasStructuredTasks(project,state))return;
     const controller = new AbortController();
     listProjectActiveTasks(project.project_id, controller.signal).then(tasks => {
       if (!controller.signal.aborted) setDetailTasks(tasks);
     }).catch(() => { /* The synchronized project still supplies the list. */ });
     return () => controller.abort();
-  }, [project.project_id, listProjectActiveTasks]);
+  }, [info, project.project_id, listProjectActiveTasks]);
   const tasks = project.active_tasks === initialTasks ? detailTasks ?? initialTasks : project.active_tasks;
+  if (!info) return <section className="project-section" aria-label={zh ? "任务" : "Tasks"}>
+    {hasStructuredTasks(project,state)
+      ? <ProjectTasks project={project} focusCode={focusCode} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask}/>
+      : tasks?.length ? <ActiveTasks tasks={tasks} nodes={state.nodes} lang={lang} openTask={openTask}/>
+      : <p className="section-empty">{zh ? "暂无任务" : "No tasks"}</p>}
+  </section>;
   return (<>
-    {hasStructuredTasks(project,state)?<DrawerSection title={zh?"任务":"Tasks"} actions={<NewPlan project={project} lang={lang} mutate={mutate}/>}><ProjectTasks project={project} focusCode={focusCode} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask}/></DrawerSection>:Boolean(tasks?.length) && <DrawerSection title={zh ? "任务" : "Tasks"}>
-      <ActiveTasks tasks={tasks} nodes={state.nodes} lang={lang} openTask={openTask}/>
-    </DrawerSection>}
     <Info data={project} lang={lang} save={(name,description)=>save({name,description})}/>
     <SharedContext data={project} lang={lang} save={context_note=>save({context_note})}/>
     <DrawerSection title={zh?"派派":"Pais"} actions={<button className="secondary" onClick={()=>setMemberPicker(true)}><Plus size={14}/>{zh?"关联派派":"Link Pais"}</button>}>
@@ -439,40 +481,6 @@ function ProjectDetail({
     <DrawerSection title={zh?"项目组":"Project group"}>
       <div className="project-add-row"><select aria-label={zh?"所属项目组":"Project group"} value={project.group_id||""} onChange={e=>void save({group_id:e.target.value||null})}><option value="">{zh?"独立项目":"Independent"}</option>{state.groups.map(g=><option key={g.group_id} value={g.group_id}>{g.code} {g.name}</option>)}</select>{!project.group_id&&<button className="secondary" onClick={async()=>{if(await mutate({type:"group.create",data:{name:"",description:"",project_ids:[project.project_id]}}))close();}}>{zh?"升级为项目组":"Convert to group"}</button>}</div>
     </DrawerSection>
-      <button className="danger" onClick={() => setConfirm(true)}>
-        {zh ? "删除项目" : "Delete project"}
-      </button>
-      {confirm && (
-        <Modal
-          title={zh ? "确认删除项目" : "Delete project?"}
-          close={() => setConfirm(false)}
-        >
-          <p>
-            {zh
-              ? `删除「${project.name}」后会同步相关派派的记忆，派派本身及会话将保留。`
-              : `Delete ${project.name} and sync Pai memory. Pais and conversations are retained.`}
-          </p>
-          <DialogActions>
-            <button className="secondary" onClick={() => setConfirm(false)}>
-              {zh ? "取消" : "Cancel"}
-            </button>
-            <button
-              className="danger"
-              onClick={async () => {
-                if (
-                  await mutate({
-                    type: "project.delete",
-                    project_id: project.project_id,
-                  })
-                )
-                  close();
-              }}
-            >
-              {zh ? "删除" : "Delete"}
-            </button>
-          </DialogActions>
-        </Modal>
-      )}
     </>
   );
 }
@@ -481,7 +489,6 @@ function GroupDetail({
   state,
   lang,
   mutate,
-  close,
   openProject,
   openTask,
   listProjectTasks,
@@ -493,7 +500,6 @@ function GroupDetail({
   state: Workspace;
   lang: Lang;
   mutate: Mutate;
-  close: () => void;
   openProject: (id: string) => void;
   openTask: OpenTaskChat;
   listProjectTasks: SkiffApi["listProjectTasks"];
@@ -504,7 +510,7 @@ function GroupDetail({
   const zh = lang === "zh",
     [adding, setAdding] = useState(""),
     [memberPicker,setMemberPicker]=useState(false),
-    [confirm, setConfirm] = useState(false);
+    [linking, setLinking] = useState(false);
   const projects = state.projects.filter((p) => p.group_id === group.group_id),
     available = state.projects.filter((p) => !p.group_id);
   return (
@@ -522,14 +528,48 @@ function GroupDetail({
       <SharedContext data={group} lang={lang} save={context_note=>mutate({type:"group.update",group:{...group,context_note}})}/>
       <DrawerSection
         title={zh ? "项目列表" : "Projects"}
-        actions={
+        actions={<div className="actions">
           <button className="secondary" onClick={newProject}>
-            <Plus size={14} />
-            {zh ? "在组内新建项目" : "New project"}
+            <Plus size={14} />{zh ? "新建" : "New project"}
           </button>
-        }
+          {available.length > 0 && <button className="secondary" aria-expanded={linking}
+            onClick={() => {setAdding(""); setLinking(!linking);}}>{zh ? "关联项目" : "Link project"}</button>}
+        </div>}
       >
-        {!projects.length && <p className="section-empty">{zh ? "暂无项目" : "No projects"}</p>}
+        {linking && available.length > 0 && <div className="project-add-row">
+          <select
+            aria-label={zh ? "选择独立项目" : "Choose project"}
+            value={adding}
+            onChange={(e) => setAdding(e.target.value)}
+          >
+            <option value="">{zh ? "选择独立项目" : "Choose project"}</option>
+            {available.map((p) => (
+              <option key={p.project_id} value={p.project_id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            className="secondary"
+            disabled={!available.some((p) => p.project_id === adding)}
+            onClick={async () => {
+              const p = available.find((p) => p.project_id === adding);
+              if (
+                p &&
+                (await mutate({
+                  type: "project.save",
+                  project: { ...p, group_id: group.group_id },
+                }))
+              ) {
+                setAdding("");
+                setLinking(false);
+              }
+            }}
+          >
+            {zh ? "添加已有项目" : "Add existing"}
+          </button>
+        </div>}
+        {(!linking || !available.length) && !projects.length && <p className="section-empty">{zh ? "暂无项目" : "No projects"}</p>}
         {projects.map((p) => (
           <div key={p.project_id}>
             <div className="project-detail-row">
@@ -559,77 +599,12 @@ function GroupDetail({
             {hasStructuredTasks(p,state)?<ProjectTasks project={p} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask} compact openAll={()=>openProject(p.project_id)}/>:<ActiveTasks tasks={p.active_tasks} nodes={state.nodes} lang={lang} openTask={openTask} openAll={() => openProject(p.project_id)}/>}
           </div>
         ))}
-        <div className="project-add-row">
-          <select
-            aria-label={zh ? "选择独立项目" : "Choose project"}
-            value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-          >
-            <option value="">{zh ? "选择独立项目" : "Choose project"}</option>
-            {available.map((p) => (
-              <option key={p.project_id} value={p.project_id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="secondary"
-            disabled={!available.some((p) => p.project_id === adding)}
-            onClick={async () => {
-              const p = available.find((p) => p.project_id === adding);
-              if (
-                p &&
-                (await mutate({
-                  type: "project.save",
-                  project: { ...p, group_id: group.group_id },
-                }))
-              )
-                setAdding("");
-            }}
-          >
-            {zh ? "添加已有项目" : "Add existing"}
-          </button>
-        </div>
       </DrawerSection>
       <DrawerSection title={zh?"派派":"Pais"} actions={<button className="secondary" onClick={()=>setMemberPicker(true)}><Plus size={14}/>{zh?"关联派派":"Link Pais"}</button>}>
        {groupMembers(state,group).map(b=><MemberRow lang={lang} key={b.bot_id} bot={b} relationDescription={group.members?.find(m=>m.bot_id===b.bot_id)?.relation_description} open={()=>openBot(b.bot_id)}/>)}
        {!groupMembers(state,group).length&&<p className="section-empty">{zh?"暂无派派":"No Pais"}</p>}
        {memberPicker&&<MemberPicker state={state} ids={group.direct_bot_ids||[]} relations={group.members} lang={lang} close={()=>setMemberPicker(false)} save={(direct_bot_ids,members)=>mutate({type:"group.update",group:{...group,direct_bot_ids,members}})}/>}
       </DrawerSection>
-      <button className="danger" onClick={() => setConfirm(true)}>
-        {zh ? "删除项目组" : "Delete group"}
-      </button>
-      {confirm && (
-        <Modal
-          title={zh ? "确认删除项目组" : "Delete group?"}
-          close={() => setConfirm(false)}
-        >
-          <p>
-            {zh
-              ? "删除后同步相关派派记忆，组内项目恢复独立，派派及会话保留。"
-              : "Pai memory is synchronized; child projects become independent and Pais remain."}
-          </p>
-          <DialogActions>
-            <button className="secondary" onClick={() => setConfirm(false)}>
-              {zh ? "取消" : "Cancel"}
-            </button>
-            <button
-              className="danger"
-              onClick={async () => {
-                if (
-                  await mutate({
-                    type: "group.delete",
-                    group_id: group.group_id,
-                  })
-                )
-                  close();
-              }}
-            >
-              {zh?"删除":"Delete"}
-            </button>
-          </DialogActions>
-        </Modal>
-      )}
     </>
   );
 }

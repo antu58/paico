@@ -1052,6 +1052,7 @@ describe("member sidebar navigation", () => {
     await render();
     await click(titleButton("项目"));
     await click([...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("个人知识库"))!);
+    await click(document.querySelector<HTMLButtonElement>(".project-detail-switch .task-filters button:last-child")!);
     await click([...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b => b.textContent?.includes("研究员"))!);
     expect(heading()).toBe("研究员");
     expect(selected()).toBe("Research history");
@@ -1156,6 +1157,7 @@ describe("member sidebar navigation", () => {
     await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="项目"]')!);
     const card = [...host.querySelectorAll<HTMLButtonElement>(".project-card-open")].find(b => b.textContent?.includes("PaiCo Web"))!;
     await click(card);
+    await click(document.querySelector<HTMLButtonElement>(".project-detail-switch .task-filters button:last-child")!);
     const developer = [...document.querySelectorAll<HTMLButtonElement>(".project-member")].find(b=>b.textContent?.includes("开发派派"))!;
     await click(developer);
     expect(document.querySelector(".project-drawer")).toBeNull();
@@ -2498,7 +2500,7 @@ describe("custom window controls", () => {
 
 describe("project activity and directed messages", () => {
   const openProjects = () => click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="项目"]')!);
-  const firstProject = () => host.querySelector<HTMLButtonElement>(".project-card-open")!;
+  const firstProject = () => host.querySelector<HTMLButtonElement>(".projects-grid .project-card-open")!;
   const gridTask = () => host.querySelector<HTMLButtonElement>('.projects-grid button[data-worker-id="worker-web"]')!;
   it("shows two tasks in the grid and all three in details, opens the source chat and preserves queue ownership", async () => {
     const fixture = previewProjectTasks("zh", "dual");
@@ -2809,8 +2811,8 @@ it("removes work directory management and duplicate detail headers without losin
     expect(row.querySelector(".status-dot")).not.toBeNull();
   }
   const css=readFileSync(stylesPath,"utf8");
-  expect(css).toMatch(/\.sidebar-head\.workspace-page-header\s*\{[^}]*border-bottom:\s*0/);
-  expect(css).toMatch(/\.workspace-page-header\s*\{[^}]*border-bottom:\s*1px/);
+  expect(css).toMatch(/\.sidebar-head\.workspace-page-header\s*\{[^}]*box-shadow:\s*none/);
+  expect(css).toMatch(/\.workspace-page-header\s*\{[^}]*height:\s*var\(--titlebar-height\)[^}]*inset 0 -1px/);
   await click([...host.querySelectorAll<HTMLButtonElement>(".list-row")].find(b=>b.textContent?.includes("MacBook Pro"))!);
   expect(host.querySelector(".detail-view > header")).toBeNull();
   expect(host.querySelector(".work-directory-list")).toBeNull();
@@ -3588,9 +3590,9 @@ describe("stage 2 projects and workspace configuration",()=>{
     const state=fixture();state.projects[1]={...state.projects[1],tasks:undefined,activities:undefined};localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     await render();await openProjects();
     expect(grid().querySelectorAll("[data-task-id]")).toHaveLength(4);
-    expect(card(grid(),"task-preview-release").textContent).toContain("研发 Mac");
-    expect(card(grid(),"task-preview-release").textContent).toContain("动态");
-    expect(card(grid(),"task-preview-config").textContent).toContain("需要你确认");
+    expect(grid().querySelector(".project-activity-list")).toBeNull();
+    expect(grid().querySelector(".project-task-overflow")?.textContent).toContain("条动态");
+    expect(card(grid(),"task-preview-config").textContent).toContain("待确认");
     expect(card(grid(),"task-preview-api").textContent).toContain("受阻");
     await menu(grid(),"task-preview-release");
     await click(button(document,"编辑标题/摘要"));
@@ -3598,7 +3600,11 @@ describe("stage 2 projects and workspace configuration",()=>{
     await typeText(modal().querySelector("textarea")!,"进展更新");
     await click(button(modal(),"保存"));
     expect(card(grid(),"task-preview-release").textContent).toContain("新的任务标题");
-    await openWeb();expect(drawer().querySelectorAll("[data-task-id]")).toHaveLength(4);
+    await click(grid().querySelector<HTMLButtonElement>(".project-task-overflow")!);
+    expect(drawer().querySelectorAll("[data-task-id]")).toHaveLength(4);
+    expect(card(drawer(),"task-preview-release").textContent).toContain("研发 Mac");
+    expect(card(drawer(),"task-preview-release").textContent).toContain("动态");
+    expect(card(drawer(),"task-preview-config").textContent).toContain("需要你确认");
     await menu(drawer(),"task-preview-docs");await click(button(document,"标记完成"));
     expect(card(drawer(),"task-preview-docs")).toBeNull();
     await click(button(drawer(),"历史任务"));
@@ -3667,8 +3673,32 @@ describe("stage 2 projects and workspace configuration",()=>{
     expect(saved.workers.find(w=>w.worker_id==="worker-stage2")?.status).toBe("running");
     expect(saved.tasks?.find(t=>t.id===canceled.id)).toMatchObject({status:"doing",closed_at:null,summary:canceled.summary,activities:canceled.activities});
   });
+  it.each(["项目","项目组"])("keeps %s deletion behind More and confirmation",async kind=>{
+    const initial=fixture();
+    await render(); await openProjects();
+    expect(grid().querySelector(".group-card")).toBeNull();
+    if(kind==="项目") await click(button(grid(),"个人知识库"));
+    else {
+      await click(host.querySelector<HTMLButtonElement>(".project-groups .project-card-open")!);
+      expect(drawer().querySelector("select")).toBeNull();
+      await click(button(drawer(),"关联项目"));
+      expect(drawer().querySelector("select")).not.toBeNull();
+    }
+    const more=drawer().querySelector<HTMLButtonElement>(".project-more")!;
+    expect(button(document,"删除"+kind)).toBeUndefined();
+    await click(more); await click(button(document,"删除"+kind));
+    expect(modal().textContent).toContain("确认删除"+kind);
+    await click(button(modal(),"取消"));
+    expect(drawer()).toBeTruthy();
+    await click(more); await click(button(document,"删除"+kind)); await click(button(modal(),"删除"));
+    expect(drawer()).toBeNull();
+    const key=kind==="项目"?"projects":"groups";
+    expect((await api.load())[key]).toHaveLength(initial[key].length-1);
+  });
   it("edits, clears and adds a single-line device purpose with live alias",async()=>{
     fixture();await render();await openProjects();await openWeb();
+    expect(drawer().querySelector(".project-device-row")).toBeNull();
+    await click(button(drawer(),"资料"));
     const row=()=>drawer().querySelector(".project-device-row")!;
     expect(row().textContent).toContain("研发 Mac");
     await click(row().querySelector("button")!);

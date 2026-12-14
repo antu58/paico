@@ -14,6 +14,7 @@ import { SessionStatusRing } from "./SessionStatusRing";
 type Props = {
   lang: "zh" | "en";
   bridge?: DesktopBridge;
+  pageHeaderRef?: (node: HTMLDivElement | null) => void;
   theme: ResolvedTheme;
   openChats: () => void;
   tabs: Session[];
@@ -31,7 +32,7 @@ type Props = {
   closeSession: (id: string) => void;
 };
 
-export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, activeSessionId, temporarySessionIds=[], bot, panelOpen, sidebarOpen, toggleSidebar, newMember, newSession, togglePanel, selectSession, closeSession }: Props) {
+export function WorkspaceTitleBar({ lang, pageHeaderRef, bridge, theme, openChats, tabs, bots, activeSessionId, temporarySessionIds=[], bot, panelOpen, sidebarOpen, toggleSidebar, newMember, newSession, togglePanel, selectSession, closeSession }: Props) {
   const chrome = bridge?.windowChrome;
   const zh = lang === "zh";
   const controls = chrome?.immersive ? chrome.controlsSide : "none";
@@ -52,6 +53,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
         {toggleSidebar&&<IconButton label={sidebarOpen?(zh?"收起左侧栏":"Collapse sidebar"):(zh?"展开左侧栏":"Expand sidebar")} onClick={toggleSidebar}>{sidebarOpen?<PanelLeftClose size={17} strokeWidth={1.6}/>:<PanelLeftOpen size={17} strokeWidth={1.6}/>}</IconButton>}
       </div>
       <div className="workspace-titlebar-center">
+        {pageHeaderRef && <div className="workspace-page-heading" ref={pageHeaderRef} />}
         {bot && <>
           <div className="session-tabs" role="tablist" aria-label={zh ? "已打开会话" : "Open chats"}>
             {tabs.filter(session => session.bot_id === bot.bot_id).map(session => {

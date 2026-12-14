@@ -29,7 +29,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   const openWeb=()=>grid.getByRole("button",{name:"PaiCo Web",exact:true}).click();
   await nav();await grid.waitFor();
   assert.equal(await grid.locator("[data-task-id]").count(),4);
-  assert.ok((await card(grid,"task-preview-release").innerText()).includes(t("研发 Mac","Dev Mac")));
+  assert.equal(await grid.locator(".project-activity-list").count(),0);
   await shot("01-grid");
   let actions=await menu(grid,"task-preview-release");
   await shot("02-grid-menu");
@@ -41,6 +41,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await card(grid,"task-preview-release").getByText(t("发布前视觉验收","Release visual review"),{exact:true}).waitFor();
   await openWeb();await drawer.waitFor();
   assert.equal(await drawer.locator("[data-task-id]").count(),4);
+  assert.ok((await card(drawer,"task-preview-release").innerText()).includes(t("研发 Mac","Dev Mac")));
   await shot("04-detail");
   actions=await menu(drawer,"task-preview-docs");await shot("05-detail-menu");
   await actions.getByRole("button",{name:t("标记完成","Mark complete"),exact:true}).click();
@@ -57,6 +58,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   assert.ok(await toast.evaluate(el=>{const r=el.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return el.contains(top)||el.matches(":popover-open");}));
   await shot("08-canceled-running");
   await drawer.getByRole("button",{name:t("历史任务","Past tasks"),exact:true}).click();
+  await drawer.getByRole("button",{name:t("资料","Details"),exact:true}).click();
   const device=drawer.locator(".project-device-row").first();await device.scrollIntoViewIfNeeded();
   assert.ok((await device.innerText()).includes(t("研发 Mac","Dev Mac")));
   await shot("09-device");
@@ -67,6 +69,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await device.getByRole("button").click();await modal.locator("input").fill("");
   await modal.getByRole("button",{name:t("保存","Save"),exact:true}).click();
   await device.getByText(t("桌面回归验收","Desktop regression review"),{exact:true}).waitFor({state:"hidden"});
+  await drawer.getByRole("button",{name:t("任务","Tasks"),exact:true}).click();
   await card(drawer,"task-preview-config").locator(".structured-task-link").click();
   const question=page.locator(".workspace-action-card");
   await question.waitFor();assert.equal(await question.locator(".worker-decision-node").count(),0);

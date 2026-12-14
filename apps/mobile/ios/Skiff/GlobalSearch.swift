@@ -439,7 +439,7 @@ private struct GlobalSearchContent: View {
                 .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(searchFocused ? SkiffTheme.accentFocus : SkiffTheme.line, lineWidth: searchFocused ? 1.5 : 1)
+                        .strokeBorder(searchFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
                 }
 
                 filters

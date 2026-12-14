@@ -1,3 +1,4 @@
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { nodeDisplayName } from "../api/nodeNames";
 import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
@@ -254,7 +255,7 @@ export function WorkspaceSidebar({
           : null;
   return (
     <aside className={"context-sidebar" + (page === "bots" ? " chat-sidebar" : "")} aria-label={sidebarTitle + "列表"}>
-      {!mergedHeader&&<header className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
+      {!mergedHeader&&<WorkspacePageHeader className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
         <div>
           <div className="sidebar-brand">
             {lang === "zh" ? "派派协作" : "PaiCo"}
@@ -294,7 +295,7 @@ export function WorkspaceSidebar({
         >
           <X size={19} />
         </button>}
-      </header>}
+      </WorkspacePageHeader>}
       <div className="sidebar-scroll">
         {page === "bots" && (
           <>

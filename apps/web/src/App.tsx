@@ -67,6 +67,7 @@ import { SchedulesPage } from "./components/SchedulesPage";
 import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { BootstrapDialog, GroupDialog } from "./components/QuestionCard";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
+import { PageHeaderHost } from "./components/WorkspacePageHeader";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
@@ -109,6 +110,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const {show: showToast, clear: clearToasts} = useToast();
   const noticeSuccess = (message: string) => showToast(message, {tone: "success"});
   const noticeError = (message: string) => showToast(message, {tone: "error"});
+  const [pageHeaderHost, setPageHeaderHost] = useState<HTMLDivElement | null>(null);
   const [state, setState] = useState<Workspace | null>(null);
   const workspaceRef=useRef(state);
   workspaceRef.current=state;
@@ -1725,6 +1727,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   </>;
   const notificationCenter = () => <NotificationCenter placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
+  const mergePageHeader = desktop && !mobile && page !== "bots";
   const showList = page !== "profile" && page!=="projects" && page !== "schedules";
   const mobileNotification = mobile ? notificationCenter() : undefined;
   const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || (page === "nodes" && !currentNode));
@@ -1795,7 +1798,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ) : page === "projects" ? (
       <>
         <ProjectsGrid historyRevision={projectHistoryRevision} mutate={mutate} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>
-        {(currentProject||currentGroup)&&<ProjectDrawer focusCode={taskFocus} historyRevision={projectHistoryRevision} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} listProjectActiveTasks={api.listProjectActiveTasks} state={state} lang={lang} group={currentGroup} project={currentProject} mutate={mutate} close={closeProject} openGroup={selectGroup} openProject={id=>select("projects",id)} openBot={selectBot} newProject={id=>{setCreationGroup(id);setCreation("project")}}/>}
+        {(currentProject||currentGroup)&&<ProjectDrawer key={currentProject?.project_id || currentGroup?.group_id} focusCode={taskFocus} historyRevision={projectHistoryRevision} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} listProjectActiveTasks={api.listProjectActiveTasks} state={state} lang={lang} group={currentGroup} project={currentProject} mutate={mutate} close={closeProject} openGroup={selectGroup} openProject={id=>select("projects",id)} openBot={selectBot} newProject={id=>{setCreationGroup(id);setCreation("project")}}/>}
       </>
     ) : page === "skills" ? (
       currentSkill ? (
@@ -1913,7 +1916,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {/* Desktop zoom can put the renderer below the phone breakpoint.
           Keep the drag strip and system buttons above the compact header. */}
       {(mobile ? desktop?.windowChrome?.immersive : desktop || page === "bots") &&
-        <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme}
+        <WorkspaceTitleBar pageHeaderRef={mergePageHeader ? setPageHeaderHost : undefined} lang={lang} bridge={desktop} theme={resolvedTheme}
           sidebarOpen={sidebarOpen} newMember={()=>setCreation("bot")}
           toggleSidebar={!mobile && page==="bots" ? ()=>setSidebarOpen(v=>!v) : undefined}
           openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
@@ -1964,6 +1967,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           </div>
         </div>
       </nav>
+      <PageHeaderHost.Provider value={mergePageHeader ? pageHeaderHost : undefined}>
       {showList &&
         (mobile
           ? drawer && (
@@ -1980,6 +1984,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         {state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>}
         {mobileEmptyHeader && <header className="topbar mobile-empty-header"><IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton><strong>{sidebarTitle}</strong>{mobileNotification}</header>}{detail}
       </main>
+      </PageHeaderHost.Provider>
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} asyncAccepted={Boolean(api.deleteBotAsync)} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
         const ok = await submitMemberDeletion(pendingDeleteMember.id, onError);
         if (ok && !api.deleteBotAsync) setPanel(false);

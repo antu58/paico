@@ -103,6 +103,8 @@ class GlobalSearchUiTest {
         }
         openSearch()
         captureUxScreenshot("global-search-$suffix-tab-empty")
+        tag("global-search-query").performClick().assertIsFocused()
+        captureUxScreenshot("global-search-$suffix-focused")
         query("搜索 Search")
         awaitTag("search-results")
         tag("search-hit-message-m-search-recent").assertIsDisplayed()

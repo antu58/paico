@@ -45,8 +45,8 @@ function ActivityList({activities,state,lang,openTask}:{activities:ProjectActivi
     })}</ul>
   </div>;
 }
-type TaskViewProps={state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
-function TaskCard({task,state,lang,openTask,mutate,openProject}:TaskViewProps & {task:ProjectTask;openProject?:(id:string)=>void}){
+type TaskViewProps={summarize?:boolean;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
+function TaskCard({task,state,lang,openTask,mutate,openProject,summarize}:TaskViewProps & {task:ProjectTask;openProject?:(id:string)=>void}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
   const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
   const [title,setTitle]=useState(task.title),[summary,setSummary]=useState(task.summary||""),[busy,setBusy]=useState(false);
@@ -71,7 +71,7 @@ function TaskCard({task,state,lang,openTask,mutate,openProject}:TaskViewProps & 
         onClick={()=>void submit({type:"task.start",task_id:task.id})}><Play size={13}/><span>{zh?"开始执行":"Start task"}</span></button>}
       <button className="icon-button task-more" ref={anchor} disabled={busy} aria-label={(zh?"任务操作":"Task actions")+" · "+task.title} aria-haspopup="true" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><Ellipsis size={17}/></button>
     </div>
-    <ActivityList activities={task.activities||[]} state={state} lang={lang}/>
+    {!summarize && <ActivityList activities={task.activities||[]} state={state} lang={lang}/>}
     {menu&&<Popover anchor={anchor} label={zh?"任务操作":"Task actions"} close={()=>setMenu(false)} placement="below" className="agent-menu task-action-menu">
       {active(task)?<>
       <button onClick={()=>{setMenu(false);void submit({type:"task.complete",task_id:task.id});}}><Check size={15}/>{zh?"标记完成":"Mark complete"}</button>
@@ -175,12 +175,19 @@ export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTask
     return()=>controller.abort();
   },[expanded,project.project_id,source,project.activities,historyRevision,listProjectTasks]);
   const visible=compact?[...tasks.filter(t=>t.status!=="planned"),...tasks.filter(t=>t.status==="planned")].slice(0,2):tasks;
+  const activityCount = activities.length + tasks.reduce((count, task) => count + (task.activities?.length || 0), 0);
+  const more = tasks.length - visible.length;
   const past=history?.filter(t=>!tasks.some(activeTask=>activeTask.id===t.id));
   return <div className="structured-tasks" ref={container}>
-    {compact&&!!tasks.length&&<div className="project-task-label">{zh?"任务":"Tasks"}</div>}
-    {visible.length?<TaskGroups tasks={visible} compact={compact} state={state} lang={lang} openTask={openTask} mutate={mutate}/>:!compact&&<span className="section-empty">{zh?"暂无未完成任务":"No open tasks"}</span>}
-    {visible.length<tasks.length&&<button className="project-task-overflow" onClick={openAll}>{zh?`还有 ${tasks.length-visible.length} 项任务`:`${tasks.length-visible.length} more`}</button>}
-    <ActivityList activities={activities} state={state} lang={lang} openTask={openTask}/>
+    {visible.length?<TaskGroups tasks={visible} summarize={compact} compact={compact} state={state} lang={lang} openTask={openTask} mutate={mutate}/>:!compact&&<span className="section-empty">{zh?"暂无未完成任务":"No open tasks"}</span>}
+    {compact ? (more > 0 || activityCount > 0) && (
+      <button className="project-task-overflow" onClick={openAll}>
+        {[
+          more && (zh ? `还有 ${more} 项任务` : `${more} more`),
+          activityCount && (zh ? `${activityCount} 条动态` : `${activityCount} ${activityCount === 1 ? "activity" : "activities"}`),
+        ].filter(Boolean).join(" · ")}
+      </button>
+    ) : <ActivityList activities={activities} state={state} lang={lang} openTask={openTask}/>}
     <button className="project-task-history" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?<ChevronDown size={14}/>:<ChevronRight size={14}/>} {zh?"历史任务":"Past tasks"}</button>
     {expanded&&(failed?<small className="task-inline-error" role="alert">{zh?"无法加载历史任务，请重试。":"Could not load past tasks. Try again."}</small>:past===undefined?<small className="section-empty">{zh?"加载中…":"Loading…"}</small>:past.length?<ul className="structured-task-list">{past.map(t=><TaskCard key={t.id} task={t} state={state} lang={lang} openTask={openTask} mutate={mutate}/>)}</ul>:<small className="section-empty">{zh?"暂无历史任务":"No past tasks"}</small>)}
   </div>;

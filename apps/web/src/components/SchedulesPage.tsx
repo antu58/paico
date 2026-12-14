@@ -1,3 +1,4 @@
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { memberDisplayName } from "../api/memberNames";
 import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, CheckCircle2, Clock, LoaderCircle, MessageSquare, PauseCircle, Play, Trash2 } from "lucide-react";
@@ -95,7 +96,7 @@ export function SchedulesPage({state, lang, mutate, openSession, back, notificat
   const pending = state.schedules.find(task => task.id === deleting);
   const active = state.schedules.filter(task => task.enabled && task.status === "active").length;
   return <section className="schedules-page" aria-label={zh ? "定时任务" : "Schedules"}>
-    <header className="schedules-top workspace-page-header">
+    <WorkspacePageHeader className="schedules-top workspace-page-header">
       <div className="schedules-heading">
         {back && <IconButton label={zh ? "返回我的" : "Back to Me"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7} /></IconButton>}
         <h1 className="workspace-page-title">{zh ? "定时任务" : "Schedules"}</h1>
@@ -104,7 +105,7 @@ export function SchedulesPage({state, lang, mutate, openSession, back, notificat
         <span className="schedule-quota" title={zh ? "活跃任务配额" : "Active schedule quota"}>{zh ? "活跃" : "Active"} <strong>{active} / {state.schedule_limits.max_active}</strong></span>
         {notificationEntry}
       </div>
-    </header>
+    </WorkspacePageHeader>
     <div className="schedules-scroll">
       {state.schedules.length ? <div className="schedules-list">
         {state.schedules.map(task => <ScheduleRow key={task.id} task={{...task,creator_bot_name:state.bots.find(b=>b.bot_id===task.creator_bot_id)?memberDisplayName(state.bots.find(b=>b.bot_id===task.creator_bot_id)!,lang):task.creator_bot_name,executor_bot_name:state.bots.find(b=>b.bot_id===task.executor_bot_id)?memberDisplayName(state.bots.find(b=>b.bot_id===task.executor_bot_id)!,lang):task.executor_bot_name}} lang={lang} mutate={mutate}

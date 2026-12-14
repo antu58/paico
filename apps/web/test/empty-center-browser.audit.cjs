@@ -173,7 +173,7 @@ async function run() {
           await loc(".recommended-library input[type=search]").fill("no-matching-skill-fixture");
           await check("recommended-empty",".recommended-library .recommended-list",".recommended-library .recommended-empty");
           if(mobile) await loc(".mobile-empty-header .icon-button").first().click();
-          await loc(".context-sidebar").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
+          await loc(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
           const dialog=loc(".add-skill-modal[open]");
           await dialog.locator(".recommended-row").first().waitFor();
           await dialog.getByRole("searchbox").fill("no-matching-skill-fixture");
@@ -209,6 +209,7 @@ async function run() {
             await loc(".project-card").filter({hasText:card}).click();
             const drawer=loc(".project-drawer");
             await drawer.waitFor();
+            if(name==="project-detail") await drawer.getByRole("button",{name:t("资料","Details"),exact:true}).click();
             const items=await drawer.locator(".section-empty").all();
             assert.ok(items.length >= 2);
             for(const item of items) {

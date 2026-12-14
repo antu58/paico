@@ -11,21 +11,23 @@ const dist = resolve(__dirname, "../dist");
 const out = process.env.SKIFF_QA_DIR || "/tmp/skiff-ops-renewal-web-shots";
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const account = { user_id:"fixture-admin", subject:"fixture-admin" };
-const profile = { id:"fixture-admin", name:"测试管理员", email:"admin@example.test", email_verified:true, phone:"+8613800000000", phone_verified:true };
 const snapshot = {bots:[],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[],connectors:[],sessions:[],collaborations:[],schedules:[],notifications:[]};
 mkdirSync(out, {recursive:true});
 
 async function audit(browser, theme, lang, width, admin) {
+  const name = lang==="zh" ? (admin ? "测试管理员" : "测试用户") : (admin ? "Demo Admin" : "Demo User");
+  const profile = { id:account.user_id, name, email:"demo@example.test", email_verified:true, phone:"••• •••• 0000", phone_verified:true };
+  const height = width < 768 ? 844 : width === 1280 ? 800 : 900;
   const context = await browser.newContext({
-    viewport:{width,height:width<768?844:900}, colorScheme:theme,
+    viewport:{width,height}, colorScheme:theme,
     locale:lang==="zh"?"zh-CN":"en-US", serviceWorkers:"block",
   });
   let renewals = 0;
-  await context.addInitScript(({theme,lang}) => {
+  await context.addInitScript(({theme,lang,name,email}) => {
     localStorage.setItem("skiff.theme",theme);
     localStorage.setItem("skiff.language",lang);
-    localStorage.setItem("skiff.auth.session", JSON.stringify({token:"fixture-only",refreshToken:"fixture-refresh",email:"admin@example.test",name:"测试管理员",expiresAt:Date.now()+900_000,loginId:"fixture"}));
-  }, {theme,lang});
+    localStorage.setItem("skiff.auth.session", JSON.stringify({token:"fixture-only",refreshToken:"fixture-refresh",email,name,expiresAt:Date.now()+900_000,loginId:"fixture"}));
+  }, {theme,lang,name,email:profile.email});
   await context.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -71,11 +73,30 @@ async function audit(browser, theme, lang, width, admin) {
     assert.equal(await link.count(),admin?1:0);
     assert.ok(renewals >= 1);
     assert.ok(await page.locator('[data-auth-state="signed-in"]').count());
+    if (width >= 768) {
+      await dialog.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+      const metrics = await dialog.locator(".account-center-content").evaluate(panel => {
+        const button = panel.querySelector(".account-delete-row button");
+        const css = getComputedStyle(button);
+        const current = panel.closest(".account-center-layout").querySelector(".account-center-nav .selected");
+        return {
+          overflow: panel.scrollHeight - panel.clientHeight,
+          bottomGap: panel.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom,
+          fill: css.backgroundColor,
+          neutralIcon: getComputedStyle(current).color===getComputedStyle(current.querySelector("svg")).color,
+        };
+      });
+      console.log("Account",theme,lang,width,admin,metrics);
+      assert.equal(metrics.overflow,0);
+      assert.equal(metrics.neutralIcon,true);
+      assert.ok(metrics.bottomGap >= 8);
+      assert.equal(metrics.fill,"rgba(0, 0, 0, 0)");
+    }
     if (admin) {
       await link.scrollIntoViewIfNeeded();
       assert.equal(await link.getAttribute("href"),origin+"/skiff/operations/");
       const bounds = await link.boundingBox();
-      assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width && bounds.y+bounds.height<=(width<768?844:900));
+      assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width && bounds.y+bounds.height<=height);
       await page.screenshot({path:join(out,`chrome-${theme}-${lang}-${width}-admin.png`),animations:"disabled"});
       const popup = context.waitForEvent("page");
       await link.click();
@@ -84,6 +105,10 @@ async function audit(browser, theme, lang, width, admin) {
       await operations.close();
     } else {
       await page.screenshot({path:join(out,`chrome-${theme}-${lang}-${width}-user.png`),animations:"disabled"});
+    }
+    if(width>=768) {
+      await dialog.locator(".account-delete-row button").click();
+      await page.getByRole("dialog",{name:lang==="zh"?"注销账号":"Delete account",exact:true}).waitFor();
     }
     assert.deepEqual(errors,[]);
     console.log("PASS",theme,lang,width,admin?"admin":"user", "SSO failure isolated from login");
@@ -97,7 +122,9 @@ async function audit(browser, theme, lang, width, admin) {
   try {
     for (const theme of ["light","dark"])
       for (const lang of ["zh","en"])
-        for (const width of [1440,390]) await audit(browser,theme,lang,width,true);
-    await audit(browser,"light","zh",1440,false);
+        for (const width of [1440,1280,390]) {
+          await audit(browser,theme,lang,width,true);
+          if(width >= 768) await audit(browser,theme,lang,width,false);
+        }
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
