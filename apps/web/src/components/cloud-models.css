@@ -22,28 +22,35 @@
   margin: auto;
   padding-block: 32px;
 }
-.cloud-wizard-meta, .cloud-wizard-meta > span, .cloud-steps, .cloud-steps > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.cloud-wizard-meta { justify-content: space-between; margin-bottom: 24px; color: var(--muted); font-size: 13px; }
-.cloud-sign-out {
-  color: var(--muted);
-  min-height: 32px;
-  padding-inline: 8px;
-  margin-right: -8px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-.cloud-sign-out:hover:not(:disabled) { color: var(--text); background: var(--hover); }
-.cloud-steps { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.cloud-steps i { color: var(--muted); font-style: normal; }
-.cloud-steps .current { color: var(--accent-text); font-weight: 600; }
-.cloud-wizard h1 { margin: 8px 0; font-size: clamp(23px, 4vw, 28px); font-weight: 600; line-height: 1.2; letter-spacing: -.025em; }
+.cloud-wizard h1 { margin: 0 0 8px; font-size: clamp(23px, 4vw, 28px); font-weight: 600; line-height: 1.2; letter-spacing: -.025em; }
 .cloud-wizard h1:focus, .cloud-login-card h3:focus { outline: 0; }
 .cloud-wizard-intro { margin: 0 0 22px; color: var(--ink-muted); font-size: 14px; line-height: 1.6; }
-.cloud-wizard-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.cloud-wizard-footer {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 12px;
+  margin-top: 20px;
+}
+.cloud-wizard-footer > button {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.cloud-wizard-footer .primary:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+.cloud-wizard-defer {
+  display: block;
+  margin: 12px auto 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.cloud-wizard-defer:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .cloud-wizard-fields, .cloud-login-card, .cloud-agent-list, .cloud-readonly, .cloud-unavailable, .cloud-model-card {
   min-width: 0;
   background: var(--sidebar);
@@ -126,4 +133,3 @@
   .cloud-inline-form input { flex: 1 0 100%; min-height: 44px; }
   .cloud-inline-form button { margin-inline-start: auto; }
 }
-EOF

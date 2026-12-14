@@ -161,6 +161,28 @@ describe("personal Cloud Computer", () => {
   function advance(ms: number) { return act(async()=>{ await vi.advanceTimersByTimeAsync(ms); }); }
   beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
 
+  function wizardActions() {
+    return [...host.querySelectorAll(".cloud-wizard-footer > button")].map(el=>el.textContent);
+  }
+
+  it("starts with agent sign-in and keeps the Web workspace shortcut below the two actions",async()=>{
+    localStorage.setItem("skiff.language","zh");
+    useCloudFixture("onboarding");
+    await render();
+    const wizard = host.querySelector(".cloud-wizard")!;
+    expect(wizard.firstElementChild).toBe(wizard.querySelector("h1"));
+    expect(wizard.querySelector("h1")?.textContent).toBe("登录你要使用的智能体");
+    expect(wizard.querySelector(".cloud-wizard-intro")?.textContent).toBe("与派派对话或者云端执行任务时使用");
+    expect(wizard.textContent).not.toMatch(/云电脑设置|[123]\/3/);
+    expect(wizardActions()).toEqual(["退出登录","下一步"]);
+    expect(button("退出登录").disabled).toBe(false);
+    expect(button("下一步").disabled).toBe(true);
+    expect(wizard.querySelector(".cloud-wizard-footer + button")).toBe(button("进入工作台"));
+    await click(button("进入工作台"));
+    expect(host.querySelector(".cloud-wizard")).toBeNull();
+    expect(host.querySelector(".app-shell")).not.toBeNull();
+  });
+
   it("gates chat, runs both login flows, recommends the last agent, and opens the original Ella welcome without sending",async()=>{
     const fixture = useCloudFixture("onboarding");
     const save = vi.spyOn(fixture,"updateCloudPreferences"), send = vi.spyOn(fixture,"send"), startChat = vi.spyOn(fixture,"prepareSession");
@@ -169,6 +191,8 @@ describe("personal Cloud Computer", () => {
     Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:clipboard}});
     await render();
     expect(host.querySelector(".app-shell")).toBeNull();
+    expect(host.querySelector(".cloud-wizard-intro")?.textContent).toBe("Used for chatting with Pai and running cloud tasks.");
+    expect(wizardActions()).toEqual(["Sign out","Next"]);
     expect(button("Next").disabled).toBe(true);
     await signIn("Codex");
     expect(host.querySelector("code")?.textContent).toBe("DEMO-CODE");
@@ -179,6 +203,9 @@ describe("personal Cloud Computer", () => {
     expect(host.querySelector("code")).toBeNull();
     expect(button("Next").disabled).toBe(false);
     await signIn("Claude Code");
+    expect(button("Sign out").disabled).toBe(true);
+    expect(button("Next").disabled).toBe(true);
+    expect(button("Go to workspace").disabled).toBe(true);
     const input = host.querySelector<HTMLInputElement>(".cloud-callback-input")!;
     await typeText(input,"wrong-demo-code");
     await click(button("Submit"));
@@ -190,11 +217,14 @@ describe("personal Cloud Computer", () => {
     expect(host.querySelectorAll(".cloud-connected")).toHaveLength(2);
     await click(button("Next"));
     const selects = () => [...host.querySelectorAll("select")].map(select=>select.value);
+    expect(wizardActions()).toEqual(["Back","Next"]);
+    expect(host.querySelector(".cloud-wizard-defer")).toBeNull();
     expect(selects()).toEqual(["claude","claude-sonnet","medium"]);
     await change(host.querySelector("select")!,"codex");
     await change(host.querySelectorAll("select")[1],"codex-fast");
     expect(selects()).toEqual(["codex","codex-fast"]);
     await click(button("Next"));
+    expect(wizardActions()).toEqual(["Back","Get Started"]);
     expect(selects()).toEqual(["claude","claude-opus","high"]);
     await click(button("Back"));
     expect(selects()).toEqual(["codex","codex-fast"]);
@@ -284,7 +314,7 @@ describe("personal Cloud Computer", () => {
     expect(remove).toHaveBeenLastCalledWith("claude",true);
     expect(host.textContent).toContain("Chat and Cloud Computer tasks are unavailable");
     await click(button("Set up now"));
-    expect(host.querySelector(".cloud-wizard h1")?.textContent).toBe("Choose an agent and sign in");
+    expect(host.querySelector(".cloud-wizard h1")?.textContent).toBe("Sign in to the agent you want to use");
   });
 
   it("holds an unconfirmed removal on a last-agent conflict and retries only after strong confirmation",async()=>{

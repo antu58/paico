@@ -159,14 +159,8 @@ export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNo
   return <div className="cloud-onboarding" data-auth-state="signed-in">
     {props.chrome}
     <main className="cloud-wizard">
-      <div className="cloud-wizard-meta"><span><Cloud size={16}/>{t("云电脑设置","Cloud Computer setup")}</span>
-        <button type="button" className="cloud-sign-out" disabled={busy||loginActive} onClick={props.onSignOut}>{t("退出登录","Sign out")}</button>
-      </div>
-      <div className="cloud-steps" role="group" aria-label={t(`第 ${step} 步，共 3 步`,`Step ${step} of 3`)}>
-        {[1,2,3].map((number,index)=><span key={number} className={number===step?"current":undefined} aria-current={number===step?"step":undefined}>{index>0 && <i aria-hidden="true">·</i>}{number}/3</span>)}
-      </div>
-      <h1 tabIndex={-1} ref={heading}>{step===1?t("选择并登录智能体","Choose an agent and sign in"):step===2?t("选择对话模型","Choose a chat model"):t("选择执行模型","Choose an execution model")}</h1>
-      <p className="cloud-wizard-intro">{step===1?t("登录一个智能体，即可为派派配置对话和执行模型。","Sign in to an agent to set up Pai conversations and Cloud Computer tasks."):step===2?
+      <h1 tabIndex={-1} ref={heading}>{step===1?t("登录你要使用的智能体","Sign in to the agent you want to use"):step===2?t("选择对话模型","Choose a chat model"):t("选择执行模型","Choose an execution model")}</h1>
+      <p className="cloud-wizard-intro">{step===1?t("与派派对话或者云端执行任务时使用","Used for chatting with Pai and running cloud tasks."):step===2?
         t("对话建议选响应快、性价比均衡的模型——平时和派派聊想法、拆任务更顺手，后续随时可在云电脑页修改。","Choose a fast, balanced model for chat — great for daily conversations and planning. You can change this anytime in Cloud Computer."):
         t("执行工作建议选能力更强的旗舰模型——写代码、排障和长链路工具操作更稳妥，后续随时可在云电脑页修改。","Choose a stronger flagship model for task execution — more reliable for coding, debugging, and multi-step work. You can change this anytime in Cloud Computer.")}</p>
       {step===1 ? <CloudLogin client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
@@ -188,11 +182,12 @@ export function CloudOnboarding(props: CloudPanelProps & {chrome?: React.ReactNo
       {saveError && <p className="cloud-error" role="alert">{saveError}</p>}
       {props.notice && <p className="cloud-help" role="status">{props.notice}</p>}
       <div className="cloud-wizard-footer">
-        {step===1 && props.onDefer && <button type="button" className="secondary" disabled={loginActive} onClick={props.onDefer}>{t("进入工作台","Go to workspace")}</button>}
-        {step>1 && <button type="button" className="secondary" disabled={busy} onClick={()=>{setSaveError("");setStep(step-1);}}>{t("上一步","Back")}</button>}
+        {step===1 ? <button type="button" className="secondary" disabled={busy||loginActive} onClick={props.onSignOut}>{t("退出登录","Sign out")}</button>
+          : <button type="button" className="secondary" disabled={busy} onClick={()=>{setSaveError("");setStep(step-1);}}>{t("上一步","Back")}</button>}
         {step<3 ? <button type="button" className="primary" disabled={offline||loading||Boolean(error)||!usable||loginActive||!chatModel} onClick={next}>{t("下一步","Next")}</button>
           : <button type="button" className="primary" disabled={offline||loading||Boolean(error)||busy||!chatModel||!execModel} onClick={()=>void save()}>{busy?t("正在保存…","Saving…"):t("开始使用","Get Started")}</button>}
       </div>
+      {step===1 && props.onDefer && <button type="button" className="cloud-wizard-defer" disabled={loginActive} onClick={props.onDefer}>{t("进入工作台","Go to workspace")}</button>}
     </main>
   </div>;
 }
