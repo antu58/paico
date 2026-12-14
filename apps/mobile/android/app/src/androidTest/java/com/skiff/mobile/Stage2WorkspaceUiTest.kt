@@ -103,6 +103,7 @@ class Stage2WorkspaceUiTest {
         compose.onNodeWithText("PG-001").performClick()
         compose.onNodeWithText("P-003").performScrollTo().performClick()
         compose.onNodeWithText("P-003").assertIsDisplayed()
+        compose.onNodeWithTag("project-info-tab").performClick()
         compose.onNodeWithText("Link Pais").performScrollTo().assertIsDisplayed()
         captureUxScreenshot("project-link-pais-en-dark")
         compose.onNodeWithText("Edit shared information").performScrollTo().performClick()

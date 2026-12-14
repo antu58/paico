@@ -869,7 +869,7 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
     if(path==="/api/v1/bot-avatars")return Response.json([]);
     if(path==="/api/v1/workspace")return Response.json({cursor:"1",projects:[project],tasks:project.tasks,activities:fixture.activities,sessions:[row],items:[{id:"legacy-closed",title:"Closed",status:"canceled"}]});
     if(path.startsWith("/api/v1/workspace/delta?"))return Response.json({cursor:String(++cursor),projects:[project],tasks:project.tasks,activities:fixture.activities,sessions:[row]});
-    if(path==="/api/v1/projects/project-web/tasks?status=all")return Response.json({tasks:[...project.tasks!,...(fixture.closed_project_tasks||[])],activities:project.activities});
+    if(path==="/api/v1/tasks?status=all"||path==="/api/v1/projects/project-web/tasks?status=all")return Response.json({tasks:[...project.tasks!,...(fixture.closed_project_tasks||[])],activities:project.activities});
     writes.push([init.method,path,JSON.parse(String(init.body))]);
     if(path.endsWith("/workspace-action")){
       if(conflict==="expired"){row.messages[1].card_status="expired";return Response.json({status:"expired",text:"changed"},{status:409});}
@@ -897,6 +897,8 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   vi.stubGlobal("fetch",fetcher);
   const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
   const initial=await api.load();
+  expect(initial.projects[0].archived_task_count).toBe(1);
+  expect((await api.listWorkspaceTasks()).tasks.some(t=>t.status==="done")).toBe(true);
   expect(initial.projects[0].tasks).toEqual(project.tasks);
   expect(initial.tasks).toEqual(project.tasks);
   expect(initial.activities).toEqual(fixture.activities);
@@ -937,6 +939,7 @@ it("posts an encoded task reopen with optional summary and projects the returned
   const canceled={...project.tasks![0],id:"past/canceled",status:"canceled" as const,closed_at:"2026-12-06T09:00:00Z"};
   project.tasks=project.tasks!.slice(1);
   const past=[done,canceled];
+  project.archived_task_count=past.length;
   const writes:unknown[]=[];
   let cursor=1,failPost=false,failDelta=false;
   const fetcher=vi.fn(async(path:string,init:RequestInit)=>{
@@ -973,11 +976,13 @@ it("posts an encoded task reopen with optional summary and projects the returned
   expect(reopened.projects[0].tasks![0]).toMatchObject({...done,status:"doing",closed_at:null,updated_at:"2026-12-10T01:00:00Z"});
   expect(reopened.tasks![0]).toEqual(reopened.projects[0].tasks![0]);
   expect(reopened.has_active_workers).toBe(false);
+  expect(reopened.projects[0].archived_task_count).toBe(1);
   failDelta=true;
   const next=await api.reopenProjectTask(canceled.id,"Resume work");
   expect(next.projects[0].tasks![0]).toMatchObject({...canceled,summary:"Resume work",status:"doing",closed_at:null,updated_at:"2026-12-10T01:00:00Z"});
   expect(next.tasks![0]).toEqual(next.projects[0].tasks![0]);
   expect(next.has_active_workers).toBe(true);
+  expect(next.projects[0].archived_task_count).toBe(0);
   expect((await api.listProjectTasks(project.id)).tasks.filter(t=>t.id===canceled.id)).toEqual([next.tasks![0]]);
   expect(writes).toEqual([
     ["POST","/api/v1/tasks/past%2Fcanceled/reopen",{}],

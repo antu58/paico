@@ -1157,6 +1157,20 @@ final class AppState: ObservableObject {
             status: "done", created_at: at, updated_at: at, closed_at: at, code: "T-005"
         )
         workspace.projectTaskHistory["preview-independent"] = [historyTask]
+        if storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-project-grid") {
+            let samples = [
+                (t("设计规范", "Design system"), t("同步组件与排版规则", "Align typography and components")),
+                (t("发布日志", "Release notes"), ""),
+                (t("移动端体验", "Mobile experience"), t("测试手机和平板布局", "Test phone and tablet layouts")),
+                (t("团队知识库", "Team library"), t("维护共享文档", "Maintain shared documents")),
+                (t("新手引导", "Onboarding"), t("梳理首次登录流程", "Review the first login"))
+            ]
+            for (index, sample) in samples.enumerated() {
+                workspace.projects.append(Project(id: "grid-\(index)", name: sample.0, description: sample.1,
+                    bot_ids: ["preview-manager", "preview-member"], code: "P-00\(index + 4)",
+                    created_at: "2025-01-0\(6 - index)T12:00:00Z"))
+            }
+        }
 
         for i in workspace.projects.indices {
             if workspace.projects[i].id == "preview-independent" {
@@ -3494,6 +3508,7 @@ final class AppState: ObservableObject {
                 }
                 let existing = workspace.projects.first(where: { $0.id == id })
                 found.active_tasks = found.active_tasks ?? existing?.active_tasks
+                found.archived_task_count = found.archived_task_count ?? existing?.archived_task_count
                 found.tasks = found.tasks ?? existing?.tasks
                 found.activities = found.activities ?? existing?.activities
                 found.node_relations = found.node_relations ?? existing?.node_relations

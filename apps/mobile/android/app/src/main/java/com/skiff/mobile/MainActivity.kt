@@ -317,7 +317,8 @@ fun AppShell(model: AppModel) {
         Modifier.fillMaxSize().background(linear.canvas)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
     ) {
-        val wide = maxWidth >= 768.dp
+        val windowWidth = maxWidth
+        val wide = windowWidth >= 768.dp
         LaunchedEffect(wide, current) {
             if (wide && current == Page.Search) model.page = Page.Bots
         }
@@ -355,7 +356,7 @@ fun AppShell(model: AppModel) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
                                         Page.Bots -> BotScreen(model, wide)
-                                        Page.Projects -> ProjectScreen(model, wide)
+                                        Page.Projects -> ProjectScreen(model, wide, windowWidth)
                                         Page.Skills -> SkillScreen(model, wide)
                                         Page.Nodes -> NodeScreen(model, wide)
                                         Page.Search -> GlobalSearchScreen(model, wide)

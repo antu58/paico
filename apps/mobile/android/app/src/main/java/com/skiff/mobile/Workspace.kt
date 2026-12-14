@@ -305,7 +305,7 @@ data class Project(val id: String, val name: String, val description: String = "
                    val code: String = "", val created_at: String = "", val context_note: String = "",
                    val members: List<ProjectMember> = emptyList(), val active_tasks: List<ProjectActiveTask> = emptyList(),
                    val tasks: List<ProjectTask>? = null, val activities: List<ProjectActivity>? = null,
-                   val node_relations: List<ProjectNodeRelation> = emptyList()) {
+                   val node_relations: List<ProjectNodeRelation> = emptyList(), val archived_task_count: Int = 0) {
     fun hasStructuredTasks(workspace: Workspace): Boolean =
         tasks != null || activities != null || workspace.tasks != null || workspace.activities != null
     fun resolvedActiveTasks(workspace: Workspace): List<ProjectTask> =
@@ -319,7 +319,7 @@ data class Project(val id: String, val name: String, val description: String = "
             row.rows("active_tasks").map(ProjectActiveTask::from),
             if (row.has("tasks") && row.get("tasks").isJsonArray) row.rows("tasks").map(ProjectTask::from) else null,
             if (row.has("activities") && row.get("activities").isJsonArray) row.rows("activities").map(ProjectActivity::from) else null,
-            row.rows("node_relations").map(ProjectNodeRelation::from))
+            row.rows("node_relations").map(ProjectNodeRelation::from), row.str("archived_task_count").toIntOrNull() ?: 0)
     }
 }
 data class Group(val id: String, val name: String, val description: String = "", val manager_bot_id: String = "",

@@ -32,7 +32,7 @@ async function audit(browser, width, height, theme, lang) {
     const drawer=page.locator(".project-drawer"), global=page.locator(".workspace-tasks");
     const card=(scope,n)=>scope.locator(`[data-task-code="T-00${n}"]`);
     const start=zh?"开始执行":"Start task", cancel=zh?"取消任务":"Cancel task";
-    await card(page.locator(".projects-grid"),1).waitFor();
+    assert.equal(await page.locator(".projects-grid .task-code").count(),0);
     await button(page.locator(".projects-grid"),"PaiCo Web").click();
     await card(drawer,6).scrollIntoViewIfNeeded();
     await shot("project");
@@ -56,6 +56,9 @@ async function audit(browser, width, height, theme, lang) {
     await button(page.locator("dialog.modal[open]"),cancel).click();
     await card(global,7).waitFor({state:"hidden"});
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2"))?.closed_project_tasks.some(t=>t.code==="T-007"&&t.status==="canceled"));
+    await button(global,zh?"历史":"History").click();
+    await card(global,7).waitFor();
+    await shot("history");
     await page.keyboard.press(process.platform==="darwin"?"Meta+k":"Control+k");
     const dialog=page.getByRole("dialog",{name:zh?"全局搜索":"Global search",exact:true});
     await dialog.getByRole("combobox",{name:zh?"搜索工作台":"Search workspace"}).fill("t-007");

@@ -622,93 +622,131 @@ struct WorkspaceList: View {
                             subtitle: search.isEmpty ? nil : search,
                             symbol: search.isEmpty ? "folder" : "magnifyingglass")
         } else {
-            ScrollView {
-                let hasTaskContent = cards.contains { card in
-                    if !card.tasks.isEmpty { return true }
-                    guard !card.group, let project = w.projects.first(where: { $0.id == card.id }),
-                          w.hasStructuredTasks(for: project) else { return false }
-                    return !w.activeTasks(for: project).isEmpty || !w.independentActivities(for: project).isEmpty
-                }
-                let columns = GridItem.Size.adaptive(minimum: hasTaskContent ? 322 : 260)
+            GeometryReader { bounds in
                 let gap: CGFloat = tabletRoot ? 16 : 12
-                LazyVGrid(columns: [GridItem(columns, spacing: gap, alignment: .top)], spacing: gap) {
-                    ForEach(cards) { card in
-                        let liveProject = card.group ? nil : w.projects.first(where: { $0.id == card.id })
-                        let usesStructured = liveProject.map { w.hasStructuredTasks(for: $0) } ?? false
-                        VStack(alignment: .leading, spacing: 10) {
-                            target(card.id) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Text(card.code)
-                                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                        Spacer(minLength: 0)
-                                        Image(systemName: card.group ? "rectangle.3.group" : "folder")
-                                            .font(.subheadline)
-                                            .foregroundStyle(SkiffTheme.muted)
-                                    }
-                                    Text(card.name)
-                                        .font(.headline)
-                                        .foregroundStyle(SkiffTheme.ink)
-                                        .lineLimit(2)
-                                    if !card.description.isEmpty {
-                                        Text(card.description)
-                                            .font(.subheadline)
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .lineLimit(2)
-                                    }
-                                    if !card.botIDs.isEmpty {
-                                        // Slight overlap keeps the stack compact.
-                                        HStack(spacing: -1.5) {
-                                            ForEach(w.bots.filter { card.botIDs.contains($0.id) }.prefix(4)) { bot in
-                                                MemberAvatar(bot: bot, size: 24)
-                                            }
-                                            if card.botIDs.count > 4 {
-                                                Text("+\(card.botIDs.count - 4)")
-                                                    .font(.system(size: 11, weight: .medium))
-                                                    .foregroundStyle(SkiffTheme.muted)
-                                                    .padding(.leading, 6.5)
-                                            }
-                                        }
-                                        .padding(.top, 2)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: (!usesStructured && card.tasks.isEmpty) ? 104 : nil, alignment: .topLeading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-project-" + card.id)
-
-                            if let project = liveProject, usesStructured {
-                                SkiffHairlineDivider()
-                                ProjectTasksSectionView(project: project, compact: true, openAll: {
-                                    navigate(Destination(id: project.id, conversation: nil))
-                                })
-                            } else {
-                                ForEach(card.tasks.prefix(2)) { task in
-                                    SkiffHairlineDivider()
-                                    ProjectActiveTaskRow(task: task)
-                                }
-                                if card.tasks.count > 2 {
-                                    target(card.id) {
-                                        Text(p.text("还有 \(card.tasks.count - 2) 项任务", "\(card.tasks.count - 2) more"))
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
+                let count = UIDevice.current.userInterfaceIdiom == .phone ? 1 : ProjectCardData.columns(width: bounds.size.width)
+                ScrollView {
+                    LazyVStack(spacing: gap) {
+                        ForEach(cards.filter(\.group)) { card in projectLink(card) }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: count), spacing: gap) {
+                            ForEach(cards.filter { !$0.group }) { card in projectLink(card) }
                         }
-                        .padding(tabletRoot ? 18 : 16)
-                        .linearPanel(SkiffTheme.card, radius: 14)
+                    }
+                    .padding(tabletRoot ? 24 : 16)
+                }
+                .refreshable { await state.refresh() }
+            }
+        }
+    }
+
+    private func projectLink(_ card: ProjectCardData) -> some View {
+        target(card.id) {
+            ProjectOverview(card: card, workspace: w)
+                .padding(.horizontal, 14)
+                .padding(.vertical, card.group ? 10 : 14)
+                .linearPanel(SkiffTheme.sidebar, radius: 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("skiff-project-" + card.id)
+    }
+}
+
+private struct ProjectOverview: View {
+    @EnvironmentObject private var p: Preferences
+    let card: ProjectCardData
+    let workspace: Workspace
+
+    private var code: some View {
+        Text(card.code)
+            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(SkiffTheme.inkMuted)
+            .padding(.horizontal, 8).frame(height: 22)
+            .background(SkiffTheme.muted.opacity(0.10), in: Capsule())
+    }
+
+    private var members: some View {
+        let bots = workspace.bots.filter { card.botIDs.contains($0.id) }
+        return HStack(spacing: -1) {
+            ForEach(bots.prefix(4)) { bot in MemberAvatar(bot: bot, size: 26) }
+            if bots.count > 4 { Text("+\(bots.count - 4)").padding(.leading, 5) }
+        }
+    }
+
+    private var title: some View {
+        Text(card.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
+    }
+
+    var body: some View {
+        Group {
+            if let project = card.project {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        code
+                        Spacer()
+                        Text(String(card.created.prefix(10))).monospacedDigit()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        title
+                        Text(card.description).font(.system(size: 13)).frame(minHeight: 18)
+                    }
+                    summary(project).frame(height: 22)
+                    HStack {
+                        members
+                        Spacer(minLength: 4)
+                        let n = project.archived_task_count ?? workspace.projectTaskHistory[project.id]?.count ?? 0
+                        Text(n > 0 ? p.text("历史 \(n)", "\(n) archived") : p.text("详情", "Details"))
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                    .frame(height: 26)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    code
+                    title
+                    Spacer(minLength: 0)
+                    let n = card.projectCount
+                    Text(p.text("\(n) 个项目", n == 1 ? "1 project" : "\(n) projects")).fixedSize()
+                    Image(systemName: "chevron.right")
+                }
+                .frame(minHeight: 30)
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(SkiffTheme.muted)
+        .lineLimit(1)
+    }
+
+    private func summary(_ project: Project) -> some View {
+        let tasks = workspace.activeTasks(for: project)
+        let statuses = workspace.hasStructuredTasks(for: project) ? tasks.map(\.status) : (project.active_tasks ?? []).map(\.status)
+        let counts = statuses.reduce(into: [String:Int]()) { $0[$1, default: 0] += 1 }
+        let activityCount = workspace.independentActivities(for: project).count + tasks.reduce(0) { $0 + $1.activities.count }
+        var badges: [(String, Color)] = []
+        if statuses.isEmpty { badges.append((p.text("无进行中任务", "No active tasks"), SkiffTheme.muted)) }
+        for status in ["blocked", "needs-you", "waiting_user", "doing", "running", "todo", "queued", "planned"] {
+            guard let count = counts[status] else { continue }
+            let legacy = ["waiting_user", "running", "queued"].contains(status)
+            let label = legacy ? p.activityStatus(status) : p.taskStatus(status)
+            let color = status == "blocked" ? SkiffTheme.danger :
+                (["needs-you", "waiting_user"].contains(status) ? SkiffTheme.amber : SkiffTheme.inkMuted)
+            badges.append(("\(count) \(label)", color))
+        }
+        if activityCount > 0 {
+            badges.append((p.text("\(activityCount) 条动态", activityCount == 1 ? "1 activity" : "\(activityCount) activities"), SkiffTheme.muted))
+        }
+        return ViewThatFits(in: .horizontal) {
+            ForEach((1...max(1, badges.count)).reversed(), id: \.self) { limit in
+                HStack(spacing: 5) {
+                    ForEach(badges.prefix(limit).indices, id: \.self) { index in
+                        let badge = badges[index]
+                        Text(badge.0).font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(badge.1).padding(.horizontal, 7).frame(height: 22)
+                            .background(badge.1.opacity(0.09), in: Capsule())
                     }
                 }
-                // Don't allocate empty columns when there are only one or two projects.
-                .frame(maxWidth: CGFloat(cards.count) * (hasTaskContent ? 480 : 374))
-                .padding(tabletRoot ? 24 : 16)
-                .frame(maxWidth: .infinity)
+                .fixedSize()
             }
-            .refreshable { await state.refresh() }
         }
     }
 }
@@ -745,11 +783,21 @@ struct LibraryEmptyState: View {
 }
 
 struct ProjectCardData: Identifiable {
-    var id: String; var code: String; var name: String; var description: String; var created: String; var group: Bool; var botIDs: [String]
-    var tasks: [ProjectActiveTask] = []
+    let id: String
+    let code: String
+    let name: String
+    let description: String
+    let created: String
+    let botIDs: [String]
+    var group: Bool { project == nil }
+    var project: Project?
+    var projectCount = 0
+
+    static func columns(width: CGFloat) -> Int { width >= 960 ? 3 : width >= 600 ? 2 : 1 }
+
     static func mixed(_ workspace: Workspace) -> [Self] {
-        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", group: true, botIDs: $0.bot_ids ?? []) }
-        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", group: false, botIDs: $0.bot_ids, tasks: $0.active_tasks ?? []) }
+        let groups = workspace.groups.map { Self(id: "group:" + $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", botIDs: $0.bot_ids ?? [], projectCount: $0.project_ids?.count ?? 0) }
+        let projects = workspace.projects.filter { $0.group_id == nil }.map { Self(id: $0.id, code: $0.code ?? "", name: $0.name, description: $0.description, created: $0.created_at ?? "", botIDs: $0.bot_ids, project: $0) }
         let formatter = ISO8601DateFormatter()
         func date(_ value: String) -> Date {
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -890,7 +938,7 @@ struct ProjectActivityListView: View {
                            let sessionID = activity.session_id, !sessionID.isEmpty {
                             Button {
                                 Task { await state.openProjectActivity(activity) }
-                            } label: { row }
+                            } label: { row.frame(minHeight: 44).contentShape(Rectangle()) }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-project-activity-" + activity.id)
                         } else {
@@ -1055,7 +1103,7 @@ struct ProjectTaskCardView: View {
                 if canOpenSource {
                     Button {
                         Task { await state.openProjectTask(task) }
-                    } label: { headContent }
+                    } label: { headContent.frame(minHeight: 44).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("skiff-project-task-" + task.id)
                 } else {
@@ -1075,7 +1123,7 @@ struct ProjectTaskCardView: View {
                             .foregroundStyle(SkiffTheme.accentText)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .frame(minHeight: 32)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1120,7 +1168,7 @@ struct ProjectTaskCardView: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(SkiffTheme.muted)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1216,7 +1264,7 @@ struct ProjectTasksSectionView: View {
                         Label(p.text("新建计划", "New plan"), systemImage: "plus")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(SkiffTheme.accentText)
-                            .frame(minHeight: 30)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1261,7 +1309,7 @@ struct ProjectTasksSectionView: View {
                         .font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(SkiffTheme.muted)
-                .padding(.vertical, 2)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

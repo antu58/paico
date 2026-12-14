@@ -293,6 +293,7 @@ export type ProjectTask = {
 export type ProjectNodeRelation = {project_id:string; node_id:string; node_name:string; relation_description:string};
 export type TaskProjection = {tasks:ProjectTask[]; activities:ProjectActivity[]};
 export type Project = {
+  archived_task_count?: number;
   tasks?:ProjectTask[];
   activities?:ProjectActivity[];
   node_relations?:ProjectNodeRelation[];
@@ -496,6 +497,7 @@ export interface SkiffApi extends MemberConnectorApi, CloudAgentsApi, DeviceTool
   load(signal?:AbortSignal): Promise<Workspace>;
   search(options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
+  listWorkspaceTasks(signal?:AbortSignal):Promise<TaskProjection>;
   listProjectTasks(id:string, signal?:AbortSignal):Promise<TaskProjection>;
   reopenProjectTask(taskId:string, summary?:string):Promise<Workspace>;
   listProjectActiveTasks(id: string, signal?: AbortSignal): Promise<ProjectActiveTask[]>;

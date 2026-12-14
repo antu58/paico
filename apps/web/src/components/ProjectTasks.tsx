@@ -25,6 +25,32 @@ const activityStatuses:Record<string,[string,string]>={
 export function hasStructuredTasks(project:Project,state:Workspace){
   return project.tasks!==undefined||project.activities!==undefined||state.tasks!==undefined||state.activities!==undefined;
 }
+function projectWork(project: Project, state: Workspace) {
+  const tasks = (project.tasks ?? state.tasks ?? []).filter(t => t.project_id === project.project_id && active(t));
+  const activities = project.activities ?? state.activities?.filter(a => a.project_id === project.project_id && !a.task_id) ?? [];
+  const activityCount = activities.length + tasks.reduce((n,t) => n + (t.activities?.length ?? 0), 0);
+  return {tasks, activities, activityCount};
+}
+
+export function ProjectSummary({project, state, lang}: {project: Project; state: Workspace; lang: Lang}) {
+  const zh = lang === "zh";
+  const {tasks, activityCount} = projectWork(project, state);
+  const rows = hasStructuredTasks(project,state) ? tasks : project.active_tasks ?? [];
+  const counts = new Map<string, number>();
+  for (const {status} of rows) counts.set(status, (counts.get(status) ?? 0) + 1);
+  const priority = ["blocked", "needs-you", "waiting_user", "doing", "running", "todo", "queued", "planned"] as const;
+  return <div className="project-summary">
+    {!rows.length && <span>{zh ? "无进行中任务" : "No active tasks"}</span>}
+    {priority.map(status => {
+      const n = counts.get(status);
+      const label = status === "running" || status === "queued" || status === "waiting_user"
+        ? activityStatuses[status][zh ? 0 : 1] : statuses[status][lang];
+      return n && <span key={status} data-status={status}>{n} {label}</span>;
+    })}
+    {activityCount > 0 && <span>{activityCount} {zh ? "条动态" : activityCount === 1 ? "activity" : "activities"}</span>}
+  </div>;
+}
+
 function memberName(state:Workspace,id:string|null|undefined,fallback:string|null|undefined,lang:Lang){
   const bot=state.bots.find(b=>b.bot_id===id);return bot?memberDisplayName(bot,lang):fallback||"";
 }
@@ -123,27 +149,51 @@ function TaskGroups({tasks,compact,openProject,...props}:TaskViewProps & {tasks:
     <ul className="structured-task-list" aria-label={label}>{rows.map(task=><TaskCard {...props} openProject={openProject} task={task} key={task.id}/>)}</ul>
   </>;
   return <>
-    {group(current,zh?"进行中 / 待处理":"In progress / pending")}
+    {group(current,current.length && !active(current[0]) ? (zh?"历史任务":"Past tasks") : (zh?"进行中 / 待处理":"In progress / pending"))}
     {group(plans,statuses.planned[props.lang])}
   </>;
 }
 
-export function WorkspaceTasks({openProject,...props}:TaskViewProps & {openProject:(id:string)=>void}){
-  const zh=props.lang==="zh";
-  const [query,setQuery]=useState(""), [filter,setFilter]=useState<"active"|"in_progress"|"planned">("active");
-  const needle=query.trim().toLowerCase();
-  const rows=props.state.tasks??props.state.projects.flatMap(p=>p.tasks??[]);
-  const tasks=rows.filter(t=>active(t)&&(filter==="active"||(filter==="planned")===(t.status==="planned"))&&
-    [t.code,t.title,t.project_name,t.project_code].some(s=>s?.toLowerCase().includes(needle)));
-  const labels={active:zh?"未完成":"Open",in_progress:zh?"进行中 / 待处理":"In progress / pending",planned:statuses.planned[props.lang]};
+export function WorkspaceTasks({openProject, listWorkspaceTasks, historyRevision, ...props}:TaskViewProps & {
+  openProject:(id:string)=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
+}){
+  const zh = props.lang === "zh";
+  const labels = {
+    active: zh ? "未完成" : "Open",
+    in_progress: zh ? "进行中 / 待处理" : "In progress / pending",
+    planned: statuses.planned[props.lang],
+    history: zh ? "历史" : "History",
+  };
+  const [query,setQuery] = useState(""), [filter,setFilter] = useState<keyof typeof labels>("active");
+  const [history,setHistory] = useState<ProjectTask[]>(), [failed,setFailed] = useState(false);
+  const [retry,setRetry] = useState(0);
+  const {tasks:current, projects} = props.state;
+  useEffect(() => {
+    if (filter !== "history") return;
+    const controller = new AbortController();
+    setFailed(false);
+    listWorkspaceTasks(controller.signal).then(result => {
+      if (!controller.signal.aborted) setHistory(result.tasks.filter(t => !active(t)));
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [filter, listWorkspaceTasks, historyRevision, current, projects, retry]);
+  const open = (current ?? projects.flatMap(p => p.tasks ?? [])).filter(active);
+  const openIDs = new Set(open.map(t => t.id));
+  const rows = filter === "history" ? (history ?? []).filter(t => !openIDs.has(t.id))
+    : open.filter(t => filter === "active" || (filter === "planned") === (t.status === "planned"));
+  const needle = query.trim().toLowerCase();
+  const tasks = rows.filter(t => [t.code,t.title,t.project_name,t.project_code].some(s => s?.toLowerCase().includes(needle)));
   const placeholder=zh?"搜索编号、标题或项目":"Search code, title or project";
   return <div className="workspace-tasks structured-tasks">
     <div className="task-toolbar">
-      <div className="task-filters">{(["active","in_progress","planned"] as const).map(key=>
+      <div className="task-filters">{(["active","in_progress","planned","history"] as const).map(key=>
         <button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{labels[key]}</button>)}</div>
       <label className="task-search"><Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>
-    {tasks.length?<TaskGroups {...props} tasks={tasks} compact={filter!=="active"} openProject={openProject}/>:<p className="projects-empty">{needle?(zh?"没有匹配的任务":"No matching tasks"):(zh?"暂无任务":"No tasks")}</p>}
+    {filter === "history" && failed ? <button className="secondary" onClick={() => setRetry(v => v+1)}>
+      {zh ? "无法加载历史任务，重试" : "Could not load history. Retry"}
+    </button> : filter === "history" && !history ? <p className="projects-empty">{zh ? "加载中…" : "Loading…"}</p> :
+    tasks.length?<TaskGroups {...props} tasks={tasks} compact={filter!=="active"} openProject={openProject}/>:<p className="projects-empty">{needle?(zh?"没有匹配的任务":"No matching tasks"):(zh?"暂无任务":"No tasks")}</p>}
   </div>;
 }
 
@@ -153,8 +203,7 @@ export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTask
 }){
   const zh=lang==="zh", [expanded,setExpanded]=useState(false),[history,setHistory]=useState<ProjectTask[]>(),[failed,setFailed]=useState(false);
   const source=project.tasks??state.tasks;
-  const activities=project.activities??state.activities?.filter(a=>a.project_id===project.project_id&&!a.task_id)??[];
-  const tasks=(source||[]).filter(t=>t.project_id===project.project_id&&active(t));
+  const {tasks, activities, activityCount} = projectWork(project, state);
   const container=useRef<HTMLDivElement>(null);
   const pendingFocus=useRef(focusCode);
   useEffect(()=>{
@@ -175,7 +224,6 @@ export function ProjectTasks({project,state,lang,openTask,mutate,listProjectTask
     return()=>controller.abort();
   },[expanded,project.project_id,source,project.activities,historyRevision,listProjectTasks]);
   const visible=compact?[...tasks.filter(t=>t.status!=="planned"),...tasks.filter(t=>t.status==="planned")].slice(0,2):tasks;
-  const activityCount = activities.length + tasks.reduce((count, task) => count + (task.activities?.length || 0), 0);
   const more = tasks.length - visible.length;
   const past=history?.filter(t=>!tasks.some(activeTask=>activeTask.id===t.id));
   return <div className="structured-tasks" ref={container}>

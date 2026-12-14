@@ -37,12 +37,15 @@ async function audit(page,platform,theme,lang,width,height){
   };
   const shot=name=>page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
   const done="task-preview-history",canceled="task-preview-release";
-  await history(project).click();
-  await status(project,done,"done");
-  let actions=await menu(project,done);assert.equal(await actions.locator("button").count(),1);
+  assert.equal(await history(project).count(),0);
+  await project.click();
+  await history(drawer).click();
+  await status(drawer,done,"done");
+  let actions=await menu(drawer,done);assert.equal(await actions.locator("button").count(),1);
   await shot("01-done-menu");
   await reopen(actions).click();
-  await status(project,done,"doing");
+  await status(drawer,done,"doing");
+  await drawer.locator(".project-drawer-meta > button:last-child").click();
   await project.getByRole("button",{name:"PaiCo Web",exact:true}).click();
   await drawer.waitFor();
   await status(drawer,done,"doing");
@@ -63,7 +66,8 @@ async function audit(page,platform,theme,lang,width,height){
   assert.equal(await card(drawer,canceled).locator(".project-activity-list").innerText(),activities);
   await card(drawer,canceled).scrollIntoViewIfNeeded();
   await shot("03-reopened");
-  assert.equal(await card(project,canceled).getAttribute("data-status"),"doing");
+  assert.equal(await card(project,canceled).count(),0);
+  assert.ok((await project.locator(".project-summary").innerText()).includes(t("进行中","In progress")));
   assert.deepEqual(errors,[]);
   results.push({platform,theme,lang,width,height,ok:true});console.log("PASS",prefix);
 }

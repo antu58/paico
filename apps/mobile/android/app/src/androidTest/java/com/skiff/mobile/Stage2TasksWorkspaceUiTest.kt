@@ -80,11 +80,11 @@ class Stage2TasksWorkspaceUiTest {
             compose.onNodeWithText("已取消").assertIsDisplayed()
             assertTrue(model.workspace.skills.any { it.id == "skill-2" })
 
-            // 4. Projects grid with structured tasks & independent activities
+            // 4. Projects grid with overview without nested tasks
             compose.runOnIdle { model.page = Page.Projects }
             compose.waitForIdle()
             compose.onNodeWithTag("project-tile-p-3").assertIsDisplayed()
-            compose.onNodeWithTag("structured-task-task-preview-api", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("structured-task-task-preview-api", useUnmergedTree = true).assertDoesNotExist()
             shot(theme, "03-projects-grid")
 
             // 5. Project detail (p-1 Skiff): structured tasks, nested activities, independent activity
@@ -106,6 +106,7 @@ class Stage2TasksWorkspaceUiTest {
             compose.onNodeWithTag("task-more-task-preview-history").assertIsEnabled()
             shot(theme, "05-project-history")
 
+            compose.onNodeWithTag("project-info-tab").performClick()
             // 7. Scroll to Devices section & verify purpose note + dialog
             compose.onNodeWithTag("project-device-relation-demo-mac").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("界面开发与发布前视觉验收").assertIsDisplayed()
@@ -132,6 +133,7 @@ class Stage2TasksWorkspaceUiTest {
                     .firstOrNull { it.node_id == addedNodeId }?.relation_description == ""
             }
 
+            compose.onNodeWithTag("project-tasks-tab").performClick()
             // 8. Task actions: Edit, Complete, Cancel (with has_active_workers confirmation dialog)
             compose.onNodeWithTag("task-more-task-preview-docs").performScrollTo().performClick()
             compose.onNodeWithTag("task-action-edit-task-preview-docs").performClick()
@@ -189,6 +191,7 @@ class Stage2TasksWorkspaceUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Tasks").assertIsDisplayed()
         compose.onNodeWithText("Past tasks").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("project-info-tab").performClick()
         compose.onNodeWithText("Devices").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Add purpose").assertIsDisplayed()
     }

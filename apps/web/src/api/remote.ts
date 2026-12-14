@@ -415,6 +415,7 @@ export function createRemoteApi(base: string): SkiffApi {
     const mappedProjects: Project[] = projects?await Promise.all(
       projects.map(async (p) => ({
         project_id: p.id,
+        archived_task_count: p.archived_task_count,
         active_tasks: p.active_tasks ?? [],
         tasks:p.tasks, activities:p.activities, node_relations:p.node_relations,
         code:p.code,
@@ -508,7 +509,10 @@ export function createRemoteApi(base: string): SkiffApi {
         unfilteredCache={...unfilteredCache,
           tasks:insert(unfilteredCache.tasks??unfilteredCache.projects.flatMap(p=>p.tasks||[])),
           projects:unfilteredCache.projects.map(p=>p.project_id===task.project_id?{
-            ...p,tasks:insert(p.tasks??unfilteredCache.tasks?.filter(t=>t.project_id===p.project_id)??[])
+            ...p,
+            archived_task_count: p.archived_task_count && !p.tasks?.some(t => t.id === task.id)
+              ? p.archived_task_count - 1 : p.archived_task_count,
+            tasks:insert(p.tasks??unfilteredCache.tasks?.filter(t=>t.project_id===p.project_id)??[])
           }:p)};
         cache=publicWorkspace(unfilteredCache);
       }
@@ -738,6 +742,9 @@ export function createRemoteApi(base: string): SkiffApi {
       return result;
     },
     reopenProjectTask,
+    async listWorkspaceTasks(signal) {
+      return request<TaskProjection>(path("/tasks?status=all"),"GET",undefined,signal);
+    },
     async listProjectTasks(id, signal) {
       return request<TaskProjection>(path("/projects/"+encodeURIComponent(id)+"/tasks?status=all"),"GET",undefined,signal);
     },

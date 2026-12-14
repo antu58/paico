@@ -1,5 +1,5 @@
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
-import { ProjectTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
+import { ProjectSummary, ProjectTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
 import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
@@ -76,8 +76,8 @@ export function ProjectsGrid({
   lang,
   openProject,
   openTask,
-  listProjectTasks,
   historyRevision,
+  listWorkspaceTasks,
   openGroup,
   newProject,
   newGroup,
@@ -88,8 +88,8 @@ export function ProjectsGrid({
   lang: Lang;
   openProject: (id: string) => void;
   openTask: OpenTaskChat;
-  listProjectTasks: SkiffApi["listProjectTasks"];
   historyRevision: number;
+  listWorkspaceTasks: SkiffApi["listWorkspaceTasks"];
   openGroup: (id: string) => void;
   newProject: () => void;
   newGroup: () => void;
@@ -122,7 +122,7 @@ export function ProjectsGrid({
         </div>
       </WorkspacePageHeader>
       <div className="projects-scroll" key={String(showTasks)}>
-        {showTasks?<WorkspaceTasks state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
+        {showTasks?<WorkspaceTasks listWorkspaceTasks={listWorkspaceTasks} historyRevision={historyRevision} state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
         {groups.length > 0 && <div className="project-groups">
           {groups.map(group => (
             <article key={group.group_id} className="project-card group-card">
@@ -146,11 +146,14 @@ export function ProjectsGrid({
               </div>
               <h2><button type="button" className="project-card-open" title={project.name}
                 onClick={() => openProject(project.project_id)}>{project.name}</button></h2>
-              {project.description && <p>{project.description}</p>}
-              {hasStructuredTasks(project,state)
-                ? <ProjectTasks project={project} state={state} lang={lang} mutate={mutate} historyRevision={historyRevision} listProjectTasks={listProjectTasks} openTask={openTask} compact openAll={()=>openProject(project.project_id)}/>
-                : <ActiveTasks tasks={project.active_tasks} nodes={state.nodes} lang={lang} openTask={openTask} openAll={() => openProject(project.project_id)}/>}
-              <div className="project-card-foot"><Avatars lang={lang} bots={members(state, project)} /></div>
+              <p>{project.description}</p>
+              <ProjectSummary project={project} state={state} lang={lang} />
+              <div className="project-card-foot">
+                <Avatars lang={lang} bots={members(state, project)} />
+                <span>{project.archived_task_count
+                  ? (zh ? `历史 ${project.archived_task_count}` : `${project.archived_task_count} archived`)
+                  : (zh ? "详情" : "Details")} <ChevronRight size={14} aria-hidden="true" /></span>
+              </div>
             </article>
           ))}
         </div>

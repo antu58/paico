@@ -820,6 +820,48 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testProjectOverviewGrid() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "dark"), ("en", "light")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stage2", "--preview-project-grid",
+                                   "--preview-" + language, "--preview-" + theme]
+            app.launch()
+            let tab = app.buttons[phone ? "skiff-phone-tab-projects" : "skiff-rail-projects"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 12))
+            tab.tap()
+            let project = app.buttons["skiff-project-preview-independent"]
+            XCTAssertTrue(project.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["skiff-project-task-task-preview-release"].exists)
+            for orientation in phone ? [UIDeviceOrientation.portrait] : [.portrait, .landscapeLeft] {
+                if XCUIDevice.shared.orientation != orientation {
+                    XCUIDevice.shared.orientation = orientation
+                    _ = app.wait(for: .runningForeground, timeout: 4)
+                    RunLoop.current.run(until: Date().addingTimeInterval(1))
+                }
+                let first = project.frame
+                let second = app.buttons["skiff-project-grid-0"].frame
+                let third = app.buttons["skiff-project-grid-1"].frame
+                print("CARD METRICS \(app.frame) \(first) \(second) \(third)")
+                XCTAssertEqual(first.height, second.height, accuracy: 1)
+                XCTAssertEqual(first.minY == second.minY, !phone)
+                XCTAssertEqual(first.minY == third.minY, orientation == .landscapeLeft)
+                let suffix = (phone ? "phone" : orientation == .portrait ? "tablet" : "wide") + "-\(language)-\(theme)"
+                screenshot("overview-" + suffix)
+            }
+            project.tap()
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-release"].waitForExistence(timeout: 6))
+            app.buttons["project-info-tab"].tap()
+            XCTAssertTrue(app.buttons["skiff-project-device-edit-preview-mac"].waitForExistence(timeout: 6))
+            app.buttons["project-tasks-tab"].tap()
+            XCTAssertTrue(app.buttons["skiff-project-history-toggle-preview-independent"].waitForExistence(timeout: 6))
+            app.terminate()
+        }
+    }
+
     @MainActor func testProjectActiveTasksAndDirectedMessages() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -840,7 +882,8 @@ final class SkiffUITests: XCTestCase {
                 else { app.buttons["skiff-rail-projects"].firstMatch.tap() }
                 let project = app.buttons["skiff-project-preview-independent"]
                 let review = app.buttons["skiff-project-task-feedback-review"]
-                XCTAssertTrue(review.waitForExistence(timeout: 8))
+                XCTAssertTrue(project.waitForExistence(timeout: 8))
+                XCTAssertFalse(review.exists)
                 screenshot("Project grid " + suffix)
                 project.tap()
                 let thirdTitle = zh ? "准备周报" : "Prepare the weekly brief"
@@ -849,7 +892,9 @@ final class SkiffUITests: XCTestCase {
                 if theme == "dark" {
                     app.buttons["skiff-nav-back"].firstMatch.tap()
                     XCTAssertTrue(project.waitForExistence(timeout: 5))
+                    project.tap()
                 }
+                XCTAssertTrue(review.waitForExistence(timeout: 6))
                 review.tap()
                 let target = app.descendants(matching: .any)["skiff-chat-message-review-candidates"].firstMatch
                 XCTAssertTrue(target.waitForExistence(timeout: 8))
@@ -4105,14 +4150,14 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
 
-            // 1. Projects grid: structured tasks, nested activities, independent activities, overflow
+            // 1. The grid contains only overviews
             if phone { app.buttons["skiff-phone-tab-projects"].tap() }
             else { app.buttons["skiff-rail-projects"].firstMatch.tap() }
 
             let projectBtn = app.buttons["skiff-project-preview-independent"]
             XCTAssertTrue(projectBtn.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-release"].waitForExistence(timeout: 6))
-            XCTAssertTrue(app.buttons["skiff-project-tasks-more-preview-independent"].waitForExistence(timeout: 6))
+            XCTAssertFalse(app.buttons["skiff-project-task-task-preview-release"].exists)
+            XCTAssertFalse(app.buttons["skiff-project-tasks-more-preview-independent"].exists)
             snap("01_projects_grid_\(language)_\(theme)")
 
             // 2. Project detail: all tasks, nested activities, past tasks expand, device purpose notes
@@ -4151,7 +4196,7 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             confirmCancel.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].firstMatch.waitForExistence(timeout: 5))
 
-            // Scroll to Device Purpose Notes section
+            app.buttons["project-info-tab"].tap()
             let deviceEdit = app.buttons["skiff-project-device-edit-preview-mac"].firstMatch
             for _ in 0..<4 where !deviceEdit.isHittable { app.swipeUp() }
             XCTAssertTrue(deviceEdit.waitForExistence(timeout: 6))
@@ -4167,6 +4212,7 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             savePurpose.tap()
             XCTAssertTrue(deviceEdit.waitForExistence(timeout: 6))
 
+            app.buttons["project-tasks-tab"].tap()
             // 3. Jump from remaining task (task-preview-config) straight to source session with WorkspaceActionCard
             let configTask = app.buttons["skiff-project-task-task-preview-config"].firstMatch
             for _ in 0..<4 where !configTask.isHittable { app.swipeDown() }
@@ -4210,7 +4256,7 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
 }
 
 final class ProjectTaskReopenUITests: XCTestCase {
-    @MainActor func testReopenFromProjectCardAndDetail() throws {
+    @MainActor func testReopenCompletedAndCanceledFromProjectDetail() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         defer { app.terminate() }
@@ -4241,6 +4287,8 @@ final class ProjectTaskReopenUITests: XCTestCase {
             XCTAssertTrue(project.waitForExistence(timeout: 8))
 
             let historyToggle = app.buttons["skiff-project-history-toggle-preview-independent"].firstMatch
+            XCTAssertFalse(historyToggle.exists)
+            project.tap()
             reveal(historyToggle)
             historyToggle.tap()
             let doneMenu = app.buttons["skiff-project-task-menu-task-preview-history"].firstMatch
@@ -4265,7 +4313,8 @@ final class ProjectTaskReopenUITests: XCTestCase {
             XCTAssertFalse(reopen.exists)
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
 
-            reveal(project, up: false)
+            app.buttons["skiff-nav-back"].firstMatch.tap()
+            XCTAssertTrue(project.waitForExistence(timeout: 5))
             project.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
             let reopenedRow = app.buttons["skiff-project-task-task-preview-history"].firstMatch

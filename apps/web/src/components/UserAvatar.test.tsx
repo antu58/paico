@@ -258,6 +258,7 @@ describe("App end-to-end user avatar synchronization", () => {
         counts: { messages: 0, sessions: 0, projects: 0 },
         has_more: { messages: false, sessions: false, projects: false },
       })),
+      listWorkspaceTasks: vi.fn(async () => ({ tasks: [], activities: [] })),
       listProjectTasks: vi.fn(async () => ({ tasks: [], activities: [] })),
       reopenProjectTask: vi.fn(async () => currentState),
       listProjectActiveTasks: vi.fn(async () => []),

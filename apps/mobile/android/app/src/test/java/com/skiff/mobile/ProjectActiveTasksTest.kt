@@ -1,13 +1,20 @@
 package com.skiff.mobile
 
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectActiveTasksTest {
+    @Test fun overviewGridBreakpoints() {
+        assertEquals(listOf(1, 1, 2, 2, 2, 2, 2, 3, 3),
+            listOf(390, 599, 600, 673, 720, 840, 959, 960, 1280).map { projectColumns(it.dp) })
+    }
+
     @Test fun snapshotDetailAndTerminalDelta() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
         val initial = repo.load()
+        assertEquals(1, initial.projects.single { it.id == "p-1" }.archived_task_count)
         val project = initial.projects.single { it.id == "p-3" }
         assertEquals(listOf("waiting_user", "running", "queued"), project.active_tasks.map { it.status })
         assertEquals(project.active_tasks, repo.projectActiveTasks(project.id))

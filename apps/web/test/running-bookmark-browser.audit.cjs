@@ -96,29 +96,19 @@ async function flow(page, platform, lang, theme, width) {
     await seed(page, lang, theme, "dual");
     await projects(page, lang);
     const grid = page.locator(".projects-grid");
-    const card = grid.locator(".project-card").filter({ has: page.locator(worker) });
+    const card = grid.locator(".project-card").filter({ hasText: "PaiCo Web" });
     const subset = await card.locator(".project-task-card").count();
-    assert.equal(subset, 2);
+    assert.equal(subset, 0);
     const emptyProject = grid.locator(".project-card").filter({ hasText: "PaiCo Server" });
     assert.equal(await emptyProject.locator(".project-active-tasks").count(), 0);
-    // The desktop grid aligns card bottoms within a row. Single-column cards fit their content.
-    const emptyHeight = (await frame(emptyProject)).height;
-    const activeHeight = (await frame(card)).height;
-    if (width < 768) assert.ok(emptyHeight < activeHeight);
-    else assert.equal(emptyHeight, activeHeight);
-    const cardBox = await frame(card);
-    for (const task of await card.locator(".project-task-card").all()) {
-      const box = await frame(task);
-      assert.ok(box.x >= cardBox.x + 8 && box.right <= cardBox.right - 8,
-        "Each task fits inside its project with inset space on both sides");
-    }
-    await inside(page, card.locator(worker));
+    assert.equal((await frame(emptyProject)).height,(await frame(card)).height);
+    await inside(page, card.locator(".project-summary"));
     await capture("project-list");
     await card.locator(".project-card-open").click();
     const drawer = page.locator(".project-drawer");
     await drawer.waitFor();
     const detailCount = await drawer.locator(".project-task-card").count();
-    assert.ok(detailCount > subset, "Details include tasks omitted from the list");
+    assert.equal(detailCount, 3);
     assert.equal(await drawer.locator(".project-task-card[data-status=queued]").evaluate(el => el.tagName), "DIV");
     await inside(page, drawer.locator(worker));
     await capture("project-detail");
@@ -144,7 +134,8 @@ async function flow(page, platform, lang, theme, width) {
     await checkPopup(page, ".running-bookmark", ".running-sessions-popover", () => capture("running"));
     await seed(page, lang, theme, "single");
     await projects(page, lang);
-    await grid.locator(worker).click();
+    await card.locator(".project-card-open").click();
+    await drawer.locator(worker).click();
     await page.locator(target).waitFor();
     await checkPills(page, 1);
     await capture("conversation-single");

@@ -68,6 +68,7 @@ class ProjectActiveTasksUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.page = Page.Projects }
         assertFalse(model.book.sessions.any { it.id == id })
+        compose.onNodeWithTag("project-tile-p-3").performClick()
         compose.onNodeWithTag("active-task-w-project-review", useUnmergedTree = true).performClick()
         compose.waitUntil(10_000) { model.viewedConversation == id && !model.busy }
         assertTrue(requests.any { it.contains("session_ids=$id") })
@@ -101,10 +102,14 @@ class ProjectActiveTasksUiTest {
         compose.runOnIdle { model.page = Page.Projects }
         val tile = compose.onNodeWithTag("project-tile-p-3")
         tile.assertIsDisplayed()
-        task("w-project-review").assertIsDisplayed()
-        task("w-running").assertIsDisplayed()
+        task("w-project-review").assertDoesNotExist()
+        task("w-running").assertDoesNotExist()
         task("w-queued").assertDoesNotExist()
         shot("projects")
+        tile.performClick()
+        task("w-project-review").assertIsDisplayed()
+        task("w-running").assertIsDisplayed()
+        task("w-queued").assertExists()
         task("w-running").performClick()
         ready { model.viewedConversation == "s-3" }
         assertEquals("bot-1", model.selection.bot)
@@ -119,7 +124,7 @@ class ProjectActiveTasksUiTest {
         shot("running-list")
         Espresso.pressBack()
         compose.runOnIdle { model.page = Page.Projects }
-        compose.onNodeWithText(t("独立项目", "Independent"), useUnmergedTree = true).performTouchInput { click() }
+        if (compose.onAllNodesWithTag("project-tile-p-3").fetchSemanticsNodes().isNotEmpty()) tile.performClick()
         compose.onNodeWithText(t("任务", "Tasks")).assertIsDisplayed()
         task("w-queued").performScrollTo().assertIsDisplayed()
         task("w-project-review").performScrollTo()
@@ -155,6 +160,7 @@ class ProjectActiveTasksUiTest {
         ready { model.workspace.projects.single { it.id == "p-3" }.active_tasks.none { it.worker_id == "w-project-review" } }
         attention.assertDoesNotExist()
         compose.runOnIdle { model.page = Page.Projects }
+        if (compose.onAllNodesWithTag("project-tile-p-3").fetchSemanticsNodes().isNotEmpty()) tile.performClick()
         task("w-project-review").assertDoesNotExist()
         task("w-queued").assertIsDisplayed()
     }

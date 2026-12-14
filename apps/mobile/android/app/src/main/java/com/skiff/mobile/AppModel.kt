@@ -530,7 +530,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                                 }
                                 if (repository !== repo) throw CancellationException("Workspace changed")
                                 val old = workspace.projects.find { it.id == project.id }
-                                val merged = project.copy(tasks = project.tasks ?: old?.tasks, activities = project.activities ?: old?.activities)
+                                val merged = project.copy(tasks = project.tasks ?: old?.tasks, activities = project.activities ?: old?.activities,
+                                    archived_task_count = old?.archived_task_count ?: project.archived_task_count)
                                 workspace = workspace.copy(projects = workspace.projects.filterNot { it.id == project.id } + merged)
                                 if (task != null) workspace = workspace.withProjectTask(task)
                                 if (task != null) openTaskProject(task) else openProject(project.id, "project")

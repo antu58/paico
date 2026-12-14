@@ -190,6 +190,7 @@ private fun ProjectActivityList(
                         .then(if (canOpen) Modifier.clickable(role = Role.Button) {
                             openSource!!.invoke(activity.bot_id!!, activity.session_id!!)
                         } else Modifier)
+                        .heightIn(min = if (canOpen) 48.dp else 0.dp)
                         .testTag("project-activity-${activity.activity_type}-${activity.id}")
                         .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -293,6 +294,7 @@ private fun ProjectTaskCard(
                         .then(if (canOpen) Modifier.clickable(role = Role.Button) {
                             openSource(task.bot_id!!, task.session_id!!)
                         } else Modifier)
+                        .heightIn(min = if (canOpen) 48.dp else 0.dp)
                         .testTag("structured-task-link-${task.id}")
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -338,7 +340,7 @@ private fun ProjectTaskCard(
                     LinearTextButton(
                         onClick = { run { model.startProjectTask(task.id) } },
                         enabled = !inFlight,
-                        modifier = Modifier.testTag("task-start-${task.id}"),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("task-start-${task.id}"),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                     ) {
                         Text(model.t("开始执行", "Start task"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -349,7 +351,7 @@ private fun ProjectTaskCard(
                         glyph = "⋯",
                         description = model.t("任务操作", "Task actions") + " · " + task.title,
                         enabled = !inFlight,
-                        modifier = Modifier.size(30.dp).testTag("task-more-${task.id}")
+                        modifier = Modifier.size(48.dp).testTag("task-more-${task.id}")
                     ) { menu = true }
                     LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (task.active) {
@@ -540,7 +542,7 @@ internal fun ProjectTasksSection(
         if (!compact) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { TaskSectionLabel(model.t("计划中", "Planned")) }
-                LinearTextButton(onClick = { creating = true }, modifier = Modifier.testTag("new-plan-${project.id}")) {
+                LinearTextButton(onClick = { creating = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-${project.id}")) {
                     Text(model.t("新建计划", "New plan"), maxLines = 1)
                 }
             }
@@ -566,6 +568,7 @@ internal fun ProjectTasksSection(
             Modifier.clip(LinearTokens.xs)
                 .testTag("project-task-history-${project.id}")
                 .clickable(role = Role.Button) { expanded = !expanded }
+                .heightIn(min = 48.dp)
                 .padding(vertical = 3.dp, horizontal = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -659,7 +662,7 @@ private fun NewPlanDialog(model: AppModel, projectId: String, close: () -> Unit)
             }
         },
         confirmButton = {
-            LinearPrimaryButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.testTag("new-plan-save"), onClick = {
+            LinearPrimaryButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-save"), onClick = {
                 if (busy) return@LinearPrimaryButton
                 busy = true
                 scope.launch {

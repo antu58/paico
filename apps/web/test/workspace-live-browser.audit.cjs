@@ -230,7 +230,7 @@ async function auditProjectTasks(browser, origin) {
     await list.page.getByRole("navigation").getByRole("button", { name: "Projects", exact: true }).click();
     await detail.page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
     await detail.page.locator(".project-card-open").click();
-    const listCard = list.page.locator(".projects-grid [data-worker-id=notes]");
+    const listCard = list.page.locator(".projects-grid .project-summary [data-status]");
     const detailCard = detail.page.locator(".project-drawer [data-worker-id=notes]");
     await detailCard.waitFor();
     await eventually(() => projectDetailReads === 1);
@@ -268,6 +268,7 @@ async function auditProjectTasks(browser, origin) {
   try{
     await eventually(async()=>{try{return (await fetch(origin)).ok;}catch{return false;}});
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+    if(process.env.SKIFF_QA_PROJECT_ONLY){await auditProjectTasks(browser,origin);return;}
     if(!process.env.SKIFF_QA_DRAFT_ONLY){
     await audit(browser,origin,[{name:'web-wide-light-zh',width:1440,theme:'light',lang:'zh'},{name:'web-mobile-dark-en',width:390,theme:'dark',lang:'en'}]);
     await audit(browser,origin,[{name:'desktop-wide-dark-zh',width:1440,theme:'dark',lang:'zh',desktop:true},{name:'desktop-narrow-light-en',width:1023,theme:'light',lang:'en',desktop:true}]);

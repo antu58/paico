@@ -97,7 +97,12 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	if selection.domains["projects"] {
 		snapshot["tasks"] = a.projectTasks(ctx, t, p.UserID, "", "", "", "active")
 		snapshot["activities"] = a.independentTaskActivities(ctx, t, p.UserID, "", "")
-		snapshot["projects"] = a.attachProjectTasks(ctx, t, p.UserID, many(ctx, t, projectSelect, p.UserID), "", false)
+		// Keep history rows lazy. Only the owner's workspace needs totals on the grid.
+		const overview = `SELECT p.*, coalesce(h.total, 0) AS archived_task_count FROM (` + projectSelect + `) p
+			LEFT JOIN (SELECT project_id, count(*) AS total FROM items
+				WHERE user_id=$1 AND project_id IS NOT NULL AND status IN ('done','canceled')
+				GROUP BY project_id) h ON h.project_id=p.id`
+		snapshot["projects"] = a.attachProjectTasks(ctx, t, p.UserID, many(ctx, t, overview, p.UserID), "", false)
 	}
 	if selection.domains["groups"] {
 		snapshot["groups"] = many(ctx, t, groupSelect, p.UserID)

@@ -177,6 +177,7 @@ struct ProjectEditor: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     @State var project: Project
+    @State private var info = false
     @State private var baseline: Project?
     @State private var relations: [MemberRelation] = []
     @State private var confirmDelete = false
@@ -206,19 +207,40 @@ struct ProjectEditor: View {
                     .foregroundStyle(SkiffTheme.ink)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("skiff-project-detail-code-" + project.id)
             }, trailing: {
-                Button(p.text("保存", "Save")) {
-                    project.members = relations
-                    Task {
-                        if await state.saveProject(project, baseline: baseline), let latest = state.workspace.projects.first(where: { $0.id == project.id }) {
-                            project = latest; baseline = latest; relations = latest.members ?? []
+                if info {
+                    Button(p.text("保存", "Save")) {
+                        project.members = relations
+                        Task {
+                            if await state.saveProject(project, baseline: baseline), let latest = state.workspace.projects.first(where: { $0.id == project.id }) {
+                                project = latest; baseline = latest; relations = latest.members ?? []
+                            }
                         }
                     }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(canSave ? SkiffTheme.accentText : SkiffTheme.weak)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .disabled(!canSave)
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canSave ? SkiffTheme.accentText : SkiffTheme.weak)
-                .disabled(!canSave)
             })
+
+            HStack(spacing: 4) {
+                ForEach([false, true], id: \.self) { details in
+                    Button { info = details } label: {
+                        Text(details ? p.text("资料", "Details") : p.text("任务", "Tasks"))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(info == details ? SkiffTheme.ink : SkiffTheme.muted)
+                            .frame(minWidth: 70, minHeight: 32)
+                            .background(info == details ? SkiffTheme.selectionBg : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .frame(height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(details ? "project-info-tab" : "project-tasks-tab")
+                    .accessibilityAddTraits(info == details ? .isSelected : [])
+                }
+            }
+            .padding(.top, 6)
 
             ScrollViewReader { proxy in
                 projectContent { id in proxy.scrollTo(id, anchor: .center) }
@@ -247,101 +269,100 @@ struct ProjectEditor: View {
             ScrollView {
                 let liveProject = state.workspace.projects.first(where: { $0.id == project.id }) ?? project
                 VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("任务", "Tasks"))
+                    if !info {
                         SkiffCard {
                             if !state.workspace.hasStructuredTasks(for: liveProject) {
                                 ForEach(liveProject.active_tasks ?? []) { task in ProjectActiveTaskRow(task: task) }
                             }
                             ProjectTasksSectionView(project: liveProject, locate: locate)
                         }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("基本信息", "Details"))
-                        SkiffGroupedCard {
-                            SkiffLabeledValueRow(label: p.text("编号", "Code"), value: project.code ?? "", monospaced: true)
-                                .accessibilityIdentifier("skiff-project-detail-code-" + project.id)
-                            SkiffHairlineDivider()
-                            VStack(alignment: .leading, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    SkiffFieldLabel(p.text("名称", "Name"))
-                                    SkiffTextField(placeholder: p.text("名称", "Name"), text: $project.name)
-                                }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    SkiffFieldLabel(p.text("简介", "Description"))
-                                    SkiffTextField(placeholder: p.text("简介", "Description"), text: $project.description, axis: .vertical, lineLimit: 2...5)
-                                }
-                            }
-                            .padding(14)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("共享信息", "Shared information")) {
-                            if let note = project.context_note, !note.isEmpty {
-                                Button(showPreview ? p.text("编辑", "Edit") : p.text("预览", "Preview")) {
-                                    showPreview.toggle()
-                                }
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(SkiffTheme.accentText)
-                            }
-                        }
-                        SkiffCard {
-                            if showPreview, let note = project.context_note, !note.isEmpty {
-                                MarkdownText(content: note, reading: true)
-                            } else {
-                                SkiffTextEditor(text: Binding(get: { project.context_note ?? "" }, set: { project.context_note = $0 }), minHeight: 110)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("关联派派", "Link Pais"))
-                        MemberRelationFields(relations: $relations)
-                    }
-
-                    ProjectDevicesSectionView(project: liveProject)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("项目组", "Group"))
-                        SkiffGroupedCard {
-                            Menu {
-                                Picker(p.text("所属项目组", "Group"), selection: $project.group_id) {
-                                    Text(p.text("独立项目", "Standalone")).tag(String?.none)
-                                    ForEach(state.workspace.groups) { group in Text((group.code ?? "") + " " + group.name).tag(Optional(group.id)) }
-                                }
-                            } label: {
-                                SkiffSurfaceRow(title: p.text("所属项目组", "Group"), trailing: {
-                                    HStack(spacing: 5) {
-                                        Text(selectedGroupLabel).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
-                                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
-                                    }
-                                })
-                            }
-                            .buttonStyle(.plain)
-
-                            if project.group_id == nil {
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkiffSectionHeader(p.text("基本信息", "Details"))
+                            SkiffGroupedCard {
+                                SkiffLabeledValueRow(label: p.text("编号", "Code"), value: project.code ?? "", monospaced: true)
                                 SkiffHairlineDivider()
-                                Button { upgrade = true } label: {
-                                    SkiffSurfaceRow(title: p.text("升级为项目组", "Upgrade to group"), titleColor: SkiffTheme.accentText, leading: {
-                                        Image(systemName: "rectangle.3.group").font(.system(size: 14)).foregroundStyle(SkiffTheme.accentText)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        SkiffFieldLabel(p.text("名称", "Name"))
+                                        SkiffTextField(placeholder: p.text("名称", "Name"), text: $project.name)
+                                    }
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        SkiffFieldLabel(p.text("简介", "Description"))
+                                        SkiffTextField(placeholder: p.text("简介", "Description"), text: $project.description, axis: .vertical, lineLimit: 2...5)
+                                    }
+                                }
+                                .padding(14)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkiffSectionHeader(p.text("共享信息", "Shared information")) {
+                                if let note = project.context_note, !note.isEmpty {
+                                    Button(showPreview ? p.text("编辑", "Edit") : p.text("预览", "Preview")) {
+                                        showPreview.toggle()
+                                    }
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(SkiffTheme.accentText)
+                                }
+                            }
+                            SkiffCard {
+                                if showPreview, let note = project.context_note, !note.isEmpty {
+                                    MarkdownText(content: note, reading: true)
+                                } else {
+                                    SkiffTextEditor(text: Binding(get: { project.context_note ?? "" }, set: { project.context_note = $0 }), minHeight: 110)
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkiffSectionHeader(p.text("关联派派", "Link Pais"))
+                            MemberRelationFields(relations: $relations)
+                        }
+
+                        ProjectDevicesSectionView(project: liveProject)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            SkiffSectionHeader(p.text("项目组", "Group"))
+                            SkiffGroupedCard {
+                                Menu {
+                                    Picker(p.text("所属项目组", "Group"), selection: $project.group_id) {
+                                        Text(p.text("独立项目", "Standalone")).tag(String?.none)
+                                        ForEach(state.workspace.groups) { group in Text((group.code ?? "") + " " + group.name).tag(Optional(group.id)) }
+                                    }
+                                } label: {
+                                    SkiffSurfaceRow(title: p.text("所属项目组", "Group"), trailing: {
+                                        HStack(spacing: 5) {
+                                            Text(selectedGroupLabel).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
+                                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
+                                        }
                                     })
                                 }
                                 .buttonStyle(.plain)
+
+                                if project.group_id == nil {
+                                    SkiffHairlineDivider()
+                                    Button { upgrade = true } label: {
+                                        SkiffSurfaceRow(title: p.text("升级为项目组", "Upgrade to group"), titleColor: SkiffTheme.accentText, leading: {
+                                            Image(systemName: "rectangle.3.group").font(.system(size: 14)).foregroundStyle(SkiffTheme.accentText)
+                                        })
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
-                    }
 
-                    Button(role: .destructive) { confirmDelete = true } label: {
-                        Text(p.text("删除项目", "Delete project"))
+                        Button(role: .destructive) { confirmDelete = true } label: {
+                            Text(p.text("删除项目", "Delete project"))
+                        }
+                        .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: false))
                     }
-                    .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: false))
                 }
                 .padding(16)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
+            .id(info)
             .scrollDismissesKeyboard(.interactively)
     }
 }

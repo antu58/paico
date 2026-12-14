@@ -101,15 +101,19 @@ async function audit(page,platform,theme,lang,width,height) {
     const long=cards[2].querySelector("h2 button");
     return {group:group.offsetHeight,card:first.height,secondTop:next.top,secondBottom:next.bottom,
       truncated:long.scrollWidth>long.clientWidth,overflow:el.scrollWidth-el.clientWidth,
-      tasks:cards[0].querySelectorAll(".structured-task").length};
+      columns:cards.filter(c=>c.getBoundingClientRect().top===first.top).length,
+      heights:cards.map(c=>c.getBoundingClientRect().height),
+      tasks:el.querySelectorAll(".structured-task,.project-activity-list,.project-task-history").length};
   });
   const grid=result.grid;
-  assert.ok(grid.group<100 && grid.card<400 && grid.secondTop<height && grid.truncated && !grid.overflow && grid.tasks===2,JSON.stringify(grid));
+  assert.ok(grid.group<100 && grid.card<400 && grid.secondTop<height && grid.truncated && !grid.overflow && grid.tasks===0,JSON.stringify(grid));
+  assert.equal(grid.columns,width>=1100?3:2);
+  assert.equal(new Set(grid.heights).size,1);
   await shot("projects");
   const drawer=loc(".project-drawer");
   for(const kind of ["project","group"]){
     if(kind==="project"){
-      await loc(".projects-grid .project-task-overflow").first().click();
+      await loc(".projects-grid .project-card").first().click();
       await drawer.locator(".project-activity-list").first().waitFor();
       assert.equal(await drawer.locator(".structured-task").count(),4);
       await shot("project-tasks");

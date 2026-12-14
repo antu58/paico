@@ -793,6 +793,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             add("project_ids", array(list("projects").filter { it.str("group_id") == id }.map { it.str("id") }))
         } else {
             add("node_ids", array(emptyList<String>()))
+            addProperty("archived_task_count", projectTasks.count { it.project_id == id && !it.active })
             add("active_tasks", array(activeTasks(row)))
             add("tasks", array(projectTasks.filter { it.project_id == id && it.active }.map(::hydrateTask)))
             add("activities", array(independentActivities.filter { it.project_id == id }.map(::hydrateActivity)))

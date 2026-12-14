@@ -151,7 +151,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   independent.push(independentWorker);
   return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:independent,
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
-    projects:s.projects.map(p=>({...p,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
+    projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
       activities:independent.filter(a=>a.project_id===p.project_id),
       active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
       node_relations:p.project_id==="project-web"?[{project_id:p.project_id,node_id:node.node_id,node_name:node.alias||node.name,relation_description:t("界面开发与发布前视觉验收","UI development and pre-release visual review")}]:[]}))
@@ -622,7 +622,7 @@ export function createPreviewApi(
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
           bots:state.bots.map(b=>({...b,avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),name:({"项目管理 Bot":"项目经理","项目组管理者 Bot":"项目总监","开发 Bot":"开发","产品 Bot":"产品","设计 Bot":"设计","测试 Bot":"测试","运维 Bot":"运维","增长 Bot":"增长","自定义 Bot":"自定义派派"} as Record<string,string>)[b.name]||b.name,summary:b.summary??memberSummary(b.role_type),kind:b.kind==="secretary"?"secretary":"project",project_id:null,group_id:null,is_protected:b.kind==="secretary",role_kind:"member"})),
-          projects:state.projects.map((p,i)=>({...p,code:p.code||"P-"+String(i+1).padStart(3,"0"),node_ids:[],created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
+          projects:state.projects.map((p,i)=>({...p,archived_task_count:state.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,code:p.code||"P-"+String(i+1).padStart(3,"0"),node_ids:[],created_at:p.created_at||seed.projects.find(x=>x.project_id===p.project_id)?.created_at})),
           groups:state.groups.map((g,i)=>({...g,code:g.code||"PG-"+String(i+1).padStart(3,"0"),direct_bot_ids:g.direct_bot_ids||[...(g.manager_bot_id?[g.manager_bot_id]:[])]})),
           project_code_next:state.project_code_next||state.projects.length+1,group_code_next:state.group_code_next||state.groups.length+1,
           nodes: state.nodes.map((node) => {
@@ -684,7 +684,7 @@ export function createPreviewApi(
     const activeActivity=(a:ProjectActivity)=>["queued","running","waiting_user"].includes(a.status);
     const refreshTask=(t:ProjectTask):ProjectTask=>({...t,activities:t.activities.map(refreshActivity).filter(a=>a.activity_type!=="needs_you"||s.sessions.some(chat=>chat.session_id===a.session_id&&chat.needs_you))});
     const first_chat_receipts=s.first_chat_receipts&&Object.fromEntries(Object.entries(s.first_chat_receipts).filter(([id])=>s.sessions.some(row=>row.session_id===id)));
-    const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,tasks:p.tasks?.map(refreshTask),activities:p.activities?.map(refreshActivity).filter(activeActivity),
+    const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,archived_task_count:s.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,tasks:p.tasks?.map(refreshTask),activities:p.activities?.map(refreshActivity).filter(activeActivity),
       node_relations:p.node_relations?.filter(r=>s.nodes.some(n=>n.node_id===r.node_id)).map(r=>({...r,node_name:nodeNameForId(s.nodes,r.node_id,r.node_name)}))})),
       tasks:s.tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask),activities:s.activities?.filter(a=>projects.some(p=>p.project_id===a.project_id)).map(refreshActivity).filter(activeActivity),
       closed_project_tasks:s.closed_project_tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
@@ -975,6 +975,11 @@ export function createPreviewApi(
       return state;
     },
     reopenProjectTask(taskId,summary) {return api.mutate({type:"task.reopen",task_id:taskId,summary});},
+    async listWorkspaceTasks() {
+      const state = load();
+      const open = state.tasks ?? state.projects.flatMap(p => p.tasks ?? []);
+      return {tasks:[...open, ...state.closed_project_tasks ?? []], activities:state.activities ?? []};
+    },
     async listProjectTasks(id) {
       const state=load(),project=state.projects.find(p=>p.project_id===id);
       if(!project)throw new RemoteRequestError("Project not found",404);

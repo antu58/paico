@@ -7890,6 +7890,10 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(streams.event(try streamEvent("delta", 5, delta: "late")))
     }
 
+    func testProjectGridBreakpoints() {
+        XCTAssertEqual([390, 599, 600, 820, 959, 960, 1366].map(ProjectCardData.columns), [1, 1, 2, 2, 2, 3, 3])
+    }
+
     @MainActor func testProjectActiveTasksReadAndDeltaReplacement() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()

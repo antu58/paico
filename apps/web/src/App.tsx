@@ -1816,7 +1816,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       )
     ) : page === "projects" ? (
       <>
-        <ProjectsGrid historyRevision={projectHistoryRevision} mutate={mutate} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>
+        <ProjectsGrid historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks} mutate={mutate} openTask={openTaskChat} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>
         {(currentProject||currentGroup)&&<ProjectDrawer key={currentProject?.project_id || currentGroup?.group_id} focusCode={taskFocus} historyRevision={projectHistoryRevision} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} listProjectActiveTasks={api.listProjectActiveTasks} state={state} lang={lang} group={currentGroup} project={currentProject} mutate={mutate} close={closeProject} openGroup={selectGroup} openProject={id=>select("projects",id)} openBot={selectBot} newProject={id=>{setCreationGroup(id);setCreation("project")}}/>}
       </>
     ) : page === "skills" ? (

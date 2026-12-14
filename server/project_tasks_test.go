@@ -183,6 +183,12 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	if len(delta["tasks"].([]any)) != 1 || delta["tasks"].([]any)[0].(map[string]any)["id"] != extra {
 		t.Fatal(delta["tasks"])
 	}
+	for _, row := range delta["projects"].([]any) {
+		project := row.(map[string]any)
+		if (project["id"] == projectA || project["id"] == projectB) && project["archived_task_count"] != float64(1) {
+			t.Fatal("missing completed or canceled task count", project)
+		}
+	}
 	all := get("/api/v1/tasks?status=all&session_id="+session, "listTasks")
 	if len(all["tasks"].([]any)) != 3 {
 		t.Fatal(all)

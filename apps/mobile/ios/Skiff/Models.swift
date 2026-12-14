@@ -809,6 +809,7 @@ struct Project: Codable, Identifiable, Equatable {
     var created_at: String? = nil
     var members: [MemberRelation]? = nil
     var active_tasks: [ProjectActiveTask]? = nil
+    var archived_task_count: Int? = nil
     var tasks: [ProjectTask]? = nil
     var activities: [ProjectActivity]? = nil
     var node_relations: [ProjectNodeRelation]? = nil
