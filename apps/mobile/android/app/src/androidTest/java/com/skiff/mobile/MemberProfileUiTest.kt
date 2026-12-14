@@ -165,7 +165,7 @@ class MemberProfileUiTest {
         val safeTop = screen.rootWindowInsets.getInsets(
             android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
         ).top
-        val expected = safeTop + with(compose.density) { 62.dp.roundToPx() }
+        val expected = safeTop + with(compose.density) { (64.dp + 12.dp).roundToPx() }
         fun checkToast(scene: String) {
             val toast = compose.onNodeWithTag("notification-toast").assertIsDisplayed().fetchSemanticsNode()
             val origin = toast.positionOnScreen
@@ -173,9 +173,10 @@ class MemberProfileUiTest {
             assertEquals(scene, screen.width / 2f, origin.x + toast.size.width / 2f, 1f)
             assertTrue(origin.x >= with(compose.density) { 16.dp.roundToPx() })
             if (compose.activity.resources.configuration.screenWidthDp < 768) {
-                val bar = compose.onNodeWithTag("page-top-bar").fetchSemanticsNode()
+                val bar = compose.onNodeWithTag(if (scene.contains("save-error")) "form-top-bar" else "page-top-bar").fetchSemanticsNode()
+                assertEquals(with(compose.density) { 64.dp.roundToPx() }, bar.size.height)
                 val gap = origin.y - bar.positionOnScreen.y - bar.size.height
-                assertEquals(scene, with(compose.density) { 11.dp.toPx() }, gap, 2f)
+                assertEquals(scene, with(compose.density) { 12.dp.roundToPx().toFloat() }, gap, 0f)
             }
             shot(if (english) scene else "zh-$scene")
         }
@@ -194,6 +195,11 @@ class MemberProfileUiTest {
             compose.runOnIdle { model.changeAppearance(appearance); model.enterPreview(endpoint) }
             ready(model) { model.preview && model.workspace.bots.any { it.id == "bot-1" } }
             openInfo(model, "bot-1", "s-1", english)
+            shot("profile-$name")
+            compose.onNodeWithTag("member-more").assertTouchTarget().performClick()
+            compose.onNodeWithText(if (english) "Rename" else "修改名称").assertIsDisplayed()
+            shot("profile-menu-$name")
+            androidx.test.espresso.Espresso.pressBack()
             val avatar = compose.onNodeWithTag("member-avatar")
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
@@ -216,6 +222,15 @@ class MemberProfileUiTest {
             compose.runOnIdle { model.showOperationToast("派派资料已更新", "Pai details updated") }
             checkToast("avatar-chat-$name")
             dismiss.performClick()
+            if (compose.activity.resources.configuration.screenWidthDp < 768) {
+                compose.onNodeWithTag("notification-bell").assertTouchTarget().performClick()
+                compose.onNodeWithTag("notification-top-bar").assertIsDisplayed()
+                compose.runOnIdle { model.showOperationToast("派派资料已更新", "Pai details updated") }
+                checkToast("notification-$name")
+                dismiss.performClick()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(5000) { !model.notificationOpen }
+            }
             if (!english) {
                 compose.onNodeWithTag("composer-input").performClick()
                 compose.runOnIdle {

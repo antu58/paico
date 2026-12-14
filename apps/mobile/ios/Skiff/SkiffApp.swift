@@ -781,17 +781,13 @@ struct Workbench: View {
             GlobalSearchSheet { target in pendingSearchTarget = target }
         }
         .sheet(isPresented: $state.showsNotificationCenter) { NotificationCenterSheet() }
-        .sheet(item: $state.memberDeletionRequest) { member in
-            MemberDeletionSheet(bot: member, chinese: p.chinese)
-        }
+        .modifier(MemberDeletionPrompt())
         .sheet(item: $tabletNewRecord) { type in
-            NavigationStack {
-                switch type {
-                case .member: MemberCreateView { tabletNewRecord = nil }
-                case .project: ProjectBootstrapEditor(onSaved: { tabletNewRecord = nil })
-                case .group: GroupBootstrapEditor(onSaved: { tabletNewRecord = nil })
-                case .skill: AddSkillSheet(onClose: { tabletNewRecord = nil })
-                }
+            switch type {
+            case .member: MemberCreateView { tabletNewRecord = nil }
+            case .project: ProjectBootstrapEditor(onSaved: { tabletNewRecord = nil })
+            case .group: GroupBootstrapEditor(onSaved: { tabletNewRecord = nil })
+            case .skill: AddSkillSheet(onClose: { tabletNewRecord = nil })
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -917,7 +913,7 @@ struct Workbench: View {
                         SkiffIconButton(symbol: "line.3.horizontal.decrease",
                                         label: p.text("筛选派派", "Filter Pais"),
                                         active: showsSidebarSearch,
-                                        size: 15, hitSize: 40) {
+                                        size: 15) {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 showsSidebarSearch.toggle()
                                 if !showsSidebarSearch { sidebarFilter = "" }
@@ -925,13 +921,13 @@ struct Workbench: View {
                         }
                         SkiffIconButton(symbol: "sidebar.left",
                                         label: p.text("收起左侧栏", "Collapse sidebar"),
-                                        size: 15, hitSize: 40) {
+                                        size: 15) {
                             withAnimation(.easeInOut(duration: 0.18)) { sidebarOpen = false }
                         }
                         .accessibilityIdentifier("skiff-toggle-sidebar")
                         SkiffIconButton(symbol: "plus",
                                         label: p.text("新建派派", "New Pai"),
-                                        size: 16, hitSize: 44) {
+                                        size: 16) {
                             tabletNewRecord = .member
                         }
                         .disabled(state.busy)
@@ -948,7 +944,7 @@ struct Workbench: View {
                     if !sidebarOpen {
                         SkiffIconButton(symbol: "sidebar.left",
                                         label: p.text("展开左侧栏", "Expand sidebar"),
-                                        size: 15, hitSize: 40) {
+                                        size: 15) {
                             withAnimation(.easeInOut(duration: 0.18)) { sidebarOpen = true }
                         }
                         .accessibilityIdentifier("skiff-toggle-sidebar")
@@ -971,7 +967,7 @@ struct Workbench: View {
                     HStack(spacing: 2) {
                         SkiffIconButton(symbol: "plus",
                                         label: p.text("新建会话", "New conversation"),
-                                        size: 16, hitSize: 44) {
+                                        size: 16) {
                             if let bot = activeBot { createTabletSession(for: bot.id) }
                         }
                         .disabled(activeBot == nil || state.busy)
@@ -980,7 +976,7 @@ struct Workbench: View {
                         SkiffIconButton(symbol: "sidebar.right",
                                         label: p.text("派派详情", "Pai Details"),
                                         active: memberInspector,
-                                        size: 15, hitSize: 44) {
+                                        size: 15) {
                             withAnimation(.easeInOut(duration: 0.2)) { memberInspector.toggle() }
                         }
                         .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
@@ -1033,12 +1029,12 @@ struct Workbench: View {
         } ?? state.workspace.nodesByName(p).first
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
-                SkiffTopBar(background: SkiffTheme.sidebar, showsDivider: false, leading: {
+                TabletSidebarHeader(leading: {
                     Text(Area.nodes.label(p))
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15, hitSize: 44) {
+                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15) {
                         Task { await state.refresh() }
                     }
                     .disabled(state.busy)
@@ -1071,12 +1067,12 @@ struct Workbench: View {
     private var tabletSkillsArea: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                SkiffTopBar(background: SkiffTheme.sidebar, showsDivider: false, leading: {
+                TabletSidebarHeader(leading: {
                     Text(Area.skills.label(p))
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    SkiffIconButton(symbol: "plus", label: p.text("添加技能", "Add skill"), size: 16, hitSize: 44) {
+                    SkiffIconButton(symbol: "plus", label: p.text("添加技能", "Add skill"), size: 16) {
                         tabletNewRecord = .skill
                     }
                     .disabled(state.busy)
@@ -1098,13 +1094,10 @@ struct Workbench: View {
                         WorkspaceDetail(area: .skills, id: id, showsBackButton: false).id(id)
                     } else {
                         VStack(spacing: 0) {
-                            SkiffTopBar(showsDivider: false, leading: {
-                                Text(p.text("平台推荐技能", "Recommended skills"))
-                                    .font(.headline)
-                                    .foregroundStyle(SkiffTheme.ink)
-                            })
                             RecommendedSkillsHome(embeddedHeaderHidden: true)
                         }
+                        .navigationTitle(p.text("平台推荐技能", "Recommended skills"))
+                        .navigationBarTitleDisplayMode(.inline)
                         .background(SkiffTheme.canvas)
                     }
                 }
@@ -1360,7 +1353,7 @@ struct TabletChatWorkspace: View {
                                 .foregroundStyle(SkiffTheme.ink)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            SkiffIconButton(symbol: "xmark", label: p.text("关闭", "Close"), size: 13, hitSize: 32) {
+                            SkiffIconButton(symbol: "xmark", label: p.text("关闭", "Close"), size: 13) {
                                 withAnimation(.easeInOut(duration: 0.2)) { memberInspector = false }
                             }
                         }
@@ -1427,7 +1420,7 @@ struct SessionTabBar: View {
                                             .frame(maxWidth: 168, alignment: .leading)
                                     }
                                     .padding(.leading, 9)
-                                    .frame(minHeight: 40)
+                                    .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
@@ -1441,7 +1434,7 @@ struct SessionTabBar: View {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 36, height: 40)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel(p.text("关闭会话", "Close conversation") + " · " + conversation.displayTitle(chinese: p.chinese))
@@ -1519,20 +1512,6 @@ struct ProfileView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                Text(p.text("我的", "Me"))
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-            }, trailing: {
-                if secondaryNavigation {
-                    NotificationBell()
-                } else {
-                    Button(p.text("完成", "Done")) { dismiss() }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(SkiffTheme.accentText)
-                }
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Account section
@@ -1639,9 +1618,18 @@ struct ProfileView: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.text("我的", "Me"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if secondaryNavigation {
+                    NotificationBell()
+                } else {
+                    Button(p.text("完成", "Done")) { dismiss() }
+                }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .navigationDestination(for: ProfileRoute.self) { route in
             Group {
                 switch route {
@@ -1925,12 +1913,6 @@ struct TabletSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("设置", "Settings"), trailing: {
-                Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .foregroundStyle(SkiffTheme.accentText)
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -1963,9 +1945,14 @@ struct TabletSettingsView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .navigationTitle(p.text("设置", "Settings"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { dismiss() }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .accessibilityIdentifier("skiff-tablet-settings-form")
     }
 }
@@ -1976,14 +1963,6 @@ struct PrivacyPolicyView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-            }, center: {
-                Text(p.text("隐私政策", "Privacy Policy"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     policy("适用范围", "Scope", "本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。", "This policy explains how the PaiCo client handles your account, workspace and device data.")
@@ -1999,9 +1978,9 @@ struct PrivacyPolicyView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .navigationTitle(p.text("隐私政策", "Privacy Policy"))
+        .navigationBarTitleDisplayMode(.inline)
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
     }
     private func policy(_ zh: String, _ en: String, _ bodyZH: String, _ bodyEN: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {

@@ -566,13 +566,6 @@ private struct CloudLoginSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                Text(flow.engine?.title ?? p.text("添加可用 Agent", "Add an agent"))
-                    .font(.system(size: 16, weight: .semibold))
-            }, trailing: {
-                SkiffIconButton(symbol: "xmark", label: p.text("取消", "Cancel")) { dismiss() }
-                    .accessibilityIdentifier("cloud-cancel-login")
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if flow.engine == nil {
@@ -626,6 +619,15 @@ private struct CloudLoginSheet: View {
             }
             .scrollDismissesKeyboard(.never)
         }
+        .navigationTitle(flow.engine?.title ?? p.text("添加可用 Agent", "Add an agent"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("取消", "Cancel"), systemImage: "xmark") { dismiss() }
+                    .accessibilityIdentifier("cloud-cancel-login")
+            }
+        }
+        .skiffSheetNavigation()
         .foregroundStyle(SkiffTheme.ink)
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .overlay { if phase != .active { SkiffTheme.canvas.ignoresSafeArea() } }

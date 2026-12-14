@@ -419,7 +419,7 @@ private fun ProjectTaskCard(
         val valid = trimmedTitle.isNotEmpty() &&
             trimmedTitle.codePointCount(0, trimmedTitle.length) <= 120 &&
             editSummary.codePointCount(0, editSummary.length) <= 4000
-        LinearDialog(
+        LinearFormPage(
             onDismissRequest = { if (!inFlight) dialog = null },
             title = { Text(model.t("编辑任务", "Edit task")) },
             text = {
@@ -445,7 +445,7 @@ private fun ProjectTaskCard(
                 }
             },
             confirmButton = {
-                LinearPrimaryButton(
+                TextButton(
                     onClick = { run { model.editProjectTask(task.id, editTitle, editSummary) } },
                     enabled = !inFlight && valid,
                     modifier = Modifier.testTag("task-edit-save")
@@ -647,7 +647,7 @@ private fun NewPlanDialog(model: AppModel, projectId: String, close: () -> Unit)
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    LinearDialog(
+    LinearFormPage(
         onDismissRequest = { if (!busy) close() },
         title = { Text(model.t("新建计划", "New plan")) },
         text = {
@@ -662,8 +662,8 @@ private fun NewPlanDialog(model: AppModel, projectId: String, close: () -> Unit)
             }
         },
         confirmButton = {
-            LinearPrimaryButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-save"), onClick = {
-                if (busy) return@LinearPrimaryButton
+            TextButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-save"), onClick = {
+                if (busy) return@TextButton
                 busy = true
                 scope.launch {
                     error = model.createProjectTask(projectId, title, description)
@@ -850,7 +850,7 @@ internal fun ProjectDevicesSection(model: AppModel, project: Project) {
             nodeId,
             relations.firstOrNull { it.node_id == nodeId }?.node_name
         ).orEmpty().ifBlank { nodeId }
-        LinearDialog(
+        LinearFormPage(
             onDismissRequest = { if (!busy) editing = false },
             title = {
                 Text(
@@ -903,7 +903,7 @@ internal fun ProjectDevicesSection(model: AppModel, project: Project) {
                 }
             },
             confirmButton = {
-                LinearPrimaryButton(
+                TextButton(
                     onClick = {
                         if (!busy && nodeId.isNotBlank() && valid) {
                             busy = true

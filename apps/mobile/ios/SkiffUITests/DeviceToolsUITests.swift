@@ -31,13 +31,13 @@ final class DeviceToolsUITests: XCTestCase {
                 XCTAssertTrue(appears(row, timeout: 8))
                 row.tap()
             }
-            func back() { if phone { app.buttons["skiff-nav-back"].firstMatch.tap() } }
+            func back() { if phone { app.navigationBars.buttons.firstMatch.tap() } }
             let status = app.staticTexts["device-tool-github-status"]
             let disconnect = app.buttons["device-tool-disconnect"]
             let signIn = app.buttons["device-tool-sign-in"]
-            let confirm = app.buttons["device-tool-disconnect-confirm"]
+            let confirm = app.alerts.buttons["device-tool-disconnect-confirm"].firstMatch
             let code = app.staticTexts["device-tool-code"]
-            let close = app.buttons["device-tool-close"]
+            let close = app.buttons["device-tool-close"].firstMatch
             let signedOut = zh ? "未登录" : "Signed out"
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
@@ -82,7 +82,7 @@ final class DeviceToolsUITests: XCTestCase {
             screenshot("not-installed")
             back()
             enter("preview-ios")
-            XCTAssertTrue(appears(app.staticTexts["skiff-node-detail-title"]))
+            XCTAssertTrue(appears(app.navigationBars.firstMatch))
             XCTAssertFalse(status.exists)
             app.terminate()
         }

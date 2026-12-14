@@ -51,20 +51,19 @@ internal fun AddSkillDialog(model: AppModel, close: () -> Unit) {
                 tonalElevation = 0.dp
             ) {
                 Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
-                        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(model.t("添加技能", "Add skills"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        LinearIconAction(
-                            glyph = "×",
-                            description = model.t("关闭", "Close"),
-                            onClick = close,
-                            enabled = !model.busy,
-                            modifier = Modifier.testTag("close-skill-dialog")
-                        )
-                    }
-                    HorizontalDivider(color = linear.border)
+                    LinearTopBar(
+                        title = { Text(model.t("添加技能", "Add skills")) },
+                        containerColor = linear.floating,
+                        navigationIcon = {
+                            LinearIconAction(
+                                glyph = "×",
+                                description = model.t("关闭", "Close"),
+                                onClick = close,
+                                enabled = !model.busy,
+                                modifier = Modifier.testTag("close-skill-dialog")
+                            )
+                        }
+                    )
                     LinearUnderlineTabs(
                         tabs = listOf(model.t("平台推荐", "Recommended"), model.t("自定义创建", "Create custom")),
                         selectedIndex = tab,

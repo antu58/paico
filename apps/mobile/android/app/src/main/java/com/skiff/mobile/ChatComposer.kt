@@ -307,7 +307,7 @@ internal fun ChatComposer(
             onDismissRequest = { showAttention = false },
             containerColor = linear.floating,
             tonalElevation = 0.dp,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
         ) {
             ToastDialogHost()
             Column(
@@ -362,7 +362,7 @@ internal fun ChatComposer(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = linear.floating,
             tonalElevation = 0.dp,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
         ) {
             ToastDialogHost()
             Column(

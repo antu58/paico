@@ -302,8 +302,6 @@ private fun MemberTopBar(
         title = title,
         navigationIcon = navigationIcon,
         containerColor = if (wide) linear.navigation else linear.canvas,
-        height = if (wide) 48.dp else navigationBarHeight,
-        showDivider = true,
         actions = actions
     )
 }
@@ -334,9 +332,9 @@ internal fun memberFoldCount(sessions: List<Conversation>, expanded: Boolean): I
     sessions.size.takeIf { !expanded && it > 0 }
 
 // Both row trailing slots share the top bar right inset and center line.
-private val SidebarSlot = 44.dp
-// List outer inset (8dp) + this inset (6dp) matches LinearTopBar title.
-private val SidebarLeadingInset = 6.dp
+private val SidebarSlot = 48.dp
+// List outer inset (8dp) + this inset (8dp) matches LinearTopBar title.
+private val SidebarLeadingInset = 8.dp
 private val SidebarTreeGap = 12.dp
 
 @Composable
@@ -356,7 +354,7 @@ private fun MemberList(
                 glyph = "+",
                 description = model.t("新建派派", "New Pai"),
                 onClick = create,
-                modifier = Modifier.size(SidebarSlot).testTag("create-pai"),
+                modifier = Modifier.testTag("create-pai"),
                 enabled = !model.busy
             )
         })
@@ -366,7 +364,7 @@ private fun MemberList(
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),
                 state = listState,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
@@ -719,7 +717,6 @@ private fun Chat(
                     Text(
                         model.memberName(member),
                         Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     source?.let { LinearStatus(it) }
@@ -738,7 +735,7 @@ private fun Chat(
                     description = model.t("新建会话", "New conversation"),
                     onClick = model::addConversation
                 )
-                LinearTextButton(onClick = onDetails, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)) {
+                TextButton(onClick = onDetails) {
                     Text(if (details) model.t("收起", "Close") else model.t("详情", "Details"), style = MaterialTheme.typography.bodySmall)
                 }
                 NotificationBell(model)
@@ -1064,7 +1061,7 @@ private fun MemberDetails(
             selectedIndex = if (info) 1 else 0,
             onSelect = { info = it == 1 },
             modifier = Modifier.testTag("member-details-top-bar"),
-            height = 46.dp
+            height = 48.dp
         )
         val sessions = model.conversationRows(member.id)
         if (!info && sessions.isEmpty()) {
@@ -1099,7 +1096,7 @@ private fun MemberDetails(
                                 description = model.t("添加技能", "Add skills"),
                                 onClick = { addSkill = true },
                                 enabled = !model.busy,
-                                modifier = Modifier.size(34.dp).testTag("add-member-skills")
+                                modifier = Modifier.testTag("add-member-skills")
                             )
                         }
                         val rows = model.workspace.userSkills.filter { it.id in member.skills }

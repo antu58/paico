@@ -148,7 +148,7 @@ final class SkiffUITests: XCTestCase {
             next.tap()
             let greeting = language == "zh" ? "你好，我是艾拉。" : "Hi, I’m Ella."
             XCTAssertTrue(app.staticTexts[greeting].firstMatch.waitForExistence(timeout: 10))
-            if phone { button("skiff-nav-back").tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             openCloud()
             XCTAssertTrue(element("cloud-chat-model").waitForExistence(timeout: 8))
             screenshot("Cloud management " + suffix)
@@ -270,7 +270,7 @@ final class SkiffUITests: XCTestCase {
         XCTAssertFalse(button("cloud-exec-thinking").exists)
         button("cloud-next").tap()
         XCTAssertTrue(app.staticTexts["Hi, I’m Ella."].firstMatch.waitForExistence(timeout: 10))
-        if phone { button("skiff-nav-back").tap() }
+        if phone { app.navigationBars.buttons.firstMatch.tap() }
         button(phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes").tap()
         button("skiff-node-row-cloud").tap()
         wait("cloud-chat-model", value: "auto")
@@ -336,7 +336,7 @@ final class SkiffUITests: XCTestCase {
             let text = "Align mobile toast position across devices"
             input.typeText(text)
             let label = lang == "zh" ? "草稿" : "Draft"
-            let title = app.staticTexts["skiff-chat-title"]
+            let title = app.navigationBars.firstMatch
             XCTAssertTrue(title.exists)
             XCTAssertFalse(title.label.contains(label))
             let scene = "ios-" + lang + "-" + theme
@@ -346,8 +346,8 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(record.waitForExistence(timeout: 8))
             XCTAssertTrue(record.label.contains("[\(label)] " + text), record.label)
             screenshot(scene + "-history")
-            app.buttons["skiff-nav-back"].tap()
-            app.buttons["skiff-nav-back"].tap()
+            app.navigationBars.buttons.firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(row.waitForExistence(timeout: 8))
             XCTAssertTrue(row.label.contains("[\(label)] " + text))
             screenshot(scene + "-list")
@@ -370,7 +370,7 @@ final class SkiffUITests: XCTestCase {
             let history = app.buttons["skiff-sidebar-session-pattern-hello"]
             let member = app.buttons["skiff-member-row-preview-bot"]
             let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
-            let back = app.buttons["skiff-nav-back"]
+            let back = app.navigationBars.buttons.firstMatch
             let plus = app.buttons["skiff-chat-new-conversation"]
             XCTAssertTrue(history.waitForExistence(timeout: 12))
             history.tap()
@@ -460,8 +460,8 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(history.firstMatch.label.contains("[Draft] Retain this text"))
             screenshot("Local text in history " + theme)
             if phone {
-                app.buttons["skiff-nav-back"].tap()
-                app.buttons["skiff-nav-back"].tap()
+                app.navigationBars.buttons.firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(empty.waitForExistence(timeout: 8))
                 XCTAssertFalse(empty.label.contains("Draft"))
                 XCTAssertEqual(sidebar.count, originalCount + 1)
@@ -501,7 +501,7 @@ final class SkiffUITests: XCTestCase {
             let empty = app.buttons["skiff-member-row-preview-manager"]
             let hello = app.buttons["skiff-sidebar-session-pattern-hello"]
             let intro = app.buttons["skiff-sidebar-session-pattern-intro"]
-            let title = app.staticTexts["skiff-workspace-title"]
+            let title = phone ? app.navigationBars.firstMatch : app.staticTexts["skiff-workspace-title"]
             XCTAssertTrue(secretary.waitForExistence(timeout: 10))
             XCTAssertEqual(rows.count, 3)
             XCTAssertEqual(secretary.label, "艾拉")
@@ -512,7 +512,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertEqual(hello.value as? String, "已完成，已读")
             XCTAssertEqual(intro.value as? String, "已完成，已读")
             XCTAssertTrue(title.exists)
-            XCTAssertEqual(secretary.frame.minX, title.frame.minX, accuracy: 1.5)
+            if !phone { XCTAssertEqual(secretary.frame.minX, title.frame.minX, accuracy: 1.5) }
             XCTAssertEqual(hello.frame.minX - secretary.frame.minX, phone ? 30 : 28, accuracy: 1.5)
             if !phone {
                 hello.tap()
@@ -622,7 +622,7 @@ final class SkiffUITests: XCTestCase {
             composer.typeText("Draft")
             let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-tablet-tab-"))
             if phone {
-                app.buttons["skiff-nav-back"].tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(pen.waitForExistence(timeout: 8))
             }
             XCTAssertEqual(manager.value as? String, phone ? (zh ? "打开草稿" : "Open draft") : collapsed)
@@ -735,7 +735,7 @@ final class SkiffUITests: XCTestCase {
             let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", zh ? "已为你新建派派" : "I've created the Pai")).firstMatch
             XCTAssertTrue(reply.waitForExistence(timeout: 12))
             screenshot("Ella delegation " + suffix)
-            if phone { app.buttons["skiff-nav-back"].tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             let newPai = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
                                                            "skiff-member-row-", "QA Pai")).firstMatch
             XCTAssertTrue(newPai.waitForExistence(timeout: 8))
@@ -764,14 +764,13 @@ final class SkiffUITests: XCTestCase {
             screenshot("Pai details " + suffix)
             more.tap()
             app.buttons["skiff-member-delete"].tap()
-            let phrase = app.textFields["skiff-member-delete-phrase"]
+            let phrase = app.alerts.textFields.firstMatch
             XCTAssertTrue(phrase.waitForExistence(timeout: 8))
             XCTAssertTrue(app.staticTexts[zh ? "删除派派「\(expectedName)」" : "Delete Pai \"\(expectedName)\""].exists)
             XCTAssertEqual(phrase.placeholderValue, zh ? "我确认删除\(expectedName)" : "I confirm deleting \(expectedName)")
-            let confirm = app.buttons["skiff-member-delete-confirm"]
+            let confirm = app.alerts.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")).firstMatch
             XCTAssertFalse(confirm.isEnabled)
             screenshot("Delete Pai confirmation " + suffix)
-            phrase.tap()
             phrase.typeText("wrong")
             XCTAssertFalse(confirm.isEnabled)
             if zh {
@@ -781,6 +780,7 @@ final class SkiffUITests: XCTestCase {
             } else {
                 phrase.clearAndEnterText("I confirm deleting " + expectedName)
                 XCTAssertTrue(confirm.isEnabled)
+                app.alerts.staticTexts.firstMatch.tap()
                 confirm.tap()
                 XCTAssertTrue(phrase.waitForNonExistence(timeout: 8))
             }
@@ -890,7 +890,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", thirdTitle)).firstMatch.waitForExistence(timeout: 8))
                 screenshot("Project detail " + suffix)
                 if theme == "dark" {
-                    app.buttons["skiff-nav-back"].firstMatch.tap()
+                    app.navigationBars.buttons.firstMatch.tap()
                     XCTAssertTrue(project.waitForExistence(timeout: 5))
                     project.tap()
                 }
@@ -933,7 +933,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(details.isEnabled && details.isHittable)
                 details.tap()
                 XCTAssertTrue(app.staticTexts[zh ? "待确认事项" : "Decision"].waitForExistence(timeout: 5))
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(details.waitForExistence(timeout: 5))
                 app.terminate()
             }
@@ -1332,16 +1332,17 @@ final class SkiffUITests: XCTestCase {
         XCTAssertTrue(remove.waitForExistence(timeout: 8))
         if !remove.isHittable { app.swipeUp() }
         remove.tap()
-        let input = app.textFields["skiff-member-delete-phrase"]
+        let input = app.alerts.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 8))
-        let deleteButton = app.buttons["skiff-member-delete-confirm"]
+        let deleteButton = app.alerts.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")).firstMatch
         XCTAssertFalse(deleteButton.isEnabled)
         screenshot("Member deletion confirmation before typing")
-        input.tap()
         input.typeText("wrong")
         XCTAssertFalse(deleteButton.isEnabled)
         input.clearAndEnterText("I confirm deleting " + memberName)
         XCTAssertTrue(deleteButton.isEnabled)
+        app.alerts.staticTexts.firstMatch.tap()
+        XCTAssertTrue(deleteButton.isHittable)
         deleteButton.tap()
         XCTAssertTrue(input.waitForNonExistence(timeout: 8))
         XCTAssertFalse(app.buttons["skiff-member-row-preview-member"].exists)
@@ -1404,7 +1405,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-chat-composer"].waitForExistence(timeout: 8))
                 XCTAssertFalse(app.descendants(matching: .any)["skiff-phone-tab-bar"].firstMatch.exists)
                 screenshot("Stage2 iPhone chat " + theme)
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(app.buttons["skiff-phone-tab-me"].waitForExistence(timeout: 8))
                 app.buttons["skiff-phone-tab-me"].tap()
                 XCTAssertTrue(app.staticTexts["Extensions"].waitForExistence(timeout: 8))
@@ -1421,7 +1422,7 @@ final class SkiffUITests: XCTestCase {
                 screenshot("Stage2 iPhone privacy " + theme)
                 app.swipeUp()
                 screenshot("Stage2 iPhone privacy end " + theme)
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(app.buttons["skiff-phone-tab-me"].waitForExistence(timeout: 8))
             } else {
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-recent"].waitForExistence(timeout: 8))
@@ -1549,13 +1550,107 @@ final class SkiffUITests: XCTestCase {
                 app.buttons[zh ? "保存" : "Save"].tap()
                 XCTAssertTrue(summary.waitForNonExistence(timeout: 8))
                 XCTAssertTrue(app.staticTexts["skiff-member-summary"].label.contains("Coordinates delivery"))
-                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() } else { details.tap() }
+                if phone { app.navigationBars.buttons.firstMatch.tap() } else { details.tap() }
                 XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 8))
                 XCTAssertFalse(app.staticTexts["Historical engine switch"].exists)
                 XCTAssertFalse(app.staticTexts["skiff-composer-model-status"].exists)
                 screenshot("Clean history and composer " + suffix)
                 app.terminate()
             }
+        }
+    }
+
+    @MainActor func testNativeChromeSheetsAndEdgeNavigation() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .portrait }
+        defer {
+            app.terminate()
+            if !phone { XCUIDevice.shared.orientation = original }
+        }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
+                                   "--preview-stage2", "--preview-notifications", "--preview-session-switch",
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            func button(_ id: String) -> XCUIElement {
+                let control = app.buttons[id].firstMatch
+                XCTAssertTrue(control.exists || control.waitForExistence(timeout: 8), id)
+                return control
+            }
+            func shot(_ scene: String) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                screenshot("chrome-" + theme + "-" + scene)
+            }
+            func checkBar(_ title: String) {
+                XCTAssertTrue(app.navigationBars[title].firstMatch.waitForExistence(timeout: 6), title)
+            }
+            _ = button("skiff-notification-bell")
+            if !phone { shot("workspace") }
+            button("skiff-notification-bell").tap()
+            checkBar("通知中心")
+            shot("notifications")
+            button("完成").tap()
+            button("skiff-add-member").tap()
+            checkBar("新建派派")
+            XCTAssertFalse(button("创建").isEnabled)
+            let field = app.descendants(matching: .any)["skiff-member-description"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText("设计助手")
+            XCTAssertTrue(button("创建").isEnabled)
+            if !phone {
+                // Let the keyboard finish repositioning the iPad form sheet.
+                _ = app.keyboards.firstMatch.waitForExistence(timeout: 2)
+            }
+            shot("form")
+            button("取消").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if phone {
+                button("skiff-sidebar-session-preview-recent").tap()
+                let details = button("skiff-chat-member-details")
+                shot("chat")
+                // UIKit exposes the 40pt glass glyph bounds. Probe the actual 44pt
+                // target at the outer edge, including the extra hit slop.
+                details.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .withOffset(CGVector(dx: 21.5, dy: 0)).tap()
+                button("信息").tap()
+                let more = button("skiff-member-more")
+                shot("profile")
+                more.tap()
+                button("修改名称").tap()
+                checkBar("修改名称")
+                shot("edit")
+                button("取消").tap()
+                XCTAssertTrue(more.waitForExistence(timeout: 6))
+                more.tap()
+                _ = button("修改名称")
+                shot("menu")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.76)).tap()
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.5))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: end)
+                XCTAssertTrue(details.waitForExistence(timeout: 5))
+                app.navigationBars.buttons.firstMatch.tap()
+                button("skiff-phone-tab-me").tap()
+                button("skiff-account-center").tap()
+                checkBar("账号中心")
+                shot("account")
+                app.navigationBars.buttons.firstMatch.tap()
+            } else {
+                XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+                button("skiff-tablet-user-menu").tap()
+                button("设置").tap()
+                checkBar("设置")
+                shot("settings")
+                button("完成").tap()
+            }
+            button(phone ? "skiff-phone-tab-projects" : "skiff-rail-projects").tap()
+            button("skiff-project-preview-independent").tap()
+            _ = button("project-info-tab")
+            shot("project")
+            app.terminate()
         }
     }
 
@@ -1573,13 +1668,13 @@ final class SkiffUITests: XCTestCase {
             app.buttons["skiff-sidebar-session-preview-recent"].tap()
             let details = app.buttons["skiff-chat-member-details"]
             XCTAssertTrue(details.waitForExistence(timeout: 8))
-            let chatBarBottom = details.frame.midY + 24
+            let chatBarBottom = app.navigationBars.firstMatch.frame.maxY
             details.tap()
             app.buttons["信息"].tap()
             let avatar = app.buttons["skiff-member-avatar"]
             XCTAssertTrue(avatar.waitForExistence(timeout: 8))
-            let back = app.buttons["skiff-nav-back"].firstMatch
-            let profileBarBottom = back.frame.midY + 24
+            let back = app.navigationBars.buttons.firstMatch
+            let profileBarBottom = app.navigationBars.firstMatch.frame.maxY
             XCTAssertEqual(chatBarBottom, profileBarBottom, accuracy: 0.5)
             let dismiss = app.buttons["关闭提示"].firstMatch
             let toast = app.staticTexts["skiff-operation-toast"].firstMatch
@@ -1588,6 +1683,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(dismiss.exists)
                 // The full-height 44pt dismiss control shares the toast's top edge.
                 let top = dismiss.frame.minY
+                print("CHROME toast", name, top, "bar", chatBarBottom, app.navigationBars.firstMatch.frame)
                 XCTAssertEqual(top, chatBarBottom + 12, accuracy: 0.5)
                 if let firstTop { XCTAssertEqual(top, firstTop) } else { firstTop = top }
                 screenshot("ios-" + theme + "-" + name)
@@ -1948,7 +2044,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(composer.waitForExistence(timeout: 8))
             let running = app.buttons["skiff-running-bookmark"]
             XCTAssertFalse(running.exists, "A different session of the same Pai owns the workers")
-            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             XCTAssertTrue(busy.waitForExistence(timeout: 8))
             busy.tap()
             XCTAssertTrue(running.waitForExistence(timeout: 8))
@@ -2059,7 +2155,7 @@ final class SkiffUITests: XCTestCase {
             change.tap()
             XCTAssertTrue(app.textFields["skiff-account-code"].waitForExistence(timeout: 8))
             screenshot("Stage3 contact existing verification " + suffix)
-            app.buttons["skiff-nav-back"].firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(create.waitForExistence(timeout: 8))
             let deletion = app.buttons["skiff-account-delete"]
             if !deletion.isHittable { app.swipeUp() }
@@ -2067,7 +2163,7 @@ final class SkiffUITests: XCTestCase {
             deletion.tap()
             XCTAssertTrue(app.textFields["skiff-account-delete-identifier"].waitForExistence(timeout: 8))
             screenshot("Stage3 account deletion " + suffix)
-            app.buttons["skiff-nav-back"].firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(create.waitForExistence(timeout: 8))
             create.tap()
             let name = app.textFields["skiff-pat-name"]
@@ -2158,7 +2254,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts[zh ? "项目助手" : "Project assistant"].firstMatch.exists)
                 screenshot("Stage4 dedicated conversation " + suffix)
                 if phone {
-                    app.buttons["skiff-nav-back"].firstMatch.tap()
+                    app.navigationBars.buttons.firstMatch.tap()
                     app.buttons["skiff-phone-tab-me"].tap()
                     app.buttons["skiff-profile-schedules"].tap()
                 } else {
@@ -2221,7 +2317,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Office Mac"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertTrue(app.descendants(matching: .any)["skiff-node-original-name"].exists)
             screenshot("Device alias saved detail " + suffix)
-            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             XCTAssertTrue(mac.waitForExistence(timeout: 8))
             XCTAssertTrue(mac.label.contains("Office Mac"))
             screenshot("Device alias saved list " + suffix)
@@ -2237,7 +2333,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Mac Studio"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertFalse(app.descendants(matching: .any)["skiff-node-original-name"].exists)
             screenshot("Device alias cleared " + suffix)
-            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             XCTAssertTrue(mac.waitForExistence(timeout: 8))
             XCTAssertTrue(mac.label.contains("Mac Studio"))
             if zh && theme == "light" {
@@ -2259,7 +2355,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(input.waitForNonExistence(timeout: 8))
                 XCTAssertTrue(app.staticTexts["My Cloud"].firstMatch.waitForExistence(timeout: 8))
                 screenshot("Cloud device alias saved " + suffix)
-                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
                 let mobile = app.buttons["skiff-node-row-preview-android"]
                 XCTAssertTrue(mobile.waitForExistence(timeout: 5))
                 mobile.tap()
@@ -2273,7 +2369,7 @@ final class SkiffUITests: XCTestCase {
                 save.tap()
                 XCTAssertTrue(input.waitForNonExistence(timeout: 8))
                 XCTAssertTrue(app.staticTexts["Travel Phone"].firstMatch.waitForExistence(timeout: 8))
-                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
                 let browser = app.buttons["skiff-node-row-preview-browser"]
                 XCTAssertTrue(browser.waitForExistence(timeout: 5))
                 browser.tap()
@@ -2400,7 +2496,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts["模拟桌面"].waitForExistence(timeout: 5))
                 app.buttons["断开"].tap()
                 XCTAssertTrue(more.waitForExistence(timeout: 5))
-                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
                 XCTAssertTrue(android.waitForExistence(timeout: 8))
                 android.tap()
                 XCTAssertTrue(version.waitForExistence(timeout: 8))
@@ -2412,7 +2508,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertTrue(delete.waitForExistence(timeout: 5))
                 XCTAssertFalse(send.exists || terminal.exists || desktop.exists)
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.6)).tap()
-                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
                 let browser = app.buttons["skiff-node-row-preview-browser"]
                 XCTAssertTrue(browser.waitForExistence(timeout: 8))
                 browser.tap()
@@ -2420,7 +2516,7 @@ final class SkiffUITests: XCTestCase {
                 XCTAssertEqual(version.label, "iPadOS · Safari")
                 XCTAssertFalse(more.exists)
                 XCTAssertFalse(plus.exists)
-                if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+                if phone { app.navigationBars.buttons.firstMatch.tap() }
                 let mobile = app.buttons["skiff-node-row-preview-ios"]
                 XCTAssertTrue(mobile.waitForExistence(timeout: 8))
                 mobile.tap()
@@ -2604,7 +2700,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertFalse(proceed.exists || cancel.exists || input.exists)
             XCTAssertTrue(confirmed.label.contains(zh ? "已确认" : "Confirmed"))
             screenshot("Worker permission confirmed " + suffix)
-            if phone { app.buttons["skiff-nav-back"].firstMatch.tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             let decision = app.buttons["skiff-sidebar-session-preview-decision"]
             XCTAssertTrue(decision.waitForExistence(timeout: 8))
             decision.tap()
@@ -2683,7 +2779,7 @@ final class SkiffUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["会议"].exists)
         XCTAssertTrue(app.staticTexts["协作"].exists)
         if phone {
-            app.buttons["skiff-nav-back"].firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
         }
         app.buttons["skiff-add-skill"].tap()
         let search = app.textFields["skiff-recommended-skill-search"]
@@ -2790,7 +2886,7 @@ final class SkiffUITests: XCTestCase {
             let added = app.descendants(matching: .any)["skiff-recommended-added-skiff-design"].firstMatch
             XCTAssertTrue(added.waitForExistence(timeout: 8))
             screenshot("Skills added preview " + suffix)
-            app.buttons["skiff-nav-back"].firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(added.waitForExistence(timeout: 8))
             app.buttons[zh ? "清除搜索" : "Clear search"].tap()
             XCTAssertTrue(app.buttons["skiff-recommended-install-okf-audit"].waitForExistence(timeout: 8))
@@ -2850,7 +2946,7 @@ final class SkiffUITests: XCTestCase {
             screenshot("Skills reinstalled " + suffix)
 
             if phone {
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 app.buttons["skiff-phone-tab-bots"].tap()
             } else {
                 app.buttons["skiff-rail-bots"].firstMatch.tap()
@@ -2962,10 +3058,10 @@ final class SkiffUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["test-provider-key"].exists)
         done.tap()
         action(zh ? "删除" : "Delete")
-        let confirmationName = app.textFields["skiff-connector-confirm-name"]
+        let confirmationName = app.alerts.textFields.firstMatch
         confirmationName.tap()
         confirmationName.typeText(name)
-        app.buttons[zh ? "删除连接器" : "Delete connector"].tap()
+        app.alerts.buttons[zh ? "删除连接器" : "Delete connector"].firstMatch.tap()
         XCTAssertTrue(app.buttons[(zh ? "管理" : "Manage") + " · " + name].waitForNonExistence(timeout: 8))
         let releaseMenu = app.buttons[zh ? "管理 · 发布提醒" : "Manage · Release alerts"]
         reveal(releaseMenu); releaseMenu.tap()
@@ -3024,7 +3120,7 @@ final class NodeQuotaUITests: XCTestCase {
             }
             screenshot("Desktop CLI catalog " + language + "-" + theme)
             app.buttons[zh ? "完成" : "Done"].tap()
-            if phone { app.buttons["skiff-nav-back"].tap() }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
             let mac = app.buttons["skiff-node-row-preview-mac"]
             XCTAssertTrue(mac.waitForExistence(timeout: 8))
             mac.tap()
@@ -3635,7 +3731,7 @@ final class GlobalSearchUITests: XCTestCase {
         func openSearch() {
             if phone {
                 if !app.buttons["skiff-phone-tab-search"].exists {
-                    let back = app.buttons["skiff-nav-back"].firstMatch
+                    let back = app.navigationBars.buttons.firstMatch
                     if back.waitForExistence(timeout: 4) { back.tap() }
                 }
                 let tab = app.buttons["skiff-phone-tab-search"]
@@ -3763,7 +3859,7 @@ final class ProjectTaskCodesUITests: XCTestCase {
             artifact.lifetime = .keepAlways
             add(artifact)
         }
-        func back() { button("skiff-nav-back").tap() }
+        func back() { app.navigationBars.buttons.firstMatch.tap() }
         func openProject(_ id: String) {
             let tile = button("skiff-project-" + id)
             XCTAssertTrue(tile.waitForExistence(timeout: 8))
@@ -3919,8 +4015,8 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 app.buttons[zh ? "信息" : "Information"].firstMatch.tap()
                 XCTAssertTrue(app.staticTexts["skiff-member-name"].waitForExistence(timeout: 8))
                 snap("04_member_info_\(language)_\(theme)")
-                app.buttons["skiff-nav-back"].firstMatch.tap()
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
 
                 // Projects list + detail
                 app.buttons["skiff-phone-tab-projects"].tap()
@@ -3930,7 +4026,7 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 project.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
                 snap("06_project_detail_\(language)_\(theme)")
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
 
                 // Devices list + cloud + mac detail + codex reset cards
                 app.buttons["skiff-phone-tab-nodes"].tap()
@@ -3940,11 +4036,11 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 cloud.tap()
                 XCTAssertTrue(app.staticTexts["skiff-storage-category-0"].waitForExistence(timeout: 8))
                 snap("08_device_cloud_\(language)_\(theme)")
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
                 app.buttons["skiff-node-row-preview-mac"].tap()
                 XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
                 snap("09_device_mac_\(language)_\(theme)")
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
 
                 // Me aggregated page + skills + schedules + global search
                 app.buttons["skiff-phone-tab-me"].tap()
@@ -3954,7 +4050,7 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 app.buttons["skiff-profile-schedules"].tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
                 snap("11_schedules_\(language)_\(theme)")
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
 
                 app.buttons["skiff-phone-tab-search"].tap()
                 XCTAssertTrue(app.textFields["skiff-search-input"].waitForExistence(timeout: 8))
@@ -4234,7 +4330,7 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
 
             // Open disable_device_agent conflict session -> 409 ACTIVE_WORKERS_EXIST keeps card pending + inline error
             if phone {
-                app.buttons["skiff-nav-back"].firstMatch.tap()
+                app.navigationBars.buttons.firstMatch.tap()
             }
             let disableSession = app.buttons["skiff-sidebar-session-session-stage2-disable"].firstMatch
             if !disableSession.waitForExistence(timeout: 6) {
@@ -4313,7 +4409,7 @@ final class ProjectTaskReopenUITests: XCTestCase {
             XCTAssertFalse(reopen.exists)
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
 
-            app.buttons["skiff-nav-back"].firstMatch.tap()
+            app.navigationBars.buttons.firstMatch.tap()
             XCTAssertTrue(project.waitForExistence(timeout: 5))
             project.tap()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-project-detail-code-preview-independent"].firstMatch.waitForExistence(timeout: 8))
@@ -4405,7 +4501,7 @@ final class MemorySaveHintUITests: XCTestCase {
 
             // 2. Saved state session
             if phone {
-                let back = app.buttons["skiff-nav-back"].firstMatch
+                let back = app.navigationBars.buttons.firstMatch
                 XCTAssertTrue(back.waitForExistence(timeout: 6))
                 back.tap()
             }
@@ -4423,7 +4519,7 @@ final class MemorySaveHintUITests: XCTestCase {
 
             // 3. Unaffected session (cross-session isolation)
             if phone {
-                let back = app.buttons["skiff-nav-back"].firstMatch
+                let back = app.navigationBars.buttons.firstMatch
                 XCTAssertTrue(back.waitForExistence(timeout: 6))
                 back.tap()
             }

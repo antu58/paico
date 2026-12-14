@@ -117,7 +117,23 @@ class SessionTabsUiTest {
             model.changeLanguage(Language.en)
             model.changeAppearance(Appearance.dark)
         }
-        compose.enterPreviewIfSignedOut(model)
+        // Keep this layout fixture independent of other previews that add priority rows.
+        // More than four priority sessions hide the ordinary read conversation being measured.
+        val preview = PreviewEndpoint(english = true)
+        val fixture = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                val result = preview.request(path, method, body)
+                if (path == "/api/v1/workspace") {
+                    val sessions = result.asJsonObject.getAsJsonArray("sessions")
+                    val ids = setOf("s-1", "s-2", "s-3", "s-4", "s-5")
+                    for (i in sessions.size() - 1 downTo 0) {
+                        if (sessions[i].asJsonObject.str("id") !in ids) sessions.remove(i)
+                    }
+                }
+                return result
+            }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(fixture) } }
         fun screenshot(scene: String) {
             compose.waitForIdle()
             // Wait for real-device ink/ripple drawing on RenderThread to settle.
@@ -170,7 +186,7 @@ class SessionTabsUiTest {
         val firstRow = compose.onNode(row("s-2"))
         assertTrue(compose.onNodeWithTag("member-row-bot-1").fetchSemanticsNode().boundsInRoot.bottom <=
             firstRow.fetchSemanticsNode().boundsInRoot.top)
-        val pen = compose.onNodeWithTag("compose-bot-1").assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp).fetchSemanticsNode().boundsInRoot
+        val pen = compose.onNodeWithTag("compose-bot-1").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).fetchSemanticsNode().boundsInRoot
         val plus = compose.onNodeWithTag("create-pai").fetchSemanticsNode().boundsInRoot
         assertEquals(pen.center.x, plus.center.x, 1f)
         assertEquals(pen.width, plus.width, 1f)

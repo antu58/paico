@@ -179,11 +179,6 @@ private struct PhoneRegionPicker: View {
             }
 
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("选择国家或地区", "Country or region"), fill: SkiffTheme.floatingBg, trailing: {
-                SkiffIconButton(symbol: "xmark", label: p.text("关闭", "Close")) { dismiss() }
-                    .accessibilityIdentifier("skiff-phone-region-close")
-            })
-
             SkiffInputFrame {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -243,7 +238,16 @@ private struct PhoneRegionPicker: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
+        .navigationTitle(p.text("选择国家或地区", "Country or region"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("关闭", "Close"), systemImage: "xmark") { dismiss() }
+                    .accessibilityIdentifier("skiff-phone-region-close")
+            }
+        }
         .background(SkiffTheme.floatingBg.ignoresSafeArea())
+        .skiffSheetNavigation()
     }
 
     private struct RegionRow {

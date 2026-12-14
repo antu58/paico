@@ -152,30 +152,6 @@ struct SchedulesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(showsDivider: true, leading: {
-                if showsBackButton {
-                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                        .accessibilityIdentifier("skiff-nav-back")
-                }
-                Text(Area.schedules.label(p))
-                    .font(.system(size: showsBackButton ? 16 : 17, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
-            }, trailing: {
-                HStack(spacing: 8) {
-                    Text("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
-                        .font(.system(size: 12, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(SkiffTheme.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .linearPanel(SkiffTheme.card, radius: 6)
-                        .accessibilityLabel(p.text("活跃定时任务", "Active scheduled tasks"))
-                        .accessibilityValue("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
-                        .accessibilityIdentifier("skiff-schedule-count")
-                }
-            })
-
             if state.workspace.schedules.isEmpty {
                 SkiffEmptyState(title: p.text("暂无定时任务", "No Scheduled Tasks"),
                                 subtitle: p.text("可在对话中让派派为你创建", "Ask a Pai in chat to create one."),
@@ -194,9 +170,23 @@ struct SchedulesView: View {
                 .refreshable { await state.refresh() }
             }
         }
+        .navigationTitle(Area.schedules.label(p))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Text("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
+
+                    .monospacedDigit()
+
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .linearPanel(SkiffTheme.card, radius: 6)
+                    .accessibilityLabel(p.text("活跃定时任务", "Active scheduled tasks"))
+                    .accessibilityValue("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
+                    .accessibilityIdentifier("skiff-schedule-count")
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .alert(p.text("删除定时任务？", "Delete scheduled task?"), isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
         ), presenting: deleting) { task in

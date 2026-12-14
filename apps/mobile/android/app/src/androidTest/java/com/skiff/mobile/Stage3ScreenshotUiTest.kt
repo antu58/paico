@@ -102,7 +102,7 @@ class Stage3ScreenshotUiTest {
             compose.onNodeWithText(t("极高", "Extra High")).assertDoesNotExist()
             shot("model-filtered")
             click("低", "Low")
-            click("取消", "Cancel")
+            compose.onNodeWithContentDescription(t("取消", "Cancel")).performClick()
             route(Page.Bots)
             compose.runOnIdle { model.receiveNotification(WorkspaceEvent("stage3-notice", "notification.created", "stage3-notice",
                 json("id" to "stage3-notice", "status" to "pending", "title" to "请求待处理", "title_en" to "Request pending"))) }
@@ -112,7 +112,7 @@ class Stage3ScreenshotUiTest {
             compose.onNodeWithText(t("描述你想创建什么样的派派，例如：帮我做全栈开发和排查线上部署",
                 "Describe the Pai you want to create, e.g., full-stack development and deployment debugging")).assertIsDisplayed()
             shot("new-member")
-            click("取消", "Cancel")
+            compose.onNodeWithContentDescription(t("取消", "Cancel")).performClick()
             if (!wide) {
                 compose.onNodeWithTag("primary-bottom-nav").assertIsDisplayed()
                 compose.onAllNodesWithTag("page-top-bar").assertCountEquals(1)

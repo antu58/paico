@@ -279,33 +279,22 @@ struct AccountCenterView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if sheet {
-                SkiffSheetHeader(title: p.text("账号中心", "Account center"), trailing: {
-                    Button(p.text("完成", "Done")) { dismiss() }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.accentText)
-                })
-            } else {
-                SkiffTopBar(leading: {
-                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                        .accessibilityIdentifier("skiff-nav-back")
-                }, center: {
-                    Text(p.text("账号中心", "Account center"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .accessibilityAddTraits(.isHeader)
-                })
-            }
-
             if let model {
                 AccountCenterForm(model: model, showsWorkspaceUsage: showsWorkspaceUsage)
             } else {
                 CenteredPanel { ProgressView().tint(SkiffTheme.muted) }
             }
         }
+        .navigationTitle(p.text("账号中心", "Account center"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if sheet {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("完成", "Done")) { dismiss() }
+                }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .task {
             guard model == nil else { return }
             let next = AccountCenterModel(request: { path, method, fields in
@@ -522,21 +511,6 @@ private struct AccountNicknameView: View {
     private var canSave: Bool { !model.busy && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-            }, center: {
-                Text(p.text("修改昵称", "Edit nickname"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-            }, trailing: {
-                Button(p.text("保存", "Save")) {
-                    Task { if await model.rename(name.trimmingCharacters(in: .whitespacesAndNewlines)) { dismiss() } }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canSave ? SkiffTheme.accentText : SkiffTheme.weak)
-                .disabled(!canSave)
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     SkiffFieldLabel(p.text("昵称", "Nickname"))
@@ -545,9 +519,18 @@ private struct AccountNicknameView: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.text("修改昵称", "Edit nickname"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(p.text("保存", "Save")) {
+                    Task { if await model.rename(name.trimmingCharacters(in: .whitespacesAndNewlines)) { dismiss() } }
+                }
+                .tint(SkiffTheme.accent)
+                    .disabled(!canSave)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .accountError($model.error, p: p)
     }
 }
@@ -566,19 +549,6 @@ private struct AccountPATCreateView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("创建令牌", "Create token"), leading: {
-                Button(p.text("取消", "Cancel")) { model.closeSheet() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(model.busy)
-            }, trailing: {
-                Button(p.text("创建", "Create")) {
-                    Task { await model.beginPAT(.create(name: name.trimmingCharacters(in: .whitespacesAndNewlines), days: days)) }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canCreate ? SkiffTheme.accentText : SkiffTheme.weak)
-                .disabled(!canCreate)
-            })
             ScrollView {
                 SkiffCard {
                     VStack(alignment: .leading, spacing: 14) {
@@ -616,7 +586,24 @@ private struct AccountPATCreateView: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.text("创建令牌", "Create token"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { model.closeSheet() }
+                    .disabled(model.busy)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("创建", "Create")) {
+                    Task { await model.beginPAT(.create(name: name.trimmingCharacters(in: .whitespacesAndNewlines), days: days)) }
+                }
+                .disabled(!canCreate)
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
     }
 }
 
@@ -627,17 +614,6 @@ private struct AccountReauthView: View {
     @State private var code = ""
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("验证身份", "Verify identity"), leading: {
-                Button(p.text("取消", "Cancel")) { model.closeSheet() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(model.busy)
-            }, trailing: {
-                Button(p.text("验证", "Verify")) { Task { await model.verifyAndReplay(code) } }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle((model.busy || code.count != 6) ? SkiffTheme.weak : SkiffTheme.accentText)
-                    .disabled(model.busy || code.count != 6)
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     SkiffCard {
@@ -664,7 +640,22 @@ private struct AccountReauthView: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.text("验证身份", "Verify identity"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { model.closeSheet() }
+                    .disabled(model.busy)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("验证", "Verify")) { Task { await model.verifyAndReplay(code) } }
+                    .disabled(model.busy || code.count != 6)
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
     }
 }
 
@@ -674,11 +665,6 @@ private struct AccountRevealView: View {
     @State private var copied = false
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("令牌已创建", "Token created"), trailing: {
-                Button(p.text("完成", "Done")) { model.closeSheet() }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.accentText)
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     SkiffCard {
@@ -707,7 +693,15 @@ private struct AccountRevealView: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.text("令牌已创建", "Token created"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { model.closeSheet() }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
     }
 }
 
@@ -804,16 +798,6 @@ private struct AccountContactView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-            }, center: {
-                Text(pageTitle)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     switch stage {
@@ -912,9 +896,9 @@ private struct AccountContactView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .navigationTitle(pageTitle)
+        .navigationBarTitleDisplayMode(.inline)
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .confirmationDialog(p.text("解绑此联系方式？", "Unlink this contact?"), isPresented: $confirmUnbind, titleVisibility: .visible) {
             Button(p.text("解绑", "Unlink"), role: .destructive) { action = "unbind"; Task { await run { try await start() } } }
         } message: { Text(p.text("解绑后不能用此联系方式登录。", "You will no longer be able to sign in with this contact.")) }
@@ -1090,16 +1074,6 @@ private struct AccountDeletionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-            }, center: {
-                Text(p.text("注销账号", "Delete account"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     SkiffCard {
@@ -1174,9 +1148,9 @@ private struct AccountDeletionView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .navigationTitle(p.text("注销账号", "Delete account"))
+        .navigationBarTitleDisplayMode(.inline)
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .confirmationDialog(p.text("永久注销账号？", "Permanently delete account?"), isPresented: $confirm, titleVisibility: .visible) {
             Button(p.text("确认注销", "Delete account"), role: .destructive) { Task { await delete() } }
         } message: {

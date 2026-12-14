@@ -544,12 +544,14 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, agents: List<Clo
         Surface(Modifier.widthIn(max = 510.dp).fillMaxWidth(0.92f), shape = LinearTokens.floating,
             color = linear.floating, border = linearFloatingBorder, tonalElevation = 0.dp) {
             Column {
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(state.engine?.title ?: model.t("添加可用 Agent", "Add an agent"), Modifier.weight(1f),
-                        color = linear.ink, style = MaterialTheme.typography.titleMedium)
-                    CloudIcon("×", model.t("取消", "Cancel"), "cloud-cancel-login", click = dismiss)
-                }
-                HorizontalDivider(color = linear.floatingDivider)
+                LinearTopBar(
+                    tag = "cloud-login-top-bar",
+                    title = { Text(state.engine?.title ?: model.t("添加可用 Agent", "Add an agent")) },
+                    containerColor = linear.floating,
+                    navigationIcon = {
+                        LinearIconAction("×", model.t("取消", "Cancel"), modifier = Modifier.testTag("cloud-cancel-login"), onClick = dismiss)
+                    }
+                )
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     val session = state.session

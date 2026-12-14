@@ -55,7 +55,7 @@ class MemberInteractionUiTest {
                 count.assertDoesNotExist()
                 compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertExists()
             } else {
-                count.assertTextEquals(model.memberShortcuts(id).size.toString())
+                count.assertTextEquals(model.conversationRows(id, sidebar = true).size.toString())
                 compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertDoesNotExist()
             }
         }

@@ -894,20 +894,15 @@ fun FormDialog(
         }
     }
     val submitting = submitted != null
-    LinearDialog(
-        onDismissRequest = { if (submitted == null) close() },
-        title = { Text(title) },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                failure?.let { Text(model.errorText(it), color = linear.danger, style = MaterialTheme.typography.bodySmall) }
-                content()
-            }
+    LinearFormPage(
+        onDismissRequest = { if (!submitting) close() },
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        dismissButton = {
+            LinearIconAction("×", model.t("取消", "Cancel"), enabled = !submitting, onClick = close)
         },
         confirmButton = {
-            LinearPrimaryButton(
+            TextButton(
+                enabled = valid && !model.busy && !submitting,
                 onClick = {
                     if (!model.busy && submitted == null) {
                         failure = null
@@ -916,18 +911,44 @@ fun FormDialog(
                         if (model.actionId != prior) submitted = model.actionId
                         else close()
                     }
-                },
-                enabled = valid && !model.busy && !submitting
-            ) {
-                Text(if (submitting) model.t("提交中…", "Submitting…") else saveLabel)
-            }
+                }
+            ) { Text(if (submitting) model.t("提交中…", "Submitting…") else saveLabel) }
         },
-        dismissButton = {
-            LinearTextButton(onClick = { if (submitted == null) close() }, enabled = !submitting) {
-                Text(model.t("取消", "Cancel"))
-            }
+        text = {
+            failure?.let { Text(model.errorText(it), color = linear.danger, style = MaterialTheme.typography.bodySmall) }
+            content()
         }
     )
+}
+
+@Composable
+internal fun LinearFormPage(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable ColumnScope.() -> Unit,
+    dismissButton: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit
+) {
+    KeyboardDismissDialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(Modifier.widthIn(max = 600.dp).fillMaxSize(), color = linear.canvas) {
+            Column(Modifier.imePadding()) {
+                LinearTopBar(
+                    tag = "form-top-bar",
+                    title = title,
+                    navigationIcon = dismissButton,
+                    actions = { confirmButton() }
+                )
+                Column(
+                    Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = text
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1093,21 +1114,14 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             tonalElevation = 0.dp
         ) {
             Column(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
-                    Text(
-                        if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings"),
-                        modifier = Modifier.weight(1f).padding(start = 4.dp),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = linear.ink
-                    )
-                    LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
-                }
-                HorizontalDivider(color = linear.floatingDivider)
+                LinearTopBar(
+                    title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
+                    containerColor = linear.floating,
+                    navigationIcon = {
+                        if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
+                        else LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
+                    }
+                )
                 Column(
                     Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)

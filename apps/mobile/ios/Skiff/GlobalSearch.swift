@@ -388,30 +388,6 @@ private struct GlobalSearchContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if embedded {
-                SkiffTopBar(showsDivider: false, leading: {
-                    Text(Area.search.label(p))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("skiff-workspace-title")
-                }, trailing: {
-                    NotificationBell()
-                })
-            } else {
-                SkiffSheetHeader(title: p.text("全局搜索", "Search workspace"), leading: {
-                    Button { dismiss() } label: {
-                        Text(p.text("关闭", "Close"))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .keyboardShortcut("k", modifiers: .command)
-                        .accessibilityIdentifier("skiff-search-close")
-                })
-            }
-
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -461,7 +437,21 @@ private struct GlobalSearchContent: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .navigationTitle(embedded ? Area.search.label(p) : p.text("全局搜索", "Search workspace"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if embedded {
+                ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
+            } else {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("关闭", "Close")) { dismiss() }
+                        .keyboardShortcut("k", modifiers: .command)
+                        .accessibilityIdentifier("skiff-search-close")
+                }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .alert(p.text("无法打开", "Couldn't open"), isPresented: Binding(
             get: { openError != nil }, set: { if !$0 { openError = nil } }
         )) { Button(p.text("知道了", "OK"), role: .cancel) { openError = nil } }

@@ -509,7 +509,6 @@ struct SkiffIconButton: View {
     let label: String
     var active: Bool = false
     var size: CGFloat = 16
-    var hitSize: CGFloat = 36
     var action: () -> Void
 
     var body: some View {
@@ -520,7 +519,7 @@ struct SkiffIconButton: View {
                 .frame(width: 32, height: 32)
                 .background(active ? SkiffTheme.selected : Color.clear,
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .frame(minWidth: hitSize, minHeight: hitSize)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -571,118 +570,30 @@ struct SkiffSegmentedControl<Option: Hashable>: View {
     }
 }
 
-// MARK: - Navigation Bars & Sheet Headers
+// MARK: - Native navigation
 
-let skiffTopBarHeight: CGFloat = 48
-
-struct SkiffTopBar<Leading: View, Center: View, Trailing: View>: View {
-    var background: Color = SkiffTheme.canvas
-    var showsDivider: Bool = true
-    var height: CGFloat
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let center: () -> Center
-    @ViewBuilder let trailing: () -> Trailing
-
-    init(background: Color = SkiffTheme.canvas, showsDivider: Bool = true, height: CGFloat = skiffTopBarHeight,
-         @ViewBuilder leading: @escaping () -> Leading = { EmptyView() },
-         @ViewBuilder center: @escaping () -> Center = { EmptyView() },
-         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
-        self.background = background
-        self.showsDivider = showsDivider
-        self.height = height
-        self.leading = leading
-        self.center = center
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                leading()
-                center()
-                Spacer(minLength: 4)
-                trailing()
-            }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(background)
-            if showsDivider {
-                SkiffHairlineDivider()
-            }
-        }
-    }
-}
-
-struct SkiffSheetHeader<Leading: View, Trailing: View>: View {
-    let title: String
-    var fill: Color
+/// Persistent iPad list columns have no navigation stack of their own.
+struct TabletSidebarHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
-    init(title: String, fill: Color = SkiffTheme.canvas,
-         @ViewBuilder leading: @escaping () -> Leading = { EmptyView() },
-         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
-        self.title = title
-        self.fill = fill
-        self.leading = leading
-        self.trailing = trailing
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-                    .padding(.horizontal, 88)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 8) {
-                    leading()
-                    Spacer(minLength: 8)
-                    trailing()
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 50)
-            .background(fill)
-            SkiffHairlineDivider()
+        HStack(spacing: 8) {
+            leading()
+            Spacer(minLength: 4)
+            trailing()
         }
-    }
-}
-
-/// Restores UIKit's native swipe-back gesture when a NavigationStack hides the system bar
-/// in favor of Skiff's custom single-row top bar.
-struct SkiffInteractivePopEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ uiViewController: Controller, context: Context) {}
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            enablePopGesture()
-        }
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            enablePopGesture()
-        }
-        private func enablePopGesture() {
-            guard let nav = navigationController else { return }
-            nav.interactivePopGestureRecognizer?.isEnabled = true
-            nav.interactivePopGestureRecognizer?.delegate = self
-        }
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            (navigationController?.viewControllers.count ?? 0) > 1
-        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity)
+        .frame(height: 48)
+        .background(SkiffTheme.sidebar)
     }
 }
 
 extension View {
-    func skiffNavigationChrome() -> some View {
-        background(SkiffInteractivePopEnabler().frame(width: 0, height: 0))
-            .toolbarBackground(SkiffTheme.canvas, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
+    /// Only sheet roots own a stack. Pushed pages inherit their parent's back button and edge gesture.
+    func skiffSheetNavigation() -> some View {
+        NavigationStack { self }
     }
 }
 

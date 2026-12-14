@@ -68,7 +68,7 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                         description = model.t("派派更多操作", "More Pai actions"),
                         onClick = { menu = true },
                         enabled = !model.busy,
-                        modifier = Modifier.size(34.dp).testTag("member-more")
+                        modifier = Modifier.testTag("member-more")
                     )
                     LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
@@ -213,14 +213,27 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
                 tonalElevation = 0.dp
             ) {
                 Column(Modifier.fillMaxSize().imePadding()) {
-                    Row(
-                        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(model.t("添加技能", "Add skills"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        LinearIconAction("×", model.t("关闭", "Close"), enabled = submitted == null, onClick = close)
-                    }
-                    HorizontalDivider(color = linear.border)
+                    LinearTopBar(
+                        title = { Text(model.t("添加技能", "Add skills")) },
+                        containerColor = linear.floating,
+                        navigationIcon = {
+                            LinearIconAction("×", model.t("关闭", "Close"), enabled = submitted == null, onClick = close)
+                        },
+                        actions = {
+                            TextButton(
+                                onClick = {
+                                    if (submitted == null && !model.busy) {
+                                        val prior = model.actionId
+                                        model.changeBotSkills(member.id, baseline, chosen)
+                                        if (model.actionId != prior) submitted = model.actionId
+                                    }
+                                },
+                                enabled = submitted == null && !model.busy
+                            ) {
+                                Text(if (submitted == null) model.t("保存", "Save") else model.t("提交中…", "Submitting…"))
+                            }
+                        }
+                    )
                     LinearInput(
                         query, { query = it },
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("member-skill-search"),
@@ -260,21 +273,7 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
                             }
                         }
                     }
-                    HorizontalDivider(color = linear.border)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
-                        LinearPrimaryButton(
-                            onClick = {
-                                if (submitted == null && !model.busy) {
-                                    val prior = model.actionId
-                                    model.changeBotSkills(member.id, baseline, chosen)
-                                    if (model.actionId != prior) submitted = model.actionId
-                                }
-                            },
-                            enabled = submitted == null && !model.busy
-                        ) {
-                            Text(if (submitted == null) model.t("保存", "Save") else model.t("提交中…", "Submitting…"))
-                        }
-                    }
+
                 }
             }
         }

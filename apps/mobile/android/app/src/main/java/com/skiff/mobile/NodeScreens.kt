@@ -103,7 +103,7 @@ internal fun NodeMoreMenu(
             glyph = "⋯",
             description = model.t("更多操作", "More actions"),
             onClick = { expanded = true },
-            modifier = Modifier.size(36.dp).testTag("node-more-menu")
+            modifier = Modifier.testTag("node-more-menu")
         )
         LinearDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             actions.forEachIndexed { index, action ->
@@ -441,7 +441,7 @@ internal fun NodeAgentCard(
                         description = if (english) "More actions" else "更多操作",
                         onClick = { menu = true },
                         enabled = enabled,
-                        modifier = Modifier.size(32.dp).testTag("agent-menu-${agent.id}")
+                        modifier = Modifier.testTag("agent-menu-${agent.id}")
                     )
                     LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         menuContent { menu = false }
