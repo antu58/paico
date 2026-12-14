@@ -7,12 +7,13 @@ import { promisify, stripVTControlCharacters } from "node:util";
 import { agentConfiguration, agentEnv, engines, probe, proxyEnv, resolveAgent, validModel } from "./cloud-agents.mjs";
 
 // No shell, PTY, provider selection, argv or arbitrary stdin from the client.
-// Google's models-list command calls refreshAuth in browser-suppressed mode
-// with the OAuth method pinned below. Never start an interactive agent.
+// Gemini 0.73 gates manual OAuth on isInteractive(). --acp enables that
+// branch with pipes; the models subcommand exits before the ACP server or
+// prompt loop starts. Keep the ordinary catalog probe non-interactive.
 const commands = {
   copilot:["login"],cursor:["login"],kimi:["login"],
   codex: ["login", "--device-auth"], claude: ["auth", "login"],
-  gemini: ["models", "list", "--output-format", "json"],
+  gemini: ["--acp", "models", "list", "--output-format", "json"],
   agy: ["login", "--no-browser"], zcode: ["login", "--no-browser"]
 };
 const domains = {
@@ -63,7 +64,7 @@ const preferences={
   copilot:[[/mini|haiku|flash/i,/sonnet|^auto$/i],[/opus|codex|pro/i,/sonnet/i]],
   cursor:[[/^auto$/i,/mini|flash|haiku/i],[/opus|codex|pro/i,/sonnet|composer/i]],
   kimi:[[/flash|turbo|lite/i],[/thinking|reason|pro/i]],
-  codex:[[/sol/i,/mini/i,/balanced|chat/i],[/astra/i,/pro|codex|reason/i]],
+  codex:[[/\bsol\b/i,/mini/i,/balanced|chat/i],[/\bastra\b/i,/pro|codex|reason/i]],
   claude:[[/sonnet/i,/haiku/i],[/opus/i,/sonnet/i]],
   gemini:[[/flash(?!-lite)|balanced|standard/i,/flash/i],[/neon/i,/pro/i]],
   zcode:[[/balanced|standard|flash/i],[/flagship|pro|max|ultra|plus/i]]
@@ -92,8 +93,13 @@ export function personalAgent(user,engine,env=process.env,refresh=false){
   check(user,engine);
   return serial(user+":"+engine,()=>scanAgent(user,engine,env,refresh));
 }
-async function scanAgent(user,engine,env,refresh){
-  const location=await userLocation(user,engine,env);
+function cacheCatalog(home,entry){
+  if(!entry){catalogs.delete(home);return}
+  if(catalogs.size>=512)catalogs.delete(catalogs.keys().next().value);
+  catalogs.set(home,entry);
+}
+async function scanAgent(user,engine,env,refresh,stage){
+  const location=stage||await userLocation(user,engine,env);
   const executable=await resolveAgent(engine,location);
   if(!executable)return null;
   const sourceEnv=personalEnv(env);
@@ -103,8 +109,11 @@ async function scanAgent(user,engine,env,refresh){
   const cached=catalogs.get(home);
   const key=stamp+":"+createHash("sha256").update(JSON.stringify([...config.files])).digest("hex");
   let result=cached?.key===key&&Date.now()-cached.time<60000&&!refresh?cached.result:null;
+  let entry,issue;
   if(!result){
-    const {p,rawAgyFamilies}=await probe(engine,location,true,config,config.secrets,sourceEnv);
+    const discovery=await probe(engine,location,true,config,config.secrets,sourceEnv);
+    const {p,rawAgyFamilies}=discovery;
+    issue=discovery.issue;
     if(engine==="agy"&&p.available&&rawAgyFamilies){
       const models=[...rawAgyFamilies.values()].flatMap(family=>[...family.raw.values()]);
       const tmp=join(home,".paico-models-"+randomBytes(16).toString("hex"));
@@ -114,10 +123,10 @@ async function scanAgent(user,engine,env,refresh){
     const logged_in=p.available;
     if(!logged_in){p.models=[];p.default_model=p.default_thinking=""}
     result={agent:{...p,auth_kind:"cli_login",logged_in,recommended_chat:recommend(engine,p.models),recommended_exec:recommend(engine,p.models,true)},rawAgyFamilies};
-    if(catalogs.size>=512)catalogs.delete(catalogs.keys().next().value);
-    catalogs.set(home,{key,result,time:Date.now()});
+    if(!discovery.fromStatus&&issue!=="probe_timeout")entry={key,result,time:Date.now()};
+    if(!stage)cacheCatalog(home,entry);
   }
-  return {...result,location,executable,config,sourceEnv};
+  return {...result,location,executable,config,sourceEnv,entry,issue};
 }
 export async function probeUser(user,env=process.env,refresh=false){
   const entries=await Promise.all(engines.map(engine=>personalAgent(user,engine,env,refresh)));
@@ -134,8 +143,8 @@ function loopback(raw){
   const url=URL.parse(raw);
   if(url&&Number(url.port)>=1024&&!url.pathname.includes("//"))return url;
 }
-// HTTPS callbacks are never fetched. Only a code bound to the exact
-// provider endpoint advertised by the CLI may reach its stdin.
+// HTTPS callbacks are never fetched. Bind them to the exact provider
+// endpoint advertised by the CLI before forwarding anything to stdin.
 function httpsCallback(engine,raw){
   if(!raw?.startsWith("https://")||/[\x00-\x20\x7f#\\]/.test(raw))return;
   const url=URL.parse(raw);
@@ -189,21 +198,29 @@ async function ownsListener(pid,port){
   }
   return false;
 }
+function validateCallbackFields(params){
+  for(const [key,value] of params){
+    if(!["code","state","scope","authuser","prompt","hd","iss","session_state"].includes(key)||params.getAll(key).length!==1||/[\x00-\x1f\x7f]/.test(value))reject();
+  }
+}
 async function forward(s,value){
   const {redirect,httpsRedirect,state}=s.info;
   const code=/^[A-Za-z0-9_./~-]{6,2048}(?:#[A-Za-z0-9_-]{1,512})?$/;
   if(!redirect){
+    let input=value;
     if(httpsRedirect&&value.startsWith("https://")){
       const url=httpsCallback(s.engine,value);
       if(!url||url.origin+url.pathname!==httpsRedirect)reject();
       const params=url.searchParams;
-      if(params.getAll("code").length!==1||params.getAll("state").length>1)reject();
-      if(state!==null&&params.get("state")!==state)reject();
-      for(const [key,v] of params)if(/[\x00-\x1f\x7f]/.test(key+v))reject();
-      value=params.get("code");
+      validateCallbackFields(params);
+      if(params.get("state")!==state)reject();
+      value=params.get("code")||"";
+      // Agy accepts a full callback and can verify state itself. Preserve
+      // only validated OAuth fields; other CLIs expect just the decoded code.
+      if(s.engine!=="agy")input=value;
     }
     if(!code.test(value)||value.startsWith("/")||value.startsWith("-")||s.child.stdin.destroyed)reject();
-    s.child.stdin.end(value+"\n");
+    s.child.stdin.end(input+"\n");
     return;
   }
   const url=code.test(value)?new URL(redirect):loopback(value);
@@ -213,8 +230,8 @@ async function forward(s,value){
     if(state)url.searchParams.set("state",state);
   }
   const params=url.searchParams;
-  for(const name of params.keys())if(!["code","state","scope","authuser","prompt","hd","iss","session_state"].includes(name)||params.getAll(name).length!==1)reject();
-  if(!code.test(params.get("code")||"")||params.get("state")!==state||/[\x00-\x1f]/.test([...params.values()].join("")))reject();
+  validateCallbackFields(params);
+  if(!code.test(params.get("code")||"")||params.get("state")!==state)reject();
   if(!await ownsListener(s.child.pid,redirect.port).catch(()=>false)||s.status!=="pending")reject();
   await new Promise((resolve,reject)=>{
     const req=http.get({host:"127.0.0.1",port:redirect.port,path:redirect.pathname+url.search,headers:{Host:redirect.host},agent:false},res=>{
@@ -226,32 +243,52 @@ async function forward(s,value){
   });
 }
 
+// Diagnostics are an allowlist, never a sanitized copy of CLI output.
+function loginIssue(chunk){
+  if(/state mismatch|invalid (?:oauth )?state/i.test(chunk))return "state_mismatch";
+  if(/token exchange failed|exchang(?:e|ing) (?:the )?authorization code|invalid_grant|failed to authenticate with authorization code/i.test(chunk))return "token_exchange_failed";
+  if(/onboarding (?:incomplete|failed|not complete)|failed to onboard/i.test(chunk))return "onboarding_incomplete";
+}
+function warnLogin(s,stage,reason){
+  console.warn("cli_login",{engine:s.engine,stage,exit_code:s.child?.exitCode??null,reason});
+}
+
 export class LoginManager {
   sessions=new Map();
   constructor(env=process.env,ttl=300000){this.env=env;this.ttl=ttl}
   async finish(s,status){
     if(s.status!=="pending")return;
     clearTimeout(s.timer);clearTimeout(s.flush);
-    if(s.child.pid)try{process.kill(-s.child.pid,"SIGKILL")}catch{}
-    s.child.stdin.destroy();
+    if(s.child?.pid)try{process.kill(-s.child.pid,"SIGKILL")}catch{}
+    s.child?.stdin.destroy();
     delete s.info;
+    let stage="probe_unavailable",reason;
+    if(status==="expired")warnLogin(s,"timeout","login_timeout");
+    if(status==="failed")warnLogin(s,"exit",s.issue||"cli_exit");
     try{
       if(status==="completed"){
         if(s.engine==="zcode"&&validModel(s.loginModel)){
           const models=[{id:s.loginModel,is_default:true,supported_thinking_levels:[]}];
           await writeFile(join(s.stage.home,".paico-models.json"),JSON.stringify({models}),{mode:0o600,flag:"wx"});
         }
-        const config=await agentConfiguration(s.engine,s.stage,personalEnv(this.env));
-        const {p}=await probe(s.engine,s.stage,true,config,config.secrets,personalEnv(this.env));
-        if(!p.available)reject();
+        const account=await scanAgent(s.user,s.engine,this.env,true,s.stage);
+        if(!account?.agent.available){reason=s.issue||account?.issue||"probe_failed";reject()}
+        if(account.issue==="probe_timeout")warnLogin(s,"probe",account.issue);
+        stage="publish";
         // Never publish a partially authorized or canceled login. Preserve
         // the old account until the replacement has successfully signed in.
         const {home}=await userLocation(s.user,s.engine,this.env);
         catalogs.delete(home);
         await rm(home,{recursive:true,force:true});
         await rename(s.stage.home,home);
+        // Rename preserves the inode. Reuse the staged result only when
+        // credentials and executable still match, avoiding a second cold scan.
+        cacheCatalog(home,account.entry);
       }
-    }catch{status="failed"}
+    }catch{
+      warnLogin(s,stage,reason||(stage==="publish"?"publish_failed":"probe_failed"));
+      status="failed";
+    }
     await rm(s.stage.home,{recursive:true,force:true}).catch(()=>{});
     s.status=status;s.ready();
     delete s.child;delete s.stage;delete s.loginModel;
@@ -282,57 +319,74 @@ export class LoginManager {
         env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=join(dir,"selection.json");
       }
       if(engine==="gemini"){
+        env.GEMINI_FORCE_FILE_STORAGE="true";
         await privateDir(join(home,".gemini"));
         await writeFile(join(home,".gemini/settings.json"),JSON.stringify({security:{auth:{selectedType:"oauth-personal"}}}),{mode:0o600,flag:"wx"});
       }
-      const child=spawn(exe.file,commands[engine],{cwd:home,env,detached:true,stdio:"pipe"});
       const {promise,resolve:ready}=Promise.withResolvers();
-      const s={id,key,user,engine,stage:{...location,home},child,ready,promise,status:"pending",expires:Date.now()+this.ttl};
+      const s={id,key,user,engine,stage:{...location,home},ready,promise,status:"pending",expires:Date.now()+this.ttl};
       this.sessions.set(id,s);
-      const done=status=>serial(key,()=>this.finish(s,status));
-      s.timer=setTimeout(()=>done("expired"),this.ttl).unref();
-      let text="";
-      let storagePrompt="";
-      const collect=chunk=>{
-        if(s.status!=="pending")return;
-        // The headless build may request confirmation after the device grant.
-        // Answer only the file-storage prompt, in the private staging HOME.
-        if(engine==="copilot"&&s.info&&!child.stdin.writableEnded){
-          storagePrompt=stripVTControlCharacters((storagePrompt+chunk).slice(-1024));
-          if(/(?:store|save)[^\r\n]{0,100}(?:token|credentials)[^\r\n]{0,100}plain\s*text[^\r\n]*\?/i.test(storagePrompt)){
-            child.stdin.end("y\n");storagePrompt="";
-          }
-        }
-        if(s.info)return;
-        if(text.length+chunk.length>65536){child.stdout.pause();child.stderr.pause();done("failed");return}
-        text+=chunk;
-        clearTimeout(s.flush);
-        s.flush=setTimeout(()=>{
-          if(s.status!=="pending")return;
-          s.info=parseLogin(engine,text);
-          if(s.info){text="";ready()}
-        },80);
-      };
-      let last="";
-      child.stdout.setEncoding("utf8").on("data",chunk=>{
-        if(engine==="zcode"){
-          const lines=(last+chunk).split(/\r?\n/);
-          last=lines.pop().slice(-256);
-          for(const line of lines){
-            const match=stripVTControlCharacters(line).match(/^Model: (\S+)$/);
-            if(match&&validModel(match[1]))s.loginModel=match[1];
-          }
-        }
-        collect(chunk);
-      });
-      child.stderr.setEncoding("utf8").on("data",collect);
-      child.stdin.on("error",()=>{});
-      child.once("error",()=>done("failed"));
-      child.once("close",code=>done(Date.now()>=s.expires?"expired":code===0?"completed":"failed"));
+      s.timer=setTimeout(()=>serial(key,()=>this.finish(s,"expired")),this.ttl).unref();
+      this.launch(s,exe.file,env,commands[engine]);
       return s;
     });
     await Promise.race([s.promise,new Promise(r=>setTimeout(r,8000).unref())]);
     return this.view(s);
+  }
+  launch(s,file,env,args){
+    const {engine,ready}=s;
+    const done=status=>serial(s.key,()=>this.finish(s,status));
+    let child;
+    try{child=s.child=spawn(file,args,{cwd:s.stage.home,env,detached:true,stdio:"pipe"})}
+    catch{s.issue="spawn_failed";done("failed");return}
+    let text="";
+    let storagePrompt="";
+    const collect=chunk=>{
+      if(s.status!=="pending")return;
+      s.issue||=loginIssue(chunk);
+      // The headless build may request confirmation after the device grant.
+      // Answer only the file-storage prompt, in the private staging HOME.
+      if(engine==="copilot"&&s.info&&!child.stdin.writableEnded){
+        storagePrompt=stripVTControlCharacters((storagePrompt+chunk).slice(-1024));
+        if(/(?:store|save)[^\r\n]{0,100}(?:token|credentials)[^\r\n]{0,100}plain\s*text[^\r\n]*\?/i.test(storagePrompt)){
+          child.stdin.end("y\n");storagePrompt="";
+        }
+      }
+      if(s.info)return;
+      if(text.length+chunk.length>65536){child.stdout.pause();child.stderr.pause();s.issue="output_limit";done("failed");return}
+      text+=chunk;
+      clearTimeout(s.flush);
+      s.flush=setTimeout(()=>{
+        if(s.status!=="pending")return;
+        s.info=parseLogin(engine,text);
+        if(s.info){text="";ready()}
+      },80);
+    };
+    let last="";
+    child.stdout.setEncoding("utf8").on("data",chunk=>{
+      if(engine==="zcode"){
+        const lines=(last+chunk).split(/\r?\n/);
+        last=lines.pop().slice(-256);
+        for(const line of lines){
+          const match=stripVTControlCharacters(line).match(/^Model: (\S+)$/);
+          if(match&&validModel(match[1]))s.loginModel=match[1];
+        }
+      }
+      collect(chunk);
+    });
+    child.stderr.setEncoding("utf8").on("data",collect);
+    child.stdin.on("error",()=>{});
+    child.once("error",()=>{s.issue="spawn_failed";done("failed")});
+    child.once("close",code=>{
+      if(Date.now()>=s.expires)return done("expired");
+      // Older releases without --acp can authenticate on models list
+      // directly. Never retry after a URL was issued or a code submitted.
+      if(engine==="gemini"&&args[0]==="--acp"&&code>0&&!s.info&&!s.issue&&!parseLogin(engine,text)){
+        clearTimeout(s.flush);
+        return serial(s.key,()=>{if(s.status==="pending")this.launch(s,file,env,args.slice(1))});
+      }
+      done(code===0?"completed":"failed");
+    });
   }
   async view(s){
     const result={session_id:s.id,engine:s.engine,status:s.status,expires_at:new Date(s.expires).toISOString()};
@@ -361,6 +415,9 @@ export class LoginManager {
     const route=path.match(/^\/login\/([a-f0-9]{32})(?:\/(callback|cancel))?$/);
     const s=route&&this.sessions.get(route[1]);
     if(!s||s.user!==user||method!==(route[2]?"POST":"GET"))reject(404);
+    // A read can still return pending while a slow catalog probe holds the
+    // publication lock. Only callbacks and cancellation mutate the session.
+    if(!route[2])return this.view(s);
     await serial(s.key,async()=>{
       if(route[2]==="cancel")await this.finish(s,"canceled");
       if(route[2]==="callback"){

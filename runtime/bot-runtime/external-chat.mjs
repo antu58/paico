@@ -394,7 +394,8 @@ export async function externalChat(body,control,ctx){
     const location=account?.location??await agentLocation(sourceEnv),executable=account?.executable??await resolveAgent(engine,location);
     if(!executable)throw failure();
     const {files,secrets}=account?.config??await agentConfiguration(engine,location,sourceEnv);
-    const bin=await stageExecutable(executable,home,options);
+    const readOnly=[];
+    const bin=await stageExecutable(executable,home,{...options,location,readOnly});
     for(const [name,original] of files){
       if(engine==="gemini"&&name===".gemini/settings.json")continue;
       // Unattended turns may use the account login, never its plugins, hooks or other MCP servers.
@@ -407,7 +408,7 @@ export async function externalChat(body,control,ctx){
     }
     if(state)await copyHistory(engine,history,home,options);
     const filesList=await skillFiles(dir,body.skills);
-    const readOnly=await mountNativeSkills(engine,home,body.skills,filesList);
+    readOnly.push(...await mountNativeSkills(engine,home,body.skills,filesList));
     const tmp=await ensureDescendant(home,"tmp");
     const env=agentEnv(engine,home,[dirname(bin),"/usr/local/bin","/usr/bin","/bin",...(process.platform==="darwin"?["/opt/homebrew/bin"]:[])].join(delimiter),sourceEnv);
     Object.assign(env,{TMPDIR:tmp,XDG_CONFIG_HOME:join(home,".config"),XDG_CACHE_HOME:join(home,".cache"),XDG_DATA_HOME:join(home,".local","share")});

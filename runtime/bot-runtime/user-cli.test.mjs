@@ -45,6 +45,7 @@ if(engine==='codex'){
  console.log('https://accounts.google.com/o/oauth2/auth?state=abc');
  process.stdin.once('data',b=>{if(b.toString().trim()!=='4/test-once')process.exit(1);save('.gemini/oauth_creds.json',{refresh_token:'synthetic-session'});process.exit(0)});
 }else if(engine==='agy'){
+ if(process.argv[3]==='--status')process.exit(1);
  console.log('https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A5432%2F');
  setTimeout(()=>process.exit(1),5000);
 }else{console.log('https://evil.example.test/?access_token=synthetic-session');process.exit(1)}
@@ -59,7 +60,7 @@ async function setup(t,ttl){
  const call=(method,path,extra={},user_id=alice)=>manager.handle(method,path,{user_id,...extra});
  const start=engine=>call("POST","/login/start",{engine});
  const status=id=>call("GET","/login/"+id);
- async function completed(id){for(let i=0;i<90;i++){const s=await status(id);if(s.status!=="pending"){assert.equal(s.status,"completed");return s}await delay(40)}assert.fail("login timed out")}
+ async function completed(id){for(let i=0;i<320;i++){const s=await status(id);if(s.status!=="pending"){assert.equal(s.status,"completed");return s}await delay(40)}assert.fail("login timed out")}
  return {env,call,start,status,completed,manager};
 }
 
@@ -120,20 +121,26 @@ test("ZCode device polling uses the selected v2 model, no invented flags",async 
  const done=await completed(s.session_id);
  assert.deepEqual(done.recommended_exec,{engine:"zcode",model:"zai/glm-example",thinking:""});
 });
-async function setupAgy(t,redirect="https://antigravity.google/oauth-callback"){
+const agyCallback="https://antigravity.google/oauth-callback?state=fixture&code=4%2Ffixture-code&scope=openid";
+async function setupAgy(t,{redirect="https://antigravity.google/oauth-callback",input="4/fixture-code",slow=false}={}){
  const ctx=await setup(t);
  const {env}=ctx;
  await writeFile(join(env.CLOUD_AGENTS_DIR,"bin/agy"),`#!${process.execPath}
  const fs=require('fs');
- if(process.argv[2]==='--version'){console.log('fixture 2.0.0');process.exit(0)}
+ if(process.argv[2]==='--version'){console.log('agy 1.5.30');process.exit(0)}
+ if(process.argv.slice(2).join(' ')==='login --status'){
+   console.error('private-account@example.invalid');
+   process.exit(fs.existsSync('alternate-store')?0:1);
+ }
  if(process.argv[2]==='models'){
-   console.log(JSON.stringify({models:['gemini-4-neon-high','gemini-3-flash-low']}));
-   process.exit(0);
+   fs.appendFileSync('model-scans','m');
+   setTimeout(()=>console.log(JSON.stringify({models:['gemini-4-neon-high','gemini-3-flash-low']})),${slow?8250:0});
+   return;
  }
  if(process.argv.slice(2).join(' ')!=='login --no-browser')process.exit(1);
  console.log('https://accounts.google.com/o/oauth2/auth?state=fixture&redirect_uri=${encodeURIComponent(redirect)}');
  process.stdin.once('data',b=>{
-   if(b.toString()!=='4/fixture-code\\n')process.exit(1);
+   if(b.toString()!==${JSON.stringify(input+"\n")})process.exit(1);
    fs.mkdirSync('.gemini/antigravity-cli',{recursive:true});
    fs.writeFileSync('.gemini/antigravity-cli/antigravity-oauth-token','fixture-login');
    process.exit(0);
@@ -141,27 +148,31 @@ async function setupAgy(t,redirect="https://antigravity.google/oauth-callback"){
  `);
  return ctx;
 }
-test("Agy accepts only the advertised HTTPS callback and writes just its decoded code",async t=>{
- const {start,call,completed}=await setupAgy(t);
+test("Agy preserves the validated HTTPS callback and only scans a cold model catalog once",async t=>{
+ const {start,call,completed,status,env}=await setupAgy(t,{input:agyCallback,slow:true});
  const s=await start("agy");
  assert.equal(s.flow,"callback_url");
  const submit=callback=>call("POST","/login/"+s.session_id+"/callback",{callback});
- const url="https://antigravity.google/oauth-callback?state=fixture&code=4%2Ffixture-code&scope=openid";
+ const url=agyCallback;
  for(const bad of [
    url.replace("antigravity.google","antigravity.google.evil.test"),url.replace("antigravity.google","accounts.google.com"),
    url.replace("oauth-callback","other"),url.replace("oauth-callback","other/../oauth-callback"),
    url.replace("https:","http:"),url.replace("://","://evil@"),url+"#fragment",
    url.replace("state=fixture","state=other"),url.replace("state=fixture&",""),url+"&state=fixture",
    url.replace("code=","missing="),url+"&code=duplicate",url.replace("4%2F","--"),
-   url.replace("4%2F","4%0A"),url.replace("4%2F","4\n"),url+"&extra=%00"
+   url.replace("4%2F","4%0A"),url.replace("4%2F","4\n"),url+"&extra=%00",url+"&redirect=other",url+"&scope=other"
  ])await assert.rejects(submit(bad),{status:400});
  await submit(url);
+ await delay(400);
+ assert.equal((await status(s.session_id)).status,"pending");
+ const done=await completed(s.session_id);
  await assert.rejects(submit(url),{status:409});
- assert.equal((await completed(s.session_id)).logged_in_count,1);
+ assert.equal(done.logged_in_count,1);assert.equal(done.recommended_exec.model,"gemini-4-neon");
+ assert.equal(await readFile(join((await userLocation(alice,"agy",env)).home,"model-scans"),"utf8"),"m");
 });
 test("Agy ignores a redirect outside its provider allowlist",async t=>{
  const endpoint="https://other.invalid/oauth-callback";
- const {start,call}=await setupAgy(t,endpoint);
+ const {start,call}=await setupAgy(t,{redirect:endpoint});
  const s=await start("agy");
  await assert.rejects(call("POST","/login/"+s.session_id+"/callback",{callback:endpoint+"?state=fixture&code=4/fixture-code"}),{status:400});
 });
@@ -179,7 +190,100 @@ test("Agy accepts a bare code and personal families survive canceled replacement
  assert.ok(argumentsFor(done.recommended_exec,"","fixture","",account.rawAgyFamilies).includes("gemini-4-neon-high"));
  assert.equal((await personalAgent(bob,"agy",env)).agent.models.length,0);
 });
-test("Google one-time code uses stdin, no CLI input or arbitrary command",async t=>{
+test("Agy personal status is checked afresh without a file; compatible tokens are redacted and invalidate cache",async t=>{
+ const {env}=await setupAgy(t);
+ const {home}=await userLocation(alice,"agy",env);
+ const scan=()=>personalAgent(alice,"agy",env);
+ assert.equal((await scan()).agent.logged_in,false);
+ const alternate=join(home,"alternate-store");
+ await writeFile(alternate,"fixture");
+ const account=await scan();
+ assert.equal(account.agent.logged_in,true);assert.equal(account.agent.models.length,2);
+ assert.ok(!JSON.stringify(account.agent).includes("private-account"));
+ await rm(alternate);assert.equal((await scan()).agent.logged_in,false);
+ for(const [dir,name] of [[".gemini/antigravity-cli","jetski-standalone-oauth-token"],[".config/antigravity","antigravity-oauth-token"]]){
+   await mkdir(join(home,dir),{recursive:true});
+   const file=join(home,dir,name);
+   await writeFile(file,JSON.stringify({refresh_token:"fixture-private"}));
+   const result=await scan();
+   assert.ok(result.agent.logged_in&&result.config.secrets.has("fixture-private"));
+   await rm(file);assert.equal((await scan()).agent.logged_in,false);
+ }
+});
+
+test("login failures emit only safe enums, never child output, user, credential, callback or path",async t=>{
+ const logs=[];
+ t.mock.method(console,"warn",(...args)=>logs.push(args));
+ const {env,start,call,status}=await setup(t);
+ const file=join(env.CLOUD_AGENTS_DIR,"bin/agy");
+ for(const [message,exit,stage,reason] of [
+   ["OAuth token exchange failed",9,"exit","token_exchange_failed"],
+   ["oauth callback state mismatch",1,"exit","state_mismatch"],
+   ["onboarding incomplete",1,"exit","onboarding_incomplete"],
+   ["unknown",0,"probe_unavailable","no_token_file"],
+   ["publish",0,"publish","publish_failed"]
+ ]){
+   await writeFile(file,`#!${process.execPath}
+   if(process.argv[2]==='--version'){console.log('agy 1.5.30');process.exit(0)}
+   if(process.argv[3]==='--status')process.exit(1);
+   if(process.argv[2]==='models'){console.log('gemini-4-neon');process.exit(0)}
+   console.log('https://accounts.google.com/o/oauth2/auth?state=fixture&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback');
+   process.stdin.once('data',b=>{
+     console.error('${message}',b.toString(),process.cwd(),'access_token=private-fixture secret=private-value');
+     if('${stage}'==='publish'){
+       const fs=require('fs');fs.mkdirSync('.gemini');fs.writeFileSync('.gemini/oauth_creds.json',JSON.stringify({refresh_token:'fixture-private'}));
+     }
+     process.exit(${exit});
+   });`);
+   const s=await start("agy");
+   if(stage==="publish"){
+     const {home}=await userLocation(alice,"agy",env);
+     await rm(home,{recursive:true});await symlink(env.CLOUD_AGENTS_DIR,home);
+   }
+   await call("POST","/login/"+s.session_id+"/callback",{callback:agyCallback});
+   for(let i=0;i<60&&(await status(s.session_id)).status==="pending";i++)await delay(30);
+   assert.equal((await status(s.session_id)).status,"failed");
+   assert.ok(!/https?:|fixture|secret|private-value|accounts\.google|oauth-callback|[a-f0-9]{32}/i.test(JSON.stringify(logs)));
+   assert.deepEqual(logs.splice(0),[["cli_login",{engine:"agy",stage,exit_code:exit,reason}]]);
+ }
+});
+
+test("Agy reports a cold probe timeout without discarding valid credentials",async t=>{
+ const {env,start,call,completed}=await setupAgy(t,{slow:true});
+ const logs=[];t.mock.method(console,"warn",(...args)=>logs.push(args));
+ const original=setTimeout;
+ t.mock.method(globalThis,"setTimeout",(fn,ms,...args)=>original(fn,ms===20000?100:ms,...args));
+ const s=await start("agy");
+ await call("POST","/login/"+s.session_id+"/callback",{callback:"4/fixture-code"});
+ const done=await completed(s.session_id);
+ assert.equal(done.logged_in_count,1);assert.equal(done.recommended_exec,null);
+ assert.deepEqual(logs,[["cli_login",{engine:"agy",stage:"probe",exit_code:0,reason:"probe_timeout"}]]);
+ assert.equal((await personalAgent(alice,"agy",env)).agent.logged_in,true);
+});
+
+test("Gemini 0.73 uses manual OAuth via --acp models list, not the anonymous static catalog or a prompt",async t=>{
+ const {env,start,call,completed}=await setup(t);
+ await writeFile(join(env.CLOUD_AGENTS_DIR,"bin/gemini"),`#!${process.execPath}
+ const fs=require('fs'),args=process.argv.slice(2).join(' ');
+ if(args==='--version'){console.log('0.73.0');process.exit(0)}
+ if(args==='models list --output-format json'){
+   console.log(JSON.stringify(['gemini-3-flash','gemini-3-pro','gemini-3-flash-lite','gemini-3-preview'].map(modelId=>({modelId}))));process.exit(0);
+ }
+ if(args!=='--acp models list --output-format json'||process.env.NO_BROWSER!=='true'||process.env.GEMINI_FORCE_FILE_STORAGE!=='true')process.exit(2);
+ if(JSON.parse(fs.readFileSync('.gemini/settings.json')).security.auth.selectedType!=='oauth-personal')process.exit(3);
+ console.log('https://accounts.google.com/o/oauth2/auth?state=fixture&code_challenge=fixture');
+ process.stdin.once('data',b=>{
+   if(b.toString()!=='4/test-once\\n')process.exit(4);
+   fs.writeFileSync('.gemini/oauth_creds.json',JSON.stringify({refresh_token:'synthetic-session'}));
+ });`);
+ const s=await start("gemini");assert.equal(s.flow,"callback_url");
+ await call("POST","/login/"+s.session_id+"/callback",{callback:"4/test-once"});
+ const done=await completed(s.session_id),agent=done.available_engines.find(e=>e.engine==="gemini");
+ assert.equal(agent.version,"0.73.0");assert.equal(agent.models.length,4);
+ assert.equal(done.recommended_chat.model,"gemini-3-flash");assert.equal(done.recommended_exec.model,"gemini-3-pro");
+});
+
+test("legacy Google one-time code uses stdin, no CLI input or arbitrary command",async t=>{
  const {call,start,completed}=await setup(t);
  const s=await start("gemini");const path="/login/"+s.session_id+"/callback";
  await assert.rejects(call("POST",path,{callback:"--help; sh"}));
@@ -189,6 +293,7 @@ test("Google one-time code uses stdin, no CLI input or arbitrary command",async 
  assert.deepEqual(argumentsFor({engine:"gemini",model:"gemini-3-pro"},"","--test"),["--output-format","stream-json","--model","gemini-3-pro","--prompt=--test"]);
 });
 test("cancel, supersede and expiry kill login groups; no traversal or symlink",async t=>{
+ const logs=[];t.mock.method(console,"warn",(...args)=>logs.push(args));
  const {env,start,call,status,manager}=await setup(t,900);
  for(const bad of ["../../escape",alice+"/../",alice.toUpperCase(),"a",[alice]])await assert.rejects(userLocation(bad,"agy",env));
  for(const bad of ["../codex","pi","__proto__","bash"])await assert.rejects(start(bad));
@@ -200,9 +305,26 @@ test("cancel, supersede and expiry kill login groups; no traversal or symlink",a
  const third=await start("agy"),child=manager.sessions.get(third.session_id).child;await delay(950);
  assert.equal((await status(third.session_id)).status,"expired");
  assert.ok(child.signalCode);
+ assert.deepEqual(logs,[["cli_login",{engine:"agy",stage:"timeout",exit_code:null,reason:"login_timeout"}]]);
  await symlink(join(env.SKIFF_USER_CLI_HOMES_DIR,alice),join(env.SKIFF_USER_CLI_HOMES_DIR,bob));
  await assert.rejects(userLocation(bob,"agy",env));
 });
+test("Codex 0.177.4 selects the newest observed Astra/Sol and invalidates changed model caches",async t=>{
+ const {env}=await setup(t);
+ const {home}=await userLocation(alice,"codex",env);
+ await mkdir(join(home,".codex"));
+ await writeFile(join(home,".codex/auth.json"),JSON.stringify({tokens:{access_token:"synthetic-session"}}));
+ const cache=join(home,".codex/models_cache.json");
+ const models=["gpt-6.1-astra","gpt-5.10-sol","gpt-6.2-sol","gpt-6.3-astra","gpt-6.4-mini","zz-astral","zz-solar"].map(slug=>({slug}));
+ await writeFile(cache,JSON.stringify({models}));
+ const scan=async()=> (await personalAgent(alice,"codex",env)).agent;
+ const first=await scan();
+ assert.equal(first.recommended_exec.model,"gpt-6.3-astra");assert.equal(first.recommended_chat.model,"gpt-6.2-sol");
+ await writeFile(cache,JSON.stringify({models:[...models,{slug:"gpt-6.10-astra"},{slug:"gpt-6.11-sol"}]}));
+ const next=await scan();
+ assert.equal(next.recommended_exec.model,"gpt-6.10-astra");assert.equal(next.recommended_chat.model,"gpt-6.11-sol");
+});
+
 test("rank only observed models and efforts, including sparse and empty families",()=>{
  for(const [engine,chat,strong] of [["codex","gpt-6.2-sol","gpt-6.3-astra"],["claude","sonnet","opus"],["agy","gemini-flash","gemini-4-neon"],["gemini","gemini-3-flash","gemini-3-pro"],["zcode","balanced","flagship"]]){
   const models=[{id:strong,supported_thinking_levels:["low","xhigh"]},{id:chat,is_default:true,supported_thinking_levels:["medium","high"]}];

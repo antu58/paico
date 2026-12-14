@@ -1,10 +1,11 @@
 import test from "node:test";
 import {externalPrompt} from "./external-chat.mjs";
+import {stageExecutable} from "./external-cli.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile, lstat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile, lstat, symlink, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -57,6 +58,15 @@ const emit=text=>{
     else {assert.equal(fs.existsSync(path.join(home,config[k])),false);assert.equal(process.env[envKeys[k]],undefined)}
   }
   for(const f of [other,path.join(agents,"home",config[engine]),path.join(cwd,"..",".skiff-turn-capability")])assert.throws(()=>fs.readFileSync(f));
+  if(engine==="codex"){
+    const install=path.join(agents,"bin",".cli-codex-test");
+    assert.equal(process.argv[1],path.join(install,"bin","codex"));
+    assert.equal(fs.existsSync(path.join(home,".skiff-cli")),false);
+    const helper=path.join(install,"bin","codex-code-mode-host");
+    assert.throws(()=>fs.writeFileSync(helper,"changed"));
+    assert.throws(()=>fs.readFileSync(path.join(install,"linked-login")));
+    assert.equal(require("node:child_process").execFileSync("codex-code-mode-host",[],{encoding:"utf8"}),"host ready");
+  }
   let mcpURL,mcpToken,mcp;
   {
     if(engine==="zcode"){
@@ -395,6 +405,28 @@ if(process.argv[2]==="models"){
   assert.ok(!/private-fixture-state|fixture-once|account-only-secret|synthetic-operator|accounts\.google/.test(log));
 });
 
+test("only managed bin installations bypass copying and user quota",async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),"paico-install-")));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const home=join(dir,"turn"),root=join(dir,"bin"),location={dir,home:join(dir,"home")};
+  await mkdir(home);
+  const bytes=[],readOnly=[],options={location,readOnly,checkQuota:n=>bytes.push(n),checkAbort:()=>{}};
+  const file=join(root,"codex"),resolved=join(root,".cli-codex-test/bin/codex");
+  await put(resolved,"fixture",0o700);await truncate(resolved,300<<20);await symlink(resolved,file);
+  assert.equal(await stageExecutable({file,resolved},home,options),resolved);
+  assert.deepEqual(readOnly,[root]);assert.deepEqual(bytes,[]);
+  assert.equal(await exists(join(home,".skiff-cli")),false);
+  const outside=join(dir,"bin-other/tool");await put(outside,"tool",0o700);
+  const link=join(root,"tool");await symlink(outside,link);readOnly.length=0;
+  assert.equal(await stageExecutable({file:link,resolved:await realpath(link)},home,options),join(home,".skiff-cli/tool"));
+  assert.deepEqual(readOnly,[]);assert.deepEqual(bytes,[4]);
+  await rm(join(home,".skiff-cli"),{recursive:true});
+  await symlink(root,location.home);
+  const tiny=join(root,"tiny");await put(tiny,"tiny",0o700);
+  assert.equal(await stageExecutable({file:tiny,resolved:tiny},home,options),join(home,".skiff-cli/tiny"));
+  assert.deepEqual(readOnly,[]);
+});
+
 test("member chat isolates native engines, bridges authorized tools, continues, streams, cancels and stages", {timeout:60000},async()=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"skiff-external-chat-")));
   const root=join(base,"workspaces"),agents=join(base,"cloud-agents"),other=join(root,"d".repeat(32),"private.txt");
@@ -441,7 +473,16 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   await put(other,"other tenant");
   for(const engine of Object.keys(config)){
     await put(join(agents,"home",config[engine]),engine==="agy"?engine+"-login-private":JSON.stringify({access_token:engine+"-login-private"}));
-    await put(join(agents,"bin",engine),fake(engine,other,agents,callbackURL),0o700);
+    const file=join(agents,"bin",engine);
+    if(engine==="codex"){
+      const install=join(agents,"bin",".cli-codex-test");
+      await put(join(install,"bin/codex"),fake(engine,other,agents,callbackURL),0o700);
+      await put(join(install,"bin/codex-code-mode-host"),`#!/bin/sh\nexec "$(dirname "$0")/codex-exec-server"\n`,0o700);
+      await put(join(install,"bin/codex-exec-server"),`#!/bin/sh\ncat "$(dirname "$0")/../codex-resources/message"\n`,0o700);
+      await put(join(install,"codex-resources/message"),"host ready");
+      await symlink(join(agents,"home",config.codex),join(install,"linked-login"));
+      await symlink(".cli-codex-test/bin/codex",file);
+    }else await put(file,fake(engine,other,agents,callbackURL),0o700);
   }
   const env={...process.env,PATH:join(agents,"bin")+":"+process.env.PATH,WORKSPACE_ROOT:root,CLOUD_AGENTS_DIR:agents,BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callbackURL,BOT_RUNTIME_PORT:new URL(runtimeURL).port,BOT_RUNTIME_TURN_SECONDS:"20",DATABASE_URL:"database-private",REDIS_PASSWORD:"redis-private",FILE_ACCESS_KEY:"file-private",...proxyEnv};
   for(const [key,value] of Object.entries(envKeys))env[value]=key+"-api-private";

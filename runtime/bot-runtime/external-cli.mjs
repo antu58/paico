@@ -29,8 +29,8 @@ export async function infoAt(root,rel){
     if(i===parts.length-1)return info;
   }
 }
-// Files under the operator's installation and the worker's session state are
-// copied, not mounted into another tenant. No external symlinks, devices,
+// Non-managed installations and the worker's session state are copied,
+// not mounted into another tenant. No external symlinks, devices,
 // sockets, or inherited hard links become accessible through the copy.
 export async function copyTree(source,dest,{checkQuota,checkAbort,links=false,maxBytes=512<<20}){
   const entries=[];
@@ -78,10 +78,34 @@ function npmPackage(path){
   if(i<0||!parts[i+1])return "";
   return parts.slice(0,i+(parts[i+1].startsWith("@")?3:2)).join("/");
 }
+// Only the operator-managed bin tree is an installation. Never grant its
+// parent, a symlinked bin, a credential HOME, or an external symlink target.
+async function installationRoot(location,executable){
+  if(!location?.dir||!isAbsolute(location.dir))return;
+  const dir=await realpath(location.dir).catch(error=>{if(!missing(error))throw error});
+  if(!dir||dir==="/")return;
+  const root=join(dir,"bin");
+  if(!pathInside(root,executable)||executable===root)return;
+  if(await realpath(root)!==root||!(await lstat(root)).isDirectory())return;
+  const privateRoots=[location.home,join(dir,"home"),process.env.SKIFF_USER_CLI_HOMES_DIR||"/data/user-cli-homes",
+    process.env.SKIFF_USER_TOOL_HOMES_DIR||"/data/user-tool-homes",process.env.WORKSPACE_ROOT||"/data/bot-workspaces"];
+  for(const path of privateRoots){
+    const privateRoot=await realpath(path).catch(error=>{if(missing(error))return path;throw error});
+    if(pathInside(root,privateRoot)||pathInside(privateRoot,root))return;
+  }
+  const names=await readdir(root);
+  if(names.some(name=>["home","user-cli-homes","user-tool-homes",".ssh",".codex",".gemini",".claude",".env"].includes(name)))return;
+  return root;
+}
 export async function stageExecutable(executable,home,options){
   // The system image is already read-only and contains no tenant data.
   const system=process.platform==="darwin"?["/usr/bin","/bin","/opt/homebrew/Cellar","/opt/homebrew/bin"]:["/usr/bin","/usr/local/bin","/usr/local/lib/node_modules","/bin"];
   if(system.some(dir=>pathInside(dir,executable.resolved)))return executable.resolved;
+  const root=await installationRoot(options.location,executable.resolved);
+  if(root){
+    options.readOnly.push(root);
+    return executable.resolved;
+  }
   const install=join(home,".skiff-cli");
   const pkg=npmPackage(executable.resolved);
   if(pkg){
@@ -172,7 +196,10 @@ export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
 export function sandbox(executable,args,{workspace,home,readOnly,workspaceReadOnly=false}){
   if(process.platform==="linux"){
     const helper=fileURLToPath(new URL("./external-sandbox",import.meta.url));
-    return [helper,[workspaceReadOnly?"ro":"rw",workspace,"rw",home,...readOnly.flatMap(path=>["ro",path]),"--",executable,...args]];
+    // Landlock's ro lacks EXECUTE. Only the installation containing the
+    // resolved binary gets rx (read + execute, never write); skills stay ro.
+    const grants=readOnly.flatMap(path=>[pathInside(path,executable)?"rx":"ro",path]);
+    return [helper,[workspaceReadOnly?"ro":"rw",workspace,"rw",home,...grants,"--",executable,...args]];
   }
   if(process.platform==="darwin"){
     // Local development parity. The production image uses Linux Landlock.
