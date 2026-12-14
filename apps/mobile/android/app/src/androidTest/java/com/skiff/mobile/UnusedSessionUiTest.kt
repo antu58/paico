@@ -48,6 +48,39 @@ class UnusedSessionUiTest {
         captureUxScreenshot("unused-$scene")
     }
 
+    @Test fun blankComposerNeverResumesAndOldHistoryIsTheDefault() {
+        val model = open(PreviewEndpoint(true))
+        compose.runOnIdle {
+            model.closeSessionTab(Selection("bot-2", "s-5"))
+            model.openChat("bot-2")
+        }
+        ready(model) { model.selection == Selection("bot-2", "s-schedule-1") }
+        assertNull(model.activeSessionDraft)
+        compose.runOnIdle { model.openNewConversation("bot-2") }
+        val blank = model.selection
+        val marker = if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+            hasTestTag("member-row-bot-2") and hasText("Draft") else hasText("Draft")
+        val input = compose.onNodeWithTag("composer-input")
+        input.performTextReplacement("   ")
+        compose.onAllNodes(marker).assertCountEquals(0)
+        assertNull(model.resumableChat("bot-2"))
+        shot("blank-dark")
+        compose.runOnIdle { model.selectBot("bot-1"); model.selectBot("bot-2") }
+        assertNull(model.sessionDraft(blank))
+        assertEquals("s-schedule-1", model.selection.conversation)
+        compose.runOnIdle { model.changeAppearance(Appearance.light); model.addConversation() }
+        val draft = model.selection
+        input.performTextReplacement("x")
+        assertEquals(draft, model.resumableChat("bot-2"))
+        compose.onAllNodes(marker).onFirst().assertExists()
+        shot("typed-light")
+        compose.runOnIdle { model.selectBot("bot-1"); model.selectBot("bot-2") }
+        assertEquals(draft, model.selection)
+        input.performTextClearance()
+        compose.onAllNodes(marker).assertCountEquals(0)
+        assertNull(model.resumableChat("bot-2"))
+    }
+
     @Test fun allEntrancesReuseLocalDraftAndFirstSendPromotesThenQueues() {
         val preview = PreviewEndpoint(true, chatDelayMillis = 120_000)
         val model = open(preview)
@@ -55,8 +88,8 @@ class UnusedSessionUiTest {
         val input = compose.onNodeWithTag("composer-input")
         val history = model.book.sessions.map { it.id }.toSet()
         compose.runOnIdle { model.openChat("secretary") }
-        compose.onNodeWithTag("chat-composer").assertDoesNotExist()
-        compose.onNodeWithTag("guide-new-chat").performClick()
+        compose.onNodeWithTag("chat-composer").assertExists()
+        assertNull(model.resumableChat("secretary"))
         ready(model) { model.activeSessionDraft != null }
         val first = model.selection
         assertTrue(first.conversation.matches(Regex("[0-9a-f]{32}")))
@@ -286,6 +319,7 @@ class UnusedSessionUiTest {
             val attached = model.selection
             compose.runOnIdle { model.addAttachments(listOf(uri(valid))) }
             ready(model) { model.activeSessionDraft == null && model.drafts(attached.conversation).singleOrNull()?.attachment != null }
+            assertEquals(attached, model.pendingNewChat(attached.bot))
             compose.onNodeWithTag("composer-send").performClick()
             ready(model) { model.book.sessions.any { it.id == attached.conversation && it.messages.any { m -> m.attachments.isNotEmpty() } } }
             assertEquals(attached.conversation, posts.last().second.str("session_id"))

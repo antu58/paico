@@ -153,19 +153,15 @@ class AuditClosureTest {
         assertEquals(before, repo.connectors("bot-1"))
     }
 
-    @Test fun deletionFlagsAndExpiryUseSameOrderingAtBoundary() {
+    @Test fun deletionFlagsAndStableOrderingForOldMessages() {
         val now = Instant.parse("2026-12-06T00:00:00Z")
-        val expires = now.plusSeconds(2)
-        val ordinary = Conversation("b", "bot", lastMessageAt = expires.minusSeconds(86400).toString())
+        val ordinary = Conversation("b", "bot", lastMessageAt = now.minusSeconds(180000).toString())
         val equal = ordinary.copy(id = "a", updatedAt = now.minusSeconds(2).toString())
         val deleting = Attachment("d", "draft", "text/plain", 1, "file", "/api/v1/attachments/d/content", deleting = true)
         assertTrue(ordinary.copy(draft_attachments = listOf(deleting)).needsDeleteConfirmation)
         assertTrue(ordinary.copy(messages = listOf(Message("user", "", attachment_count = 1))).needsDeleteConfirmation)
         assertFalse(ordinary.needsDeleteConfirmation)
-        assertEquals(expires, nextConversationExpiry(listOf(ordinary, equal), now))
-        assertEquals(listOf("a", "b"), visibleConversations(listOf(ordinary, equal), now).map { it.id })
-        assertTrue(visibleConversations(listOf(ordinary, equal), expires.plusMillis(1)).isEmpty())
-        assertNull(nextConversationExpiry(listOf(ordinary), expires.plusMillis(1)))
+        assertEquals(listOf("a", "b"), visibleConversations(listOf(ordinary, equal)).map { it.id })
     }
 
     @Test fun markdownParsesBlocksAndOnlyAllowsSafeWebLinks() {

@@ -528,12 +528,12 @@ final class SkiffUITests: XCTestCase {
             XCTAssertEqual(secretary.label, zh ? "艾拉" : "Ella")
             XCTAssertEqual(manager.value as? String, expanded)
             XCTAssertEqual(manager.label, zh ? "项目助手" : "Project assistant")
-            XCTAssertEqual(oldOnly.value as? String, zh ? "新建会话" : "New conversation")
+            XCTAssertEqual(oldOnly.value as? String, expanded)
             // The right-side iPad empty guide legitimately has a New chat action.
             // Only the removed sidebar placeholder is forbidden.
             let newChatActions = app.buttons.matching(NSPredicate(format: "label == %@", zh ? "新会话" : "New chat"))
             XCTAssertFalse(newChatActions.allElementsBoundByIndex.contains { $0.frame.midX <= pen.frame.maxX })
-            XCTAssertFalse(thread("old").exists)
+            XCTAssertTrue(thread("old").exists)
             for (id, label) in statuses {
                 let session = thread(id)
                 XCTAssertTrue(session.exists, id)
@@ -579,6 +579,7 @@ final class SkiffUITests: XCTestCase {
             let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
             XCTAssertTrue(composer.waitForExistence(timeout: 8))
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8), "Pen must focus the composer without another tap")
+            if !phone { XCTAssertFalse(manager.label.contains(zh ? "草稿" : "Draft")) }
             composer.typeText("Draft")
             let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-tablet-tab-"))
             if phone {
@@ -1298,7 +1299,7 @@ final class SkiffUITests: XCTestCase {
             } else {
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-recent"].waitForExistence(timeout: 8))
                 XCTAssertFalse(app.buttons["skiff-tablet-tab-preview-other"].exists)
-                XCTAssertFalse(app.buttons["skiff-tablet-tab-preview-history"].exists)
+                XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-history"].exists)
                 app.buttons["skiff-sidebar-session-preview-other"].tap()
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-other"].waitForExistence(timeout: 8))
                 XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-other-unread"].exists)
@@ -3416,7 +3417,7 @@ final class GlobalSearchUITests: XCTestCase {
                     "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
                 app.launch()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-                XCTAssertFalse(app.buttons["skiff-sidebar-session-preview-search-history"].exists)
+                XCTAssertTrue(app.buttons["skiff-sidebar-session-preview-search-history"].exists)
                 if !phone && zh && theme == "light" {
                     app.typeKey("k", modifierFlags: .command)
                     let scope = app.descendants(matching: .any).matching(identifier: "skiff-search-scope").firstMatch

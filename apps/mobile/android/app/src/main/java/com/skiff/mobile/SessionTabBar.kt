@@ -92,10 +92,10 @@ internal fun SidebarStatusGlyph(
  */
 @Composable
 internal fun SessionTabBar(
-    model: AppModel, member: Bot, details: Boolean, now: java.time.Instant,
+    model: AppModel, member: Bot, details: Boolean,
     onSelect: (Selection) -> Unit, onClose: (Selection) -> Unit, onDetails: () -> Unit
 ) {
-    val tabs = model.sessionTabs(now)
+    val tabs = model.sessionTabs
     val sessions = model.book.sessions.associateBy { it.id }
     val listState = rememberLazyListState()
     val viewportWidth by remember { derivedStateOf { listState.layoutInfo.viewportSize.width } }
@@ -166,7 +166,7 @@ internal fun SessionTabBar(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    if (draft != null || model.pendingNewChat(tab.bot) == tab) model.t("草稿", "Draft") else sessionTitle(model, session),
+                                    if (model.hasDraftContent(tab)) model.t("草稿", "Draft") else sessionTitle(model, session),
                                     Modifier.weight(1f, fill = false),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

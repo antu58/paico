@@ -350,7 +350,10 @@ class SessionTabsUiTest {
             assertTrue(model.book.sessions.any { it.id == id })
         }
 
-        open("secretary")
+        compose.runOnIdle {
+            model.openChat("secretary")
+            model.closeSessionTab(model.selection)
+        }
         compose.onNodeWithTag("chat-composer").assertDoesNotExist()
         compose.onNodeWithTag("guide-new-chat").assertIsDisplayed()
         fun guideShot(name: String) {

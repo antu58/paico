@@ -166,18 +166,14 @@ class AuditClosureUiTest {
 }
 
 @RunWith(AndroidJUnit4::class)
-class ConversationExpiryUiTest {
+class ConversationHistoryUiTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun expiryTriggersLocalCompositionWithoutAnyNetworking() {
-        val session = Conversation("local", "b", lastMessageAt = Instant.now().minusSeconds(86400).plusSeconds(3).toString())
+    @Test fun oldHistoryFillsFourShortcutsWithoutAnyNetworking() {
+        val sessions = (1..6).map { Conversation("local-$it", "b", lastMessageAt = Instant.now().minusSeconds(90000L * it).toString()) }
         compose.setContent {
-            val now = rememberConversationTime(listOf(session), true)
-            if (visibleConversations(listOf(session), now).isNotEmpty()) Text("Recently read")
-            else Text("Expired")
+            Text(visibleConversations(sessions.reversed()).joinToString { it.id })
         }
-        compose.onNodeWithText("Recently read").assertExists()
-        compose.waitUntil(7_000) { compose.onAllNodesWithText("Expired").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Expired").assertExists()
+        compose.onNodeWithText("local-1, local-2, local-3, local-4").assertExists()
     }
 }

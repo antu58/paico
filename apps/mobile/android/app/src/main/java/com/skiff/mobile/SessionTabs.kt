@@ -1,7 +1,6 @@
 package com.skiff.mobile
 
 import androidx.compose.ui.graphics.Color
-import java.time.Instant
 
 /** Tablet tabs and member shortcuts share one in-memory visibility policy. */
 internal data class SessionTabs(val entries: List<Selection> = emptyList(), val active: Selection? = null) {
@@ -26,14 +25,17 @@ internal data class SessionShelf(
         val ids = sessions.map { it.id }.toSet()
         return SessionShelf(hidden.intersect(ids), reopened.intersect(ids))
     }
-    fun listCandidates(sessions: List<Conversation>) = sessions.filterNot { it.id in hidden }
-    fun visible(sessions: List<Conversation>, bot: String, now: Instant = Instant.now()): List<Conversation> {
-        val candidates = listCandidates(sessions).filter { it.botId == bot }
-        return (visibleConversations(candidates, now) + candidates.filter { it.id in reopened })
-            .distinctBy { it.id }.sortedWith(conversationOrder)
+    fun listCandidates(sessions: List<Conversation>) = sessions.filter {
+        it.id !in hidden && (it.closedAt.isEmpty() || it.id in reopened)
     }
-    fun tabs(sessions: List<Conversation>, selection: Selection, now: Instant = Instant.now()): SessionTabs {
-        val entries = visible(sessions, selection.bot, now).map { Selection(it.botId, it.id) }
+    fun visible(
+        sessions: List<Conversation>, bot: String, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
+    ): List<Conversation> = visibleConversations(listCandidates(sessions.filter { it.botId == bot }), draftIds, reservedDrafts)
+
+    fun tabs(
+        sessions: List<Conversation>, selection: Selection, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
+    ): SessionTabs {
+        val entries = visible(sessions, selection.bot, draftIds, reservedDrafts).map { Selection(it.botId, it.id) }
         return SessionTabs(entries, selection.takeIf { it in entries })
     }
 }
@@ -53,6 +55,8 @@ internal data class NewSessionDraft(
     val submittedText: String? = null
 ) {
     val selection get() = Selection(key.botId, draftSessionId)
+    fun hasContent(hasAttachments: Boolean) = text.isNotBlank() || hasAttachments
+    fun discardOnLeave(hasAttachments: Boolean) = !submitting && !hasContent(hasAttachments)
     // A render-only value, never inserted into SessionBook or Workspace.
     fun render() = Conversation(id = draftSessionId, botId = key.botId, updatedAt = "")
     fun edit(value: String) = if (submitting || value == text) this

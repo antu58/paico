@@ -1439,7 +1439,7 @@ final class AppState: ObservableObject {
         recommendedSkillsLoaded = false
         installingRecommendedSkillID = nil
         collapsedConversations = [:]
-        revealedConversationDates = [:]
+        revealedClosedConversations = []
         pendingNotificationActions = []; deletingBotIDs = []; deletedBotIDs = []; showsNotificationCenter = false
         toastTask?.cancel(); toastTask = nil; operationToasts = []
         projectHistoryRevision = 0
@@ -1933,22 +1933,33 @@ final class AppState: ObservableObject {
     // Uploading the first attachment creates a real server row before the first message.
     private var attachmentShellByBot: [String: String] = [:]
     private var lastEditedHistory: [String: String] = [:]
+    private func hasDraftText(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    func hasDraftContent(_ id: String?) -> Bool {
+        hasDraftText(draftText(for: id)) || !drafts(for: id).isEmpty
+    }
+    func initialChat(for botID: String) -> String? {
+        resumableChat(botID) ?? sidebarConversations(for: botID).first?.id ?? newChat(botID)
+    }
     func resumableChat(_ botID: String) -> String? {
         if let draft = pendingNewChat(botID) { return draft }
-        guard let id = lastEditedHistory[botID], unsentMessages[id]?.isEmpty == false,
-              collapsedConversations[id] == nil, conversations.contains(where: { $0.botID == botID && $0.id == id && $0.closed_at == nil }) else { return nil }
-        return id
+        let candidates = conversations.filter {
+            $0.botID == botID && collapsedConversations[$0.id] == nil && $0.closed_at == nil && hasDraftContent($0.id)
+        }
+        return candidates.first { $0.id == lastEditedHistory[botID] }?.id ?? Conversation.ordered(candidates).first?.id
     }
     func pendingNewChat(_ botID: String) -> String? {
-        if let draft = newChatDrafts[botID], draft.accountID == workspace.account?.user_id { return draft.draftSessionId }
-        guard let id = attachmentShellByBot[botID],
+        if let draft = newChatDrafts[botID], draft.accountID == workspace.account?.user_id,
+           hasDraftContent(draft.draftSessionId) { return draft.draftSessionId }
+        guard let id = attachmentShellByBot[botID], hasDraftContent(id),
               let row = conversations.first(where: { $0.id == id && $0.botID == botID }),
               !row.hasHistory, !row.foregroundBusy, row.closed_at == nil else { return nil }
         return id
     }
     func isPendingNewChat(_ id: String?) -> Bool {
         guard let id else { return false }
-        if newChatDraft(for: id) != nil { return true }
+        if newChatDraft(for: id) != nil { return hasDraftContent(id) }
         return attachmentShellByBot.first(where: { $0.value == id }).map { pendingNewChat($0.key) == id } ?? false
     }
     struct DraftFocusRequest: Equatable {
@@ -1960,13 +1971,13 @@ final class AppState: ObservableObject {
 
     // Ordinary navigation/newChat/SSE never request keyboard focus.
     func requestDraftFocus(_ id: String) {
-        guard isPendingNewChat(id) else { return }
+        guard newChatDraft(for: id) != nil || isPendingNewChat(id) else { return }
         draftFocusRequestToken &+= 1
         draftFocusRequest = .init(targetDraftID: id, token: draftFocusRequestToken)
     }
     func consumeDraftFocus(_ request: DraftFocusRequest, selected: String?) -> Bool {
         guard draftFocusRequest == request, request.targetDraftID == selected,
-              isPendingNewChat(selected) else { return false }
+              newChatDraft(for: selected) != nil || isPendingNewChat(selected) else { return false }
         draftFocusRequest = nil
         return true
     }
@@ -1999,6 +2010,14 @@ final class AppState: ObservableObject {
     func draftText(for id: String?) -> String {
         guard let id else { return "" }
         return newChatDraft(for: id)?.text ?? unsentMessages[id] ?? ""
+    }
+    func discardEmptyComposer(_ id: String) {
+        guard !hasDraftContent(id) else { return }
+        if let draft = newChatDraft(for: id) {
+            if !draft.submitting { discardNewChat(id) }
+        } else if unsentMessages.removeValue(forKey: id) != nil {
+            persistDrafts()
+        }
     }
     func discardNewChat(_ id: String) {
         guard let draft = newChatDraft(for: id) else { return }
@@ -2113,7 +2132,7 @@ final class AppState: ObservableObject {
         return !(current.draft_attachments ?? []).isEmpty || drafts(for: c.id).contains { $0.attachment != nil || $0.image } ||
             current.messages.contains { !($0.attachments ?? []).isEmpty }
     }
-    private func hasTextDraft(_ c: Conversation) -> Bool { !draftText(for: c.id).isEmpty }
+    private func hasTextDraft(_ c: Conversation) -> Bool { hasDraftText(draftText(for: c.id)) }
     private func protectedStatusLabels(_ c: Conversation) -> [String] {
         var labels: [String] = []
         if c.unread { labels.append(preferences.text("未读", "Unread")) }
@@ -2151,12 +2170,12 @@ final class AppState: ObservableObject {
         guard draftScope != key else { return }
         draftScope = key
         sendIntents = preferences.defaults.data(forKey: key + ".intents").flatMap { try? JSONDecoder().decode([String: SendIntent].self, from: $0) } ?? [:]
-        unsentMessages = preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]
+        unsentMessages = (preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]).filter { hasDraftText($0.value) }
         preferences.defaults.removeObject(forKey: key)
     }
     private func persistDrafts() {
         guard let draftScope else { return }
-        preferences.defaults.set(unsentMessages, forKey: draftScope + ".text")
+        preferences.defaults.set(unsentMessages.filter { hasDraftText($0.value) }, forKey: draftScope + ".text")
         preferences.defaults.set(try? JSONEncoder().encode(sendIntents), forKey: draftScope + ".intents")
     }
     private func reconcileDrafts(_ sessions: [Conversation]) {
@@ -2223,7 +2242,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let row = conversations.first(where: { $0.id == sessionID }) else { return }
-        if !value.isEmpty { lastEditedHistory[row.botID] = sessionID }
+        if hasDraftText(value) { lastEditedHistory[row.botID] = sessionID }
         if value.isEmpty { unsentMessages.removeValue(forKey: sessionID) } else { unsentMessages[sessionID] = value }
         persistDrafts()
     }
@@ -2616,48 +2635,43 @@ final class AppState: ObservableObject {
         }
     }
     @Published private var collapsedConversations: [String: CollapsedConversation] = [:]
-    @Published private var revealedConversationDates: [String: Date] = [:]
+    @Published private var revealedClosedConversations: Set<String> = []
 
     private func reconcileCollapsedConversations() {
-        guard !collapsedConversations.isEmpty || !revealedConversationDates.isEmpty else { return }
+        guard !collapsedConversations.isEmpty || !revealedClosedConversations.isEmpty else { return }
         let ids = Set(conversations.map(\.id))
-        var next = collapsedConversations.filter { ids.contains($0.key) }
-        var revealed = revealedConversationDates.filter { ids.contains($0.key) && Date.now.timeIntervalSince($0.value) <= 24 * 3600 }
+        let revealed = revealedClosedConversations.intersection(ids)
+        if revealed != revealedClosedConversations { revealedClosedConversations = revealed }
+        var unchanged = collapsedConversations.filter { ids.contains($0.key) }
         for c in conversations {
-            if let closed = next[c.id], closed != CollapsedConversation(c) {
-                next.removeValue(forKey: c.id)
-                revealed[c.id] = .now
+            if let closed = unchanged[c.id], closed != CollapsedConversation(c) {
+                unchanged.removeValue(forKey: c.id)
             }
         }
-        if next != collapsedConversations || revealed != revealedConversationDates {
-            collapsedConversations = next
-            revealedConversationDates = revealed
-        }
+        if unchanged != collapsedConversations { collapsedConversations = unchanged }
     }
     func collapseConversation(_ id: String, confirmed: Bool = false) -> Bool {
         guard let c = conversations.first(where: { $0.id == id }),
               confirmed || !c.requiresCloseConfirmation else { return false }
         if activeConversation == id { leaveConversation(id, owner: conversationOwner) }
-        revealedConversationDates.removeValue(forKey: id)
+        revealedClosedConversations.remove(id)
         if attachmentShellByBot[c.botID] == id { attachmentShellByBot.removeValue(forKey: c.botID) }
         collapsedConversations[id] = CollapsedConversation(c)
         return true
     }
     func revealConversation(_ id: String) {
-        guard conversations.contains(where: { $0.id == id }) else { return }
+        guard let row = conversations.first(where: { $0.id == id }) else { return }
         collapsedConversations.removeValue(forKey: id)
-        // Explicitly opened history stays visible for this run; automatically revealed activity expires after 24h.
-        if revealedConversationDates[id] != .distantFuture { revealedConversationDates[id] = .distantFuture }
+        if row.closed_at != nil { revealedClosedConversations.insert(id) }
     }
-    func sidebarConversations(for botID: String, now: Date = .now, openSessions: Set<String> = []) -> [Conversation] {
-        let revealed = revealedConversationDates.filter { now.timeIntervalSince($0.value) <= 24 * 3600 }.keys
-        return Conversation.shortlist(conversations.filter { $0.botID == botID && collapsedConversations[$0.id] == nil && ($0.closed_at == nil || openSessions.contains($0.id) || revealedConversationDates[$0.id] == .distantFuture) },
-                                      now: now, including: openSessions.union(revealed))
-    }
-    func nextSidebarExpiration(now: Date) -> Date? {
-        let normal = Conversation.nextExpiration(conversations, now: now)
-        let revealed = revealedConversationDates.values.filter { $0 != .distantFuture }.map { $0.addingTimeInterval(24 * 3600 + 0.001) }.filter { $0 > now }.min()
-        return [normal, revealed].compactMap { $0 }.min()
+    func sidebarConversations(for botID: String) -> [Conversation] {
+        let rows = conversations.filter {
+            $0.botID == botID && collapsedConversations[$0.id] == nil && ($0.closed_at == nil || revealedClosedConversations.contains($0.id))
+        }
+        let drafts = Set(rows.filter { hasDraftContent($0.id) }.map(\.id))
+        // A local draft has a member badge and a tablet tab but no server row yet.
+        let reserved = newChatDrafts[botID].map { hasDraftContent($0.draftSessionId) ? 1 : 0 } ?? 0
+        return Conversation.shortlist(rows, draftIDs: drafts, reservedDrafts: reserved)
     }
     private func ensureConversations() {
         conversations.removeAll { c in !workspace.bots.contains { $0.id == c.botID } }
@@ -2943,7 +2957,7 @@ final class AppState: ObservableObject {
     func newChat(_ botID: String, focus: Bool = false) -> String? {
         guard let account = workspace.account?.user_id, signedIn, !deletingBotIDs.contains(botID),
               workspace.bots.contains(where: { $0.id == botID && $0.deleting_at == nil }) else { return nil }
-        if let id = pendingNewChat(botID) {
+        if let id = pendingNewChat(botID) ?? newChatDrafts[botID]?.draftSessionId {
             if focus { requestDraftFocus(id) }
             return id
         }
@@ -2954,6 +2968,7 @@ final class AppState: ObservableObject {
     }
     func activateConversation(_ id: String, owner: UUID? = nil) async {
         guard chatConversation(id) != nil else { return }
+        if let previous = activeConversation, previous != id { discardEmptyComposer(previous) }
         revealConversation(id)
         conversationOwner = owner
         activeConversation = id
@@ -2972,13 +2987,14 @@ final class AppState: ObservableObject {
         guard activeConversation == id else { return }
         await activateConversation(id, owner: conversationOwner)
     }
-    func leaveConversation(_ id: String, owner: UUID? = nil) {
+    func leaveConversation(_ id: String, owner: UUID? = nil, preserveComposer: Bool = false) {
         // SwiftUI may mount the next chat before the previous view disappears,
         // even for the same conversation when a split view changes layout.
         guard activeConversation == id, conversationOwner == owner else { return }
         activeConversation = nil
         conversationOwner = nil
         if pendingConversationActivation == id { pendingConversationActivation = nil }
+        if !preserveComposer { discardEmptyComposer(id) }
     }
     private func markReadLocally(_ id: String, preservingCollapse: Bool = false) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
@@ -3378,7 +3394,7 @@ final class AppState: ObservableObject {
 
     // Resolve the exact server object before leaving the search sheet. A
     // result can be stale, even when the current workspace still has its row.
-    // Never use the create-chat path or the 24-hour shortlist for navigation.
+    // Never use the create-chat path or the sidebar shortlist for navigation.
     func prepareSearchTarget(_ target: SearchTarget) async throws {
         let missing = SkiffError.http(404, "search result not found")
         guard signedIn else { throw SkiffError.expired }

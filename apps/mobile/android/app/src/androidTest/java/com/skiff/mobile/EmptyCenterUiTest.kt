@@ -73,6 +73,7 @@ class EmptyCenterUiTest {
             compose.runOnIdle {
                 model.changeLanguage(language); model.changeAppearance(theme)
                 model.openChat("secretary")
+                model.closeSessionTab(model.selection)
             }
             compose.waitForIdle()
             if (wide) tag("session-tab-bar").assertExists() else tag("session-tab-bar").assertDoesNotExist()
@@ -134,7 +135,7 @@ class EmptyCenterUiTest {
             if (wide) centered("resource-detail-empty", text(t("选择一项", "Select an item")))
             shot("nodes")
         }
-        compose.runOnIdle { model.openChat("secretary") }
+        compose.runOnIdle { model.openChat("secretary"); model.closeSessionTab(model.selection) }
         compose.onNodeWithTag("guide-new-chat").performClick()
         compose.waitUntil(10_000) { !model.busy && model.selection.conversation.isNotBlank() }
         // The composer requests focus here. Measure after the IME animation, not across two frames.

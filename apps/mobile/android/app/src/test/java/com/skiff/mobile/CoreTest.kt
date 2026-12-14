@@ -317,44 +317,44 @@ class ConversationRulesTest {
             needsYou = needs, lastMessageAt = now.minusSeconds(hours * 3600).toString())
     @Test fun fiveUnreadAllShown() {
         val unread = (1..5).map { session("u$it", it.toLong(), unread = true) }
-        assertEquals(unread.map { it.id } + "read", visibleConversations(unread.reversed() + session("read"), now).map { it.id })
+        assertEquals(unread.map { it.id }, visibleConversations(unread.reversed() + session("read")).map { it.id })
     }
-    @Test fun oldUnreadAndAllRecentHistory() {
+    @Test fun oldUnreadAndRecentHistoryFillFour() {
         val sessions = (1..7).map { session("r$it", it.toLong()) } + session("old", 96, unread = true)
-        assertEquals(listOf("old", "r1", "r2", "r3", "r4", "r5", "r6", "r7"), visibleConversations(sessions, now).map { it.id })
+        assertEquals(listOf("old", "r1", "r2", "r3"), visibleConversations(sessions).map { it.id })
     }
     @Test fun fourLevelsAndNoPriorityTruncation() {
         val input = listOf(session("history", 0), session("running1", 1, status = "running"),
             session("needsOld", 96, needs = true), session("unreadOld", 120, unread = true),
             session("needsNew", 25, needs = true, status = "running"), session("running2", 2, status = "running"),
             session("unreadNew", 1, unread = true, needs = true, status = "running"))
-        assertEquals(listOf("unreadNew","unreadOld","needsNew","needsOld","running1","running2","history"), visibleConversations(input.shuffled(), now).map { it.id })
-        assertEquals(listOf("r1","r2","r3","r4","r5","r6","r7"), visibleConversations((1..7).map { session("r$it", it.toLong()) } + session("old", 25), now).map { it.id })
+        assertEquals(listOf("unreadNew","unreadOld","needsNew","needsOld","running1","running2"), visibleConversations(input.shuffled()).map { it.id })
+        assertEquals(listOf("r1","r2","r3","r4"), visibleConversations((1..7).map { session("r$it", it.toLong()) } + session("old", 25)).map { it.id })
     }
-    @Test fun defaultConversationAllPriorityLevelsAndTwentyFourHours() {
+    @Test fun defaultConversationAllPriorityLevelsAndOldHistory() {
         val history = session("history", 1)
         val running = session("running", 20, status = "running")
         val needs = session("needs", 120, needs = true)
         val unread = session("unread", 200, unread = true)
-        assertEquals(unread, defaultConversation(listOf(history, running, needs, unread), now))
-        assertEquals(needs, defaultConversation(listOf(history, running, needs), now))
-        assertEquals(running, defaultConversation(listOf(history, running), now))
-        assertEquals(history, defaultConversation(listOf(history), now))
-        assertNotNull(defaultConversation(listOf(session("twenty-four", 24)), now))
-        assertNull(defaultConversation(listOf(session("old", 25)), now))
-        assertNotNull(defaultConversation(listOf(session("inside").copy(lastMessageAt = now.minusSeconds(24*3600L - 1).toString())), now))
-        assertNull(defaultConversation(emptyList(), now))
+        assertEquals(unread, defaultConversation(listOf(history, running, needs, unread)))
+        assertEquals(needs, defaultConversation(listOf(history, running, needs)))
+        assertEquals(running, defaultConversation(listOf(history, running)))
+        assertEquals(history, defaultConversation(listOf(history)))
+        assertNotNull(defaultConversation(listOf(session("twenty-four", 24))))
+        assertEquals("old", defaultConversation(listOf(session("older", 120), session("old", 25)))?.id)
+        assertNotNull(defaultConversation(listOf(session("inside").copy(lastMessageAt = now.minusSeconds(24*3600L - 1).toString()))))
+        assertNull(defaultConversation(emptyList()))
     }
-    @Test fun sidebarStatesNeverPromoteHiddenOrExpiredHistory() {
+    @Test fun sidebarStatesExcludeOnlyHiddenHistory() {
         val old = session("old", 25)
         val attention = session("attention", 96, needs = true)
         val recent = session("recent", 1)
         val rows = listOf(old, attention, recent)
-        val shortcuts = SessionShelf().hide(attention).visible(rows, "b", now)
-        assertEquals(listOf(recent), shortcuts)
-        assertEquals(listOf(SessionRingState.CompletedRead), shortcuts.map { sidebarRingState(it, Workspace()) })
-        assertEquals(listOf(SessionRingState.NeedsYou, SessionRingState.CompletedRead),
-            SessionShelf().visible(rows, "b", now).map { sidebarRingState(it, Workspace()) })
+        val shortcuts = SessionShelf().hide(attention).visible(rows, "b")
+        assertEquals(listOf(recent, old), shortcuts)
+        assertEquals(listOf(SessionRingState.CompletedRead, SessionRingState.CompletedRead), shortcuts.map { sidebarRingState(it, Workspace()) })
+        assertEquals(listOf(SessionRingState.NeedsYou, SessionRingState.CompletedRead, SessionRingState.CompletedRead),
+            SessionShelf().visible(rows, "b").map { sidebarRingState(it, Workspace()) })
     }
 
     @Test fun directDeleteOnlyOrdinaryReadHistory() {

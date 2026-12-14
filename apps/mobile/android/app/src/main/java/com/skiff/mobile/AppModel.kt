@@ -373,13 +373,21 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     // An uploaded attachment projects a server row, but does not admit a message.
     private val attachmentShellByBot = mutableStateMapOf<String, String>()
     private val lastEditedHistory = mutableMapOf<String, String>()
-    internal fun resumableChat(bot: String): Selection? = pendingNewChat(bot) ?: lastEditedHistory[bot]?.let { id ->
-        if (!realTextDrafts[id].isNullOrEmpty() && id !in sessionShelf.hidden &&
-            book.sessions.any { it.botId == bot && it.id == id && it.closedAt.isEmpty() }) Selection(bot, id) else null
+    internal fun hasDraftContent(target: Selection) = composerText(target).isNotBlank() || hasDrafts(target.conversation)
+    internal fun resumableChat(bot: String): Selection? {
+        pendingNewChat(bot)?.let { return it }
+        val candidates = book.sessions.filter {
+            it.botId == bot && it.id !in sessionShelf.hidden && it.closedAt.isEmpty() &&
+                (hasDrafts(it.id) || !realTextDrafts[it.id].isNullOrBlank())
+        }
+        val row = candidates.find { it.id == lastEditedHistory[bot] } ?: candidates.minWithOrNull(conversationOrder)
+        return row?.let { Selection(bot, it.id) }
     }
+    private fun localDraft(bot: String) = newSessionDrafts.ordinary(draftAccountScope, bot)
+        ?.takeIf { it.hasContent(hasDrafts(it.draftSessionId)) }
     internal fun pendingNewChat(bot: String): Selection? =
-        newSessionDrafts.ordinary(draftAccountScope, bot)?.selection ?: attachmentShellByBot[bot]?.let { id ->
-            book.sessions.firstOrNull { it.id == id && it.botId == bot && it.realMessages.isEmpty() &&
+        localDraft(bot)?.selection ?: attachmentShellByBot[bot]?.let { id ->
+            book.sessions.firstOrNull { it.id == id && it.botId == bot && it.realMessages.isEmpty() && hasDraftContent(Selection(bot, id)) &&
                 it.preview.isBlank() && it.activeTurnId == null && it.closedAt.isEmpty() }?.let { Selection(bot, id) }
         }
     private var realTextDrafts by mutableStateOf<Map<String, String>>(emptyMap())
@@ -390,7 +398,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     // Preserve the existing Android saved-state behavior for *real* conversations
     // only. Draft IDs and their text never cross this boundary.
     internal fun exportRealComposerText(): List<String> = listOf(draftAccountScope, "v2") +
-        realTextDrafts.filterKeys { id -> book.sessions.any { it.id == id } }.flatMap { (id, text) ->
+        realTextDrafts.filter { (id, text) -> text.isNotBlank() && book.sessions.any { it.id == id } }.flatMap { (id, text) ->
             val intent = sendIntents[id]
             listOf(id, text, intent?.key.orEmpty(), intent?.signature?.let { gson.toJson(it) }.orEmpty())
         }
@@ -399,7 +407,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val keyed = saved.getOrNull(1) == "v2"
         val width = if (keyed) 4 else 2
         val restored = saved.drop(if (keyed) 2 else 1).chunked(width).filter { row ->
-            row.size == width && row[0] !in textRevisions && book.sessions.any { it.id == row[0] }
+            row.size == width && row[1].isNotBlank() && row[0] !in textRevisions && book.sessions.any { it.id == row[0] }
         }.associate { row ->
             if (keyed && row[2].isNotEmpty()) {
                 runCatching { gson.fromJson(row[3],Array<String>::class.java).toList() }.getOrNull()?.let {
@@ -416,7 +424,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.edit(text))
         else if (book.sessions.any { it.id == target.conversation && it.botId == target.bot }) {
             sendIntents.remove(target.conversation)
-            if (text.isNotEmpty()) lastEditedHistory[target.bot] = target.conversation
+            if (text.isNotBlank()) lastEditedHistory[target.bot] = target.conversation
             textRevisions[target.conversation] = (textRevisions[target.conversation] ?: 0) + 1
             realTextDrafts = if (text.isEmpty()) realTextDrafts - target.conversation else realTextDrafts + (target.conversation to text)
         }
@@ -428,10 +436,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             accepted = { realTextDrafts = submitted.clear(realTextDrafts) },
             restoreDraft = { realTextDrafts = submitted.restore(realTextDrafts, textRevisions[target.conversation]) })
     }
-    internal fun sessionTabs(now: java.time.Instant = java.time.Instant.now()) =
-        sessionShelf.tabs(book.sessions, selection, now).withActiveDraft(activeSessionDraft, selection)
-            .includingPending(pendingNewChat(selection.bot))
-    internal val sessionTabs get() = sessionTabs()
+    private val draftIds get() = realTextDrafts.filterValues { it.isNotBlank() }.keys + attachmentDrafts.keys
+    private fun reservedDrafts(bot: String) = if (localDraft(bot) == null) 0 else 1
+    internal val sessionTabs get() = sessionShelf.tabs(book.sessions, selection, draftIds, reservedDrafts(selection.bot))
+        .withActiveDraft(activeSessionDraft, selection).includingPending(pendingNewChat(selection.bot))
     private fun beginDraft(bot: String): NewSessionDraft? {
         if (workspace.bots.none { it.id == bot && it.deletingAt.isEmpty() } || workspace.account == null) return null
         val (next, draft) = newSessionDrafts.getOrCreate(SessionDraftKey(draftAccountScope, bot))
@@ -457,8 +465,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         updateSessionShelf(sessionShelf.reopen(session))
     }
     internal fun memberListCandidates() = sessionShelf.listCandidates(book.sessions)
-    internal fun memberShortcuts(bot: String, now: java.time.Instant = java.time.Instant.now()) =
-        sessionShelf.visible(book.sessions, bot, now)
+    internal fun memberShortcuts(bot: String) = sessionShelf.visible(book.sessions, bot, draftIds, reservedDrafts(bot))
     private fun updateSessionShelf(next: SessionShelf) { sessionShelf = next }
     private var pendingConversationView = false
     var viewedConversation by mutableStateOf("")
@@ -1361,6 +1368,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removedSessions.forEach { textRevisions.remove(it); sendIntents.remove(it) }
         hiddenComposers.forEach { (target, priorText) ->
             // A fresh local ID avoids trying to lazily create over a hidden server shell.
+            if (selection != target && priorText.isBlank()) return@forEach
             beginDraft(target.bot)?.let { draft ->
                 if (priorText.isNotEmpty() && draft.text.isEmpty()) newSessionDrafts = newSessionDrafts.put(draft.edit(priorText))
                 if (selection == target) updateSelection(draft.selection)
@@ -1467,10 +1475,23 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val id = task.session_id ?: return
         openSourceConversation(task.executor_bot_id, id)
     }
+    internal fun leaveComposer() {
+        val id = selection.conversation
+        val draft = activeSessionDraft
+        if (draft != null && draft.discardOnLeave(hasDrafts(id))) {
+            discardDraft(draft)
+        } else if (!hasDrafts(id) && realTextDrafts[id]?.isBlank() == true) {
+            realTextDrafts = realTextDrafts - id
+        }
+    }
+
     private fun updateSelection(next: Selection) {
         if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
         if (composerFocusRequest?.target != next) composerFocusRequest = null
-        if (next != selection) invalidateChatUpload()
+        if (next != selection) {
+            leaveComposer()
+            invalidateChatUpload()
+        }
         selection = next
     }
 
@@ -1480,9 +1501,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     fun selectBot(id: String) {
-        resumableChat(id)?.let { selectSession(id, it.conversation); return }
-        updateSelection(Selection(id, memberShortcuts(id).firstOrNull()?.id.orEmpty())
-            .reconcile(workspace, SessionBook(memberListCandidates())))
+        val target = resumableChat(id) ?: memberShortcuts(id).firstOrNull()?.let { Selection(id, it.id) }
+            ?: beginDraft(id)?.selection ?: return
+        selectSession(id, target.conversation)
     }
 
     fun selectConversation(id: String) = selectSession(selection.bot, id)

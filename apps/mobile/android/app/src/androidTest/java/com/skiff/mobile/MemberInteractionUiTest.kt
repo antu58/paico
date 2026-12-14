@@ -98,15 +98,17 @@ class MemberInteractionUiTest {
 
         // Open a concrete session, then use the only member-details entry in the chat header.
         member("bot-1").performClick()
-        reveal(hasTestTag("conversation-row-s-1")).performClick()
-        ready { model.selection == Selection("bot-1", "s-1") }
+        assertTrue(model.memberShortcuts("bot-1").size > 4)
+        compose.onNodeWithTag("conversation-row-s-1").assertDoesNotExist()
+        reveal(hasTestTag("conversation-row-s-2")).performClick()
+        ready { model.selection == Selection("bot-1", "s-2") }
         compose.onNodeWithTag("composer-input").assertIsNotFocused()
         assertNull(model.composerFocusRequest)
         compose.openChatMemberDetails()
         compose.onNodeWithTag("member-details").assertIsDisplayed()
         compose.onNodeWithText("Conversations").assertIsSelected()
         compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
-        assertEquals(Selection("bot-1", "s-1"), model.selection)
+        assertEquals(Selection("bot-1", "s-2"), model.selection)
         compose.onNodeWithText("Info").performClick()
         compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
         compose.waitForIdle()
@@ -142,7 +144,7 @@ class MemberInteractionUiTest {
         captureUxScreenshot("pattern-b-pen-focus")
         backToList()
         verifyExpansion("bot-1", false)
-        compose.onNodeWithTag("conversation-row-s-1").assertDoesNotExist()
+        compose.onNodeWithTag("conversation-row-s-2").assertDoesNotExist()
         reveal(hasTestTag("compose-bot-1")).performClick()
         ready { model.selection == collapsedDraft && model.composerFocusRequest == null }
         compose.onNodeWithTag("composer-input").assertIsFocused().assertTextContains("draft marker")
@@ -178,20 +180,19 @@ class MemberInteractionUiTest {
                 compose.runOnIdle { model.cancelWorker(worker.id) }
                 ready { model.book.sessions.flatMap { it.workers }.none { it.id == worker.id && it.active } }
             }
-        // After ordinary recent, unread and running sessions are gone, only 72-hour-old history remains.
+        // A deliberately closed connector remains in history, not the default shortcuts.
         model.book.sessions.filter { it.botId == "bot-1" && it.id != "s-4" }.map { it.id }.forEach { id ->
             compose.runOnIdle { model.deleteConversation(id) }
             ready { model.book.sessions.none { it.id == id } }
         }
         member("bot-1").assertIsDisplayed()
-        compose.onNodeWithTag("member-indicator-bot-1", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("new-chat-bot-1").assertDoesNotExist()
-        member("bot-1").performClick()
-        ready { model.selection.bot == "bot-1" && model.selection.conversation !in setOf("", "s-4") }
+        compose.runOnIdle {
+            model.closeSessionTab(collapsedDraft)
+            model.openChat("bot-1")
+        }
+        ready { model.selection.bot == "bot-1" && model.activeSessionDraft != null }
+        assertNull(model.pendingNewChat("bot-1"))
         assertTrue(model.book.sessions.any { it.id == "s-4" })
-        assertNotNull(model.activeSessionDraft)
-        assertTrue(model.book.sessions.none { it.id == model.selection.conversation })
         compose.openChatMemberDetails()
         compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
     }

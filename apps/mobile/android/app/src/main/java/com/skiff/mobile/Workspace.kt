@@ -654,16 +654,15 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     }
 }
 internal val conversationOrder = compareBy<Conversation> { it.priority }.thenByDescending { it.latest }.thenBy { it.id }
-private const val RECENT_SECONDS = 24 * 60 * 60L
-fun nextConversationExpiry(sessions: List<Conversation>, now: Instant): Instant? =
-    sessions.asSequence().filter { it.priority == 4 && !it.latest.isBefore(now.minusSeconds(RECENT_SECONDS)) }
-        .map { it.latest.plusSeconds(RECENT_SECONDS) }.minOrNull()
-fun visibleConversations(sessions: List<Conversation>, now: Instant = Instant.now()): List<Conversation> =
-    sessions.sortedWith(conversationOrder)
-        .distinctBy { it.id }
-        .filter { it.priority < 4 || !it.latest.isBefore(now.minusSeconds(RECENT_SECONDS)) }
-fun defaultConversation(sessions: List<Conversation>, now: Instant = Instant.now()): Conversation? =
-    visibleConversations(sessions, now).firstOrNull()
+fun visibleConversations(
+    sessions: List<Conversation>, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
+): List<Conversation> {
+    val (priority, history) = sessions.sortedWith(conversationOrder).distinctBy { it.id }.partition {
+        it.priority < 4 || it.id in draftIds || it.draft_attachments.isNotEmpty()
+    }
+    return priority + history.take((4 - priority.size - reservedDrafts).coerceAtLeast(0))
+}
+fun defaultConversation(sessions: List<Conversation>): Conversation? = visibleConversations(sessions).firstOrNull()
 /** Local reducer for authoritative session snapshots and offline preview. */
 data class SessionBook(val sessions: List<Conversation> = emptyList()) {
     fun add(botId: String): Pair<SessionBook, Conversation> {

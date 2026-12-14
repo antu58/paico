@@ -869,6 +869,45 @@ final class SkiffTests: XCTestCase {
         XCTAssertTrue(app.newChatDrafts.isEmpty)
     }
 
+    @MainActor func testEmptyComposerDoesNotBecomeADraftAndAttachmentPromotionCountsOnce() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let history = try XCTUnwrap(app.conversations.first)
+        let bot = history.botID
+        let entry = Destination(id: bot, conversation: nil)
+        let empty = try XCTUnwrap(app.newChat(bot, focus: true))
+        XCTAssertFalse(app.isPendingNewChat(empty))
+        XCTAssertEqual(app.draftFocusRequest?.targetDraftID, empty)
+        await app.activateConversation(empty)
+        app.setDraftText(" \n\t ", sessionID: empty)
+        XCTAssertNil(app.resumableChat(bot))
+        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, history.id)
+        await app.activateConversation(history.id)
+        XCTAssertNil(app.newChatDraft(for: empty))
+        app.setDraftText("  ", sessionID: history.id)
+        XCTAssertNil(app.resumableChat(bot))
+        let id = try XCTUnwrap(app.newChat(bot))
+        await app.activateConversation(id)
+        XCTAssertEqual(app.draftText(for: history.id), "")
+        app.setDraftText(" 字 ", sessionID: id)
+        XCTAssertEqual(app.pendingNewChat(bot), id)
+        await app.activateConversation(history.id)
+        XCTAssertEqual(app.draftText(for: id), " 字 ")
+        await app.activateConversation(id)
+        app.setDraftText("", sessionID: id)
+        XCTAssertNil(app.pendingNewChat(bot))
+        await app.uploadAttachments([.init(bytes: Data("x".utf8), filename: "x.txt", mime: "text/plain")], botID: bot, sessionID: id)
+        XCTAssertEqual(app.pendingNewChat(bot), id)
+        XCTAssertEqual(app.sidebarConversations(for: bot).filter { $0.id == id }.count, 1)
+        let slot = try XCTUnwrap(app.drafts(for: id).first)
+        await app.cancelAttachment(slot, sessionID: id)
+        XCTAssertNil(app.resumableChat(bot))
+        XCTAssertFalse(app.isPendingNewChat(id))
+        await app.activateConversation(history.id)
+        XCTAssertNil(app.newChatDraft(for: id))
+    }
+
     @MainActor func testMemberReturnPrefersOwnedDraftWithoutReplacingExplicitHistory() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -898,6 +937,8 @@ final class SkiffTests: XCTestCase {
         app.discardNewChat(draft)
         XCTAssertNil(app.pendingNewChat(history.botID))
         XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, history.id)
+        XCTAssertNil(app.pendingNewChat(other.id))
+        app.setDraftText("x", sessionID: second)
         XCTAssertEqual(app.pendingNewChat(other.id), second)
         await app.signOut()
         XCTAssertEqual(app.draftText(for: history.id), "")
@@ -2269,15 +2310,13 @@ final class SkiffTests: XCTestCase {
         XCTAssertTrue(rows.isExpanded("two"))
         XCTAssertNil(rows.collapsedCount("one", visibleSessions: [first]))
         XCTAssertNil(rows.collapsedCount("two", visibleSessions: [second]))
-        let short = Conversation.shortlist([history], now: now)
-        XCTAssertTrue(short.isEmpty)
-        XCTAssertEqual(rows.indicator("three", visibleSessions: short), .newChat)
-        XCTAssertTrue(rows.entries("three", visibleSessions: short).isEmpty)
-        let destination = rows.tap("three", visibleSessions: short)
-        XCTAssertEqual(destination, Destination(id: "three", conversation: nil, startNewSession: true))
-        XCTAssertNil(destination?.initialSession(in: [history]))
-        // Even if a recent conversation arrives before the navigation completes, do not select it.
-        XCTAssertNil(destination?.initialSession(in: [history, Conversation(id: "newly-synced", botID: "three")]))
+        let short = Conversation.shortlist([history])
+        XCTAssertEqual(short.map(\.id), ["historic"])
+        XCTAssertEqual(rows.indicator("three", visibleSessions: short), .expanded)
+        XCTAssertEqual(rows.entries("three", visibleSessions: short).count, 1)
+        XCTAssertNil(rows.tap("three", visibleSessions: short))
+        XCTAssertEqual(Destination(id: "three").initialSession(in: short), history.id)
+        XCTAssertNil(Destination(id: "three", startNewSession: true).initialSession(in: short))
         XCTAssertEqual(Destination(id: "three", conversation: history.id).initialSession(in: [history]), history.id)
         XCTAssertEqual(rows.tap("empty", visibleSessions: []), Destination(id: "empty", conversation: nil, startNewSession: true))
         XCTAssertTrue(rows.isExpanded("one"))
@@ -2887,7 +2926,7 @@ final class SkiffTests: XCTestCase {
         let app = AppState(preferences: p, gateway: gateway, store: store, transport: MockProtocol.session(), storage: storage)
         await app.setSceneActive(false)
         await app.restore()
-        XCTAssertEqual(app.sidebarConversations(for: "member").count, sessions.count)
+        XCTAssertEqual(app.sidebarConversations(for: "member").count, 4)
         var tabs = SessionTabs()
         let ordinary = SessionTab(botID: "member", sessionID: "ordinary")
         for session in sessions { tabs.open(SessionTab(botID: session.botID, sessionID: session.id)) }
@@ -2904,7 +2943,7 @@ final class SkiffTests: XCTestCase {
                                 store: store, transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
         await restored.setSceneActive(false)
         await restored.restore()
-        XCTAssertEqual(restored.sidebarConversations(for: "member").count, sessions.count)
+        XCTAssertEqual(restored.sidebarConversations(for: "member").count, 4)
         XCTAssertFalse(storage.defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("chat.collapsed.") })
         for session in sessions { XCTAssertTrue(restored.collapseConversation(session.id, confirmed: true)) }
         XCTAssertEqual(restored.conversations(for: "member").count, sessions.count)
@@ -2912,18 +2951,17 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(restored.sidebarConversations(for: "member").map(\.id), ["ordinary"])
         XCTAssertTrue(restored.collapseConversation("ordinary"))
 
-        // Each field alone must restore visibility, even if a running conversation
-        // finishes without changing the last message time.
+        // New activity releases local suppression. The finished row competes for a history slot.
         sessions[1].last_message_at = Conversation.now()
         sessions[2].unread_count += 1
         sessions[3].status = "idle"
         sessions[4].needs_you = true
         sessions[5].has_unread = true
         await restored.refresh()
-        XCTAssertEqual(Set(restored.sidebarConversations(for: "member").map(\.id)), ["reply", "unread", "status", "attention", "flag"])
+        XCTAssertEqual(Set(restored.sidebarConversations(for: "member").map(\.id)), ["reply", "unread", "attention", "flag"])
         XCTAssertEqual(restored.conversations(for: "member").count, sessions.count)
-        XCTAssertFalse(restored.sidebarConversations(for: "member", now: .now.addingTimeInterval(25 * 3600)).contains { $0.id == "status" })
-        XCTAssertTrue(restored.sidebarConversations(for: "member", openSessions: ["status"]).contains { $0.id == "status" })
+        XCTAssertTrue(restored.collapseConversation("reply"))
+        XCTAssertTrue(restored.sidebarConversations(for: "member").contains { $0.id == "status" })
         await restored.setSceneActive(true)
         let activation = Task { await restored.activateConversation("unread") }
         await fulfillment(of: [readBegan], timeout: 2)
@@ -2937,8 +2975,8 @@ final class SkiffTests: XCTestCase {
                                 store: store, transport: MockProtocol.session(), storage: storage)
         await reopened.setSceneActive(false)
         await reopened.restore()
-        XCTAssertFalse(reopened.sidebarConversations(for: "member").contains { $0.id == "status" }, "The temporary old history tab is not persisted")
-        XCTAssertTrue(reopened.sidebarConversations(for: "member").contains { $0.id == "ordinary" })
+        XCTAssertEqual(reopened.sidebarConversations(for: "member").count, 4)
+        XCTAssertFalse(reopened.sidebarConversations(for: "member").contains { $0.id == "status" })
     }
 
     @MainActor func testHistoryDeletionConfirmationExplainsEachStatusAndDraft() async throws {
@@ -5706,25 +5744,32 @@ final class SkiffTests: XCTestCase {
         let unread = (0..<5).map { c("u\($0)", days: 1, hour: $0, unread: 1) }
         let running = [c("r1", hour: 8, status: "running"), c("r2", hour: 9, status: "running")]
         let list = unread + running + [c("recent", hour: 10)]
-        XCTAssertEqual(Conversation.shortlist(list, now: testNow).map(\.id), ["u4", "u3", "u2", "u1", "u0", "r2", "r1", "recent"])
+        XCTAssertEqual(Conversation.shortlist(list).map(\.id), ["u4", "u3", "u2", "u1", "u0", "r2", "r1"])
         XCTAssertEqual(Conversation.shortlist(unread).count, 5)
         XCTAssertEqual(Conversation.defaultConversation(list)?.id, "u4")
         XCTAssertEqual(Conversation.defaultConversation(running)?.id, "r2")
     }
-    func testOldUnreadPlusAllRecentReadOnly() {
-        let history = (0..<5).map { c("h\($0)", hour: $0) }
-        let list = history + [c("old-unread", days: 1, unread: 1)]
-        XCTAssertEqual(Conversation.shortlist(list, now: testNow).map(\.id), ["old-unread", "h4", "h3", "h2", "h1", "h0"])
-        XCTAssertEqual(Conversation.shortlist(history, now: testNow).map(\.id), ["h4", "h3", "h2", "h1", "h0"])
+    func testOldHistoryFillsOnlyVacantSlotsAfterPriorityAndDrafts() {
+        let history = (0..<6).map { c("h\($0)", days: 1, hour: $0) }
+        let priority = [c("u", unread: 1), c("n", needsYou: true), c("r", status: "running"),
+                        c("r2", status: "running"), c("r3", status: "running")]
+        for count in [0, 2, 4, 5] {
+            let rows = history + priority.prefix(count)
+            let expected = Array(priority.prefix(count)) + history.reversed().prefix(max(0, 4 - count))
+            XCTAssertEqual(Conversation.shortlist(rows).map(\.id), expected.map(\.id))
+        }
+        XCTAssertEqual(Conversation.defaultConversation(history)?.id, "h5")
+        XCTAssertEqual(Conversation.shortlist(history, draftIDs: ["h0"], reservedDrafts: 1).map(\.id), ["h0", "h5", "h4"])
+        XCTAssertEqual(Conversation.shortlist(history + priority, draftIDs: ["u", "h0"]).count, 6)
     }
     func testFourTierNeedsYouPersistsAfterRead() {
         let unread = c("u", days: 1, unread: 1, needsYou: true)
         let needs = [c("n-old", days: 1, needsYou: true), c("n-new", hour: 3, status: "running", needsYou: true)]
         let running = [c("r-old", days: 2, status: "running"), c("r-new", hour: 10, status: "running")]
         let recent = c("h", hour: 11)
-        XCTAssertEqual(Conversation.shortlist([unread, recent] + running + needs, now: testNow).map(\.id), ["u", "n-new", "n-old", "r-new", "r-old", "h"])
+        XCTAssertEqual(Conversation.shortlist([unread, recent] + running + needs).map(\.id), ["u", "n-new", "n-old", "r-new", "r-old"])
         XCTAssertEqual(Conversation.defaultConversation([recent] + running + needs)?.id, "n-new")
-        XCTAssertEqual(Conversation.shortlist([recent, needs[0], running[0]], now: testNow).map(\.id), ["n-old", "r-old", "h"])
+        XCTAssertEqual(Conversation.shortlist([recent, needs[0], running[0]]).map(\.id), ["n-old", "r-old", "h"])
         var previouslyUnread = unread
         previouslyUnread.markRead()
         XCTAssertFalse(previouslyUnread.unread)
@@ -5732,16 +5777,11 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(previouslyUnread.priority, 1)
         XCTAssertTrue(previouslyUnread.requiresDeleteConfirmation)
     }
-    private var testNow: Date { ISO8601DateFormatter().date(from: "2026-12-05T12:00:00Z")! }
-    func testTwentyFourHourBoundaryAndMissingHistory() {
-        let now = testNow
-        XCTAssertNil(Conversation.defaultConversation([], now: now))
-        XCTAssertNil(Conversation.defaultConversation([c("old", days: 4, hour: 11)], now: now))
-        XCTAssertEqual(Conversation.defaultConversation([c("exact", days: 4, hour: 12)], now: now)?.id, "exact")
-        XCTAssertEqual(Conversation.defaultConversation([c("recent", days: 4, hour: 13)], now: now)?.id, "recent")
-        XCTAssertEqual(Conversation.defaultConversation([c("old", days: 1, unread: 1)], now: now)?.id, "old")
-        XCTAssertEqual(Conversation.defaultConversation([c("running", days: 1, status: "running")], now: now)?.id, "running")
-        XCTAssertEqual(Conversation.shortlist([c("old", days: 3), c("new"), c("new")], now: now).map(\.id), ["new"])
+    func testDefaultConversationAndDuplicateHistory() {
+        XCTAssertNil(Conversation.defaultConversation([]))
+        XCTAssertEqual(Conversation.defaultConversation([c("old", days: 1, unread: 1)])?.id, "old")
+        XCTAssertEqual(Conversation.defaultConversation([c("running", days: 1, status: "running")])?.id, "running")
+        XCTAssertEqual(Conversation.shortlist([c("old", days: 3), c("new"), c("new")]).map(\.id), ["new", "old"])
     }
     func testReceiveReadAndDeletionRules() {
         var conversation = c("normal")
@@ -6358,16 +6398,11 @@ final class SkiffTests: XCTestCase {
         XCTAssertTrue(Skill(name: "project-bootstrap").isPersonal)
     }
 
-    func testStageOneLocalExpiryAndStableOrder() throws {
-        let now = testNow
+    func testStableOrderForOldHistoryWithEqualTimestamps() {
         let exact = c("b", days: 4, hour: 12)
         let sameTime = c("a", days: 4, hour: 12)
         let olderUnread = c("u", days: 1, unread: 1)
-        XCTAssertEqual(Conversation.shortlist([exact, sameTime, olderUnread], now: now).map(\.id), ["u", "a", "b"])
-        let expiration = try XCTUnwrap(Conversation.nextExpiration([exact, sameTime, olderUnread], now: now))
-        XCTAssertGreaterThan(expiration, now)
-        XCTAssertEqual(Conversation.shortlist([exact, sameTime, olderUnread], now: expiration).map(\.id), ["u"])
-        XCTAssertNil(Conversation.nextExpiration([exact, sameTime, olderUnread], now: expiration))
+        XCTAssertEqual(Conversation.shortlist([exact, sameTime, olderUnread]).map(\.id), ["u", "a", "b"])
     }
 
     func testEllaDisplayAndAvatarFallbackPreserveCustomNames() {
@@ -8220,7 +8255,7 @@ final class GlobalSearchTests: XCTestCase {
         let app = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
         await app.startPreview(includeGlobalSearch: true)
         let before = app.conversations.count
-        XCTAssertFalse(app.sidebarConversations(for: "preview-member").contains(where: { $0.id == "preview-search-history" }))
+        XCTAssertTrue(app.sidebarConversations(for: "preview-member").contains(where: { $0.id == "preview-search-history" }))
         XCTAssertFalse(app.sidebarConversations(for: "preview-manager").contains(where: { $0.id == "preview-search-closed" }))
         let query = try await app.searchWorkspace(.init(query: "飞书 12小时"))
         XCTAssertEqual(query.messages.count, 3)

@@ -48,8 +48,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.Instant
 
 @Composable
 fun BotScreen(model: AppModel, wide: Boolean) {
@@ -108,9 +106,13 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     val chatVisible = (wide || phoneChat) && bot != null
     ReportDetailVisibility(!wide && phoneChat)
     BackHandler(wide && details) { detailsMemberId = "" }
-    BackHandler(!wide && phoneChat) { if (details) detailsMemberId = "" else phoneChat = false }
+    fun backToList() {
+        model.leaveComposer()
+        phoneChat = false
+    }
+    BackHandler(!wide && phoneChat) { if (details) detailsMemberId = "" else backToList() }
     val membersState = rememberLazyListState()
-    val now = rememberConversationTime(model.memberListCandidates(), model.foreground)
+
     BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas)) {
         val listWidth = when {
             maxWidth >= 1100.dp -> 268.dp
@@ -138,7 +140,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                 ) {
                     MemberList(
                         model, wide, expandedIds, { expandedIds = it }, open = ::open,
-                        create = { createMember = true }, now = now, listState = membersState
+                        create = { createMember = true }, listState = membersState
                     )
                 }
                 if (wide) VerticalDivider(Modifier.fillMaxHeight().testTag("member-list-divider"), color = linear.border)
@@ -146,7 +148,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
             if (chatVisible && (wide || !details)) {
                 Column(Modifier.weight(1f).fillMaxHeight().background(linear.canvas)) {
                     if (wide) SessionTabBar(
-                        model, bot, details, now,
+                        model, bot, details,
                         onSelect = { open(it.bot, it.conversation) },
                         onClose = ::requestCloseTab,
                         onDetails = { detailsMemberId = if (details) "" else bot.id }
@@ -155,7 +157,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                         Box(Modifier.weight(1f).fillMaxHeight().testTag("chat-pane")) {
                             Chat(
                                 model, bot, conversation, wide,
-                                onBack = if (!wide) ({ phoneChat = false }) else null,
+                                onBack = if (!wide) ::backToList else null,
                                 onDetails = { detailsMemberId = if (details) "" else bot.id },
                                 details = details,
                                 profileVisible = wide && details && wideProfileVisible,
@@ -323,7 +325,7 @@ private val SidebarTreeGap = 12.dp
 @Composable
 private fun MemberList(
     model: AppModel, wide: Boolean, expandedIds: List<String>, onExpandedChange: (List<String>) -> Unit,
-    open: (String, String) -> Unit, create: () -> Unit, now: Instant, listState: LazyListState
+    open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState
 ) {
     val avatarSize = if (wide) 32.dp else 36.dp
     val treeAxis = SidebarLeadingInset + avatarSize / 2
@@ -351,7 +353,7 @@ private fun MemberList(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
-                    val sessions = model.memberShortcuts(member.id, now)
+                    val sessions = model.memberShortcuts(member.id)
                     val pending = model.resumableChat(member.id)
                     val resumeDraft = pending != null && (!wide || model.selection != pending)
                     val expanded = member.id in expandedIds
@@ -493,21 +495,6 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
     }
 }
 
-/** Recompose only at the next ordinary read-session expiry, never request a network snapshot. */
-@Composable
-internal fun rememberConversationTime(sessions: List<Conversation>, foreground: Boolean): Instant {
-    var now by remember { mutableStateOf(Instant.now()) }
-    LaunchedEffect(sessions, foreground) { now = Instant.now() }
-    val expiry = nextConversationExpiry(sessions, now)
-    LaunchedEffect(expiry, foreground) {
-        if (expiry != null && foreground) {
-            delay(Duration.between(Instant.now(), expiry).toMillis().coerceAtLeast(0) + 1)
-            now = Instant.now()
-        }
-    }
-    return now
-}
-
 @Composable
 private fun ConversationRow(
     model: AppModel, session: Conversation, selected: Boolean, open: () -> Unit,
@@ -606,6 +593,7 @@ private fun Chat(
     onDetails: () -> Unit, details: Boolean, input: String, updateDraft: (String, String) -> Unit,
     submitDraft: (String, String, Boolean) -> Unit, profileVisible: Boolean
 ) {
+    val hasDraft = model.hasDraftContent(model.selection)
     val pending = model.activeSessionDraft != null || model.pendingNewChat(member.id) == model.selection
     val drafts = model.drafts(conversation?.id.orEmpty())
     val list = key(conversation?.id) { rememberLazyListState() }
@@ -698,7 +686,7 @@ private fun Chat(
                         source?.let { LinearStatus(it) }
                     }
                     Text(
-                        if (pending) model.t("草稿", "Draft")
+                        if (hasDraft) model.t("草稿", "Draft")
                         else conversation?.let { sessionTitle(model, it) } ?: model.t("新会话", "New conversation"),
                         color = linear.secondary, style = MaterialTheme.typography.labelSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -710,7 +698,7 @@ private fun Chat(
                 if (onBack != null) LinearIconAction("‹", model.t("返回列表", "Back to list"), onBack)
             },
             actions = {
-                if (pending) {
+                if (pending && hasDraft) {
                     LinearIconAction("×", model.t("关闭草稿", "Close draft"), { model.closeSessionTab(model.selection) })
                 }
                 LinearIconAction(

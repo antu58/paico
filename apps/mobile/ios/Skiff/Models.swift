@@ -1682,15 +1682,15 @@ struct Conversation: Codable, Identifiable, Equatable {
             return $0.id < $1.id
         }
     }
-    static func shortlist(_ list: [Self], now: Date = .now, including visible: Set<String> = []) -> [Self] {
+    static func shortlist(_ list: [Self], draftIDs: Set<String> = [], reservedDrafts: Int = 0) -> [Self] {
         var seen = Set<String>()
-        return ordered(list).filter { seen.insert($0.id).inserted && (visible.contains($0.id) || $0.priority < 3 || now.timeIntervalSince($0.lastMessageDate) <= 24 * 3600) }
+        let rows = ordered(list).filter { seen.insert($0.id).inserted }
+        let priority = rows.filter { $0.priority < 3 || draftIDs.contains($0.id) || !($0.draft_attachments ?? []).isEmpty }
+        let ids = Set(priority.map(\.id))
+        return priority + rows.lazy.filter { !ids.contains($0.id) }.prefix(max(0, 4 - priority.count - reservedDrafts))
     }
-    static func nextExpiration(_ list: [Self], now: Date = .now) -> Date? {
-        list.filter { $0.priority == 3 }.map { $0.lastMessageDate.addingTimeInterval(24 * 3600 + 0.001) }.filter { $0 > now }.min()
-    }
-    static func defaultConversation(_ list: [Self], now: Date = .now) -> Self? {
-        shortlist(list, now: now).first
+    static func defaultConversation(_ list: [Self]) -> Self? {
+        shortlist(list).first
     }
     mutating func resetState(status: String? = nil, needsYou: Bool? = nil) {
         if let status { self.status = status }

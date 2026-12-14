@@ -15,7 +15,7 @@ struct Destination: Hashable {
     }
     @MainActor func resolvingDraft(in state: AppState) -> Self? {
         guard startNewSession else {
-            return Destination(id: id, conversation: conversation ?? state.resumableChat(id))
+            return Destination(id: id, conversation: conversation ?? state.initialChat(for: id))
         }
         guard let id = state.newChat(self.id) else { return nil }
         return Destination(id: self.id, conversation: id)
@@ -270,7 +270,6 @@ struct WorkspaceList: View {
     let area: Area
     var selected: String?
     var selectedSession: String?
-    var openSessions: Set<String>
     var select: ((String, String?) -> Void)?
     var chooseArea: ((Area) -> Void)?
     @Binding var botPath: [Destination]
@@ -284,20 +283,18 @@ struct WorkspaceList: View {
     var isRoot = true
     var embeddedSidebar = false
     var tabletRoot = false
-    @State private var historyNow = Date.now
 
     private var searchBinding: Binding<String> { externalSearch ?? $localSearch }
     private var search: String { searchBinding.wrappedValue }
     private var w: Workspace { state.workspace }
-    private var nextExpiration: Date? { area == .bots ? state.nextSidebarExpiration(now: historyNow) : nil }
 
-    init(area: Area, selected: String? = nil, selectedSession: String? = nil, openSessions: Set<String> = [],
+    init(area: Area, selected: String? = nil, selectedSession: String? = nil,
          select: ((String, String?) -> Void)? = nil, chooseArea: ((Area) -> Void)? = nil,
          botPath: Binding<[Destination]> = .constant([]), isRoot: Bool = true,
          embeddedSidebar: Bool = false, tabletRoot: Bool = false, externalSearch: Binding<String>? = nil) {
         self.area = area
         self.selected = selected; self.selectedSession = selectedSession; self.select = select; self.chooseArea = chooseArea
-        self.openSessions = openSessions; self.isRoot = isRoot
+        self.isRoot = isRoot
         self.embeddedSidebar = embeddedSidebar; self.tabletRoot = tabletRoot
         self.externalSearch = externalSearch
         _botPath = botPath
@@ -324,14 +321,6 @@ struct WorkspaceList: View {
         .background((embeddedSidebar ? SkiffTheme.sidebar : SkiffTheme.canvas).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .skiffNavigationChrome()
-        .task(id: nextExpiration) {
-            guard let expiration = nextExpiration else { return }
-            do { try await Task.sleep(for: .seconds(max(0, expiration.timeIntervalSinceNow))) }
-            catch { return }
-            historyNow = max(.now, expiration)
-        }
-        .onChange(of: state.conversations) { _, _ in historyNow = .now }
-        .onAppear { historyNow = .now }
         .navigationDestination(for: Destination.self) { dest in
             WorkspaceDetail(area: area, id: dest.id, requestedSession: dest.conversation,
                             startNewSession: dest.startNewSession, showsBackButton: true).id(dest)
@@ -483,7 +472,7 @@ struct WorkspaceList: View {
     }
 
     private func memberSection(_ bot: Bot) -> some View {
-        let short = state.sidebarConversations(for: bot.id, now: historyNow, openSessions: openSessions)
+        let short = state.sidebarConversations(for: bot.id)
         let pending = state.resumableChat(bot.id)
         let indicator = expansion.indicator(bot.id, visibleSessions: short)
         let entries = expansion.entries(bot.id, visibleSessions: short)

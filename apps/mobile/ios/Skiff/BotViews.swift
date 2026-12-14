@@ -322,7 +322,7 @@ struct BotChat: View {
         (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.isEmpty)
     }
     private var headerTitle: String {
-        [bot.displayName(chinese: p.chinese), state.isPendingNewChat(selected) ? p.text("草稿", "Draft") : current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
+        [bot.displayName(chinese: p.chinese), state.hasDraftContent(selected) ? p.text("草稿", "Draft") : current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -337,6 +337,7 @@ struct BotChat: View {
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
+                        .truncationMode(state.hasDraftContent(selected) ? .middle : .tail)
                         .accessibilityAddTraits(.isHeader)
                 }, trailing: {
                     HStack(spacing: 2) {
@@ -487,9 +488,10 @@ struct BotChat: View {
         .onDisappear {
             visible = false
             if let selected {
-                if !camera && !showPhotos && !importing { state.invalidateUpload(sessionID: selected) }
+                let preserve = camera || showPhotos || importing || detailsSheet
+                if !preserve { state.invalidateUpload(sessionID: selected) }
                 state.cancelDraftFocus(for: selected)
-                state.leaveConversation(selected, owner: activationOwner)
+                state.leaveConversation(selected, owner: activationOwner, preserveComposer: preserve)
             }
         }
         .onChange(of: current != nil) { _, exists in
@@ -498,7 +500,7 @@ struct BotChat: View {
         .onChange(of: phase) { _, phase in
             if let selected {
                 if phase == .active && visible { activateIfVisible(selected) }
-                else { state.leaveConversation(selected, owner: activationOwner) }
+                else { state.leaveConversation(selected, owner: activationOwner, preserveComposer: true) }
             }
         }
     }

@@ -12,7 +12,7 @@ class MemberInteractionTest {
         Conversation(id = "old-1", botId = "old", lastMessageAt = now.minusSeconds(86_401).toString()))
 
     private fun click(id: String, expanded: List<String>, new: (String) -> Unit) =
-        clickMember(id, visibleConversations(sessions.filter { it.botId == id }, now), expanded, new)
+        clickMember(id, visibleConversations(sessions.filter { it.botId == id }), expanded, new)
 
     @Test fun visibleSessionsOnlyToggleTheirOwnMemberWithoutOpeningConversation() {
         val opened = mutableListOf<String>()
@@ -27,20 +27,20 @@ class MemberInteractionTest {
         assertTrue(opened.isEmpty())
     }
 
-    @Test fun emptyOrHistoryOnlyMembersOpenNewConversationWithoutCollapsingOthers() {
+    @Test fun onlyEmptyMembersOpenNewConversationWithoutCollapsingOthers() {
         val opened = mutableListOf<String>()
         val expanded = listOf("a", "b")
         assertEquals(expanded, click("empty", expanded, { opened.add(it) }))
-        assertEquals(expanded, click("old", expanded, { opened.add(it) }))
-        assertEquals(listOf("empty", "old"), opened)
-        assertTrue(visibleConversations(sessions.filter { it.botId == "old" }, now).isEmpty())
+        assertEquals(expanded + "old", click("old", expanded, { opened.add(it) }))
+        assertEquals(listOf("empty"), opened)
+        assertFalse(visibleConversations(sessions.filter { it.botId == "old" }).isEmpty())
     }
 
     @Test fun memberIndicatorAndFoldCountOnlyReflectVisibleShortcuts() {
         assertEquals(MemberIndicator.NewChat, memberIndicator(emptyList(), false))
         assertEquals(MemberIndicator.NewChat, memberIndicator(emptyList(), true))
-        assertEquals(MemberIndicator.NewChat, memberIndicator(visibleConversations(sessions.filter { it.botId == "old" }, now), false))
-        val visible = visibleConversations(sessions.filter { it.botId == "a" }, now)
+        assertEquals(MemberIndicator.Collapsed, memberIndicator(visibleConversations(sessions.filter { it.botId == "old" }), false))
+        val visible = visibleConversations(sessions.filter { it.botId == "a" })
         assertEquals(MemberIndicator.Collapsed, memberIndicator(visible, false))
         assertEquals(MemberIndicator.Expanded, memberIndicator(visible, true))
         assertNull(memberFoldCount(emptyList(), false))
@@ -54,9 +54,9 @@ class MemberInteractionTest {
         val read = sessions.first()
         val hidden = SessionShelf().hide(read)
         val (_, draft) = NewSessionDrafts().getOrCreate(SessionDraftKey("scope", read.botId))
-        assertEquals(MemberIndicator.NewChat, memberIndicator(hidden.visible(sessions, read.botId, now), true))
-        assertNull(memberFoldCount(hidden.visible(sessions, read.botId, now), false))
-        assertFalse(hidden.visible(sessions, read.botId, now).any { it.id == draft.draftSessionId })
+        assertEquals(MemberIndicator.NewChat, memberIndicator(hidden.visible(sessions, read.botId), true))
+        assertNull(memberFoldCount(hidden.visible(sessions, read.botId), false))
+        assertFalse(hidden.visible(sessions, read.botId).any { it.id == draft.draftSessionId })
     }
 
     @Test fun expandedRowsDistinguishCompletedUnreadAndReadWithoutChangingPriority() {
@@ -68,14 +68,12 @@ class MemberInteractionTest {
         val empty = read.copy(id = "empty", title = "", messages = emptyList())
         val book = SessionBook(listOf(read, running, needs, unread, unreadFlag, empty))
         fun state(s: Conversation) = sidebarRingState(s, Workspace())
-        val rows = visibleConversations(book.sessions, now)
+        val rows = visibleConversations(book.sessions)
         assertEquals(mapOf(
-            "a-1" to SessionRingState.CompletedRead,
             "running" to SessionRingState.NeedsYou,
             "needs" to SessionRingState.NeedsYou,
             "unread" to SessionRingState.CompletedUnread,
-            "unread-flag" to SessionRingState.CompletedUnread,
-            "empty" to SessionRingState.CompletedRead
+            "unread-flag" to SessionRingState.CompletedUnread
         ), rows.associate { it.id to state(it) })
         assertEquals(SessionRingState.CompletedRead, state(book.read(unread.id).sessions.single { it.id == unread.id }))
         assertEquals(SessionRingState.CompletedRead, state(book.read(unreadFlag.id).sessions.single { it.id == unreadFlag.id }))

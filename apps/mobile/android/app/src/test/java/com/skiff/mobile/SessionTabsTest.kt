@@ -18,11 +18,11 @@ class SessionTabsTest {
             old.copy(id = "unread", unreadCount = 1), old.copy(id = "attention", needsYou = true),
             old.copy(id = "running", status = "running"))
         val shelf = SessionShelf()
-        val tabs = shelf.tabs(sessions, a, now)
-        assertEquals(shelf.visible(sessions, "a", now).map { it.id }, tabs.entries.map { it.conversation })
+        val tabs = shelf.tabs(sessions, a)
+        assertEquals(shelf.visible(sessions, "a").map { it.id }, tabs.entries.map { it.conversation })
         assertEquals(setOf("a-1", "unread", "attention", "running"), tabs.entries.map { it.conversation }.toSet())
         assertEquals(a, tabs.active)
-        assertEquals(listOf(b), shelf.tabs(sessions, b, now).entries)
+        assertEquals(listOf(b), shelf.tabs(sessions, b).entries)
     }
 
     @Test fun closingAndHistoryReopeningShareOneInMemoryShelf() {
@@ -31,15 +31,46 @@ class SessionTabsTest {
         val sessions = listOf(session, archived, b.session())
         val initial = SessionShelf()
         val hidden = initial.hide(session)
-        assertTrue(hidden.visible(sessions, "a", now).isEmpty())
-        assertTrue(hidden.tabs(sessions, a, now).entries.isEmpty())
+        assertEquals(listOf(archived), hidden.visible(sessions, "a"))
+        assertEquals(listOf(c), hidden.tabs(sessions, a).entries)
         assertTrue(hidden.reconcile(sessions).hidden.contains(session.id))
-        assertEquals(listOf(session), SessionShelf().visible(sessions, "a", now))
+        assertEquals(listOf(session, archived), SessionShelf().visible(sessions, "a"))
         val reopened = hidden.reopen(archived).reopen(session)
-        assertEquals(listOf(a, c), reopened.tabs(sessions, c, now).entries)
-        assertEquals(c, reopened.tabs(sessions, c, now).active)
-        assertEquals(listOf(b), reopened.tabs(sessions, b, now).entries)
+        assertEquals(listOf(a, c), reopened.tabs(sessions, c).entries)
+        assertEquals(c, reopened.tabs(sessions, c).active)
+        assertEquals(listOf(b), reopened.tabs(sessions, b).entries)
         assertEquals(SessionShelf(), reopened.reconcile(emptyList()))
+    }
+
+    @Test fun oldHistoryFillsOnlyVacantSlotsAfterPriorityAndDrafts() {
+        val history = (1..6).map { Conversation("h$it", "a", lastMessageAt = now.minusSeconds(it * 90_000L).toString()) }
+        val priority = listOf(Conversation("u", "a", hasUnread = true), Conversation("n", "a", needsYou = true)) +
+            (1..3).map { Conversation("r$it", "a", status = "running") }
+        val shelf = SessionShelf()
+        for (count in listOf(0, 2, 4, 5)) {
+            val rows = history.reversed() + priority.take(count)
+            val expected = priority.take(count) + history.take((4 - count).coerceAtLeast(0))
+            assertEquals(expected, shelf.visible(rows, "a"))
+            assertEquals(expected.map { it.id }, shelf.tabs(rows, a).entries.map { it.conversation })
+        }
+        assertEquals(history.first(), defaultConversation(history.reversed()))
+        assertEquals(listOf("h6", "h1", "h2"), shelf.visible(history, "a", setOf("h6"), 1).map { it.id })
+        assertEquals(6, shelf.visible(history + priority, "a", setOf("h6", "u")).size)
+    }
+
+    @Test fun onlyTextOrAttachmentsSurviveLeavingTheComposer() {
+        val draft = NewSessionDraft(SessionDraftKey("account", "a"))
+        for (blank in listOf("", " \n\t", "\u3000")) {
+            assertFalse(draft.edit(blank).hasContent(false))
+            assertTrue(draft.edit(blank).discardOnLeave(false))
+            assertTrue(draft.edit(blank).hasContent(true))
+            assertFalse(draft.edit(blank).discardOnLeave(true))
+        }
+        val typed = draft.edit(" 字 ")
+        assertTrue(typed.hasContent(false))
+        assertFalse(typed.discardOnLeave(false))
+        assertFalse(typed.edit("").hasContent(false))
+        assertTrue(typed.edit("").discardOnLeave(false))
     }
 
     @Test fun closingActiveSelectsAdjacentTabOnlyWithinMember() {
@@ -127,12 +158,12 @@ class SessionTabsTest {
         val (memory, draft) = NewSessionDrafts().getOrCreate(SessionDraftKey("account", a.bot))
         val sessions = listOf(a.session(), c.session(), b.session())
         val shelf = SessionShelf()
-        val tabs = shelf.tabs(sessions, draft.selection, now).withActiveDraft(draft, draft.selection)
+        val tabs = shelf.tabs(sessions, draft.selection).withActiveDraft(draft, draft.selection)
         assertEquals(listOf(a, c, draft.selection), tabs.entries)
         assertEquals(draft.selection, tabs.active)
-        assertEquals(listOf(a, c), shelf.tabs(sessions, a, now).withActiveDraft(draft, a).entries)
-        assertEquals(listOf(b), shelf.tabs(sessions, b, now).withActiveDraft(draft, b).entries)
-        assertEquals(setOf(a.conversation, c.conversation), shelf.visible(sessions, a.bot, now).map { it.id }.toSet())
+        assertEquals(listOf(a, c), shelf.tabs(sessions, a).withActiveDraft(draft, a).entries)
+        assertEquals(listOf(b), shelf.tabs(sessions, b).withActiveDraft(draft, b).entries)
+        assertEquals(setOf(a.conversation, c.conversation), shelf.visible(sessions, a.bot).map { it.id }.toSet())
         assertFalse(SessionBook(sessions).sessions.any { it.id == draft.draftSessionId })
         assertEquals(c, tabs.close(draft.selection).active)
         assertNull(memory.remove(draft).find(draft.selection))
@@ -147,12 +178,12 @@ class SessionTabsTest {
         val workspace = Workspace(collaborations = listOf(collaboration))
         val rows = listOf(read, unread, run, waiting)
         val shelf = SessionShelf()
-        val visible = shelf.visible(rows, "a", now)
+        val visible = shelf.visible(rows, "a")
         assertEquals(mapOf(read.id to SessionRingState.CompletedRead, unread.id to SessionRingState.CompletedUnread,
             run.id to SessionRingState.Running, waiting.id to SessionRingState.NeedsYou),
             visible.associate { it.id to sidebarRingState(it, workspace) })
         assertEquals(listOf(read.id, unread.id, run.id).toSet(),
-            shelf.hide(waiting).visible(rows, "a", now).map { it.id }.toSet())
+            shelf.hide(waiting).visible(rows, "a").map { it.id }.toSet())
         assertEquals(SessionRingState.NeedsYou, sidebarRingState(waiting.copy(activeTurnId = "turn", hasUnread = true), workspace))
         assertEquals(SessionRingState.Running, sidebarRingState(run.copy(hasUnread = true), Workspace()))
         assertEquals(SessionRingState.Running, sidebarRingState(read.copy(workers = listOf(SessionWorker("worker", "queued"))), Workspace()))

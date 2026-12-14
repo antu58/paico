@@ -710,7 +710,6 @@ struct Workbench: View {
     @State private var showsSidebarSearch = false
     @State private var sidebarFilter = ""
     @State private var tabletNewRecord: NewRecord?
-    @State private var historyNow = Date.now
     @State private var pendingSearchTarget: SearchTarget?
     private var currentBotID: String? {
         let ids = state.workspace.bots.map(\.id)
@@ -721,7 +720,7 @@ struct Workbench: View {
         return visibleTabs(for: id)
     }
     private func visibleTabs(for id: String) -> [SessionTab] {
-        var visible = state.sidebarConversations(for: id, now: historyNow).map { SessionTab(botID: id, sessionID: $0.id) }
+        var visible = state.sidebarConversations(for: id).map { SessionTab(botID: id, sessionID: $0.id) }
         if let draft = state.pendingNewChat(id), !visible.contains(where: { $0.sessionID == draft }) {
             visible.append(SessionTab(botID: id, sessionID: draft))
         }
@@ -780,12 +779,6 @@ struct Workbench: View {
                 state.newChatDraft(for: $0.sessionID) != nil ? $0 : nil
             })
         }
-        .task(id: state.nextSidebarExpiration(now: historyNow)) {
-            guard let expiration = state.nextSidebarExpiration(now: historyNow) else { return }
-            do { try await Task.sleep(for: .seconds(max(0, expiration.timeIntervalSinceNow))) } catch { return }
-            historyNow = max(.now, expiration)
-        }
-        .onChange(of: state.conversations) { _, _ in historyNow = .now }
         .onChange(of: validTabs) { _, valid in
             tabs.retain(valid)
         }
@@ -1215,7 +1208,7 @@ struct Workbench: View {
         if tabs.lastBotID != botID {
             tabs.select(botID: botID, visible: visibleTabs(for: botID))
         }
-        guard let sessionID = sessionID ?? state.resumableChat(botID) else { return }
+        guard let sessionID = sessionID ?? state.initialChat(for: botID) else { return }
         let tab = SessionTab(botID: botID, sessionID: sessionID)
         guard validTabs.contains(tab) else { return }
         state.revealConversation(sessionID)
@@ -1436,7 +1429,7 @@ struct SessionTabBar: View {
                                         if !temporary && (status == .running || status == .needsYou) {
                                             SessionStatusRing(status: status).accessibilityHidden(true)
                                         }
-                                        Text([state.isPendingNewChat(tab.sessionID) ? p.text("草稿", "Draft") : conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
+                                        Text([state.hasDraftContent(tab.sessionID) ? p.text("草稿", "Draft") : conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
                                             .font(.footnote.weight(active || conversation.unread ? .semibold : .regular))
                                             .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
                                             .lineLimit(1)
