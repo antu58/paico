@@ -501,6 +501,24 @@ struct NodeAgent: Codable, Identifiable, Equatable {
     }
 }
 
+extension NodeAgent {
+    // Older cloud projections omit fields supplied by the node_agents table.
+    init(from decoder: Decoder) throws {
+        let wire = try decoder.container(keyedBy: CodingKeys.self)
+        id = try wire.decodeIfPresent(String.self, forKey: .id) ?? id
+        engine = try wire.decodeIfPresent(String.self, forKey: .engine) ?? engine
+        name = try wire.decodeIfPresent(String.self, forKey: .name) ?? name
+        command = try wire.decodeIfPresent(String.self, forKey: .command) ?? command
+        enabled = try wire.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        auth_status = try wire.decodeIfPresent(String.self, forKey: .auth_status) ?? auth_status
+        ready = try wire.decodeIfPresent(Bool.self, forKey: .ready) ?? ready
+        reason = try wire.decodeIfPresent(String.self, forKey: .reason)
+        quota = try wire.decodeIfPresent(AgentQuota.self, forKey: .quota)
+        model = try wire.decodeIfPresent(String.self, forKey: .model)
+        thinking = try wire.decodeIfPresent(String.self, forKey: .thinking)
+    }
+}
+
 // Optional snapshots from the node runner. Missing values are distinct from
 // measured zeroes; the display layer validates each measurement independently.
 struct NodeMetrics: Codable, Equatable {

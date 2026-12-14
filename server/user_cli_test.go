@@ -174,6 +174,30 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("registration")
 	}
+	assertCloudAgent := func(path string, nodes []map[string]any) {
+		t.Helper()
+		for _, n := range nodes {
+			if n["node_id"] != "cloud" {
+				continue
+			}
+			agents, _ := n["agents"].([]any)
+			if len(agents) != 1 {
+				t.Fatalf("%s: expected one cloud agent, got %d", path, len(agents))
+			}
+			agent, _ := agents[0].(map[string]any)
+			if agent["engine"] != "codex" || agent["command"] != "" || agent["auth_status"] != "not_required" {
+				t.Errorf("%s: incomplete cloud agent: %v", path, agent)
+			}
+			return
+		}
+		t.Fatalf("%s: missing cloud node", path)
+	}
+	assertCloudAgent("/nodes", platformArray(t, callPlatform(t, a, "GET", "/api/v1/nodes", "listAgents", "", false, 200)))
+	var snapshot struct {
+		Nodes []map[string]any `json:"nodes"`
+	}
+	must(json.Unmarshal(callPlatform(t, a, "GET", "/api/v1/workspace", "workspaceSnapshot", "", false, 200).Body.Bytes(), &snapshot))
+	assertCloudAgent("/workspace", snapshot.Nodes)
 	work(202)
 	job := readSharedDispatch(t, ws).Job
 	if job.AuthKind != "cli_login" || job.Engine != "codex" || job.UserID != user || job.Model != "flagship" || job.Thinking != "high" {

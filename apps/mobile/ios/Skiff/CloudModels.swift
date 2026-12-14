@@ -36,6 +36,15 @@ struct CloudSelection: Codable, Equatable {
     var fields: [String: String] { ["engine": engine, "model": model, "thinking": thinking] }
 }
 
+extension CloudSelection {
+    init(from decoder: Decoder) throws {
+        let wire = try decoder.container(keyedBy: CodingKeys.self)
+        engine = try wire.decode(String.self, forKey: .engine)
+        model = try wire.decode(String.self, forKey: .model)
+        thinking = try wire.decodeIfPresent(String.self, forKey: .thinking) ?? ""
+    }
+}
+
 struct CloudSetup: Codable, Equatable {
     var auth_mode: String
     var user_managed_models: Bool

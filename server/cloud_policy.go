@@ -156,5 +156,9 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	}
 	var agentID string
 	must(q.QueryRowContext(ctx, "SELECT md5($1::text||':cloud:'||$2::text)", user, d.Engine).Scan(&agentID))
-	row["agents"] = mustJSON([]any{map[string]any{"id": agentID, "engine": d.Engine, "name": externalAgentNames[d.Engine], "model": d.Model, "thinking": d.Thinking, "ready": ready, "enabled": true}})
+	row["agents"] = mustJSON([]map[string]any{{
+		"id": agentID, "engine": d.Engine, "name": externalAgentNames[d.Engine],
+		"command": "", "auth_status": "not_required", "enabled": true, "ready": ready,
+		"model": d.Model, "thinking": d.Thinking,
+	}})
 }

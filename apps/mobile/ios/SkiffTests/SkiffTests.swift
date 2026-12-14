@@ -214,6 +214,45 @@ final class CloudPreferencesTests: XCTestCase {
         XCTAssertEqual(result.setup.exec_selection, exec)
     }
 
+    func testCloudNodeDecodesLegacyExecutionSelection() throws {
+        let data = Data("""
+        {
+          "node_id":"cloud", "name":"云电脑", "online":true, "engines":["codex"],
+          "default_worker_engine":"codex", "agent_probes":[],
+          "agents":[{"id":"0123456789abcdef0123456789abcdef", "engine":"codex", "name":"Codex",
+                     "model":"flagship", "thinking":"high", "ready":true, "enabled":true}]
+        }
+        """.utf8)
+        let node = try JSONDecoder().decode(Node.self, from: data)
+        let agent = try XCTUnwrap(node.visibleAgents.first)
+        XCTAssertEqual(agent, NodeAgent(id: "0123456789abcdef0123456789abcdef", engine: "codex", name: "Codex",
+                                        command: "", enabled: true, auth_status: "not_required", ready: true,
+                                        model: "flagship", thinking: "high"))
+    }
+
+    func testNodeAgentDefaultsOnlyForMissingOrNullFields() throws {
+        let decoder = JSONDecoder()
+        let nulls = #"{"id":null,"engine":null,"name":null,"command":null,"enabled":null,"auth_status":null,"ready":null}"#
+        for json in ["{}", nulls] {
+            let agent = try decoder.decode(NodeAgent.self, from: Data(json.utf8))
+            XCTAssertNotNil(UUID(uuidString: agent.id))
+            XCTAssertEqual(agent, NodeAgent(id: agent.id))
+        }
+        let registered = NodeAgent(engine: "claude", name: "Claude Code", command: "claude", enabled: false,
+                                   auth_status: "unauthenticated", reason: "offline")
+        XCTAssertEqual(try decoder.decode(NodeAgent.self, from: JSONEncoder().encode(registered)), registered)
+        XCTAssertThrowsError(try decoder.decode(NodeAgent.self, from: Data(#"{"ready":"true"}"#.utf8)))
+    }
+
+    func testCloudSelectionWithoutThinkingLevel() throws {
+        for json in [#"{"engine":"cursor","model":"auto"}"#,
+                     #"{"engine":"cursor","model":"auto","thinking":null}"#,
+                     #"{"engine":"cursor","model":"auto","thinking":""}"#] {
+            let selection = try JSONDecoder().decode(CloudSelection.self, from: Data(json.utf8))
+            XCTAssertEqual(selection, CloudSelection(engine: "cursor", model: "auto", thinking: ""))
+        }
+    }
+
     func testWorkspaceCloudProjectionPreservesMissingAndClearsExplicitNull() throws {
         let data = Data(#"{"cloud_setup":{"auth_mode":"user_cli","user_managed_models":true,"auth_kind":"cli_login","setup_required":true,"onboarding_completed":false,"logged_in_count":0,"chat_selection":null,"exec_selection":null}}"#.utf8)
         let decoder = JSONDecoder()
