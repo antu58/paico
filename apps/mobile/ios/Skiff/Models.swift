@@ -1503,6 +1503,11 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
     var workspaceAction: WorkspaceAction? { question_card?.workspace_action }
     var workerDecision: WorkerDecision? { question_card?.workspace_action == nil && question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
+    var timestamp: Date? {
+        guard !system, let created_at, !created_at.isEmpty else { return nil }
+        // Avoid creating an ISO8601DateFormatter for each row on every chat update.
+        return try? Date.ISO8601FormatStyle(includingFractionalSeconds: created_at.contains(".")).parse(created_at)
+    }
     var user: Bool { role == "user" }
     var system: Bool { role == "system" }
     init(id: String = UUID().uuidString, user: Bool, content: String) {

@@ -7,6 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkerCancellationTest {
+    @Test fun messageTimestampSurvivesHistoryAndCache() {
+        val raw = "2026-12-14T08:05:01.123456789+08:00"
+        val message = Message.from(json("role" to "user", "created_at" to raw))
+        assertEquals(raw, Message.from(message.wire()).createdAt)
+        assertEquals("00:05", messageTime(message.createdAt, java.time.ZoneOffset.UTC))
+        assertNull(messageTime(""))
+        assertNull(messageTime("invalid"))
+    }
+
     @Test fun exactPostRequestAndSessionConvergenceAcrossActiveWorkers() = runBlocking {
         val preview = PreviewEndpoint(true)
         val requests = mutableListOf<Triple<String, String, JsonObject?>>()

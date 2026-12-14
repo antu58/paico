@@ -6081,6 +6081,22 @@ final class SkiffTests: XCTestCase {
         await app.signOut()
     }
 
+    func testTranscriptTimestamp() {
+        var message = ChatMessage(user: true, content: "Hello")
+        XCTAssertNil(message.timestamp)
+        message.created_at = "bad"
+        XCTAssertNil(message.timestamp)
+        message.created_at = "2026-12-14T12:30:00.000Z"
+        let expected = message.timestamp
+        XCTAssertNotNil(expected)
+        message.created_at = "2026-12-14T12:30:00.000000000Z"
+        XCTAssertEqual(message.timestamp, expected)
+        message.created_at = "2026-12-14T20:30:00+08:00"
+        XCTAssertEqual(message.timestamp, expected)
+        message.role = "system"
+        XCTAssertNil(message.timestamp)
+    }
+
     @MainActor func testPureWorkerCardsAndReplyScreenshots() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let preferences = Preferences(defaults: storage.defaults)

@@ -535,7 +535,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
-                   val localFiles: List<DeviceFileRef> = emptyList()) {
+                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "") {
     val managedByCollaboration get() = source?.kind == "collaboration"
     val canManageQueue get() = role == "user" && status == "queued" && !managedByCollaboration
     val canRetryDelivery get() = status == "failed" && !managedByCollaboration
@@ -544,7 +544,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         (execution_route != null || question_card != null || item_id != null)
     val pendingWorkspaceAction get() = isPendingCard && question_card?.workspace_action != null
     val pendingWorkerDecision get() = isPendingCard && question_card?.workspace_action == null && question_card?.worker_decision?.actionable == true
-    fun wire() = json("id" to id, "role" to role, "content" to text, "question_card" to question_card,
+    fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card,
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "worker_ids" to worker_ids, "workers" to workers, "attachment_count" to attachment_count,
@@ -558,7 +558,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.strings("worker_ids"), row.rows("workers").map(SessionWorker::from),
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
-            row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from))
+            row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
+            row.str("created_at"))
     }
 }
 /** Queue items can be saved before their predecessor's reply. Associate

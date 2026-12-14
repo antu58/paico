@@ -1404,6 +1404,19 @@ final class AppState: ObservableObject {
                                            node_id: "preview-mac", engine: "codex", log_summary: "", session_id: conversation.id))
         }
         conversation.messages.append(.init(user: false, content: p.text("我会跟进这两项任务的进展。", "I'll follow up on both tasks.")))
+        if ProcessInfo.processInfo.arguments.contains("--preview-timestamps") {
+            let first = ChatMessage(id: "request", user: true, content: p.text("请整理会议纪要。", "Organize the meeting notes."))
+            let reply = ChatMessage(id: "reply", user: false, content: p.text("好的，我会列出待办事项。", "I’ll list the action items."))
+            let next = ChatMessage(id: "follow-up", user: true, content: p.text("再汇总项目进展。", "Summarize project progress too."))
+            conversation.messages[0].id = "notes"
+            conversation.messages[1].id = "progress"
+            conversation.messages[2].id = "summary"
+            conversation.messages.insert(contentsOf: [first, reply, next], at: 0)
+            let start = Date.now.addingTimeInterval(-300)
+            for i in conversation.messages.indices {
+                conversation.messages[i].created_at = start.addingTimeInterval(Double(i * 60)).ISO8601Format()
+            }
+        }
         conversations.append(conversation)
     }
     private func resetWorkspace() {

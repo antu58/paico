@@ -83,6 +83,18 @@ import type { ChatFileSelection } from "../desktop";
 import { MemberConnectors } from "./MemberConnectors";
 import type { MemberConnectorApi } from "../api/types";
 export type Mutate = (action: Action, onError?: (message: string) => void) => Promise<boolean>;
+const messageClocks = {
+  zh: new Intl.DateTimeFormat("zh-CN", {hour: "2-digit", minute: "2-digit"}),
+  en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
+};
+
+function MessageTimestamp({value, lang}: {value?: string; lang: "zh" | "en"}) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return <time className="message-time" dateTime={value}>{messageClocks[lang].format(date)}</time>;
+}
+
 function MessageSource({source, lang}: {source: NonNullable<Message["source"]>; lang: "zh" | "en"}) {
   const zh = lang === "zh";
   const forward = {feishu: zh ? "来自飞书" : "From Feishu", wechat: zh ? "来自企业微信" : "From WeCom",
@@ -706,7 +718,7 @@ export function BotView({
   const liveBubble=running&&(
     <>
       {running.user!==undefined&&<div className="user-message">
-        <div>
+        <div className="user-bubble">
           <MessageAttachments attachments={running.attachments} api={attachmentApi} onError={attachmentError}/>
           <MessageLocalFiles files={running.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
           {running.user&&<Markdown content={running.user} />}
@@ -830,30 +842,33 @@ export function BotView({
               const text = executionCardContent(m,state.nodes,lang);
               const workerOnly = m.role === "assistant" && !text.trim() && !m.thinking?.trim() &&
                 Boolean(m.workers?.length || m.worker_ids?.length) && !m.question_card && !m.execution_route &&
-                !m.item_ids?.length && !m.created_project_id && !m.created_group_id && !m.attachments?.length &&
+                !m.item_ids?.length && !m.created_project_id && !m.created_group_id && !m.attachments?.length && !m.local_files?.length &&
                 !m.interrupted;
               return <Fragment key={m.message_id}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
                 <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="user-message">
-                  <div>
-                    {m.source && <MessageSource source={m.source} lang={lang}/>}
-                    <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
-                    <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
-                    {m.content&&<Markdown content={m.content} />}
-                    {m.status==="queued"&&<div className="queued-turn">
-                      <small role="status"><Clock3 size={12}/>{lang==="zh"?"排队中":"Queued"}</small>
-                      {m.source?.kind !== "collaboration" && <div className="queue-actions">
-                        <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.interrupt",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"立即发送":"Send now"}</button>
-                        <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.cancel",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"取消":"Cancel"}</button>
+                  <div className="user-content">
+                    <div className="user-bubble">
+                      {m.source && <MessageSource source={m.source} lang={lang}/>}
+                      <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
+                      <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
+                      {m.content&&<Markdown content={m.content} />}
+                      {m.status==="queued"&&<div className="queued-turn">
+                        <small role="status"><Clock3 size={12}/>{lang==="zh"?"排队中":"Queued"}</small>
+                        {m.source?.kind !== "collaboration" && <div className="queue-actions">
+                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.interrupt",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"立即发送":"Send now"}</button>
+                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.cancel",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"取消":"Cancel"}</button>
+                        </div>}
                       </div>}
-                    </div>}
-                    {m.status === "failed" && <div className="failed-turn">
-                      <small role="status">{m.error || (lang === "zh" ? "发送失败" : "Could not send")}</small>
-                      {m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
-                        setSending(true);
-                        try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
-                        finally { setSending(false); }
-                      }}>{lang === "zh" ? "重试" : "Retry"}</button>}
-                    </div>}
+                      {m.status === "failed" && <div className="failed-turn">
+                        <small role="status">{m.error || (lang === "zh" ? "发送失败" : "Could not send")}</small>
+                        {m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
+                          setSending(true);
+                          try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
+                          finally { setSending(false); }
+                        }}>{lang === "zh" ? "重试" : "Retry"}</button>}
+                      </div>}
+                    </div>
+                    <MessageTimestamp value={m.created_at} lang={lang}/>
                   </div>
                   {m.source ? (
                     <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
@@ -865,16 +880,12 @@ export function BotView({
                 <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} className={"assistant-message" + (workerOnly ? " worker-only-message" : "")}>
                   {!workerOnly && <Avatar bot={bot} size={30} />}
                   <div className="message-content">
-                    <div className={workerOnly ? "worker-only-time" : "message-author"}>
-                      {!workerOnly && memberDisplayName(bot,lang)}
-                      <small>
-                        {new Date(m.created_at).toLocaleTimeString(lang==="zh"?"zh-CN":"en-US", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </small>
+                    {!workerOnly && <div className="message-author">
+                      {memberDisplayName(bot, lang)}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
-                    </div>
+                    </div>}
+                    <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
+                    <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
                     {m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
@@ -961,15 +972,21 @@ export function BotView({
                         )
                       );
                     })}
+                    <MessageTimestamp value={m.created_at} lang={lang}/>
                   </div>
                 </div>
               )}{m.message_id===liveParent&&liveBubble}</Fragment>;
             })}
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
-              return record
-                ? <WorkerCard key={worker.id} worker={record} state={state} lang={lang} cancellation={cancellation}/>
-                : <SessionWorkerCard key={worker.id} worker={worker} lang={lang} cancellation={cancellation}/>;
+              return <div className="assistant-message worker-only-message" key={worker.id}>
+                <div className="message-content">
+                  {record
+                    ? <WorkerCard worker={record} state={state} lang={lang} cancellation={cancellation}/>
+                    : <SessionWorkerCard worker={worker} lang={lang} cancellation={cancellation}/>}
+                  <MessageTimestamp value={worker.updated_at} lang={lang}/>
+                </div>
+              </div>;
             })}
             {!liveParent&&liveBubble}
             {waitingAvatar && <div className="assistant-message" aria-hidden="true"><Avatar bot={bot} size={30}/></div>}

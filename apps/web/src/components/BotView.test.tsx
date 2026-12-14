@@ -18,13 +18,30 @@ it("keeps pure worker cards compact, renders mixed historical messages and retai
   const created_at = new Date().toISOString();
   const message = (message_id: string, content: string, fields: Partial<Message> = {}): Message =>
     ({message_id, role: "assistant", content, created_at, ...fields});
-  const session = {...emptySession("worker-card-test", bot.bot_id, "Tasks"), messages: [
-    message("pure", "", {worker_ids: [worker.worker_id]}),
-    message("whitespace", " \n ", {workers: [{id: "summarized", status: "queued"}]}),
-    message("reply", "I will follow up."),
-    message("legacy", "**Historical explanation**", {worker_ids: [worker.worker_id]}),
-    message("thinking", "", {worker_ids: [worker.worker_id], thinking: "Checking requirements"}),
-  ]};
+  const attachments: Message["attachments"] = [{id: "notes", filename: "notes.txt", size_bytes: 42,
+    mime_type: "text/plain", kind: "file", content_url: "/notes"}];
+  const session = {...emptySession("worker-card-test", bot.bot_id, "Tasks"),
+    workers: [{id: "standalone", status: "running" as const, updated_at: created_at}],
+    messages: [
+      message("user", "Hello", {role: "user"}),
+      message("failed", "Retry", {role: "user", status: "failed"}),
+      message("missing", "No date", {created_at: ""}),
+      message("invalid", "Bad date", {created_at: "invalid"}),
+      message("file", "", {role: "user", attachments}),
+      message("attached", "", {attachments}),
+      message("question", "", {question_card: {kind: "worker-decision", worker_decision: {
+        worker_id: worker.worker_id, question_id: "choice", kind: "decision", title: "Choose", summary: "", options: [],
+      }}}),
+      message("collaboration", "", {question_card: {kind: "bot-collaboration", collaboration: {
+        id: "review", kind: "ask", title: "Review", status: "completed", from_bot_id: bot.bot_id,
+        to_bot_id: state.bots[1].bot_id, origin_session_id: "worker-card-test", target_session_id: "target",
+      }}}),
+      message("pure", "", {worker_ids: [worker.worker_id]}),
+      message("whitespace", " \n ", {workers: [{id: "summarized", status: "queued"}]}),
+      message("reply", "I will follow up."),
+      message("legacy", "**Historical explanation**", {worker_ids: [worker.worker_id]}),
+      message("thinking", "", {worker_ids: [worker.worker_id], thinking: "Checking requirements"}),
+    ]};
   const api = createPreviewApi({getItem: () => null, setItem: () => {}}, 0);
   const noop = () => {};
   const ok = async () => true;
@@ -44,7 +61,21 @@ it("keeps pure worker cards compact, renders mixed historical messages and retai
     expect(element.querySelector(".markdown, .message-author, .avatar")).toBeNull();
     expect(element.querySelector(".worker-card .task-status")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).not.toBeNull();
-    expect(element.querySelector(".worker-only-time")?.textContent).not.toBe("");
+    expect(element.querySelector(".worker-card + time")).not.toBeNull();
+  }
+  expect(doc.querySelector(".message-author time, .worker-only-time, .date-rule time")).toBeNull();
+  for (const id of ["missing", "invalid"]) expect(row(id).querySelector("time")).toBeNull();
+  expect(row("file").querySelector(".user-bubble .message-attachments")).not.toBeNull();
+  expect(row("attached").querySelector(".message-attachments + time")).not.toBeNull();
+  expect(row("question").querySelector(".question-card + time")).not.toBeNull();
+  expect(row("collaboration").querySelector(".collaboration-card + time")).not.toBeNull();
+  expect(doc.querySelectorAll(".worker-only-message:not([data-message-id]) .worker-card + time")).toHaveLength(1);
+  for (const id of ["user", "failed", "file", "attached", "question", "collaboration", "reply", "pure", "whitespace", "legacy", "thinking"]) {
+    const times = row(id).querySelectorAll("time");
+    expect(times).toHaveLength(1);
+    expect(times[0].dateTime).toBe(created_at);
+    expect(times[0].matches(".message-time:last-child")).toBe(true);
+    if (["user", "failed", "file"].includes(id)) expect(times[0].previousElementSibling?.className).toBe("user-bubble");
   }
   expect(row("reply").querySelector(".markdown")?.textContent).toBe("I will follow up.");
   expect(row("legacy").classList.contains("worker-only-message")).toBe(false);

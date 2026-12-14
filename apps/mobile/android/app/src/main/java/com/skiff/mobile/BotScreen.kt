@@ -49,6 +49,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
@@ -798,12 +802,15 @@ private fun Chat(
                         val active = conversation.pendingConfirmation(message)
                         message.question_card?.collaboration?.let { embedded ->
                             val current = model.workspace.collaborations.firstOrNull { it.id == embedded.id } ?: embedded
-                            Surface(
-                                border = if (highlighted == message.id) BorderStroke(1.5.dp, linear.link.copy(alpha = highlightPulse.value)) else null,
-                                shape = LinearTokens.md, color = Color.Transparent,
-                                modifier = Modifier.testTag(if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}")
-                            ) {
-                                CollaborationCard(model, current)
+                            Column(Modifier.padding(start = 36.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Surface(
+                                    border = if (highlighted == message.id) BorderStroke(1.5.dp, linear.link.copy(alpha = highlightPulse.value)) else null,
+                                    shape = LinearTokens.md, color = Color.Transparent,
+                                    modifier = Modifier.testTag(if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}")
+                                ) {
+                                    CollaborationCard(model, current)
+                                }
+                                MessageTimestamp(message.id, message.createdAt)
                             }
                             return@Box
                         }
@@ -836,6 +843,7 @@ private fun Chat(
                                         MessageStatusFooter(model, conversation, message, user = true)
                                     }
                                 }
+                                MessageTimestamp(message.id, message.createdAt)
                             }
                         } else {
                             val workerOnly = message.isWorkerOnly
@@ -854,7 +862,7 @@ private fun Chat(
                             ) {
                                 if (workerOnly) Spacer(Modifier.width(26.dp))
                                 else Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 26.dp)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (workerOnly) 5.dp else 7.dp)) {
+                                AssistantMessageContent(message, Modifier.weight(1f)) {
                                     if (!workerOnly) Text(
                                         model.memberName(member),
                                         style = MaterialTheme.typography.titleSmall,
@@ -910,8 +918,10 @@ private fun Chat(
                     }
                 }
                 items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
-                    Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
+                    Column(Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 36.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         WorkerProgressCard(model, worker)
+                        MessageTimestamp("worker-${worker.id}", worker.updated_at)
                     }
                 }
                 if (thinking) item(key = "chat-thinking") {
@@ -943,6 +953,30 @@ private fun Chat(
             submitDraft(conversation.id, input, interrupt)
         }
     }
+}
+
+@Composable
+private fun AssistantMessageContent(message: Message, modifier: Modifier, body: @Composable ColumnScope.() -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.testTag("message-body-${message.id}"),
+            verticalArrangement = Arrangement.spacedBy(if (message.isWorkerOnly) 5.dp else 7.dp),
+            content = body)
+        MessageTimestamp(message.id, message.createdAt)
+    }
+}
+
+private val messageClock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+
+internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String? {
+    if (value.isBlank()) return null
+    return runCatching { messageClock.format(Instant.parse(value).atZone(zone)) }.getOrNull()
+}
+
+@Composable
+private fun MessageTimestamp(id: String, value: String) {
+    val time = remember(value) { messageTime(value) } ?: return
+    Text(time, Modifier.testTag("message-time-$id"), color = linear.weak, maxLines = 1,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
 }
 
 @Composable

@@ -2452,6 +2452,39 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testMessageTimestamps() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-active-workers", "--preview-timestamps",
+                                   "--preview-zh", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            let session = app.buttons["skiff-sidebar-session-preview-active-workers"]
+            XCTAssertTrue(session.waitForExistence(timeout: 15))
+            session.tap()
+            XCTAssertTrue(app.staticTexts["skiff-message-time-summary"].waitForExistence(timeout: 10))
+            screenshot("timestamps-" + device + "-" + theme)
+            var axis: CGFloat?
+            for id in ["request", "reply", "follow-up", "notes", "progress", "summary"] {
+                let body = app.descendants(matching: .any)["skiff-message-body-" + id].firstMatch
+                let times = app.staticTexts.matching(identifier: "skiff-message-time-" + id)
+                XCTAssertEqual(times.count, 1)
+                let stamp = times.firstMatch.frame
+                let rect = body.frame
+                let user = id == "request" || id == "follow-up"
+                print("Timestamp \(device) \(theme) \(id) body \(rect) time \(stamp)")
+                XCTAssertEqual(stamp.minY - rect.maxY, 4, accuracy: 1)
+                XCTAssertEqual(user ? stamp.maxX : stamp.minX, user ? rect.maxX : rect.minX, accuracy: 1)
+                if !user {
+                    XCTAssertEqual(stamp.minX, axis ?? stamp.minX, accuracy: 1)
+                    axis = stamp.minX
+                }
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor func testActiveWorkerCancelMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

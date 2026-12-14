@@ -726,6 +726,7 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
+                                .modifier(MessageTimestamp(message: message))
                                 .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
                                 if !message.user { Spacer(minLength: 0) }
                             }
@@ -2020,6 +2021,34 @@ private struct TaskStatusBadge: View {
         .font(.system(size: 11.5))
         .foregroundStyle(SkiffTheme.muted)
         .fixedSize()
+    }
+}
+
+private struct MessageTimestamp: ViewModifier {
+    @Environment(\.locale) private var locale
+    let message: ChatMessage
+
+    func body(content: Content) -> some View {
+        VStack(alignment: message.user ? .trailing : .leading, spacing: 4) {
+            content
+                #if DEBUG
+                // A container's accessibility frame can include its children's larger hit areas.
+                .background {
+                    if ProcessInfo.processInfo.arguments.contains("--preview-timestamps") {
+                        Color.clear.accessibilityElement()
+                            .accessibilityIdentifier("skiff-message-body-" + message.id)
+                    }
+                }
+                #endif
+            if let date = message.timestamp {
+                Text(date, format: .dateTime.hour().minute().locale(locale))
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(SkiffTheme.weak)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityIdentifier("skiff-message-time-" + message.id)
+            }
+        }
     }
 }
 

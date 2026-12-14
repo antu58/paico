@@ -84,6 +84,20 @@ class WorkerCancellationUiTest {
         val running = compose.onNodeWithTag("cancel-worker-w-running")
         queued.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
         running.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
+        var axis: Float? = null
+        for (id in listOf("request", "reply", "next", "worker", "worker-reply")) {
+            val user = id == "request" || id == "next"
+            val tag = if (user) "message-m-3-$id" else "message-body-m-3-$id"
+            val body = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val time = compose.onNodeWithTag("message-time-m-3-$id", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            android.util.Log.i("MessageTime", "$appearance $id body=$body time=$time")
+            assertEquals(4 * compose.density.density, time.top - body.bottom, 1f)
+            assertEquals(if (user) body.right else body.left, if (user) time.right else time.left, 1f)
+            if (!user) {
+                assertEquals(axis ?: time.left, time.left, 1f)
+                axis = time.left
+            }
+        }
         shot("active")
         queued.performClick()
         compose.waitUntil(10_000) { session().workers.single { it.id == "w-queued" }.status == "canceled" }

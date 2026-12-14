@@ -29,6 +29,7 @@
   --text: #f7f8f8;
   --ink-muted: #d0d6e0;
   --muted: #8a8f98;
+  --text-3: var(--muted);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' stroke='%238a8f98' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --subtle: #62666d;
   --line: #23252a;
@@ -1168,6 +1169,8 @@ code {
 .user-message > div {
   max-width: 88%;
   min-width: 0;
+}
+.user-bubble {
   border-radius: 14px 5px 14px 14px;
   background: var(--user-bubble);
   padding: 9px 14px;
@@ -1189,16 +1192,20 @@ code {
 }
 .worker-only-message .message-content {
   max-width: 560px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
 }
-.worker-only-time {
-  align-self: flex-end;
+.worker-only-message .worker-card + .worker-card { margin-top: 5px; }
+.message-content > :has(+ .message-time) { margin-bottom: 0; }
+.message-time {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  color: var(--text-3);
   font-size: 11px;
-  color: var(--muted);
-  line-height: 1;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.user-content > .message-time { margin-left: auto; }
 .worker-only-message .worker-card {
   margin-top: 0;
   padding: 8px 10px;
@@ -2787,6 +2794,8 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   }
   .user-message > div {
     max-width: calc(100% - 38px);
+  }
+  .user-bubble {
     padding: 10px;
   }
   .message-author { margin-top: 3px; }
@@ -4464,7 +4473,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 @keyframes search-spin { to { transform: rotate(360deg); } }
 .search-message-highlight { outline: 1px solid var(--accent); outline-offset: 4px; border-radius: 8px; animation: search-message-pulse 1.8s ease-in-out; }
 .user-message.search-message-highlight { outline: none; }
-.user-message.search-message-highlight > div { outline: 1px solid var(--accent); outline-offset: 3px; animation: search-message-pulse 1.8s ease-in-out; }
+.user-message.search-message-highlight .user-bubble { outline: 1px solid var(--accent); outline-offset: 3px; animation: search-message-pulse 1.8s ease-in-out; }
 @keyframes search-message-pulse {
   0%, 55% { outline-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
   28%, 100% { outline-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: none; }
@@ -4492,7 +4501,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   .search-scopes button { flex-direction: column; gap: 0; padding-inline: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .search-spinner, .search-message-highlight, .user-message.search-message-highlight > div { animation: none; }
+  .search-spinner, .search-message-highlight, .user-message.search-message-highlight .user-bubble { animation: none; }
 }
 
 .member-profile-text { flex: 1; min-width: 0; }
