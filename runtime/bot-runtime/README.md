@@ -32,7 +32,9 @@ Core 核实主人的直发消息。其个人会话内的设备回执须能追溯
 
 `pais.update_self` 调整自己的名字、自我介绍、工作方式或头像；派派始终以第一人称「我」与主人交流，调整后自然说明（如「我把自己的介绍整理了一下」），不将自己当成外部配置对象。
 
-在仓库根目录运行 `node --test runtime/bot-runtime/*.test.mjs`，验证受控登录、外部 CLI 对话、附件、会话恢复、配额提交和 MCP。
+在仓库根目录运行 `bash runtime/bot-runtime/test-linux.sh`，构建一次性 Linux 镜像并在禁用外网的容器中运行全套 Node 测试和沙箱探针。需要 Docker、Landlock ABI 3 及以上和可用的 `/proc/thread-self/children`。脚本结束时清理测试容器和镜像。已有本机沙箱时可直接运行 `node --test runtime/bot-runtime/*.test.mjs`。
+
+Codex 的首次和续聊命令只对本轮 `tools/list` 中的 `skiff` 工具逐项设置 `approval_mode="approve"`。动作、参数、轮次与业务确认仍由 MCP 和 Core 校验。用日志里的随机 `correlation_id` 串联同一轮的 `external_cli`、`skiff_mcp` 与 `chat_failure`；区分 MCP 传输状态 `http_status`、工具结果 `tool_status` 和实际回调 `callback_status`。
 
 ## 项目任务与动态
 
@@ -86,4 +88,4 @@ Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POS
 - `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
 - 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。平台原子刷新只读的派派工作规范 `AGENTS.md`（`CLAUDE.md` 引用 `@AGENTS.md`）、`SOUL.md`、`MEMORY.md`；SOUL 采用 Core 提供的最新名字、自我介绍头块及原始工作方式正文。Core 给已有会话注入一次性自我介绍变更提示；运行时按当前许可注入来源、Webhook 策略、技能和附件。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
 - 系统工具统一由运行时进程内的回环 MCP（`127.0.0.1` 随机端口、Streamable HTTP）提供。各引擎使用各自原生配置连接；服务端凭据不进入聊天子进程。MCP 按用户、派派、会话、权限与 Webhook 策略过滤工具，服务端再次校验归属和真实业务权限。工程任务先查询在线节点再由 `device_tasks.dispatch` 派发，承接节点完成报告的 lookup-only 轮次不开放工具。外部 CLI 每轮凭据结束即吊销。
-- 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。外部 CLI 与连接断开时一样终止整个进程组并清理隔离 HOME。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。
+- 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。取消、超时和连接断开均终止外部 CLI 进程树并清理隔离 HOME。Linux 沙箱只允许 `setpgid(0,0)` 自建进程组；监管父进程作为 subreaper，退出前终止并回收跨组后代。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

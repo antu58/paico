@@ -1,5 +1,5 @@
 import test from "node:test";
-import {externalPrompt} from "./external-chat.mjs";
+import {cliDiagnostics,externalPrompt} from "./external-chat.mjs";
 import {stageExecutable} from "./external-cli.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -10,6 +10,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+
+test("CLI diagnostics classify split stderr without forwarding content or flooding logs",()=>{
+  const records=[],diagnostics=cliDiagnostics("anonymous",record=>records.push(record));
+  diagnostics.stderr("Authorization: Bearer private-fixture failed to spawn code-");
+  diagnostics.stderr("mode host (os error 2)\n"+"x".repeat(65536));
+  diagnostics.stderr("codex_code_mode::grpc_session private argument (os error 1)\n");
+  diagnostics.stderr("MCP tool call cancelled: interactive approval is unavailable in exec mode\n".repeat(5));
+  assert.deepEqual(records.map(r=>r.class),["code_mode_spawn_failed","os_errno","code_mode_grpc_error","mcp_approval_cancelled"]);
+  assert.equal(records[0].os_errno,2);assert.equal(records[2].os_errno,1);
+  assert.ok(records.every(r=>r.correlation_id==="anonymous"&&r.elapsed_ms>=0));
+  assert.doesNotMatch(JSON.stringify(records),/private|argument|Authorization|Bearer|interactive|xxxx/);
+});
 
 const secret="fixture-runtime-secret".repeat(3),token="f".repeat(64),user="a".repeat(32),bot="b".repeat(32),skill="c".repeat(32);
 const ref="native-chat-fixture",sha=s=>createHash("sha256").update(s).digest("hex");
@@ -78,7 +90,7 @@ const emit=text=>{
     }else if(engine==="agy"){
       const cfg=JSON.parse(fs.readFileSync(path.join(home,".gemini/config/mcp_config.json"),"utf8")).mcpServers.skiff;
       assert.equal(cfg.disabled,false);mcpURL=cfg.serverUrl;mcpToken=cfg.headers.Authorization.slice(7);
-      assert.equal(args.includes("--dangerously-skip-permissions"),!upkeep);
+      assert.ok(!args.includes("--dangerously-skip-permissions"));
       if(upkeep){const rules=JSON.parse(args[args.indexOf("--settings")+1]);assert.deepEqual(rules.permissions.allow,["mcp(skiff/memory)"]);assert.ok(rules.permissions.deny.includes("command(*)"))}
     }else if(engine==="codex"){
       mcpURL=JSON.parse(args.find(v=>v.startsWith("mcp_servers.skiff.url=")).split("=").slice(1).join("="));
@@ -96,7 +108,23 @@ const emit=text=>{
       assert.equal(response.status,200);return (await response.json()).result;
     };
     assert.equal((await mcp("initialize",{protocolVersion:"2025-03-26"})).serverInfo.name,"skiff");
+    const notification=await fetch(mcpURL,{method:"POST",headers:{Authorization:"Bearer "+mcpToken},body:JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})});
+    assert.equal(notification.status,202);
     const tools=(await mcp("tools/list")).tools,names=tools.map(t=>t.name);
+    if(engine==="codex"){
+      const approvals=args.filter(arg=>arg.includes("approval_mode"));
+      assert.deepEqual(approvals,names.map(name=>'mcp_servers.skiff.tools.'+name+'.approval_mode="approve"'));
+      for(const arg of approvals)assert.equal(args[args.indexOf(arg)-1],"-c");
+      assert.ok(!args.some(arg=>/approval_policy|bypass-approvals|danger-full-access/.test(arg)));
+      if(!upkeep)assert.ok(args[1]==="resume"?args.includes('sandbox_mode="workspace-write"'):args[args.indexOf("--sandbox")+1]==="workspace-write");
+    }else if(engine==="agy"){
+      const rules=JSON.parse(args[args.indexOf("--settings")+1]);
+      assert.equal(rules.toolPermission,"request-review");
+      assert.deepEqual(rules.permissions.allow,names.map(name=>"mcp(skiff/"+name+")"));
+    }else if(engine==="zcode"){
+      const rules=JSON.parse(fs.readFileSync(path.join(home,".zcode/cli/config.json"),"utf8")).permission;
+      assert.deepEqual(rules.allowedTools,names.map(name=>"mcp__skiff__"+name));
+    }
     const actions=name=>tools.find(t=>t.name===name)?.inputSchema.properties.action.enum||[];
     if(upkeep){
       assert.deepEqual(names,["memory"]);assert.deepEqual(actions("memory"),["list_topics","read_topic","remember","demote","forget"]);
@@ -191,6 +219,16 @@ const emit=text=>{
     fs.writeFileSync(path.join(home,"pid"),String(process.pid));
     process.on("SIGTERM",()=>{});setInterval(()=>{},1000);return;
   }
+  if(prompt.includes("handshake fixture")){
+    assert.equal((await fetch(mcpURL,{method:"POST"})).status,401);
+    const denied=await mcp("tools/call",{name:"memory",arguments:{action:"forget",fact:"private-argument"}});
+    assert.ok(denied.isError);assert.match(denied.content[0].text,/HTTP 403/);
+    const response=await mcp("tools/call",{name:"devices",arguments:{action:"list",online_only:false}});
+    assert.equal(response.isError,false);
+    console.error("gRPC code-mode session opening failed: (os error 1) Authorization: Bearer "+mcpToken+" "+prompt);
+    console.log(JSON.stringify({type:"item.completed",item:{type:"mcp_tool_call",status:"failed",error:{message:"MCP tool call cancelled: interactive approval is unavailable in exec mode private-argument"}}}));
+    return emit(JSON.parse(response.content[0].text.slice("HTTP 200: ".length)).marker);
+  }
   if(prompt.includes("bridge fixture")){
     const nodes=await mcp("tools/call",{name:"devices",arguments:{action:"list",online_only:true}});
     assert.match(nodes.content[0].text,/desktop-1/);assert.ok(!nodes.content[0].text.includes("callback-private"));
@@ -275,8 +313,13 @@ if(args[0]==="login"){
  assert(!args.includes("--thinking")&&!args.includes("--effort"));
  assert.equal(args[args.indexOf("--model")+1],({copilot:"gpt-mini",cursor:"auto",kimi:"kimi-code/flash"})[engine]);
  assert(args[args.indexOf("-p")+1].includes("PaiCo MCP server"));
- if(engine==="kimi")assert(args.includes("--print"));
+ if(engine==="kimi"){
+   assert(args.includes("--print"));
+   const config=JSON.parse(fs.readFileSync(args[args.indexOf("--agent-file")+1],"utf8"));
+   assert.deepEqual(config.agent.exclude_tools,["kimi_cli.tools.shell:Shell","kimi_cli.tools.agent:Agent"]);
+ }
  if(engine==="cursor")assert(args.includes("--approve-mcps"));
+ if(engine==="copilot")assert.equal(args[args.indexOf("--allow-tool")+1],"skiff");
  const server=JSON.parse(read(({copilot:".copilot/mcp-config.json",cursor:".cursor/mcp.json",kimi:".kimi/mcp.json"})[engine])).mcpServers.skiff;
  const res=await fetch(server.url,{method:"POST",headers:{...server.headers,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}})});
  assert((await res.json()).result.tools.some(t=>t.name==="memory"));
@@ -375,7 +418,7 @@ if(process.argv[2]==="models"){
   assert.equal(path.basename(home),"ext-home");
   assert.equal(process.argv[3],"stream-json");assert.equal(process.argv[5],"gemini-3-flash");
   const settings=JSON.parse(fs.readFileSync(path.join(home,".gemini/settings.json")));
-  assert(settings.mcpServers.skiff.httpUrl);assert.equal(settings.modelConfigs.overrides[0].modelConfig.generateContentConfig.thinkingConfig.thinkingLevel,"MEDIUM");
+  assert.equal(settings.mcpServers.skiff.trust,true);assert(settings.mcpServers.skiff.httpUrl);assert.equal(settings.modelConfigs.overrides[0].modelConfig.generateContentConfig.thinkingConfig.thinkingLevel,"MEDIUM");
   console.log(JSON.stringify({type:"init",session_id:"gemini-test"}));
   console.log(JSON.stringify({type:"message",role:"assistant",delta:true,content:"hello account-only-secret"}));
   console.log(JSON.stringify({type:"result",status:"success"}));
@@ -430,7 +473,7 @@ test("only managed bin installations bypass copying and user quota",async t=>{
 test("member chat isolates native engines, bridges authorized tools, continues, streams, cancels and stages", {timeout:60000},async()=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"skiff-external-chat-")));
   const root=join(base,"workspaces"),agents=join(base,"cloud-agents"),other=join(root,"d".repeat(32),"private.txt");
-  const calls=[],quotaChecks=[],otherUser="e".repeat(32);
+  const calls=[],quotaChecks=[],otherUser="e".repeat(32),markers=[];
   let collaborationChecks=0;
   let leases=0,leaseFailure=0,rejectPublish=false;
   const liveHome=async()=>{
@@ -454,6 +497,9 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       if(name==="collaboration_turn_valid"){collaborationChecks++;return json(200,{})}
       if(name==="read_memory_topic" && data.topic==="fixture")return json(200,{content:"memory fixture detail"});
       if(name==="save_memory"){assert.deepEqual(data,{note:"fixture durable preference"});return json(200,{queued:true,async:true,save_id:"5".repeat(32),status:"queued"})}
+      if(name==="lookup_nodes"&&data.online_only===false){
+        const marker="fixture-"+crypto.randomUUID();markers.push(marker);return json(200,{marker});
+      }
       calls.push({name,data});
       if(name==="list_collaborations")return json(200,{collaborations:[]});
       if(name==="lookup_nodes")return json(200,{nodes:[{id:"desktop-1",online:true}],secret: "Bearer callback-private"});
@@ -523,6 +569,22 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(await readFile(join(workspace,"MEMORY.md"),"utf8"),"updated fixture memory");
       assert.equal((await post("/chat",{...second,external_session_id:"mismatch"})).status,422);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
+    }
+    for(let attempt=1;attempt<=2;attempt++){
+      const start=stderr.length;
+      const result=await ok("/chat",payload("codex","0","handshake fixture",{turn_id:String(attempt).repeat(32),external_session_id:attempt===2?ref:""}));
+      assert.equal(markers.length,attempt);assert.equal(result.text,markers.at(-1));
+      const logs=stderr.slice(start);
+      redacted(logs);assert.doesNotMatch(logs,/Authorization|Bearer|handshake fixture|private-argument|[a-f0-9]{64}/);
+      assert.ok(!logs.includes(result.text));
+      const events=logs.trim().split("\n").map(line=>JSON.parse(line));
+      const correlated=events.filter(e=>e.correlation_id===events[0].correlation_id);
+      assert.deepEqual(correlated.filter(e=>e.event==="skiff_mcp").map(e=>[e.phase,e.http_status,e.tool_status]),[
+        ["initialize",200,undefined],["notifications/initialized",202,undefined],["tools/list",200,undefined],["tools/call",200,403],["tools/call",200,200]
+      ]);
+      assert.ok(events.some(e=>e.http_status===401));
+      assert.ok(correlated.some(e=>e.class==="code_mode_grpc_error"&&e.os_errno===1));
+      assert.ok(correlated.some(e=>e.class==="mcp_approval_cancelled"));
     }
     // Even a stale owner ref, cached turn ID and handoff prefix must not
     // select private CLI history when Core switches the same session to IM.

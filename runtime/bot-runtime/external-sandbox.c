@@ -4,9 +4,11 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
 #include <linux/seccomp.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,6 +17,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #ifndef LANDLOCK_ACCESS_FS_TRUNCATE
@@ -51,29 +54,122 @@ static void rule(int fd, const char *path, uint64_t rights, int optional) {
     close(target);
 }
 
-/* A child cannot escape the process group used by cancellation or attach
- * to a sibling runtime process. Landlock ABI 6 additionally confines signals.
- */
+/* Compare the full seccomp arguments, not just the pid_t low words. Only
+ * setpgid(0, 0) is needed by the code-mode host. Reject alternate syscall
+ * ABIs that would otherwise bypass the native syscall-number checks. */
+#if defined(__aarch64__)
+#define NATIVE_ARCH AUDIT_ARCH_AARCH64
+#elif defined(__x86_64__)
+#define NATIVE_ARCH AUDIT_ARCH_X86_64
+#else
+#error Unsupported sandbox architecture
+#endif
+#define REQUIRE_ZERO(offset) BPF_STMT(BPF_LD|BPF_W|BPF_ABS, (offset)), \
+    BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, 0, 1, 0), \
+    BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO | EPERM)
 #define DENY_SYSCALL(n) BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, (n), 0, 1), \
     BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO | EPERM)
 static void confine_process(void) {
     struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data, arch)),
+        BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, NATIVE_ARCH, 1, 0),
+        BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO | EPERM),
         BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data, nr)),
+#ifdef __X32_SYSCALL_BIT
+        BPF_JUMP(BPF_JMP|BPF_JSET|BPF_K, __X32_SYSCALL_BIT, 0, 1),
+        BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO | EPERM),
+#endif
         DENY_SYSCALL(SYS_setsid),
-        DENY_SYSCALL(SYS_setpgid),
         DENY_SYSCALL(SYS_ptrace),
         DENY_SYSCALL(SYS_process_vm_readv),
         DENY_SYSCALL(SYS_process_vm_writev),
 #ifdef SYS_pidfd_getfd
         DENY_SYSCALL(SYS_pidfd_getfd),
 #endif
+        BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, SYS_setpgid, 1, 0),
+        BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ALLOW),
+        REQUIRE_ZERO(offsetof(struct seccomp_data, args[0])),
+        REQUIRE_ZERO(offsetof(struct seccomp_data, args[0])+4),
+        REQUIRE_ZERO(offsetof(struct seccomp_data, args[1])),
+        REQUIRE_ZERO(offsetof(struct seccomp_data, args[1])+4),
         BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ALLOW),
     };
     struct sock_fprog program = {.len = sizeof(filter)/sizeof(filter[0]), .filter = filter};
     if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program)) fail();
 }
 
+/* Only the trusted, single-threaded supervisor reads procfs. Direct children
+ * cannot have their PIDs reused until we wait for them. Killing one layer
+ * reparents the next to us, irrespective of process groups. Rescan until
+ * waitpid says ECHILD, not until a potentially racing procfs scan is empty. */
+static void kill_children(FILE *children) {
+    rewind(children);
+    int pid;
+    while (fscanf(children, "%d", &pid) == 1)
+        if (pid > 0) kill(pid, SIGKILL);
+}
+
+static void supervise(void) {
+    sigset_t events, original;
+    sigemptyset(&events);
+    sigaddset(&events, SIGCHLD);
+    sigaddset(&events, SIGTERM);
+    sigaddset(&events, SIGINT);
+    sigaddset(&events, SIGALRM);
+    if (sigprocmask(SIG_BLOCK, &events, &original) ||
+        prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)) fail();
+    if (signal(SIGCHLD, SIG_DFL) == SIG_ERR || signal(SIGTERM, SIG_DFL) == SIG_ERR ||
+        signal(SIGINT, SIG_DFL) == SIG_ERR || signal(SIGALRM, SIG_DFL) == SIG_ERR) fail();
+    FILE *children = fopen("/proc/thread-self/children", "re");
+    if (!children) fail();
+    pid_t leader = fork();
+    if (leader < 0) fail();
+    if (!leader) {
+        fclose(children);
+        if (sigprocmask(SIG_SETMASK, &original, NULL)) fail();
+        return;
+    }
+    /* Never dump the supervisor's argv or environment when mirroring a
+     * crashing child. The forked CLI retains its original dump policy. */
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    int status, result = 0, cancelled = 0, draining = 0;
+    for (;;) {
+        pid_t pid = waitpid(-1, &status, WNOHANG | __WALL);
+        if (pid > 0) {
+            if (pid == leader) {
+                result = status;
+                leader = -1;
+                draining = 1;
+            }
+            continue;
+        }
+        if (pid < 0) {
+            if (errno == EINTR) continue;
+            if (errno == ECHILD) break;
+            fail();
+        }
+        if (draining) kill_children(children);
+        const struct timespec retry = {.tv_nsec = 20000000};
+        int sig = sigtimedwait(&events, NULL, draining ? &retry : NULL);
+        if ((sig == SIGTERM || sig == SIGINT) && !cancelled && !draining) {
+            cancelled = sig;
+            kill(leader, sig);
+            alarm(1); /* Bound graceful shutdown even if the CLI ignores TERM. */
+        } else if (sig == SIGALRM && cancelled) draining = 1;
+    }
+    int sig = cancelled ? cancelled : WIFSIGNALED(result) ? WTERMSIG(result) : 0;
+    if (!sig) _exit(WEXITSTATUS(result));
+    /* Preserve signal termination for waiters (including Node and Go). */
+    signal(sig, SIG_DFL);
+    sigemptyset(&events);
+    sigaddset(&events, sig);
+    sigprocmask(SIG_UNBLOCK, &events, NULL);
+    raise(sig);
+    _exit(128 + sig);
+}
+
 int main(int argc, char **argv) {
+    supervise();
     const uint64_t read = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
     const uint64_t execute = read | LANDLOCK_ACCESS_FS_EXECUTE;
     int abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);

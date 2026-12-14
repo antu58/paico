@@ -999,10 +999,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
 		} else {
 			cmd = exec.CommandContext(ctx, e.Executable, args...)
+			configureProcess(cmd)
 		}
 		cmd.Dir = project.dir
 		cmd.Env = agentEnv
-		configureProcess(cmd)
 	}
 	cmd.WaitDelay = 5 * time.Second
 	result.live = &progressObserver{store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials, paths: paths}

@@ -1,6 +1,6 @@
 import http from "node:http";
 import { once } from "node:events";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { redactor } from "./cloud-agents.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
 
@@ -15,7 +15,6 @@ const op=(backend,strings="",extra={},required=[])=>({backend,properties:fields(
 const target="target_session_id target_worker_id target_task_id";
 const memoryRead=["list_memory_topics","read_memory_topic"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
-export const memoryToolNames=Object.freeze(["memory"]); // The upkeep grant excludes memory.save.
 const scheduleTiming={cron_expr:text(0,256),interval_seconds:{type:"integer",minimum:1},run_at:S,timezone:S,schedule_kind:choice("cron","interval","once"),content:text(1,4000)};
 const scope=choice("bot","worker","both");
 const events={event_type:choice("device.joined","device.offline","device.online"),filters:object({device_types:{type:"array",items:choice("desktop","server","ios","android","cloud")},node_ids:{type:"array",items:S}}),instruction:text(0,4000),enabled:B};
@@ -248,7 +247,8 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
   return "HTTP "+response.status+": "+content+(truncated?"\n[result truncated]":"");
 }
 
-export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl=10*60*1000,authorize=authorizeTool,paths=[]}={}){
+const phases=new Set(["initialize","notifications/initialized","ping","tools/list","tools/call"]);
+export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl=10*60*1000,authorize=authorizeTool,paths=[],log=record=>console.error(JSON.stringify(record))}={}){
   const grants=new Map();
   const valid=grant=>!!grant&&!grant.revoked;
   const active=(grant,turn=grant?.activeTurn)=>valid(grant)&&!!turn&&grant.activeTurn===turn&&Date.now()<turn.expiresAt;
@@ -276,7 +276,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
   function activateTurn(token,{turnID,serverCallbackToken,expiresAt=Date.now()+ttl}){
     const grant=grants.get(token);
     if(!valid(grant)||grant.activeTurn)throw new Error("Invalid MCP turn lease");
-    const turn={turnID,serverCallbackToken,expiresAt,controller:new AbortController()};
+    const turn={turnID,serverCallbackToken,expiresAt,controller:new AbortController(),correlationID:randomUUID()};
     turn.timer=setTimeout(()=>{if(grant.session)deactivateTurn(token);else revokeGrant(token)},Math.max(0,expiresAt-Date.now())).unref();
     grant.activeTurn=turn;
   }
@@ -287,12 +287,26 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
   }
   const issueSessionGrant=body=>createGrant(body,true);
   function setRedactor(token,clean){const grant=grants.get(token);if(active(grant))grant.activeTurn.clean=clean}
+  // Derive CLI permissions from the issued grant, never from request-supplied names.
+  function turnContext(token){
+    const grant=grants.get(token);
+    if(!active(grant))throw new Error("Inactive MCP turn");
+    return {mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:grant.activeTurn.correlationID};
+  }
   const server=http.createServer(async(req,res)=>{
+    const started=performance.now();
+    let phase="admission",category,toolStatus,callbackStatus,correlationID;
+    // Request IDs, method names, inputs and error strings are all untrusted.
+    res.once("close",()=>log({event:"skiff_mcp",correlation_id:correlationID??randomUUID(),phase,
+      class:!res.writableFinished?"disconnected":category??(res.statusCode>=400?"request_rejected":"ok"),
+      http_status:res.headersSent?res.statusCode:undefined,tool_status:toolStatus,callback_status:callbackStatus,
+      elapsed_ms:Math.round(performance.now()-started)}));
     if(req.url!=="/mcp"){json(res,404,{error:"not found"});return}
     const token=(req.headers.authorization||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
     const grant=grants.get(token);
     if(!valid(grant)||!grant.session&&!active(grant)){json(res,401,{error:"invalid MCP capability"});return}
     const admittedTurn=grant.activeTurn;
+    correlationID=admittedTurn?.correlationID;
     const origin=req.headers.origin;
     if(origin&&origin!=="http://127.0.0.1:"+server.address().port){json(res,403,{error:"invalid origin"});return}
     if(req.method!=="POST"){res.writeHead(405,{Allow:"POST"});res.end();return}
@@ -300,6 +314,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     try{request=await readRequest(req)}catch{json(res,400,rpcError(null,-32700,"Invalid JSON"));return}
     if(!valid(grant)||!grant.session&&!active(grant)){json(res,401,{error:"invalid MCP capability"});return}
     const {id,method,params}=request||{};
+    phase=phases.has(method)?method:"unknown";
     if(request?.jsonrpc!=="2.0"||typeof method!=="string"){json(res,400,rpcError(id,-32600,"Invalid request"));return}
     if(method.startsWith("notifications/")&&id===undefined){res.writeHead(202);res.end();return}
     const respond=result=>json(res,200,rpcResult(id,result));
@@ -309,34 +324,38 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     }
     if(method==="ping")return respond({});
     if(method==="tools/list")return respond({tools:allowedTools(grant)});
-    if(method!=="tools/call"){json(res,200,rpcError(id,-32601,"Method not found"));return}
+    if(method!=="tools/call"){category="unknown_method";json(res,200,rpcError(id,-32601,"Method not found"));return}
     const turn=admittedTurn;
     if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
+    const rejectTool=(status,message)=>{
+      category=status===403?"tool_forbidden":"invalid_arguments";
+      toolStatus=status;
+      return respond(toolResult(message,true));
+    };
     const tool=params?.name,input=params?.arguments??{};
     const call=resolveCall(grant,tool,input);
-    if(call.error){
-      return respond(toolResult(call.message,true));
-    }
+    if(call.error)return rejectTool(call.error,call.message);
     try{
       const {name,args}=call;
-      if(authorize!==authorizeTool&&!await authorize({...grant,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return respond(toolResult("HTTP 403: Tool not permitted in this conversation",true));
+      if(authorize!==authorizeTool&&!await authorize({...grant,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
       if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
       const clean=redactor([token,turn.serverCallbackToken,callback,...Object.entries(process.env)
         .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
       if(memoryMutations.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
-        return respond(toolResult("HTTP 400: 请勿保存凭据或私密路径",true));
+        return rejectTool(400,"HTTP 400: 请勿保存凭据或私密路径");
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       if(["send_to_bot","forward_to_session","dispatch_worker","create_project_task"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
-          return respond(toolResult("HTTP 400: Missing tool operation ID",true));
+          return rejectTool(400,"HTTP 400: Missing tool operation ID");
         headers["X-Skiff-Tool-Operation"]=createHash("sha256").update(JSON.stringify(id)).digest("hex");
       }
       const response=await fetch(callback+"/internal/tools/"+name,{
         method:"POST",redirect:"error",headers,
         body:JSON.stringify(args),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(30000)])
       });
+      callbackStatus=response.status;
       const preserveProjectPaths=response.ok&&grant.permission==="plain_chat"&&!grant.external&&!grant.project&&!grant.webhookPermission&&
         ["lookup_projects","create_project","update_project","propose_project_relation"].includes(name);
       const preserveMemory=response.ok&&memoryRead.includes(name)&&privateMemory(grant);
@@ -345,15 +364,20 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
       const text=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
+      category=response.ok?"ok":"callback_http_error";
+      toolStatus=response.status;
       return respond(toolResult(text,!response.ok));
-    }catch{
+    }catch(error){
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
+      category=error?.name==="TimeoutError"?"callback_timeout":"tool_unavailable";
+      toolStatus=503;
       return respond(toolResult("HTTP 503: PaiCo tool unavailable",true));
     }
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");server.unref();
   return {
     url:"http://127.0.0.1:"+server.address().port+"/mcp",issueGrant,issueSessionGrant,activateTurn,deactivateTurn,revokeGrant,setRedactor,
+    turnContext,
     close:async()=>{for(const token of grants.keys())revokeGrant(token);await new Promise(resolve=>{server.close(resolve);server.closeAllConnections()})},
   };
 }

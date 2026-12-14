@@ -6,7 +6,6 @@ import { delimiter, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, recordCodexUsage, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botTurnRules, syncBotContext, withoutCapability, preserveOwnerProjectPaths } from "./bot-context.mjs";
-import { memoryToolNames } from "./skiff-mcp.mjs";
 import { argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
 import { redactedTextProjection } from "./chat-stream.mjs";
 
@@ -69,12 +68,40 @@ export function externalPrompt(body,prefix,suffix){
   return base+keep.join("")+end;
 }
 
+// Never log raw CLI bytes, even on an unexpected error. Keep a bounded
+// overlap for split writes and emit each fixed category at most once per turn.
+export function cliDiagnostics(correlationID,log=record=>console.error(JSON.stringify(record))){
+  const started=performance.now(),seen=new Set();
+  let tail="";
+  function report(category,errno){
+    if(seen.has(category))return;
+    seen.add(category);
+    log({event:"external_cli",correlation_id:correlationID,class:category,
+      os_errno:Number.isInteger(errno)&&Math.abs(errno)<=4095?Math.abs(errno):undefined,
+      elapsed_ms:Math.round(performance.now()-started)});
+  }
+  function inspect(text){
+    const errno=Number(text.match(/\bos error (\d{1,4})\b/i)?.[1]);
+    if(/failed to spawn code-mode host|code-mode host executable was not found/i.test(text))report("code_mode_spawn_failed",errno);
+    if(/code_mode::grpc_session|gRPC code-mode session opening failed/i.test(text))report("code_mode_grpc_error",errno);
+    if(/MCP tool call cancelle?d|interactive approval is unavailable in exec mode/i.test(text))report("mcp_approval_cancelled",errno);
+    if(errno)report("os_errno",errno);
+  }
+  return {report,inspect,stderr(chunk){
+    const lines=(tail+chunk).split("\n");
+    tail=lines.pop();
+    for(const line of lines)inspect(line);
+    if(tail.length>4096){inspect(tail);tail=tail.slice(-512)}
+  },end(){inspect(tail);tail=""}};
+}
+
 // Only assistant/result records are consumed; diagnostics and CLI-native
 // tool transcripts are not conversation output. Bound each record and the
 // accumulated text. Assistant candidates are projected through the same
 // redactor before streaming; thinking, tool arguments and stdout are private.
 class ChatResult {
-  constructor(engine,ref){
+  constructor(engine,ref,diagnostics){
+    this.diagnostics=diagnostics;
     this.engine=engine;this.ref=ref;this.text="";this.thinking="";this.plain="";
     this.line="";this.failed=false;this.terminal=false;
     this.blocks=new Map();this.steps=new Map();this.stepIndex=undefined;
@@ -99,9 +126,16 @@ class ChatResult {
       if(["item.started","item.updated","item.completed"].includes(e.type)&&e.item?.type==="agent_message")this.answer(e.item.text);
       if(e.type==="item.completed"){
         if(e.item?.type==="reasoning")this.thought(e.item.text);
+        if(e.item?.type==="mcp_tool_call"||e.item?.type==="custom_tool_call"){
+          this.diagnostics.inspect(string(e.item.error?.message??e.item.error??e.item.output));
+          if(e.item.status==="failed"||e.item.result?.isError)this.diagnostics.report("tool_call_failed");
+        }
       }
       if(e.type==="turn.completed")this.terminal=true;
-      if(e.type==="turn.failed"||e.type==="error")this.failed=true;
+      if(e.type==="turn.failed"||e.type==="error"){
+        this.diagnostics.inspect(string(e.error?.message??e.message));
+        this.failed=true;
+      }
     }else if(this.engine==="copilot"){
       if(e.type==="session.start"||e.type==="session.resume"||e.type==="result")this.reference(e.data?.sessionId??e.sessionId??e.session_id);
       if(e.type==="assistant.message"&&!e.data?.toolRequests?.length)this.answer(e.data?.content);
@@ -185,7 +219,9 @@ class ChatResult {
 
 async function run(program,args,env,workspace,control,checkAbort,timeout,result,onTerminal,onPartial){
   checkAbort();
-  const child=spawn(program,args,{cwd:workspace,env,stdio:["ignore","pipe","pipe"],detached:true});
+  let child;
+  try{child=spawn(program,args,{cwd:workspace,env,stdio:["ignore","pipe","pipe"],detached:true})}
+  catch(error){result.diagnostics.report("cli_spawn_failed",error.errno);throw failure()}
   let killer,timer,stopping=false,expired=false,spawnError=false,streaming,projecting,pending;
   // Credential refresh can involve disk I/O. Coalesce cumulative candidates
   // while it runs; stdout/model generation is never held by the publisher.
@@ -200,12 +236,16 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
   const signal=sig=>{if(child.pid)try{process.kill(-child.pid,sig)}catch(error){if(error.code!=="ESRCH")throw error}};
   const stop=()=>{
     if(stopping)return;
-    stopping=true;signal("SIGTERM");
+    stopping=true;
+    // Linux's trusted subreaper owns escalation and reaping across groups.
+    // Killing the wrapper itself would orphan the code-mode host.
+    if(process.platform==="linux"){child.kill("SIGTERM");return}
+    signal("SIGTERM");
     killer=setTimeout(()=>signal("SIGKILL"),2000);
   };
   control.external={stop};
-  child.stderr.resume();
-  child.on("error",()=>{spawnError=true});
+  child.stderr.setEncoding("utf8").on("data",result.diagnostics.stderr).on("end",result.diagnostics.end);
+  child.on("error",error=>{spawnError=true;result.diagnostics.report("cli_spawn_failed",error.errno)});
   child.stdout.setEncoding("utf8").on("data",chunk=>{
     const prior=result.text,wasTerminal=result.terminal;
     result.feed(chunk);
@@ -217,13 +257,17 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
   if(control.explicitCanceled||control.transportAborted)stop();
   try{
     const code=await new Promise(resolve=>child.once("close",resolve));
-    signal("SIGKILL");
+    clearTimeout(timer);
+    if(process.platform!=="linux")signal("SIGKILL");
     await streaming;
     while(projecting)await projecting;
     checkAbort();
     result.finish();
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
-    if(spawnError||code!==0||result.failed)throw failure();
+    if(spawnError||code!==0||result.failed){
+      if(!spawnError)result.diagnostics.report(code===125?"cli_launch_failed":"cli_failed");
+      throw failure();
+    }
   }finally{clearTimeout(timer);clearTimeout(killer);delete control.external}
 }
 
@@ -342,6 +386,8 @@ function unattendedProfile(engine,name,content){
 
 export async function externalChat(body,control,ctx){
   const {engine}=body,{dir,root,images,turnID,checkAbort,checkQuota,ensureDescendant,checkedWrite,runtimeRead,skillFiles,timeout,onDelta,onFrame,scheduled,mcpURL,mcpToken,setMCPRedactor}=ctx;
+  const {mcpToolNames,correlationID}=ctx;
+  const diagnostics=cliDiagnostics(correlationID);
   const workspace=join(dir,"bot-workspace"),home=join(dir,"ext-home"),history=join(dir,"external-history");
   const statePath=join(dir,"external-chat.json"),next=join(dir,"external-history-next");
   const resultFile=turnID?join(dir,".skiff-turn-result-"+turnID+".json"):null;
@@ -392,7 +438,7 @@ export async function externalChat(body,control,ctx){
     }
     const sourceEnv=account?.sourceEnv??{...process.env};
     const location=account?.location??await agentLocation(sourceEnv),executable=account?.executable??await resolveAgent(engine,location);
-    if(!executable)throw failure();
+    if(!executable){diagnostics.report("cli_not_found");throw failure()}
     const {files,secrets}=account?.config??await agentConfiguration(engine,location,sourceEnv);
     const readOnly=[];
     const bin=await stageExecutable(executable,home,{...options,location,readOnly});
@@ -443,6 +489,13 @@ export async function externalChat(body,control,ctx){
       const server={url:mcpURL,headers:{Authorization:"Bearer "+mcpToken}};
       if(engine==="copilot")Object.assign(server,{type:"http",tools:["*"]});
       await writeConfig(join(home,path),{mcpServers:{skiff:server}});
+      if(engine==="kimi"){
+        // Print mode implicitly auto-approves. Exclude native shell access
+        // and delegation to a default subagent that could restore it.
+        const file=join(home,".kimi/paico-agent.yaml");
+        await writeConfig(file,{version:1,agent:{extend:"default",exclude_tools:["kimi_cli.tools.shell:Shell","kimi_cli.tools.agent:Agent"]}});
+        beforePrompt("--agent-file",file);
+      }
     }else if(engine==="gemini"){
       const settings={security:{auth:{selectedType:"oauth-personal"}},mcpServers:{skiff:{httpUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken},trust:true}}};
       if(thinking)settings.modelConfigs={overrides:[{match:{model},modelConfig:{generateContentConfig:{thinkingConfig:{thinkingLevel:thinking.toUpperCase()}}}}]};
@@ -450,16 +503,19 @@ export async function externalChat(body,control,ctx){
       await writeConfig(join(home,".gemini/settings.json"),settings);
     }else if(engine==="agy"){
       await writeConfig(join(home,".gemini/config/mcp_config.json"),{mcpServers:{skiff:{disabled:false,serverUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}});
-      if(upkeep){
-        const permissions={allow:[...memoryToolNames,...(body.session_title_write===true?["update_session_title"]:[])].map(name=>"mcp(skiff/"+name+")"),deny:["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"]};
-        args.splice(args.length-1,0,"--disable-slash-commands","--settings",JSON.stringify({agentMode:"",toolPermission:"request-review",permissions}));
-      }else args.splice(args.length-1,0,"--dangerously-skip-permissions");
+      const permissions={allow:mcpToolNames.map(name=>"mcp(skiff/"+name+")")};
+      if(upkeep)permissions.deny=["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"];
+      args.splice(args.length-1,0,"--disable-slash-commands","--settings",JSON.stringify({agentMode:"",toolPermission:"request-review",permissions}));
     }else if(engine==="codex"){
       if(upkeep){
-        args[args.indexOf("--sandbox")+1]="read-only";
+        if(ref)args[args.indexOf('sandbox_mode="workspace-write"')]='sandbox_mode="read-only"';
+        else args[args.indexOf("--sandbox")+1]="read-only";
         beforePrompt("-c","features.shell_tool=false","-c","features.unified_exec=false","-c","features.multi_agent=false","-c",'web_search="disabled"');
       }
       beforePrompt("-c","mcp_servers.skiff.url="+JSON.stringify(mcpURL),"-c","mcp_servers.skiff.bearer_token_env_var=\"SKIFF_MCP_TOKEN\"");
+      // exec has no interactive approver. Authorize only the tools listed by
+      // this turn's skiff grant; action checks and Core confirmation still apply.
+      for(const name of mcpToolNames)beforePrompt("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
       env.SKIFF_MCP_TOKEN=mcpToken;
     }else if(engine==="claude"){
       const file=join(home,".claude-mcp.json");
@@ -468,10 +524,11 @@ export async function externalChat(body,control,ctx){
       if(upkeep)beforePrompt("--tools","");
     }else if(engine==="zcode"){
       const config={features:{mcp:true},mcp:{servers:{skiff:{type:"http",enabled:true,url:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}}};
+      config.permission={mode:"guarded",allowedTools:mcpToolNames.map(name=>"mcp__skiff__"+name)};
       if(upkeep){
         config.skills={enabled:false};
         config.plugins={enabled:false};
-        config.permission={mode:"guarded",allowedTools:[...memoryToolNames,...(body.session_title_write===true?["update_session_title"]:[])].map(name=>"mcp__skiff__"+name),disallowedTools:["Bash","Edit","Write","WebFetch","WebSearch","Agent"]};
+        config.permission.disallowedTools=["Bash","Edit","Write","WebFetch","WebSearch","Agent"];
       }
       await writeConfig(join(home,".zcode/cli/config.json"),config);
       if(personal&&files.has(".zcode/v2/credentials.json")){
@@ -480,7 +537,7 @@ export async function externalChat(body,control,ctx){
       }else if(ref)args.splice(1,0,"--resume",ref);
     }
     const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
-    const result=new ChatResult(engine,ref);
+    const result=new ChatResult(engine,ref,diagnostics);
     const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;
     let streamed="";

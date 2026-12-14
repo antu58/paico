@@ -13,7 +13,7 @@ import { mkdir, open, readdir, lstat, rm, rename, mkdtemp, cp, realpath } from "
 import { constants, unlinkSync, createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { join, dirname, relative, basename } from "node:path";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { validatedImages, promptBytes, maxMessageBody, maxChatBody } from "./attachments.mjs";
 import { readChecked, pinnedDirectory } from "./files.mjs";
 import { engines as externalEngines, probeCloudAgents } from "./cloud-agents.mjs";
@@ -304,6 +304,8 @@ async function chat(body, staging, control=null, onFrame=null, staged) {
     checkChatAbort(control);
     externalMcpToken=mcp.issueGrant({...body,background:staging.background});
     control.mcpToken=externalMcpToken;
+    const turnContext=mcp.turnContext(externalMcpToken);
+    control.correlationID=turnContext.correlationID;
     await ensureDescendant(dirname(dir),basename(dir));
     return await externalChat(body,control,{
       dir,root,images,staged,turnID:resultID,timeout,scheduled:staging?.scheduled,
@@ -312,7 +314,7 @@ async function chat(body, staging, control=null, onFrame=null, staged) {
       checkedWrite:(path,content,options)=>checkedWrite(userID,path,content,{...options,signal:control.signal}),
       skillFiles:(path,skills)=>skillFiles(userID,path,skills,control.signal),
       onDelta:control.onDelta,onFrame:control.onFrame,
-      mcpURL:mcp.url,mcpToken:externalMcpToken,setMCPRedactor:clean=>mcp.setRedactor(externalMcpToken,clean),
+      ...turnContext,mcpURL:mcp.url,mcpToken:externalMcpToken,setMCPRedactor:clean=>mcp.setRedactor(externalMcpToken,clean),
     });
   } finally {
     if(externalMcpToken)mcp.revokeGrant(externalMcpToken);
@@ -441,7 +443,6 @@ const server=http.createServer(async(req,res)=>{
   if(req.method!=="POST"||!conversation&&!["/chat/abort","/cloud-agents/probe"].includes(req.url)){output(res,404,{error:"not found"});return}
   let control,staged,disconnected=false,stream=false;
   const started=Date.now();
-  let requestID="";
   const chatFrames=conversation&&req.headers.accept==="application/x-ndjson"?chatStreamResponse(res):null;
   const sendEvent=value=>{
     if(!res.destroyed&&!res.writableEnded)res.write("data: "+JSON.stringify(value)+"\n\n");
@@ -471,7 +472,6 @@ const server=http.createServer(async(req,res)=>{
       if(conversation){
         const userID=assertID(body.user_id);
         const collaboration=req.url==="/collaboration-chat";
-        if(/^[a-f0-9]{32}$/.test(body.turn_id))requestID=body.turn_id;
         const options={background,collaboration,staged};
         if((body.permission==="memory_upkeep")!==upkeep)throw new Error("Invalid upkeep capability");
         if(upkeep&&!body.turn_id)throw new Error("Missing upkeep turn");
@@ -534,7 +534,7 @@ const server=http.createServer(async(req,res)=>{
     if(conversation){
       const category=error.quota?"quota_exceeded":error.name==="TimeoutError"?"model_timeout":
         ["storage_busy","storage_unavailable","model_timeout","empty_reply","session_unavailable","chat_canceled","chat_external_failed"].includes(error.publicCode)?error.publicCode:"runtime_failed";
-      console.error(JSON.stringify({event:"chat_failure",class:category,request_id:requestID,elapsed_ms:Date.now()-started,attempt:1}));
+      console.error(JSON.stringify({event:"chat_failure",class:category,correlation_id:control?.correlationID??randomUUID(),elapsed_ms:Date.now()-started,attempt:1}));
     }
     if(res.destroyed)return;
     if(stream){

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -299,6 +300,7 @@ func prepareSharedHome(c config, engine string) (string, error) {
 	}
 	return home, nil
 }
+
 func sharedCommand(ctx context.Context, c config, exe string, args, files []string, workspace string) *exec.Cmd {
 	rules := []string{"rw", workspace, "ro", c.StateDir, "rw", filepath.Join(c.StateDir, "home"), "rx", "/opt/skiff", "rx", "/data/cloud-agents/bin"}
 	router := filepath.Join(routerStateDir(c), "router-bot")
@@ -308,7 +310,12 @@ func sharedCommand(ctx context.Context, c config, exe string, args, files []stri
 		rules = append(rules, "ro", filepath.Dir(f))
 	}
 	rules = append(rules, "--", exe)
-	return exec.CommandContext(ctx, "/usr/local/bin/skiff-sandbox", append(rules, args...)...)
+	cmd := exec.CommandContext(ctx, "/usr/local/bin/skiff-sandbox", append(rules, args...)...)
+	configureProcess(cmd)
+	// Let the supervisor escalate and reap descendants in other groups;
+	// the generic process-group SIGKILL would kill the supervisor first.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	return cmd
 }
 
 func (q *workerQueue) cleanSharedWorkspace(ctx context.Context, m protocol.Message, token string) error {

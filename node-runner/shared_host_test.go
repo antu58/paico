@@ -1,15 +1,42 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSharedSandboxCancellationLetsSupervisorReap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux sandbox")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := sharedCommand(ctx, config{shared: &sharedTenant{}}, "fixture", nil, nil, "")
+	cmd.Path = "/bin/sh"
+	cmd.Args = []string{"sh", "-c", `trap 'exit 42' TERM; echo ready; while :; do sleep 0.1; done`}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := bufio.NewReader(out).ReadString('\n')
+	cancel()
+	waitErr := cmd.Wait()
+	if err != nil || ready != "ready\n" || cmd.ProcessState.ExitCode() != 42 {
+		t.Fatalf("sandbox did not receive TERM: ready=%q, read=%v, wait=%v", ready, err, waitErr)
+	}
+}
 
 func TestSharedHostHealth(t *testing.T) {
 	h := &sharedHostHealth{}

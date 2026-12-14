@@ -260,6 +260,42 @@ test("every domain action forwards to exactly one Core endpoint; hidden actions 
     assert.equal(calls.length,count);assert.equal((await call(upkeep,"update_session_title",{session_id:"source",title:"标题"})).isError,false);
   }finally{await mcp.close();await close(cb)}
 });
+test("MCP diagnostics distinguish admission, policy, callback and transport errors without payloads",async()=>{
+  const records=[];
+  let requests=0;
+  const core=http.createServer((req,res)=>{
+    if(++requests===1)return json(res,429,{message:"private upstream response"});
+    res.destroy();
+  });
+  const mcp=await startSkiffMCP({callback:await listen(core),log:record=>records.push(record)});
+  try{
+    const token=mcp.issueGrant(body(userA,tokenA,{workspace_write_mode:"none",mcpToolNames:["private"]}));
+    const {mcpToolNames,correlationID}=mcp.turnContext(token);
+    const list=await rpc(mcp.url,token,"tools/list");
+    assert.deepEqual(mcpToolNames,list.body.result.tools.map(t=>t.name));
+    assert.ok(!mcpToolNames.includes("private"));
+    const call=async args=>(await rpc(mcp.url,token,"tools/call",{name:"devices",arguments:args})).body.result;
+    assert.match((await call({action:"rename",alias:"private"})).content[0].text,/HTTP 403/);
+    assert.match((await call({action:"private"})).content[0].text,/HTTP 400/);
+    assert.equal(requests,0);
+    assert.match((await call({action:"list"})).content[0].text,/HTTP 429/);
+    assert.match((await call({action:"list"})).content[0].text,/HTTP 503/);
+    await rpc(mcp.url,token,"private method");
+    mcp.revokeGrant(token);
+    assert.throws(()=>mcp.turnContext(token));
+    assert.equal((await rpc(mcp.url,token,"tools/list")).status,401);
+    assert.equal(records.at(-1).http_status,401);
+    assert.notEqual(records.at(-1).correlation_id,correlationID);
+    assert.equal(records.at(-2).phase,"unknown");
+    assert.ok(records.slice(0,-1).every(r=>r.correlation_id===correlationID&&r.elapsed_ms>=0));
+    assert.deepEqual(records.filter(r=>r.phase==="tools/call").map(r=>[r.class,r.http_status,r.tool_status,r.callback_status]),[
+      ["tool_forbidden",200,403,undefined],["invalid_arguments",200,400,undefined],
+      ["callback_http_error",200,429,429],["tool_unavailable",200,503,undefined],
+    ]);
+    for(const value of [userA,bot,token,tokenA,"private","Bearer","Authorization","rename","alias","devices"])
+      assert.ok(!JSON.stringify(records).includes(value));
+  }finally{await mcp.close();await close(core)}
+});
 test("session and turn leases isolate users and custom authorization cannot elevate",async()=>{
   const cb=http.createServer((req,res)=>json(res,200,{user:req.headers.authorization==="Bearer "+tokenA?"A":"B"}));
   const mcp=await startSkiffMCP({callback:await listen(cb),authorize:(g,n,a)=>authorizeTool(g,n,a)&&a.node_id!=="denied"});

@@ -344,6 +344,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
   skiff-bot-runtime:
+    init: true
     restart: unless-stopped
     build:
       context: ../../runtime/bot-runtime
@@ -384,6 +385,7 @@ services:
       dockerfile: user-sandbox.Dockerfile
 
   skiff-cloud-node:
+    init: true
     restart: unless-stopped
     stop_grace_period: 90s
     group_add: ["${SKIFF_DOCKER_SOCKET_GID:-0}"]
