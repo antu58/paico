@@ -11,7 +11,6 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -134,13 +133,10 @@ internal data class NotificationCenterState(
 @Composable
 internal fun NotificationBell(model: AppModel, compact: Boolean = false) {
     val color = linear.secondary
-    Box(
-        Modifier.size(if (compact) 36.dp else 38.dp)
-            .clip(LinearTokens.md)
-            .testTag("notification-bell")
-            .clickable(role = Role.Button) { model.notificationOpen = true }
-            .semantics { contentDescription = model.t("通知", "Notifications") },
-        contentAlignment = Alignment.Center
+    IconButton(
+        onClick = { model.notificationOpen = true },
+        modifier = Modifier.size(48.dp).testTag("notification-bell")
+            .semantics { contentDescription = model.t("通知", "Notifications") }
     ) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(if (compact) 18.dp else 19.dp)) {
@@ -173,15 +169,20 @@ internal fun NotificationSheet(model: AppModel) {
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = linear.floating,
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         ToastDialogHost()
+        LinearTopBar(
+            tag = "notification-top-bar",
+            title = { Text(model.t("通知", "Notifications")) },
+            containerColor = linear.floating,
+            navigationIcon = { LinearIconAction("×", model.t("关闭", "Close")) { model.notificationOpen = false } }
+        )
         Column(
             Modifier.fillMaxWidth().heightIn(max = 540.dp).padding(horizontal = 16.dp)
                 .testTag("notification-center"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(model.t("通知", "Notifications"), style = MaterialTheme.typography.titleLarge)
             ErrorBanner(model)
             val rows = model.notificationCenter.pending
             if (rows.isEmpty()) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
@@ -211,7 +212,7 @@ internal fun NotificationSheet(model: AppModel) {
                                 if (row.canRetry) LinearSecondaryButton(
                                     onClick = { model.retryNotification(row.id) },
                                     enabled = !model.busy && row.id !in model.retryingNotifications,
-                                    modifier = Modifier.height(36.dp).testTag("notification-retry-${row.id}"),
+                                    modifier = Modifier.height(48.dp).testTag("notification-retry-${row.id}"),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                 ) { Text(model.t("重试", "Retry"), style = MaterialTheme.typography.labelMedium) }
                             }
@@ -274,11 +275,10 @@ internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel,
 
 @Composable
 private fun NotificationToast(model: AppModel, state: MutableTransitionState<ToastNotice?>) {
-    val slide = with(LocalDensity.current) { 6.dp.roundToPx() }
     rememberTransition(state, label = "Notification toast").AnimatedContent(
         contentAlignment = Alignment.TopCenter,
         transitionSpec = {
-            ((fadeIn(tween(160)) + slideInVertically(tween(160)) { -slide }) togetherWith fadeOut(tween(160))).using(null)
+            (fadeIn(tween(160)) togetherWith fadeOut(tween(160))).using(null)
         }
     ) { notice ->
         if (notice != null) Surface(

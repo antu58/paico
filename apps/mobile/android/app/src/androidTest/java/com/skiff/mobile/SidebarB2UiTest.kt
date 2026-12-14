@@ -89,7 +89,7 @@ class SidebarB2UiTest {
                 .assertHeightIsEqualTo(avatarSize).fetchSemanticsNode().boundsInRoot
             assertEquals(title.fetchSemanticsNode().boundsInRoot.left, avatar.left, 2f)
             tag("member-row-${member.id}").assertHeightIsAtLeast(48.dp)
-            val pen = tag("compose-${member.id}").assertWidthIsEqualTo(44.dp).assertHeightIsEqualTo(44.dp)
+            val pen = tag("compose-${member.id}").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
                 .fetchSemanticsNode().boundsInRoot
             assertEquals(plus.center.x, pen.center.x, 1f)
             tag("member-indicator-${member.id}").assertDoesNotExist()

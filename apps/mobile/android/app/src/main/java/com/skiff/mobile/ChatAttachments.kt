@@ -329,7 +329,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                         else FileGlyph()
                         Column(Modifier.weight(1f)) {
                             Text(attachment.filename, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
-                            Text(cloudStorageBytes(attachment.size_bytes), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                            Text(cloudStorageBytes(attachment.size_bytes), Modifier.padding(start = 16.dp, bottom = 14.dp), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                         }
                         FileGlyph(download = true)
                     }
@@ -344,16 +344,15 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                 shadowElevation = if (linear.dark) 16.dp else 10.dp, tonalElevation = 0.dp,
                 modifier = Modifier.padding(16.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = 660.dp)
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            attachment.filename, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        LinearIconAction("×", model.t("关闭图片", "Close image")) { selected = null }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LinearTopBar(
+                        tag = "attachment-top-bar",
+                        title = { Text(attachment.filename, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        containerColor = linear.floating,
+                        navigationIcon = { LinearIconAction("×", model.t("关闭图片", "Close image")) { selected = null } }
+                    )
                     AttachmentImage(model, sessionId, attachment, Modifier.fillMaxWidth().weight(1f, fill = true), true)
-                    Text(cloudStorageBytes(attachment.size_bytes), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                    Text(cloudStorageBytes(attachment.size_bytes), Modifier.padding(start = 16.dp, bottom = 14.dp), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

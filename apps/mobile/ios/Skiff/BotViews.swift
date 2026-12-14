@@ -24,20 +24,6 @@ struct MemberCreateView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("新建派派", "New Pai"), leading: {
-                Button(p.text("取消", "Cancel"), action: onSaved)
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(state.busy)
-            }, trailing: {
-                Button(p.text("创建", "Create")) {
-                    submit()
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canCreate ? SkiffTheme.accentText : SkiffTheme.weak)
-                .disabled(!canCreate)
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ZStack(alignment: .topLeading) {
@@ -65,24 +51,29 @@ struct MemberCreateView: View {
                             .strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
                             .allowsHitTesting(false)
                     }
-
-                    HStack(spacing: 10) {
-                        Spacer()
-                        SkiffSecondaryButton(title: p.text("取消", "Cancel"), compact: true, action: onSaved)
-                            .disabled(state.busy)
-                        SkiffPrimaryButton(title: state.busy ? p.text("创建中…", "Creating…") : p.text("创建", "Create"),
-                                           busy: state.busy, compact: true) {
-                            submit()
-                        }
-                        .disabled(!canCreate)
-                    }
                 }
                 .padding(18)
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .navigationTitle(p.text("新建派派", "New Pai"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel"), action: onSaved)
+                    .disabled(state.busy)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("创建", "Create")) {
+                    submit()
+                }
+                .disabled(!canCreate)
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .skiffSheetNavigation()
         .onAppear { focused = true }
     }
 }
@@ -327,44 +318,6 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsConversationToolbar {
-                SkiffTopBar(leading: {
-                    if showsBackButton {
-                        SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back"), hitSize: 44) { dismiss() }
-                            .accessibilityIdentifier("skiff-nav-back")
-                    }
-                    Text(headerTitle)
-                        .font(.headline)
-                        .foregroundStyle(SkiffTheme.ink)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("skiff-chat-title")
-                        .accessibilityAddTraits(.isHeader)
-                }, trailing: {
-                    HStack(spacing: 2) {
-                        if let current, state.isPendingNewChat(current.id) {
-                            SkiffIconButton(symbol: "xmark", label: p.text("关闭草稿", "Close draft"), size: 14, hitSize: 44) {
-                                if state.newChatDraft(for: current.id) != nil { state.discardNewChat(current.id) }
-                                else { _ = state.collapseConversation(current.id) }
-                                choose(nil)
-                            }
-                        } else if let current, current.connector_kind != nil, current.closed_at == nil {
-                            SkiffIconButton(symbol: "archivebox", label: p.text("关闭会话", "Close conversation"), size: 15, hitSize: 44) {
-                                if current.requiresCloseConfirmation { closingChannel = current }
-                                else { close(current) }
-                            }
-                            .accessibilityIdentifier("skiff-close-connector-session")
-                        }
-                        SkiffIconButton(symbol: "square.and.pencil", label: p.text("新建会话", "New conversation"), size: 15, hitSize: 44, action: createConversation)
-                            .disabled(state.busy || preparing)
-                            .accessibilityIdentifier("skiff-chat-new-conversation")
-                        SkiffIconButton(symbol: "info.circle", label: p.text("派派详情", "Pai Details"), size: 16, hitSize: 44) {
-                            detailsSheet = true
-                        }
-                        .accessibilityIdentifier("skiff-chat-member-details")
-                    }
-                })
-            }
-
             if let current {
                 if !current.realMessages.isEmpty || current.foregroundBusy || state.liveChatStreams.message(for: current.id) != nil {
                     messageList(current).id(current.id)
@@ -399,34 +352,56 @@ struct BotChat: View {
                     }
             }
         }
+        .navigationTitle(showsConversationToolbar ? headerTitle : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if showsConversationToolbar {
+                    if let current, state.isPendingNewChat(current.id) {
+                        Button(p.text("关闭草稿", "Close draft"), systemImage: "xmark") {
+                            if state.newChatDraft(for: current.id) != nil { state.discardNewChat(current.id) }
+                            else { _ = state.collapseConversation(current.id) }
+                            choose(nil)
+                        }
+                    } else if let current, current.connector_kind != nil, current.closed_at == nil {
+                        Button(p.text("关闭会话", "Close conversation"), systemImage: "archivebox") {
+                            if current.requiresCloseConfirmation { closingChannel = current }
+                            else { close(current) }
+                        }
+                        .accessibilityIdentifier("skiff-close-connector-session")
+                    }
+                    Button(action: createConversation) {
+                        Label(p.text("新建会话", "New conversation"), systemImage: "square.and.pencil")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(state.busy || preparing)
+                    .accessibilityIdentifier("skiff-chat-new-conversation")
+                    Button { detailsSheet = true } label: {
+                        Label(p.text("派派详情", "Pai Details"), systemImage: "info.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("skiff-chat-member-details")
+                }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .alert(p.text("关闭会话？", "Close conversation?"), isPresented: Binding(get: { closingChannel != nil }, set: { if !$0 { closingChannel = nil } }), presenting: closingChannel) { conversation in
             Button(p.text("关闭", "Close")) { close(conversation) }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
         } message: { Text(state.closeConfirmationMessage($0)) }
         .navigationDestination(isPresented: $detailsSheet) {
             VStack(spacing: 0) {
-                SkiffTopBar(leading: {
-                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back"), hitSize: 44) { detailsSheet = false }
-                        .accessibilityIdentifier("skiff-nav-back")
-                }, center: {
-                    Text(bot.displayName(chinese: p.chinese))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .lineLimit(1)
-                })
                 BotPanel(bot: bot, selectedSession: selected, choose: { id in
                     choose(id); detailsSheet = false
                 }, requestDeletion: { member in
-                    detailsSheet = false
                     state.memberDeletionRequest = member
                 })
             }
+            .navigationTitle(bot.displayName(chinese: p.chinese))
+            .navigationBarTitleDisplayMode(.inline)
             .background(SkiffTheme.canvas.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .skiffNavigationChrome()
         }
         .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, 5 - drafts.filter { $0.deviceFile == nil }.count), matching: .images)
         .onChange(of: photos) { _, items in
@@ -1158,11 +1133,6 @@ struct BotChat: View {
         .accessibilityIdentifier("skiff-attention-bookmark")
         .popover(isPresented: $showingAttention, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             VStack(spacing: 0) {
-                SkiffSheetHeader(title: p.text("待处理", "Awaiting action"), trailing: {
-                    Button(p.text("完成", "Done")) { showingAttention = false }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(SkiffTheme.accentText)
-                })
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         ForEach(attention) { item in
@@ -1191,7 +1161,15 @@ struct BotChat: View {
                     .padding(12)
                 }
             }
+            .navigationTitle(p.text("待处理", "Awaiting action"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("完成", "Done")) { showingAttention = false }
+                }
+            }
             .background(SkiffTheme.canvas)
+            .skiffSheetNavigation()
             .frame(idealWidth: 320, idealHeight: min(360, 74 + 54 * CGFloat(count)))
             .presentationDetents([.medium, .large])
         }
@@ -1241,11 +1219,6 @@ private struct RunningWorkList: View {
             workspaceWorkers: state.workspace.workers, collaborations: state.workspace.collaborations
         ) ?? ConversationBackgroundWork()
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("正在运行", "Running"), trailing: {
-                Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(SkiffTheme.accentText)
-            })
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(work.workers) { worker in
@@ -1276,7 +1249,15 @@ private struct RunningWorkList: View {
                 .padding(12)
             }
         }
+        .navigationTitle(p.text("正在运行", "Running"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { dismiss() }
+            }
+        }
         .background(SkiffTheme.canvas)
+        .skiffSheetNavigation()
         .frame(idealWidth: 320, idealHeight: min(340, 75 + 56 * CGFloat(work.count)))
     }
 }
@@ -1420,11 +1401,6 @@ struct AttachmentRow: View {
         .disabled(loading)
         .sheet(isPresented: $preview, onDismiss: clear) {
             VStack(spacing: 0) {
-                SkiffSheetHeader(title: attachment.filename, trailing: {
-                    Button(p.text("完成", "Done")) { preview = false }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(SkiffTheme.accentText)
-                })
                 Group {
                     if let image {
                         ScrollView([.horizontal, .vertical]) {
@@ -1441,7 +1417,15 @@ struct AttachmentRow: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .navigationTitle(attachment.filename)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("完成", "Done")) { preview = false }
+                }
+            }
             .background(SkiffTheme.canvas)
+            .skiffSheetNavigation()
         }
         .onDisappear { clear() }
     }
@@ -2058,7 +2042,7 @@ private struct CollaborationCard: View {
             .accessibilityIdentifier("skiff-collaboration-" + collaboration.id)
             if collaboration.executing {
                 Button { Task { await state.cancelCollaboration(collaboration) } } label: {
-                    Image(systemName: "xmark").font(.caption).foregroundStyle(SkiffTheme.muted).frame(width: 34, height: 40)
+                    Image(systemName: "xmark").font(.caption).foregroundStyle(SkiffTheme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(p.text("取消协作", "Cancel collaboration"))
@@ -2551,21 +2535,6 @@ struct MemberSkillPicker: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("添加技能", "Add skills"), leading: {
-                Button(p.text("取消", "Cancel")) { dismiss() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-            }, trailing: {
-                Button(p.text("保存", "Save")) {
-                    Task {
-                        if await state.setBotSkills(botID: bot.id, adding: selection.additions, removing: selection.removals) { dismiss() }
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SkiffTheme.accentText)
-                .disabled(state.busy)
-            })
-
             SkiffSearchField(placeholder: p.text("搜索技能", "Search skills"),
                              text: $search,
                              clearLabel: p.text("清除搜索", "Clear search"),
@@ -2620,7 +2589,25 @@ struct MemberSkillPicker: View {
                 }
             }
         }
+        .navigationTitle(p.text("添加技能", "Add skills"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("保存", "Save")) {
+                    Task {
+                        if await state.setBotSkills(botID: bot.id, adding: selection.additions, removing: selection.removals) { dismiss() }
+                    }
+                }
+                .disabled(state.busy)
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .onChange(of: state.workspace.skills.map(\.id)) { _, _ in
             selection.reconcile(skills: state.workspace.skills, mounted: state.workspace.botDetails[bot.id]?.skills ?? [])
         }
@@ -2649,9 +2636,10 @@ final class MemberDeletionConfirmation: ObservableObject {
             ? "删除后将永久清空该派派的全部记忆与配置、全部历史会话、会话内上传的图片与文件（同时释放云空间），以及项目关联与派派连接器。已创建的项目本身不会被删除，此操作不可撤销。"
             : "Permanently removes all memory and settings, conversation history, uploaded chat images and files (freeing cloud storage), plus project and connector links for this Pai. Existing projects are not deleted. This action cannot be undone."
     }
-    var canDelete: Bool {
+    var canDelete: Bool { accepts(input) }
+    func accepts(_ candidate: String) -> Bool {
         !bot.protected && (phase == .waiting || phase == .failed) &&
-            input.trimmingCharacters(in: .whitespacesAndNewlines) == phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+            candidate.trimmingCharacters(in: .whitespacesAndNewlines) == phrase.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var deletingTitle: String { chinese ? "正在删除「\(bot.name)」…" : "Deleting \"\(bot.name)\"…" }
     var completedTitle: String { chinese ? "已受理" : "Accepted" }
@@ -2669,95 +2657,62 @@ final class MemberDeletionConfirmation: ObservableObject {
     }
 }
 
-struct MemberDeletionSheet: View {
+struct MemberDeletionPrompt: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
-    @StateObject private var confirmation: MemberDeletionConfirmation
-    @FocusState private var focused: Bool
+    @State private var prompt: MemberDeletionConfirmation?
+    @State private var input = ""
+    @State private var deleting = false
 
-    init(bot: Bot, chinese: Bool) {
-        _confirmation = StateObject(wrappedValue: MemberDeletionConfirmation(bot: bot, chinese: chinese))
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SkiffSheetHeader(title: confirmation.title, leading: {
-                if confirmation.phase == .waiting || confirmation.phase == .failed {
-                    Button(p.text("取消", "Cancel")) { dismiss() }
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                }
-            })
-
-            switch confirmation.phase {
-            case .waiting, .failed:
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(confirmation.impact)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(SkiffTheme.danger)
-                            .lineSpacing(4)
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .linearPanel(SkiffTheme.dangerBg, radius: 10, border: SkiffTheme.danger.opacity(0.32))
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(confirmation.prompt)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(SkiffTheme.ink)
-                            SkiffInputFrame(focused: focused) {
-                                TextField(confirmation.phrase, text: $confirmation.input,
-                                          prompt: Text(confirmation.phrase).foregroundStyle(SkiffTheme.weak))
-                                    .font(.system(size: 14.5))
-                                    .foregroundStyle(SkiffTheme.ink)
-                                    .textFieldStyle(.plain)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .focused($focused)
-                                    .accessibilityIdentifier("skiff-member-delete-phrase")
-                            }
-                        }
-
-                        if let failure = confirmation.failure {
-                            Text(p.message(failure))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SkiffTheme.danger)
-                        }
-
-                        Button(role: .destructive) {
-                            Task { _ = await confirmation.confirm(in: state) }
-                        } label: {
-                            Text(p.text("删除", "Delete"))
-                        }
-                        .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: true))
-                        .disabled(!confirmation.canDelete || state.busy)
-                        .accessibilityIdentifier("skiff-member-delete-confirm")
-                    }
-                    .padding(18)
-                    .frame(maxWidth: 500)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollDismissesKeyboard(.interactively)
-            case .deleting:
-                VStack(spacing: 14) {
-                    ProgressView().controlSize(.large).tint(SkiffTheme.muted)
-                    Text(confirmation.deletingTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("skiff-member-deleting")
-            case .completed:
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: state.memberDeletionRequest?.id, initial: true) { _, _ in
+                deleting = false
+                input = ""
+                prompt = state.memberDeletionRequest.map { MemberDeletionConfirmation(bot: $0, chinese: p.chinese) }
             }
-        }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
-        .animation(.easeInOut(duration: 0.2), value: confirmation.phase)
-        .interactiveDismissDisabled(confirmation.phase == .deleting)
-        .task(id: confirmation.phase) {
-            guard confirmation.phase == .completed else { return }
-            dismiss()
-        }
-        .presentationDetents([.large])
+            .overlay {
+                if deleting, let prompt {
+                    ProgressView(prompt.deletingTitle)
+                        .padding()
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityIdentifier("skiff-member-deleting")
+                }
+            }
+            .alert(prompt?.title ?? "", isPresented: Binding(
+                get: { prompt != nil && !deleting },
+                set: { visible in
+                    guard !visible, !deleting, let current = prompt else { return }
+                    Task { @MainActor in
+                        if prompt === current, !deleting, state.memberDeletionRequest?.id == current.bot.id {
+                            state.memberDeletionRequest = nil
+                        }
+                    }
+                }
+            ), presenting: prompt) { confirmation in
+                TextField(confirmation.phrase, text: $input)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button(p.text("取消", "Cancel"), role: .cancel) {}
+                Button(p.text("删除", "Delete"), role: .destructive) {
+                    guard confirmation.accepts(input), !state.busy else { return }
+                    confirmation.input = input
+                    deleting = true
+                    Task {
+                        let accepted = await confirmation.confirm(in: state)
+                        guard prompt === confirmation else { return }
+                        if accepted {
+                            prompt = nil
+                            state.memberDeletionRequest = nil
+                        }
+                        deleting = false
+                    }
+                }
+                .disabled(!confirmation.accepts(input) || state.busy)
+            } message: { confirmation in
+                Text([confirmation.failure.map { p.message($0) }, confirmation.impact, confirmation.prompt]
+                    .compactMap { $0 }.joined(separator: "\n\n"))
+            }
     }
 }
 
@@ -2785,10 +2740,32 @@ struct MemberInformation: View {
     var mounts: Set<String> { state.workspace.botDetails[bot.id]?.skills ?? [] }
     var latest: Bot? { state.workspace.bots.first { $0.id == initialBot.id } }
 
+    private var memberMenu: some View {
+        Menu {
+            Button(p.text("修改名称", "Rename"), systemImage: "pencil") { editField = .name }
+            Button(p.text("编辑简介", "Edit summary"), systemImage: "text.alignleft") { editField = .summary }
+            if !bot.protected {
+                Divider()
+                Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
+                    if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
+                }.accessibilityIdentifier("skiff-member-delete")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(SkiffTheme.muted)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.text("派派更多操作", "More Pai actions"))
+        .accessibilityIdentifier("skiff-member-more")
+        .disabled(state.busy)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Read-only member identity card with inline "..." action menu
                 SkiffCard {
                     HStack(alignment: .top, spacing: 12) {
                         Button { avatarSheet = true } label: {
@@ -2811,27 +2788,8 @@ struct MemberInformation: View {
                                     Text(p.text("删除中…", "Deleting…"))
                                         .font(.system(size: 12))
                                         .foregroundStyle(SkiffTheme.muted)
-                                } else {
-                                    Menu {
-                                        Button(p.text("修改名称", "Rename"), systemImage: "pencil") { editField = .name }
-                                        Button(p.text("编辑简介", "Edit summary"), systemImage: "text.alignleft") { editField = .summary }
-                                        if !bot.protected {
-                                            Divider()
-                                            Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
-                                                if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
-                                            }.accessibilityIdentifier("skiff-member-delete")
-                                        }
-                                    } label: {
-                                        Image(systemName: "ellipsis")
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 30, height: 30)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(p.text("派派更多操作", "More Pai actions"))
-                                    .accessibilityIdentifier("skiff-member-more")
-                                    .disabled(state.busy)
+                                } else if requestDeletion == nil {
+                                    memberMenu
                                 }
                             }
                             if let summary = bot.summary, !summary.isEmpty {
@@ -2858,7 +2816,7 @@ struct MemberInformation: View {
                                 .frame(width: 24, height: 24)
                                 .background(SkiffTheme.card, in: Circle())
                                 .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                                .frame(width: 36, height: 34, alignment: .trailing)
+                                .frame(width: 44, height: 44, alignment: .trailing)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -2888,7 +2846,7 @@ struct MemberInformation: View {
                                         Image(systemName: "minus.circle")
                                             .font(.system(size: 15))
                                             .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 34, height: 34)
+                                            .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -2931,19 +2889,19 @@ struct MemberInformation: View {
             .padding(14)
         }
         .accessibilityIdentifier("skiff-member-info-scroll")
+        .toolbar {
+            if requestDeletion != nil && bot.deleting_at == nil {
+                ToolbarItem(placement: .topBarTrailing) { memberMenu }
+            }
+        }
         .modifier(MemberConnectorManagement(presentation: connectorPresentation, botID: bot.id, choose: chooseConversation))
         .onChange(of: latest) { _, next in if next == nil { dismiss() } }
-        .fullScreenCover(item: $editField) { field in
+        .sheet(item: $editField) { field in
             MemberProfileDialog(bot: bot, editingName: field == .name)
-                .presentationBackground(.clear)
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $avatarSheet) {
             VStack(spacing: 0) {
-                SkiffSheetHeader(title: p.text("选择头像", "Choose avatar"), leading: {
-                    Button(p.text("取消", "Cancel")) { avatarSheet = false }
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                })
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 10) {
                         ForEach(Array(SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool).enumerated()), id: \.element.id) { index, asset in
@@ -2977,7 +2935,15 @@ struct MemberInformation: View {
                     .padding(18)
                 }
             }
+            .navigationTitle(p.text("选择头像", "Choose avatar"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("取消", "Cancel")) { avatarSheet = false }
+                }
+            }
             .background(SkiffTheme.canvas.ignoresSafeArea())
+            .skiffSheetNavigation()
             .task { await state.loadAvatars() }
         }
         .sheet(isPresented: $addSkill) {
@@ -2999,14 +2965,8 @@ private struct MemberProfileDialog: View {
     var title: String { editingName ? p.text("修改名称", "Rename") : p.text("编辑简介", "Edit summary") }
 
     var body: some View {
-        ZStack {
-            SkiffTheme.scrim
-                .ignoresSafeArea()
-                .onTapGesture { if !saving { dismiss() } }
+        ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
                 if editingName {
                     SkiffInputFrame(focused: focused) {
                         TextField(p.text("名称", "Name"), text: $text,
@@ -3041,22 +3001,32 @@ private struct MemberProfileDialog: View {
                 if !error.isEmpty {
                     Text(error).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.danger)
                 }
-                HStack(spacing: 8) {
-                    Spacer()
-                    SkiffSecondaryButton(title: p.text("取消", "Cancel"), compact: true) { dismiss() }
-                    SkiffPrimaryButton(title: p.text("保存", "Save"), busy: saving, compact: true, action: save)
-                        .disabled(state.busy)
-                }
             }
             .padding(20)
-            .frame(maxWidth: 380)
-            .skiffFloating(radius: 14)
-            .padding(20)
             .disabled(saving)
-            .accessibilityAddTraits(.isModal)
         }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { dismiss() }.disabled(saving)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("保存", "Save"), action: save)
+                    .buttonStyle(.borderedProminent)
+                    .tint(SkiffTheme.accent)
+                    .disabled(saving || state.busy || !valid)
+            }
+        }
+        .skiffSheetNavigation()
+        .interactiveDismissDisabled(saving)
         .onAppear { text = editingName ? bot.displayName(chinese: p.chinese) : bot.summary ?? ""; focused = true }
         .onChange(of: text) { _, _ in error = "" }
+    }
+
+    private var valid: Bool {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return editingName ? (!name.isEmpty && name.count <= 60) : text.count <= 120
     }
 
     private func save() {

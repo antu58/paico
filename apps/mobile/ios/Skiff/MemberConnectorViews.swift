@@ -64,17 +64,18 @@ private extension WebhookSessionMode {
 
 @MainActor final class MemberConnectorPresentation: ObservableObject {
     enum Sheet: Identifiable {
-        case edit(ConnectorKind, Connector?), rotate(Connector), delete(Connector), deliveries(Connector)
+        case edit(ConnectorKind, Connector?), rotate(Connector), deliveries(Connector)
         var id: String {
             switch self {
             case .edit(let kind, let row): "edit-" + (row?.id ?? kind.rawValue)
             case .rotate(let row): "rotate-" + row.id
-            case .delete(let row): "delete-" + row.id
             case .deliveries(let row): "deliveries-" + row.id
             }
         }
     }
     @Published var sheet: Sheet?
+    @Published var deletion: Connector?
+    @Published var confirmationName = ""
     @Published var failure: String?
     var session: String?
     func perform(_ p: Preferences, action: () async throws -> Void) async {
@@ -100,9 +101,7 @@ struct MemberConnectorManagement: ViewModifier {
                     case .edit(let kind, let source):
                         MemberConnectorEditor(botID: botID, kind: kind, source: source)
                     case .rotate(let row):
-                        ConnectorConfirmation(row: row, rotating: true)
-                    case .delete(let row):
-                        ConnectorConfirmation(row: row, rotating: false)
+                        ConnectorSecretRotation(row: row)
                     case .deliveries(let row):
                         ConnectorDeliveries(row: row) { id in
                             presentation.session = id
@@ -111,6 +110,34 @@ struct MemberConnectorManagement: ViewModifier {
                     }
                 }
                 .interactiveDismissDisabled(state.busy)
+            }
+            .alert(p.text("删除连接器？", "Delete connector?"), isPresented: Binding(
+                get: { presentation.deletion != nil },
+                set: { visible in
+                    guard !visible, let id = presentation.deletion?.id else { return }
+                    Task { @MainActor in
+                        if presentation.deletion?.id == id { presentation.deletion = nil }
+                    }
+                }
+            ), presenting: presentation.deletion) { row in
+                TextField(p.text("连接器名称", "Connector name"), text: $presentation.confirmationName)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("skiff-connector-confirm-name")
+                Button(p.text("取消", "Cancel"), role: .cancel) {}
+                Button(p.text("删除连接器", "Delete connector"), role: .destructive) {
+                    guard !state.busy, presentation.confirmationName == row.name else { return }
+                    Task {
+                        await presentation.perform(p) {
+                            try await state.deleteMemberConnector(row)
+                            state.showLocalToast(zh: "连接器已删除", en: "Connector deleted", resourceType: "connector", resourceID: row.id)
+                        }
+                    }
+                }
+                .disabled(state.busy || presentation.confirmationName != row.name)
+            } message: { row in
+                Text(p.text("输入「" + row.name + "」确认删除。已有会话将保留。",
+                            "Enter “" + row.name + "” to delete this connector. Existing conversations will be kept."))
             }
             .alert(p.text("操作失败", "Operation failed"), isPresented: Binding(get: { presentation.failure != nil }, set: { if !$0 { presentation.failure = nil } })) {
                 Button(p.text("关闭", "Close"), role: .cancel) {}
@@ -202,7 +229,7 @@ struct MemberConnectorSection: View {
                                     Button(p.text("轮换密钥", "Rotate secret"), systemImage: "key") { presentation.sheet = .rotate(row) }
                                 }
                                 Divider()
-                                Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) { presentation.sheet = .delete(row) }
+                                Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) { presentation.confirmationName = ""; presentation.deletion = row }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.system(size: 14))
@@ -257,12 +284,6 @@ private struct ConnectorCredential: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("一次性凭据", "One-time credentials"), trailing: {
-                Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.accentText)
-                    .accessibilityIdentifier("skiff-credential-done")
-            })
             ScrollView {
                 SkiffGroupedCard {
                     if let path = result.connector.config.inbound_url, let url = URL(string: path, relativeTo: URL(string: state.gateway.origin)) {
@@ -276,7 +297,16 @@ private struct ConnectorCredential: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.text("一次性凭据", "One-time credentials"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { dismiss() }
+                    .accessibilityIdentifier("skiff-credential-done")
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
     }
 }
 
@@ -304,30 +334,6 @@ struct MemberConnectorEditor: View {
             ConnectorCredential(result: credential)
         } else {
             VStack(spacing: 0) {
-                SkiffSheetHeader(title: draft.kind.label(p), leading: {
-                    Button(p.text("取消", "Cancel")) { dismiss() }
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .accessibilityIdentifier("skiff-connector-cancel")
-                }, trailing: {
-                    Button(p.text("保存", "Save")) {
-                        Task {
-                            do {
-                                let result = try await state.saveMemberConnector(botID, draft: draft, baseline: source)
-                                if result.secret != nil { credential = result } else { dismiss() }
-                                state.showLocalToast(zh: "连接器已保存", en: "Connector saved", resourceType: "connector", resourceID: botID)
-                            } catch {
-                                state.showLocalToast(zh: "无法保存连接器，请重试。", en: "Could not save the connector. Try again.",
-                                                     resourceType: "connector", resourceID: botID, error: true)
-                            }
-                        }
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(canSave ? SkiffTheme.accentText : SkiffTheme.weak)
-                    .disabled(!canSave)
-                    .accessibilityIdentifier("skiff-connector-save")
-                })
-
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         SkiffGroupedCard {
@@ -397,7 +403,34 @@ struct MemberConnectorEditor: View {
                 .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("skiff-connector-form-scroll")
             }
+            .navigationTitle(draft.kind.label(p))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(p.text("取消", "Cancel")) { dismiss() }
+                        .accessibilityIdentifier("skiff-connector-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(p.text("保存", "Save")) {
+                        Task {
+                            do {
+                                let result = try await state.saveMemberConnector(botID, draft: draft, baseline: source)
+                                if result.secret != nil { credential = result } else { dismiss() }
+                                state.showLocalToast(zh: "连接器已保存", en: "Connector saved", resourceType: "connector", resourceID: botID)
+                            } catch {
+                                state.showLocalToast(zh: "无法保存连接器，请重试。", en: "Could not save the connector. Try again.",
+                                                     resourceType: "connector", resourceID: botID, error: true)
+                            }
+                        }
+                    }
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("skiff-connector-save")
+                    .buttonStyle(.borderedProminent)
+                    .tint(SkiffTheme.accent)
+                }
+            }
             .background(SkiffTheme.canvas.ignoresSafeArea())
+            .skiffSheetNavigation()
         }
     }
 
@@ -585,16 +618,14 @@ struct MemberConnectorEditor: View {
     }
 }
 
-private struct ConnectorConfirmation: View {
+private struct ConnectorSecretRotation: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     let row: Connector
-    let rotating: Bool
     @State private var value = ""
     @State private var credential: ConnectorWriteResponse?
     private var valid: Bool {
-        if !rotating { return value == row.name }
         return value.isEmpty || ((8...512).contains(value.count) && value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
             value.rangeOfCharacter(from: .controlCharacters) == nil)
     }
@@ -603,61 +634,44 @@ private struct ConnectorConfirmation: View {
             ConnectorCredential(result: credential)
         } else {
             VStack(spacing: 0) {
-                SkiffSheetHeader(title: row.name, leading: {
-                    Button(p.text("取消", "Cancel")) { dismiss() }
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                })
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if rotating {
-                            Text(p.text("旧签名密钥将立即失效。", "The previous signing secret will stop working immediately."))
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(SkiffTheme.inkMuted)
-                            SkiffSecureField(placeholder: p.text("平台签发的密钥（留空自动生成）", "Platform secret (leave blank to generate)"), text: $value)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        } else {
-                            Text(p.text("输入「" + row.name + "」确认删除。已有会话将保留。", "Enter “" + row.name + "” to delete this connector. Existing conversations will be kept."))
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(SkiffTheme.danger)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .linearPanel(SkiffTheme.dangerBg, radius: 10, border: SkiffTheme.danger.opacity(0.3))
-                            SkiffInputFrame {
-                                TextField(p.text("连接器名称", "Connector name"), text: $value,
-                                          prompt: Text(p.text("连接器名称", "Connector name")).foregroundStyle(SkiffTheme.weak))
-                                    .font(.system(size: 14.5))
-                                    .foregroundStyle(SkiffTheme.ink)
-                                    .textFieldStyle(.plain)
-                                    .autocorrectionDisabled()
-                                    .textInputAutocapitalization(.never)
-                                    .accessibilityIdentifier("skiff-connector-confirm-name")
-                            }
-                        }
-                        Button(role: .destructive) {
-                            Task {
-                                do {
-                                    if rotating { credential = try await state.rotateConnectorSecret(row, proposed: value) }
-                                    else { try await state.deleteMemberConnector(row); dismiss() }
-                                    state.showLocalToast(zh: rotating ? "密钥已轮换" : "连接器已删除",
-                                                         en: rotating ? "Secret rotated" : "Connector deleted",
-                                                         resourceType: "connector", resourceID: row.id)
-                                } catch {
-                                    state.showLocalToast(zh: "操作失败，请重试。", en: "Operation failed. Try again.",
-                                                         resourceType: "connector", resourceID: row.id, error: true)
-                                }
-                            }
-                        } label: {
-                            Text(rotating ? p.text("轮换密钥", "Rotate secret") : p.text("删除连接器", "Delete connector"))
-                        }
-                        .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: true))
-                        .disabled(state.busy || !valid)
+                        Text(p.text("旧签名密钥将立即失效。", "The previous signing secret will stop working immediately."))
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(SkiffTheme.inkMuted)
+                        SkiffSecureField(placeholder: p.text("平台签发的密钥（留空自动生成）", "Platform secret (leave blank to generate)"), text: $value)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                     }
                     .padding(18)
                 }
             }
+            .navigationTitle(row.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(p.text("取消", "Cancel")) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .destructive) {
+                        Task {
+                            do {
+                                credential = try await state.rotateConnectorSecret(row, proposed: value)
+                                state.showLocalToast(zh: "密钥已轮换", en: "Secret rotated", resourceType: "connector", resourceID: row.id)
+                            } catch {
+                                state.showLocalToast(zh: "操作失败，请重试。", en: "Operation failed. Try again.",
+                                                     resourceType: "connector", resourceID: row.id, error: true)
+                            }
+                        }
+                    } label: {
+                        Text(p.text("轮换密钥", "Rotate secret"))
+                    }
+                    .tint(SkiffTheme.danger)
+                    .disabled(state.busy || !valid)
+                }
+            }
             .background(SkiffTheme.canvas.ignoresSafeArea())
+            .skiffSheetNavigation()
         }
     }
 }
@@ -671,11 +685,6 @@ private struct ConnectorDeliveries: View {
     var body: some View {
         let deliveries = state.memberConnectors(row.bot_id).first { $0.id == row.id }?.deliveries ?? []
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("最近投递", "Recent deliveries"), trailing: {
-                Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.accentText)
-            })
             if deliveries.isEmpty {
                 SkiffEmptyState(title: p.text("暂无投递", "No deliveries"), symbol: "tray")
             } else {
@@ -713,6 +722,14 @@ private struct ConnectorDeliveries: View {
                 }
             }
         }
+        .navigationTitle(p.text("最近投递", "Recent deliveries"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { dismiss() }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
     }
 }

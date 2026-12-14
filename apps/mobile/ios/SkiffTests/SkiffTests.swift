@@ -3466,7 +3466,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(chinese.completedTitle, "已受理")
         XCTAssertFalse(app.workspace.bots.contains { $0.id == member.id })
         XCTAssertFalse(app.conversations.contains { $0.botID == member.id })
-        XCTAssertEqual(app.memberDeletionRequest?.id, member.id, "The outer sheet retains its snapshot after the member is removed")
+        XCTAssertEqual(app.memberDeletionRequest?.id, member.id, "The deletion request retains its snapshot after the member is removed")
     }
 
     @MainActor func testLifecycleNativeScreensInBothAppearances() async throws {
@@ -3532,9 +3532,10 @@ final class SkiffTests: XCTestCase {
                     .navigationTitle(bot.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
             }, sheet: MemberSkillPicker(bot: bot, skills: app.workspace.skills, mounted: app.workspace.botDetails[bot.id]?.skills ?? [])), style: style)
             capture("Lifecycle skill picker - " + mode)
-            try await show(NativeSheetSnapshotHost(content: Workbench(initialTabs: tabs),
-                                                   sheet: MemberDeletionSheet(bot: ordinary, chinese: p.chinese)), style: style)
+            app.memberDeletionRequest = ordinary
+            try await show(Workbench(initialTabs: tabs), style: style)
             capture("Lifecycle member deletion - " + mode)
+            app.memberDeletionRequest = nil
         }
     }
 

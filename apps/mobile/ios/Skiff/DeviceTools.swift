@@ -456,11 +456,26 @@ struct DeviceToolsSection: View {
         .onAppear { state.attachDeviceTools(presentation, node: node.id) }
         .onDisappear { controller.detach(presentation) }
         .onChange(of: node.online) { _, _ in controller.reconcile() }
-        .sheet(isPresented: Binding(get: { controller.presentation == presentation && controller.dialog != nil },
+        .sheet(isPresented: Binding(get: { controller.presentation == presentation && controller.dialog == .login },
                                     set: { if !$0 { controller.close(presentation) } })) {
-            modal.presentationDetents([.height(controller.dialog == .disconnect ? 175 : 265), .large])
+            modal.presentationDetents([.height(300), .large])
                 .presentationDragIndicator(.visible)
-                .interactiveDismissDisabled(controller.disconnecting)
+        }
+        .alert(p.text("断开 GitHub？", "Disconnect GitHub?"), isPresented: Binding(
+            get: { controller.presentation == presentation && controller.dialog == .disconnect && !controller.disconnecting },
+            set: { visible in
+                guard !visible, !controller.disconnecting else { return }
+                Task { @MainActor in
+                    if controller.dialog == .disconnect, !controller.disconnecting { controller.close(presentation) }
+                }
+            }
+        )) {
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+                .accessibilityIdentifier("device-tool-close")
+            Button(p.text("断开", "Disconnect"), role: .destructive) { controller.confirmDisconnect(presentation) }
+                .accessibilityIdentifier("device-tool-disconnect-confirm")
+        } message: {
+            Text(controller.failure?.message(p) ?? p.text("仅在此设备上退出 GitHub。", "This signs out of GitHub on this device only."))
         }
     }
 
@@ -502,23 +517,10 @@ struct DeviceToolsSection: View {
     }
 
     private var modal: some View {
-        let disconnect = controller.dialog == .disconnect
-        return VStack(spacing: 0) {
-            SkiffSheetHeader(title: disconnect ? p.text("断开 GitHub？", "Disconnect GitHub?") : p.text("登录 GitHub", "Sign in to GitHub"),
-                             fill: SkiffTheme.floatingBg, leading: {
-                SkiffIconButton(symbol: "xmark", label: p.text("关闭", "Close")) { controller.close(presentation) }
-                    .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")
-            })
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    if disconnect {
-                        Text(p.text("仅在此设备上退出 GitHub。", "This signs out of GitHub on this device only."))
-                        if let failure = controller.failure { errorLabel(failure) }
-                        Button(p.text("断开", "Disconnect")) { controller.confirmDisconnect(presentation) }
-                            .buttonStyle(SkiffDangerButtonStyle()).disabled(controller.disconnecting)
-                            .accessibilityIdentifier("device-tool-disconnect-confirm")
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    } else if let failure = controller.failure {
+                    if let failure = controller.failure {
                         errorLabel(failure)
                         Button(p.text("重试", "Try again")) { controller.retry(presentation) }
                             .buttonStyle(SkiffSecondaryButtonStyle())
@@ -541,7 +543,16 @@ struct DeviceToolsSection: View {
                 .frame(maxWidth: 500, alignment: .leading).padding(20).frame(maxWidth: .infinity)
             }
         }
+        .navigationTitle(p.text("登录 GitHub", "Sign in to GitHub"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("关闭", "Close"), systemImage: "xmark") { controller.close(presentation) }
+                    .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")
+            }
+        }
         .background(SkiffTheme.floatingBg.ignoresSafeArea())
+        .skiffSheetNavigation()
         .onDisappear { controller.close(presentation) }
     }
     private func codeLabel(_ code: String) -> some View {

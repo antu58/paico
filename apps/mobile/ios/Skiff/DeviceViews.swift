@@ -381,43 +381,16 @@ struct NodeDetail: View {
             detail(node)
         } else {
             VStack(spacing: 0) {
-                if showsBackButton {
-                    SkiffTopBar(leading: {
-                        SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                            .accessibilityIdentifier("skiff-nav-back")
-                    })
-                }
                 SkiffEmptyState(title: p.text("该设备已离线", "Device unavailable"), symbol: "desktopcomputer")
             }
+            .navigationTitle(Area.nodes.label(p))
+            .navigationBarTitleDisplayMode(.inline)
             .background(SkiffTheme.canvas.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .skiffNavigationChrome()
         }
     }
 
     private func detail(_ node: Node) -> some View {
         VStack(spacing: 0) {
-            SkiffTopBar(showsDivider: showsBackButton, leading: {
-                if showsBackButton {
-                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                        .accessibilityIdentifier("skiff-nav-back")
-                }
-                Text(node.localizedDisplayName(chinese: p.chinese))
-                    .font(.system(size: showsBackButton ? 16 : 18, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("skiff-node-detail-title")
-            }, trailing: {
-                HStack(spacing: 4) {
-                    if !node.isBrowser {
-                        NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
-                                       importFile: { importing = true }, openTerminal: { terminal = true },
-                                       openDesktop: { desktop = true }, rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
-                    }
-                }
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Device information section
@@ -543,9 +516,18 @@ struct NodeDetail: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .navigationTitle(node.localizedDisplayName(chinese: p.chinese))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !node.isBrowser {
+                    NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
+                                   importFile: { importing = true }, openTerminal: { terminal = true },
+                                   openDesktop: { desktop = true }, rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
+                }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .fileImporter(isPresented: $importing, allowedContentTypes: node.id == state.localNodeID ? [.folder] : [.item]) { result in
             do {
                 let url = try result.get()
@@ -608,13 +590,6 @@ struct CodexResetCardsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("重置卡", "Reset cards"), leading: {
-                Button(p.text("关闭", "Close")) { dismiss() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(using != nil)
-            })
-
             if empty && notice == nil && issue == nil {
                 SkiffEmptyState(title: p.text("暂无可用重置卡", "No reset cards available"), symbol: "ticket")
             } else {
@@ -701,7 +676,16 @@ struct CodexResetCardsView: View {
                 }
             }
         }
+        .navigationTitle(p.text("重置卡", "Reset cards"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("关闭", "Close")) { dismiss() }
+                    .disabled(using != nil)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .interactiveDismissDisabled(using != nil)
         .task(id: revision) { await load() }
     }
@@ -750,21 +734,6 @@ private struct NodeRenameSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("修改设备名称", "Rename device"), leading: {
-                Button(p.text("取消", "Cancel")) { dismiss() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(saving)
-            }, trailing: {
-                Button(p.text("保存", "Save")) {
-                    Task { await save() }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SkiffTheme.accentText)
-                .disabled(saving || state.busy)
-                .accessibilityIdentifier("skiff-node-alias-save")
-            })
-
             VStack(alignment: .leading, spacing: 10) {
                 SkiffInputFrame(focused: focused) {
                     TextField(node.name, text: $alias,
@@ -787,7 +756,25 @@ private struct NodeRenameSheet: View {
             .padding(18)
             Spacer(minLength: 0)
         }
+        .navigationTitle(p.text("修改设备名称", "Rename device"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+                    .disabled(saving)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("保存", "Save")) {
+                    Task { await save() }
+                }
+                .disabled(saving || state.busy)
+                .accessibilityIdentifier("skiff-node-alias-save")
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .interactiveDismissDisabled(saving)
         .onAppear { focused = true }
     }
@@ -853,7 +840,7 @@ private struct NodeDetailMenu: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(p.text("更多", "More"))
@@ -998,21 +985,6 @@ struct ManageAgentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("管理智能体", "Manage agents"), leading: {
-                Button(scanning ? p.text("扫描中…", "Scanning…") : p.text("重新扫描", "Rescan")) {
-                    update(scan: true) { await state.probeAgents(nodeID: nodeID) }
-                }
-                    .font(.system(size: 14))
-                    .foregroundStyle(node?.online == true && !state.busy && !working ? SkiffTheme.ink : SkiffTheme.weak)
-                    .disabled(state.busy || working || node?.online != true || node?.canManageExternalAgents != true)
-                    .accessibilityIdentifier("skiff-rescan-agents")
-            }, trailing: {
-                Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.accentText)
-                    .disabled(state.busy || working)
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if node?.online != true {
@@ -1059,7 +1031,24 @@ struct ManageAgentsView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .navigationTitle(p.text("管理智能体", "Manage agents"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(scanning ? p.text("扫描中…", "Scanning…") : p.text("重新扫描", "Rescan")) {
+                    update(scan: true) { await state.probeAgents(nodeID: nodeID) }
+                }
+                    .disabled(state.busy || working || node?.online != true || node?.canManageExternalAgents != true)
+                    .accessibilityIdentifier("skiff-rescan-agents")
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { dismiss() }
+                    .disabled(state.busy || working)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .interactiveDismissDisabled(state.busy || working)
     }
 
@@ -1097,19 +1086,6 @@ struct NodeAgentEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.modelThinkingTitle, leading: {
-                Button(p.text("取消", "Cancel")) { dismiss() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-            }, trailing: {
-                Button(p.text("保存", "Save")) {
-                    Task { if await state.saveAgent(nodeID: nodeID, agent: agent) { dismiss() } }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle((state.busy || selected == nil) ? SkiffTheme.weak : SkiffTheme.accentText)
-                .disabled(state.busy || selected == nil)
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let catalog, !catalog.models.isEmpty {
@@ -1185,7 +1161,23 @@ struct NodeAgentEditor: View {
                 .padding(16)
             }
         }
+        .navigationTitle(p.modelThinkingTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("保存", "Save")) {
+                    Task { if await state.saveAgent(nodeID: nodeID, agent: agent) { dismiss() } }
+                }
+                .disabled(state.busy || selected == nil)
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .task { loadCatalog() }
     }
 
@@ -1306,31 +1298,6 @@ struct TerminalView: View {
     let node: Node
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { connection.stop(); dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-                Text(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("终端", "Terminal"))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-            }, trailing: {
-                HStack(spacing: 8) {
-                    Button(p.text("断开", "Disconnect")) { connection.stop(); dismiss() }
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(SkiffTheme.danger)
-                    Menu {
-                        if !connection.connected { Button(p.text("连接", "Connect")) { connection.start(state: state, node: node) } }
-                        Button(p.text("清屏", "Clear")) { connection.output = "" }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .frame(width: 32, height: 32)
-                    }
-                    .accessibilityLabel(p.text("更多", "More"))
-                }
-            })
-
             HStack(spacing: 8) {
                 Circle().fill(connection.connected ? SkiffTheme.success : SkiffTheme.weak).frame(width: 6, height: 6)
                 Text(connection.connected ? p.text("已连接", "Connected") : p.text("未连接", "Disconnected"))
@@ -1384,7 +1351,7 @@ struct TerminalView: View {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 44, height: 44)
                         .background(SkiffTheme.accent, in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -1394,9 +1361,21 @@ struct TerminalView: View {
             .padding(10)
             .background(SkiffTheme.sidebar)
         }
+        .navigationTitle(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("终端", "Terminal"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(p.text("断开", "Disconnect")) { connection.stop(); dismiss() }
+                Menu {
+                    if !connection.connected { Button(p.text("连接", "Connect")) { connection.start(state: state, node: node) } }
+                    Button(p.text("清屏", "Clear")) { connection.output = "" }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel(p.text("更多", "More"))
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .onAppear { connection.start(state: state, node: node) }
         .onDisappear { connection.stop() }
         .onChange(of: phase) { _, value in if value == .background { connection.stop() } }
@@ -1550,19 +1529,6 @@ struct RemoteDesktopView: View {
     let node: Node
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { controller.disconnect(); dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-                Text(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("远程桌面", "Remote desktop"))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-            }, trailing: {
-                Button(p.text("断开", "Disconnect")) { controller.disconnect(); dismiss() }
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(SkiffTheme.danger)
-            })
-
             if state.preview {
                 VStack(spacing: 16) {
                     Image(systemName: "desktopcomputer").font(.system(size: 40, weight: .light)).foregroundStyle(SkiffTheme.muted)
@@ -1608,9 +1574,14 @@ struct RemoteDesktopView: View {
                 }
             }
         }
+        .navigationTitle(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("远程桌面", "Remote desktop"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(p.text("断开", "Disconnect")) { controller.disconnect(); dismiss() }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .alert(p.text("VNC 凭据", "VNC credentials"), isPresented: $controller.needsCredentials) {
             if controller.needsUsername { TextField(p.text("用户名", "Username"), text: $username) }
             SecureField(p.text("密码", "Password"), text: $password)

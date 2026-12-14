@@ -304,7 +304,6 @@ struct WorkspaceList: View {
     var body: some View {
         VStack(spacing: 0) {
             if !embeddedSidebar {
-                topBar
                 if showsSearchBar {
                     SkiffSearchField(placeholder: area == .bots ? p.text("筛选派派", "Filter Pais") : p.text("搜索", "Search"),
                                      text: searchBinding,
@@ -320,8 +319,13 @@ struct WorkspaceList: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background((embeddedSidebar ? SkiffTheme.sidebar : SkiffTheme.canvas).ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
+        .navigationTitle(embeddedSidebar ? "" : area.label(p))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !embeddedSidebar {
+                ToolbarItemGroup(placement: .topBarTrailing) { workspaceActions }
+            }
+        }
         .navigationDestination(for: Destination.self) { dest in
             WorkspaceDetail(area: area, id: dest.id, requestedSession: dest.conversation,
                             startNewSession: dest.startNewSession, showsBackButton: true).id(dest)
@@ -340,78 +344,56 @@ struct WorkspaceList: View {
             }
         }
         .sheet(item: $newRecord) { type in
-            NavigationStack {
-                switch type {
-                case .member: MemberCreateView { newRecord = nil }
-                case .project: ProjectBootstrapEditor(onSaved: { newRecord = nil })
-                case .group: GroupBootstrapEditor(onSaved: { newRecord = nil })
-                case .skill: AddSkillSheet(onClose: { newRecord = nil })
-                }
+            switch type {
+            case .member: MemberCreateView { newRecord = nil }
+            case .project: ProjectBootstrapEditor(onSaved: { newRecord = nil })
+            case .group: GroupBootstrapEditor(onSaved: { newRecord = nil })
+            case .skill: AddSkillSheet(onClose: { newRecord = nil })
             }
         }
     }
 
-    private var topBar: some View {
-        SkiffTopBar(leading: {
-            if !isRoot {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-            }
-            Text(area.label(p))
-                .font(.headline)
-                .foregroundStyle(SkiffTheme.ink)
-                .lineLimit(1)
-                .accessibilityIdentifier("skiff-workspace-title")
-        }, trailing: {
-            HStack(spacing: 2) {
-                if area == .projects || area == .skills || (area == .nodes && !embeddedSidebar) {
-                    let filterStyle = area == .projects || area == .nodes
-                    SkiffIconButton(symbol: filterStyle ? "line.3.horizontal.decrease" : "magnifyingglass",
-                                    label: filterStyle ? p.text("筛选", "Filter") : p.text("搜索", "Search"),
-                                    active: showsSearchBar,
-                                    size: 15, hitSize: 44) {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            showsSearchBar.toggle()
-                            if !showsSearchBar { searchBinding.wrappedValue = "" }
-                        }
-                    }
-                }
-                switch area {
-                case .bots:
-                    if isRoot && select == nil && !tabletRoot { NotificationBell() }
-                    add(.member, title: p.text("新建派派", "New Pai"))
-                case .projects:
-                    SkiffIconButton(symbol: "checklist", label: p.text("任务", "Tasks"), size: 15, hitSize: 44) {
-                        showsProjectTasks = true
-                    }
-                    .accessibilityIdentifier("skiff-project-all-tasks")
-                    Menu {
-                        Button(p.text("新建项目", "New project"), systemImage: "folder.badge.plus") { newRecord = .project }
-                        Button(p.text("新建项目组", "New group"), systemImage: "rectangle.3.group") { newRecord = .group }
-                        Button(p.text("新建个人任务", "New personal task"), systemImage: "checklist") { creatingPersonalTask = true }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(state.busy)
-                    .accessibilityLabel(p.text("新建", "Create"))
-                case .skills:
-                    add(.skill, title: p.text("添加技能", "Add skill"))
-                case .nodes:
-                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15, hitSize: 44) {
-                        Task { await state.refresh() }
-                    }
-                    .disabled(state.busy)
-                case .me, .search, .schedules: EmptyView()
-                }
-                if area != .bots && isRoot && select == nil && !tabletRoot {
-                    NotificationBell()
+    @ViewBuilder private var workspaceActions: some View {
+        if area == .projects || area == .skills || (area == .nodes && !embeddedSidebar) {
+            let filterStyle = area == .projects || area == .nodes
+            Button(filterStyle ? p.text("筛选", "Filter") : p.text("搜索", "Search"),
+                   systemImage: filterStyle ? "line.3.horizontal.decrease" : "magnifyingglass") {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showsSearchBar.toggle()
+                    if !showsSearchBar { searchBinding.wrappedValue = "" }
                 }
             }
-        })
+        }
+        switch area {
+        case .bots:
+            if isRoot && select == nil && !tabletRoot { NotificationBell() }
+            add(.member, title: p.text("新建派派", "New Pai"))
+        case .projects:
+            Button(p.text("任务", "Tasks"), systemImage: "checklist") {
+                showsProjectTasks = true
+            }
+            .accessibilityIdentifier("skiff-project-all-tasks")
+            Menu {
+                Button(p.text("新建项目", "New project"), systemImage: "folder.badge.plus") { newRecord = .project }
+                Button(p.text("新建项目组", "New group"), systemImage: "rectangle.3.group") { newRecord = .group }
+                Button(p.text("新建个人任务", "New personal task"), systemImage: "checklist") { creatingPersonalTask = true }
+            } label: {
+                Image(systemName: "plus")
+            }
+            .disabled(state.busy)
+            .accessibilityLabel(p.text("新建", "Create"))
+        case .skills:
+            add(.skill, title: p.text("添加技能", "Add skill"))
+        case .nodes:
+            Button(p.text("刷新", "Refresh"), systemImage: "arrow.clockwise") {
+                Task { await state.refresh() }
+            }
+            .disabled(state.busy)
+        case .me, .search, .schedules: EmptyView()
+        }
+        if area != .bots && isRoot && select == nil && !tabletRoot {
+            NotificationBell()
+        }
     }
 
     @ViewBuilder private var listContent: some View {
@@ -591,7 +573,7 @@ struct WorkspaceList: View {
     }
     private func includes(_ value: String) -> Bool { search.isEmpty || value.localizedCaseInsensitiveContains(search) }
     private func add(_ type: NewRecord, title: String) -> some View {
-        SkiffIconButton(symbol: "plus", label: title, size: 16, hitSize: SidebarGeometry.controlWidth) {
+        Button(title, systemImage: "plus") {
             newRecord = type
         }
         .disabled(state.busy)
@@ -987,28 +969,6 @@ struct ProjectTaskEditSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("编辑任务", "Edit task"), leading: {
-                Button(p.text("取消", "Cancel")) { dismiss() }
-                    .font(.system(size: 14))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(saving)
-            }, trailing: {
-                Button(p.text("保存", "Save")) {
-                    guard canSave else { return }
-                    saving = true
-                    errorText = ""
-                    Task {
-                        let err = await state.editProjectTask(task.id, title: title, summary: summary)
-                        saving = false
-                        if let err { errorText = err } else { dismiss() }
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canSave ? SkiffTheme.accentText : SkiffTheme.weak)
-                .disabled(!canSave)
-                .accessibilityIdentifier("skiff-task-edit-save")
-            })
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1032,7 +992,32 @@ struct ProjectTaskEditSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .navigationTitle(p.text("编辑任务", "Edit task"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+                    .disabled(saving)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("保存", "Save")) {
+                    guard canSave else { return }
+                    saving = true
+                    errorText = ""
+                    Task {
+                        let err = await state.editProjectTask(task.id, title: title, summary: summary)
+                        saving = false
+                        if let err { errorText = err } else { dismiss() }
+                    }
+                }
+                .disabled(!canSave)
+                .accessibilityIdentifier("skiff-task-edit-save")
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .presentationDetents([.medium])
     }
 }
@@ -1416,25 +1401,6 @@ private struct NewProjectPlanView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: projectID == nil ? p.text("新建个人任务", "New personal task") : p.text("新建计划", "New plan"), leading: {
-                Button(p.text("取消", "Cancel")) { dismiss() }
-                    .foregroundStyle(SkiffTheme.muted)
-                    .disabled(saving)
-            }, trailing: {
-                Button(p.text("新建", "Create")) {
-                    guard canSave else { return }
-                    saving = true
-                    Task {
-                        errorText = await state.createProjectTask(projectID, title: title, description: description)
-                        saving = false
-                        if errorText == nil { dismiss() }
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canSave ? SkiffTheme.accentText : SkiffTheme.weak)
-                .disabled(!canSave)
-                .accessibilityIdentifier("skiff-new-plan-save")
-            })
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     SkiffTextField(placeholder: p.text("任务标题", "Task title"), text: $title)
@@ -1450,7 +1416,32 @@ private struct NewProjectPlanView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .navigationTitle(projectID == nil ? p.text("新建个人任务", "New personal task") : p.text("新建计划", "New plan"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("取消", "Cancel")) { dismiss() }
+
+                    .disabled(saving)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("新建", "Create")) {
+                    guard canSave else { return }
+                    saving = true
+                    Task {
+                        errorText = await state.createProjectTask(projectID, title: title, description: description)
+                        saving = false
+                        if errorText == nil { dismiss() }
+                    }
+                }
+                .disabled(!canSave)
+                .accessibilityIdentifier("skiff-new-plan-save")
+                .buttonStyle(.borderedProminent)
+                .tint(SkiffTheme.accent)
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(saving)
     }
@@ -1480,26 +1471,6 @@ private struct AllProjectTasksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SkiffSheetHeader(title: p.text("任务", "Tasks"), leading: {
-                Button(p.text("关闭", "Close")) { dismiss() }
-                    .foregroundStyle(SkiffTheme.muted)
-            }, trailing: {
-                Menu {
-                    ForEach(ProjectTaskFilter.allCases) { selection in
-                        Button {
-                            if selection != filter { remote = nil; failed = false; filter = selection }
-                        } label: {
-                            if filter == selection { Label(selection.label(p), systemImage: "checkmark") }
-                            else { Text(selection.label(p)) }
-                        }
-                    }
-                } label: {
-                    Label(filter.label(p), systemImage: "chevron.down")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(SkiffTheme.accentText)
-                }
-                .accessibilityIdentifier("skiff-project-task-filter")
-            })
             SkiffSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"), text: $query,
                              clearLabel: p.text("清除搜索", "Clear search"), identifier: "skiff-project-task-query")
                 .padding(14)
@@ -1549,7 +1520,30 @@ private struct AllProjectTasksView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
+        .navigationTitle(p.text("任务", "Tasks"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(p.text("关闭", "Close")) { dismiss() }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(ProjectTaskFilter.allCases) { selection in
+                        Button {
+                            if selection != filter { remote = nil; failed = false; filter = selection }
+                        } label: {
+                            if filter == selection { Label(selection.label(p), systemImage: "checkmark") }
+                            else { Text(selection.label(p)) }
+                        }
+                    }
+                } label: {
+                    Label(filter.label(p), systemImage: "chevron.down")
+                }
+                .accessibilityIdentifier("skiff-project-task-filter")
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .task(id: "\(filter.rawValue):\(state.projectHistoryRevision):\(retry)") {
             guard filter.isHistory else { return }
             failed = false
@@ -1858,17 +1852,11 @@ struct WorkspaceDetail: View {
     }
     private var unavailable: some View {
         VStack(spacing: 0) {
-            if showsBackButton {
-                SkiffTopBar(leading: {
-                    SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                        .accessibilityIdentifier("skiff-nav-back")
-                })
-            }
             SkiffEmptyState(title: p.text("该记录已不存在", "This record is no longer available"), symbol: area.emptyStateSymbol)
         }
+        .navigationTitle(area.label(p))
+        .navigationBarTitleDisplayMode(.inline)
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
     }
 }
 
@@ -1883,15 +1871,6 @@ struct ItemDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SkiffTopBar(leading: {
-                SkiffIconButton(symbol: "chevron.left", label: p.text("返回", "Back")) { dismiss() }
-                    .accessibilityIdentifier("skiff-nav-back")
-            }, center: {
-                Text(p.text("待确认事项", "Decision"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-            })
-
             if let item = current {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -1951,9 +1930,9 @@ struct ItemDetail: View {
                 SkiffEmptyState(title: p.text("事项已不存在", "Item no longer available"), symbol: "checkmark.circle")
             }
         }
+        .navigationTitle(p.text("待确认事项", "Decision"))
+        .navigationBarTitleDisplayMode(.inline)
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .skiffNavigationChrome()
         .confirmationDialog(p.text("取消此事项？", "Cancel this item?"), isPresented: $cancel) {
             Button(p.text("确认取消", "Cancel item"), role: .destructive) {
                 Task { if let current, await state.updateItem(current, status: current.status, cancel: true) { dismiss() } }

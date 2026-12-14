@@ -421,37 +421,18 @@ internal fun LinearDialog(
     modifier: Modifier = Modifier,
     securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit,
 ) {
-    KeyboardDismissDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = securePolicy)) {
-        Surface(
-            modifier = modifier.widthIn(max = 460.dp).fillMaxWidth(0.92f),
-            shape = LinearTokens.floating, color = linear.floating,
-            border = linearFloatingBorder,
-            shadowElevation = if (linear.dark) 16.dp else 10.dp,
-            tonalElevation = 0.dp
-        ) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
-                    CompositionLocalProvider(LocalContentColor provides linear.ink) {
-                        ProvideTextStyle(MaterialTheme.typography.titleLarge, title)
-                    }
-                }
-                HorizontalDivider(color = linear.floatingDivider)
-                Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
-                    CompositionLocalProvider(LocalContentColor provides linear.muted) {
-                        ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
-                    }
-                }
-                HorizontalDivider(color = linear.floatingDivider)
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    dismissButton(); confirmButton()
-                }
-            }
-        }
-    }
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier.dismissKeyboardOnBlankTap(),
+        properties = DialogProperties(securePolicy = securePolicy),
+        containerColor = linear.floating,
+        titleContentColor = linear.ink,
+        textContentColor = linear.muted,
+        title = { ToastDialogHost(); title() },
+        text = text,
+        confirmButton = confirmButton,
+        dismissButton = dismissButton
+    )
 }
 
 @Composable
@@ -526,33 +507,31 @@ internal fun LinearStatus(label: String, color: Color = linear.muted, dot: Boole
     }
 }
 
-internal val navigationBarHeight = 50.dp
+// The shell already consumes the status bar. Use the same Material height for the overlay window.
+internal val navigationBarHeight = TopAppBarDefaults.TopAppBarExpandedHeight
 
 @Composable
 internal fun LinearTopBar(
     title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit = {},
     windowInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
     containerColor: Color = linear.canvas,
-    height: Dp = navigationBarHeight,
-    showDivider: Boolean = true,
+    tag: String = "page-top-bar",
     actions: @Composable RowScope.() -> Unit = {}
 ) {
-    Column(Modifier.fillMaxWidth().background(containerColor).windowInsetsPadding(windowInsets).testTag("page-top-bar")) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = height).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            navigationIcon()
-            Box(Modifier.weight(1f).padding(start = 6.dp, end = 4.dp), contentAlignment = Alignment.CenterStart) {
-                CompositionLocalProvider(LocalContentColor provides linear.ink) {
-                    ProvideTextStyle(MaterialTheme.typography.titleLarge) { title() }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp), content = actions)
-        }
-        if (showDivider) HorizontalDivider(color = linear.border)
-    }
+    TopAppBar(
+        modifier = Modifier.testTag(tag),
+        title = title,
+        navigationIcon = navigationIcon,
+        actions = actions,
+        windowInsets = windowInsets,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = containerColor,
+            scrolledContainerColor = containerColor,
+            titleContentColor = linear.ink,
+            navigationIconContentColor = linear.secondary,
+            actionIconContentColor = linear.secondary
+        )
+    )
 }
 
 /** Skiff Web style underline tabs replacing chunky Material 3 SegmentedButton / TabRow. */
@@ -731,18 +710,12 @@ internal fun LinearIconAction(
     onClick: () -> Unit
 ) {
     val color = if (enabled) tint else linear.weak
-    Box(
-        modifier = modifier.size(44.dp).clip(LinearTokens.md)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center
+    IconButton(
+        onClick = onClick, enabled = enabled,
+        modifier = modifier.size(48.dp).semantics { contentDescription = description }
     ) {
         when (glyph) {
-            "‹" -> Canvas(Modifier.size(22.dp)) {
-                val stroke = 1.6.dp.toPx()
-                drawLine(color, Offset(size.width * 0.62f, size.height * 0.20f), Offset(size.width * 0.32f, size.height * 0.50f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(size.width * 0.32f, size.height * 0.50f), Offset(size.width * 0.62f, size.height * 0.80f), stroke, StrokeCap.Round)
-            }
+            "‹" -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_arrow_back), null, tint = color)
             "+" -> Canvas(Modifier.size(22.dp)) {
                 val stroke = 1.6.dp.toPx()
                 drawLine(color, Offset(size.width * 0.2f, size.height / 2), Offset(size.width * 0.8f, size.height / 2), stroke, StrokeCap.Round)

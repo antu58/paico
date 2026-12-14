@@ -52,23 +52,11 @@ private fun Split(
     if (wide) {
         Row(Modifier.fillMaxSize().background(linear.canvas)) {
             Column(Modifier.width(listWidth).fillMaxHeight().background(linear.navigation)) {
-                Row(
-                    Modifier.fillMaxWidth().height(48.dp)
-                        .padding(start = 16.dp, end = 8.dp)
-                        .testTag("page-top-bar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        pageTitle(model, page),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = linear.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    actions()
-                }
+                LinearTopBar(
+                    title = { Text(pageTitle(model, page), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    containerColor = linear.navigation,
+                    actions = actions
+                )
                 Box(Modifier.weight(1f).fillMaxWidth()) { list() }
             }
             VerticalDivider(Modifier.fillMaxHeight(), color = linear.border)
@@ -207,7 +195,7 @@ private fun SkillMoreMenu(model: AppModel, id: String, edit: () -> Unit, delete:
             description = model.t("更多操作", "More actions"),
             onClick = { expanded = true },
             enabled = !model.busy,
-            modifier = Modifier.size(36.dp).testTag("skill-more-menu")
+            modifier = Modifier.testTag("skill-more-menu")
         )
         LinearDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             LinearDropdownItem(

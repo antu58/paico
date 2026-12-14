@@ -45,41 +45,20 @@ internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
     }
     ReportDetailVisibility(!wide)
     Column(Modifier.fillMaxSize().background(linear.canvas).testTag("schedule-screen")) {
-        if (wide) {
-            Row(
-                Modifier.fillMaxWidth().height(52.dp)
-                    .padding(horizontal = 24.dp)
-                    .testTag("page-top-bar"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(pageTitle(model, Page.Schedules), style = MaterialTheme.typography.headlineSmall, color = linear.ink)
+        PageTopBar(
+            model, pageTitle(model, Page.Schedules), back = if (wide) null else ({ model.page = Page.Me }),
+            bell = false,
+            actions = {
                 Text(
                     "${snapshot.activeCount} / ${snapshot.limits.max_active}",
-                    modifier = Modifier.testTag("schedule-active-count").semantics {
+                    modifier = Modifier.padding(end = 10.dp).testTag("schedule-active-count").semantics {
                         contentDescription = model.t("活跃任务", "Active tasks")
                     },
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = linear.secondary
                 )
             }
-            HorizontalDivider(color = linear.border)
-        } else {
-            PageTopBar(
-                model, pageTitle(model, Page.Schedules), back = { model.page = Page.Me },
-                bell = false,
-                actions = {
-                    Text(
-                        "${snapshot.activeCount} / ${snapshot.limits.max_active}",
-                        modifier = Modifier.padding(end = 10.dp).testTag("schedule-active-count").semantics {
-                            contentDescription = model.t("活跃任务", "Active tasks")
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = linear.secondary
-                    )
-                }
-            )
-        }
+        )
         if (snapshot.schedules.isEmpty()) {
             EmptyState(scheduleEmptyText(model.display.english()), Modifier.weight(1f).testTag("schedule-empty"))
         } else {

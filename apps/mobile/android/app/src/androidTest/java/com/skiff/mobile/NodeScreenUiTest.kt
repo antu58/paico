@@ -155,7 +155,7 @@ class NodeScreenUiTest {
         compose.onNodeWithText("Set as default").assertDoesNotExist()
         compose.onNodeWithText("Model").performClick()
         compose.onNodeWithText("Model").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Cancel").performClick()
         compose.onNodeWithTag("agent-menu-agy").performScrollTo().performClick()
         compose.onNodeWithText("Delete").assertIsDisplayed()
         compose.onNodeWithText("Set as default").assertIsDisplayed().performClick()

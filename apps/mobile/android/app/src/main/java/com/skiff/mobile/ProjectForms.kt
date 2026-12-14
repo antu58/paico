@@ -92,31 +92,19 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
         val tiles = model.workspace.groups.map { it.tile() }.newestFirst() +
             model.workspace.standaloneProjects.map { it.tile() }.newestFirst()
         Column(Modifier.fillMaxSize().background(linear.canvas)) {
-            if (wide) {
-                Row(
-                    Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 24.dp).testTag("page-top-bar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(pageTitle(model, Page.Projects), style = MaterialTheme.typography.headlineSmall, color = linear.ink)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProjectTasksEntry(model) { showingTasks = true }
-                        LinearIconAction("+", model.t("新建个人任务", "New personal task")) { creatingTask = true }
-                        LinearSecondaryButton(
-                            onClick = { newGroup = true }, enabled = !model.busy,
-                            modifier = Modifier.height(48.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) { Text(model.t("新建项目组", "New group"), style = MaterialTheme.typography.bodySmall) }
-                        LinearPrimaryButton(
-                            onClick = { newProject = true }, enabled = !model.busy,
-                            modifier = Modifier.height(48.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) { Text(model.t("新建项目", "New project"), style = MaterialTheme.typography.bodySmall) }
+            PageTopBar(model, pageTitle(model, Page.Projects)) {
+                if (wide) {
+                    ProjectTasksEntry(model) { showingTasks = true }
+                    LinearIconAction("+", model.t("新建个人任务", "New personal task"), enabled = !model.busy) {
+                        creatingTask = true
                     }
-                }
-                HorizontalDivider(color = linear.border)
-            } else {
-                PageTopBar(model, pageTitle(model, Page.Projects)) {
+                    TextButton(onClick = { newGroup = true }, enabled = !model.busy) {
+                        Text(model.t("新建项目组", "New group"))
+                    }
+                    TextButton(onClick = { newProject = true }, enabled = !model.busy) {
+                        Text(model.t("新建项目", "New project"))
+                    }
+                } else {
                     ProjectTasksEntry(model) { showingTasks = true }
                     Box {
                         LinearIconAction("+", model.t("新建", "Create")) { createMenu = true }
@@ -126,7 +114,7 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                                 enabled = !model.busy,
                                 onClick = { createMenu = false; newProject = true }
                             )
-                            LinearDropdownItem(text = model.t("新建个人任务", "New personal task"),
+                            LinearDropdownItem(text = model.t("新建个人任务", "New personal task"), enabled = !model.busy,
                                 onClick = { createMenu = false; creatingTask = true })
                             LinearDropdownItem(
                                 text = model.t("新建项目组", "New group"),

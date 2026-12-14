@@ -426,8 +426,6 @@ struct NotificationStream {
         }
     }
 }
-
-
 struct NotificationBell: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -462,12 +460,6 @@ struct NotificationCenterSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 0) {
-            SkiffSheetHeader(title: p.text("通知中心", "Notifications"), trailing: {
-                Button(p.text("完成", "Done")) { dismiss() }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.accentText)
-            })
-
             if state.pendingNotifications.isEmpty {
                 SkiffEmptyState(title: p.text("暂无待处理通知", "No pending notifications"), symbol: "bell")
                     .accessibilityIdentifier("skiff-notifications-empty")
@@ -510,7 +502,15 @@ struct NotificationCenterSheet: View {
                 }
             }
         }
+        .navigationTitle(p.text("通知中心", "Notifications"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(p.text("完成", "Done")) { dismiss() }
+            }
+        }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .skiffSheetNavigation()
         .task { await state.refreshNotifications() }
         .alert(p.text("提示", "Notice"), isPresented: Binding(
             get: { state.error != nil }, set: { if !$0 { state.error = nil } }
@@ -586,6 +586,13 @@ private struct ToastLayer: View {
     @ObservedObject var transfers: DeviceTransferController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    // Keep the anchor in scene coordinates even while a sheet is moving.
+    // The inline navigation bar gained 10pt with Liquid Glass.
+    private var inlineBarHeight: CGFloat {
+        if #available(iOS 26, *) { return 54 }
+        return 44
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             if let toast = state.currentOperationToast {
@@ -600,7 +607,7 @@ private struct ToastLayer: View {
         }
         .frame(maxWidth: 420)
         .padding(.horizontal, 16)
-        .padding(.top, skiffTopBarHeight + 12)
+        .padding(.top, inlineBarHeight + 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: state.currentOperationToast)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: transfers.toast?.id)
@@ -611,7 +618,7 @@ private struct ToastLayer: View {
     }
 
     private var transition: AnyTransition {
-        reduceMotion ? .identity : .asymmetric(insertion: .offset(y: -6).combined(with: .opacity), removal: .opacity)
+        reduceMotion ? .identity : .opacity
     }
 }
 

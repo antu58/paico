@@ -428,30 +428,30 @@ internal fun ProjectTaskCard(
     }
 
     if (dialog == "move") {
-        LinearDialog(
-            onDismissRequest = { if (!inFlight) dialog = null },
-            title = { Text(model.t("选择项目", "Choose project")) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(model.workspace.projects.filter { it.id != task.project_id }, key = { it.id }) { project ->
-                        LinearTextButton(onClick = { dialog = null; run { model.linkTask(task, project.id) } },
-                            enabled = !inFlight, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .testTag("task-target-${project.id}")) {
-                            Text(project.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+        ModalBottomSheet(
+            onDismissRequest = { dialog = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = linear.floating,
+            tonalElevation = 0.dp
+        ) {
+            ToastDialogHost()
+            Text(model.t("选择项目", "Choose project"), modifier = Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.titleLarge, color = linear.ink)
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                items(model.workspace.projects.filter { it.id != task.project_id }, key = { it.id }) { project ->
+                    LinearDropdownItem(text = project.name, enabled = !inFlight,
+                        modifier = Modifier.testTag("task-target-${project.id}"),
+                        onClick = { dialog = null; run { model.linkTask(task, project.id) } })
                 }
-            },
-            confirmButton = {},
-            dismissButton = { LinearTextButton(onClick = { dialog = null }) { Text(model.t("取消", "Cancel")) } }
-        )
+            }
+        }
     }
     if (dialog == "edit") {
         val trimmedTitle = editTitle.trim()
         val valid = trimmedTitle.isNotEmpty() &&
             trimmedTitle.codePointCount(0, trimmedTitle.length) <= 120 &&
             editSummary.codePointCount(0, editSummary.length) <= 4000
-        LinearDialog(
+        LinearFormPage(
             onDismissRequest = { if (!inFlight) dialog = null },
             title = { Text(model.t("编辑任务", "Edit task")) },
             text = {
@@ -477,7 +477,7 @@ internal fun ProjectTaskCard(
                 }
             },
             confirmButton = {
-                LinearPrimaryButton(
+                TextButton(
                     onClick = { run { model.editProjectTask(task.id, editTitle, editSummary) } },
                     enabled = !inFlight && valid,
                     modifier = Modifier.testTag("task-edit-save")
@@ -677,7 +677,7 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
     var description by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    LinearDialog(
+    LinearFormPage(
         onDismissRequest = { if (!busy) close() },
         title = { Text(if (projectId == null) model.t("新建个人任务", "New personal task") else model.t("新建计划", "New plan")) },
         text = {
@@ -692,15 +692,15 @@ internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Uni
             }
         },
         confirmButton = {
-            LinearPrimaryButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-save"), onClick = {
-                if (busy) return@LinearPrimaryButton
+            TextButton(enabled = title.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("new-plan-save"), onClick = {
+                if (busy) return@TextButton
                 busy = true
                 scope.launch {
                     error = model.createProjectTask(projectId, title, description)
                     busy = false
                     if (error == null) close()
                 }
-            }) { Text(model.t("新建计划", "New plan")) }
+            }) { Text(if (projectId == null) model.t("新建", "Create") else model.t("新建计划", "New plan")) }
         },
         dismissButton = { LinearTextButton(onClick = close, enabled = !busy) { Text(model.t("取消", "Cancel")) } }
     )
@@ -882,7 +882,7 @@ internal fun ProjectDevicesSection(model: AppModel, project: Project) {
             nodeId,
             relations.firstOrNull { it.node_id == nodeId }?.node_name
         ).orEmpty().ifBlank { nodeId }
-        LinearDialog(
+        LinearFormPage(
             onDismissRequest = { if (!busy) editing = false },
             title = {
                 Text(
@@ -935,7 +935,7 @@ internal fun ProjectDevicesSection(model: AppModel, project: Project) {
                 }
             },
             confirmButton = {
-                LinearPrimaryButton(
+                TextButton(
                     onClick = {
                         if (!busy && nodeId.isNotBlank() && valid) {
                             busy = true
