@@ -382,7 +382,7 @@ test("Copilot, Cursor and Kimi account login, MCP, model choices and isolated na
     assert.equal(catalog.recommended_chat.thinking,"");
     assert(!/account-only-secret|private-refresh/.test(JSON.stringify(catalog)));
     const body={auth_kind:"cli_login",engine,model:chat,thinking:"",bot_id:bot,session_key:sha(engine),name:"fixture",persona:"test",memory:"",
-      permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message:"hello",token,skills:[]};
+      permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message:"hello",token,skills:[],allowed_tools:["list_memory_topics"]};
     const first=await call("/chat",{...body,turn_id:"1".repeat(32)});
     assert.equal(first.text,"first [redacted] [redacted]");assert(first.external_session_id);
     const next=await call("/chat",{...body,turn_id:"2".repeat(32),external_session_id:first.external_session_id});
@@ -534,6 +534,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))],{env,stdio:["ignore","ignore","pipe"]});
   let stderr="";child.stderr.setEncoding("utf8").on("data",s=>stderr+=s);
   const payload=(engine,key,message,extra={})=>({
+    allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot"],
     user_id:user,bot_id:bot,session_key:key.repeat(64),name:"fixture Bot",persona:"fixture persona",memory:"fixture memory",
     permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",message,token,engine,turn_id:"1".repeat(32),model:"model-one",thinking:"low",...extra
   });
@@ -547,10 +548,10 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     for(const [i,engine] of Object.keys(config).entries()){
       const key=String(i+1),content="skill fixture";
       const privateKey=sha("upkeep "+engine);
-      const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey}));
+      const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey,allowed_tools:["list_memory_topics","read_memory_topic","remember_fact","demote_fact","forget_fact"]}));
       assert.equal(maintenance.text,"upkeep complete");
       assert.equal(await exists(join(root,user,"bots",bot,"rpc",privateKey)),false);
-      const body=payload(engine,key,"first fixture",{owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
+      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","list_memory_topics","read_memory_topic","save_memory"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
       const first=await ok("/chat",body);
       assert.equal(first.external_session_id,ref);assert.match(first.text,new RegExp("first "+engine));assert.equal(first.thinking,"fixture reasoning");redacted(first);
       assert.equal(await exists(join(dir(key),"ext-home")),false);
@@ -599,7 +600,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     assert.equal(result.text,"已提交任务，等待设备完成");
     assert.deepEqual(calls,[{name:"lookup_nodes",data:{online_only:true}},{name:"dispatch_worker",data:{node_id:"desktop-1",task:"构建项目"}}]);
     assert.deepEqual(await ok("/chat",bridge),result);assert.equal(calls.length,2);
-    const terminal=await ok("/chat",payload("agy","5","lookup only fixture",{turn_id:"2".repeat(32),external_session_id:ref,permission:"lookup_only"}));
+    const terminal=await ok("/chat",payload("agy","5","lookup only fixture",{turn_id:"2".repeat(32),external_session_id:ref,permission:"lookup_only",allowed_tools:[]}));
     assert.equal(terminal.text,"设备任务已完成，验证通过");assert.equal(calls.length,2);
     for(const [engine,key] of [["codex","c"],["claude","d"]]){
       assert.equal((await ok("/chat",payload(engine,key,"bridge fixture"))).text,"已提交任务，等待设备完成");

@@ -51,7 +51,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 模型只调用[按轮次裁剪的领域工具](../runtime/bot-runtime/README.md#mcp-工具契约)。文中 `域.动作` 表示工具名与 `action`，如 `projects.list`。下方 Core 工具表列出服务端 `/internal/tools/<backend_tool>` 的参数：MCP 选择固定端点，移除路由用的 `action`，将 `save_action` 或 `relation_action` 还原为该端点的 `action`。各端点仍独立验证身份、来源、业务权限、归属与事务条件。
 
-Core 每次向运行时显式发送 `has_connectors`（`connectors` 表中该账户与派派有启用通道）与 `has_received_collaborations`（当前是接单请求，或该派派有 queued/running/waiting_user 的接单）。这两个布尔只影响发现清单，不是授权凭据。
+Core 以 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
 ## 派派个人记忆
 
@@ -283,9 +283,11 @@ Core 将最初触发源头 `root_origin` 与当轮 `workspace_write_mode`（`dir
 
 ### 配置确认卡
 
-技能修改/删除及关停设备智能体的提议在账户事务锁下写入 `bot_sessions.workspace_action_state`、助手消息和 `needs_you:true`。返回 `{status:"needs_you",proposal_id,question_card}`；已确认前不修改目标。消息 `question_card.kind=worker-decision`，`worker_decision={worker_id:proposal_id,question_id:proposal_id,kind:"decision",title,summary,options:[{id:"confirm",label:"确认"},{id:"cancel",label:"取消"}]}`，`workspace_action={proposal_id,action,target_id,affected_members}`。此处 worker_id 是兼容决策组件的关联标识，不代表设备任务。通用决策组件提交 `POST /api/v1/sessions/{id}/worker-decision` 的 `{task_id,activity_id,worker_id:proposal_id,question_id:proposal_id,option_id:"confirm"|"cancel"}`。新客户端可用 `POST /api/v1/sessions/{id}/workspace-action`：`{task_id,activity_id,proposal_id,choice:"confirm"|"cancel"}`。
+`session_messages.id` 是决策的 `activity_id`，`question_card` 保存 `task_id` 和 `kind`，私有 `decision_payload` 保存待确认参数。`card_status` 是结算结果，同会话可并行多张同类卡。
 
-主人确认时在同一事务校验会话、最新提议、受影响派派/技能版本及设备在途执行，再执行；拒绝只取消；已变化的技能或目标令卡片失效（409 + expired），关停出现新的执行任务则 409 并保留待确认。响应 `{session_id,proposal_id,status:"confirmed"|"canceled"|"expired",text}`。重复确认 409；卡片随消息持久化，失败或重启不会丢失。SSE `question.updated` / `message.created` / `session.updated` 通知补同步，处理后重算 needs_you。四端均使用专用确认卡和端点，提供设备用途备注入口并保留历史卡终态。
+技能修改、删除及关停设备智能体的提议返回 `{status:"needs_you",proposal_id,question_card}`。卡片 `kind="workspace-action"`，`workspace_action={proposal_id,action,target_id,affected_members}`。仅通过 `POST /api/v1/sessions/{id}/workspace-action` 提交 `{task_id,activity_id,proposal_id,choice:"confirm"|"cancel"}`。
+
+主人确认时在同一事务校验会话、指定卡片及提议、受影响派派/技能版本及设备在途执行，再执行；拒绝只取消；已变化的技能或目标令卡片失效（409 + expired），关停出现新的执行任务则 409 并保留待确认。响应 `{session_id,proposal_id,status:"confirmed"|"canceled"|"expired",text}`。重复确认 409；卡片随消息持久化，失败或重启不会丢失。SSE `question.updated` / `message.created` / `session.updated` 通知补同步，处理后重算 needs_you。四端均使用专用确认卡和端点，提供设备用途备注入口并保留历史卡终态。
 
 <a id="成员档案与三层项目知识"></a>
 

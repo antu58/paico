@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -353,7 +354,11 @@ func TestReauditBaselineDurability(t *testing.T) {
 	worker, cloud, resume, cancelCommand := id(), id(), id(), id()
 	exec(ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,'fixture','device','codex','fixture','running'),($1,$4,$3,'fixture','cloud','claude','fixture','running')", user, worker, bot, cloud)
 	exec(ctx, db, "INSERT INTO worker_commands(id,user_id,node_id,worker_id,command_type,decision_id,payload) VALUES($1,$2,'device',$3,'worker_resume',$4,'{}'),($5,$2,'device',$3,'worker_cancel',$4,'{}')", resume, user, worker, id(), cancelCommand)
-	exec(ctx, db, "UPDATE workers SET status='canceled' WHERE user_id=$1 AND id IN ($2,$3)", user, worker, cloud)
+	tx(ctx, db, func(t *sql.Tx) {
+		exec(ctx, t, "UPDATE workers SET status='canceled' WHERE user_id=$1 AND id IN ($2,$3)", user, worker, cloud)
+		syncWorker(ctx, t, user, worker)
+		syncWorker(ctx, t, user, cloud)
+	})
 	must(migrate(db))
 	if exists(ctx, db, "SELECT 1 FROM worker_commands WHERE id=$1", resume) ||
 		!exists(ctx, db, "SELECT 1 FROM worker_commands WHERE id=$1 AND delivered_at IS NULL AND started_at IS NULL", cancelCommand) {

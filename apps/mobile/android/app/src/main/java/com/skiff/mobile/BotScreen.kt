@@ -872,7 +872,7 @@ private fun Chat(
                                     message.question_card?.let { card ->
                                         when {
                                             message.isApproval -> ApprovalCard(model, conversation.id, message, card)
-                                            card.workspace_action != null -> WorkspaceActionCard(
+                                            card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
                                                 model = model,
                                                 sessionId = conversation.id,
                                                 card = card,
@@ -1156,7 +1156,7 @@ internal fun workspaceActionHeading(model: AppModel, card: QuestionCard, action:
     }
     val agent = node?.agents?.firstOrNull { it.id == action.target_id || "${node.node_id}:${it.engine}" == action.target_id }
     val skill = model.workspace.skills.firstOrNull { it.id == action.target_id }
-    val sourceText = card.worker_decision?.summary?.ifBlank { card.description } ?: card.description
+    val sourceText = card.description
     val quoted = remember(sourceText) { Regex("「([^」]+)」").findAll(sourceText).map { it.groupValues[1] }.toList() }
     val target = when (action.action) {
         "disable_device_agent" -> listOfNotNull(

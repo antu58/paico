@@ -78,17 +78,14 @@ func (a *app) groupResult(ctx context.Context, t *sql.Tx, p actor, key, session 
 	data = a.insertGroup(ctx, t, p, key, data)
 	content := "已创建项目组：" + data.Name + "。"
 	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_group_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
-	changed(ctx, t, "UPDATE bot_sessions SET group_state=NULL,last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
-	markSessionCards(ctx, t, session, "group-bootstrap", "confirmed")
+	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 	refreshSessionNeedsYou(ctx, t, p.UserID, session)
 	return content
 }
 func (a *app) groupBootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
 	i := readInput(w, r)
-	if i.str("name") == "" && len(idList(i, "project_ids")) == 0 && meaningfulDescription(i.str("description")) {
-		i["name"] = jsonString(projectName(i.str("description")))
-	}
+
 	data := parseGroup(i)
 	defer a.quotaWriteLock(ctx, p.UserID)()
 	key, session := id(), ""
@@ -149,7 +146,7 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session := who(r), r.Context(), safeID(r.PathValue("id"))
 	i := readInput(w, r)
 	if cancelConfirmation(i) {
-		a.cancelSessionConfirmation(w, r, p, session, "group_state", "group-bootstrap", "已取消创建项目组。", i)
+		a.cancelSessionConfirmation(w, r, p, session, "group-bootstrap", "已取消创建项目组。", i)
 		return
 	}
 	require(i.yes("confirm"), 400, "explicit confirmation required")
@@ -158,11 +155,8 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 	var content string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		var raw sql.NullString
-		var active bool
-		must(t.QueryRowContext(ctx, "SELECT group_state::text,active_turn_id IS NOT NULL FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, session).Scan(&raw, &active))
-		require(raw.Valid && !active, 409, "no pending group question")
-		checkDecision(ctx, t, session, "group-bootstrap", "", i)
+		lockProposal(ctx, t, p.UserID, session, "group-bootstrap", i, nil)
+		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "confirmed")
 		data := parseGroup(i)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user','确认创建项目组',clock_timestamp())", id(), session)
 		content = a.groupResult(ctx, t, p, key, session, data)

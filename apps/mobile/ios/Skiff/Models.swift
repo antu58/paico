@@ -1155,8 +1155,8 @@ struct QuestionCard: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kind = try c.decode(String.self, forKey: .kind)
-        workspace_action = try c.decodeIfPresent(WorkspaceAction.self, forKey: .workspace_action)
-        worker_decision = try c.decodeIfPresent(WorkerDecision.self, forKey: .worker_decision)
+        workspace_action = kind == "workspace-action" ? try c.decodeIfPresent(WorkspaceAction.self, forKey: .workspace_action) : nil
+        worker_decision = kind == "worker-decision" ? try c.decodeIfPresent(WorkerDecision.self, forKey: .worker_decision) : nil
         collaboration = try c.decodeIfPresent(BotCollaboration.self, forKey: .collaboration)
         task_id = try c.decodeIfPresent(String.self, forKey: .task_id)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
@@ -1547,8 +1547,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
     var settledCardStatus: String? { card_status == "pending" ? nil : card_status }
     var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
-    var workspaceAction: WorkspaceAction? { question_card?.workspace_action }
-    var workerDecision: WorkerDecision? { question_card?.workspace_action == nil && question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
+    var workspaceAction: WorkspaceAction? { question_card?.kind == "workspace-action" ? question_card?.workspace_action : nil }
+    var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     var timestamp: Date? {
         guard !system, let created_at, !created_at.isEmpty else { return nil }
         // Avoid creating an ISO8601DateFormatter for each row on every chat update.

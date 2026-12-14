@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -243,16 +244,22 @@ func TestIMRedeliveryRecoveryAndAsyncConfirmation(t *testing.T) {
 	}
 	// A node asks for approval after the IM model turn has completed.
 	worker := (&collaborationFixture{t: t, a: f.a, ctx: f.ctx, p: f.p}).worker(session, f.bot, "cloud", "running")
-	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, worker, id())
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, worker, id())
+		syncWorker(f.ctx, t, f.p.UserID, worker)
+	})
 	var attention connector.Delivery
 	d.send = func(ctx context.Context, user, key string, m connector.Delivery) error { attention = m; return nil }
 	if !d.workReply(f.ctx) || d.workReply(f.ctx) || attention.ChatID != e.ChatID || attention.ReplyID != "" || attention.Text != imAttentionText {
 		t.Fatal("missing asynchronous workbench confirmation", attention)
 	}
 	if !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND external_message_id LIKE 'skiff.attention.%' AND reply_text=$2 AND state='done'", session, imAttentionText) {
-		t.Fatal("trigger must persist current branding at rest")
+		t.Fatal("domain transition must persist current branding at rest")
 	}
-	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',pending_question=NULL,pending_question_id=NULL WHERE id=$1", worker)
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, "UPDATE workers SET status='succeeded',pending_question=NULL,pending_question_id=NULL WHERE id=$1", worker)
+		syncWorker(f.ctx, t, f.p.UserID, worker)
+	})
 	reply, _ := f.submit(e, "请逐字引用原通知")
 	quoted := d.claim(f.ctx)
 	if quoted == nil {

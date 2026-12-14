@@ -896,12 +896,14 @@ it("reopens historical tasks by ID in preview, retains their activity and suppor
 it("previews workspace action confirmation and cancellation without canceling a Worker; persists expiry and retains conflicts",async()=>{
   const {previewStage2}=await import("./preview"),seed=previewStage2("en"),store=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>store.get(k)||null,setItem:(k,v)=>{store.set(k,v);}},0);
-  const answer={type:"workspace.action.answer" as const,session_id:"session-workspace-stage2",proposal_id:"workspace-stage2-update",choice:"confirm" as const};
+  const answer={type:"workspace.action.answer" as const,session_id:"session-workspace-stage2",task_id:"task-preview-config",activity_id:"workspace-stage2-update",proposal_id:"workspace-stage2-update",choice:"confirm" as const};
   await expect(api.mutate({type:"worker.decision",session_id:answer.session_id,worker_id:answer.proposal_id,question_id:answer.proposal_id,option_id:"confirm"})).rejects.toThrow();
+  await expect(api.mutate({...answer,activity_id:"other"})).rejects.toMatchObject({status:409});
+  await expect(api.mutate({...answer,task_id:"other"})).rejects.toMatchObject({status:409});
   const confirmed=await api.mutate(answer);
   expect(confirmed.sessions.find(s=>s.session_id===answer.session_id)?.messages.at(-1)?.card_status).toBe("confirmed");
   expect(confirmed.workers.find(w=>w.worker_id==="worker-stage2")?.status).toBe("running");
-  const canceled=await api.mutate({...answer,session_id:"session-workspace-stage2-cancel",proposal_id:"workspace-stage2-delete",choice:"cancel"});
+  const canceled=await api.mutate({...answer,session_id:"session-workspace-stage2-cancel",task_id:"task-preview-cleanup",activity_id:"workspace-stage2-delete",proposal_id:"workspace-stage2-delete",choice:"cancel"});
   expect(canceled.skills.some(s=>s.skill_id==="skill-review")).toBe(true);
   expect(canceled.sessions.find(s=>s.session_id==="session-workspace-stage2-cancel")?.messages.at(-1)?.card_status).toBe("canceled");
   const card=seed.sessions.find(s=>s.session_id===answer.session_id)!.messages.at(-1)!.question_card!;

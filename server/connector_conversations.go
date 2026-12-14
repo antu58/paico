@@ -118,19 +118,6 @@ func (a *app) closeChatSession(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, http.StatusOK, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, session)))
 }
 
-// Every external capability is tied to the enabled connector and the leased turn,
-// including tool requests from a model that was running when the owner disabled it.
-func (a *app) authorizeIMTool(ctx context.Context, call callContext, tool string) {
-	collaborationCapability(ctx, a.db, call)
-	switch tool {
-	case "route_to_active_task_session", "forward_to_session", "schedule_turn_valid", "list_workers", "inspect_worker_progress", "cancel_worker", "list_collaborations", "cancel_collaboration", "send_to_bot",
-		"list_connectors", "send_connector_message", "lookup_bots", "lookup_projects", "list_project_active_tasks", "list_project_tasks", "lookup_nodes",
-		"list_skills", "list_recommended_skills", "dispatch_worker", "run_on_node":
-	default:
-		fail(http.StatusForbidden, "tool not permitted in an IM conversation")
-	}
-}
-
 // Show assigned, shared project tasks to direct IM and forwarding-enabled
 // webhooks. Never include session titles, prompts, activity results or files.
 func (a *app) connectorRoutingContext(ctx context.Context, user, bot, session string, webhook bool) string {

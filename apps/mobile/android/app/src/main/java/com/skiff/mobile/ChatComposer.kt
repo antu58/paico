@@ -324,7 +324,7 @@ internal fun ChatComposer(
                         val c = message.question_card?.collaboration
                         val title = when {
                             c != null -> c.title
-                            message.question_card?.workspace_action != null ->
+                            message.question_card?.kind == "workspace-action" && message.question_card.workspace_action != null ->
                                 workspaceActionHeading(model, message.question_card, message.question_card.workspace_action)
                             else -> message.question_card?.worker_decision?.title
                                 ?: message.question_card?.title?.takeIf { it.isNotBlank() }

@@ -18,8 +18,7 @@ type stoppedChatTurn struct {
 // Caller holds the account and session locks. Fence the exact model turn;
 // workers, collaboration relations and confirmation state are independent.
 func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session string) (stopped stoppedChatTurn) {
-	var pending sql.NullString
-	must(t.QueryRowContext(ctx, `SELECT coalesce(active_turn_id,''),project_relation_state::text,coalesce(active_turn_generation,0) FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE`, p.UserID, session).Scan(&stopped.turn, &pending, &stopped.generation))
+	must(t.QueryRowContext(ctx, `SELECT coalesce(active_turn_id,''),coalesce(active_turn_generation,0) FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE`, p.UserID, session).Scan(&stopped.turn, &stopped.generation))
 	if stopped.turn == "" {
 		return
 	}
@@ -28,14 +27,14 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		partial = stream.freeze()
 		onTransactionRollback(t, stream.unfreeze)
 	}
-	exec(ctx, t, `UPDATE session_messages SET card_status='expired' WHERE session_id=$1 AND turn_id=$2 AND question_card->>'kind'='agent-approval' AND card_status IS NULL`, session, stopped.turn)
+	expireApprovals(ctx, t, session, stopped.turn)
 	exec(ctx, t, `UPDATE session_messages SET status='sent',error='' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'`, session, stopped.turn)
 	if strings.TrimSpace(partial) != "" {
 		stopped.replyID = id()
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,interrupted,created_at)
 			VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$4 LIMIT 1),true,clock_timestamp())`, stopped.replyID, session, partial, stopped.turn)
 	}
-	createdCard := persistPendingRelationCard(ctx, t, session, pending)
+
 	// A stopped collaboration model round cannot settle its surrounding
 	// collaboration. Keep the request/receipt for a fresh turn; a new
 	// request ID preserves any interrupted assistant's reply reference.
@@ -55,9 +54,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	// external reply for the explicitly stopped turn.
 	exec(ctx, t, `UPDATE connector_inbox SET state='done' WHERE user_id=$1 AND session_id=$2 AND turn_id=$3 AND state IN ('running','merged')`, p.UserID, session, stopped.turn)
 	preview := textPreview(partial, 160)
-	if createdCard && preview == "" {
-		preview = "请确认以下项目关系。"
-	}
+
 	changed(ctx, t, `UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status=`+sessionInactiveStatus+`,updated_at=now(),
 		needs_you=needs_you OR skiff_session_pending(id),
 		last_message_at=CASE WHEN $4<>'' THEN now() ELSE last_message_at END,

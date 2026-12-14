@@ -12,7 +12,7 @@ Core 校验会话和所有权后传入图片或文本附件，运行时按外部
 
 主人工作台直发通常提供 12 个工具：`memory`、`search_workspace`、`devices`、`device_tasks`、`projects`、`project_tasks`、`pais`、`collaborations`、`schedules`、`event_subscriptions`、`skills`、`sessions`。有启用连接器或在获准 IM 轮次才提供 `connectors`。文中“域.动作”表示传入 `action`，如 `device_tasks.inspect` 即 `device_tasks(action="inspect",worker_id=…)`。独立检索工具不传 action。
 
-`tools/list` 仅公布本轮允许的动作及相应字段，`tools/call` 拒绝未公开名称、动作或不属于所选动作的字段。门面将有效调用映射到单个 Core 接口；`projects.propose_relation` 的 `relation_action` 和 `memory.save` 的 `save_action` 转成后端 `action`。接单轮次或仍有活跃接单时，已有协作权限才可见 `collaborations.reply/progress`。Core 下发的 `has_connectors` 和 `has_received_collaborations` 是可见性提示，不代替服务端鉴权。Webhook 的 `webhook_needs_attention`、整理记忆的 `update_session_title`、full 的 `update_item` 不进入普通主人直发轮次。
+`tools/list` 仅公布本轮允许的动作及相应字段，`tools/call` 拒绝未公开名称、动作或不属于所选动作的字段。门面将有效调用映射到单个 Core 接口；`projects.propose_relation` 的 `relation_action` 和 `memory.save` 的 `save_action` 转成后端 `action`。接单轮次或仍有活跃接单时，已有协作权限才可见 `collaborations.reply/progress`。Core 以 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。Webhook 的 `webhook_needs_attention`、整理记忆的 `update_session_title`、full 的 `update_item` 不进入普通主人直发轮次。
 
 主人接受上手引导时，派派用 `skills.list_library` 查找个人库中的 `user-onboarding`，按需挂载。所有可挂载技能都在 `skills.mount` 成功时返回最新正文，当轮即可使用；下一轮读取原生挂载。完成引导或主人跳过时用 `skills.unmount` 移除，不影响个人技能库，也不改变工具授权。
 

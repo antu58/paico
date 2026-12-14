@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
 type workspaceAction struct {
@@ -23,13 +21,9 @@ type workspaceAction struct {
 }
 
 func (p workspaceAction) card() map[string]any {
-	// The generic existing decision renderer can display this card in old
-	// clients. The correlation ID is NOT an actual Worker or a task grant.
 	return map[string]any{
-		"kind": "worker-decision", "title": "确认工作台配置", "description": p.Summary,
+		"kind": "workspace-action", "title": "确认工作台配置", "description": p.Summary,
 		"workspace_action": map[string]any{"proposal_id": p.ID, "action": p.Action, "target_id": p.Target, "affected_members": p.Affected},
-		"worker_decision": map[string]any{"worker_id": p.ID, "question_id": p.ID, "kind": "decision", "node_id": p.Node,
-			"title": "确认工作台配置", "summary": p.Summary, "options": []protocol.WorkerOption{{ID: "confirm", Label: "确认", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}},
 	}
 }
 
@@ -46,16 +40,14 @@ func workspaceSessionTurn(ctx context.Context, t *sql.Tx, call callContext) {
 func (a *app) proposeWorkspaceAction(ctx context.Context, t *sql.Tx, call callContext, p workspaceAction) map[string]any {
 	require(call.workspaceMode() == "direct" && call.Session != "" && call.Turn != "", 403, "需要在主人工作台当前会话确认")
 	workspaceSessionTurn(ctx, t, call)
-	require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND workspace_action_state IS NULL
-		AND project_relation_state IS NULL AND execution_state IS NULL AND bootstrap_state IS NULL AND group_state IS NULL AND NOT needs_you AND close_after_turn_id IS NULL`,
+	require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND close_after_turn_id IS NULL`,
 		call.Actor.UserID, call.Session, call.Turn), 409, "请先处理当前待确认事项")
 	p.ID = id()
 	card := p.card()
 	a.checkQuota(ctx, t, call.Actor.UserID, int64(len(mustJSON(p))))
-	changed(ctx, t, `UPDATE bot_sessions SET workspace_action_state=$3,needs_you=true,updated_at=now(),unread_count=unread_count+1,
-		has_unread=true,last_message_at=now(),last_message_preview=$4 WHERE user_id=$1 AND id=$2`, call.Actor.UserID, call.Session, string(mustJSON(p)), textPreview(p.Summary, 160))
-	var bound json.RawMessage
-	must(t.QueryRowContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant',$3,$4) RETURNING question_card`, id(), call.Session, p.Summary, string(mustJSON(card))).Scan(&bound))
+	changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3 WHERE user_id=$1 AND id=$2`, call.Actor.UserID, call.Session, textPreview(p.Summary, 160))
+	task := a.decisionTask(ctx, t, call, "确认工作台配置", card)
+	bound := insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, task, id(), p.Summary, card, p, nil)
 	return map[string]any{"status": "needs_you", "proposal_id": p.ID, "question_card": bound}
 }
 
@@ -355,9 +347,7 @@ func (a *app) workspaceProjectTool(ctx context.Context, call callContext, tool s
 }
 
 func (a *app) workspaceConfigTool(ctx context.Context, w http.ResponseWriter, call callContext, tool string, i input) bool {
-	if tool != "list_skill_library" && tool != "list_project_node_relations" && !workspaceWriteTool(tool) {
-		return false
-	}
+
 	// Old handlers still serve the existing limited project/profile/schedule
 	// tools. None of the new tool methods accepts another member's identity.
 	switch tool {
@@ -393,15 +383,12 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 	a.requireOwner(r)
 	i := readInput(w, r)
 	scheduleFields(i, "proposal_id", "choice", "task_id", "activity_id")
-	checkDecision(r.Context(), a.db, r.PathValue("id"), "worker-decision", i.str("proposal_id"), i)
-	a.answerWorkspaceAction(w, r, who(r), safeID(r.PathValue("id")), safeID(i.str("proposal_id")), i.str("choice"))
-}
-
-func (a *app) answerWorkspaceAction(w http.ResponseWriter, r *http.Request, p actor, session, proposalID, choice string) {
+	p, session, proposalID, choice := who(r), safeID(r.PathValue("id")), safeID(i.str("proposal_id")), i.str("choice")
 	ctx := r.Context()
 	require(choice == "confirm" || choice == "cancel", 400, "invalid confirmation choice")
 	var actionType string
-	err := a.db.QueryRowContext(ctx, "SELECT workspace_action_state->>'action' FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL AND workspace_action_state->>'proposal_id'=$3", p.UserID, session, proposalID).Scan(&actionType)
+	err := a.db.QueryRowContext(ctx, `SELECT m.decision_payload->>'action' FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+	 WHERE s.user_id=$1 AND m.session_id=$2 AND m.id=$3 AND m.question_card->>'kind'='workspace-action' AND m.card_status IS NULL AND m.decision_payload->>'proposal_id'=$4`, p.UserID, session, safeID(i.str("activity_id")), proposalID).Scan(&actionType)
 	require(err != sql.ErrNoRows, 409, "no pending workspace action")
 	must(err)
 	// Human confirmation is outside the runtime lease. Serialize filesystem
@@ -418,11 +405,7 @@ func (a *app) answerWorkspaceAction(w http.ResponseWriter, r *http.Request, p ac
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
-		var raw sql.NullString
-		var active bool
-		must(t.QueryRowContext(ctx, "SELECT workspace_action_state::text,active_turn_id IS NOT NULL FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, session).Scan(&raw, &active))
-		require(!active && raw.Valid, 409, "no pending workspace action")
-		must(json.Unmarshal([]byte(raw.String), &action))
+		lockProposal(ctx, t, p.UserID, session, "workspace-action", i, &action)
 		require(action.ID == proposalID, 409, "workspace action changed")
 		if choice == "confirm" {
 			cardStatus = "confirmed"
@@ -467,9 +450,8 @@ func (a *app) answerWorkspaceAction(w http.ResponseWriter, r *http.Request, p ac
 				result = "配置或受影响派派已变化，原确认已失效，请重新提出。"
 			}
 		}
-		changed(ctx, t, `UPDATE session_messages SET card_status=$3 WHERE session_id=$1 AND question_card->'workspace_action'->>'proposal_id'=$2 AND card_status IS NULL`, session, proposalID, cardStatus)
-		changed(ctx, t, `UPDATE bot_sessions SET workspace_action_state=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, result)
-		refreshSessionNeedsYou(ctx, t, p.UserID, session)
+		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), cardStatus)
+		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, result)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, result)
 	})
 	a.finishSkillUpdate(p.UserID, action.Target, retired, cleanup)

@@ -383,9 +383,12 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	// An existing confirmation uses the same ready fallback.
 	sid := id()
 	state, _ := json.Marshal(executionState{Task: "confirmed replacement", Route: executionRoute{Status: "ready", NodeID: node, NodeName: "Test desktop", Engine: "codex"}})
-	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,needs_you,execution_state) VALUES($1,$2,$3,true,$4)", sid, user, bot, string(state))
+	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,needs_you) VALUES($1,$2,$3,true)", sid, user, bot)
 	confirmPath := "/sessions/" + sid + "/execution"
-	exec(ctx, db, "INSERT INTO session_messages(id,session_id,role,content,execution_route) VALUES($1,$2,'assistant','','{}')", id(), sid)
+	tx(ctx, db, func(t *sql.Tx) {
+		task := a.insertTask(ctx, t, user, "", bot, sid, "doing", input{"title": mustJSON("replacement")})
+		insertDecision(ctx, t, user, sid, "", task, id(), "", map[string]any{"kind": "execution-route"}, json.RawMessage(state), map[string]any{})
+	})
 	call("POST", confirmPath, "confirmExecution", decisionInput(db, sid, `{"confirm":true}`), 202)
 	replacement := readJob(ws2)
 	assertJob(replacement, "gemini", "fixture/model", "low")

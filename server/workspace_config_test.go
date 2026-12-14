@@ -226,6 +226,42 @@ func TestWorkspaceRootOriginMultiHop(t *testing.T) {
 	}
 }
 
+func TestParallelWorkspaceActivities(t *testing.T) {
+	f := newCollaborationFixture(t)
+	workspaceCapability(f, f.sender, originOwner, "direct", false)
+	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "Plan"}, 201)["id"].(string)
+	propose := func(name string) (string, string) {
+		skill := f.tool(f.sender, "create_skill", map[string]any{"name": name, "content": "body"}, 201)
+		r := f.tool(f.sender, "delete_skill", map[string]any{"skill_id": skill["id"]}, 202)
+		card := r["question_card"].(map[string]any)
+		if card["task_id"] != task || card["kind"] != "workspace-action" || card["worker_decision"] != nil {
+			t.Fatal(card)
+		}
+		return card["activity_id"].(string), r["proposal_id"].(string)
+	}
+	a, first := propose("First")
+	b, second := propose("Second")
+	if a == b || !f.a.finishPlainChat(f.p, f.origin, f.turn, "确认", "", true) {
+		t.Fatal("expected two independent proposals")
+	}
+	answer := func(activity, proposal string, want int) {
+		body := mustJSON(map[string]string{"activity_id": activity, "task_id": task, "proposal_id": proposal, "choice": "cancel"})
+		workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", string(body), want)
+	}
+	answer(a, second, 409)
+	answer(b, second, 200)
+	answer(b, second, 409)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", f.origin)
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND card_status IS NULL AND decision_payload IS NOT NULL", a)
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND card_status='canceled' AND decision_payload IS NULL", b)
+	answer(a, first, 200)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you", f.origin)
+	f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
+	for _, key := range []string{a, b} {
+		f.fact("SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'activity_id'=$1 HAVING count(*)=2 AND count(DISTINCT payload->>'status')=2", key)
+	}
+}
+
 func TestWorkspaceSkillConfirmAndCancel(t *testing.T) {
 	f := newCollaborationFixture(t)
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
@@ -246,8 +282,8 @@ func TestWorkspaceSkillConfirmAndCancel(t *testing.T) {
 		if !strings.Contains(string(mustJSON(proposal)), "B") {
 			t.Fatal("affected member missing", proposal)
 		}
-		f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND workspace_action_state->>'proposal_id'=$2`, f.origin, proposalID)
-		f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'worker_decision'->>'question_id'=$2 AND card_status IS NULL`, f.origin, proposalID)
+		f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'proposal_id'=$2)`, f.origin, proposalID)
+		f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='workspace-action' AND NOT question_card ? 'worker_decision' AND question_card#>>'{workspace_action,proposal_id}'=$2 AND card_status IS NULL`, f.origin, proposalID)
 		f.fact(`SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='question.updated' AND resource_id=$2`, f.p.UserID, f.origin)
 		if !f.a.finishPlainChat(f.p, f.origin, f.turn, "等主人确认", "", true) {
 			t.Fatal("finish failed")
@@ -264,8 +300,9 @@ func TestWorkspaceSkillConfirmAndCancel(t *testing.T) {
 	}
 	proposal := propose("update_skill", map[string]any{"skill_id": key, "content": "shared edit"})
 	f.fact("SELECT 1 FROM skill_versions WHERE skill_id=$1 AND version=2 AND content='exclusive edit'", key)
-	confirm(proposal, "cancel", true, 200)
-	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND NOT needs_you AND workspace_action_state IS NULL", f.origin)
+	confirm(proposal, "cancel", true, 409)
+	confirm(proposal, "cancel", false, 200)
+	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND NOT needs_you AND NOT skiff_session_pending(id)", f.origin)
 	f.fact("SELECT 1 FROM session_messages WHERE question_card->'workspace_action'->>'proposal_id'=$1 AND card_status='canceled'", proposal)
 	f.nextWorkspaceTurn()
 	proposal = propose("update_skill", map[string]any{"skill_id": key, "content": "shared edit"})
@@ -276,11 +313,11 @@ func TestWorkspaceSkillConfirmAndCancel(t *testing.T) {
 	proposal = propose("delete_skill", map[string]any{"skill_id": key})
 	// Changing the mount set after proposal invalidates the exact confirmation.
 	exec(f.ctx, f.a.db, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3)", f.p.UserID, f.bots[2], key)
-	confirm(proposal, "confirm", true, 409)
+	confirm(proposal, "confirm", false, 409)
 	f.fact("SELECT 1 FROM skills WHERE id=$1 AND deleted_at IS NULL", key)
 	f.nextWorkspaceTurn()
 	proposal = propose("delete_skill", map[string]any{"skill_id": key})
-	confirm(proposal, "confirm", true, 200)
+	confirm(proposal, "confirm", false, 200)
 	f.fact("SELECT 1 FROM skills WHERE id=$1 AND deleted_at IS NOT NULL", key)
 	if exists(f.ctx, f.a.db, "SELECT 1 FROM bot_skills WHERE skill_id=$1", key) {
 		t.Fatal("deleted skill still mounted")

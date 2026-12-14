@@ -13,7 +13,7 @@ export function workspaceActionLabel(action: WorkspaceAction["action"], lang: La
 
 export function hasPendingCard(message: Message): boolean {
   if (message.card_status) return false;
-  return Boolean(message.execution_route || message.question_card?.workspace_action || ["group-bootstrap", "project-relation", "worker-decision", "agent-approval"].includes(message.question_card?.kind || ""));
+  return Boolean(message.execution_route || ["workspace-action", "group-bootstrap", "project-relation", "worker-decision", "agent-approval"].includes(message.question_card?.kind || ""));
 }
 
 export function needsAttention(messages: Message[], items: Item[]): boolean {
@@ -35,7 +35,7 @@ export function attentionEntries(state: Workspace, lang: Lang): AttentionEntry[]
     for (const m of session.messages) {
       const base = {session: session.session_id, bot: session.bot_id, message: m.message_id};
       if (hasPendingCard(m)) {
-        const title = m.question_card?.kind==="agent-approval" ? [state.tasks?.find(t=>t.id===m.question_card?.task_id)?.code,m.question_card.description].filter(Boolean).join(" · ") : m.question_card?.workspace_action ? workspaceActionLabel(m.question_card.workspace_action.action, lang) : m.question_card?.worker_decision?.title || m.question_card?.title ||
+        const title = m.question_card?.kind==="agent-approval" ? [state.tasks?.find(t=>t.id===m.question_card?.task_id)?.code,m.question_card.description].filter(Boolean).join(" · ") : m.question_card?.kind==="workspace-action" && m.question_card.workspace_action ? workspaceActionLabel(m.question_card.workspace_action.action, lang) : m.question_card?.worker_decision?.title || m.question_card?.title ||
           (m.execution_route ? (lang === "zh" ? "确认执行任务" : "Review task") : session.title);
         entries.push({...base, key: m.message_id, title});
         targets.add(session.session_id);

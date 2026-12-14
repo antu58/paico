@@ -65,6 +65,7 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 	if p.RememberSkippedLocation {
 		require(p.Action != "unlink" && !strings.HasPrefix(p.Code, "PG-") && strings.TrimSpace(p.ContextNote) != "" && len(p.ContextNote) <= 4<<10, 400, "invalid discovered location")
 	}
+	var result questionCard
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		require(a.botAccess(ctx, t, call.Actor, call.Bot), 403, "Pai access denied")
@@ -86,15 +87,19 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 			require(p.Name != "", 400, "new project name required")
 			p.Code = ""
 		}
-		encoded, err := json.Marshal(p)
-		must(err)
-		res, err := t.ExecContext(ctx, "UPDATE bot_sessions SET project_relation_state=$5,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND project_relation_state IS NULL AND workspace_action_state IS NULL AND close_after_turn_id IS NULL", call.Actor.UserID, call.Session, call.Bot, call.Turn, string(encoded))
-		must(err)
-		n, err := res.RowsAffected()
-		must(err)
-		require(n == 1, 409, "relation proposal already pending or conversation ended")
+		workspaceSessionTurn(ctx, t, call)
+		content := "请确认以下项目关系。"
+		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,has_unread=true,unread_count=unread_count+1
+		 WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND close_after_turn_id IS NULL`, call.Actor.UserID, call.Session, call.Bot, call.Turn, content)
+		var card map[string]any
+		result = p.card()
+		result.Description = a.collaborationSummary(result.Description, 1200)
+		must(json.Unmarshal(mustJSON(result), &card))
+		result.TaskID = a.decisionTask(ctx, t, call, result.Title, card)
+		result.ActivityID = id()
+		insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, result.TaskID, result.ActivityID, content, card, p, nil)
 	})
-	return p.card()
+	return result
 }
 
 // The account lock serializes this read/merge with normal project edits.
@@ -131,14 +136,8 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		bot := a.chatSessionBot(ctx, t, p, session)
-		var raw sql.NullString
-		var active bool
-		var needs bool
-		must(t.QueryRowContext(ctx, "SELECT project_relation_state::text,active_turn_id IS NOT NULL,needs_you FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, session).Scan(&raw, &active, &needs))
-		require(!active && needs && raw.Valid, 409, "no pending project relation")
 		var proposal projectRelationProposal
-		must(json.Unmarshal([]byte(raw.String), &proposal))
-		checkDecision(ctx, t, session, "project-relation", proposalID, i)
+		lockProposal(ctx, t, p.UserID, session, "project-relation", i, &proposal)
 		require(proposal.ProposalID == proposalID, 409, "project relation proposal changed")
 		allowed := false
 		for _, opt := range proposal.card().Fields[0].Options {
@@ -155,9 +154,8 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			if !exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND code=$2", p.UserID, proposal.Code) {
 				stale = true
 				resultText = "原项目已删除，此次项目确认已失效。"
-				changed(ctx, t, "UPDATE bot_sessions SET project_relation_state=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
-				markSessionCards(ctx, t, session, "project-relation", "expired")
-				refreshSessionNeedsYou(ctx, t, p.UserID, session)
+				changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
+				settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "expired")
 				exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, resultText)
 				return
 			}
@@ -207,13 +205,12 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_project_id,created_group_id,created_at) VALUES($1,$2,'assistant',$3,$4,$5,clock_timestamp())", id(), session, resultText, projectID, groupID)
-		changed(ctx, t, "UPDATE bot_sessions SET project_relation_state=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
+		changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
 		cardStatus := "confirmed"
 		if choice == "skip" {
 			cardStatus = "canceled"
 		}
-		markSessionCards(ctx, t, session, "project-relation", cardStatus)
-		refreshSessionNeedsYou(ctx, t, p.UserID, session)
+		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), cardStatus)
 	})
 	if stale {
 		jsonOut(w, 409, map[string]any{"code": "PROJECT_RELATION_EXPIRED", "error": resultText, "session_id": session})

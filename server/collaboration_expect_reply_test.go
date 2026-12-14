@@ -61,10 +61,10 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 				t.Fatal(j.Prompt)
 			}
 			// Receiving-session attention must not leak to the origin.
-			exec(f.ctx, f.a.db, `UPDATE bot_sessions SET needs_you=true WHERE id=$1`, target)
+			f.attention(target.(string), true)
 			f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user'`, key)
 			f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you=$2`, f.origin, scenario.reply)
-			exec(f.ctx, f.a.db, `UPDATE bot_sessions SET needs_you=false WHERE id=$1`, target)
+			f.attention(target.(string), false)
 			var outcome error
 			summary := "结果已经核对"
 			if scenario.explicit {
@@ -144,7 +144,7 @@ func TestCollaborationExpectReplyFollowUpAndIntent(t *testing.T) {
 		t.Fatal(row)
 	}
 	j, _ = f.claim()
-	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET needs_you=true WHERE id=$1`, target)
+	f.attention(target.(string), true)
 	post("wrong route", map[string]any{"expect_reply": true, "to_bot_id": f.bots[2]}, 409)
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND NOT expect_reply`, key)
 	if row := post("switch on", map[string]any{"expect_reply": true}, 202); row["expect_reply"] != true || row["status"] != "waiting_user" {
@@ -164,7 +164,7 @@ func TestCollaborationExpectReplyFollowUpAndIntent(t *testing.T) {
 	post("switch on", map[string]any{"expect_reply": false}, 409)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND NOT needs_you`, f.origin)
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM bot_collaboration_turns WHERE collaboration_id=$1 AND turn_id IS NULL)=3`, key)
-	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET needs_you=false WHERE id=$1`, target)
+	f.attention(target.(string), false)
 	if !d.saveOutcome(j, chatModelReply{Text: "First attempt"}, nil) {
 		t.Fatal("active follow-up was not persisted")
 	}
@@ -193,7 +193,7 @@ func TestOneWayCollaborationDoesNotBlockParent(t *testing.T) {
 	j, token := f.claim()
 	child := f.send(token, f.bots[2], map[string]any{"expect_reply": false}, 202)["collaboration"].(map[string]any)
 	k, _ := f.claim()
-	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET needs_you=true WHERE id=$1`, k.Session)
+	f.attention(k.Session, true)
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND parent_id=$2 AND status='waiting_user'`, child["id"], parent)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND NOT needs_you`, j.Session)
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='running'`, parent)

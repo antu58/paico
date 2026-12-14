@@ -15,7 +15,7 @@ func decisionInput(q querier, session, body string) string {
 	must(json.Unmarshal([]byte(body), &i))
 	var task, activity string
 	must(q.QueryRowContext(context.Background(), `SELECT question_card->>'task_id',id FROM session_messages WHERE session_id=$1 AND question_card ? 'activity_id'
- AND ($2='' OR coalesce(question_card#>>'{worker_decision,question_id}',question_card#>>'{relation,proposal_id}')=$2)
+ AND ($2='' OR coalesce(question_card#>>'{workspace_action,proposal_id}',question_card#>>'{worker_decision,question_id}',question_card#>>'{relation,proposal_id}')=$2)
  ORDER BY created_at DESC LIMIT 1`, session, firstConfigured(i.str("proposal_id"), i.str("question_id"))).Scan(&task, &activity))
 	i["task_id"] = mustJSON(task)
 	i["activity_id"] = mustJSON(activity)

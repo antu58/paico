@@ -51,6 +51,7 @@ func (a *app) cancelCollaboration(ctx context.Context, p actor, call *callContex
 				sessions = append(sessions, s)
 			}
 			exec(ctx, t, `UPDATE bot_collaborations SET status='canceled',fallback_summary=NULL,completed_at=now(),updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, c.ID)
+			syncCollaboration(ctx, t, p.UserID, c.ID, orderCanceled)
 			exec(ctx, t, `WITH removed AS (DELETE FROM bot_collaboration_turns q USING bot_sessions s
 				WHERE (s.user_id,s.id)=(q.user_id,q.session_id) AND q.user_id=$1 AND q.session_id=$2 AND `+queueCollaborationOwner+`=$3 RETURNING q.id)
 				UPDATE session_messages SET status='failed',error='协作已取消' WHERE session_id=$2 AND id IN (SELECT id FROM removed) AND status IN ('sending','queued')`, p.UserID, s.ID, c.ID)
@@ -58,10 +59,12 @@ func (a *app) cancelCollaboration(ctx context.Context, p actor, call *callContex
 				exec(ctx, t, `UPDATE session_messages SET status='failed',error='协作已取消' WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, s.ID, s.Turn)
 				changed(ctx, t, `UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status=`+sessionInactiveStatus+`,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3`, p.UserID, s.ID, s.Turn)
 			}
-			if dedicated && (ownsTurn || s.Turn == "") {
-				exec(ctx, t, `UPDATE bot_sessions SET execution_state=NULL,group_state=NULL,project_relation_state=NULL,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, s.ID)
-				for _, kind := range []string{"execution_route", "group-bootstrap", "project-relation"} {
-					markSessionCards(ctx, t, s.ID, kind, "canceled")
+			if ownsTurn {
+				expireApprovals(ctx, t, s.ID, s.Turn)
+				var cards []struct{ ID string }
+				must(json.Unmarshal(many(ctx, t, `SELECT id FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND decision_payload IS NOT NULL AND card_status IS NULL FOR UPDATE`, s.ID, s.Turn), &cards))
+				for _, card := range cards {
+					settleDecision(ctx, t, p.UserID, s.ID, card.ID, "canceled")
 				}
 			}
 			var jobs []struct{ ID, Node, Path, Decision string }

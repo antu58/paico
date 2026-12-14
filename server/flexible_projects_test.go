@@ -175,7 +175,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	propose := func(body string) projectRelationProposal {
 		t.Helper()
 		turn := id()
-		exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2,project_relation_state=NULL WHERE id=$1", session, turn)
+		exec(ctx, db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Session: session, Turn: turn, Until: p.Expires}
 		var card questionCard
 		must(json.Unmarshal([]byte(cb("propose_project_relation", body, 200)), &card))
@@ -284,7 +284,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		if note() != maxNote || mem() != before || !exists(ctx, db, "SELECT 1 FROM project_bots WHERE user_id=$1 AND project_id=$2 AND bot_id=$3 AND relation_description='负责服务端'", p.UserID, pr["id"], bot) {
 			t.Fatal("oversize confirmation must not modify the project, relation or memory")
 		}
-		if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND project_relation_state IS NOT NULL", session) {
+		if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL)", session) {
 			t.Fatal("failed confirmation cleared the pending card")
 		}
 		answer(prop, "skip", 200)
@@ -339,7 +339,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	if !strings.Contains(mem(), "[P-003] 已不再参与") {
 		t.Fatal(mem())
 	}
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR project_relation_state IS NOT NULL)", session) {
+	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL))", session) {
 		t.Fatal("pending state not cleared")
 	}
 	request(func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, "bots") }, "DELETE", "", bot, "", 204)

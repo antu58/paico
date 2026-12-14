@@ -49,7 +49,8 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)
 		require(deadline.After(time.Now()), 409, "approval expired")
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,question_card,created_at) VALUES($1,$2,'assistant',$3,$4,$5,clock_timestamp())`, activity, call.Session, call.Turn, summary, string(mustJSON(card)))
+		task := a.decisionTask(ctx, t, call, "权限申请", card)
+		insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, task, activity, summary, card, nil, nil)
 		changed(ctx, t, `UPDATE bot_sessions SET has_unread=true,unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE id=$1 AND active_turn_id=$2`, call.Session, call.Turn, summary)
 	})
 	log.Printf("event=approval_requested activity_id=%s operation=%s", activity, op)
@@ -65,10 +66,14 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		// A commit just before the deadline wins even if delivery was delayed.
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := a.db.ExecContext(cleanup, `UPDATE session_messages SET card_status='expired' WHERE id=$1 AND card_status IS NULL`, activity)
-		must(err)
+		tx(cleanup, a.db, func(t *sql.Tx) {
+			userLock(cleanup, t, call.Actor.UserID)
+			if exists(cleanup, t, "SELECT FROM session_messages WHERE id=$1 AND card_status IS NULL FOR UPDATE", activity) {
+				settleDecision(cleanup, t, call.Actor.UserID, call.Session, activity, "expired")
+			}
+		})
 		status = "expired"
-		err = a.db.QueryRowContext(cleanup, `SELECT card_status FROM session_messages WHERE id=$1`, activity).Scan(&status)
+		err := a.db.QueryRowContext(cleanup, `SELECT card_status FROM session_messages WHERE id=$1`, activity).Scan(&status)
 		if err != sql.ErrNoRows {
 			must(err)
 		}
@@ -100,14 +105,26 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 		n, err := res.RowsAffected()
 		must(err)
 		require(n == 1, 409, "approval no longer active")
+		decisionChanged(ctx, t, p.UserID, session, activity)
 	})
 	waiter.(chan string) <- status
 	jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
 }
 
-// A session is only a transport. Decisions identify one exact pending card.
-func checkDecision(ctx context.Context, q querier, session, kind, proposal string, i input) {
-	require(exists(ctx, q, `SELECT 1 FROM session_messages WHERE session_id=$1 AND id=$2 AND card_status IS NULL
- AND question_card->>'task_id'=$3 AND question_card->>'kind'=$4 AND ($5='' OR
- coalesce(question_card#>>'{worker_decision,question_id}',question_card#>>'{relation,proposal_id}')=$5)`, session, safeID(i.str("activity_id")), safeID(i.str("task_id")), kind, proposal), 409, "decision no longer active")
+// On restart there are no live callbacks. A stop only revokes that turn.
+func expireApprovals(ctx context.Context, t *sql.Tx, session, turn string) {
+	rows, err := t.QueryContext(ctx, `SELECT s.user_id,m.session_id,m.id FROM session_messages m JOIN bot_sessions s ON m.session_id=s.id
+	WHERE ($1='' OR (m.session_id=$1 AND m.turn_id=$2)) AND m.question_card->>'kind'='agent-approval' AND m.card_status IS NULL FOR UPDATE OF m`, session, turn)
+	must(err)
+	var pending [][3]string
+	for rows.Next() {
+		var row [3]string
+		must(rows.Scan(&row[0], &row[1], &row[2]))
+		pending = append(pending, row)
+	}
+	rows.Close()
+	must(rows.Err())
+	for _, row := range pending {
+		settleDecision(ctx, t, row[0], row[1], row[2], "expired")
+	}
 }

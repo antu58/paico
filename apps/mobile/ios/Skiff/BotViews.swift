@@ -1653,7 +1653,7 @@ struct WorkspaceActionCard: View {
     }
 
     private var quotedParts: [String] {
-        let source = (card.worker_decision?.summary.isEmpty == false ? card.worker_decision?.summary : nil) ?? card.description
+        let source = card.description
         guard !source.isEmpty, let regex = try? NSRegularExpression(pattern: "「([^」]+)」") else { return [] }
         let range = NSRange(source.startIndex..<source.endIndex, in: source)
         return regex.matches(in: source, range: range).compactMap { match in

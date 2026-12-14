@@ -1,3 +1,4 @@
+
 -- Skiff v0.1: complete baseline for a fresh database.
 -- All objects are created in the connection's current schema.
 
@@ -8,6 +9,10 @@ CREATE TABLE users (
     subject text NOT NULL,
     created_at timestamptz DEFAULT now() NOT NULL,
     cloud_storage_quota_bytes bigint,
+    memory_upkeep_enabled boolean NOT NULL DEFAULT true,
+    cloud_preferences jsonb NOT NULL DEFAULT '{}',
+    cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL,
+    default_upload_node_id text DEFAULT 'cloud'::text NOT NULL,
     CONSTRAINT users_pkey PRIMARY KEY (id),
     CONSTRAINT users_subject_key UNIQUE (subject)
 );
@@ -36,7 +41,8 @@ CREATE TABLE agent_nodes (
     allowed_repos text[] DEFAULT '{}'::text[] NOT NULL,
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
-    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (((default_worker_engine IS NULL) OR (default_worker_engine = ANY (ARRAY['codex'::text, 'claude'::text, 'custom'::text, 'agy'::text, 'zcode'::text])))),
+    joined_notified_at timestamptz,
+    CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),
     CONSTRAINT agent_nodes_metrics_check CHECK (((metrics IS NULL) OR (jsonb_typeof(metrics) = 'object'::text))),
@@ -57,7 +63,7 @@ CREATE TABLE node_agents (
     model text DEFAULT ''::text NOT NULL,
     thinking text DEFAULT ''::text NOT NULL,
     CONSTRAINT node_agents_auth_status_check CHECK ((auth_status = ANY (ARRAY['not_required'::text, 'unauthenticated'::text, 'authenticated'::text]))),
-    CONSTRAINT node_agents_engine_check CHECK ((engine = ANY (ARRAY['codex'::text, 'claude'::text, 'custom'::text, 'agy'::text, 'zcode'::text]))),
+    CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT node_agents_model_check CHECK ((length(model) <= 512)),
     CONSTRAINT node_agents_quota_check CHECK (((quota IS NULL) OR (jsonb_typeof(quota) = 'object'::text))),
     CONSTRAINT node_agents_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
@@ -88,7 +94,7 @@ CREATE TABLE platform_cloud_agents (
     engine text NOT NULL,
     enabled boolean DEFAULT false NOT NULL,
     updated_at timestamptz DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex', 'claude', 'agy', 'zcode')),
+    CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT platform_cloud_agents_pkey PRIMARY KEY (engine)
 );
 
@@ -131,7 +137,7 @@ CREATE TABLE projects (
 );
 
 CREATE TABLE bots (
-    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode')),
+    chat_engine text NOT NULL DEFAULT '' CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
     chat_model text NOT NULL DEFAULT '',
     chat_thinking text NOT NULL DEFAULT '',
     user_id text NOT NULL,
@@ -158,6 +164,9 @@ CREATE TABLE bots (
     summary text DEFAULT ''::text NOT NULL,
     is_protected boolean GENERATED ALWAYS AS ((kind = 'secretary'::text)) STORED,
     deleting_at timestamptz,
+    last_memory_upkeep_at timestamptz,
+    last_memory_upkeep_message_at timestamptz,
+    profile_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seq>=0),
     CONSTRAINT independent_bot CHECK (((project_id IS NULL) AND (group_id IS NULL) AND (kind = ANY (ARRAY['secretary'::text, 'project'::text])) AND (role_kind = 'member'::text))),
     CONSTRAINT bots_pkey PRIMARY KEY (user_id, id)
 );
@@ -186,6 +195,12 @@ CREATE TABLE project_nodes (
     user_id text NOT NULL,
     project_id text NOT NULL,
     node_id text NOT NULL,
+    relation_description text NOT NULL DEFAULT ''::text,
+    CONSTRAINT project_nodes_relation_description_check
+    CHECK (char_length(relation_description)<=200 AND relation_description !~ '[[:cntrl:]]'
+        AND relation_description !~ '[  ]'
+        AND relation_description !~* '(password|passwd|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|authorization|cookie|token|secret|密码|密钥|令牌)[[:space:]]*[:=：][[:space:]]*[^[:space:]]+'
+        AND relation_description !~* '(sk-[a-z0-9_-]+|github_pat_[a-z0-9_]+|gh[pousr]_[a-z0-9_]+|eyJ[a-z0-9_.-]{8,}|(bearer|basic)[[:space:]]+[a-z0-9+/=.~-]+|-----BEGIN [^-]*PRIVATE KEY|[a-z][a-z0-9+.-]*://[^/[:space:]]+@|[?&](key|token|secret|signature)=)'),
     CONSTRAINT project_nodes_pkey PRIMARY KEY (user_id, project_id, node_id)
 );
 
@@ -231,6 +246,7 @@ CREATE TABLE skills (
     deleted_at timestamptz,
     retired_at timestamptz,
     recommended_skill_id text,
+    builtin_mountable boolean NOT NULL DEFAULT false,
     CONSTRAINT skills_scope_check CHECK ((scope = ANY (ARRAY['bot'::text, 'worker'::text, 'both'::text]))),
     CONSTRAINT skills_pkey PRIMARY KEY (id),
     CONSTRAINT skills_user_id_id_key UNIQUE (user_id, id)
@@ -276,10 +292,7 @@ CREATE TABLE bot_sessions (
     created_at timestamptz DEFAULT now() NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
     active_turn_id text,
-    bootstrap_state jsonb,
-    group_state jsonb,
-    execution_state jsonb,
-    project_relation_state jsonb,
+
     deleting_at timestamptz,
     chat_engine text,
     chat_model text NOT NULL DEFAULT '',
@@ -287,7 +300,23 @@ CREATE TABLE bot_sessions (
     external_session_id text DEFAULT ''::text NOT NULL,
     source_bot_id text,
     collaboration_id text,
-    CONSTRAINT bot_sessions_chat_engine_check CHECK (((chat_engine IS NULL) OR (chat_engine = ANY (ARRAY['codex'::text, 'claude'::text, 'agy'::text, 'zcode'::text])))),
+    connector_id text,
+    connector_kind text CHECK (connector_kind IN ('feishu','wechat','webhook')),
+    external_chat_id text,
+    closed_at timestamptz,
+    engine_generation integer NOT NULL DEFAULT 0 CHECK (engine_generation >= 0),
+    engine_handoff jsonb,
+    active_turn_engine text,
+    active_turn_generation integer,
+    memory_seen_seq bigint NOT NULL DEFAULT 0,
+    profile_seen_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seen_seq>=0),
+    close_after_turn_id text,
+    title_customized boolean NOT NULL DEFAULT false,
+    active_turn_expires_at timestamptz,
+    external_session_audience text NOT NULL DEFAULT '',
+    activated_at timestamptz DEFAULT now(),
+    attachment_only boolean NOT NULL DEFAULT false,
+    CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi')),
     CONSTRAINT bot_sessions_check CHECK ((has_unread = (unread_count > 0))),
     CONSTRAINT bot_sessions_status_check CHECK ((status = ANY (ARRAY['idle'::text, 'running'::text]))),
     CONSTRAINT bot_sessions_unread_count_check CHECK ((unread_count >= 0)),
@@ -317,10 +346,16 @@ CREATE TABLE session_messages (
     webhook_origin boolean DEFAULT false NOT NULL,
     interrupted boolean DEFAULT false NOT NULL,
     queue_input jsonb DEFAULT '{}'::jsonb NOT NULL,
+    engine_switch jsonb,
+    history_audience text NOT NULL DEFAULT '',
+    decision_payload jsonb,
     CONSTRAINT session_messages_attachment_count_check CHECK (((attachment_count >= 0) AND (attachment_count <= 5))),
     CONSTRAINT session_messages_interrupted_role_check CHECK ((NOT interrupted OR role = 'assistant')),
     CONSTRAINT session_messages_queue_check CHECK ((status <> 'queued' OR (role = 'user' AND turn_id IS NULL))),
-    CONSTRAINT session_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text]))),
+    CONSTRAINT session_messages_role_check CHECK (role IN ('user','assistant','system')),
+    CONSTRAINT session_messages_engine_switch_check CHECK (
+        (role = 'system' AND engine_switch IS NOT NULL AND status = 'sent' AND NOT interrupted AND turn_id IS NULL AND reply_to_message_id IS NULL)
+        OR (role <> 'system' AND engine_switch IS NULL)),
     CONSTRAINT session_messages_status_check CHECK ((status = ANY (ARRAY['sending'::text, 'failed'::text, 'sent'::text, 'queued'::text]))),
     CONSTRAINT session_messages_pkey PRIMARY KEY (id)
 );
@@ -353,6 +388,9 @@ CREATE TABLE bot_collaborations (
     started_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     completed_at timestamptz,
+    root_origin text NOT NULL DEFAULT 'owner_workbench'::text CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
+    task_id text,
+    expect_reply boolean NOT NULL DEFAULT true,
     PRIMARY KEY (user_id, id),
     UNIQUE (origin_message_id),
     CHECK (from_bot_id <> to_bot_id),
@@ -467,6 +505,9 @@ CREATE TABLE workers (
     resume_history jsonb DEFAULT '[]'::jsonb NOT NULL,
     session_ref text DEFAULT ''::text NOT NULL,
     collaboration_id text,
+    root_origin text NOT NULL DEFAULT 'schedule'::text CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event')),
+    task_id text,
+    auth_kind text NOT NULL DEFAULT '',
     FOREIGN KEY (user_id,collaboration_id) REFERENCES bot_collaborations(user_id,id) ON DELETE SET NULL (collaboration_id),
     task_title text DEFAULT ''::text NOT NULL,
     task_description text DEFAULT ''::text NOT NULL,
@@ -669,7 +710,7 @@ CREATE TABLE platform_settings (
     CONSTRAINT platform_settings_pkey PRIMARY KEY (key)
 );
 
-INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}');
+INSERT INTO platform_settings(key,value) VALUES ('cloud_storage','{}'), ('user_managed_models','true');
 
 -- Committed events and workspace delta checkpoints
 
@@ -704,6 +745,9 @@ CREATE TABLE workspace_sync_meta (
     CONSTRAINT workspace_sync_meta_singleton_check CHECK (singleton),
     CONSTRAINT workspace_sync_meta_pkey PRIMARY KEY (singleton)
 );
+
+ALTER TABLE workers ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
+ALTER TABLE bot_collaborations ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
 
 -- Foreign keys (including cyclic references), after all tables exist.
 
@@ -1037,7 +1081,7 @@ BEGIN
         -- Private housekeeping watermarks have no client-visible state.
         IF TG_TABLE_NAME='bots' AND row_data - 'last_memory_upkeep_at' - 'last_memory_upkeep_message_at' =
             before_row - 'last_memory_upkeep_at' - 'last_memory_upkeep_message_at' THEN RETURN NEW; END IF;
-        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'memory_seen_seq' = before_row - 'memory_seen_seq' THEN RETURN NEW; END IF;
+        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'memory_seen_seq' - 'profile_seen_seq' = before_row - 'memory_seen_seq' - 'profile_seen_seq' THEN RETURN NEW; END IF;
     END IF;
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
@@ -1061,14 +1105,6 @@ BEGIN
       WHEN 'bot_sessions' THEN
         resource := 'session'; event_type := 'session.updated';
         summary := summary || jsonb_build_object('bot_id',row_data->'bot_id','status',row_data->'status','has_unread',row_data->'has_unread','unread_count',row_data->'unread_count','needs_you',row_data->'needs_you');
-        IF (TG_OP = 'UPDATE' AND (row_data->'bootstrap_state' IS DISTINCT FROM before_row->'bootstrap_state'
-              OR row_data->'group_state' IS DISTINCT FROM before_row->'group_state'
-              OR row_data->'execution_state' IS DISTINCT FROM before_row->'execution_state'
-              OR row_data->'needs_you' IS DISTINCT FROM before_row->'needs_you'))
-           OR (TG_OP = 'INSERT' AND (row_data->>'needs_you')::boolean) THEN
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            VALUES('question.updated',recipient,'session',resource_key,summary);
-        END IF;
       WHEN 'session_messages' THEN
         resource := 'message'; event_type := 'message.created';
         SELECT user_id INTO recipient FROM bot_sessions WHERE id=row_data->>'session_id';
@@ -1118,9 +1154,19 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE FUNCTION hide_internal_skill_event() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION filter_workspace_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.resource_type='skill' AND EXISTS (SELECT 1 FROM skills s WHERE s.id=NEW.resource_id AND s.user_id=NEW.user_id AND s.builtin) THEN
+    -- Multiple writes can invalidate the same projection within a transaction.
+    -- Never fold individual questions, notifications or broad project changes.
+    IF (NEW.type='task.updated'
+        OR (NEW.type IN ('message.created','worker.updated') AND NEW.payload->>'operation'='update')
+        OR (NEW.type='project.updated' AND NEW.payload->>'task_projection'='true'))
+        AND EXISTS (SELECT FROM workspace_change_log
+            WHERE user_id=NEW.user_id AND transaction_id=pg_current_xact_id()
+              AND type=NEW.type AND resource_id=NEW.resource_id) THEN
+        RETURN NULL;
+    END IF;
+    IF NEW.resource_type='skill' AND EXISTS (SELECT 1 FROM skills s WHERE s.id=NEW.resource_id AND s.user_id=NEW.user_id AND s.builtin AND NOT s.builtin_mountable) THEN
         RETURN NULL;
     END IF;
     RETURN NEW;
@@ -1144,39 +1190,24 @@ BEGIN
     RETURN NEW;
 END $$;
 
+-- Project projection invalidations do not require unrelated member/group data.
 CREATE FUNCTION retain_workspace_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.type <> 'toast' AND NEW.resource_type <> 'transfer' THEN
         INSERT INTO workspace_change_log(event_id,user_id,transaction_id,type,resource_type,resource_id,session_id)
-        VALUES(NEW.event_id,NEW.user_id,pg_current_xact_id(),NEW.type,NEW.resource_type,NEW.resource_id,NEW.payload->>'session_id');
+        VALUES(NEW.event_id,NEW.user_id,pg_current_xact_id(),NEW.type,
+            CASE WHEN NEW.type='project.updated' AND NEW.payload->>'task_projection'='true' THEN 'task_projection' ELSE NEW.resource_type END,
+            NEW.resource_id,NEW.payload->>'session_id');
     END IF;
     RETURN NULL;
-END $$;
-
-CREATE FUNCTION skiff_item_session_sync() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE item_user text; item_key text;
-BEGIN
-  IF TG_OP='DELETE' THEN
-    item_user:=OLD.user_id; item_key:=OLD.id;
-    UPDATE session_messages m SET card_status='expired'
-      FROM bot_sessions s WHERE s.id=m.session_id AND s.user_id=item_user AND m.item_id=item_key;
-  ELSE
-    item_user:=NEW.user_id; item_key:=NEW.id;
-    UPDATE session_messages m SET card_status=CASE WHEN NEW.status IN ('needs-you','blocked') THEN NULL ELSE 'confirmed' END
-      FROM bot_sessions s WHERE s.id=m.session_id AND s.user_id=item_user AND m.item_id=item_key;
-  END IF;
-  UPDATE bot_sessions s SET needs_you=skiff_session_pending(s.id),updated_at=now()
-    WHERE s.user_id=item_user AND EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.item_id=item_key);
-  RETURN NULL;
 END $$;
 
 CREATE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT EXISTS (
    SELECT 1 FROM bot_sessions s WHERE s.id=session_key AND
-     (EXISTS (SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id AND c.origin_session_id=s.id AND c.status='waiting_user')
-      OR s.bootstrap_state IS NOT NULL OR s.execution_state IS NOT NULL OR s.group_state IS NOT NULL OR s.project_relation_state IS NOT NULL
+     (EXISTS (SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id AND c.origin_session_id=s.id AND c.expect_reply AND c.status='waiting_user')
       OR EXISTS (SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id AND w.status='waiting_user')
-      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind'='worker-decision' AND m.card_status IS NULL)
+      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind' IN ('worker-decision','agent-approval','project-relation','group-bootstrap','execution-route','workspace-action') AND m.card_status IS NULL)
       OR EXISTS (SELECT 1 FROM session_messages m JOIN items i ON i.user_id=s.user_id AND i.id=m.item_id
                  WHERE m.session_id=s.id AND i.status IN ('needs-you','blocked')))
  );
@@ -1186,63 +1217,6 @@ CREATE FUNCTION skiff_worker_started_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.started_at IS NULL AND NEW.status IN ('running','waiting_user') THEN
         NEW.started_at := NEW.updated_at;
-    END IF;
-    RETURN NEW;
-END $$;
-
--- Shared sessions keep a separate attention state for each order. A worker
--- or child order from a different turn must not block the sender's card.
-CREATE FUNCTION skiff_shared_collaboration_attention(owner_id text, order_id text) RETURNS void LANGUAGE sql AS $$
-    WITH attention AS (
-        SELECT EXISTS(SELECT 1 FROM workers WHERE user_id=owner_id AND collaboration_id=order_id AND status='waiting_user')
-            OR EXISTS(SELECT 1 FROM bot_collaborations WHERE user_id=owner_id AND parent_id=order_id AND status='waiting_user') AS waiting
-    )
-    UPDATE bot_collaborations c SET status=CASE WHEN attention.waiting THEN 'waiting_user' ELSE 'running' END,updated_at=clock_timestamp()
-      FROM bot_sessions s,attention
-     WHERE c.user_id=owner_id AND c.id=order_id AND (s.user_id,s.id)=(c.user_id,c.target_session_id)
-       AND s.collaboration_id IS DISTINCT FROM c.id AND c.status IN ('running','waiting_user')
-       AND (c.status='waiting_user') IS DISTINCT FROM attention.waiting
-$$;
-
-CREATE FUNCTION skiff_worker_session_sync() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF NEW.session_id IS NULL THEN RETURN NEW; END IF;
-  IF TG_OP='UPDATE' AND NEW.status=OLD.status AND NEW.log_summary=OLD.log_summary THEN RETURN NEW; END IF;
-  IF NEW.collaboration_id IS NOT NULL THEN
-    PERFORM skiff_shared_collaboration_attention(NEW.user_id,NEW.collaboration_id);
-  END IF;
-  IF NEW.message_id IS NOT NULL THEN
-    UPDATE session_messages SET
-      worker_ids=jsonb_build_array(NEW.id),
-      workers=jsonb_build_array(jsonb_build_object('id',NEW.id,'activity_id',NEW.id,'task_id',NEW.task_id,'status',NEW.status,
-        'summary',CASE WHEN NEW.status='succeeded' THEN NEW.log_summary ELSE '' END,
-        'error',CASE WHEN NEW.status='failed' THEN NEW.log_summary ELSE '' END,'updated_at',NEW.updated_at))
-    WHERE id=NEW.message_id AND session_id=NEW.session_id;
-    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-      VALUES('message.created',NEW.user_id,'message',NEW.message_id,jsonb_build_object('operation','update','session_id',NEW.session_id,'role','assistant'));
-  END IF;
-  IF NEW.status IN ('succeeded','failed','canceled','waiting_user') THEN
-    UPDATE bot_sessions s SET status=CASE WHEN active_turn_id IS NOT NULL OR EXISTS(
-      SELECT 1 FROM workers w WHERE w.user_id=NEW.user_id AND w.session_id=s.id AND w.status IN ('queued','running'))
-      THEN 'running' ELSE 'idle' END,
-      needs_you=CASE WHEN NEW.status='waiting_user' THEN true ELSE skiff_session_pending(s.id) END,
-      unread_count=unread_count+1,has_unread=true,last_message_at=now(),
-      last_message_preview=CASE WHEN NEW.status='waiting_user' THEN '任务执行需要你确认' WHEN NEW.status='succeeded' THEN '任务已完成' WHEN NEW.status='failed' THEN '任务执行失败' ELSE '任务已取消' END,
-      updated_at=now()
-    WHERE id=NEW.session_id AND user_id=NEW.user_id;
-  ELSE
-    UPDATE bot_sessions SET status='running',needs_you=skiff_session_pending(id),updated_at=now() WHERE id=NEW.session_id AND user_id=NEW.user_id;
-  END IF;
-  RETURN NEW;
-END $$;
-
-CREATE FUNCTION skiff_worker_terminal_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.status IN ('succeeded','failed','canceled')
-       AND (TG_OP='INSERT' OR OLD.status NOT IN ('succeeded','failed','canceled')) THEN
-        DELETE FROM worker_commands
-        WHERE user_id=NEW.user_id AND worker_id=NEW.id
-          AND (delivered_at IS NOT NULL OR command_type='worker_resume');
     END IF;
     RETURN NEW;
 END $$;
@@ -1289,11 +1263,11 @@ CREATE TRIGGER connector_schedule_webhook AFTER INSERT OR UPDATE ON user_notific
 CREATE TRIGGER connector_worker_webhook AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER group_children_event AFTER INSERT OR DELETE OR UPDATE OF group_id ON projects FOR EACH ROW EXECUTE FUNCTION enqueue_group_children_event();
 CREATE TRIGGER group_member_event AFTER INSERT OR DELETE ON project_group_bots FOR EACH ROW EXECUTE FUNCTION enqueue_project_member_event();
-CREATE TRIGGER hide_internal_skill_event BEFORE INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION hide_internal_skill_event();
+CREATE TRIGGER filter_workspace_event BEFORE INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION filter_workspace_event();
 CREATE TRIGGER immutable_group_code BEFORE INSERT OR UPDATE ON project_groups FOR EACH ROW EXECUTE FUNCTION assign_project_code('PG');
 CREATE TRIGGER immutable_project_code BEFORE INSERT OR UPDATE ON projects FOR EACH ROW EXECUTE FUNCTION assign_project_code('P');
 CREATE TRIGGER immutable_skill_version BEFORE UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION prevent_skill_version_mutation();
-CREATE TRIGGER item_session_sync AFTER DELETE OR UPDATE OF status ON items FOR EACH ROW EXECUTE FUNCTION skiff_item_session_sync();
+
 CREATE TRIGGER project_member_event AFTER INSERT OR DELETE ON project_bots FOR EACH ROW EXECUTE FUNCTION enqueue_project_member_event();
 CREATE TRIGGER relation_touch BEFORE UPDATE OF relation_description ON project_bots FOR EACH ROW EXECUTE FUNCTION touch_project_member_relation();
 CREATE TRIGGER relation_touch BEFORE UPDATE OF relation_description ON project_group_bots FOR EACH ROW EXECUTE FUNCTION touch_project_member_relation();
@@ -1304,8 +1278,7 @@ CREATE TRIGGER retain_workspace_change AFTER INSERT ON event_outbox FOR EACH ROW
 CREATE TRIGGER scheduled_bot_names AFTER UPDATE OF name ON bots FOR EACH ROW WHEN ((old.name IS DISTINCT FROM new.name)) EXECUTE FUNCTION refresh_scheduled_bot_names();
 CREATE TRIGGER scheduled_task_event AFTER INSERT OR DELETE OR UPDATE ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION enqueue_schedule_event();
 CREATE TRIGGER worker_started_at BEFORE INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION skiff_worker_started_at();
-CREATE TRIGGER worker_session_sync AFTER INSERT OR UPDATE ON workers FOR EACH ROW EXECUTE FUNCTION skiff_worker_session_sync();
-CREATE TRIGGER worker_terminal_cleanup AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION skiff_worker_terminal_cleanup();
+
 CREATE TRIGGER workspace_attachment_event AFTER INSERT OR DELETE OR UPDATE ON session_attachments FOR EACH ROW EXECUTE FUNCTION enqueue_attachment_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON agent_nodes FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON bot_sessions FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
@@ -1322,76 +1295,13 @@ CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON skills FOR EA
 CREATE TRIGGER workspace_event AFTER INSERT OR DELETE OR UPDATE ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 CREATE TRIGGER workspace_message_event AFTER INSERT OR DELETE OR UPDATE ON session_messages FOR EACH ROW EXECUTE FUNCTION enqueue_workspace_event();
 
--- Keep the origin card and option B attention state in the same transaction.
-CREATE FUNCTION skiff_collaboration_sync() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    receipt boolean;
-    card jsonb;
-BEGIN
-    IF TG_OP='DELETE' THEN
-        DELETE FROM session_messages WHERE session_id=OLD.origin_session_id AND id=OLD.origin_message_id;
-        IF OLD.status='waiting_user' THEN
-            IF OLD.parent_id IS NOT NULL THEN PERFORM skiff_shared_collaboration_attention(OLD.user_id,OLD.parent_id); END IF;
-            UPDATE bot_sessions SET needs_you=skiff_session_pending(id) WHERE id=OLD.origin_session_id AND user_id=OLD.user_id;
-        END IF;
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('collaboration.updated',OLD.user_id,'collaboration',OLD.id,jsonb_build_object('operation','delete','session_id',OLD.origin_session_id));
-        RETURN OLD;
-    END IF;
-    IF TG_OP='UPDATE' AND (to_jsonb(NEW)-'fallback_summary')=(to_jsonb(OLD)-'fallback_summary') THEN RETURN NEW; END IF;
-    card := jsonb_build_object('kind','bot-collaboration','collaboration',jsonb_build_object(
-        'id',NEW.id,'kind',NEW.kind,'from_bot_id',NEW.from_bot_id,'to_bot_id',NEW.to_bot_id,
-        'origin_session_id',NEW.origin_session_id,'target_session_id',NEW.target_session_id,'project_id',NEW.project_id,
-        'title',NEW.title,'status',NEW.status,'progress_note',NEW.progress_note,'result_summary',NEW.result_summary,'error_message',NEW.error_message));
-    UPDATE session_messages SET question_card=card
-      WHERE id=NEW.origin_message_id AND session_id=NEW.origin_session_id AND question_card IS DISTINCT FROM card;
-    receipt := NEW.status IN ('completed','failed') AND (TG_OP='INSERT' OR OLD.status<>NEW.status);
-    IF receipt OR TG_OP='INSERT' OR (OLD.status<>NEW.status AND 'waiting_user' IN (OLD.status,NEW.status)) THEN
-        UPDATE bot_sessions SET needs_you=CASE
-              WHEN NEW.status='waiting_user' THEN true
-              WHEN TG_OP='UPDATE' AND OLD.status='waiting_user' THEN skiff_session_pending(id)
-              ELSE needs_you END,
-            unread_count=unread_count+receipt::int, has_unread=has_unread OR receipt,
-            last_message_at=CASE WHEN receipt OR TG_OP='INSERT' THEN clock_timestamp() ELSE last_message_at END,
-            last_message_preview=CASE WHEN receipt THEN left(COALESCE(NULLIF(NEW.result_summary,''),NEW.title),160)
-                WHEN TG_OP='INSERT' THEN left(NEW.title,160) ELSE last_message_preview END, updated_at=clock_timestamp()
-          WHERE user_id=NEW.user_id AND id=NEW.origin_session_id;
-    END IF;
-    IF NEW.parent_id IS NOT NULL AND (TG_OP='INSERT' OR OLD.status<>NEW.status) THEN
-        PERFORM skiff_shared_collaboration_attention(NEW.user_id,NEW.parent_id);
-    END IF;
-    -- The target session's projected status can change even if its Bot has no
-    -- model turn, for example when canceling a queued request.
-    IF TG_OP='UPDATE' AND (NEW.status IN ('queued','running','waiting_user')) <>
-                          (OLD.status IN ('queued','running','waiting_user')) THEN
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('session.updated',NEW.user_id,'session',NEW.target_session_id,jsonb_build_object('bot_id',NEW.to_bot_id,'operation','update'));
-    END IF;
-    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-    VALUES('collaboration.updated',NEW.user_id,'collaboration',NEW.id,jsonb_build_object('operation',lower(TG_OP),'session_id',NEW.origin_session_id));
-    RETURN NEW;
-END $$;
-
-CREATE FUNCTION skiff_collaboration_target_attention() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    UPDATE bot_collaborations SET status=CASE WHEN NEW.needs_you THEN 'waiting_user'
-            WHEN started_at IS NULL THEN 'queued' ELSE 'running' END, updated_at=clock_timestamp()
-     WHERE user_id=NEW.user_id AND id=NEW.collaboration_id AND target_session_id=NEW.id
-       AND ((NEW.needs_you AND status IN ('queued','running')) OR (NOT NEW.needs_you AND status='waiting_user'));
-    RETURN NEW;
-END $$;
-
-CREATE TRIGGER collaboration_sync AFTER INSERT OR UPDATE OR DELETE ON bot_collaborations FOR EACH ROW EXECUTE FUNCTION skiff_collaboration_sync();
-CREATE TRIGGER collaboration_target_attention AFTER UPDATE OF needs_you ON bot_sessions FOR EACH ROW
-    WHEN (OLD.needs_you IS DISTINCT FROM NEW.needs_you) EXECUTE FUNCTION skiff_collaboration_target_attention();
-
 -- Fixed platform and workspace synchronization seed rows.
 
 INSERT INTO platform_cloud_agents(engine, enabled)
-VALUES ('codex', false), ('claude', false), ('agy', false), ('zcode', false)
-ON CONFLICT (engine) DO NOTHING;
+VALUES ('codex', false), ('claude', false), ('agy', false), ('zcode', false),
+       ('gemini', false), ('copilot', false), ('cursor', false), ('kimi', false);
 
-INSERT INTO workspace_sync_meta(singleton) VALUES (true) ON CONFLICT (singleton) DO NOTHING;
+INSERT INTO workspace_sync_meta(singleton) VALUES (true);
 
 CREATE TABLE cloud_storage_reports (
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1414,12 +1324,7 @@ SELECT id,user_id,bot_id,public_id,name,config->>'adapter' AS adapter,config->>'
        default_session_id,last_called_at,last_signature_valid,last_status,last_session_id,last_delivery_id,total_calls,created_at,updated_at
 FROM connectors WHERE kind='webhook' AND public_id IS NOT NULL;
 
-ALTER TABLE bot_sessions
-    ADD COLUMN connector_id text,
-    ADD COLUMN connector_kind text CHECK (connector_kind IN ('feishu','wechat','webhook')),
-    ADD COLUMN external_chat_id text,
-    ADD COLUMN closed_at timestamptz,
-    ADD FOREIGN KEY (user_id,bot_id,connector_id) REFERENCES connectors(user_id,bot_id,id) ON DELETE SET NULL (connector_id);
+ALTER TABLE bot_sessions ADD FOREIGN KEY (user_id,bot_id,connector_id) REFERENCES connectors(user_id,bot_id,id) ON DELETE SET NULL (connector_id);
 
 CREATE TABLE connector_conversations (
     user_id text NOT NULL,
@@ -1460,36 +1365,8 @@ CREATE INDEX connector_inbox_ready ON connector_inbox(seq) WHERE state='queued';
 CREATE INDEX connector_inbox_session ON connector_inbox(session_id,seq) WHERE state='queued';
 CREATE INDEX connector_inbox_delivery ON connector_inbox(user_id,connector_id,external_chat_id,seq) WHERE state IN ('reply','sending','queued','running');
 
--- Device confirmations can arrive after the model has already answered the IM.
--- An active IM turn includes the same hint in its correlated provider reply.
-CREATE FUNCTION enqueue_im_attention() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    INSERT INTO connector_inbox(user_id,bot_id,connector_id,session_id,external_chat_id,external_message_id,source_app_id,reply_id,sender_id,body,state,reply_text)
-    SELECT c.user_id,c.bot_id,c.id,NEW.id,v.external_chat_id,'skiff.attention.'||gen_random_uuid(),c.app_id,'','','','reply','需要你在派派协作工作台确认，请打开此会话处理。'
-    FROM connector_conversations v JOIN connectors c ON (c.user_id,c.id,c.bot_id)=(v.user_id,v.connector_id,v.bot_id)
-    WHERE v.session_id=NEW.id AND c.enabled AND NEW.deleting_at IS NULL AND NEW.closed_at IS NULL
-      AND v.last_activity_at>clock_timestamp()-interval '12 hours'
-      AND NOT EXISTS(SELECT 1 FROM connector_inbox i WHERE i.session_id=NEW.id AND i.state='running');
-    RETURN NEW;
-END $$;
-CREATE TRIGGER im_attention AFTER UPDATE OF needs_you ON bot_sessions FOR EACH ROW
-    WHEN (NEW.needs_you AND NOT OLD.needs_you) EXECUTE FUNCTION enqueue_im_attention();
-
-
 -- Native model turns retain the engine and directory generation admitted with
 -- their lease, even when the conversation changes its next-turn configuration.
-ALTER TABLE bot_sessions
-    ADD COLUMN engine_generation integer NOT NULL DEFAULT 0 CHECK (engine_generation >= 0),
-    ADD COLUMN engine_handoff jsonb,
-    ADD COLUMN active_turn_engine text,
-    ADD COLUMN active_turn_generation integer;
-ALTER TABLE session_messages
-    ADD COLUMN engine_switch jsonb,
-    DROP CONSTRAINT session_messages_role_check,
-    ADD CONSTRAINT session_messages_role_check CHECK (role IN ('user','assistant','system')),
-    ADD CONSTRAINT session_messages_engine_switch_check CHECK (
-        (role = 'system' AND engine_switch IS NOT NULL AND status = 'sent' AND NOT interrupted AND turn_id IS NULL AND reply_to_message_id IS NULL)
-        OR (role <> 'system' AND engine_switch IS NULL));
 
 CREATE FUNCTION snapshot_chat_turn_engine() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1509,12 +1386,6 @@ BEGIN
 END $$;
 CREATE TRIGGER snapshot_chat_turn_engine BEFORE INSERT OR UPDATE OF active_turn_id ON bot_sessions
     FOR EACH ROW EXECUTE FUNCTION snapshot_chat_turn_engine();
-
--- Member memory is private to the owning account and member.
-ALTER TABLE users ADD COLUMN memory_upkeep_enabled boolean NOT NULL DEFAULT true;
-ALTER TABLE bots ADD COLUMN last_memory_upkeep_at timestamptz,
-    ADD COLUMN last_memory_upkeep_message_at timestamptz;
-ALTER TABLE bot_sessions ADD COLUMN memory_seen_seq bigint NOT NULL DEFAULT 0;
 
 CREATE TABLE bot_memory_events (
     id bigserial PRIMARY KEY,
@@ -1548,32 +1419,6 @@ CREATE TABLE bot_memory_upkeep_leases (
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
 
--- Workbench configuration and managed member profiles.
-ALTER TABLE project_nodes ADD COLUMN relation_description text NOT NULL DEFAULT ''::text;
-ALTER TABLE project_nodes ADD CONSTRAINT project_nodes_relation_description_check
-    CHECK (char_length(relation_description)<=200 AND relation_description !~ '[[:cntrl:]]'
-        AND relation_description !~ '[  ]'
-        AND relation_description !~* '(password|passwd|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|client[ _-]?secret|authorization|cookie|token|secret|密码|密钥|令牌)[[:space:]]*[:=：][[:space:]]*[^[:space:]]+'
-        AND relation_description !~* '(sk-[a-z0-9_-]+|github_pat_[a-z0-9_]+|gh[pousr]_[a-z0-9_]+|eyJ[a-z0-9_.-]{8,}|(bearer|basic)[[:space:]]+[a-z0-9+/=.~-]+|-----BEGIN [^-]*PRIVATE KEY|[a-z][a-z0-9+.-]*://[^/[:space:]]+@|[?&](key|token|secret|signature)=)');
-ALTER TABLE bot_collaborations ADD COLUMN root_origin text NOT NULL DEFAULT 'owner_workbench'::text
-    CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep'));
-ALTER TABLE workers ADD COLUMN root_origin text NOT NULL DEFAULT 'schedule'::text
-    CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep'));
-ALTER TABLE bots ADD COLUMN profile_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seq>=0);
-ALTER TABLE bot_sessions ADD COLUMN profile_seen_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seen_seq>=0),
-    ADD COLUMN workspace_action_state jsonb,
-    ADD COLUMN close_after_turn_id text;
-
--- Existing collaboration origins predate the trusted watermark. Do not
--- retroactively grant write access to a chain whose root cannot be proven.
-UPDATE bot_collaborations c SET root_origin=CASE
-    WHEN EXISTS(SELECT 1 FROM bot_sessions s WHERE s.id=r.origin_session_id AND s.connector_kind IN ('feishu','wechat')) THEN 'external_im'
-    WHEN EXISTS(SELECT 1 FROM bot_sessions s WHERE s.id=r.origin_session_id AND s.connector_kind='webhook') THEN 'external_webhook'
-    ELSE 'schedule' END
-FROM bot_collaborations r WHERE r.user_id=c.user_id AND r.id=c.root_id;
-UPDATE workers w SET root_origin=c.root_origin FROM bot_collaborations c
-    WHERE c.user_id=w.user_id AND c.id=w.collaboration_id;
-
 CREATE FUNCTION advance_bot_profile_seq() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF (NEW.name,NEW.summary) IS DISTINCT FROM (OLD.name,OLD.summary) THEN
@@ -1590,117 +1435,6 @@ BEGIN
 END $$;
 CREATE TRIGGER initialize_profile_seen_seq BEFORE INSERT ON bot_sessions
     FOR EACH ROW EXECUTE FUNCTION initialize_profile_seen_seq();
-CREATE OR REPLACE FUNCTION enqueue_workspace_event() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    before_row jsonb;
-    row_data jsonb;
-    event_type text;
-    resource text;
-    resource_key text;
-    recipient text;
-    summary jsonb;
-    operation text := lower(TG_OP);
-BEGIN
-    IF TG_OP <> 'INSERT' THEN before_row := to_jsonb(OLD); END IF;
-    IF TG_OP = 'DELETE' THEN row_data := before_row; ELSE row_data := to_jsonb(NEW); END IF;
-    IF TG_OP = 'UPDATE' THEN
-        IF row_data = before_row THEN RETURN NEW; END IF;
-        -- Private housekeeping watermarks have no client-visible state.
-        IF TG_TABLE_NAME='bots' AND row_data - 'last_memory_upkeep_at' - 'last_memory_upkeep_message_at' =
-            before_row - 'last_memory_upkeep_at' - 'last_memory_upkeep_message_at' THEN RETURN NEW; END IF;
-        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'memory_seen_seq' - 'profile_seen_seq' = before_row - 'memory_seen_seq' - 'profile_seen_seq' THEN RETURN NEW; END IF;
-    END IF;
-    recipient := row_data->>'user_id';
-    resource_key := row_data->>'id';
-    summary := jsonb_build_object('operation', operation);
-    CASE TG_TABLE_NAME
-      WHEN 'agent_nodes' THEN
-        IF TG_OP = 'UPDATE' AND (row_data - 'last_seen' - 'connection_expires_at' #- '{metrics,sampled_at}') = (before_row - 'last_seen' - 'connection_expires_at' #- '{metrics,sampled_at}') THEN RETURN NEW; END IF;
-        resource := 'node';
-        event_type := CASE TG_OP WHEN 'INSERT' THEN 'node.registered' WHEN 'DELETE' THEN 'node.deleted' ELSE 'node.updated' END;
-        summary := summary || jsonb_build_object('online', row_data->'online', 'device_type', row_data->'device_type', 'last_seen', row_data->'last_seen', 'created_at', row_data->'created_at', 'default_worker_engine', row_data->'default_worker_engine', 'alias', row_data->'alias');
-      WHEN 'node_agents' THEN
-        resource := 'node_agent'; event_type := 'node.agent.updated';
-        summary := summary || jsonb_build_object('node_id',row_data->'node_id','engine',row_data->'engine','auth_status',row_data->'auth_status','ready',row_data->'ready','model',row_data->'model','thinking',row_data->'thinking');
-      WHEN 'projects' THEN resource := 'project';
-      WHEN 'project_nodes' THEN resource := 'project'; event_type := 'project.updated'; resource_key := row_data->>'project_id';
-      WHEN 'project_groups' THEN resource := 'project_group';
-      WHEN 'bots' THEN
-        resource := 'bot';
-        IF TG_OP = 'UPDATE' AND row_data->>'deleted_at' IS NOT NULL AND before_row->>'deleted_at' IS NULL THEN event_type := 'bot.deleted'; END IF;
-      WHEN 'bot_skills' THEN resource := 'bot'; event_type := 'bot.updated'; resource_key := row_data->>'bot_id';
-      WHEN 'bot_sessions' THEN
-        resource := 'session'; event_type := 'session.updated';
-        summary := summary || jsonb_build_object('bot_id',row_data->'bot_id','status',row_data->'status','has_unread',row_data->'has_unread','unread_count',row_data->'unread_count','needs_you',row_data->'needs_you');
-        IF (TG_OP = 'UPDATE' AND (row_data->'bootstrap_state' IS DISTINCT FROM before_row->'bootstrap_state'
-              OR row_data->'group_state' IS DISTINCT FROM before_row->'group_state'
-              OR row_data->'execution_state' IS DISTINCT FROM before_row->'execution_state'
-              OR row_data->'workspace_action_state' IS DISTINCT FROM before_row->'workspace_action_state'
-              OR row_data->'needs_you' IS DISTINCT FROM before_row->'needs_you'))
-           OR (TG_OP = 'INSERT' AND (row_data->>'needs_you')::boolean) THEN
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            VALUES('question.updated',recipient,'session',resource_key,summary);
-        END IF;
-      WHEN 'session_messages' THEN
-        resource := 'message'; event_type := 'message.created';
-        SELECT user_id INTO recipient FROM bot_sessions WHERE id=row_data->>'session_id';
-        summary := summary || jsonb_build_object('session_id',row_data->'session_id','role',row_data->'role');
-      WHEN 'workers' THEN
-        resource := 'worker'; event_type := 'worker.updated';
-        IF TG_OP <> 'UPDATE' OR (NEW.project_id,NEW.status,NEW.task_title,NEW.task_description,NEW.session_id,NEW.updated_at,NEW.started_at)
-            IS DISTINCT FROM (OLD.project_id,OLD.status,OLD.task_title,OLD.task_description,OLD.session_id,OLD.updated_at,OLD.started_at) THEN
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-                SELECT 'project.updated',recipient,'project',task.project_id,
-                    jsonb_build_object('operation','update','worker_id',resource_key)
-                FROM (VALUES (row_data->>'project_id',row_data->>'status'),
-                             (before_row->>'project_id',before_row->>'status')) AS task(project_id,status)
-                WHERE task.project_id IS NOT NULL AND task.status IN ('queued','running','waiting_user')
-                GROUP BY task.project_id;
-        END IF;
-      WHEN 'items' THEN
-        resource := 'item'; event_type := 'item.updated';
-        IF (TG_OP = 'INSERT' AND row_data->>'question_card' IS NOT NULL)
-           OR (TG_OP = 'UPDATE' AND (row_data->'question_card' IS DISTINCT FROM before_row->'question_card' OR (row_data->>'question_card' IS NOT NULL AND row_data->'status' IS DISTINCT FROM before_row->'status'))) THEN
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            VALUES('question.updated',recipient,'item',resource_key,summary);
-        END IF;
-      WHEN 'skills' THEN resource := 'skill'; event_type := 'skill.updated';
-      WHEN 'skill_versions' THEN resource := 'skill'; event_type := 'skill.updated'; resource_key := row_data->>'skill_id';
-      WHEN 'connectors' THEN resource := 'connector'; event_type := 'connector.updated';
-      ELSE RAISE EXCEPTION 'unknown event source %', TG_TABLE_NAME;
-    END CASE;
-    -- Card labels follow the live session and device names. A member rename
-    -- already refreshes projects through the ordinary bot change projection.
-    IF TG_OP = 'UPDATE' AND (
-            (TG_TABLE_NAME='agent_nodes' AND (row_data->'name' IS DISTINCT FROM before_row->'name'
-                OR row_data->'alias' IS DISTINCT FROM before_row->'alias')) OR
-            (TG_TABLE_NAME='bot_sessions' AND row_data->'title' IS DISTINCT FROM before_row->'title')) THEN
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project.updated',recipient,'project',w.project_id,jsonb_build_object('operation','update')
-            FROM workers w WHERE w.user_id=recipient AND w.project_id IS NOT NULL
-              AND w.status IN ('queued','running','waiting_user')
-              AND ((TG_TABLE_NAME='agent_nodes' AND w.node_id=resource_key)
-                   OR (TG_TABLE_NAME='bot_sessions' AND w.session_id=resource_key));
-    END IF;
-    IF event_type IS NULL THEN event_type := resource || CASE TG_OP WHEN 'INSERT' THEN '.created' WHEN 'DELETE' THEN '.deleted' ELSE '.updated' END; END IF;
-    IF recipient IS NOT NULL THEN
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES(event_type,recipient,resource,resource_key,summary);
-    END IF;
-    RETURN NULL;
-END $$;
-
-CREATE OR REPLACE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE sql STABLE AS $$
- SELECT EXISTS (
-   SELECT 1 FROM bot_sessions s WHERE s.id=session_key AND
-     (EXISTS (SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id AND c.origin_session_id=s.id AND c.status='waiting_user')
-      OR s.bootstrap_state IS NOT NULL OR s.execution_state IS NOT NULL OR s.group_state IS NOT NULL OR s.project_relation_state IS NOT NULL OR s.workspace_action_state IS NOT NULL
-      OR EXISTS (SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id AND w.status='waiting_user')
-      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind'='worker-decision' AND m.card_status IS NULL)
-      OR EXISTS (SELECT 1 FROM session_messages m JOIN items i ON i.user_id=s.user_id AND i.id=m.item_id
-                 WHERE m.session_id=s.id AND i.status IN ('needs-you','blocked')))
- );
-$$;
 
 -- Durable project tasks and their live activities.
 CREATE SEQUENCE task_number AS bigint;
@@ -1719,10 +1453,7 @@ CREATE TRIGGER immutable_task_code BEFORE INSERT OR UPDATE ON items FOR EACH ROW
 CREATE INDEX items_project_status ON items(user_id,project_id,status,updated_at DESC);
 CREATE INDEX items_session_status ON items(user_id,session_id,status);
 CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
-ALTER TABLE workers ADD COLUMN task_id text,
-    ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
-ALTER TABLE bot_collaborations ADD COLUMN task_id text,
-    ADD FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE SET NULL (task_id);
+
 CREATE INDEX workers_task ON workers(user_id,task_id,updated_at DESC);
 CREATE INDEX collaborations_task ON bot_collaborations(user_id,task_id,updated_at DESC);
 
@@ -1797,18 +1528,6 @@ CREATE TRIGGER task_projection_event AFTER UPDATE OR DELETE ON bot_sessions
 CREATE TRIGGER task_projection_event AFTER UPDATE ON agent_nodes
     FOR EACH ROW EXECUTE FUNCTION skiff_task_projection_event();
 
--- Project projection invalidations do not require unrelated member/group data.
-CREATE OR REPLACE FUNCTION retain_workspace_change() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.type <> 'toast' AND NEW.resource_type <> 'transfer' THEN
-        INSERT INTO workspace_change_log(event_id,user_id,transaction_id,type,resource_type,resource_id,session_id)
-        VALUES(NEW.event_id,NEW.user_id,pg_current_xact_id(),NEW.type,
-            CASE WHEN NEW.type='project.updated' AND NEW.payload->>'task_projection'='true' THEN 'task_projection' ELSE NEW.resource_type END,
-            NEW.resource_id,NEW.payload->>'session_id');
-    END IF;
-    RETURN NULL;
-END $$;
-
 -- Private, expandable account profile. Storage object identities remain in Core.
 CREATE TABLE user_profiles (
     user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -1861,12 +1580,6 @@ CREATE TRIGGER user_profile_event AFTER INSERT OR UPDATE OR DELETE ON user_profi
     FOR EACH ROW EXECUTE FUNCTION skiff_user_profile_event();
 
 -- Owner-managed business event subscriptions and bounded asynchronous delivery.
-ALTER TABLE bot_sessions ADD COLUMN title_customized boolean NOT NULL DEFAULT false;
-ALTER TABLE agent_nodes ADD COLUMN joined_notified_at timestamptz;
-ALTER TABLE bot_collaborations DROP CONSTRAINT bot_collaborations_root_origin_check,
-    ADD CONSTRAINT bot_collaborations_root_origin_check CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event'));
-ALTER TABLE workers DROP CONSTRAINT workers_root_origin_check,
-    ADD CONSTRAINT workers_root_origin_check CHECK (root_origin IN ('owner_workbench','external_im','external_webhook','schedule','memory_upkeep','business_event'));
 
 CREATE TABLE bot_event_subscriptions (
     id text PRIMARY KEY,
@@ -1979,131 +1692,10 @@ CREATE TABLE bot_event_subscription_cooldowns (
     PRIMARY KEY(subscription_id,node_id)
 );
 
--- Packaged skills may opt into ordinary user mounting. Internal role rules
--- remain hidden; the common skill library exposes opt-in packaged skills.
-ALTER TABLE skills ADD COLUMN builtin_mountable boolean NOT NULL DEFAULT false;
-CREATE OR REPLACE FUNCTION hide_internal_skill_event() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.resource_type='skill' AND EXISTS (SELECT 1 FROM skills s WHERE s.id=NEW.resource_id AND s.user_id=NEW.user_id AND s.builtin AND NOT s.builtin_mountable) THEN
-        RETURN NULL;
-    END IF;
-    RETURN NEW;
-END $$;
+CREATE INDEX bot_sessions_turn_expiry ON bot_sessions(active_turn_expires_at) WHERE active_turn_id IS NOT NULL;
+CREATE INDEX worker_completion_listener_terminal ON worker_completion_listeners(terminal_at,user_id,worker_id) WHERE terminal_at IS NOT NULL;
 
--- One-way requests still project the card and occupy the receiving session.
-ALTER TABLE bot_collaborations ADD COLUMN expect_reply boolean NOT NULL DEFAULT true;
-
-CREATE OR REPLACE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE sql STABLE AS $$
- SELECT EXISTS (
-   SELECT 1 FROM bot_sessions s WHERE s.id=session_key AND
-     (EXISTS (SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id AND c.origin_session_id=s.id AND c.expect_reply AND c.status='waiting_user')
-      OR s.bootstrap_state IS NOT NULL OR s.execution_state IS NOT NULL OR s.group_state IS NOT NULL OR s.project_relation_state IS NOT NULL OR s.workspace_action_state IS NOT NULL
-      OR EXISTS (SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id AND w.status='waiting_user')
-      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind' IN ('worker-decision','agent-approval') AND m.card_status IS NULL)
-      OR EXISTS (SELECT 1 FROM session_messages m JOIN items i ON i.user_id=s.user_id AND i.id=m.item_id
-                 WHERE m.session_id=s.id AND i.status IN ('needs-you','blocked')))
- );
-$$;
-
-CREATE OR REPLACE FUNCTION skiff_shared_collaboration_attention(owner_id text, order_id text) RETURNS void LANGUAGE sql AS $$
-    WITH attention AS (
-        SELECT EXISTS(SELECT 1 FROM workers WHERE user_id=owner_id AND collaboration_id=order_id AND status='waiting_user')
-            OR EXISTS(SELECT 1 FROM bot_collaborations WHERE user_id=owner_id AND parent_id=order_id AND expect_reply AND status='waiting_user') AS waiting
-    )
-    UPDATE bot_collaborations c SET status=CASE WHEN attention.waiting THEN 'waiting_user' ELSE 'running' END,updated_at=clock_timestamp()
-      FROM bot_sessions s,attention
-     WHERE c.user_id=owner_id AND c.id=order_id AND (s.user_id,s.id)=(c.user_id,c.target_session_id)
-       AND s.collaboration_id IS DISTINCT FROM c.id AND c.status IN ('running','waiting_user')
-       AND (c.status='waiting_user') IS DISTINCT FROM attention.waiting
-$$;
-
--- Interrupt/cancel can persist running even without a foreground lease.
--- Release it when the last collaboration holding that session leaves.
-CREATE FUNCTION skiff_release_collaboration_session(owner_id text, session_key text) RETURNS void LANGUAGE sql AS $$
-    UPDATE bot_sessions s SET status='idle',updated_at=clock_timestamp()
-    WHERE s.user_id=owner_id AND s.id=session_key AND s.status='running' AND s.active_turn_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id
-                     AND w.status IN ('queued','running','waiting_user'))
-      AND NOT EXISTS(SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id
-                     AND (c.target_session_id=s.id OR (c.origin_session_id=s.id AND c.expect_reply))
-                     AND c.status IN ('queued','running','waiting_user'));
-$$;
-
-CREATE OR REPLACE FUNCTION skiff_collaboration_sync() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    receipt boolean;
-    origin_waiting boolean := false;
-    was_origin_waiting boolean := false;
-    was_active boolean := false;
-    active boolean;
-    card jsonb;
-BEGIN
-    IF TG_OP <> 'INSERT' THEN
-        was_active := OLD.status IN ('queued','running','waiting_user');
-        was_origin_waiting := OLD.expect_reply AND OLD.status='waiting_user';
-    END IF;
-    IF TG_OP='DELETE' THEN
-        DELETE FROM session_messages WHERE session_id=OLD.origin_session_id AND id=OLD.origin_message_id;
-        IF was_origin_waiting THEN
-            IF OLD.parent_id IS NOT NULL THEN PERFORM skiff_shared_collaboration_attention(OLD.user_id,OLD.parent_id); END IF;
-            UPDATE bot_sessions SET needs_you=skiff_session_pending(id) WHERE id=OLD.origin_session_id AND user_id=OLD.user_id;
-        END IF;
-        IF was_active THEN
-            IF OLD.expect_reply THEN PERFORM skiff_release_collaboration_session(OLD.user_id,OLD.origin_session_id); END IF;
-            PERFORM skiff_release_collaboration_session(OLD.user_id,OLD.target_session_id);
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            VALUES('session.updated',OLD.user_id,'session',OLD.target_session_id,jsonb_build_object('bot_id',OLD.to_bot_id,'operation','update'));
-        END IF;
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('collaboration.updated',OLD.user_id,'collaboration',OLD.id,
-            jsonb_build_object('operation','delete','session_id',OLD.origin_session_id,'expect_reply',OLD.expect_reply));
-        RETURN OLD;
-    END IF;
-    IF TG_OP='UPDATE' AND (to_jsonb(NEW)-'fallback_summary')=(to_jsonb(OLD)-'fallback_summary') THEN RETURN NEW; END IF;
-    card := jsonb_build_object('kind','bot-collaboration','collaboration',jsonb_build_object(
-        'id',NEW.id,'kind',NEW.kind,'from_bot_id',NEW.from_bot_id,'to_bot_id',NEW.to_bot_id,
-        'origin_session_id',NEW.origin_session_id,'target_session_id',NEW.target_session_id,'project_id',NEW.project_id,
-        'title',NEW.title,'status',NEW.status,'progress_note',NEW.progress_note,'result_summary',NEW.result_summary,
-        'error_message',NEW.error_message,'expect_reply',NEW.expect_reply), 'task_id',NEW.task_id,'activity_id',NEW.id);
-    UPDATE session_messages SET question_card=card
-      WHERE id=NEW.origin_message_id AND session_id=NEW.origin_session_id AND question_card IS DISTINCT FROM card;
-    active := NEW.status IN ('queued','running','waiting_user');
-    origin_waiting := NEW.expect_reply AND NEW.status='waiting_user';
-    receipt := NEW.expect_reply AND NEW.status IN ('completed','failed') AND (TG_OP='INSERT' OR OLD.status<>NEW.status);
-    IF receipt OR TG_OP='INSERT' OR origin_waiting<>was_origin_waiting THEN
-        UPDATE bot_sessions SET needs_you=CASE
-              WHEN origin_waiting THEN true
-              WHEN was_origin_waiting THEN skiff_session_pending(id)
-              ELSE needs_you END,
-            unread_count=unread_count+receipt::int, has_unread=has_unread OR receipt,
-            last_message_at=CASE WHEN receipt OR TG_OP='INSERT' THEN clock_timestamp() ELSE last_message_at END,
-            last_message_preview=CASE WHEN receipt THEN left(COALESCE(NULLIF(NEW.result_summary,''),NEW.title),160)
-                WHEN TG_OP='INSERT' THEN left(NEW.title,160) ELSE last_message_preview END, updated_at=clock_timestamp()
-          WHERE user_id=NEW.user_id AND id=NEW.origin_session_id;
-    END IF;
-    IF NEW.parent_id IS NOT NULL AND origin_waiting<>was_origin_waiting THEN
-        PERFORM skiff_shared_collaboration_attention(NEW.user_id,NEW.parent_id);
-    END IF;
-    IF was_active AND OLD.expect_reply AND NOT (active AND NEW.expect_reply) THEN
-        PERFORM skiff_release_collaboration_session(NEW.user_id,NEW.origin_session_id);
-    END IF;
-    IF active<>was_active THEN
-        IF NOT active THEN PERFORM skiff_release_collaboration_session(NEW.user_id,NEW.target_session_id); END IF;
-        -- The target projection changes independently of the origin card.
-        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('session.updated',NEW.user_id,'session',NEW.target_session_id,jsonb_build_object('bot_id',NEW.to_bot_id,'operation','update'));
-    END IF;
-    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-    VALUES('collaboration.updated',NEW.user_id,'collaboration',NEW.id,
-        jsonb_build_object('operation',lower(TG_OP),'session_id',NEW.origin_session_id,'expect_reply',NEW.expect_reply));
-    RETURN NEW;
-END $$;
-
-ALTER TABLE bot_sessions ADD COLUMN IF NOT EXISTS active_turn_expires_at timestamptz;
-CREATE INDEX IF NOT EXISTS bot_sessions_turn_expiry ON bot_sessions(active_turn_expires_at) WHERE active_turn_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS worker_completion_listener_terminal ON worker_completion_listeners(terminal_at,user_id,worker_id) WHERE terminal_at IS NOT NULL;
-
-CREATE TABLE IF NOT EXISTS bot_memory_save_requests (
+CREATE TABLE bot_memory_save_requests (
     id text PRIMARY KEY,
     user_id text NOT NULL,
     bot_id text NOT NULL,
@@ -2125,106 +1717,57 @@ CREATE TABLE IF NOT EXISTS bot_memory_save_requests (
     UNIQUE (user_id,bot_id,source_message_id,action,dedupe_key),
     FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS bot_memory_save_pending ON bot_memory_save_requests(user_id,bot_id,created_at,id)
+CREATE INDEX bot_memory_save_pending ON bot_memory_save_requests(user_id,bot_id,created_at,id)
     WHERE status IN ('queued','processing');
-
-ALTER TABLE bot_sessions ADD COLUMN IF NOT EXISTS external_session_audience text NOT NULL DEFAULT '';
-ALTER TABLE session_messages ADD COLUMN IF NOT EXISTS history_audience text NOT NULL DEFAULT '';
-
--- User CLI profiles contain selections only. Never persist login secrets.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_preferences jsonb NOT NULL DEFAULT '{}';
-ALTER TABLE users ADD COLUMN cloud_storage_updated_at timestamptz DEFAULT now() NOT NULL;
-ALTER TABLE users ADD COLUMN default_upload_node_id text DEFAULT 'cloud'::text NOT NULL;
-ALTER TABLE workers ADD COLUMN IF NOT EXISTS auth_kind text NOT NULL DEFAULT '';
-ALTER TABLE agent_nodes DROP CONSTRAINT IF EXISTS agent_nodes_default_worker_engine_check,
-    ADD CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi'));
-ALTER TABLE node_agents DROP CONSTRAINT IF EXISTS node_agents_engine_check,
-    ADD CONSTRAINT node_agents_engine_check CHECK (engine IN ('codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi'));
-ALTER TABLE platform_cloud_agents DROP CONSTRAINT IF EXISTS platform_cloud_agents_engine_check,
-    ADD CONSTRAINT platform_cloud_agents_engine_check CHECK (engine IN ('codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
-ALTER TABLE bots DROP CONSTRAINT IF EXISTS bots_chat_engine_check,
-    ADD CONSTRAINT bots_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
-ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_check,
-    ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
-INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false),('copilot',false),('cursor',false),('kimi',false) ON CONFLICT DO NOTHING;
-INSERT INTO platform_settings(key,value) VALUES ('user_managed_models','true') ON CONFLICT DO NOTHING;
 
 -- A decision has one status: the message's card_status. The activity
 -- projection follows its task, never the session's aggregate attention flag.
 CREATE INDEX decision_task ON session_messages ((question_card->>'task_id'),created_at DESC)
     WHERE question_card IS NOT NULL;
-CREATE FUNCTION bind_decision_activity() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    owner_id text;
-    pai text;
-    task_key text;
-    worker text;
-    turn_key text;
-    card jsonb := NEW.question_card;
-BEGIN
-    IF NEW.role <> 'assistant' OR NEW.card_status IS NOT NULL THEN RETURN NEW; END IF;
-    IF NEW.execution_route IS NOT NULL THEN
-        card := jsonb_build_object('kind','execution-route','title','确认执行设备',
-            'task_id',NEW.execution_route->>'task_id');
-    ELSIF NEW.item_id IS NOT NULL THEN
-        NEW.question_card := jsonb_build_object('kind','item-decision','title',NEW.content,
-            'task_id',NEW.item_id,'activity_id',NEW.id);
-        RETURN NEW;
-    ELSIF coalesce(card->>'kind','') NOT IN ('worker-decision','group-bootstrap','project-relation','agent-approval') THEN
-        RETURN NEW;
-    END IF;
-    SELECT user_id,bot_id,coalesce(NEW.turn_id,active_turn_id) INTO owner_id,pai,turn_key
-        FROM bot_sessions WHERE id=NEW.session_id;
-    task_key := card->>'task_id';
-    IF card->>'kind'='worker-decision' AND NOT card ? 'workspace_action' THEN
-        worker := card#>>'{worker_decision,worker_id}';
-        SELECT task_id INTO task_key FROM workers WHERE user_id=owner_id AND id=worker AND session_id=NEW.session_id;
-    ELSIF task_key IS NULL AND turn_key IS NOT NULL THEN
-        SELECT CASE WHEN count(*)=1 THEN min(id) END INTO task_key FROM items
-        WHERE user_id=owner_id AND session_id=NEW.session_id AND bot_id=pai AND source_turn_id=turn_key
-            AND status IN ('doing','todo','needs-you','blocked');
-    END IF;
-    IF task_key IS NULL THEN
-        IF card ? 'workspace_action' OR card->>'kind' IN ('project-relation','group-bootstrap','agent-approval','execution-route') THEN
-            card := card || '{"decision_only":true}'::jsonb;
-        END IF;
-        task_key := replace(gen_random_uuid()::text,'-','');
-        INSERT INTO items(user_id,id,bot_id,session_id,source_turn_id,title,status)
-            VALUES(owner_id,task_key,pai,NEW.session_id,turn_key,left(coalesce(nullif(card->>'title',''),'待确认事项'),120),'doing');
-        IF worker IS NOT NULL THEN
-            UPDATE workers SET task_id=task_key WHERE user_id=owner_id AND id=worker AND session_id=NEW.session_id AND task_id IS NULL;
-        END IF;
-    END IF;
-    NEW.question_card := card || jsonb_build_object('task_id',task_key,'activity_id',NEW.id);
-    IF NEW.execution_route IS NOT NULL THEN
-        NEW.execution_route := NEW.execution_route || jsonb_build_object('task_id',task_key,'activity_id',NEW.id);
-    END IF;
-    RETURN NEW;
-END $$;
-CREATE TRIGGER bind_decision_activity BEFORE INSERT ON session_messages
-    FOR EACH ROW EXECUTE FUNCTION bind_decision_activity();
 
-CREATE FUNCTION publish_decision_activity() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE owner_id text; task_key text := NEW.question_card->>'task_id';
+CREATE INDEX sessions_visible_recent ON bot_sessions(user_id,bot_id,last_message_at DESC,id)
+    WHERE activated_at IS NOT NULL;
+CREATE INDEX pending_decisions ON session_messages(session_id,id)
+    WHERE card_status IS NULL AND question_card IS NOT NULL;
+
+-- Visibility is a write-side invariant. Only an attachment-only draft
+-- can become hidden again, after successful deletion of its last file.
+CREATE FUNCTION activate_session() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE session_key text;
 BEGIN
-    IF task_key IS NULL OR NEW.question_card->>'kind' IN ('bot-collaboration','item-decision') THEN RETURN NEW; END IF;
-    SELECT user_id INTO owner_id FROM bot_sessions WHERE id=NEW.session_id;
-    UPDATE items SET updated_at=clock_timestamp(),
-        status=CASE WHEN NEW.card_status IS NOT NULL AND NEW.question_card->>'decision_only'='true'
-            AND (NEW.question_card->>'kind'<>'execution-route' OR NEW.card_status='canceled')
-            AND NOT EXISTS(SELECT FROM session_messages m WHERE m.question_card->>'task_id'=task_key AND m.card_status IS NULL AND m.question_card->>'kind'<>'bot-collaboration')
-            AND status='doing' AND NOT EXISTS(SELECT FROM workers WHERE task_id=task_key AND user_id=owner_id)
-            AND NOT EXISTS(SELECT FROM bot_collaborations WHERE task_id=task_key AND user_id=owner_id)
-            THEN CASE WHEN NEW.card_status IN ('confirmed','allowed') THEN 'done' ELSE 'canceled' END ELSE status END
-        WHERE user_id=owner_id AND id=task_key;
-    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-        VALUES('question.updated',owner_id,'session',NEW.session_id,jsonb_build_object(
-            'task_id',task_key,'activity_id',NEW.id,'status',coalesce(NEW.card_status,'needs-you')));
-    IF NEW.question_card->>'kind'='agent-approval' THEN
-        UPDATE bot_sessions SET needs_you=skiff_session_pending(id),updated_at=clock_timestamp()
-            WHERE id=NEW.session_id;
+    IF TG_TABLE_NAME='session_attachments' THEN
+        IF TG_OP='INSERT' THEN
+            UPDATE bot_sessions SET activated_at=now(),attachment_only=true
+             WHERE id=NEW.session_id AND activated_at IS NULL;
+        ELSE
+            UPDATE bot_sessions SET activated_at=NULL,attachment_only=false
+             WHERE id=OLD.session_id AND attachment_only AND NOT EXISTS
+               (SELECT FROM session_attachments WHERE session_id=OLD.session_id);
+        END IF;
+        RETURN NULL;
     END IF;
-    RETURN NEW;
+    IF TG_TABLE_NAME='bot_sessions' THEN
+        NEW.activated_at := coalesce(NEW.activated_at,now());
+        NEW.attachment_only := false;
+        RETURN NEW;
+    ELSIF TG_TABLE_NAME='user_notifications' THEN
+        session_key := NEW.resource_id;
+    ELSE
+        session_key := NEW.session_id;
+    END IF;
+    UPDATE bot_sessions SET activated_at=coalesce(activated_at,now()),attachment_only=false
+     WHERE id=session_key AND (activated_at IS NULL OR attachment_only);
+    RETURN NULL;
 END $$;
-CREATE TRIGGER publish_decision_activity AFTER INSERT OR UPDATE OF card_status ON session_messages
-    FOR EACH ROW WHEN (NEW.question_card IS NOT NULL) EXECUTE FUNCTION publish_decision_activity();
+
+CREATE TRIGGER activate_session BEFORE UPDATE OF title,source_bot_id,connector_id ON bot_sessions
+    FOR EACH ROW WHEN ((NEW.activated_at IS NULL OR NEW.attachment_only) AND
+        (NEW.title,NEW.source_bot_id,NEW.connector_id) IS DISTINCT FROM (OLD.title,OLD.source_bot_id,OLD.connector_id)) EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT OR DELETE ON session_attachments FOR EACH ROW EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON user_notifications FOR EACH ROW WHEN (NEW.resource_type='session') EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON session_messages FOR EACH ROW EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON workers FOR EACH ROW EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON scheduled_tasks FOR EACH ROW EXECUTE FUNCTION activate_session();
+CREATE TRIGGER activate_session AFTER INSERT ON bot_webhook_event_sessions FOR EACH ROW EXECUTE FUNCTION activate_session();

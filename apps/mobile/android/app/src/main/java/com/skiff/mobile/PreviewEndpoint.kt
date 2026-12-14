@@ -519,12 +519,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         )
         fun workspaceActionMessage(proposalId: String, action: String, targetId: String, summary: String, members: List<String>) =
             Message("assistant", "", id = "m-$proposalId", question_card = QuestionCard(
-                kind = "worker-decision", title = t("确认工作台配置", "Confirm workspace configuration"),
+                kind = "workspace-action", title = t("确认工作台配置", "Confirm workspace configuration"),
                 name = "", description = summary, fields = emptyList(),
-                worker_decision = WorkerDecision(proposalId, proposalId, "decision",
-                    t("确认工作台配置", "Confirm workspace configuration"), summary,
-                    options = listOf(WorkerDecisionOption("confirm", t("确认", "Confirm"), "primary"),
-                        WorkerDecisionOption("cancel", t("取消", "Cancel")))),
                 workspace_action = WorkspaceAction(proposalId, action, targetId, members)
             ))
         val stage2Session = Conversation(
@@ -670,8 +666,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     it.question_card?.worker_decision?.worker_id == workerId }) return@map session
             val messages = session.messages.map { message ->
                 message.copy(workers = settleWorkers(message.workers),
-                    card_status = if (message.isPendingCard && message.question_card?.workspace_action == null &&
-                        message.question_card?.worker_decision?.worker_id == workerId)
+                    card_status = if (message.isPendingCard && message.question_card?.kind == "worker-decision" &&
+                        message.question_card.worker_decision?.worker_id == workerId)
                         "canceled" else message.card_status)
             }
             val workers = settleWorkers(session.workers)

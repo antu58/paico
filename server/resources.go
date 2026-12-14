@@ -186,7 +186,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			exec(ctx, t, "INSERT INTO items(user_id,id,project_id,title,description,status,decision,question_card) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", p.UserID, key, i.nullable("project_id"), required(i.str("title")), i.raw("description"), i.def("status", "todo"), i.raw("decision"), validatedQuestion(i))
-			a.syncItemSession(ctx, t, p, key, "")
+			a.syncItemSession(ctx, t, p, key, "", "")
 		})
 	}
 	q, args := a.listQuery(r, t, key)
@@ -221,9 +221,11 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				return
 			}
 			require(t == "items", 404, "not found")
+			var activity string
 			if i["decision"] != nil {
+				activity = safeID(i.str("activity_id"))
 				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-                WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, safeID(i.str("activity_id"))), 409, "item decision no longer active")
+                WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, activity), 409, "item decision no longer active")
 			}
 			for _, f := range []string{"title", "description", "status", "decision", "project_id", "question_card"} {
 				if _, ok := i[f]; !ok {
@@ -241,7 +243,7 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				}
 				exec(ctx, tx, "UPDATE items SET "+f+"=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, value)
 			}
-			a.syncItemSession(ctx, tx, p, key, "")
+			a.syncItemSession(ctx, tx, p, key, "", activity)
 		})
 	}
 	q, args := a.listQuery(r, t, key)
@@ -398,6 +400,15 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 			a.syncProjectMemory(ctx, tx, p.UserID, code)
 		default:
 			changed(ctx, tx, "DELETE FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key)
+			if t == "items" {
+				var cards []struct{ ID, Session string }
+				must(json.Unmarshal(many(ctx, tx, `SELECT m.id,m.session_id AS session FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+					WHERE s.user_id=$1 AND m.item_id=$2 AND m.card_status IS NULL FOR UPDATE OF m`, p.UserID, key), &cards))
+				for _, card := range cards {
+					changed(ctx, tx, "UPDATE session_messages SET card_status='expired' WHERE session_id=$1 AND id=$2 AND card_status IS NULL", card.Session, card.ID)
+					refreshSessionNeedsYou(ctx, tx, p.UserID, card.Session)
+				}
+			}
 		}
 	})
 	func() {

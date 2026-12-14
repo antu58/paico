@@ -133,24 +133,3 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 	// originally came from another channel.
 	call.WorkspaceWriteMode = "direct"
 }
-
-func workspaceWriteTool(tool string) bool {
-	switch tool {
-	case "create_pai", "update_self_profile", "create_project", "update_project", "propose_project_relation",
-		"install_recommended_skill", "create_schedule", "update_schedule", "delete_schedule",
-		"create_event_subscription", "update_event_subscription", "delete_event_subscription",
-		"mount_skill", "unmount_skill", "create_skill", "update_skill", "delete_skill",
-		"rename_device", "set_device_defaults", "disable_device_agent",
-		"rename_session", "close_session", "create_project_group", "move_project_to_group", "update_project_node_relation":
-		return true
-	}
-	return false
-}
-
-func (a *app) authorizeWorkspaceWrite(ctx context.Context, call callContext, tool string) {
-	if !workspaceWriteTool(tool) {
-		return
-	}
-	mode := call.workspaceMode()
-	require(a.owner(ctx, a.db, call.Actor) && (mode == "direct" || (mode == "self_skills" && (tool == "mount_skill" || tool == "unmount_skill"))), 403, "当前来源无权修改工作台配置")
-}

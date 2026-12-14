@@ -898,11 +898,11 @@ export function BotView({
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
                           lang={lang} select={selectSession} cancel={cancelCollaboration}/>
                       : text.trim() ? <Markdown content={text} /> : null}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&!m.question_card?.workspace_action&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
-                    {m.question_card?.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={disabled||Boolean(running)||!session.needs_you}
                       submit={(choice,onError)=>mutate({...ref,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
-                    {m.question_card?.kind==="worker-decision" && !m.question_card.workspace_action && m.question_card.worker_decision && !m.card_status &&
+                    {m.question_card?.kind==="worker-decision" && m.question_card.worker_decision && !m.card_status &&
                       <WorkerDecisionQuestion key={m.question_card.worker_decision.question_id}
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={disabled || Boolean(running)}

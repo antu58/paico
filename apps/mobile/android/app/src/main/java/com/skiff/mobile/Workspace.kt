@@ -482,7 +482,7 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
             }, row.obj("selections"), row.obj("relation")?.let(ProjectRelationProposal::from),
             row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
             row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
-            row.obj("workspace_action")?.takeIf { it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
+            row.obj("workspace_action")?.takeIf { row.str("kind") == "workspace-action" && it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
             row.str("task_id").ifBlank { null }, row.str("activity_id").ifBlank { null }, row.str("approval_id").ifBlank { null },
             row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null })
     }
@@ -582,15 +582,15 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val canManageQueue get() = role == "user" && status == "queued" && !managedByCollaboration
     val canRetryDelivery get() = status == "failed" && !managedByCollaboration
     val isPendingCard get() = question_card?.kind != "bot-collaboration" &&
-        (card_status == null || (card_status == "pending" && (question_card?.kind == "worker-decision" || question_card?.workspace_action != null))) &&
+        (card_status == null || (card_status == "pending" && (question_card?.kind == "worker-decision" || question_card?.kind == "workspace-action"))) &&
         (execution_route != null || question_card != null || item_id != null)
     internal fun settleDecision(task: String, activity: String, status: String): Message {
         if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
         val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
         return if (status in terminal) copy(card_status = status) else this
     }
-    val pendingWorkspaceAction get() = isPendingCard && question_card?.workspace_action != null
-    val pendingWorkerDecision get() = isPendingCard && question_card?.workspace_action == null && question_card?.worker_decision?.actionable == true
+    val pendingWorkspaceAction get() = isPendingCard && question_card?.kind == "workspace-action" && question_card.workspace_action != null
+    val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
     fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card,
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
@@ -928,7 +928,7 @@ class Repository(
         objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields(input).apply { addProperty("confirm", true) })
     suspend fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val decision = requireNotNull(message.question_card?.worker_decision)
-        require(message.question_card?.workspace_action == null)
+        require(message.question_card?.kind == "worker-decision")
         request("/sessions/${enc(sessionId)}/worker-decision", "POST", message.decisionFields(decision.submission(optionId, customInput)))
     }
     suspend fun answerWorkspaceAction(sessionId: String, message: Message, choice: String): JsonObject {

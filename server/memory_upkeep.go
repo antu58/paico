@@ -322,6 +322,7 @@ func (a *app) claimMemoryUpkeep(ctx context.Context, c upkeepConfig, user, bot s
 			payload["memory_append_only"] = points[0].WorkerReceipt
 			attempt.call.MemorySaveResult = &memorySaveResult{points: points}
 		}
+		attempt.call.issueTools(payload)
 		exec(ctx, t, `INSERT INTO bot_memory_upkeep_leases(user_id,bot_id,turn_id,expires_at) VALUES($1,$2,$3,$4)
 			ON CONFLICT(user_id,bot_id) DO UPDATE SET turn_id=excluded.turn_id,expires_at=excluded.expires_at`, user, bot, turn, p.Expires)
 		claim = upkeepClaimed

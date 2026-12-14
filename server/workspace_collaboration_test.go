@@ -163,16 +163,16 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 		}
 	}
 	check(first, "queued", false)
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET needs_you=true WHERE id=$1", target)
+	f.attention(target, true)
 	beforeStart := delta(first)
 	check(beforeStart, "waiting_user", true)
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET needs_you=false WHERE id=$1", target)
+	f.attention(target, false)
 	first = delta(beforeStart)
 	check(first, "queued", false)
 	f.claim()
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET needs_you=true WHERE id=$1", target)
+	f.attention(target, true)
 	waiting := delta(first)
 	check(waiting, "waiting_user", true)
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET needs_you=false WHERE id=$1", target)
+	f.attention(target, false)
 	check(delta(waiting), "running", false)
 }

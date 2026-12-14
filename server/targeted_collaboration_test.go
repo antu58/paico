@@ -83,7 +83,10 @@ func TestTargetedCollaborationCancelPreservesSessionAndOtherOrders(t *testing.T)
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
 		assignWorkerCollaboration(f.ctx, t, f.p.UserID, derived, []dispatchOrigin{{Session: session, Turn: j.Turn}})
 	})
-	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, derived, id())
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, derived, id())
+		syncWorker(f.ctx, t, f.p.UserID, derived)
+	})
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user'`, first)
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='queued'`, second)
 	f.tool(f.sender, "cancel_collaboration", map[string]any{"collaboration_id": third}, 200)

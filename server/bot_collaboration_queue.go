@@ -175,6 +175,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		exec(ctx, t, `UPDATE bot_collaboration_turns SET turn_id=$3 WHERE user_id=$1 AND id=$2`, user, j.ID, j.Turn)
 		if j.Kind == "request" {
 			exec(ctx, t, `UPDATE bot_collaborations SET status='running',started_at=coalesce(started_at,now()),updated_at=now(),fallback_summary=NULL WHERE user_id=$1 AND id=$2`, user, j.Collaboration)
+			syncCollaboration(ctx, t, user, j.Collaboration, orderChange)
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,created_at,queue_input)
 				VALUES($1,$2,'user',$3,'sending',$4,clock_timestamp(),jsonb_build_object('source',jsonb_build_object('kind','collaboration','collaboration_id',$5::text)))
 				ON CONFLICT(id) DO UPDATE SET status='sending',turn_id=excluded.turn_id,error='' WHERE session_messages.session_id=excluded.session_id`, j.ID, j.Session, j.Body, j.Turn, j.Collaboration)

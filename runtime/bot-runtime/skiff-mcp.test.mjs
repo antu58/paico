@@ -14,7 +14,7 @@ import { redactor } from "./cloud-agents.mjs";
 const listen=async server=>{server.listen(0,"127.0.0.1");await once(server,"listening");return "http://127.0.0.1:"+server.address().port};
 const close=server=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections()});
 const userA="a".repeat(32),userB="b".repeat(32),bot="c".repeat(32),tokenA="1".repeat(64),tokenB="2".repeat(64);
-const body=(user=userA,token=tokenA,extra={})=>({user_id:user,bot_id:bot,session_key:"d".repeat(64),turn_id:"e".repeat(32),permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",token,...extra});
+const body=(user=userA,token=tokenA,extra={})=>({user_id:user,bot_id:bot,session_key:"d".repeat(64),turn_id:"e".repeat(32),permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",token,allowed_tools:["lookup_bots","lookup_projects","lookup_nodes","dispatch_worker","search_workspace","send_to_bot","forward_to_session","list_collaborations","cancel_collaboration"],...extra});
 
 const json=(res,status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value))};
 const readBody=async req=>{const chunks=[];for await(const chunk of req)chunks.push(chunk);return chunks.length?JSON.parse(Buffer.concat(chunks)):{}};
@@ -54,7 +54,8 @@ const routes={
   sessions:"rename:rename_session close:close_session",
   connectors:"list:list_connectors send:send_connector_message",
 };
-const owner={permission:"plain_chat",rootOrigin:"owner_workbench",workspaceWriteMode:"direct",ownerMemoryWrite:true,taskWriteAllowed:true};
+const backendNames=Object.values(routes).flatMap(row=>row.split(" ").map(pair=>pair.split(":")[1]));
+const ownerNames=backendNames.filter(n=>!["remember_fact","forget_fact","demote_fact","list_agents","create_pai","list_connectors","send_connector_message","reply_collaboration","update_collaboration_progress"].includes(n)).concat("search_workspace");
 const schemas=grant=>Object.fromEntries(allowedTools(grant).map(t=>[t.name,t.inputSchema]));
 const actions=(listing,name)=>listing[name]?.properties.action?.enum??[];
 const all=(name)=>routes[name].split(" ").map(x=>x.split(":")[0]);
@@ -88,7 +89,7 @@ test("private topics and archive reads stop at the audience boundary, even with 
       [{background:true,workspace_write_mode:"self_skills"},false],
       [{background:true,owner_worker_memory_save:true},false],
     ]){
-      const grant=mcp.issueGrant(body(userA,tokenA,{owner_memory_write:true,...extra}));
+      const grant=mcp.issueGrant(body(userA,tokenA,{owner_memory_write:true,...extra,allowed_tools:allowed?["list_memory_topics","read_memory_topic"]:[]}));
       const listed=(await rpc(mcp.url,grant,"tools/list")).body.result.tools;
       const actions=listed.find(t=>t.name==="memory")?.inputSchema.properties.action.enum||[];
       for(const args of [{action:"list_topics"},{action:"read_topic",topic:"archive-2026-12"}]){
@@ -106,7 +107,7 @@ test("device verification grants, workspace and system prompt agree on append-on
   try{
     await mkdir(join(dir,"bot-workspace"));
     await syncBotContext(payload,{dir,ensureDescendant:async(root,name)=>join(root,name),checkedWrite:writeFile});
-    const tools=allowedTools({permission:"memory_upkeep",rootOrigin:"memory_upkeep",background:true,memoryAppendOnly:true,sessionTitleWrite:true});
+    const tools=allowedTools({allowed_tools:["list_memory_topics","read_memory_topic","remember_fact"],permission:"memory_upkeep",rootOrigin:"memory_upkeep",background:true,memoryAppendOnly:true,sessionTitleWrite:true});
     const instructions=botTurnRules(payload)+await readFile(join(dir,"bot-workspace","AGENTS.md"),"utf8")+JSON.stringify(tools);
     assert.match(instructions,/remember/);assert.match(instructions,/save_id/);
     assert.doesNotMatch(instructions,/forget|demote|replace_topic|update_session_title|correct or archive|删除|更正|退役|遗忘/);
@@ -114,7 +115,7 @@ test("device verification grants, workspace and system prompt agree on append-on
 });
 test("owner listings fit the byte budget and expose only contextual actions",()=>{
   for(const isSecretary of [false,true])for(const hasConnectors of [false,true]){
-    const grant={...owner,isSecretary,hasConnectors};
+    const grant={allowed_tools:[...ownerNames,...(isSecretary?["create_pai"]:[]),...(hasConnectors?["list_connectors","send_connector_message"]:[])]};
     const tools=allowedTools(grant),listing=schemas(grant);
     assert.equal(tools.length,hasConnectors?13:12);
     assert.ok(Buffer.byteLength(JSON.stringify({jsonrpc:"2.0",id:1,result:{tools}}))<=(isSecretary?27834:26862)*.35);
@@ -135,52 +136,24 @@ test("owner listings fit the byte budget and expose only contextual actions",()=
     for(const status of ["planned","in_progress","doing"])
       assert.ok(listing.project_tasks.properties.status.enum.includes(status));
   }
-  assert.deepEqual(actions(schemas({...owner,hasReceivedCollaborations:true}),"collaborations"),all("collaborations"));
+  assert.deepEqual(actions(schemas({allowed_tools:[...ownerNames,"reply_collaboration","update_collaboration_progress"]}),"collaborations"),all("collaborations"));
 });
-test("grant matrix narrows both actions and their parameter fields",()=>{
-  const read=["list_topics","read_topic"];
-  const receiptCheck=schemas({permission:"memory_upkeep",rootOrigin:"memory_upkeep",background:true,memoryAppendOnly:true});
-  assert.deepEqual(actions(receiptCheck,"memory"),[...read,"remember"]);assert.ok(!("replace_topic" in receiptCheck.memory.properties));
-  for(const rootOrigin of [undefined,"external_im","external_webhook","schedule","business_event","memory_upkeep"]){
-    for(const workspaceWriteMode of ["direct","self_skills"]){
-      const s=schemas({...owner,rootOrigin,workspaceWriteMode,isSecretary:true});
-      assert.ok(!s.memory);assert.deepEqual(actions(s,"skills"),["list_mounted","list_recommended"]);
-      assert.deepEqual(actions(s,"projects"),["list"]);assert.deepEqual(actions(s,"project_tasks"),["list"]);assert.deepEqual(actions(s,"pais"),["list"]);assert.ok(!s.sessions);
-    }
+test("absent or malformed Core grants fail closed and a single action never exposes sibling fields",()=>{
+  const hints={permission:"plain_chat",rootOrigin:"owner_workbench",workspaceWriteMode:"direct",isSecretary:true,taskWriteAllowed:true};
+  for(const allowed_tools of [undefined,null,{},["lookup_nodes",null],"lookup_nodes",[],["__proto__","toString","devices"]]){
+    const grant={...hints,allowed_tools};
+    assert.deepEqual(schemas(grant),{});
+    assert.equal(authorizeTool(grant,"devices",{action:"list"}),false);
   }
-  for(const flag of [{project:"p"},{im:true},{external:true},{background:true},{searchRestricted:true}]){
-    const s=schemas({...owner,...flag});assert.ok(!s.search_workspace);assert.deepEqual(actions(s,"memory"),flag.searchRestricted?read:[]);
-  }
-  const self=schemas({...owner,workspaceWriteMode:"self_skills",background:true});
-  assert.deepEqual(actions(self,"skills"),["list_mounted","list_recommended","list_library","mount","unmount"]);
-  assert.deepEqual(actions(self,"projects"),["list","list_nodes"]);assert.deepEqual(actions(self,"project_tasks"),all("project_tasks"));
-  assert.deepEqual(actions(self,"collaborations"),all("collaborations"));assert.ok(!self.sessions);
-  assert.deepEqual(actions(schemas({...owner,workspaceWriteMode:"none",background:true}),"project_tasks"),all("project_tasks"));
-  assert.deepEqual(actions(schemas({...owner,taskWriteAllowed:false}),"project_tasks"),["list"]);
-  const im=schemas({...owner,external:true,im:true,hasReceivedCollaborations:true});
-  assert.deepEqual(actions(im,"connectors"),all("connectors"));assert.deepEqual(actions(im,"device_tasks"),all("device_tasks"));
-  assert.deepEqual(actions(im,"collaborations"),["send","forward","list","cancel"]);assert.deepEqual(actions(im,"project_tasks"),["list"]);assert.ok(!im.schedules&&!im.sessions);
-  for(const webhookPermission of ["analyze_only","auto_dispatch"]){
-    const s=schemas({...owner,external:true,webhookPermission,hasConnectors:true,hasReceivedCollaborations:true});
-    assert.ok(!s.memory);assert.ok(s.webhook_needs_attention&&!s.connectors&&!s.event_subscriptions);
-    assert.deepEqual(actions(s,"device_tasks"),webhookPermission==="auto_dispatch"?["dispatch"]:[]);
-    assert.deepEqual(actions(s,"collaborations"),webhookPermission==="auto_dispatch"?["send","forward"]:[]);
-    if(s.device_tasks)assert.ok(!("worker_id" in s.device_tasks.properties));
-    assert.deepEqual(Object.keys(s.projects.properties).sort(),["action","code","query"]);
-  }
-  assert.deepEqual(schemas({...owner,permission:"lookup_only"}),{});
-  const ro=schemas({...owner,permission:"read_only",project:"p"});assert.ok(!ro.memory);
-  assert.ok(!ro.devices&&!ro.device_tasks&&!ro.collaborations&&!ro.sessions);assert.deepEqual(actions(ro,"projects"),["list"]);
-  assert.deepEqual(actions(ro,"project_tasks"),["list"]);assert.equal(ro.project_tasks.properties.status.default,"active");assert.ok(!("title" in ro.project_tasks.properties));
-  const full=schemas({...owner,permission:"full"});assert.ok(full.update_item&&!full.webhook_needs_attention&&!full.schedules);
-  assert.ok(actions(full,"devices").includes("list_agents"));assert.deepEqual(actions(full,"memory"),read);
-  for(const sessionTitleWrite of [true,false]){
-    const upkeep={permission:"memory_upkeep",rootOrigin:"memory_upkeep",background:true,sessionTitleWrite};
-    const s=schemas(upkeep);assert.deepEqual(Object.keys(s),sessionTitleWrite?["memory","update_session_title"]:["memory"]);
-    assert.deepEqual(actions(s,"memory"),["list_topics","read_topic","remember","demote","forget"]);assert.ok(!("note" in s.memory.properties));
-    for(const forbidden of [{background:false},{external:true},{im:true},{project:"p"},{webhookPermission:"auto_dispatch"}])assert.deepEqual(schemas({...upkeep,...forbidden}),{});
-  }
-  assert.ok(!("engine" in schemas(owner).device_tasks.properties));
+  const grant={...hints,allowed_tools:["dispatch_worker","list_project_tasks"]};
+  const s=schemas(grant);
+  assert.deepEqual(Object.keys(s),["device_tasks","project_tasks"]);
+  assert.deepEqual(actions(s,"device_tasks"),["dispatch"]);
+  for(const field of ["worker_id","engine"])assert.ok(!(field in s.device_tasks.properties));
+  assert.deepEqual(actions(s,"project_tasks"),["list"]);
+  assert.ok(!("title" in s.project_tasks.properties));
+  assert.equal(authorizeTool(grant,"device_tasks",{action:"cancel"}),false);
+  assert.equal(authorizeTool(grant,"device_tasks",{action:"dispatch",task:"test"}),true);
 });
 test("only a Core-verified owner worker receipt may queue a background save",async()=>{
   const calls=[];
@@ -189,7 +162,7 @@ test("only a Core-verified owner worker receipt may queue a background save",asy
   try{
     const receipt={background:true,root_origin:"owner_workbench",workspace_write_mode:"none",owner_worker_receipt:true,owner_worker_memory_save:true,search_restricted:true};
     for(const [extra,expected] of [[{},true],[{owner_worker_receipt:false},false],[{workspace_write_mode:"direct"},false],[{owner_worker_memory_save:false},false],[{workspace_write_mode:"self_skills"},false],[{root_origin:"schedule"},false],[{root_origin:"external_webhook",webhook_permission:"auto_dispatch"},false],[{external:true,im_connector:true},false],[{project_id:"fixture"},false]]){
-      const grant=mcp.issueGrant(body(userA,tokenA,{...receipt,...extra}));
+      const grant=mcp.issueGrant(body(userA,tokenA,{...receipt,...extra,allowed_tools:expected?["save_memory"]:[]}));
       const tools=(await rpc(mcp.url,grant,"tools/list",{})).body.result.tools;
       const actions=name=>tools.find(t=>t.name===name)?.inputSchema.properties.action.enum||[];
       assert.deepEqual(actions("memory"),expected?["save"]:[]);
@@ -207,8 +180,8 @@ test("every domain action forwards to exactly one Core endpoint; hidden actions 
   const issue=extra=>mcp.issueGrant(body(userA,tokenA,extra));
   const call=async(token,name,args={})=>(await rpc(mcp.url,token,"tools/call",{name,arguments:args})).body.result;
   try{
-    const direct=issue({task_write_allowed:true,is_secretary:true,owner_memory_write:true,has_connectors:true,has_received_collaborations:true});
-    const full=issue({permission:"full"}),upkeep=issue({permission:"memory_upkeep",root_origin:"memory_upkeep",background:true,session_title_write:true});
+    const direct=issue({allowed_tools:backendNames.filter(n=>!["remember_fact","forget_fact","demote_fact"].includes(n)),task_write_allowed:true,is_secretary:true,owner_memory_write:true,has_connectors:true,has_received_collaborations:true});
+    const full=issue({permission:"full",allowed_tools:["list_agents"]}),upkeep=issue({allowed_tools:["remember_fact","forget_fact","demote_fact","update_session_title"],permission:"memory_upkeep",root_origin:"memory_upkeep",background:true,session_title_write:true});
     const examples={
       save_memory:{save_action:"update",note:"短记忆",topic:"release"},read_memory_topic:{topic:"release"},remember_fact:{fact:"先总结",save_id:"5".repeat(32)},demote_fact:{facts:["总结偏好"],topic:"preferences",keep_pointer:true,save_id:"6".repeat(32)},forget_fact:{fact:"先总结",replacement:"先列问题",save_id:"7".repeat(32)},
       propose_project_relation:{relation_action:"link_existing",code:"P-001",context_note:"Laptop /work/p",remember_skipped_location:true},
@@ -380,7 +353,7 @@ test("workspace search advertises and forwards only direct owner turns, and pres
       {webhook_permission:"analyze_only"},{webhook_permission:"auto_dispatch"},
       {background:true},{search_restricted:true},
     ]){
-      const denied=mcp.issueGrant(body(userB,tokenB,scope));
+      const denied=mcp.issueGrant(body(userB,tokenB,{...scope,allowed_tools:[]}));
       const listed=(await rpc(mcp.url,denied,"tools/list")).body.result.tools;
       assert.equal(listed.some(tool=>tool.name===name),false,JSON.stringify(scope));
       const response=(await rpc(mcp.url,denied,"tools/call",{name,arguments:args})).body.result;
@@ -401,8 +374,8 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
   });
   const mcp=await startSkiffMCP({callback:await listen(callback),paths:["/private/runtime"]});
   try{
-    const upkeep=mcp.issueGrant(body(userA,tokenA,{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",background:true}));
-    const owner=mcp.issueGrant(body(userA,tokenA,{owner_memory_write:true}));
+    const upkeep=mcp.issueGrant(body(userA,tokenA,{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",background:true,allowed_tools:["remember_fact","demote_fact","forget_fact","read_memory_topic"]}));
+    const owner=mcp.issueGrant(body(userA,tokenA,{owner_memory_write:true,allowed_tools:["read_memory_topic"]}));
     const external=mcp.issueGrant(body(userA,tokenA,{root_origin:"external_im",workspace_write_mode:"none",im_connector:true,external:true}));
     const call=async (grant,action,args)=>(await rpc(mcp.url,grant,"tools/call",{name:"memory",arguments:{action,...args}})).body.result;
     assert.equal((await call(upkeep,"remember",{fact:engineering})).isError,false);

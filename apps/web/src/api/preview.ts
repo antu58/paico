@@ -28,7 +28,7 @@ import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageA
 import {canonicalAvatarId, ellaAvatarId, unusedAvatar} from "./avatars";
 import {previewChatResources, previewAgentProbes, isReadyAgent, supportedAgents, supportedLevels} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
-import { canHideEmptyChat, emptySession, isActiveWorker, sessionWorkers } from "./sessions";
+import { canHideEmptyChat, emptySession, isActiveWorker, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
 import { executionIntent, previewCreateProject, previewGroup, previewRoute, memberSummary } from "./bootstrap";
 import { currentLanguage } from "../preferences";
@@ -129,8 +129,8 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   const summaryActivity=activity("activity-unlinked","collaboration",t("准备发布摘要","Preparing release summary"),"queued",{task_id:"task-preview-api",activity_id:"activity-unlinked",target_bot_id:"bot-server",target_bot_name:t("项目经理","Project lead")});
   serverTasks[0].activities.push(summaryActivity);
   const card=(id:string,action:"update_skill"|"delete_skill",target_id:string,name:string,members:string[]):Message=>({
-    message_id:id,role:"assistant",content:"",created_at:at,question_card:{kind:"worker-decision",activity_id:id,task_id:action==="update_skill"?"task-preview-config":"task-preview-cleanup",workspace_action:{proposal_id:id,action,target_id,affected_members:members},
-      worker_decision:{worker_id:id,question_id:id,kind:"decision",title:t("确认工作台配置","Confirm workspace configuration"),summary:`「${name}」`,options:[{id:"confirm",label:t("确认","Confirm"),style:"primary"},{id:"cancel",label:t("取消","Cancel")}]}}});
+    message_id:id,role:"assistant",content:"",created_at:at,question_card:{kind:"workspace-action",activity_id:id,task_id:action==="update_skill"?"task-preview-config":"task-preview-cleanup",workspace_action:{proposal_id:id,action,target_id,affected_members:members},
+      title:t("确认工作台配置","Confirm workspace configuration"),description:`「${name}」`}});
   const skill=s.skills.find(v=>v.skill_id==="skill-docs")!;
   const review=s.skills.find(v=>v.skill_id==="skill-review")!;
   skill.name=t("技术文档","Technical writing");review.name=t("代码审查","Code review");
@@ -261,7 +261,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       };
     case "session.delete": {
       const waiting = new Set(s.sessions.find(x=>x.session_id===a.session_id)?.messages
-        .filter(m=>!m.card_status && m.question_card?.kind==="worker-decision"&&!m.question_card.workspace_action)
+        .filter(m=>!m.card_status && m.question_card?.kind==="worker-decision")
         .map(m=>m.question_card!.worker_decision?.worker_id));
       return {
         ...releasePreviewAttachments(s,{session_id:a.session_id}),
@@ -289,7 +289,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "workspace.action.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
-      const message=session?.messages.find(m=>!m.card_status&&m.question_card?.workspace_action?.proposal_id===a.proposal_id);
+      const message=session?.messages.find(m=>matchesWorkspaceAction(m,a));
       const proposal=message?.question_card?.workspace_action;
       if(!session||!proposal)throw new RemoteRequestError("No pending workspace action",409);
       let next=s;
@@ -392,7 +392,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "worker.decision": {
       const session = s.sessions.find(x => x.session_id === a.session_id);
       const message = session?.messages.find(m => !m.card_status && m.question_card?.kind === "worker-decision" &&
-        !m.question_card.workspace_action && m.question_card.worker_decision?.worker_id === a.worker_id &&
+        m.question_card.worker_decision?.worker_id === a.worker_id &&
         m.question_card.worker_decision.question_id === a.question_id);
       const card = message?.question_card?.kind === "worker-decision" ? message.question_card.worker_decision : undefined;
       if (!session || !card) throw Error("No pending task question");
@@ -1090,7 +1090,7 @@ export function createPreviewApi(
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"){
           save({...previous,sessions:previous.sessions.map(chat=>{
             if(chat.session_id!==action.session_id)return chat;
-            const messages=chat.messages.map(m=>m.question_card?.workspace_action?.proposal_id===action.proposal_id?{...m,card_status:"expired" as const}:m);
+            const messages=chat.messages.map(m=>matchesWorkspaceAction(m,action)?{...m,card_status:"expired" as const}:m);
             return {...chat,messages,needs_you:needsAttention(messages,previous.items)};
           })});listeners.forEach(listener=>listener());
         }
@@ -1173,7 +1173,7 @@ export function createPreviewApi(
           ...message,
           ...(message.workers ? {workers: message.workers.map(updateSummary)} : {}),
           ...(!message.card_status && message.question_card?.kind === "worker-decision" &&
-            !message.question_card.workspace_action && message.question_card.worker_decision?.worker_id === workerId ? {card_status: "canceled" as const} : {}),
+            message.question_card.worker_decision?.worker_id === workerId ? {card_status: "canceled" as const} : {}),
         }));
         const updated = {...session, messages, workers: session.workers?.map(updateSummary)};
         const active = sessionWorkers(updated, workers).some(w => isActiveWorker(w.status));

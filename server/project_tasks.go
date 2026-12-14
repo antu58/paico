@@ -46,7 +46,7 @@ func taskReference(ctx context.Context, q querier, user string, i input, filter 
 // Activities are a projection of the existing execution records, not a second
 // lifecycle. Terminal linked activities remain visible as recent history.
 const taskActivities = `SELECT w.id,w.project_id,w.task_id,w.bot_id,w.session_id,'device_run' AS activity_type,w.status,
-	coalesce(nullif(w.log_summary,''),nullif(w.task_description,''),nullif(w.task_title,''),w.task) AS summary,
+	coalesce(nullif(w.log_summary,''),nullif(w.task_description,''),w.task_title) AS summary,
 	w.node_id,n.name AS node_name,n.alias AS node_alias,NULL::text AS target_bot_id,NULL::text AS target_bot_name,w.updated_at
 	FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1
 	UNION ALL SELECT c.id,c.project_id,c.task_id,c.from_bot_id,c.origin_session_id,'collaboration',c.status,
@@ -93,22 +93,6 @@ func taskStatusFilter(status string) string {
 	}
 }
 
-func (a *app) sanitizeTaskActivities(rows json.RawMessage) json.RawMessage {
-	var tasks []map[string]json.RawMessage
-	must(json.Unmarshal(rows, &tasks))
-	for _, task := range tasks {
-		var activities []map[string]json.RawMessage
-		must(json.Unmarshal(task["activities"], &activities))
-		for _, activity := range activities {
-			var summary string
-			must(json.Unmarshal(activity["summary"], &summary))
-			activity["summary"] = mustJSON(a.collaborationSummary(summary, 1200))
-		}
-		task["activities"] = mustJSON(activities)
-	}
-	return mustJSON(tasks)
-}
-
 func (a *app) projectTasks(ctx context.Context, q querier, user, project, bot, session, status string) json.RawMessage {
 	return a.filteredTasks(ctx, q, user, project, bot, session, status, "")
 }
@@ -119,16 +103,12 @@ func (a *app) filteredTasks(ctx context.Context, q querier, user, project, bot, 
 			safeID(key)
 		}
 	}
-	return a.sanitizeTaskActivities(many(ctx, q, taskSelect+` AND ($2='' OR i.project_id=$2) AND ($3='' OR i.bot_id=$3)
-	 AND ($4='' OR i.session_id=$4) AND ($5='' OR i.id=$5 OR i.code=$5)`+taskStatusFilter(status)+` ORDER BY i.updated_at DESC,i.id`, user, project, bot, session, ref))
+	return many(ctx, q, taskSelect+` AND ($2='' OR i.project_id=$2) AND ($3='' OR i.bot_id=$3)
+	 AND ($4='' OR i.session_id=$4) AND ($5='' OR i.id=$5 OR i.code=$5)`+taskStatusFilter(status)+` ORDER BY i.updated_at DESC,i.id`, user, project, bot, session, ref)
 }
 
 func (a *app) taskRow(ctx context.Context, q querier, user, key string) json.RawMessage {
-	rows := a.sanitizeTaskActivities(many(ctx, q, taskSelect+" AND i.id=$2", user, key))
-	var records []json.RawMessage
-	must(json.Unmarshal(rows, &records))
-	require(len(records) == 1, 404, "task not found")
-	return records[0]
+	return one(ctx, q, taskSelect+" AND i.id=$2", user, key)
 }
 
 func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +178,9 @@ func taskText(a *app, i input, key string, limit int) string {
 	var s string
 	scheduleString(i, key, &s)
 	require(len([]rune(s)) <= limit, 400, "task "+key+" too long")
+	if key == "summary" {
+		return a.collaborationSummary(a.connectorText(s, ""), 1200)
+	}
 	return a.connectorText(s, "")
 }
 
@@ -205,7 +188,7 @@ func (a *app) insertTask(ctx context.Context, t *sql.Tx, user, project, bot, ses
 	scheduleString(i, "status", &status)
 	require(status == "planned" || status == "doing", 400, "invalid initial task status")
 	key := id()
-	// Only a task established by this turn can receive its subsequent approval.
+
 	exec(ctx, t, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,summary,status,source_turn_id)
         VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8,$9,(SELECT active_turn_id FROM bot_sessions WHERE user_id=$1 AND bot_id=$4 AND id=$5))`, user, key, project, bot, session,
 		required(taskText(a, i, "title", 120)), taskText(a, i, "description", 8000), taskText(a, i, "summary", 4000), status)

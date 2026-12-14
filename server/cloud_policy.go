@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -127,7 +129,7 @@ func (a *app) personalWorkerReady(ctx context.Context, q querier, user, engine s
 // The platform's registration and quota probes must never stand in for a
 // personal login. Keep legacy node readers in sync with the execution default.
 func (a *app) projectSelection(ctx context.Context, q querier, user string, row map[string]json.RawMessage) {
-	if a.cloudPolicy.Load() == nil || string(row["node_id"]) != `"cloud"` {
+	if string(row["node_id"]) != `"cloud"` {
 		return
 	}
 	var p cliPreferences
@@ -154,8 +156,8 @@ func (a *app) projectSelection(ctx context.Context, q querier, user string, row 
 	if ready {
 		row["engines"] = mustJSON([]string{d.Engine})
 	}
-	var agentID string
-	must(q.QueryRowContext(ctx, "SELECT md5($1::text||':cloud:'||$2::text)", user, d.Engine).Scan(&agentID))
+	// Non-security identifier, byte-compatible with the historical PG projection.
+	agentID := fmt.Sprintf("%x", md5.Sum([]byte(user+":cloud:"+d.Engine)))
 	row["agents"] = mustJSON([]map[string]any{{
 		"id": agentID, "engine": d.Engine, "name": externalAgentNames[d.Engine],
 		"command": "", "auth_status": "not_required", "enabled": true, "ready": ready,

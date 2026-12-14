@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -107,6 +108,10 @@ func (f *collaborationFixture) fact(query string, args ...any) {
 	}
 }
 
+func (f *collaborationFixture) attention(session string, waiting bool) {
+	tx(f.ctx, f.a.db, func(t *sql.Tx) { setSessionAttention(f.ctx, t, f.p.UserID, session, &waiting) })
+}
+
 func (f *collaborationFixture) worker(session, bot, node, status string) string {
 	w := id()
 	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,session_id,status) VALUES($1,$2,$3,$4,$5,'claude','fixture',$6,$7)`, f.p.UserID, w, bot, f.p.Subject, node, session, status)
@@ -123,6 +128,8 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 		t.Fatal(x)
 	}
 	f.fact(`SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.id=$2 WHERE s.id=$1 AND s.source_bot_id=$3 AND s.collaboration_id=$4 AND m.session_id=$5 AND m.question_card->>'kind'='bot-collaboration'`, target, x["origin_message_id"], f.bots[0], key, f.origin)
+	f.fact("SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 HAVING count(*)=1", x["origin_message_id"])
+	f.fact("SELECT FROM event_outbox WHERE type='task.updated' AND resource_id=$1 HAVING count(*)=1", x["task_id"])
 	dependent := f.send(f.sender, f.bots[2], map[string]any{"depends_on_id": key}, 202)
 	if len(dependent["in_flight"].([]any)) != 1 {
 		t.Fatal("same project missing from radar")
@@ -245,14 +252,20 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	if row["worker_id"] != local || row["node_name"] != "Desk" || row["elapsed_seconds"] == nil {
 		t.Fatal(row)
 	}
-	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, local, id())
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, local, id())
+		syncWorker(f.ctx, t, f.p.UserID, local)
+	})
 	f.fact(`SELECT 1 FROM bot_sessions o JOIN session_messages m ON m.session_id=o.id WHERE o.id=$1 AND o.needs_you AND m.id=$2 AND m.question_card->'collaboration'->>'status'='waiting_user' AND m.question_card->'collaboration'->>'target_session_id'=$3`, f.origin, x["origin_message_id"], j.Session)
 	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "等待处理中"}, nil) {
 		t.Fatal("could not close model round")
 	}
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user' AND fallback_summary='等待处理中'`, key)
 	f.send(f.sender, j.Bot, map[string]any{"collaboration_id": key, "body": "补充说明"}, 202)
-	exec(f.ctx, f.a.db, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL WHERE id=$1`, local)
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL WHERE id=$1`, local)
+		syncWorker(f.ctx, t, f.p.UserID, local)
+	})
 	f.fact(`SELECT 1 FROM bot_sessions o JOIN bot_collaborations c ON c.origin_session_id=o.id WHERE o.id=$1 AND NOT o.needs_you AND c.status='running'`, f.origin)
 	j, _ = f.claim()
 	var mu sync.Mutex
@@ -304,8 +317,7 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	waiting := f.worker(f.origin, f.bots[0], "cloud", "queued")
 	qid, proposal, card := id(), id(), id()
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, waiting, qid)
-	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=NULL,status='running',needs_you=true,group_state='{"name":"untouched"}',
-		execution_state='{"task":"untouched"}',bootstrap_state='{"name":"untouched"}',project_relation_state=jsonb_build_object('proposal_id',$2::text,'action','create_and_link','name','pending') WHERE id=$1`, f.origin, proposal)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='running',needs_you=true WHERE id=$1", f.origin)
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant','pending',jsonb_build_object('kind','project-relation','relation',jsonb_build_object('proposal_id',$3::text)))`, card, f.origin, proposal)
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant','confirm',jsonb_build_object('kind','worker-decision','worker_decision',jsonb_build_object('question_id',$3::text,'worker_id',$4::text)))`, id(), f.origin, qid, waiting)
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -373,8 +385,7 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 		t.Fatal("pending cards blocked receipt")
 	}
 	d.runJob(f.ctx, receipt)
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND needs_you AND group_state->>'name'='untouched'
-		AND execution_state->>'task'='untouched' AND bootstrap_state->>'name'='untouched' AND project_relation_state->>'proposal_id'=$2`, f.origin, proposal)
+	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND needs_you", f.origin)
 	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND question_card->'relation'->>'proposal_id'=$2 AND card_status IS NULL)=1`, f.origin, proposal)
 	f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card->'worker_decision'->>'question_id'=$2 AND card_status IS NULL`, f.origin, qid)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, local)
@@ -532,7 +543,11 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	childKey := f.send(receiver, f.bots[2], nil, 202)["collaboration"].(map[string]any)["id"]
 	child, _ := f.claim()
 	worker := f.worker(parent.Session, parent.Bot, "desk", "running")
-	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET execution_state='{"task":"等待确认"}',needs_you=true WHERE id=$1`, parent.Session)
+	pending := id()
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, `INSERT INTO session_messages(id,session_id,role,content,question_card,decision_payload) VALUES($1,$2,'assistant','','{"kind":"execution-route"}','{"task":"等待确认"}')`, pending, parent.Session)
+		refreshSessionNeedsYou(f.ctx, t, f.p.UserID, parent.Session)
+	})
 	d.saveOutcome(parent, chatModelReply{Text: "等待确认后继续"}, nil)
 	f.send(f.sender, parent.Bot, map[string]any{"collaboration_id": key, "body": "请补充核对"}, 202)
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='succeeded',log_summary='节点核对结果' WHERE id=$1`, worker)
@@ -562,13 +577,15 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	d.saveOutcome(retry, chatModelReply{Text: "已收到任务回执"}, nil)
 
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user' AND completed_at IS NULL AND result_summary=''`, key)
-	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND execution_state->>'task'='等待确认'`, parent.Session)
+	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'task'='等待确认')`, parent.Session)
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you`, f.origin)
 	if d.claim(f.ctx) != nil {
 		t.Fatal("follow-up bypassed pending confirmation")
 	}
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET execution_state=NULL WHERE id=$1", parent.Session)
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET needs_you=skiff_session_pending(id) WHERE id=$1", parent.Session)
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		exec(f.ctx, t, "UPDATE session_messages SET decision_payload=NULL,card_status='canceled' WHERE id=$1", pending)
+		refreshSessionNeedsYou(f.ctx, t, f.p.UserID, parent.Session)
+	})
 	follow, _ := f.claim()
 	if follow.Session != parent.Session || follow.Kind != "request" || follow.Body != "请补充核对" {
 		t.Fatal("accepted follow-up was lost after confirmation")

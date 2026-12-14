@@ -58,6 +58,7 @@ import {
   sessionWorkers, isActiveWorker,
   sessionAttentionLabels,
   sidebarSessions,
+  matchesWorkspaceAction,
 } from "./api/sessions";
 import { collapsedSessionSnapshot, reconcileCollapsedSessions, type CollapsedSession } from "./api/collapsedSessions";
 import { BotView, type Mutate } from "./components/BotView";
@@ -850,7 +851,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         // An explicit expired response is authoritative even if a follow-up
         // snapshot is delayed or unavailable.
         if(action.type==="workspace.action.answer"&&e instanceof RemoteRequestError&&e.responseStatus==="expired"&&epoch===authEpoch.current)
-          setState(prev=>prev?{...prev,sessions:prev.sessions.map(s=>s.session_id===action.session_id?{...s,messages:s.messages.map(m=>m.question_card?.workspace_action?.proposal_id===action.proposal_id?{...m,card_status:"expired"}:m)}:s)}:prev);
+          setState(prev=>prev?{...prev,sessions:prev.sessions.map(s=>s.session_id===action.session_id?{...s,messages:s.messages.map(m=>matchesWorkspaceAction(m,action)?{...m,card_status:"expired"}:m)}:s)}:prev);
       }
       if (action.type !== "session.read") {
         const raw = cleanClientError(e,lang);

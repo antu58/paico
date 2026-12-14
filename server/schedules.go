@@ -496,9 +496,8 @@ func (d *scheduleDispatcher) run(ctx context.Context) {
 	}
 }
 
-const scheduleSessionBusy = `bs.status<>'idle' OR bs.active_turn_id IS NOT NULL OR bs.bootstrap_state IS NOT NULL
-	OR bs.group_state IS NOT NULL OR bs.execution_state IS NOT NULL OR bs.project_relation_state IS NOT NULL
-	OR bs.workspace_action_state IS NOT NULL OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=bs.id AND m.status='queued')`
+const scheduleSessionBusy = `bs.status<>'idle' OR bs.active_turn_id IS NOT NULL OR skiff_session_pending(bs.id)
+	OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=bs.id AND m.status='queued')`
 
 func scheduleBoundSessionBusy(ctx context.Context, q querier, s scheduledTask) bool {
 	return s.SessionID != nil && exists(ctx, q, `SELECT 1 FROM bot_sessions bs WHERE bs.id=$1 AND bs.user_id=$2
@@ -633,7 +632,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		externalID = target.ExternalSessionID
 		turn, messageID = id(), id()
 		res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET status='running',chat_engine=COALESCE(chat_engine,$4),active_turn_id=$2,last_message_at=now(),last_message_preview=$3,updated_at=now()
-			WHERE id=$1 AND status='idle' AND deleting_at IS NULL AND group_state IS NULL AND execution_state IS NULL AND project_relation_state IS NULL AND workspace_action_state IS NULL`, session, turn, textPreview(s.Content, 160), target.Engine)
+			WHERE id=$1 AND status='idle' AND deleting_at IS NULL AND NOT skiff_session_pending(id)`, session, turn, textPreview(s.Content, 160), target.Engine)
 		must(err)
 		n, err := res.RowsAffected()
 		must(err)

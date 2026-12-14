@@ -88,7 +88,7 @@ type cloudChatSessionState struct {
 func lockCloudChatSession(ctx context.Context, q querier, p actor, key string) cloudChatSessionState {
 	var s cloudChatSessionState
 	must(q.QueryRowContext(ctx, `SELECT status,active_turn_id IS NOT NULL,
-        bootstrap_state IS NOT NULL OR group_state IS NOT NULL OR execution_state IS NOT NULL OR project_relation_state IS NOT NULL OR workspace_action_state IS NOT NULL
+        EXISTS(SELECT FROM session_messages m WHERE m.session_id=bot_sessions.id AND m.decision_payload IS NOT NULL AND m.card_status IS NULL)
         FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).
 		Scan(&s.Status, &s.ActiveTurn, &s.PendingProposal))
 	return s

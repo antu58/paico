@@ -34,13 +34,13 @@ type projectActiveTask struct {
 
 func (a *app) taskCardText(title, description, task string) (string, string) {
 	description = a.connectorText(firstConfigured(strings.TrimSpace(description), task), "")
-	description = textPreview(strings.Join(strings.Fields(description), " "), 360)
+	description = a.collaborationSummary(description, 360)
 	if strings.TrimSpace(title) == "" {
 		title = description
 	} else {
-		title = strings.Join(strings.Fields(a.connectorText(title, "")), " ")
+		title = a.connectorText(title, "")
 	}
-	title = textPreview(firstConfigured(title, description), 72)
+	title = a.collaborationSummary(firstConfigured(title, description), 72)
 	return title, description
 }
 

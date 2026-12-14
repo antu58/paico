@@ -86,9 +86,11 @@ type actor struct {
 	Expires         time.Time
 }
 type callContext struct {
+	Tools                          *toolFacts
 	Actor                          actor
 	Bot, Permission, Project       string
 	Session, Turn, SourceMessageID string
+	TaskID                         string
 	Until                          time.Time
 	Scheduled                      bool
 	Collaboration                  bool
@@ -737,8 +739,35 @@ func recoverWorkerState(db *sql.DB) error {
 	return recoverWorkerStateContext(context.Background(), db)
 }
 func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false; UPDATE workers SET status='failed',log_summary='server restarted',updated_at=now() WHERE status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND c.started_at IS NULL)")
-	return err
+	t, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer t.Rollback()
+	if _, err = t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false;"); err != nil {
+		return err
+	}
+	rows, err := t.QueryContext(ctx, "UPDATE workers SET status='failed',log_summary='server restarted',updated_at=now() WHERE status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING user_id,id")
+	if err != nil {
+		return err
+	}
+	var failed [][2]string
+	for rows.Next() {
+		var row [2]string
+		if err = rows.Scan(&row[0], &row[1]); err != nil {
+			rows.Close()
+			return err
+		}
+		failed = append(failed, row)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, row := range failed {
+		syncWorker(ctx, t, row[0], row[1])
+	}
+	return t.Commit()
 }
 
 func main() {
@@ -794,12 +823,11 @@ func main() {
 	a.loadCloudPolicy(upkeepCtx)
 	a.refreshBuiltinSkills(upkeepCtx)
 
-	a.recoverPendingRelationCards(upkeepCtx)
 	a.recoverAsyncDeletions(upkeepCtx)
 	// In-flight HTTP turns cannot resume after a server restart. Confirmed
-	// Workers are recovered by the terminal-state trigger below.
+	// Workers are reconciled in the same recovery transaction.
 	a.recoverChatTurns(upkeepCtx)
-	exec(upkeepCtx, db, "UPDATE session_messages SET card_status='expired' WHERE question_card->>'kind'='agent-approval' AND card_status IS NULL")
+	tx(upkeepCtx, db, func(t *sql.Tx) { expireApprovals(upkeepCtx, t, "", "") })
 	a.recoverMemorySaves(upkeepCtx)
 	if err = recoverWorkerStateContext(upkeepCtx, db); err != nil {
 		log.Fatal(err)

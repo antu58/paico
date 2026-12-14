@@ -397,10 +397,13 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND status IN ('queued','running') AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation)
+				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND status IN ('queued','running') AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, a.collaborationSummary(summary, 1200), n.generation)
 				must(err)
 				count, err := res.RowsAffected()
 				must(err)
+				if count > 0 {
+					syncWorker(ctx, t, p.UserID, m.WorkerID)
+				}
 				if count > 0 && !terminal {
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
@@ -463,6 +466,9 @@ func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, 
 	err = rows.Err()
 	rows.Close()
 	must(err)
+	for _, worker := range failed {
+		syncWorker(ctx, t, user, worker)
+	}
 	return failed
 }
 
@@ -605,10 +611,10 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	snapshot := a.cloudAgentSnapshot()
 	rows := cleanTelemetryRows(many(ctx, a.db, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.id='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
  CASE WHEN n.id='cloud' THEN jsonb_build_object('tools',n.metrics->'tools') ELSE n.metrics END AS metrics,
- CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $9::bigint END AS free_bytes,
- COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready AND (n.id<>'cloud' OR na.engine=ANY($6::text[]))),'[]') AS engines,
- COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND (n.id<>'cloud' OR (na.enabled AND na.ready AND na.engine=ANY($6::text[])))),'[]') AS agents
- FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, pq.Array(snapshot.activeEngines()), storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes), func(row map[string]json.RawMessage) {
+ CASE WHEN n.id='cloud' THEN $4::bigint END AS storage_used_bytes, CASE WHEN n.id='cloud' THEN $5::bigint END AS storage_quota_bytes, CASE WHEN n.id='cloud' THEN $6::bigint END AS bot_used_bytes, CASE WHEN n.id='cloud' THEN $7::bigint END AS worker_used_bytes, CASE WHEN n.id='cloud' THEN $8::bigint END AS free_bytes,
+ CASE WHEN n.id='cloud' THEN '[]'::json ELSE COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready),'[]') END AS engines,
+ CASE WHEN n.id='cloud' THEN '[]'::json ELSE COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id),'[]') END AS agents
+ FROM agent_nodes n WHERE n.user_id=$1 AND ($3='' OR EXISTS(SELECT 1 FROM bots b WHERE b.user_id=n.user_id AND b.id=$3 AND b.deleted_at IS NULL)) ORDER BY (n.id='cloud') DESC,n.id`, p.UserID, p.Subject, bot, storage.UsedBytes, storage.QuotaBytes, storage.BotUsedBytes, storage.WorkerUsedBytes, storage.FreeBytes), func(row map[string]json.RawMessage) {
 		cleanNodeRow(row)
 		cleanCloudNodeRow(row, snapshot)
 		if bot != "" || string(row["owned"]) != "true" {
@@ -625,7 +631,7 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, a.agentList(r.Context(), who(r), ""))
 }
 
-type dispatchOrigin struct{ Session, Turn string }
+type dispatchOrigin struct{ Session, Turn, Activity string }
 
 func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission, projectScope string, origins ...dispatchOrigin) protocol.Job {
 	require(permission == "full" || (permission == "plain_chat" && projectScope == "" && a.owner(ctx, a.db, p)), 403, "read-only context cannot submit tasks")
@@ -726,9 +732,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			if permission == "plain_chat" {
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 			} else {
-				changed(ctx, t, "UPDATE bot_sessions SET execution_state=NULL,status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview='任务已提交',unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn)
-				refreshSessionNeedsYou(ctx, t, p.UserID, origin.Session)
-				markSessionCards(ctx, t, origin.Session, "execution_route", "confirmed")
+				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview='任务已提交',unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn)
+				if origin.Activity != "" {
+					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed")
+				}
 			}
 			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant','',clock_timestamp())", message, origin.Session)
 			sessionID, messageID = origin.Session, message
@@ -736,6 +743,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,user_subject,project_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,auth_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''),$17)", p.UserID, job.ID, bot, p.Subject, project, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, job.AuthKind)
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		assignWorkerCollaboration(ctx, t, p.UserID, job.ID, origins)
+		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
 		must(err)
 		for rows.Next() {
@@ -766,6 +774,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			count, err := res.RowsAffected()
 			must(err)
 			if count > 0 {
+				syncWorker(context.WithoutCancel(ctx), t, p.UserID, job.ID)
 				failed = true
 			}
 		})

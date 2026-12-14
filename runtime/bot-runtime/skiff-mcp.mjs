@@ -83,56 +83,9 @@ const singles={
   update_item:["Update an authorized item.",op("update_item","item_id decision",{status:choice("todo","doing","needs-you","done","blocked")},["item_id","status"])],
 };
 
-// Use the same allow-list for discovery and invocation. Hints can narrow
-// actions, never turn an external or background source into owner authority.
-function permitted(g){
-  const plain=g.permission==="plain_chat", full=g.permission==="full", ro=g.permission==="read_only";
-  const webhook=["analyze_only","auto_dispatch"].includes(g.webhookPermission);
-  const internal=!g.external&&!g.im&&!g.project&&!g.webhookPermission;
-  const owner=g.rootOrigin==="owner_workbench"&&internal&&(plain||full);
-  const direct=owner&&g.workspaceWriteMode==="direct"&&!g.background;
-  const self=owner&&g.workspaceWriteMode==="self_skills";
-  const ownerChat=plain&&!g.external&&!g.project&&!g.webhookPermission;
-  const imChat=plain&&g.external&&g.im&&!g.project&&!g.webhookPermission;
-  const received=g.hasReceivedCollaborations===true||(g.hasReceivedCollaborations===undefined&&self);
-  const result=new Set(),add=(...names)=>names.forEach(x=>result.add(x));
-  if(g.permission==="memory_upkeep"&&privateMemory(g)){
-    add(...memoryRead,"remember_fact");if(!g.memoryAppendOnly)add("forget_fact","demote_fact");if(!g.memoryAppendOnly&&g.sessionTitleWrite)add("update_session_title");
-  }
-  if(plain||ro||full){
-    if(privateMemory(g))add(...memoryRead);
-    add("lookup_bots","lookup_projects","list_skills","list_recommended_skills");
-    if(!webhook){
-      if(!ro)add("lookup_nodes","dispatch_worker");
-      if(ro||plain&&!imChat)add("list_schedules");
-      if(full)add("update_item","list_agents");
-      if(full||ro||ownerChat||imChat)add("list_project_tasks");
-      if(ownerChat||imChat){
-        add("forward_to_session","send_to_bot","list_collaborations","cancel_collaboration","list_workers","inspect_worker_progress","cancel_worker");
-        if(ownerChat&&received)add("reply_collaboration","update_collaboration_progress");
-        if(g.hasConnectors===true||g.im===true)add("list_connectors","send_connector_message");
-      }
-      if(plain&&privateMemory(g)&&!g.searchRestricted)add("search_workspace");
-      if(internal&&!ro)add("list_event_subscriptions");
-    }else{
-      if(!ro)add("webhook_needs_attention");
-      if(ro||full||plain&&!g.project)add("list_project_tasks");
-      if(g.webhookPermission==="auto_dispatch"&&!ro){
-        add("lookup_nodes","dispatch_worker");
-        if(plain&&!g.project)add("forward_to_session","send_to_bot");
-      }
-    }
-    if(plain&&owner&&g.workspaceWriteMode==="none"&&g.background&&g.ownerReceipt&&g.ownerWorkerMemorySave)add("save_memory");
-    if(direct||self)add("list_skill_library","list_project_node_relations","mount_skill","unmount_skill");
-    if(owner&&plain&&g.taskWriteAllowed)add("create_project_task","update_project_task");
-    if(direct){
-      add("rename_device","set_device_defaults","disable_device_agent","create_project","update_project","propose_project_relation","create_project_group","move_project_to_group","update_project_node_relation","update_self_profile","create_event_subscription","update_event_subscription","delete_event_subscription","install_recommended_skill","create_skill","update_skill","delete_skill","rename_session","close_session");
-      if(g.isSecretary===true)add("create_pai");
-      if(plain)add("create_schedule","update_schedule","delete_schedule");
-      if(plain&&privateMemory(g)&&g.ownerMemoryWrite&&!g.searchRestricted)add("save_memory");
-    }
-  }
-  return result;
+// Only Core issues grants. Missing/malformed lists expose no operation.
+function grantedNames({allowed_tools}){
+  return new Set(Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
 }
 
 // Different actions may accept different values for a shared field (status,
@@ -143,7 +96,7 @@ function mergeField(old,field){
   return {type:field.type};
 }
 export function allowedTools(grant){
-  const names=permitted(grant),tools=[];
+  const names=grantedNames(grant),tools=[];
   for(const [name,[description,routes]] of Object.entries(domains)){
     const actions=Object.entries(routes).filter(([,op])=>names.has(op.backend));
     if(!actions.length)continue;
@@ -164,7 +117,7 @@ export function allowedTools(grant){
 }
 function resolveCall(grant,name,args){
   if(typeof name!=="string"||!args||typeof args!=="object"||Array.isArray(args))return {error:400,message:"HTTP 400: Invalid tool arguments"};
-  const names=permitted(grant);
+  const names=grantedNames(grant);
   const grouped=Object.hasOwn(domains,name);
   if(grouped){
     const routes=domains[name][1];
@@ -262,9 +215,8 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     const token=randomBytes(32).toString("hex");
     const grant={
       userID:body.user_id,botID:body.bot_id,sessionKey:body.session_key,
-      ...conversationScope(body),isSecretary:body.is_secretary===true,
-      hasConnectors:body.has_connectors===true,hasReceivedCollaborations:body.has_received_collaborations,
-      memoryAppendOnly:body.memory_append_only===true,sessionTitleWrite:body.session_title_write===true,ownerMemoryWrite:body.owner_memory_write===true,ownerWorkerMemorySave:body.owner_worker_memory_save===true,searchRestricted:body.search_restricted===true,taskWriteAllowed:body.task_write_allowed===true,session,revoked:false,activeTurn:null,
+      ...conversationScope(body),allowed_tools:[...grantedNames(body)],
+      memoryAppendOnly:body.memory_append_only===true,session,revoked:false,activeTurn:null,
     };
     grants.set(token,grant);
     return token;

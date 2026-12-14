@@ -1,4 +1,11 @@
-import { type Collaboration, type Message, type Session, type Worker, type WorkerSummary, now } from "./models";
+import { type Collaboration, type DecisionRef, type Message, type Session, type Worker, type WorkerSummary, now } from "./models";
+
+export function matchesWorkspaceAction(message: Message, ref: DecisionRef & { proposal_id: string }): boolean {
+  const card = message.question_card;
+  return !message.card_status && card?.kind === "workspace-action" &&
+    !!ref.task_id && card.task_id === ref.task_id && !!ref.activity_id && card.activity_id === ref.activity_id &&
+    card.workspace_action?.proposal_id === ref.proposal_id;
+}
 
 export const emptySession = (
   session_id: string,
@@ -130,7 +137,7 @@ export function sessionWorkers(session: Session, workers: readonly Worker[]): Wo
     });
   }
   for (const message of session.messages) {
-    const workerId = message.question_card?.workspace_action ? undefined : message.question_card?.worker_decision?.worker_id;
+    const workerId = message.question_card?.kind === "worker-decision" ? message.question_card.worker_decision?.worker_id : undefined;
     if (workerId) ids.add(workerId);
   }
   return [...ids].flatMap(id => {

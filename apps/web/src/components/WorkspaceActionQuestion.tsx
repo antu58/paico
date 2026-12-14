@@ -16,7 +16,7 @@ export function WorkspaceActionQuestion({card, status, state, lang, disabled, su
   const node=state.nodes.find(n=>n.agents.some(a=>a.record_id===action.target_id||a.agent_id===action.target_id));
   const agent=node?.agents.find(a=>a.record_id===action.target_id||a.agent_id===action.target_id);
   const skill=state.skills.find(s=>s.skill_id===action.target_id);
-  const quoted=[...(card.worker_decision?.summary||card.description||"").matchAll(/「([^」]+)」/g)].map(m=>m[1]);
+  const quoted=[...(card.description||"").matchAll(/「([^」]+)」/g)].map(m=>m[1]);
   const target=action.action==="disable_device_agent"
     ? [node?nodeDisplayName(node,lang):quoted[0],agent?.name||agent?.kind||quoted[1]].filter(Boolean).join(" · ")
     : skill?.name||quoted[0];

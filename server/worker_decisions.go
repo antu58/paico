@@ -13,14 +13,16 @@ import (
 
 // Only the node currently assigned to a running worker can suspend it. The
 // question, card and worker transition share one transaction and one ID.
-func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker string, input *protocol.WorkerQuestionPayload, refs ...string) bool {
-	if input == nil || !validID.MatchString(worker) {
+func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker string, question *protocol.WorkerQuestionPayload, refs ...string) bool {
+	if question == nil || !validID.MatchString(worker) {
 		return false
 	}
-	q, ok := protocol.CleanWorkerQuestion(*input)
+	q, ok := protocol.CleanWorkerQuestion(*question)
 	if !ok {
 		return false
 	}
+	q.Title = a.collaborationSummary(q.Title, 120)
+	q.Summary = a.collaborationSummary(q.Summary, 1200)
 	q.QuestionID = id()
 	q.NodeID = node
 	sessionRef := ""
@@ -33,10 +35,10 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		userLock(ctx, t, user)
 		var session sql.NullString
 		var rounds int
-		var path string
-		err := t.QueryRowContext(ctx, `SELECT w.session_id,COALESCE(NULLIF(n.alias, ''), n.name),jsonb_array_length(w.resume_history),w.local_path FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+		var path, task, bot string
+		err := t.QueryRowContext(ctx, `SELECT w.session_id,COALESCE(NULLIF(n.alias, ''), n.name),jsonb_array_length(w.resume_history),w.local_path,coalesce(w.task_id,''),w.bot_id FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			WHERE w.user_id=$1 AND w.id=$2 AND w.node_id=$3 AND w.status IN ('queued','running')
-			AND n.online AND n.connection_id=$4 AND $4<>'' FOR UPDATE OF w`, user, worker, node, generation).Scan(&session, &q.NodeName, &rounds, &path)
+			AND n.online AND n.connection_id=$4 AND $4<>'' FOR UPDATE OF w`, user, worker, node, generation).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot)
 		if err == sql.ErrNoRows {
 			return
 		}
@@ -48,6 +50,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 				summary = "交互确认次数已达上限，任务已自动结束"
 			}
 			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,pending_question=NULL,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef)
+			syncWorker(ctx, t, user, worker)
 			{
 				job := workerJob{Job: protocol.Job{ID: worker, UserID: user, NodeID: node, Path: path}}
 				storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, q.QuestionID, nil)
@@ -55,6 +58,10 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			stored = true
 			terminal = true
 			return
+		}
+		if task == "" {
+			task = a.insertTask(ctx, t, user, "", bot, session.String, "doing", input{"title": mustJSON(textPreview(q.Title, 120))})
+			changed(ctx, t, "UPDATE workers SET task_id=$3 WHERE user_id=$1 AND id=$2 AND task_id IS NULL", user, worker, task)
 		}
 		card := map[string]any{
 			"kind": "worker-decision", "title": q.Title, "description": q.Summary,
@@ -64,8 +71,8 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			}{worker, q},
 		}
 		changed(ctx, t, `UPDATE workers SET status='waiting_user',pending_question=$3,pending_question_id=$4,session_ref=COALESCE(NULLIF($5,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, string(mustJSON(q)), q.QuestionID, sessionRef)
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,question_card,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())`,
-			id(), session.String, q.Summary, string(mustJSON(card)))
+		insertDecision(ctx, t, user, session.String, "", task, id(), q.Summary, card, nil, nil)
+		syncWorker(ctx, t, user, worker)
 		stored = true
 	})
 	if terminal {
@@ -90,12 +97,8 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 	option := firstConfigured(i.str("option_id"), i.str("action"))
 	note := firstConfigured(i.raw("custom_input"), i.raw("note"))
 	require(len(note) <= 4096 && !strings.ContainsRune(note, 0), 400, "invalid custom input")
-	checkDecision(ctx, a.db, session, "worker-decision", qid, i)
-	if worker == qid {
-		require(note == "", 400, "custom input is not allowed")
-		a.answerWorkspaceAction(w, r, p, session, qid, option)
-		return
-	}
+	activity := safeID(i.str("activity_id"))
+	safeID(i.str("task_id"))
 	var job workerJob
 	var cancel bool
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -135,15 +138,10 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		if cancel {
 			cardStatus = "canceled"
 		}
-		res, err := t.ExecContext(ctx, `UPDATE session_messages SET card_status=$3 WHERE session_id=$1 AND question_card->>'kind'='worker-decision'
-			AND question_card->'worker_decision'->>'question_id'=$2 AND card_status IS NULL`, session, qid, cardStatus)
-		must(err)
-		count, err := res.RowsAffected()
-		must(err)
-		require(count == 1, 409, "question card is no longer pending")
-		exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-			SELECT 'message.created',$1,'message',id,jsonb_build_object('operation','update','role','assistant','session_id',$2::text) FROM session_messages
-			WHERE session_id=$2 AND question_card->'worker_decision'->>'question_id'=$3`, p.UserID, session, qid)
+		require(exists(ctx, t, `SELECT FROM session_messages WHERE id=$1 AND session_id=$2 AND card_status IS NULL
+		  AND question_card->>'kind'='worker-decision' AND question_card->>'task_id'=$3
+		  AND question_card#>>'{worker_decision,worker_id}'=$4 AND question_card#>>'{worker_decision,question_id}'=$5 FOR UPDATE`, activity, session, job.TaskID, worker, qid), 409, "question card is no longer pending")
+		settleDecision(ctx, t, p.UserID, session, activity, cardStatus)
 		decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
 		if cancel {
 			cancelWorkerTx(ctx, t, job, session, qid)
@@ -172,6 +170,7 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 		must(err)
 		changed(ctx, t, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
+		syncWorker(ctx, t, p.UserID, worker)
 		storeWorkerCommand(ctx, t, job, protocol.WorkerResume, qid, &decision)
 	})
 	// No socket side effects may escape a transaction that has rolled back.
@@ -192,18 +191,17 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 // before sending anything to the node.
 func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID string) {
 	if session != "" {
-		exec(ctx, t, `WITH canceled AS (
-            UPDATE session_messages SET card_status='canceled'
-            WHERE session_id=$2 AND question_card->>'kind'='worker-decision'
-              AND question_card->'worker_decision'->>'worker_id'=$3 AND card_status IS NULL
-            RETURNING id
-        ) INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT 'message.created',$1,'message',id,jsonb_build_object('operation','update','role','assistant','session_id',$2::text) FROM canceled`, job.UserID, session, job.ID)
+		var activity string
+		err := t.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='worker-decision'
+		  AND question_card#>>'{worker_decision,worker_id}'=$2 AND question_card#>>'{worker_decision,question_id}'=$3 AND card_status IS NULL FOR UPDATE`, session, job.ID, decisionID).Scan(&activity)
+		if err != sql.ErrNoRows {
+			must(err)
+			settleDecision(ctx, t, job.UserID, session, activity, "canceled")
+		}
 	}
 	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question=NULL,pending_question_id=NULL,log_summary='用户取消任务',updated_at=now()
         WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID)
-	// The terminal trigger enqueues cloud cleanup and drops stale resumes.
-	// The session trigger recomputes status and needs_you after the cards.
+	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
 }
 

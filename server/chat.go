@@ -142,8 +142,8 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, result)
 }
 
-// These facts only prune MCP discovery. They are not callback permissions.
-func runtimeToolHints(ctx context.Context, t *sql.Tx, payload map[string]any, user, bot, session, turn string) {
+// Snapshot discovery facts for the grant. Live resource checks still run on callbacks.
+func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, user, bot, session, turn string) {
 	var connectors, received bool
 	must(t.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM connectors WHERE user_id=$1 AND bot_id=$2 AND enabled),
 		EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND to_bot_id=$2 AND status IN `+collaborationActive+`) OR
@@ -179,10 +179,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 	call := callContext{Actor: p, Bot: bot, Permission: permission, Project: project, SourceMessageID: id(), Until: expiry, External: len(external) > 0 && external[0]}
 	call.RootOrigin = call.origin()
 	call.WorkspaceWriteMode = call.workspaceMode()
-	a.callsMu.Lock()
-	a.calls[token] = call
-	a.callsMu.Unlock()
-	defer func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() }()
+
 	skills := json.RawMessage("[]")
 	if permission == "full" && a.owner(ctx, a.db, p) {
 		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both')`, p.UserID, bot)
@@ -199,6 +196,11 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
 		runtimeToolHints(ctx, t, payload, p.UserID, bot, "", "")
 	})
+	call.issueTools(payload)
+	a.callsMu.Lock()
+	a.calls[token] = call
+	a.callsMu.Unlock()
+	defer func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() }()
 	return a.runtimeRequest(ctx, "/chat", payload)
 }
 func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
@@ -229,10 +231,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx = withToolIntent(ctx, call, name, r.Header.Get("X-Skiff-Tool-Operation"), i)
 	}
-	a.authorizeWorkspaceWrite(ctx, call, tool)
-	if workspaceWriteTool(tool) {
-		ctx = context.WithValue(ctx, workspaceCallContextKey{}, call)
+	if call.Webhook.ID != "" {
+		a.checkWebhookLease(ctx, call, tool)
 	}
+	ctx = a.authorizeTool(ctx, call, tool)
 	if call.Permission == "memory_upkeep" {
 		if tool == "update_session_title" {
 			a.updateUpkeepSessionTitle(ctx, call, i)
@@ -242,7 +244,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		require(isMemoryTool(tool), 403, "后台整理仅可使用个人记忆工具")
 	}
 	if call.IM {
-		a.authorizeIMTool(ctx, call, tool)
+		collaborationCapability(ctx, a.db, call)
 		ctx = context.WithValue(ctx, imDispatchContextKey{}, call)
 	}
 	if call.Collaboration {
@@ -255,7 +257,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if call.Webhook.ID != "" {
-		a.authorizeWebhookTool(ctx, call, tool)
+
 		ctx = context.WithValue(ctx, webhookTurnContextKey{}, call.Webhook)
 		if tool == "webhook_needs_attention" {
 			exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'", call.Webhook.DeliveryID)
@@ -286,11 +288,26 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "list_project_tasks":
 		jsonOut(w, 200, a.listTasksTool(ctx, call, i))
 		return
-	case "create_project_task":
-		jsonOut(w, 201, a.createTaskTool(ctx, call, i))
-		return
-	case "update_project_task":
-		jsonOut(w, 200, a.updateTaskTool(ctx, call, i))
+	case "create_project_task", "update_project_task":
+		var result json.RawMessage
+		status := 200
+		if tool == "create_project_task" {
+			result = a.createTaskTool(ctx, call, i)
+			status = 201
+		} else {
+			result = a.updateTaskTool(ctx, call, i)
+		}
+		// A successful, explicit task operation selects the context of
+		// subsequent decisions on this capability, never on another turn.
+		var selected struct{ ID string }
+		must(json.Unmarshal(result, &selected))
+		a.callsMu.Lock()
+		if current, live := a.calls[token]; live {
+			current.TaskID = selected.ID
+			a.calls[token] = current
+		}
+		a.callsMu.Unlock()
+		jsonOut(w, status, result)
 		return
 	case "list_project_active_tasks":
 		jsonOut(w, 200, a.listProjectActiveTasksTool(ctx, call, i))
@@ -361,19 +378,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if call.Permission == "lookup_only" || call.Permission == "plain_chat" {
-		allowed := tool == "lookup_bots" || tool == "lookup_nodes"
-		if call.Permission == "plain_chat" {
-			switch tool {
-			case "list_skills", "lookup_projects", "update_self_profile", "create_project", "update_project", "propose_project_relation",
-				"list_schedules", "create_schedule", "update_schedule", "delete_schedule":
-				allowed = true
-			case "dispatch_worker":
-				allowed = call.Project == "" && a.owner(ctx, a.db, p)
-			}
-		}
-		require(allowed, 403, "tool not permitted in this conversation")
-	}
+
 	switch tool {
 	case "list_schedules", "create_schedule", "update_schedule", "delete_schedule":
 		require(call.Permission == "plain_chat" && call.Project == "" && a.owner(ctx, a.db, p), 403, "owner workbench conversation required")
@@ -446,7 +451,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		if call.Permission == "plain_chat" {
 			require(call.Session != "" && call.Turn != "", 403, "active owner conversation required")
 			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.origin())
-			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{call.Session, call.Turn}))
+			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn}))
 		} else {
 			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project))
 		}
@@ -472,8 +477,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")
 			}
 			changed(ctx, t, "UPDATE items SET status=$3,decision=CASE WHEN $4='' THEN decision ELSE $4 END WHERE user_id=$1 AND id=$2", p.UserID, key, status, i.raw("decision"))
-			a.syncItemSession(ctx, t, p, key, bot)
-
+			a.syncItemSession(ctx, t, p, key, bot, "")
 		})
 		jsonOut(w, 200, one(ctx, a.db, "SELECT * FROM items WHERE user_id=$1 AND id=$2", p.UserID, key))
 	default:

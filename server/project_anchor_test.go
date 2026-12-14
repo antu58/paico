@@ -9,10 +9,13 @@ import (
 )
 
 func TestIndependentProjectInputAndDeviceMatching(t *testing.T) {
-	for _, short := range []string{"a", "测试", "新建项目", "帮我建个项目", "  ", "test"} {
-		if meaningfulDescription(short) {
-			t.Errorf("accepted ambiguous %q", short)
-		}
+	// Legacy setup fields are not instructions to synthesize a project.
+	w := httptest.NewRecorder()
+	recoverHTTP(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		parseBootstrap(input{"description": jsonString("帮我建立一个项目"), "bot_templates": json.RawMessage("[]")})
+	})).ServeHTTP(w, httptest.NewRequest("POST", "/", nil))
+	if w.Code != 400 {
+		t.Fatal(w.Code, w.Body.String())
 	}
 	nodes := []questionOption{{ID: "cloud", Label: "云节点"}, {ID: "mac", Label: "Anchor MacBook Pro"}}
 	if matched := matchNodes("在 Mac 节点工作", nodes); len(matched) != 1 || matched[0] != "mac" {
@@ -21,7 +24,7 @@ func TestIndependentProjectInputAndDeviceMatching(t *testing.T) {
 	// The obsolete confirmation endpoint cannot provision member templates
 	// or bind execution nodes.
 	a := &app{}
-	w := httptest.NewRecorder()
+	w = httptest.NewRecorder()
 	recoverHTTP(http.HandlerFunc(a.answerQuestion)).ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader("{}")))
 	if w.Code != 410 {
 		t.Fatal(w.Code, w.Body.String())

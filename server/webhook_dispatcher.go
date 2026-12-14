@@ -455,12 +455,11 @@ func webhookTurnValid(ctx context.Context, q querier, scope webhookTurn, p actor
 		scope.ID, scope.DeliveryID, p.UserID, bot, session, turn, dispatch, scope.Permission)
 }
 
-func (a *app) authorizeWebhookTool(ctx context.Context, call callContext, tool string) {
+func (a *app) checkWebhookLease(ctx context.Context, call callContext, tool string) {
 	scope := call.Webhook
 	require(webhookTurnValid(ctx, a.db, scope, call.Actor, call.Bot, call.Session, call.Turn, false), 403, "webhook turn ended")
 	switch tool {
-	case "lookup_bots", "lookup_projects", "list_project_active_tasks", "list_project_tasks", "list_skills", "list_recommended_skills", "schedule_turn_valid", "webhook_needs_attention":
-		return
+
 	case "lookup_nodes":
 		require(webhookTurnValid(ctx, a.db, scope, call.Actor, call.Bot, call.Session, call.Turn, true), 403, "入站 Webhook 仅分析，无需查询执行设备")
 		return
@@ -472,7 +471,6 @@ func (a *app) authorizeWebhookTool(ctx context.Context, call callContext, tool s
 		// normal finish helper derives other pending cards independently.
 		exec(ctx, a.db, `UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'`, scope.DeliveryID)
 		fail(http.StatusForbidden, "入站 Webhook 仅分析；如需执行，请在原会话中由用户明确确认")
-	default:
-		fail(http.StatusForbidden, "入站 Webhook 无权修改派派、项目、记忆或定时任务")
+
 	}
 }

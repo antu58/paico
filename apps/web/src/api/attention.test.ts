@@ -47,7 +47,7 @@ it("names the requested change in the attention list without exposing internal c
   const session = emptySession("review", state.bots[0].bot_id);
   session.messages = (["update_skill", "delete_skill", "disable_device_agent"] as const).map(action => ({
     message_id: action, role: "assistant", created_at: new Date().toISOString(), content: "",
-    question_card: {kind: "worker-decision", workspace_action: {action, proposal_id: action, target_id: "example"}},
+    question_card: {kind: "workspace-action", workspace_action: {action, proposal_id: action, target_id: "example"}},
   }));
   state.sessions = [session];
   state.collaborations = [];

@@ -210,7 +210,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// B09: cancel execution, preserve other real pending facts.
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"cloud"}`, 200)
 	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND execution_state IS NULL", itemSession) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND decision_payload IS NOT NULL)", itemSession) {
 		t.Fatal("cancel erased real item or left route pending")
 	}
 	// The item actor may be the linked member, so use a known secretary.
@@ -221,7 +221,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='普通回复' AND question_card IS NULL", groupSession) {
 		t.Fatal("group keywords should reach the chat model")
 	}
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR group_state IS NOT NULL)", groupSession) {
+	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", groupSession) {
 		t.Fatal("group keywords intercepted the chat")
 	}
 	relationSession := a.createChatSession(ctx, db, p, member, "关系")
@@ -239,7 +239,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 		t.Fatal("deleted project left item pending")
 	}
 	invoke(a.answerProjectRelation, "POST", relationSession, decisionInput(db, relationSession, `{"proposal_id":"`+proposal.Relation.ProposalID+`","choice":"unlink"}`), 409)
-	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR project_relation_state IS NOT NULL)", relationSession) {
+	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR skiff_session_pending(id))", relationSession) {
 		t.Fatal("stale relation not expired")
 	}
 	// B16: one controlled preference per member, remove it when deleting

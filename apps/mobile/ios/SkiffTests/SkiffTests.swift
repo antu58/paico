@@ -8544,7 +8544,7 @@ final class GlobalSearchTests: XCTestCase {
 
     @MainActor func testStage2WorkspaceActionSeparationAndAttention() throws {
         let json = MockProtocol.json([
-            "kind": "worker-decision",
+            "kind": "workspace-action",
             "workspace_action": [
                 "proposal_id": "prop-1",
                 "action": "update_skill",
@@ -8590,7 +8590,7 @@ final class GlobalSearchTests: XCTestCase {
         let botID = "bot-stage2", sessionID = "sess-stage2", msgID = "msg-wa"
         let action = WorkspaceAction(proposal_id: "prop-remote", action: "disable_device_agent", target_id: "agent-1", affected_members: ["项目助手"])
         var cardMsg = ChatMessage(id: msgID, user: false, content: "")
-        cardMsg.question_card = QuestionCard(kind: "worker-decision", title: "确认工作台配置", name: "", description: "「Mac」「Codex」",
+        cardMsg.question_card = QuestionCard(kind: "workspace-action", title: "确认工作台配置", name: "", description: "「Mac」「Codex」",
                                              fields: [], selections: nil, workspace_action: action)
         cardMsg.question_card?.task_id = "task"; cardMsg.question_card?.activity_id = msgID
         var convo = Conversation(id: sessionID, botID: botID, title: "Config", needsYou: true)
@@ -8898,7 +8898,7 @@ final class ApprovalContractTests: XCTestCase {
     func testDecisionIdentityAndDeadlines() throws {
         let deadline = Date(timeIntervalSince1970: 2_000_000_000)
         var message = ChatMessage(id: "m", user: false, content: "")
-        for kind in ["worker-decision", "group-bootstrap", "project-relation", "execution-route", "agent-approval"] {
+        for kind in ["worker-decision", "workspace-action", "group-bootstrap", "project-relation", "execution-route", "agent-approval"] {
             let bytes = MockProtocol.json(["kind": kind, "activity_id": "m", "task_id": "task", "approval_id": "a",
                 "expires_at": deadline.ISO8601Format()])
             message.question_card = try JSONDecoder().decode(QuestionCard.self, from: bytes)

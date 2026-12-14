@@ -1250,18 +1250,11 @@ final class AppState: ObservableObject {
         workspace.collaborations.upsert(summaryCollab)
 
         func makeWorkspaceCardMessage(id: String, action: String, targetID: String, label: String, members: [String]) -> ChatMessage {
-            let decision = WorkerDecision(
-                worker_id: id, question_id: id, kind: "decision",
-                title: t("确认工作台配置", "Confirm workspace configuration"),
-                summary: "「\(label)」",
-                options: [.init(id: "confirm", label: t("确认", "Confirm"), style: "primary"),
-                          .init(id: "cancel", label: t("取消", "Cancel"))]
-            )
             var message = ChatMessage(id: id, user: false, content: "")
             message.created_at = at
             message.question_card = QuestionCard(
-                kind: "worker-decision", title: decision.title, name: "", description: decision.summary,
-                fields: [], selections: nil, worker_decision: decision,
+                kind: "workspace-action", title: t("确认工作台配置", "Confirm workspace configuration"), name: "", description: "「\(label)」",
+                fields: [], selections: nil,
                 workspace_action: WorkspaceAction(proposal_id: id, action: action, target_id: targetID, affected_members: members)
             )
             return message

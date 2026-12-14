@@ -55,15 +55,15 @@ func (a *app) createChatSession(ctx context.Context, q querier, p actor, bot, ti
 	require(a.botAccess(ctx, q, p, bot), 403, "Pai access denied")
 	key := id()
 	d := a.platformChatDefaults()
-	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking)
-	SELECT $4,$1,$3,$5,$6,$7,$8 FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, sessionTitle(title), d.Engine, d.Model, d.Thinking)
+	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking,activated_at)
+	SELECT $4,$1,$3,$5,$6,$7,$8,CASE WHEN $5='新会话' THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, sessionTitle(title), d.Engine, d.Model, d.Thinking)
 	return key
 }
 
 func (a *app) createBackgroundChatSession(ctx context.Context, q querier, p actor, bot, title string) string {
 	key := a.createChatSession(ctx, q, p, bot, title)
 	d := a.backgroundChatDefaults(ctx, q, p.UserID, bot, "")
-	exec(ctx, q, "UPDATE bot_sessions SET chat_engine=$2,chat_model=$3,chat_thinking=$4 WHERE id=$1", key, d.Engine, d.Model, d.Thinking)
+	exec(ctx, q, "UPDATE bot_sessions SET activated_at=coalesce(activated_at,now()),chat_engine=$2,chat_model=$3,chat_thinking=$4 WHERE id=$1", key, d.Engine, d.Model, d.Thinking)
 	return key
 }
 
@@ -91,7 +91,7 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 			userLock(ctx, t, p.UserID)
 			if !a.insertChatSession(ctx, t, p, bot, key, i.str("title")) {
 				a.lockRequestedChatSession(ctx, t, p, bot, key)
-				require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE id=$1 AND `+unusedChatSessionSQL("bot_sessions"), key), 409, sessionIDConflict)
+				require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE id=$1 AND activated_at IS NULL`, key), 409, sessionIDConflict)
 				status = http.StatusOK
 			}
 			result = one(ctx, t, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
@@ -148,23 +148,26 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if patch.Status != nil && *patch.Status == "idle" {
-			var pending sql.NullString
 			var status, engine string
-			must(t.QueryRowContext(ctx, `SELECT project_relation_state::text,status,COALESCE(active_turn_engine,chat_engine,''),active_turn_id,coalesce(active_turn_generation,0) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&pending, &status, &engine, &endedTurn, &turnGeneration))
+			must(t.QueryRowContext(ctx, `SELECT status,COALESCE(active_turn_engine,chat_engine,''),active_turn_id,coalesce(active_turn_generation,0) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 FOR UPDATE`, p.UserID, p.Subject, key).Scan(&status, &engine, &endedTurn, &turnGeneration))
 			abortExternal = status == "running" && engine != ""
-			persistPendingRelationCard(ctx, t, key, pending)
+			expireApprovals(ctx, t, key, endedTurn.String)
 			exec(ctx, t, `UPDATE session_messages SET status='failed',error='回复中断，请重试' WHERE session_id=$1 AND status='sending' AND EXISTS(SELECT 1 FROM bot_sessions WHERE id=$1 AND user_id=$2)`, key, p.UserID)
 		}
 		changed(ctx, t, `UPDATE bot_sessions SET
 		status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE COALESCE($4::text,status) END,
-		needs_you=CASE WHEN $5::boolean IS NULL THEN needs_you ELSE ($5::boolean OR skiff_session_pending(bot_sessions.id)) END,
-		has_unread=COALESCE($6::boolean,has_unread),
-		unread_count=CASE WHEN $6::boolean IS NULL THEN unread_count WHEN $6 THEN GREATEST(1,unread_count) ELSE 0 END,
-		last_read_at=CASE WHEN $6::boolean=false THEN now() ELSE last_read_at END,
-		title=COALESCE($7::text,title),
-		title_customized=title_customized OR $7::text IS NOT NULL,
+		has_unread=COALESCE($5::boolean,has_unread),
+		unread_count=CASE WHEN $5::boolean IS NULL THEN unread_count WHEN $5 THEN GREATEST(1,unread_count) ELSE 0 END,
+		last_read_at=CASE WHEN $5::boolean=false THEN now() ELSE last_read_at END,
+		title=COALESCE($6::text,title),
+		title_customized=title_customized OR $6::text IS NOT NULL,
 		active_turn_id=CASE WHEN $4::text='idle' THEN NULL ELSE active_turn_id END,
-		updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key, patch.Status, patch.NeedsYou, patch.HasUnread, patch.Title)
+		updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key, patch.Status, patch.HasUnread, patch.Title)
+		if patch.NeedsYou != nil && *patch.NeedsYou {
+			setSessionAttention(ctx, t, p.UserID, key, patch.NeedsYou)
+		} else if patch.NeedsYou != nil {
+			refreshSessionNeedsYou(ctx, t, p.UserID, key)
+		}
 		if patch.Status != nil && *patch.Status == "idle" {
 			exec(ctx, t, "UPDATE bot_sessions SET close_after_turn_id=NULL WHERE user_id=$1 AND id=$2", p.UserID, key)
 			refreshSessionNeedsYou(ctx, t, p.UserID, key)
@@ -321,36 +324,24 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 // one transaction, while regular conversations use the same message updates.
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) bool {
 	content, thinking, externalID := reply.Text, reply.Thinking, reply.ExternalSessionID
-	var pending sql.NullString
-	err := t.QueryRowContext(ctx, `SELECT project_relation_state::text FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 FOR UPDATE`, p.UserID, p.Subject, key, turn).Scan(&pending)
+	var locked string
+	err := t.QueryRowContext(ctx, `SELECT id FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 FOR UPDATE`, p.UserID, p.Subject, key, turn).Scan(&locked)
 	if err == sql.ErrNoRows {
 		return false
 	}
 	must(err)
 	if !succeeded {
-		// A tool may have proposed a real relationship before the model
-		// response failed. Preserve the proposal and its actionable card
-		// rather than silently losing it or leaving an invisible pending.
-		createdCard := persistPendingRelationCard(ctx, t, key, pending)
+
 		reason := firstConfigured(append(failureReason, "回复失败，请重试")...)
 		res, err := t.ExecContext(ctx, `UPDATE session_messages SET status='failed',error=$3 WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, key, turn, reason)
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)
-		exec(ctx, t, `UPDATE bot_sessions SET status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),needs_you=needs_you OR skiff_session_pending(id),has_unread=has_unread OR $2::boolean,unread_count=unread_count+CASE WHEN $2::boolean THEN 1 ELSE 0 END,last_message_at=CASE WHEN $3::boolean THEN now() ELSE last_message_at END,last_message_preview=CASE WHEN $3::boolean THEN '请确认以下项目关系。' ELSE last_message_preview END WHERE id=$1`, key, count > 0 || createdCard, createdCard)
+		exec(ctx, t, `UPDATE bot_sessions SET status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),needs_you=needs_you OR skiff_session_pending(id),has_unread=has_unread OR $2::boolean,unread_count=unread_count+CASE WHEN $2::boolean THEN 1 ELSE 0 END WHERE id=$1`, key, count > 0)
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, false)
 		return false
 	}
-	var card any
-	if pending.Valid {
-		var proposal projectRelationProposal
-		must(json.Unmarshal([]byte(pending.String), &proposal))
-		if !hasPendingRelationCard(ctx, t, key, proposal.ProposalID) {
-			b, err := json.Marshal(proposal.card())
-			must(err)
-			card = string(b)
-		}
-	}
+
 	if !externalChatSessionID.MatchString(externalID) {
 		externalID = ""
 	}
@@ -372,7 +363,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,question_card,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$6),$6,clock_timestamp(),$7)
 			ON CONFLICT (id) DO UPDATE SET content=excluded.content,thinking=excluded.thinking,question_card=excluded.question_card,history_audience=excluded.history_audience,turn_id=excluded.turn_id,created_at=excluded.created_at
 			WHERE session_messages.session_id=$2 AND session_messages.role='assistant' AND session_messages.turn_id IS NULL AND EXISTS (
-				SELECT 1 FROM bot_collaboration_turns q WHERE q.session_id=$2 AND q.turn_id=$6 AND q.kind='worker_receipt' AND md5(q.worker_id||'worker-final')=$1)`, replyID, key, content, thinking, card, turn, reply.historyAudience)
+				SELECT 1 FROM bot_collaboration_turns q WHERE q.session_id=$2 AND q.turn_id=$6 AND q.kind='worker_receipt' AND md5(q.worker_id||'worker-final')=$1)`, replyID, key, content, thinking, nil, turn, reply.historyAudience)
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, true)
 		return true
 	}
@@ -535,6 +526,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			seen = seq
 		}
 	})
+	call.issueTools(payload)
 	payload["message"] = notice + prompt
 	if target.HandoffPending {
 		current := notice + prompt

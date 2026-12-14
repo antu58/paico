@@ -120,6 +120,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 				note := i.str("progress_note")
 				require(note != "" && len([]rune(note)) <= 240, 400, "progress note must be 1 to 240 characters")
 				exec(ctx, t, "UPDATE bot_collaborations SET progress_note=$3,updated_at=now() WHERE user_id=$1 AND id=$2", user, key, a.collaborationSummary(note, 240))
+				syncCollaboration(ctx, t, user, key, orderChange)
 			}
 			result = collaborationRow(ctx, t, user, key)
 		})
@@ -161,6 +162,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 	title, body, kind := i.str("title"), i.str("body"), i.str("kind")
 	require(kind == "ask" || kind == "delegate", 400, "invalid collaboration kind")
 	require(title != "" && len([]rune(title)) <= 120 && body != "" && len([]rune(body)) <= 32000, 400, "invalid collaboration title or body")
+	title = a.collaborationSummary(title, 120)
 	var expectReply *bool
 	if raw := i["expect_reply"]; raw != nil {
 		require(json.Unmarshal(raw, &expectReply) == nil, 400, "expect_reply must be a boolean")
@@ -254,9 +256,11 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 					SELECT 1 FROM bot_sessions s WHERE (s.user_id,s.id)=(bot_collaborations.user_id,bot_collaborations.target_session_id) AND s.collaboration_id=bot_collaborations.id AND s.needs_you
 				) THEN 'waiting_user' ELSE 'queued' END,started_at=NULL,completed_at=NULL,result_summary='',error_message='',progress_note='',fallback_summary=NULL,
 					expect_reply=coalesce($3,expect_reply),updated_at=now() WHERE user_id=$1 AND id=$2`, user, key, expectReply)
+				syncCollaboration(ctx, t, user, key, orderReopened)
 			} else if expectReply != nil {
 				exec(ctx, t, `UPDATE bot_collaborations SET expect_reply=$3,updated_at=now()
 					WHERE user_id=$1 AND id=$2 AND expect_reply<>$3`, user, key, *expectReply)
+				syncCollaboration(ctx, t, user, key, orderChange)
 			}
 			if expectReply != nil && !*expectReply {
 				// Drop a previous round's undelivered receipts, but do not interrupt
@@ -300,6 +304,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant','',clock_timestamp())`, message, call.Session)
 			exec(ctx, t, `INSERT INTO bot_collaborations(id,user_id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,depends_on_id,root_id,parent_id,depth,status,title,request_body,root_origin,task_id,expect_reply)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11,nullif($12,''),$13,'queued',$14,$15,$16,nullif($17,''),coalesce($18,true))`, key, user, kind, call.Bot, call.Session, message, to, target, project, depends, root, parent, depth, title, body, origin, task, expectReply)
+			syncCollaboration(ctx, t, user, key, orderNew)
 		}
 		tagReceiptGroup(ctx, t, call, key)
 		touchTask(ctx, t, user, task, call.Session)
@@ -361,6 +366,7 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 		return
 	}
 	must(err)
+	syncCollaboration(ctx, t, user, key, orderReceipt)
 	if expectReply {
 		enqueueCollaborationTurn(ctx, t, user, key, session, "receipt", "协作回执 · "+title+" ("+status+")\n"+summary, "")
 	}

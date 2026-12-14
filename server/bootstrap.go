@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"unicode"
 )
 
 type bootstrapData struct {
@@ -17,12 +16,6 @@ type bootstrapData struct {
 	Name            string           `json:"name"`
 	Description     string           `json:"description"`
 	ContextNote     string           `json:"context_note,omitempty"`
-	BotTemplates    []string         `json:"bot_templates"`
-	CustomBots      string           `json:"custom_bots"`
-	NodeIDs         []string         `json:"node_ids"`
-	MembersKnown    bool             `json:"members_known,omitempty"`
-	NodesKnown      bool             `json:"nodes_known,omitempty"`
-	NodeAmbiguous   bool             `json:"node_ambiguous,omitempty"`
 }
 type questionOption struct {
 	ID           string `json:"id"`
@@ -42,13 +35,15 @@ type questionField struct {
 	CustomInput bool             `json:"custom_input,omitempty"`
 }
 type questionCard struct {
-	Kind        string                   `json:"kind"`
-	Title       string                   `json:"title"`
-	Name        string                   `json:"name"`
-	Description string                   `json:"description"`
-	Fields      []questionField          `json:"fields"`
-	Selections  *bootstrapData           `json:"selections,omitempty"`
-	Relation    *projectRelationProposal `json:"relation,omitempty"`
+	Kind        string          `json:"kind"`
+	TaskID      string          `json:"task_id,omitempty"`
+	ActivityID  string          `json:"activity_id,omitempty"`
+	Title       string          `json:"title"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Fields      []questionField `json:"fields"`
+
+	Relation *projectRelationProposal `json:"relation,omitempty"`
 }
 
 func validatedQuestion(i input) any {
@@ -64,26 +59,6 @@ func validatedQuestion(i input) any {
 	return string(raw)
 }
 
-func meaningfulDescription(s string) bool {
-	s = strings.TrimSpace(s)
-	normalized := strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || unicode.IsPunct(r) {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, s)
-	for _, prefix := range []string{"帮我创建一个项目", "帮我建个项目", "帮我创建项目", "新建项目", "创建项目", "建立项目", "我想做一个项目", "我要做一个项目", "createaproject", "newproject", "project", "test", "测试项目"} {
-		normalized = strings.TrimPrefix(normalized, prefix)
-	}
-	return len([]rune(normalized)) >= 4 && normalized != "测试一下" && normalized != "随便一个"
-}
-func projectName(s string) string {
-	s = strings.TrimSpace(s)
-	for _, prefix := range []string{"帮我创建一个", "帮我建个", "我想做一个", "我想创建一个", "创建项目：", "新建项目：", "新建项目", "创建项目", "create a project for "} {
-		s = strings.TrimSpace(strings.TrimPrefix(s, prefix))
-	}
-	return textPreview(s, 32)
-}
 func parseBootstrap(i input) bootstrapData {
 	b, err := json.Marshal(i)
 	must(err)
@@ -158,17 +133,13 @@ func (a *app) projectResult(ctx context.Context, t *sql.Tx, p actor, key, sessio
 	must(t.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
 	content := "已创建项目：" + code + " " + data.Name + "。"
 	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_project_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
-	changed(ctx, t, "UPDATE bot_sessions SET bootstrap_state=NULL,needs_you=false,last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
+	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 	return content
 }
 func (a *app) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
 	i := readInput(w, r)
-	// Older clients may still send description plus legacy setup slots.
-	// They create the same independent entity without provisioning members.
-	if i.str("name") == "" && meaningfulDescription(i.str("description")) && (i["bot_templates"] != nil || i["node_ids"] != nil || i["custom_bots"] != nil) {
-		i["name"] = jsonString(projectName(i.str("description")))
-	}
+
 	data := parseBootstrap(i)
 	defer a.quotaWriteLock(ctx, p.UserID)()
 	key, session := id(), ""
