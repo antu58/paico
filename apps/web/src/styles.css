@@ -4496,6 +4496,7 @@ button.structured-task-link:hover { background:var(--hover); }
   --sidebar-row-gap: 10px;
   --sidebar-row-start: 6px;
   --sidebar-name-size: 15px;
+  --sidebar-session-size: 13px;
 }
 .chat-sidebar .sidebar-scroll {
   display: flex;
@@ -4624,7 +4625,7 @@ button.structured-task-link:hover { background:var(--hover); }
   padding: 8px var(--sidebar-row-end) 8px 8px;
   gap: 8px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--sidebar-session-size);
   line-height: 1.38;
   font-weight: 400;
   color: var(--muted);
@@ -4639,7 +4640,7 @@ button.structured-task-link:hover { background:var(--hover); }
 }
 .chat-sidebar .sidebar-session-row .session-label { flex: 1; line-height: 1.38; }
 .chat-sidebar .sidebar-session-row .session-name {
-  font-size: 13px;
+  font-size: var(--sidebar-session-size);
   line-height: 1.38;
   color: var(--muted);
   font-weight: 400;
@@ -4683,18 +4684,9 @@ button.structured-task-link:hover { background:var(--hover); }
   height: 8px;
   background: currentColor;
 }
-/* A wide touch display keeps the 44px column without squeezing chat titles
-   into a two-character sliver (the narrow phone already uses a drawer). */
-@media (min-width: 768px) and (hover: none), (min-width: 768px) and (pointer: coarse) {
-  .app-shell.chat-shell { --sidebar-width: 280px; }
-  .browser-shell.chat-shell {
-    --titlebar-height: 48px;
-    --titlebar-action-size: 44px;
-    --titlebar-tab-height: 44px;
-    --titlebar-tab-close-size: 44px;
-  }
-}
-@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+/* Width determines typography in both shells. Pointer capability only
+   changes hit areas and whether actions wait for hover. */
+@media (min-width: 768px) {
   .chat-sidebar,
   .chat-shell .workspace-titlebar-leading {
     --sidebar-action-size: 28px;
@@ -4702,22 +4694,18 @@ button.structured-task-link:hover { background:var(--hover); }
     --sidebar-row-end: 6px;
   }
   .chat-sidebar {
-    --sidebar-avatar-size: 28px;
-    --sidebar-name-size: 13px;
-    --sidebar-member-height: 38px;
-    --sidebar-session-height: 30px;
-    --sidebar-session-size: 12.5px;
-    --sidebar-status-dot-size: 6px;
+    --sidebar-avatar-size: 32px;
+    --sidebar-name-size: 14px;
+    --sidebar-member-height: 42px;
+    --sidebar-session-height: 32px;
+    --sidebar-status-dot-size: 7px;
     --sidebar-status-ring-size: 12px;
   }
-  .browser-chat-title, .chat-sidebar .sidebar-head h2 { font-size: 13.5px; font-weight: 600; }
   .chat-sidebar .sidebar-member-row { min-height: var(--sidebar-member-height); }
   .chat-sidebar .sidebar-session-row {
     min-height: var(--sidebar-session-height);
-    padding: 4px var(--sidebar-row-end) 4px 8px;
-    font-size: var(--sidebar-session-size);
+    padding: 6px var(--sidebar-row-end) 6px 8px;
   }
-  .chat-sidebar .sidebar-session-row .session-name { font-size: var(--sidebar-session-size); }
   .chat-sidebar .sidebar-session-row.selected,
   .chat-sidebar .sidebar-session-row:is(.highlighted, .selected) .session-name { font-weight: 500; }
   .chat-sidebar .sidebar-status-mark:is([data-status="attention"], [data-status="complete-unread"]) {
@@ -4730,6 +4718,43 @@ button.structured-task-link:hover { background:var(--hover); }
     height: var(--sidebar-status-ring-size);
   }
   .chat-inner .markdown { font-size: 14px; }
+}
+/* A touchscreen paired with a mouse retains desktop geometry. Touch-only
+   screens get larger targets around the same type, avatars and tab faces. */
+@media (min-width: 768px) and (pointer: coarse) and (not (any-pointer: fine)) {
+  /* Reserve the last 2px of the top hit targets above the first row. */
+  .workspace-titlebar { z-index: var(--layer-navigation); }
+  .browser-shell .chat-sidebar .sidebar-scroll { margin-top: 2px; }
+  .chat-sidebar,
+  .chat-shell .workspace-titlebar-leading { --sidebar-action-size: 44px; }
+  .chat-sidebar {
+    --sidebar-member-height: 44px;
+    --sidebar-session-height: 44px;
+  }
+  .browser-shell.chat-shell:not(.sidebar-folded) .workspace-titlebar-leading,
+  .chat-sidebar .sidebar-head { overflow: visible; }
+  .workspace-titlebar .icon-button,
+  .chat-sidebar .sidebar-new-pai,
+  .session-tab-select,
+  .session-tab-close { position: relative; }
+  .workspace-titlebar-actions,
+  .browser-shell.chat-shell:not(.sidebar-folded) .workspace-titlebar-leading { gap: 16px; }
+  .workspace-titlebar .icon-button::after,
+  .chat-sidebar .sidebar-new-pai::after,
+  .session-tab-select::after,
+  .session-tab-close::after {
+    content: "";
+    position: absolute;
+    top: -7px;
+    height: 44px;
+    inset-inline: -8px;
+  }
+  .session-tabs { align-self: flex-start; height: 44px; padding-bottom: 2px; }
+  .session-tab-close { margin-inline: 12px; }
+  .session-tab-close::after { top: -11px; inset-inline: -12px; }
+  .session-tab-select::after { inset-inline-end: 0; }
+}
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
   .chat-sidebar .sidebar-compose {
     border-radius: 7px;
     background: var(--sidebar-act-bg);

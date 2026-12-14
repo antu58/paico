@@ -100,8 +100,8 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
       return { color: style.color, size: style.fontSize, weight: style.fontWeight };
     });
     assert(await selectedFill(selectedRow) === active.fill && rowTitle.color === active.color &&
-      rowTitle.size === "12.5px" && rowTitle.weight === "500",
-    name+": sidebar and tab need the same selected colors and compact sidebar type");
+      rowTitle.size === "13px" && rowTitle.weight === "500",
+    name+": sidebar and tab need the same selected colors and 13px sidebar type");
     assert(await selectedFill(rail) === palette.rail &&
       await rail.evaluate(el => getComputedStyle(el).color) === palette.railInk,
     name+": rail must use its own subtle fill and brand icon");
