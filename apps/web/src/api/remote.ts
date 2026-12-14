@@ -2,6 +2,7 @@ import { currentLanguage } from "../preferences";
 import { chatID } from "./chatDrafts";
 import { searchParams, type SearchResult } from "./search";
 import { publicWorkspace } from "./publicWorkspace";
+import { normalizeSkillMetadata } from "./skillSearch";
 import { quotaErrorMessage, quotaExceededCode } from "./cloudStorage";
 import { attachmentErrorMessage } from "./attachments";
 import {
@@ -78,14 +79,14 @@ const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
 function mapSkill(s: Row): Skill {
-  return {skill_id:s.skill_id || s.id,name:String(s.name),description:String(s.description || ""),version:String(s.version),
+  return normalizeSkillMetadata<Skill>({skill_id:s.skill_id || s.id,name:s.name,description:s.description,version:String(s.version),
     source_type:s.source_type==="external" || s.source_type==="link" ? "link" : "manual",
     source_ref:String(s.source_ref || ""),content:String(s.content || ""),builtin:s.builtin===true,
     recommended_roles:s.recommended_roles||[],tags:s.tags||[],
     ...(typeof s.recommended_skill_id==="string" || s.recommended_skill_id===null ? {recommended_skill_id:s.recommended_skill_id}:{}),
     ...(typeof s.reference_count==="number"?{reference_count:s.reference_count}:{}),
     ...(Array.isArray(s.references)?{references:s.references}:{}),
-  };
+  });
 }
 const agentId = (node: string, engine: string) => node + ":" + engine;
 const blank = (): Workspace => ({
@@ -426,7 +427,7 @@ export function createRemoteApi(base: string): SkiffApi {
         bot_ids: p.bot_ids || [],
       })),
     ):previous.projects;
-    const mappedSkills=skills?skills.filter(s=>s.builtin!==true).map(mapSkill):previous.skills;
+    const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
     const ordinary:Session[]=(snapshot.sessions||[]).map(mapSession);
     const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids)):previous.sessions;
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
@@ -762,12 +763,12 @@ export function createRemoteApi(base: string): SkiffApi {
     ),
     async listRecommendedSkills() {
       const rows = await request<(RecommendedSkill & {builtin?: boolean})[]>(path("/recommended-skills"));
-      return rows.filter(row=>row.builtin!==true);
+      return rows.filter(row => typeof row?.id === "string" && row.id.trim() && row.builtin !== true).map(normalizeSkillMetadata);
     },
     async getRecommendedSkill(id) {
       const row = await request<RecommendedSkill & {builtin?: boolean}>(path("/recommended-skills/" + encodeURIComponent(id)));
       if (row.builtin===true) throw Error("Recommended skill not found");
-      return row;
+      return normalizeSkillMetadata(row);
     },
     async skillReferenceContent(skillId, filePath, signal) {
       const response = await authorizedFetch(base.replace(/\/$/, "") + path("/skills/" + encodeURIComponent(skillId) + "/references?") + new URLSearchParams({path:filePath}), {method:"GET",headers:{Accept:"application/json"},signal});
@@ -795,7 +796,7 @@ export function createRemoteApi(base: string): SkiffApi {
       const skill = typeof row.content==="string" && row.version!=null && row.name
         ? mapSkill(row) : (await sync()).skills.find(s=>s.skill_id===skillId);
       if (authIdentity() !== identity) throw new DOMException("登录身份已切换", "AbortError");
-      if (!skill || skill.builtin || !skill.skill_id) throw Error("Invalid installed skill");
+      if (!skill || skill.builtin || typeof skill.skill_id !== "string" || !skill.skill_id.trim()) throw Error("Invalid installed skill");
       unfilteredCache={...unfilteredCache,skills:[...unfilteredCache.skills.filter(s=>s.skill_id!==skill.skill_id),skill]};
       cache=publicWorkspace(unfilteredCache);
       return skill;

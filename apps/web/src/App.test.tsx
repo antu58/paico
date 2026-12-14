@@ -1923,6 +1923,56 @@ describe("member profile autosave and skill picker", () => {
     await click(document.querySelector<HTMLButtonElement>(".modal[open] .modal-footer .secondary")!);
     expect(currentMember().name).not.toBe("新秘书");
   });
+  it("opens an empty skill picker without bindings and skips unchanged saves", async () => {
+    const data = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    delete data.bots.find((bot: {kind: string}) => bot.kind === "secretary").skill_ids;
+    localStorage.setItem("skiff.preview.v2", JSON.stringify({...data, skills: []}));
+    const panel = await info();
+    const mutate = vi.spyOn(api, "mutate");
+    expect(panel.textContent).toContain("暂无技能");
+    await click(panel.querySelector<HTMLButtonElement>('[aria-label="添加技能"]')!);
+    const picker = document.querySelector<HTMLDialogElement>("dialog.skill-picker-modal[open]")!;
+    expect(picker.textContent).toContain("未找到匹配的技能");
+    await click(picker.querySelector<HTMLButtonElement>(".modal-footer .primary")!);
+    expect(picker.isConnected).toBe(false);
+    expect(panel.isConnected).toBe(true);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  it("keeps the selection and live toast on failure, retry and immediate reopen with legacy data", async () => {
+    const data = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    data.bots.find((bot: {kind: string}) => bot.kind === "secretary").skill_ids = null;
+    data.skills = [null, {...data.skills[0], name: null, description: {}, tags: [null, "QA", {}], slug: 42}];
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(data));
+    const panel = await info();
+    const add = panel.querySelector<HTMLButtonElement>('[aria-label="添加技能"]')!;
+    const picker = () => document.querySelector<HTMLDialogElement>("dialog.skill-picker-modal[open]")!;
+    const checkbox = () => picker().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const save = () => picker().querySelector<HTMLButtonElement>(".modal-footer .primary")!;
+    const mutate = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("fixture failure"));
+    await click(add);
+    await edit(picker().querySelector<HTMLInputElement>('input[type="search"]')!, "qa");
+    expect(checkbox().getAttribute("aria-label")).toBe("未命名技能");
+    await click(checkbox());
+    await click(save());
+    expect(checkbox().checked).toBe(true);
+    expect(save().disabled).toBe(false);
+    expect(picker().querySelector(".toast [role=alert]")?.textContent).toBe("派派技能保存失败，请重试。");
+    const stack = picker().querySelector(".toast-stack")!;
+    await click(save());
+    expect(picker()).toBeNull();
+    expect(currentMember().skill_ids).toEqual(["skill-review"]);
+    expect(stack.isConnected).toBe(true);
+    expect(stack.querySelector("[role=status]")?.textContent).toBe("派派技能已更新");
+    await click(add);
+    expect(picker().contains(stack)).toBe(true);
+    expect(checkbox().checked).toBe(true);
+    await click(save());
+    expect(mutate).toHaveBeenCalledTimes(2);
+    expect(panel.isConnected && stack.isConnected).toBe(true);
+  });
+
   it("searches name, description and tags, batch saves checked skills, and never shows internal skills", async () => {
     const panel = await info();
     const add = panel.querySelector<HTMLButtonElement>('.section-heading [aria-label="添加技能"]')!;
@@ -1952,6 +2002,8 @@ describe("member profile autosave and skill picker", () => {
     await click(save());
     expect(picker()).toBeNull();
     expect(currentMember().skill_ids).toEqual(["skill-review", "skill-docs"]);
+    expect(document.querySelector(".toast-stack [role=status]")?.textContent).toBe("派派技能已更新");
+    expect(panel.isConnected).toBe(true);
     expect(mutate.mock.calls.filter(([action]) => action.type === "bot.save")).toHaveLength(1);
     await click(add);
     expect(option("代码审查").checked).toBe(true);

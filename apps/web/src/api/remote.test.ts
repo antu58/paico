@@ -170,6 +170,29 @@ it("manages member connectors over authenticated member-scoped routes", async ()
   ]);
 });
 
+it("normalizes malformed skill metadata and bindings without dropping usable skills", async () => {
+  const session = JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+  vi.stubGlobal("sessionStorage", {getItem:(key:string) => key === "skiff.auth.session" ? session : null});
+  vi.stubGlobal("fetch", async (path:string) => {
+    if (path === "/api/me") return Response.json({user_id:"u",subject:"s"});
+    if (path === "/api/v1/bot-avatars") return Response.json([]);
+    if (path === "/api/v1/workspace") return Response.json({
+      bots:[{id:"one",skill_ids:{}},{id:"two",skill_ids:[null, "s", "unknown"]}],
+      skills:[null, {}, {id:"s",name:"Review",description:{},tags:{},version:1}],
+    });
+    if (path === "/api/v1/recommended-skills") return Response.json([
+      null, {}, {id:"rec",name:{},slug:"design",description:null,tags:[null,{}, "UI"]},
+    ]);
+    throw Error("Unexpected " + path);
+  });
+  const {createRemoteApi} = await import("./remote");
+  const api = createRemoteApi("");
+  const state = await api.load();
+  expect(state.bots.map(bot => bot.skill_ids)).toEqual([[], ["s"]]);
+  expect(state.skills).toEqual([expect.objectContaining({skill_id:"s",name:"Review",description:"",tags:[]})]);
+  expect(await api.listRecommendedSkills()).toEqual([{id:"rec",name:"design",slug:"design",description:"",tags:["UI"]}]);
+});
+
 it("filters internal skills and bindings; calls the recommended catalog, detail and copy endpoints",async()=>{
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture-skills",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});

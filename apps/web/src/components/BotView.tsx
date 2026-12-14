@@ -273,25 +273,26 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
   const {show} = useToast();
-  const saveFailed = (avatar = false) => show(avatar
+  const saveFailed = (field: "avatar" | "skills" | "profile") => show(field === "avatar"
     ? (zh ? "头像保存失败，请重试。" : "Could not save the avatar. Try again.")
+    : field === "skills" ? (zh ? "派派技能保存失败，请重试。" : "Could not save Pai skills. Try again.")
     : (zh ? "派派资料保存失败，请重试。" : "Could not save Pai details. Try again."), {tone:"error"});
   const latestBot=useRef(bot),saveQueue=useRef(Promise.resolve(true));
   useEffect(()=>{latestBot.current=bot;},[bot]);
   // Blur, avatar selection and skill edits may happen in quick succession.
   // Merge each patch into the latest saved member, so one edit cannot undo another.
-  function saveBot(update:(value:Bot)=>Bot, avatar = false):Promise<boolean> {
+  function saveBot(update:(value:Bot)=>Bot, field: "avatar" | "skills" = "skills"):Promise<boolean> {
     const operation=saveQueue.current.then(async()=>{
       const current=latestBot.current,next=update(current);
       if(next.name===current.name && (next.summary||"")===(current.summary||"") && next.avatar===current.avatar && next.avatar_file_id===current.avatar_file_id && next.avatar_filename===current.avatar_filename && sameSkillSet(next.skill_ids,current.skill_ids))return true;
       const ok=await mutate({type:"bot.save",bot:next}, () => {});
       if(ok) {
         if(latestBot.current===current)latestBot.current=next;
-        show(avatar ? (zh ? "派派头像已更新" : "Pai avatar updated") : (zh ? "派派技能已更新" : "Pai skills updated"), {tone:"success"});
-      } else saveFailed(avatar);
+        show(field === "avatar" ? (zh ? "派派头像已更新" : "Pai avatar updated") : (zh ? "派派技能已更新" : "Pai skills updated"), {tone:"success"});
+      } else saveFailed(field);
       return ok;
     });
-    saveQueue.current=operation.catch(()=>{saveFailed(avatar);return false;});
+    saveQueue.current=operation.catch(()=>{saveFailed(field);return false;});
     return saveQueue.current;
   }
   function edit(field:"name"|"summary") {
@@ -310,7 +311,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
       if(await mutate({type:"bot.profile",bot_id:bot.bot_id,patch:editing==="name"?{name:next}:{summary:next}}, () => {})) {
         show(editing==="name" ? (zh ? "派派名称已更新" : "Pai name updated") : (zh ? "派派简介已更新" : "Pai summary updated"), {tone:"success"});
         setEditing(undefined);
-      } else saveFailed();
+      } else saveFailed("profile");
     } finally {setSaving(false);}
   }
   const projects=state.projects.filter(p=>p.bot_ids.includes(bot.bot_id));
@@ -342,7 +343,7 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
         {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
-      {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),true))setAvatarOpen(false);}}/></Modal>}
+      {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),"avatar"))setAvatarOpen(false);}}/></Modal>}
       <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
         {!state.skills.some(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id))&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
         {state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id)).map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot(current=>({...current,skill_ids:current.skill_ids.filter(id=>id!==s.skill_id)}))}>{zh?"移除":"Remove"}</button></div>)}

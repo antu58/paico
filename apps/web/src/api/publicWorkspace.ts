@@ -1,4 +1,11 @@
-import type { Workspace } from "./models";
+import type { Skill, Workspace } from "./models";
+import { normalizeSkillMetadata } from "./skillSearch";
+
+export function visiblePersonalSkills(skills: Skill[]) {
+  if (!Array.isArray(skills)) return [];
+  return skills.filter(skill => typeof skill?.skill_id === "string" && skill.skill_id.trim() && skill.builtin !== true)
+    .map(normalizeSkillMetadata);
+}
 
 // Routing is an implementation detail, never a selectable member.
 export function publicWorkspace<T extends Workspace>(state: T): T {
@@ -7,14 +14,18 @@ export function publicWorkspace<T extends Workspace>(state: T): T {
   ).map(b => b.bot_id));
   // Old snapshots can contain internal skills or only their binding IDs.
   // Only IDs belonging to the visible personal library are public.
-  const skills = state.skills.filter(skill => skill.builtin !== true);
+  const skills = visiblePersonalSkills(state.skills);
   const skillIds = new Set(skills.map(skill => skill.skill_id));
   const bots = state.bots.filter(bot => !hidden.has(bot.bot_id)).map(bot => {
+    if (!Array.isArray(bot.skill_ids)) return {...bot, skill_ids: []};
     const ids = bot.skill_ids.filter(id => skillIds.has(id));
     return ids.length === bot.skill_ids.length ? bot : {...bot, skill_ids: ids};
   });
-  if (!hidden.size) return skills.length === state.skills.length && bots.every((bot, i) => bot === state.bots[i])
-    ? state : {...state, skills, bots};
+  if (!hidden.size) {
+    const unchanged = Array.isArray(state.skills) && skills.length === state.skills.length
+      && skills.every((skill, i) => skill === state.skills[i]) && bots.every((bot, i) => bot === state.bots[i]);
+    return unchanged ? state : {...state, skills, bots};
+  }
   const visible = (id: string | null | undefined) => !id || !hidden.has(id);
   const members = <M extends {bot_id: string}>(rows?: M[]) => rows?.filter(m => visible(m.bot_id));
   return {...state,

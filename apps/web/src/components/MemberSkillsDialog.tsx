@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Bot, Skill } from "../api/models";
+import { visiblePersonalSkills } from "../api/publicWorkspace";
 import { matchesSkillQuery } from "../api/skillSearch";
 import { Modal } from "./ui";
 
@@ -16,9 +17,10 @@ export function MemberSkillsDialog({ bot, skills, lang, close, save }: {
   save: (ids: string[]) => Promise<boolean>;
 }) {
   const zh = lang === "zh";
-  const visible = skills.filter(skill => skill.builtin !== true);
+  const visible = visiblePersonalSkills(skills);
   const visibleIds = new Set(visible.map(skill=>skill.skill_id));
-  const [selected, setSelected] = useState(() => new Set(bot.skill_ids.filter(id=>visibleIds.has(id))));
+  const assigned = Array.isArray(bot.skill_ids) ? bot.skill_ids.filter(id => visibleIds.has(id)) : [];
+  const [selected, setSelected] = useState(() => new Set(assigned));
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const results = visible.filter(skill => matchesSkillQuery(skill, query));
@@ -26,7 +28,7 @@ export function MemberSkillsDialog({ bot, skills, lang, close, save }: {
   async function submit() {
     if (busy) return;
     const ids = [...selected].filter(id=>visibleIds.has(id));
-    if (sameSkillSet(ids, bot.skill_ids.filter(id=>visibleIds.has(id)))) { close(); return; }
+    if (sameSkillSet(ids, assigned)) { close(); return; }
     setBusy(true);
     try {
       if (await save(ids)) close();
