@@ -668,7 +668,7 @@ private fun Chat(
     val observedTurn = conversation?.id?.let { model.liveChatStreams.entries[it] }
         ?.takeUnless { it.ended }?.stream?.turnId
     val thinking = (observedTurn ?: conversation?.activeTurnId)?.let { turn ->
-        messages.none { it.role == "assistant" && it.turnId == turn && it.text.isNotBlank() }
+        messages.none { it.role == "assistant" && !it.isApproval && it.turnId == turn && it.text.isNotBlank() }
     } == true
     val bottomIndex = messages.size + unlinkedWorkers.size + if (thinking) 1 else 0
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
@@ -868,35 +868,36 @@ private fun Chat(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = linear.ink
                                     )
-                                    if (message.text.isNotBlank()) SharedMarkdown(message.text)
+                                    if (!message.isApproval && message.text.isNotBlank()) SharedMarkdown(message.text)
                                     MessageAttachments(model, conversation.id, message.attachments)
                                     message.localFiles.forEach { DeviceFileChip(model, it) }
                                     MessageStatusFooter(model, conversation, message, user = false)
                                     message.question_card?.let { card ->
                                         when {
+                                            message.isApproval -> ApprovalCard(model, conversation.id, message, card)
                                             card.workspace_action != null -> WorkspaceActionCard(
                                                 model = model,
                                                 sessionId = conversation.id,
                                                 card = card,
                                                 action = card.workspace_action,
-                                                canSubmit = conversation.needsYou && !model.isGenerating(conversation),
+                                                canSubmit = message.pendingWorkspaceAction && !model.isGenerating(conversation),
                                                 status = message.card_status
                                             )
                                             card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
-                                                WorkerDecisionCard(model, conversation.id, decision, message.pendingWorkerDecision, message.card_status)
+                                                WorkerDecisionCard(model, conversation.id, message, decision, message.pendingWorkerDecision, message.card_status)
                                             } ?: LinearStatus(cardStatusText(model, "expired"))
                                             card.kind == "project-relation" -> ProjectRelationCard(
-                                                model, conversation.id, card, active, message.card_status, message.text
+                                                model, conversation.id, card, active, message.card_status, message
                                             )
-                                            else -> LegacyProjectCard(model, conversation.id, card, active, message.card_status)
+                                            else -> LegacyProjectCard(model, conversation.id, message, card, active, message.card_status)
                                         }
                                     }
                                     message.execution_route?.let { route ->
-                                        ConversationExecutionCard(model, conversation.id, route, active, message.card_status)
+                                        ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
                                     }
                                     message.item_id?.let { itemId ->
                                         val item = model.workspace.items.find { it.id == itemId }
-                                        if (item != null) DecisionCard(model, item, conversation.pendingItem(message, item), message.card_status)
+                                        if (item != null) DecisionCard(model, item, message, conversation.pendingItem(message, item), message.card_status)
                                         else LinearStatus(cardStatusText(model, message.card_status ?: "expired"))
                                     }
                                     message.linkedWorkerIds.mapNotNull(workerRows::get).forEach { worker ->
@@ -1176,6 +1177,60 @@ internal fun workspaceActionHeading(model: AppModel, card: QuestionCard, action:
 }
 
 @Composable
+private fun ApprovalCard(model: AppModel, sessionId: String, message: Message, card: QuestionCard) {
+    var now by remember(message.id) { mutableStateOf(Instant.now()) }
+    LaunchedEffect(message.id, card.expires_at, message.card_status) {
+        val deadline = card.deadline ?: return@LaunchedEffect
+        if (!message.isPendingCard) return@LaunchedEffect
+        delay((deadline.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0) + 1)
+        now = Instant.now()
+        model.refreshApproval(sessionId, message)
+    }
+    val phase = message.approvalState(model.approvalsOnline && sessionId.isNotBlank(),
+        message.id in model.approvalRequests, maxOf(now, Instant.now()))
+    val operation = when (card.operation) {
+        "command" -> model.t("执行命令", "Run command")
+        "file" -> model.t("文件操作", "File access")
+        "permissions" -> model.t("访问权限", "Permissions")
+        "tool" -> model.t("调用工具", "Use tool")
+        else -> null
+    }
+    val target = when (card.target) {
+        "workspace" -> model.t("工作区", "Workspace")
+        "network" -> model.t("网络", "Network")
+        "external" -> model.t("外部资源", "External resources")
+        "skiff" -> model.t("派派协作", "PaiCo")
+        else -> null
+    }
+    val caption = when (phase) {
+        ApprovalState.Pending -> null
+        ApprovalState.Submitting -> model.t("正在提交…", "Submitting…")
+        ApprovalState.Allowed -> model.t("已允许", "Allowed")
+        ApprovalState.Denied -> model.t("已拒绝", "Denied")
+        ApprovalState.Expired -> model.t("已超时，请重新发起申请", "Expired. Request permission again.")
+        ApprovalState.Offline -> model.t("离线，连接后再试", "Offline. Reconnect to respond.")
+        ApprovalState.Invalid -> model.t("申请无效，请重新发起", "Invalid request. Request permission again.")
+    }
+    Panel {
+        Text(card.title.ifBlank { model.t("权限申请", "Permission request") }, style = MaterialTheme.typography.titleSmall)
+        if (card.description.isNotBlank()) Text(card.description, style = MaterialTheme.typography.bodyMedium)
+        val scope = listOfNotNull(operation, target).joinToString(" · ")
+        if (scope.isNotEmpty()) Text(scope, color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LinearPrimaryButton(onClick = { model.answerApproval(sessionId, message, "allow") },
+                enabled = phase == ApprovalState.Pending, modifier = Modifier.heightIn(min = 48.dp).testTag("approval-allow-${message.id}")) {
+                Text(model.t("允许", "Allow"))
+            }
+            LinearSecondaryButton(onClick = { model.answerApproval(sessionId, message, "deny") },
+                enabled = phase == ApprovalState.Pending, modifier = Modifier.heightIn(min = 48.dp).testTag("approval-deny-${message.id}")) {
+                Text(model.t("拒绝", "Deny"))
+            }
+        }
+        if (caption != null) Text(caption, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
 private fun WorkspaceActionCard(
     model: AppModel, sessionId: String, card: QuestionCard, action: WorkspaceAction,
     canSubmit: Boolean, status: String?
@@ -1306,7 +1361,7 @@ private fun <T> MessageChoices(
 private val messageButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
 
 @Composable
-private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: WorkerDecision, active: Boolean, status: String?) {
+private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Message, decision: WorkerDecision, active: Boolean, status: String?) {
     val permission = decision.kind == "permission"
     var customInput by rememberSaveable(sessionId, decision.worker_id, decision.question_id) { mutableStateOf("") }
     val enabled = active && !model.busy
@@ -1350,7 +1405,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: Wor
                 )
                 val options = decision.optionsWithCancellation(model.t("取消任务", "Cancel task"))
                 MessageChoices(options) { option, slot ->
-                    val submit = { model.submitWorkerDecision(sessionId, decision, option.id, customInput) }
+                    val submit = { model.submitWorkerDecision(sessionId, message, option.id, customInput) }
                     val modifier = slot.testTag("worker-decision-option-${option.id}")
                     val canSubmit = enabled && option.id.isNotBlank()
                     when (option.style) {
@@ -1374,7 +1429,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, decision: Wor
 
 @Composable
 private fun ProjectRelationCard(
-    model: AppModel, sessionId: String, card: QuestionCard, active: Boolean, status: String?, message: String
+    model: AppModel, sessionId: String, card: QuestionCard, active: Boolean, status: String?, message: Message
 ) {
     val proposal = card.relation ?: return
     val possible = when (proposal.action) {
@@ -1387,7 +1442,7 @@ private fun ProjectRelationCard(
     val choices = possible.filter { serverChoices.isEmpty() || it in serverChoices }
     Panel {
         val heading = model.t("确认项目关系", "Confirm project relationship")
-        if (message.trim().trimEnd('.', '。') != heading) {
+        if (message.text.trim().trimEnd('.', '。') != heading) {
             Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         if (proposal.code.isNotBlank() || proposal.existing_name.isNotBlank()) {
@@ -1406,7 +1461,7 @@ private fun ProjectRelationCard(
                 "unlink" -> model.t("解除关联", "Unlink")
                 else -> if (proposal.action == "unlink") model.t("取消", "Cancel") else model.t("暂不关联", "Skip")
             }
-            val submit = { model.confirmProjectRelation(sessionId, proposal.proposal_id, choice) }
+            val submit = { model.confirmProjectRelation(sessionId, message, choice) }
             when (choice) {
                 choices.first() -> LinearPrimaryButton(submit, slot, !model.busy, messageButtonPadding) {
                     Text(label, textAlign = TextAlign.Center)
@@ -1423,7 +1478,7 @@ private fun ProjectRelationCard(
 }
 
 @Composable
-private fun LegacyProjectCard(model: AppModel, sessionId: String, card: QuestionCard, active: Boolean, status: String?) {
+private fun LegacyProjectCard(model: AppModel, sessionId: String, message: Message, card: QuestionCard, active: Boolean, status: String?) {
     if (card.kind !in setOf("project-bootstrap", "group-bootstrap")) return
     val group = card.kind == "group-bootstrap"
     var name by remember(card) { mutableStateOf(card.name) }
@@ -1453,15 +1508,15 @@ private fun LegacyProjectCard(model: AppModel, sessionId: String, card: Question
             LinearPrimaryButton(onClick = {
                 val payload = json("name" to name.trim(), "description" to description.trim())
                 if (group) payload.add("project_ids", gson.toJsonTree(projectIds))
-                model.answerQuestion(sessionId, group, payload)
+                model.answerQuestion(sessionId, message, payload)
             }, enabled = !model.busy && (name.isNotBlank() || group && projectIds.isNotEmpty())) { Text(model.t("确认创建", "Confirm creation")) }
-            LinearTextButton(onClick = { model.cancelQuestion(sessionId) }, enabled = !model.busy) { Text(model.t("取消", "Cancel")) }
+            LinearTextButton(onClick = { model.cancelQuestion(sessionId, message) }, enabled = !model.busy) { Text(model.t("取消", "Cancel")) }
         }
     }
 }
 
 @Composable
-private fun ConversationExecutionCard(model: AppModel, sessionId: String, route: ExecutionRoute, active: Boolean, status: String?) {
+private fun ConversationExecutionCard(model: AppModel, sessionId: String, message: Message, route: ExecutionRoute, active: Boolean, status: String?) {
     var nodeId by remember(route) { mutableStateOf(route.node_id.orEmpty()) }
     var path by remember(route) { mutableStateOf("") }
     val nodes = route.options.orEmpty().filter { it.online }.map { option ->
@@ -1486,16 +1541,16 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, route:
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LinearPrimaryButton(onClick = {
-                    model.confirmExecution(sessionId, ExecutionConfirmation(nodeId, localPath = path.trim().ifBlank { null }))
+                    model.confirmExecution(sessionId, message, ExecutionConfirmation(nodeId, localPath = path.trim().ifBlank { null }))
                 }, enabled = !model.busy && candidates.any { it.first == nodeId }) { Text(model.t("确认执行", "Confirm execution")) }
-                LinearTextButton(onClick = { model.cancelExecution(sessionId) }, enabled = !model.busy) { Text(model.t("取消", "Cancel")) }
+                LinearTextButton(onClick = { model.cancelExecution(sessionId, message) }, enabled = !model.busy) { Text(model.t("取消", "Cancel")) }
             }
         }
     }
 }
 
 @Composable
-private fun DecisionCard(model: AppModel, item: WorkItem, active: Boolean, status: String?) {
+private fun DecisionCard(model: AppModel, item: WorkItem, message: Message, active: Boolean, status: String?) {
     var decision by remember(item.id, item.decision) { mutableStateOf(item.decision) }
     Panel {
         Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1542,18 +1597,18 @@ private fun DecisionCard(model: AppModel, item: WorkItem, active: Boolean, statu
                         val selected = answers[field.id].orEmpty().map { id -> field.options.firstOrNull { it.id == id }?.label ?: id }
                         field.label + ": " + (selected + custom[field.id].orEmpty()).filter(String::isNotBlank).joinToString(model.t("、", ", "))
                     }
-                    model.updateItem(item, "done", text)
+                    model.updateItem(item, "done", text, message)
                 }, enabled = !model.busy && hasAnswer) { Text(model.t("确认决策", "Confirm decision")) }
             } else if (item.options.isNotEmpty()) {
                 item.options.forEach { option ->
                     LinearSecondaryButton(
-                        onClick = { model.updateItem(item, "done", option) }, enabled = !model.busy,
+                        onClick = { model.updateItem(item, "done", option, message) }, enabled = !model.busy,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(option) }
                 }
             } else {
                 Field(decision, { decision = it }, model.t("决策", "Decision"), 2, enabled = !model.busy)
-                LinearPrimaryButton(onClick = { model.updateItem(item, "done", decision.trim()) }, enabled = !model.busy && decision.isNotBlank()) {
+                LinearPrimaryButton(onClick = { model.updateItem(item, "done", decision.trim(), message) }, enabled = !model.busy && decision.isNotBlank()) {
                     Text(model.t("确认决策", "Confirm decision"))
                 }
             }

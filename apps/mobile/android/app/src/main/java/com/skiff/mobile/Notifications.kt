@@ -58,7 +58,7 @@ internal fun WorkspaceEvent?.invalidatesWorkspace() =
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.") || type == "cloud_storage.updated"
 internal fun WorkspaceEvent?.refreshesProjects() = this == null || resourceType in setOf("project", "task") ||
-    type in setOf("worker.updated", "project.updated", "task.updated")
+    type in setOf("worker.updated", "project.updated", "task.updated", "question.updated")
 internal fun WorkspaceEvent?.refreshesProfile() = this == null || resourceType == "profile" ||
     type == "profile.updated"
 
@@ -138,7 +138,7 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
         entries.forEach { (id, entry) ->
             val turn = entry.stream.turnId
             val session = sessions.find { it.id == id }
-            val persisted = session?.messages?.any { it.role == "assistant" && it.turnId == turn } == true
+            val persisted = session?.messages?.any { it.role == "assistant" && !it.isApproval && it.turnId == turn } == true
             // The refreshed durable turn also retires a stream if an end
             // frame was lost (failure, cancellation or deletion).
             val closed = checkedTurns[id] == turn && (changedSessions == null || id in changedSessions) && session?.activeTurnId != turn

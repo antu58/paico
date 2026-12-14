@@ -69,7 +69,7 @@ class WorkerDecisionTest {
         val session = repo.load().sessions.single { it.id == "s-worker-decision" }
         val decision = session.messages.single().question_card!!.worker_decision!!
         assertTrue(decision.options.none { it.isCancellation })
-        repo.submitWorkerDecision(session.id, decision, "cancel")
+        repo.submitWorkerDecision(session.id, session.messages.single(), "cancel")
         val settled = repo.load().sessions.single { it.id == session.id }
         assertEquals("canceled", settled.messages.single().card_status)
         assertEquals("canceled", settled.workers.single().status)
@@ -98,10 +98,11 @@ class WorkerDecisionTest {
             assertEquals("waiting_user", session.workers.single().status)
             assertEquals("waiting_user", ws.workers.single { it.id == question.worker_id }.status)
             val option = if (kind == "decision") "summary" else "cancel"
-            repo.submitWorkerDecision(session.id, question, option, if (kind == "decision") "  Include links  " else "")
+            repo.submitWorkerDecision(session.id, message, option, if (kind == "decision") "  Include links  " else "")
             assertEquals("/api/v1/sessions/${session.id}/worker-decision", lastPath)
             assertEquals("POST", lastMethod)
-            assertEquals(json("worker_id" to question.worker_id, "question_id" to question.question_id, "option_id" to option).apply {
+            assertEquals(json("task_id" to message.decisionTaskId, "activity_id" to message.id,
+                "worker_id" to question.worker_id, "question_id" to question.question_id, "option_id" to option).apply {
                 if (kind == "decision") addProperty("custom_input", "Include links")
             }, lastBody)
             val refreshed = repo.load()
@@ -112,7 +113,7 @@ class WorkerDecisionTest {
             assertFalse(settled.messages.single().pendingWorkerDecision)
             assertEquals(if (kind == "decision") "succeeded" else "canceled", settled.workers.single().status)
             assertEquals(settled.messages, repo.conversationMessages(session.id))
-            assertEquals(409, (runCatching { repo.submitWorkerDecision(session.id, question, option) }.exceptionOrNull() as ApiFailure).status)
+            assertEquals(409, (runCatching { repo.submitWorkerDecision(session.id, message, option) }.exceptionOrNull() as ApiFailure).status)
         }
     }
 }

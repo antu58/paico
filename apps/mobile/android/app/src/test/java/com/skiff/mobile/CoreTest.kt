@@ -276,7 +276,7 @@ class CoreTest {
         val initial = r.load()
         val decision = initial.sessions.single { s -> s.messages.any { it.item_id == "i-1" } }
         assertTrue(decision.needsYou)
-        r.updateItem(initial.items.single { it.id == "i-1" }, "done", "Proceed")
+        r.updateItem(initial.items.single { it.id == "i-1" }, "done", "Proceed", decision.messages.single { it.item_id == "i-1" })
         assertFalse(r.load().sessions.single { it.id == decision.id }.needsYou)
 
         val chat = initial.sessions.single { it.id == "s-5" }
@@ -286,13 +286,13 @@ class CoreTest {
         assertEquals("P-002", relation.code)
         assertEquals("Provides engineering support", relation.relation_description)
         assertEquals(setOf("link_existing", "create_and_link", "skip"), card.fields.single().options.map { it.id }.toSet())
-        val conflict = runCatching { r.confirmProjectRelation(chat.id, "stale-proposal", "link_existing") }.exceptionOrNull() as ApiFailure
+        val conflict = runCatching { r.confirmProjectRelation(chat.id, chat.messages.last().copy(question_card = card.copy(relation = relation.copy(proposal_id = "stale-proposal"))), "link_existing") }.exceptionOrNull() as ApiFailure
         assertEquals(409, conflict.status)
-        r.confirmProjectRelation(chat.id, relation.proposal_id, "link_existing")
+        r.confirmProjectRelation(chat.id, chat.messages.last(), "link_existing")
         val after = r.load()
         assertFalse(after.sessions.single { it.id == chat.id }.needsYou)
         assertEquals("Provides engineering support", after.bots.single { it.id == chat.botId }.project_relations.single { it.code == "P-002" }.relation_description)
-        assertEquals(409, (runCatching { r.confirmProjectRelation(chat.id, relation.proposal_id, "link_existing") }.exceptionOrNull() as ApiFailure).status)
+        assertEquals(409, (runCatching { r.confirmProjectRelation(chat.id, chat.messages.last(), "link_existing") }.exceptionOrNull() as ApiFailure).status)
     }
 
     @Test fun externalNodeAgentCrudInPreview() = runBlocking {

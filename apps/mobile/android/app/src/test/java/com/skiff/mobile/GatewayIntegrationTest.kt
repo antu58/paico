@@ -376,14 +376,14 @@ class GatewayIntegrationTest {
             repo.chat(bot.id, "Synthetic fixture task", session.id, execute = true)
             val select = repo.conversationMessages(session.id).last().execution_route!!
             val conflict = if (select.status == "select_node")
-                requireNotNull(repo.confirmExecution(session.id, ExecutionConfirmation(nodeId)))
+                requireNotNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last { it.execution_route != null }, ExecutionConfirmation(nodeId)))
             else select // A single eligible device may be selected automatically by the server.
             assertEquals("agent_unavailable", conflict.status)
             assertEquals(nodeId, conflict.node_id)
             assertTrue(conflict.engine.isNullOrEmpty())
             assertTrue(repo.load().workers.none { it.bot_id == bot.id })
             repo.setDefaultWorker(currentNode(), "agy")
-            assertNull(repo.confirmExecution(session.id, ExecutionConfirmation(nodeId)))
+            assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last { it.execution_route != null }, ExecutionConfirmation(nodeId)))
             val completed = awaitSnapshot { w -> w.workers.any { it.bot_id == bot.id && it.status == "succeeded" } &&
                 w.bots.any { it.id == bot.id && it.last_engine == "agy" && it.last_node_id == nodeId } }
             val worker = completed.workers.single { it.bot_id == bot.id }
@@ -400,7 +400,7 @@ class GatewayIntegrationTest {
             assertTrue(workerCard.workers.single().summary.contains("Synthetic Android fixture"))
             val canceled = repo.createConversation(bot.id)
             repo.chat(bot.id, "Synthetic fixture task", canceled.id, execute = true)
-            repo.cancelExecution(canceled.id)
+            repo.cancelExecution(canceled.id, repo.conversationMessages(canceled.id).last { it.execution_route != null })
             assertEquals("canceled", repo.conversationMessages(canceled.id).single { it.execution_route != null }.card_status)
         } finally {
             heartbeat.cancelAndJoin()
@@ -631,7 +631,7 @@ class GatewayIntegrationTest {
             val member = repo.createMember("Check node assistant availability")
             val chat = repo.createConversation(member.id)
             repo.chat(member.id, "Check availability", chat.id, execute = true)
-            val route = repo.confirmExecution(chat.id, ExecutionConfirmation(desktop))
+            val route = repo.confirmExecution(chat.id, repo.conversationMessages(chat.id).last { it.execution_route != null }, ExecutionConfirmation(desktop))
             assertEquals("agent_unavailable", route?.status)
             assertTrue(route!!.engine.isNullOrEmpty())
             repo.deleteBot(member)

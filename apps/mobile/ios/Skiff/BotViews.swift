@@ -636,7 +636,7 @@ struct BotChat: View {
                                         }
                                         .padding(.top, message.user ? 0 : 4)
                                     }
-                                    if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    if !message.isApproval && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
@@ -645,6 +645,8 @@ struct BotChat: View {
                                     ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
                                     if let embedded = message.question_card?.collaboration {
                                         CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded)
+                                    } else if message.isApproval, let card = message.question_card {
+                                        ApprovalCard(sessionID: session.id, message: message, card: card)
                                     } else if let action = message.workspaceAction, let card = message.question_card {
                                         WorkspaceActionCard(
                                             sessionID: session.id,
@@ -652,13 +654,13 @@ struct BotChat: View {
                                             card: card,
                                             action: action,
                                             status: message.settledCardStatus,
-                                            disabled: state.busy || session.foregroundBusy || !session.needs_you
+                                            disabled: state.busy || session.foregroundBusy
                                         )
                                     } else if let decision = message.workerDecision {
                                         WorkerDecisionCard(sessionID: session.id, messageID: message.id, decision: decision, status: message.settledCardStatus)
-                                    } else if message.question_card != nil || message.execution_route != nil {
+                                    } else if message.item_id == nil && (message.question_card != nil || message.execution_route != nil) {
                                         if session.pendingStandardCards.contains(where: { $0.id == message.id }) {
-                                            if let card = message.question_card {
+                                            if message.execution_route == nil, let card = message.question_card {
                                                 SessionQuestionView(sessionID: session.id, card: card, disabled: state.busy, messageID: message.id)
                                             }
                                             if let route = message.execution_route {
@@ -702,8 +704,8 @@ struct BotChat: View {
                                         }
                                         .disabled(state.queueActions.contains(message.id))
                                     }
-                                    if let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }), ["needs-you", "blocked"].contains(item.status) {
-                                        PendingItemCard(item: item)
+                                    if message.settledCardStatus == nil, let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }), ["needs-you", "blocked"].contains(item.status) {
+                                        PendingItemCard(item: item, messageID: message.id)
                                     }
                                 }
                                 .padding(.horizontal, message.user ? 14 : 0)
@@ -1552,13 +1554,13 @@ struct SessionQuestionView: View {
                 MessageActions {
                     ForEach((card.fields.first(where: { $0.id == "choice" })?.options ?? []).filter { $0.id != "skip" }) { option in
                         Button(choiceTitle(option)) {
-                            Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: option.id) }
+                            Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: option.id, messageID: messageID) }
                         }
                         .buttonStyle(MessageActionStyle(.primary))
                         .disabled(disabled || state.busy)
                     }
                     Button(p.text("取消", "Cancel")) {
-                        Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: "skip") }
+                        Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: "skip", messageID: messageID) }
                     }
                     .buttonStyle(MessageActionStyle(.secondary))
                     .disabled(disabled || state.busy)
@@ -1578,6 +1580,74 @@ struct SessionQuestionView: View {
         case "skip": p.text("暂不关联", "Skip")
         default: option.label
         }
+    }
+}
+
+struct ApprovalCard: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let sessionID: String
+    let message: ChatMessage
+    let card: QuestionCard
+    @State private var now = Date()
+
+    private var phase: ApprovalState {
+        message.approvalState(online: state.approvalsOnline && !sessionID.isEmpty,
+                              submitting: state.approvalRequests.contains(message.id), now: max(now, Date()))
+    }
+
+    private var caption: String {
+        switch phase {
+        case .pending: ""
+        case .allowed: p.text("已允许", "Allowed")
+        case .denied: p.text("已拒绝", "Denied")
+        case .submitting: p.text("正在提交…", "Submitting…")
+        case .offline: p.text("离线，连接后再试", "Offline. Reconnect to respond.")
+        case .expired: p.text("已超时，请重新发起申请", "Expired. Request permission again.")
+        case .invalid: p.text("申请无效，请重新发起", "Invalid request. Request permission again.")
+        }
+    }
+
+    private var scope: String {
+        let operations = ["command": p.text("执行命令", "Run command"), "file": p.text("文件操作", "File access"),
+                          "permissions": p.text("访问权限", "Permissions"), "tool": p.text("调用工具", "Use tool")]
+        let targets = ["workspace": p.text("工作区", "Workspace"), "network": p.text("网络", "Network"),
+                       "external": p.text("外部资源", "External resources"), "skiff": p.text("派派协作", "PaiCo")]
+        return [operations[card.operation ?? ""], targets[card.target ?? ""]].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(card.title.isEmpty ? p.text("权限申请", "Permission request") : card.title)
+                .font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
+            if !card.description.isEmpty { Text(card.description).font(.subheadline).foregroundStyle(SkiffTheme.ink) }
+            if !scope.isEmpty { Text(scope).font(.caption).foregroundStyle(SkiffTheme.muted) }
+            MessageActions {
+                Button(p.text("允许", "Allow")) { submit("allow") }
+                    .buttonStyle(MessageActionStyle(.primary))
+                    .accessibilityIdentifier("approval-allow-" + message.id)
+                Button(p.text("拒绝", "Deny")) { submit("deny") }
+                    .buttonStyle(MessageActionStyle(.secondary))
+                    .accessibilityIdentifier("approval-deny-" + message.id)
+            }
+            .disabled(phase != .pending)
+            if !caption.isEmpty { Text(caption).font(.caption).foregroundStyle(SkiffTheme.muted) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .linearPanel(SkiffTheme.card, radius: 12)
+        .task(id: card.expires_at) {
+            guard message.pendingCard, let deadline = card.deadline else { return }
+            let delay = deadline.timeIntervalSinceNow
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled else { return }
+            now = Date()
+            await state.refreshApproval(sessionID: sessionID, message: message)
+        }
+    }
+
+    private func submit(_ decision: String) {
+        Task { await state.answerApproval(sessionID: sessionID, message: message, decision: decision) }
     }
 }
 
@@ -2140,13 +2210,14 @@ private struct PendingItemCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let item: Item
+    let messageID: String
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(item.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
             if !item.description.isEmpty { Text(item.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
             MessageActions {
                 Button(p.text("确认", "Confirm")) {
-                    Task { _ = await state.updateItem(item, status: "done", decision: p.text("确认", "Confirmed")) }
+                    Task { _ = await state.updateItem(item, status: "done", decision: p.text("确认", "Confirmed"), messageID: messageID) }
                 }
                 .buttonStyle(MessageActionStyle(.primary))
                 .disabled(state.busy)

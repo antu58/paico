@@ -55,6 +55,8 @@ final class Preferences: ObservableObject {
         case "disconnected": text("已断开", "Disconnected")
         case "error": text("连接失败", "Connection failed")
         case "confirmed": text("已确认", "Confirmed")
+        case "allowed": text("已允许", "Allowed")
+        case "denied": text("已拒绝", "Denied")
         case "expired": text("已过期", "Expired")
         default: value
         }
@@ -76,6 +78,7 @@ final class Preferences: ObservableObject {
         case "queued": text("排队中", "Queued")
         case "running": text("执行中", "Running")
         case "waiting_user", "needs-you": text("待确认", "Needs you")
+        case "allowed", "denied", "expired", "confirmed": status(value)
         case "succeeded", "completed", "done": text("已完成", "Completed")
         case "failed": text("失败", "Failed")
         case "canceled", "cancelled": text("已取消", "Canceled")
@@ -318,7 +321,9 @@ final class AppState: ObservableObject {
     private var syncTask: Task<Void, Never>?
     private var streamGeneration = 0
     private var lastNotificationEventID: String?
-    private(set) var notificationReady = false
+    @Published private(set) var notificationReady = false
+    @Published private(set) var approvalRequests: Set<String> = []
+    var approvalsOnline: Bool { preview || (notificationReady && networkAvailable != false) }
     private var pendingWorkspace = false
     private var pendingTransfers = false
     private var pendingNodes = false
@@ -857,6 +862,34 @@ final class AppState: ObservableObject {
             #if DEBUG
             if includeProjectTasks || ProcessInfo.processInfo.arguments.contains("--preview-project-tasks") { seedPreviewProjectTasks() }
             if includeStage2 || ProcessInfo.processInfo.arguments.contains("--preview-stage2") { seedPreviewStage2() }
+            if ProcessInfo.processInfo.arguments.contains("--preview-approvals"), let bot = workspace.bots.first {
+                let title = preferences.text("检查构建", "Review build")
+                var chat = Conversation(id: "approval-session", botID: bot.id, title: title, needsYou: true)
+                chat.active_turn_id = "live"
+                chat.status = "running"
+                var task = ProjectTask(id: "personal", project_id: nil, bot_id: bot.id, session_id: chat.id,
+                                       title: title, status: "doing", code: "T-010")
+                for n in 1...2 {
+                    let summary = n == 1 ? preferences.text("Codex 请求执行命令", "Codex requests a command")
+                                         : preferences.text("Codex 请求修改文件", "Codex requests file changes")
+                    var message = ChatMessage(id: "approval-\(n)", user: false, content: summary)
+                    message.turn_id = chat.active_turn_id
+                    var card = QuestionCard(kind: "agent-approval", title: preferences.text("权限申请", "Permission request"),
+                                            name: "", description: summary, fields: [], selections: nil)
+                    card.task_id = task.id; card.activity_id = message.id; card.approval_id = "request-\(n)"
+                    card.operation = n == 1 ? "command" : "file"; card.target = "workspace"
+                    card.expires_at = Date.now.addingTimeInterval(150).ISO8601Format()
+                    message.question_card = card
+                    chat.messages.append(message)
+                    var activity = ProjectActivity(id: message.id, activity_type: "needs_you", status: "needs-you",
+                        summary: summary, task_id: task.id, bot_id: bot.id, session_id: chat.id)
+                    activity.activity_id = message.id; activity.approval_id = card.approval_id
+                    activity.expires_at = card.expires_at; activity.decision_kind = card.kind
+                    task.activities.append(activity)
+                }
+                workspace.tasks = [task]
+                conversations.append(chat)
+            }
             if includeMemoryHint || ProcessInfo.processInfo.arguments.contains("--preview-memory-hint") { seedPreviewMemoryHints() }
             if includeGlobalSearch || ProcessInfo.processInfo.arguments.contains("--preview-global-search") { seedPreviewGlobalSearch() }
             if includeCollaborations || ProcessInfo.processInfo.arguments.contains("--preview-collaborations") { seedPreviewCollaborations() }
@@ -1445,6 +1478,7 @@ final class AppState: ObservableObject {
         clearAttachmentReferences()
         stopNotifications()
         lastNotificationEventID = nil
+        approvalRequests.removeAll()
         session = nil; identityProfile = nil; preview = false; challengeIdentifier = ""; loginRetryAfter = nil
         workspace = Workspace()
         #if DEBUG
@@ -1721,6 +1755,11 @@ final class AppState: ObservableObject {
         }
     }
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
+        if event.type == "question.updated", event.resource_type == "session" {
+            if let task = event.payload.task_id, let activity = event.payload.activity_id, let status = event.payload.status {
+                settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)
+            }
+        }
         lastNotificationEventID = event.event_id
         if event.type == "memory.save.status" {
             applyMemorySaveStatusEvent(event)
@@ -1728,7 +1767,7 @@ final class AppState: ObservableObject {
         }
         if event.type.hasPrefix("chat.stream.") {
             let id = event.resource_id
-            if let turn = event.payload.turn_id, conversations.first(where: { $0.id == id })?.messages.contains(where: { !$0.user && $0.turn_id == turn }) == true { return }
+            if let turn = event.payload.turn_id, conversations.first(where: { $0.id == id })?.messages.contains(where: { !$0.user && !$0.isApproval && $0.turn_id == turn }) == true { return }
             let previousStream = liveChatStreams.entries[id]
             let hadStream = previousStream != nil
             var streams = liveChatStreams
@@ -3547,7 +3586,7 @@ final class AppState: ObservableObject {
                     (message.worker_ids ?? []).contains(where: { activityIDs.contains($0) }) ||
                     (message.workers ?? []).contains(where: { activityIDs.contains($0.id) }) ||
                     (message.question_card?.collaboration.map { activityIDs.contains($0.id) } ?? false) ||
-                    (task.status == "needs-you" && (message.workspaceAction != nil || message.pendingCard))
+                    message.decisionTaskID == task.id
             }
             searchMessageJump = message.map { .init(sessionID: sessionID, messageID: $0.id) }
             navigationRequest = Destination(id: botID, conversation: sessionID)
@@ -3559,7 +3598,8 @@ final class AppState: ObservableObject {
         do {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: nil))
             let message = conversations.first(where: { $0.id == sessionID })?.realMessages.last { message in
-                message.worker_ids?.contains(activity.id) == true ||
+                message.activityID == (activity.activity_id ?? activity.id) ||
+                    message.worker_ids?.contains(activity.id) == true ||
                     message.workers?.contains(where: { $0.id == activity.id }) == true ||
                     message.workerDecision?.worker_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
@@ -3592,7 +3632,7 @@ final class AppState: ObservableObject {
 
     func loadTaskList(_ filter: ProjectTaskFilter) async throws -> [ProjectTask] {
         if preview {
-            let open = workspace.projects.flatMap { workspace.activeTasks(for: $0) }
+            let open = workspace.activeTaskRows
             return (open + workspace.projectTaskHistory.values.flatMap { $0 }).filter(filter.includes)
         }
         guard let expectedSession = session else { throw SkiffError.expired }
@@ -3607,21 +3647,22 @@ final class AppState: ObservableObject {
         }
     }
 
-    func createProjectTask(_ projectID: String, title: String, description: String) async -> String? {
+    func createProjectTask(_ projectID: String?, title: String, description: String) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanDescription.unicodeScalars.count <= 8000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
-        return await runProjectTaskAction("create:" + projectID) {
+        return await runProjectTaskAction("create:" + (projectID ?? "")) {
             if preview {
-                guard let project = workspace.projects.first(where: { $0.id == projectID }) else {
+                let project = workspace.projects.first { $0.id == projectID }
+                if projectID != nil && project == nil {
                     throw SkiffError.http(404, "project not found")
                 }
                 previewTaskSequence += 1
                 let now = Conversation.now()
-                let task = ProjectTask(id: UUID().uuidString, project_id: projectID, project_code: project.code,
-                                       project_name: project.name, title: cleanTitle, description: cleanDescription,
+                let task = ProjectTask(id: UUID().uuidString, project_id: projectID, project_code: project?.code,
+                                       project_name: project?.name, title: cleanTitle, description: cleanDescription,
                                        status: "planned", created_at: now, updated_at: now,
                                        code: String(format: "T-%03d", previewTaskSequence))
                 applyProjectTaskMutation(task)
@@ -3635,6 +3676,24 @@ final class AppState: ObservableObject {
         }
     }
 
+    func linkTask(_ task: ProjectTask, projectID: String?) async -> String? {
+        await runProjectTaskAction(task.id) {
+            if preview {
+                var row = task
+                let project = workspace.projects.first { $0.id == projectID }
+                row.project_id = projectID
+                row.project_code = project?.code
+                row.project_name = project?.name
+                applyProjectTaskMutation(row)
+            } else {
+                let account = session
+                let result = try await repository.linkTask(task.id, projectID: projectID)
+                guard result.task.project_id == projectID, result.task.code == task.code else { throw SkiffError.invalidResponse }
+                try applyRemoteTask(result.task, expectedSession: account, expectedID: task.id)
+            }
+            showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: task.id)
+        }
+    }
     func startProjectTask(_ taskID: String) async -> String? {
         await runProjectTaskAction(taskID) {
             if preview {
@@ -3724,7 +3783,7 @@ final class AppState: ObservableObject {
         guard !preview, session == expectedSession else { throw CancellationError() }
         guard (expectedID == nil || expectedID == task.id),
               (expectedProjectID == nil || expectedProjectID == task.project_id),
-              workspace.projects.contains(where: { $0.id == task.project_id }) else { throw SkiffError.invalidResponse }
+              task.project_id == nil || workspace.projects.contains(where: { $0.id == task.project_id }) else { throw SkiffError.invalidResponse }
         applyProjectTaskMutation(task)
         // A successful write is authoritative even when the follow-up sync fails.
         requestSync(workspace: true, transfers: false, refreshProjects: true)
@@ -3789,16 +3848,19 @@ final class AppState: ObservableObject {
                 $0.updated_at == $1.updated_at ? $0.id < $1.id : $0.updated_at > $1.updated_at
             }
         }
-        let topRows = next.tasks ?? next.projects.flatMap { $0.tasks ?? [] }
-        next.tasks = replace(topRows, include: task.isActive)
-        if let index = next.projects.firstIndex(where: { $0.id == task.project_id }) {
-            let rows = workspace.projects[index].tasks ?? workspace.activeTasks(for: workspace.projects[index])
-            next.projects[index].tasks = replace(rows, include: task.isActive)
+        next.tasks = replace(workspace.activeTaskRows, include: task.isActive)
+        for i in next.projects.indices {
+            let project = next.projects[i]
+            if project.id == task.project_id || project.tasks?.contains(where: { $0.id == task.id }) == true {
+                next.projects[i].tasks = replace(workspace.activeTasks(for: project), include: project.id == task.project_id && task.isActive)
+            }
         }
-        if let rows = next.projectTaskHistory[task.project_id] {
-            next.projectTaskHistory[task.project_id] = replace(rows, include: !task.isActive)
-        } else if !task.isActive, preview {
-            next.projectTaskHistory[task.project_id] = [task]
+        for key in next.projectTaskHistory.keys {
+            next.projectTaskHistory[key]?.removeAll { $0.id == task.id }
+        }
+        let key = task.project_id ?? ""
+        if !task.isActive, preview || next.projectTaskHistory[key] != nil {
+            next.projectTaskHistory[key] = replace(next.projectTaskHistory[key] ?? [], include: true)
         }
         if let index = next.items.firstIndex(where: { $0.id == task.id }) {
             next.items[index].status = task.status
@@ -3864,6 +3926,75 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func settleDecision(sessionID: String, task: String, activity: String, status: String) {
+        guard !task.isEmpty, !activity.isEmpty,
+              let c = conversations.firstIndex(where: { $0.id == sessionID }),
+              let m = conversations[c].messages.firstIndex(where: {
+                  $0.activityID == activity && $0.decisionTaskID == task && $0.settledCardStatus == nil
+              }) else { return }
+        let approval = conversations[c].messages[m].isApproval
+        guard (approval ? ["allowed", "denied", "expired"] : ["confirmed", "canceled", "expired"]).contains(status) else { return }
+        revision += 1 // Discard any in-flight delta that still shows this card as pending.
+        conversations[c].messages[m].card_status = status
+        if preview {
+            if var row = workspace.activeTaskRows.first(where: { $0.id == task }),
+               let index = row.activities.firstIndex(where: { $0.activity_id == activity }) {
+                row.activities[index].status = status
+                applyProjectTaskMutation(row)
+            }
+            conversations[c].needs_you = !conversations[c].attentionEntries(collaborations: workspace.collaborations, items: workspace.items).isEmpty
+        }
+    }
+
+    func refreshApproval(sessionID: String, message: ChatMessage) async {
+        guard !preview, let account = session, let task = message.decisionTaskID else { return }
+        defer {
+            if session == account { requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [sessionID]) }
+        }
+        guard let page: ItemsPage<ChatMessage> = try? await repository.get(sessionPath(sessionID, suffix: "/messages")),
+              account == session, let row = page.items.first(where: {
+                  $0.id == message.id && $0.decisionTaskID == task && $0.question_card?.approval_id == message.question_card?.approval_id
+              }),
+              let status = row.settledCardStatus else { return }
+        settleDecision(sessionID: sessionID, task: task, activity: message.id, status: status)
+    }
+
+    func answerApproval(sessionID: String, message: ChatMessage, decision: String) async {
+        guard !sessionID.isEmpty, ["allow", "deny"].contains(decision),
+              let current = conversations.first(where: { $0.id == sessionID })?.messages.first(where: { $0.id == message.id }),
+              current.question_card == message.question_card,
+              current.approvalState(online: approvalsOnline, submitting: approvalRequests.contains(message.id)) == .pending,
+              let task = current.decisionTaskID, let approval = current.question_card?.approval_id else { return }
+        let account = session
+        approvalRequests.insert(message.id)
+        defer { if session == account { approvalRequests.remove(message.id) } }
+        if preview {
+            settleDecision(sessionID: sessionID, task: task, activity: message.id, status: decision == "allow" ? "allowed" : "denied")
+            return
+        }
+        do {
+            struct Receipt: Decodable { let task_id, activity_id, approval_id, status: String }
+            let receipt: Receipt = try await repository.write(sessionPath(sessionID, suffix: "/approvals/" + HTTPClient.segment(approval)),
+                "POST", current.decisionFields(["decision": decision]))
+            guard session == account else { return }
+            guard receipt.task_id == task, receipt.activity_id == message.id, receipt.approval_id == approval,
+                  ["allowed", "denied"].contains(receipt.status) else { throw SkiffError.invalidResponse }
+            settleDecision(sessionID: sessionID, task: task, activity: message.id, status: receipt.status)
+            requestSync(workspace: true, transfers: false, refreshProjects: true, sessionIDs: [sessionID])
+        } catch SkiffError.expired {
+            if let account { await expireSession(account) }
+        } catch {
+            guard session == account else { return }
+            await refreshApproval(sessionID: sessionID, message: message)
+            guard session == account else { return }
+            switch error {
+            case SkiffError.http(409, _), SkiffError.workspaceActionExpired:
+                showLocalToast(zh: "申请状态已变更，请查看最新消息", en: "Request changed. Check the latest message.", resourceType: "message", resourceID: message.id)
+            default: showLocalToast(zh: "未能确认申请，请检查连接", en: "Could not confirm. Check your connection.", resourceType: "message", resourceID: message.id)
+            }
+        }
+    }
+
     func answerWorkspaceAction(sessionID: String, messageID: String, action: WorkspaceAction, choice: String) async -> String? {
         guard ["confirm", "cancel"].contains(choice), !workspaceActionsInFlight.contains(action.proposal_id) else { return nil }
         workspaceActionsInFlight.insert(action.proposal_id)
@@ -3922,7 +4053,7 @@ final class AppState: ObservableObject {
                 }
                 revision += 1
             } else {
-                try await repository.answerWorkspaceAction(sessionID: sessionID, proposalID: action.proposal_id, choice: choice)
+                try await repository.answerWorkspaceAction(sessionID: sessionID, message: conversations[c].messages[m], proposalID: action.proposal_id, choice: choice)
                 if let i = conversations.firstIndex(where: { $0.id == sessionID }),
                    let msgIdx = conversations[i].messages.firstIndex(where: { $0.id == messageID && $0.pendingCard }) {
                     conversations[i].messages[msgIdx].card_status = choice == "confirm" ? "confirmed" : "canceled"
@@ -4099,7 +4230,7 @@ final class AppState: ObservableObject {
         }
         return saved
     }
-    func updateItem(_ item: Item, status: String, decision: String = "", cancel: Bool = false) async -> Bool {
+    func updateItem(_ item: Item, status: String, decision: String = "", cancel: Bool = false, messageID: String? = nil) async -> Bool {
         await perform {
             if preview {
                 if cancel { workspace.items.removeAll { $0.id == item.id } }
@@ -4108,8 +4239,15 @@ final class AppState: ObservableObject {
                     conversations[index].needs_you = workspace.items.contains { $0.session_id == sessionID && $0.status == "needs-you" }
                 }
             } else {
-                try await repository.change(path("items", item.id), cancel ? "DELETE" : "PATCH",
-                    cancel ? nil : ["status": status, "decision": decision])
+                var fields: [String: Any] = ["status": status, "decision": decision]
+                if !cancel, ["needs-you", "blocked"].contains(item.status) {
+                    let matches = conversations.flatMap(\.messages).filter {
+                        $0.item_id == item.id && $0.settledCardStatus == nil && (messageID == nil || $0.id == messageID)
+                    }
+                    guard matches.count == 1, let card = matches.first else { throw SkiffError.invalidInput }
+                    fields = try card.decisionFields(fields)
+                }
+                try await repository.change(path("items", item.id), cancel ? "DELETE" : "PATCH", cancel ? nil : fields)
             }
             try await reload()
         }
@@ -4329,10 +4467,12 @@ final class AppState: ObservableObject {
         }
     }
     // Actual confirmation is always performed by the session endpoint.
-    func answerRelation(sessionID: String, proposal: RelationProposal, choice: String) async -> Bool {
+    func answerRelation(sessionID: String, proposal: RelationProposal, choice: String, messageID: String? = nil) async -> Bool {
         await perform {
             guard let i = conversations.firstIndex(where: { $0.id == sessionID }),
-                  let message = conversations[i].pendingStandardCards.first(where: { $0.question_card?.relation?.proposal_id == proposal.proposal_id }) else { throw SkiffError.http(409, "STALE_RELATION") }
+                  let message = conversations[i].pendingStandardCards.first(where: {
+                      $0.question_card?.relation?.proposal_id == proposal.proposal_id && (messageID == nil || messageID == $0.id)
+                  }) else { throw SkiffError.http(409, "STALE_RELATION") }
             if preview {
                 let member = conversations[i].bot_id
                 let relation = MemberRelation(bot_id: member, relation_description: proposal.relation_description)
@@ -4353,7 +4493,7 @@ final class AppState: ObservableObject {
                 conversations[i].needs_you = conversations[i].pendingCard != nil || workspace.items.contains { $0.session_id == sessionID && $0.status == "needs-you" }
                 conversations[i].receive(choice == "skip" ? preferences.text("已取消", "Canceled") : preferences.text("已确认", "Confirmed"), isVisible: activeConversation == sessionID)
             } else {
-                do { try await repository.change(sessionPath(sessionID, suffix: "/project-relation"), "POST", ["proposal_id": proposal.proposal_id, "choice": choice]) }
+                do { try await repository.change(sessionPath(sessionID, suffix: "/project-relation"), "POST", message.decisionFields(["proposal_id": proposal.proposal_id, "choice": choice])) }
                 catch { try? await reload(); throw error }
             }
             try await reload()
@@ -4362,8 +4502,8 @@ final class AppState: ObservableObject {
     func answerGroupQuestion(sessionID: String, name: String = "", description: String = "", projects: [String] = [], confirm: Bool = true, messageID: String? = nil) async -> Bool {
         await perform {
             guard !preview, let c = conversations.first(where: { $0.id == sessionID }),
-                  c.pendingStandardCards.contains(where: { $0.question_card?.kind == "group-bootstrap" && (messageID == nil || $0.id == messageID) }) else { throw SkiffError.invalidInput }
-            do { try await repository.change(sessionPath(sessionID, suffix: "/group-question"), "POST", ["confirm": confirm, "name": name, "description": description, "project_ids": projects]) }
+                  let message = c.pendingStandardCards.first(where: { $0.question_card?.kind == "group-bootstrap" && (messageID == nil || $0.id == messageID) }) else { throw SkiffError.invalidInput }
+            do { try await repository.change(sessionPath(sessionID, suffix: "/group-question"), "POST", message.decisionFields(["confirm": confirm, "name": name, "description": description, "project_ids": projects])) }
             catch { try? await reload(); throw error }
             try await reload()
         }
@@ -4462,7 +4602,7 @@ final class AppState: ObservableObject {
             let input = current.allow_custom_input == true ? customInput.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             if !input.isEmpty { fields["custom_input"] = input }
             if !preview {
-                do { try await repository.change(sessionPath(sessionID, suffix: "/worker-decision"), "POST", fields) }
+                do { try await repository.change(sessionPath(sessionID, suffix: "/worker-decision"), "POST", message.decisionFields(fields)) }
                 catch { try? await reload(); throw error }
                 // Disable the submitted card immediately, even if the post-success refresh fails.
                 if let i = conversations.firstIndex(where: { $0.id == sessionID }),
@@ -4529,26 +4669,10 @@ final class AppState: ObservableObject {
             if let nodeID { fields["node_id"] = nodeID }
             if let authorizedDirectory, !authorizedDirectory.isEmpty { fields["local_path"] = authorizedDirectory }
             if !preview {
-                do { try await repository.change(sessionPath(sessionID, suffix: "/execution"), "POST", fields) }
+                do { try await repository.change(sessionPath(sessionID, suffix: "/execution"), "POST", pendingMessage.decisionFields(fields)) }
                 catch SkiffError.executionRoute(let route) {
-                    // The server persists a fresh assistant card on 409. Keep
-                    // that new message (and its identity), rather than rewriting history.
-                    do { try await reload() }
-                    catch SkiffError.expired { throw SkiffError.expired }
-                    catch { /* The 409 route remains usable if the snapshot fails. */ }
-                    // Even if the refreshed snapshot has not yet caught up,
-                    // the response is authoritative. Give the card a new identity.
-                    if let c = conversations.firstIndex(where: { $0.id == sessionID }) {
-                        let latest = conversations[c].messages.last(where: { $0.execution_route != nil })
-                        if latest?.id == pendingMessage.id || latest?.execution_route != route {
-                            var message = ChatMessage(user: false, content: route.message)
-                            message.execution_route = route
-                            if let old = conversations[c].messages.firstIndex(where: { $0.id == pendingMessage.id }) { conversations[c].messages[old].card_status = "expired" }
-                            conversations[c].messages.append(message)
-                            conversations[c].needs_you = true
-                            conversations[c].status = "idle"
-                        }
-                    }
+                    // Only a persisted replacement message owns the next activity ID.
+                    try? await reload(sessionIDs: [sessionID])
                     throw SkiffError.executionRoute(route)
                 } catch { try? await reload(); throw error }
             } else if let bot = workspace.bots.first(where: { $0.id == conversation.bot_id }),

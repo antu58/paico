@@ -209,7 +209,9 @@ data class ProjectActivity(val id: String, val activity_type: String, val status
                            val project_id: String? = null, val task_id: String? = null, val bot_id: String? = null,
                            val session_id: String? = null, val node_id: String? = null, val node_name: String? = null,
                            val node_alias: String? = null, val target_bot_id: String? = null,
-                           val target_bot_name: String? = null, val updated_at: String = "") {
+                           val target_bot_name: String? = null, val updated_at: String = "",
+                           val activity_id: String? = null, val decision_kind: String? = null,
+                           val approval_id: String? = null, val expires_at: String? = null) {
     companion object {
         fun from(row: JsonObject) = ProjectActivity(
             id = row.str("id"), activity_type = row.str("activity_type"), status = row.str("status"),
@@ -218,11 +220,13 @@ data class ProjectActivity(val id: String, val activity_type: String, val status
             session_id = row.str("session_id").ifBlank { null }, node_id = row.str("node_id").ifBlank { null },
             node_name = row.str("node_name").ifBlank { null }, node_alias = row.str("node_alias").ifBlank { null },
             target_bot_id = row.str("target_bot_id").ifBlank { null },
-            target_bot_name = row.str("target_bot_name").ifBlank { null }, updated_at = row.str("updated_at")
+            target_bot_name = row.str("target_bot_name").ifBlank { null }, updated_at = row.str("updated_at"),
+            activity_id = row.str("activity_id").ifBlank { null }, decision_kind = row.str("decision_kind").ifBlank { null },
+            approval_id = row.str("approval_id").ifBlank { null }, expires_at = row.str("expires_at").ifBlank { null }
         )
     }
 }
-data class ProjectTask(val id: String, val project_id: String, val project_code: String = "", val project_name: String = "",
+data class ProjectTask(val id: String, val project_id: String?, val project_code: String? = null, val project_name: String? = null,
                        val bot_id: String? = null, val bot_name: String = "", val session_id: String? = null,
                        val session_title: String = "", val title: String, val description: String = "",
                        val summary: String = "", val status: String = "todo", val created_at: String = "",
@@ -235,8 +239,8 @@ data class ProjectTask(val id: String, val project_id: String, val project_code:
     val active get() = status != "done" && status != "canceled"
     companion object {
         fun from(row: JsonObject) = ProjectTask(
-            id = row.str("id"), project_id = row.str("project_id"), project_code = row.str("project_code"),
-            project_name = row.str("project_name"), bot_id = row.str("bot_id").ifBlank { null },
+            id = row.str("id"), project_id = row.str("project_id").ifBlank { null }, project_code = row.str("project_code").ifBlank { null },
+            project_name = row.str("project_name").ifBlank { null }, bot_id = row.str("bot_id").ifBlank { null },
             bot_name = row.str("bot_name"), session_id = row.str("session_id").ifBlank { null },
             session_title = row.str("session_title"), title = row.str("title"), description = row.str("description"),
             summary = row.str("summary"), status = row.str("status", "todo"), created_at = row.str("created_at"),
@@ -284,12 +288,12 @@ internal fun Workspace.withProjectTask(task: ProjectTask): Workspace {
     fun upsert(tasks: List<ProjectTask>) = (tasks.filterNot { it.id == task.id } + listOfNotNull(task.takeIf { it.active }))
         .sortedWith(compareByDescending<ProjectTask> { it.updated_at }.thenBy { it.id })
     return copy(
-        tasks = tasks?.let(::upsert),
+        tasks = upsert(activeTaskRows),
         items = items.map { if (it.id == task.id) it.copy(status = task.status) else it },
         projects = projects.map { project ->
-            if (project.id != task.project_id) project
-            else if (project.tasks == null && tasks != null) project // Use the top-level projection.
-            else project.copy(tasks = upsert(project.tasks.orEmpty()))
+            if (project.id == task.project_id) project.copy(tasks = upsert(project.resolvedActiveTasks(this)))
+            else if (project.tasks?.any { it.id == task.id } == true) project.copy(tasks = project.tasks.filterNot { it.id == task.id })
+            else project
         }
     )
 }
@@ -309,7 +313,7 @@ data class Project(val id: String, val name: String, val description: String = "
     fun hasStructuredTasks(workspace: Workspace): Boolean =
         tasks != null || activities != null || workspace.tasks != null || workspace.activities != null
     fun resolvedActiveTasks(workspace: Workspace): List<ProjectTask> =
-        (tasks ?: workspace.tasks).orEmpty().filter { it.project_id == id && it.active }
+        workspace.activeTaskRows.filter { it.project_id == id }
     fun resolvedIndependentActivities(workspace: Workspace): List<ProjectActivity> =
         activities ?: workspace.activities?.filter { it.project_id == id && it.task_id == null }.orEmpty()
     companion object {
@@ -394,6 +398,8 @@ data class Workspace(val account: Account? = null, val bots: List<Bot> = emptyLi
     val workNodes get() = nodes.filterNot { it.isTemporary }
     val agents get() = workNodes.flatMap { n -> n.agents.map { Agent(n.node_id, it.engine, "${n.displayName} / ${it.name}", n.online && it.ready) } }
     val secretary get() = bots.firstOrNull { (it.is_protected || it.kind == "secretary") && it.deletingAt.isBlank() }
+    val activeTaskRows get() = (tasks.orEmpty() + projects.flatMap { it.tasks.orEmpty() }).distinctBy { it.id }.filter { it.active }
+    val personalTasks get() = activeTaskRows.filter { it.project_id == null }
     val standaloneProjects get() = projects.filter { it.group_id.isNullOrBlank() }
     val needsYou get() = items.count { it.status == "needs-you" }
     fun skillReferences(id: String) = bots.filter { id in it.skills }.map { it.name }
@@ -464,7 +470,10 @@ data class WorkspaceAction(val proposal_id: String, val action: String, val targ
 data class QuestionCard(val kind: String, val title: String, val name: String, val description: String,
                         val fields: List<QuestionField>, val selections: JsonObject? = null, val relation: ProjectRelationProposal? = null,
                         val worker_decision: WorkerDecision? = null, val collaboration: BotCollaboration? = null,
-                        val workspace_action: WorkspaceAction? = null) {
+                        val workspace_action: WorkspaceAction? = null,
+                        val task_id: String? = null, val activity_id: String? = null, val approval_id: String? = null,
+                        val expires_at: String? = null, val operation: String? = null, val target: String? = null) {
+    val deadline get() = expires_at?.let { runCatching { Instant.parse(it) }.getOrNull() }
     companion object {
         fun from(row: JsonObject) = QuestionCard(row.str("kind"), row.str("title"), row.str("name"), row.str("description"),
             row.rows("fields").map { field ->
@@ -473,14 +482,17 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
             }, row.obj("selections"), row.obj("relation")?.let(ProjectRelationProposal::from),
             row.obj("worker_decision")?.takeIf { row.str("kind") == "worker-decision" }?.let(WorkerDecision::from),
             row.obj("collaboration")?.takeIf { row.str("kind") == "bot-collaboration" }?.let(BotCollaboration::from),
-            row.obj("workspace_action")?.takeIf { it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from))
+            row.obj("workspace_action")?.takeIf { it.str("proposal_id").isNotBlank() }?.let(WorkspaceAction::from),
+            row.str("task_id").ifBlank { null }, row.str("activity_id").ifBlank { null }, row.str("approval_id").ifBlank { null },
+            row.str("expires_at").ifBlank { null }, row.str("operation").ifBlank { null }, row.str("target").ifBlank { null })
     }
 }
 data class RouteOption(val id: String, val name: String, val online: Boolean, val engines: List<String>, val recommended: Boolean = false)
 data class RouteCandidate(val engine: String, val name: String)
 data class ExecutionRoute(val status: String, val message: String, val node_id: String? = null, val node_name: String? = null,
                           val engine: String? = null, val options: List<RouteOption>? = null,
-                          val model: String? = null, val thinking: String? = null, val candidates: List<RouteCandidate>? = null)
+                          val model: String? = null, val thinking: String? = null, val candidates: List<RouteCandidate>? = null,
+                          val task_id: String? = null, val activity_id: String? = null)
 data class AgentModelCatalog(val ids: List<String>, val defaultModel: String?, val models: List<ModelCapability>,
                              val defaultThinking: String)
 data class ExecutionConfirmation(val node: String, val engine: String? = null, val model: String? = null,
@@ -528,6 +540,8 @@ data class MessageSource(val kind: String, val channel: String = "", val bot_nam
     }
 }
 data class EngineSwitch(val from_engine: String, val to_engine: String, val to_model: String = "")
+enum class ApprovalState { Pending, Offline, Submitting, Invalid, Expired, Allowed, Denied }
+
 data class Message(val role: String, val text: String, val id: String = "", val question_card: QuestionCard? = null,
                    val execution_route: ExecutionRoute? = null, val created_project_id: String? = null, val created_group_id: String? = null,
                    val item_id: String? = null, val attachments: List<Attachment> = emptyList(),
@@ -536,12 +550,45 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "") {
+    val isApproval get() = question_card?.kind == "agent-approval"
+    val decisionTaskId get() = item_id ?: question_card?.task_id ?: execution_route?.task_id
+    val activityId get() = if (item_id != null) id else question_card?.activity_id ?: execution_route?.activity_id
+    val bound get() = !decisionTaskId.isNullOrBlank() && id.isNotBlank() && activityId == id
+    fun decisionFields(fields: JsonObject): JsonObject {
+        require(bound)
+        return fields.deepCopy().apply {
+            addProperty("task_id", decisionTaskId)
+            addProperty("activity_id", activityId)
+        }
+    }
+    fun approvalState(online: Boolean, submitting: Boolean, now: Instant = Instant.now()): ApprovalState {
+        when (card_status) {
+            "allowed" -> return ApprovalState.Allowed
+            "denied" -> return ApprovalState.Denied
+            "expired" -> return ApprovalState.Expired
+            null -> Unit
+            else -> return ApprovalState.Invalid
+        }
+        if (!isApproval || !bound || question_card?.approval_id.isNullOrBlank()) return ApprovalState.Invalid
+        val deadline = question_card?.deadline ?: return ApprovalState.Invalid
+        return when {
+            now >= deadline -> ApprovalState.Expired
+            submitting -> ApprovalState.Submitting
+            !online -> ApprovalState.Offline
+            else -> ApprovalState.Pending
+        }
+    }
     val managedByCollaboration get() = source?.kind == "collaboration"
     val canManageQueue get() = role == "user" && status == "queued" && !managedByCollaboration
     val canRetryDelivery get() = status == "failed" && !managedByCollaboration
     val isPendingCard get() = question_card?.kind != "bot-collaboration" &&
         (card_status == null || (card_status == "pending" && (question_card?.kind == "worker-decision" || question_card?.workspace_action != null))) &&
         (execution_route != null || question_card != null || item_id != null)
+    internal fun settleDecision(task: String, activity: String, status: String): Message {
+        if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
+        val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
+        return if (status in terminal) copy(card_status = status) else this
+    }
     val pendingWorkspaceAction get() = isPendingCard && question_card?.workspace_action != null
     val pendingWorkerDecision get() = isPendingCard && question_card?.workspace_action == null && question_card?.worker_decision?.actionable == true
     fun wire() = json("id" to id, "role" to role, "content" to text, "created_at" to createdAt, "question_card" to question_card,
@@ -571,7 +618,7 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
     val linkedReplies = messages.filter { it.role == "assistant" && it.replyToMessageId in ids }
     val replies = linkedReplies.groupBy { it.replyToMessageId }
     val linked = linkedReplies.mapTo(mutableSetOf()) { it.id }
-    val stream = live?.takeUnless { partial -> messages.any { it.role == "assistant" && it.turnId == partial.turnId } }
+    val stream = live?.takeUnless { partial -> messages.any { it.role == "assistant" && !it.isApproval && it.turnId == partial.turnId } }
     val origin = stream?.turnId?.let { turn -> users.firstOrNull { it.turnId == turn }?.id }
     return buildList {
         messages.forEach { message ->
@@ -580,7 +627,7 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
             add(message)
             if (message.role == "user") {
                 addAll(replies[message.id].orEmpty())
-                if (origin == message.id && stream != null) add(stream)
+                if (origin == message.id) add(stream)
             }
         }
         if (origin == null && stream != null) add(stream)
@@ -629,7 +676,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         workers.any { it.active } || messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
     val hasAttachments get() = draft_attachments.isNotEmpty() || messages.any { it.attachments.isNotEmpty() || it.attachment_count > 0 }
     fun pendingConfirmation(message: Message): Boolean = message.isPendingCard && message.item_id == null &&
-        (message.execution_route != null || message.question_card?.kind in setOf("project-relation", "group-bootstrap", "project-bootstrap"))
+        (message.isApproval || message.execution_route != null || message.question_card?.kind in setOf("project-relation", "group-bootstrap", "project-bootstrap"))
     fun pendingItem(message: Message, item: WorkItem): Boolean =
         message.isPendingCard && item.status in setOf("needs-you", "blocked")
     val priority get() = when { unread -> 1; needsYou -> 2; status == "running" -> 3; else -> 4 }
@@ -812,6 +859,7 @@ class Repository(
                 if (refreshNodes) add("nodes")
                 if (refreshCloud) add("cloud_setup")
                 if (refreshProjects) add("projects")
+                if (refreshProjects && sessionIds.isNotEmpty()) add("sessions")
                 if (refreshProfile) add("profile")
             }
             val path = buildString {
@@ -854,28 +902,49 @@ class Repository(
     suspend fun deleteSchedule(id: String) {
         request("/schedules/${enc(id)}", "DELETE")
     }
-    suspend fun cancelQuestion(id: String) =
-        objectAt("/sessions/${enc(id)}/group-question", "POST", json("confirm" to false))
-    suspend fun cancelExecution(id: String) =
-        objectAt("/sessions/${enc(id)}/execution", "POST", json("confirm" to false))
-    suspend fun answerQuestion(id: String, group: Boolean, input: JsonObject) =
-        objectAt("/sessions/${enc(id)}/" + if (group) "group-question" else "question", "POST", input.deepCopy().apply { addProperty("confirm", true) })
-    suspend fun submitWorkerDecision(sessionId: String, decision: WorkerDecision, optionId: String, customInput: String = "") {
-        request("/sessions/${enc(sessionId)}/worker-decision", "POST", decision.submission(optionId, customInput))
+    suspend fun answerApproval(sessionId: String, message: Message, decision: String): String {
+        require(sessionId.isNotBlank() && decision in setOf("allow", "deny"))
+        require(message.approvalState(true, false) == ApprovalState.Pending)
+        val approval = requireNotNull(message.question_card?.approval_id)
+        val result = try {
+            objectAt("/sessions/${enc(sessionId)}/approvals/${enc(approval)}", "POST",
+                message.decisionFields(json("decision" to decision)))
+        } catch (e: ApiFailure) {
+            if (e.status != 409) throw e
+            // Never replay a decision. Resolve only this original card, even during a live turn.
+            return conversationMessages(sessionId).firstOrNull {
+                it.id == message.id && it.decisionTaskId == message.decisionTaskId && it.question_card?.approval_id == approval
+            }?.card_status?.takeIf { it in setOf("allowed", "denied", "expired") } ?: throw e
+        }
+        require(result.str("task_id") == message.decisionTaskId && result.str("activity_id") == message.id &&
+            result.str("approval_id") == approval && result.str("status") in setOf("allowed", "denied"))
+        return result.str("status")
     }
-    suspend fun answerWorkspaceAction(sessionId: String, proposalId: String, choice: String): JsonObject {
+    suspend fun cancelQuestion(id: String, message: Message) =
+        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields(json("confirm" to false)))
+    suspend fun cancelExecution(id: String, message: Message) =
+        objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields(json("confirm" to false)))
+    suspend fun answerQuestion(id: String, message: Message, input: JsonObject) =
+        objectAt("/sessions/${enc(id)}/group-question", "POST", message.decisionFields(input).apply { addProperty("confirm", true) })
+    suspend fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
+        val decision = requireNotNull(message.question_card?.worker_decision)
+        require(message.question_card?.workspace_action == null)
+        request("/sessions/${enc(sessionId)}/worker-decision", "POST", message.decisionFields(decision.submission(optionId, customInput)))
+    }
+    suspend fun answerWorkspaceAction(sessionId: String, message: Message, choice: String): JsonObject {
+        val proposalId = requireNotNull(message.question_card?.workspace_action?.proposal_id)
         require(proposalId.isNotBlank() && choice in setOf("confirm", "cancel"))
         return objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST",
-            json("proposal_id" to proposalId, "choice" to choice))
+            message.decisionFields(json("proposal_id" to proposalId, "choice" to choice)))
     }
     suspend fun cancelCollaboration(id: String) { request("/collaborations/${enc(id)}/cancel", "POST", json()) }
     suspend fun cancelWorker(workerId: String) {
         request("/workers/${enc(workerId)}/cancel", "POST")
     }
     /** A conflict containing a new route is a new question, not a failed dispatch to retry automatically. */
-    suspend fun confirmExecution(id: String, confirmation: ExecutionConfirmation): ExecutionRoute? {
+    suspend fun confirmExecution(id: String, message: Message, confirmation: ExecutionConfirmation): ExecutionRoute? {
         try {
-            objectAt("/sessions/${enc(id)}/execution", "POST", confirmation.payload())
+            objectAt("/sessions/${enc(id)}/execution", "POST", message.decisionFields(confirmation.payload()))
             return null
         } catch (e: ApiFailure) {
             if (e.status == 409) e.body.obj("execution_route")?.let { return it.decode<ExecutionRoute>() }
@@ -987,13 +1056,20 @@ class Repository(
         return TaskProjection.from(objectAt(base + query.joinToString("&", "?") { (key, value) -> "$key=${enc(value)}" }))
     }
     suspend fun projectTasks(projectId: String, status: String = "all") = tasks(projectId, status)
-    suspend fun createProjectTask(projectId: String, title: String, description: String = "", status: String = "planned"): ProjectTask {
+    suspend fun createProjectTask(projectId: String?, title: String, description: String = "", status: String = "planned"): ProjectTask {
         val input = json("title" to title.trim(), "status" to status)
         if (description.isNotBlank()) input.addProperty("description", description.trim())
-        return ProjectTask.from(objectAt("/projects/${enc(projectId)}/tasks", "POST", input))
+        val prefix = projectId?.let { "/projects/${enc(it)}" }.orEmpty()
+        return ProjectTask.from(objectAt("$prefix/tasks", "POST", input))
+    }
+    suspend fun linkTask(taskId: String, projectId: String?): TaskMutationResult {
+        require(projectId == null || projectId.isNotBlank())
+        return TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}", "PATCH", json("project_id" to projectId)))
     }
     suspend fun startTask(taskId: String): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/start", "POST", json()))
+    suspend fun doneTask(taskId: String): TaskMutationResult =
+        TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/done", "POST", json()))
     suspend fun completeTask(taskId: String): TaskMutationResult =
         TaskMutationResult.from(objectAt("/tasks/${enc(taskId)}/complete", "POST", json()))
     suspend fun cancelTask(taskId: String): TaskMutationResult =
@@ -1041,8 +1117,9 @@ class Repository(
         if (description == null) save(projectCollection(kind), id, json("unlink_bot_ids" to listOf(botId)))
         else memberRels(kind, id, listOf(ProjectMember(botId, relation_description = description)))
     }
-    suspend fun confirmProjectRelation(sessionId: String, proposalId: String, choice: String) =
-        objectAt("/sessions/${enc(sessionId)}/project-relation", "POST", json("proposal_id" to proposalId, "choice" to choice))
+    suspend fun confirmProjectRelation(sessionId: String, message: Message, choice: String) =
+        objectAt("/sessions/${enc(sessionId)}/project-relation", "POST", message.decisionFields(
+            json("proposal_id" to requireNotNull(message.question_card?.relation?.proposal_id), "choice" to choice)))
     suspend fun uploadAttachment(botId: String, sessionId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
         endpoint.uploadAttachment(botId, sessionId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
     internal suspend fun updateUploadTarget(nodeId: String): String =
@@ -1083,9 +1160,10 @@ class Repository(
             throw e
         }
     }
-    suspend fun updateItem(item: WorkItem, status: String, decision: String) {
+    suspend fun updateItem(item: WorkItem, status: String, decision: String, message: Message) {
+        require(message.item_id == item.id)
         if (status == "cancelled") delete("items", item.id)
-        else save("items", item.id, json("status" to status, "decision" to decision))
+        else save("items", item.id, message.decisionFields(json("status" to status, "decision" to decision)))
     }
     suspend fun createConversation(bot: String, sessionId: String = newDraftSessionId()): Conversation {
         require(sessionId.matches(Regex("[0-9a-f]{32}")))

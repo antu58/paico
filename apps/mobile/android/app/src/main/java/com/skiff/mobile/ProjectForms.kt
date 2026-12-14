@@ -59,6 +59,8 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
     var newGroup by rememberSaveable { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
     var showingTasks by rememberSaveable { mutableStateOf(false) }
+    var creatingTask by rememberSaveable { mutableStateOf(false) }
+    if (creatingTask) NewPlanDialog(model, null) { creatingTask = false }
     val selectionKey = selected
     val project = model.workspace.projects.find { "p:" + it.id == selectionKey }
     val group = model.workspace.groups.find { "g:" + it.id == selectionKey }
@@ -99,6 +101,7 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                     Text(pageTitle(model, Page.Projects), style = MaterialTheme.typography.headlineSmall, color = linear.ink)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         ProjectTasksEntry(model) { showingTasks = true }
+                        LinearIconAction("+", model.t("新建个人任务", "New personal task")) { creatingTask = true }
                         LinearSecondaryButton(
                             onClick = { newGroup = true }, enabled = !model.busy,
                             modifier = Modifier.height(48.dp),
@@ -123,6 +126,8 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                                 enabled = !model.busy,
                                 onClick = { createMenu = false; newProject = true }
                             )
+                            LinearDropdownItem(text = model.t("新建个人任务", "New personal task"),
+                                onClick = { createMenu = false; creatingTask = true })
                             LinearDropdownItem(
                                 text = model.t("新建项目组", "New group"),
                                 enabled = !model.busy,
@@ -132,7 +137,8 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                     }
                 }
             }
-            if (tiles.isEmpty()) {
+            val personal = model.workspace.personalTasks
+            if (tiles.isEmpty() && personal.isEmpty()) {
                 EmptyState(model.t("暂无项目", "No projects yet"), Modifier.weight(1f).testTag("project-list-empty"))
             } else {
                 LazyVerticalGrid(
@@ -145,6 +151,15 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                     horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp)
                 ) {
+                    if (personal.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(model.t("个人任务", "Personal tasks"), Modifier.testTag("personal-tasks"),
+                                style = MaterialTheme.typography.titleSmall, color = linear.ink)
+                        }
+                        items(personal, key = { "personal-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { task ->
+                            ProjectTaskCard(model, task, linear.navigation, model::openSourceConversation)
+                        }
+                    }
                     items(tiles, key = { it.key }, span = { tile ->
                         GridItemSpan(if (tile.group) maxLineSpan else 1)
                     }) { tile ->
@@ -234,7 +249,7 @@ private fun ProjectSummary(model: AppModel, project: Project) {
     val structured = project.hasStructuredTasks(model.workspace)
     val counts = (if (structured) tasks.map { it.status } else project.active_tasks.map { it.status })
         .groupingBy { it }.eachCount()
-    val activities = tasks.sumOf { it.activities.size } + project.resolvedIndependentActivities(model.workspace).size
+    val activities = tasks.sumOf { it.activities.size }
     FlowRow(Modifier.heightIn(min = 26.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), maxLines = 1) {
         if (counts.isEmpty()) SummaryPill(model.t("无进行中任务", "No active tasks"), linear.secondary)
         for (status in listOf("blocked", "needs-you", "waiting_user", "doing", "running", "todo", "queued", "planned")) {

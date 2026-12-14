@@ -56,6 +56,10 @@ internal fun projectActivityStatusLabel(model: AppModel, status: String): String
     "queued" -> model.t("排队中", "Queued")
     "running" -> model.t("执行中", "Running")
     "waiting_user", "needs-you" -> model.t("待确认", "Needs you")
+    "allowed" -> model.t("已允许", "Allowed")
+    "denied" -> model.t("已拒绝", "Denied")
+    "expired" -> model.t("已过期", "Expired")
+    "confirmed" -> model.t("已确认", "Confirmed")
     "succeeded", "completed", "done" -> model.t("已完成", "Completed")
     "failed" -> model.t("失败", "Failed")
     "canceled", "cancelled" -> model.t("已取消", "Canceled")
@@ -148,15 +152,11 @@ private fun PencilGlyph(color: Color = linear.secondary, size: Dp = 15.dp) {
 @Composable
 private fun ProjectActivityList(
     model: AppModel,
-    activities: List<ProjectActivity>,
-    nested: Boolean,
-    openSource: ((String, String) -> Unit)? = null
+    activities: List<ProjectActivity>
 ) {
     if (activities.isEmpty()) return
     Column(
-        Modifier.fillMaxWidth().then(
-            if (nested) Modifier.padding(horizontal = 10.dp, vertical = 7.dp) else Modifier
-        ),
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
@@ -175,7 +175,8 @@ private fun ProjectActivityList(
                         activity.target_bot_id.orEmpty(),
                         activity.target_bot_name.orEmpty()
                     ).ifBlank { model.t("派派协作", "Pai collaboration") }
-                    else -> model.t("需要你确认", "Your confirmation")
+                    else -> if (activity.decision_kind == "agent-approval") activity.summary.ifBlank { model.t("权限申请", "Permission request") }
+                            else model.t("需要你确认", "Your confirmation")
                 }
                 val summary = if (activity.activity_type == "needs_you") "" else activity.summary
                 val statusColor = when (activity.status) {
@@ -183,12 +184,12 @@ private fun ProjectActivityList(
                     "waiting_user", "needs-you", "failed" -> linear.danger
                     else -> linear.secondary
                 }
-                val canOpen = openSource != null && !activity.bot_id.isNullOrBlank() && !activity.session_id.isNullOrBlank()
+                val canOpen = !activity.bot_id.isNullOrBlank() && !activity.session_id.isNullOrBlank()
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(LinearTokens.xs)
                         .then(if (canOpen) Modifier.clickable(role = Role.Button) {
-                            openSource!!.invoke(activity.bot_id!!, activity.session_id!!)
+                            model.openActivity(activity)
                         } else Modifier)
                         .heightIn(min = if (canOpen) 48.dp else 0.dp)
                         .testTag("project-activity-${activity.activity_type}-${activity.id}")
@@ -231,7 +232,7 @@ private fun ProjectActivityList(
 }
 
 @Composable
-private fun ProjectTaskCard(
+internal fun ProjectTaskCard(
     model: AppModel,
     task: ProjectTask,
     surfaceColor: Color,
@@ -355,6 +356,18 @@ private fun ProjectTaskCard(
                     ) { menu = true }
                     LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (task.active) {
+                            if (model.workspace.projects.any { it.id != task.project_id }) {
+                                LinearDropdownItem(
+                                    text = if (task.project_id == null) model.t("关联项目", "Link to project")
+                                        else model.t("更换项目", "Move to project"),
+                                    modifier = Modifier.testTag("task-link-${task.id}"),
+                                    onClick = { menu = false; dialog = "move" }
+                                )
+                            }
+                            if (task.project_id != null) {
+                                LinearDropdownItem(text = model.t("解除关联", "Unlink project"),
+                                    onClick = { menu = false; run { model.linkTask(task, null) } })
+                            }
                             LinearDropdownItem(
                                 text = model.t("标记完成", "Mark complete"),
                                 modifier = Modifier.testTag("task-action-complete-${task.id}"),
@@ -401,7 +414,7 @@ private fun ProjectTaskCard(
             }
             if (task.activities.isNotEmpty()) {
                 HorizontalDivider(color = linear.border)
-                ProjectActivityList(model, task.activities, nested = true, openSource = openSource.takeUnless { task.active })
+                ProjectActivityList(model, task.activities)
             }
             if (error.isNotBlank() && dialog == null) {
                 Text(
@@ -414,6 +427,25 @@ private fun ProjectTaskCard(
         }
     }
 
+    if (dialog == "move") {
+        LinearDialog(
+            onDismissRequest = { if (!inFlight) dialog = null },
+            title = { Text(model.t("选择项目", "Choose project")) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(model.workspace.projects.filter { it.id != task.project_id }, key = { it.id }) { project ->
+                        LinearTextButton(onClick = { dialog = null; run { model.linkTask(task, project.id) } },
+                            enabled = !inFlight, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .testTag("task-target-${project.id}")) {
+                            Text(project.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { LinearTextButton(onClick = { dialog = null }) { Text(model.t("取消", "Cancel")) } }
+        )
+    }
     if (dialog == "edit") {
         val trimmedTitle = editTitle.trim()
         val valid = trimmedTitle.isNotEmpty() &&
@@ -498,7 +530,6 @@ internal fun ProjectTasksSection(
     openAll: (() -> Unit)? = null
 ) {
     val tasks = project.resolvedActiveTasks(model.workspace)
-    val activities = project.resolvedIndependentActivities(model.workspace)
     val plans = tasks.planQueue()
     val pending = tasks.filterNot { it.planned }
     val visible = if (compact) (pending + plans).take(2) else pending
@@ -563,7 +594,6 @@ internal fun ProjectTasksSection(
                     .padding(vertical = 2.dp)
             )
         }
-        ProjectActivityList(model, activities, nested = false, openSource = model::openSourceConversation)
         Row(
             Modifier.clip(LinearTokens.xs)
                 .testTag("project-task-history-${project.id}")
@@ -641,7 +671,7 @@ private fun TaskTitle(task: ProjectTask) {
 }
 
 @Composable
-private fun NewPlanDialog(model: AppModel, projectId: String, close: () -> Unit) {
+internal fun NewPlanDialog(model: AppModel, projectId: String?, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -649,7 +679,7 @@ private fun NewPlanDialog(model: AppModel, projectId: String, close: () -> Unit)
     var busy by remember { mutableStateOf(false) }
     LinearDialog(
         onDismissRequest = { if (!busy) close() },
-        title = { Text(model.t("新建计划", "New plan")) },
+        title = { Text(if (projectId == null) model.t("新建个人任务", "New personal task") else model.t("新建计划", "New plan")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 LinearInput(title, { if (it.codePointCount(0, it.length) <= 120) title = it },
@@ -685,7 +715,7 @@ internal fun AllProjectTasksScreen(model: AppModel, onBack: () -> Unit) {
     var error by remember(filter) { mutableStateOf(false) }
     var retries by remember { mutableIntStateOf(0) }
     val projects = model.workspace.projects
-    val open = projects.flatMap { it.resolvedActiveTasks(model.workspace) }
+    val open = model.workspace.activeTaskRows
     val openIDs = open.mapTo(HashSet()) { it.id }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -727,7 +757,9 @@ internal fun AllProjectTasksScreen(model: AppModel, onBack: () -> Unit) {
                 rows.isEmpty() -> EmptyState(model.t("未找到任务", "No tasks found"), Modifier.weight(1f))
                 else -> LazyColumn(Modifier.testTag("all-project-tasks"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(rows, key = { it.id }) { task ->
-                        Surface(onClick = { onBack(); model.openTaskProject(task) },
+                        if (task.project_id == null) {
+                            ProjectTaskCard(model, task, linear.navigation, model::openSourceConversation)
+                        } else Surface(onClick = { onBack(); model.openTaskProject(task) },
                             shape = LinearTokens.md, border = linearBorder, color = linear.navigation,
                             modifier = Modifier.fillMaxWidth().testTag("tasks-result-${task.id}")) {
                             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -736,7 +768,7 @@ internal fun AllProjectTasksScreen(model: AppModel, onBack: () -> Unit) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     TaskTitle(task)
                                     Text(listOf(projectTaskStatusLabel(model, task.status),
-                                        projects.find { it.id == task.project_id }?.name ?: task.project_name)
+                                        projects.find { it.id == task.project_id }?.name ?: task.project_name.orEmpty())
                                         .filter { it.isNotBlank() }.joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall, color = linear.secondary,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)

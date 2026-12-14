@@ -4175,7 +4175,7 @@ final class SkiffTests: XCTestCase {
         store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
         let localID = DeviceIdentity.id(installation: p.installationID, origin: Gateway.local, subject: "fixture")
         let decoder = JSONDecoder()
-        let routeJSON: [String: Any] = ["status": "agent_unavailable", "node_id": "mac", "node_name": "Mac", "engine": "gemini", "model": "codex-standard", "thinking": "high", "message": "Unavailable", "candidates": [["engine": "codex", "name": "Codex"], ["engine": "claude", "name": "Claude"]], "options": [["id": "mac", "name": "Mac", "online": true, "engines": ["codex"]]]]
+        let routeJSON: [String: Any] = ["task_id": "task", "activity_id": "original", "status": "agent_unavailable", "node_id": "mac", "node_name": "Mac", "engine": "gemini", "model": "codex-standard", "thinking": "high", "message": "Unavailable", "candidates": [["engine": "codex", "name": "Codex"], ["engine": "claude", "name": "Claude"]], "options": [["id": "mac", "name": "Mac", "online": true, "engines": ["codex"]]]]
         let route = try decoder.decode(ExecutionRoute.self, from: MockProtocol.json(routeJSON))
         XCTAssertEqual(route.engine, "gemini")
         XCTAssertEqual(route.model, "codex-standard")
@@ -4183,6 +4183,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(route.alternatives.map(\.engine), ["codex", "claude"])
         var updated = route
         updated.message = "Default agent disconnected"
+        updated.activity_id = "changed"
         let changedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(updated)) as? [String: Any])
         var messages: [[String: Any]] = [["id": "original", "role": "assistant", "content": "Unavailable", "execution_route": routeJSON]]
         var posts = 0
@@ -4208,6 +4209,8 @@ final class SkiffTests: XCTestCase {
                 XCTAssertNil(fields["engine"])
                 XCTAssertNil(fields["associate_node"])
                 XCTAssertEqual(fields["local_path"] as? String, "/authorized/project")
+                XCTAssertEqual(fields["task_id"] as? String, "task")
+                XCTAssertEqual(fields["activity_id"] as? String, posts == 1 ? "original" : "changed")
                 XCTAssertNil(fields["model"], "Do not carry the unavailable target's model to its replacement")
                 XCTAssertNil(fields["thinking"])
                 if posts == 1 {
@@ -5890,14 +5893,15 @@ final class SkiffTests: XCTestCase {
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace":
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
-                let card = QuestionCard(kind: "project-relation", title: "Confirm", name: "Project", description: "Review", fields: [], selections: nil, relation: proposal())
+                var card = QuestionCard(kind: "project-relation", title: "Confirm", name: "Project", description: "Review", fields: [], selections: nil, relation: proposal())
+                card.task_id = "task"; card.activity_id = "message"
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
                 var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": "member", "needs_you": pending, "messages": [["id": "message", "role": "assistant", "content": "Confirm", "question_card": raw, "card_status": pending ? NSNull() : (stale ? "expired" : "confirmed") as Any]]]]]
                 for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
                 return (200, MockProtocol.json(payload))
             case "/api/v1/sessions/session/project-relation":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
-                XCTAssertEqual(fields, ["proposal_id": proposal().proposal_id, "choice": activeChoice])
+                XCTAssertEqual(fields, ["task_id": "task", "activity_id": "message", "proposal_id": proposal().proposal_id, "choice": activeChoice])
                 posts.append(activeChoice); pending = false
                 return stale ? (409, MockProtocol.json(["error": "proposal expired", "code": "PROJECT_RELATION_EXPIRED"])) : (200, Data())
             case "/api/logout": return (200, Data())
@@ -5940,7 +5944,7 @@ final class SkiffTests: XCTestCase {
             case "/api/v1/workspace":
                 let member: [String: Any] = ["id": "member", "name": "Member", "persona": "", "model": "", "thinking": "", "default_node_id": NSNull(), "default_engine": ""]
                 let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decision))
-                let message: [String: Any] = ["id": "message", "role": "assistant", "content": "", "question_card": ["kind": "worker-decision", "worker_decision": raw], "card_status": cardStatus as Any? ?? NSNull()]
+                let message: [String: Any] = ["id": "message", "role": "assistant", "content": "", "question_card": ["kind": "worker-decision", "worker_decision": raw, "task_id": "task", "activity_id": "message"], "card_status": cardStatus as Any? ?? NSNull()]
                 var payload: [String: Any] = ["bots": [member], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]], "sessions": [["id": "session", "bot_id": "member", "needs_you": cardStatus == nil, "messages": [message]]]]
                 for name in ["projects", "groups", "items", "skills", "workers", "connectors"] { payload[name] = [] }
                 return (200, MockProtocol.json(payload))
@@ -5963,7 +5967,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertFalse(invalid); XCTAssertTrue(posts.isEmpty)
         let accepted = await submit("continue", "  A note  ")
         XCTAssertTrue(accepted)
-        XCTAssertEqual(posts, [["worker_id": "worker", "question_id": "question", "option_id": "continue", "custom_input": "A note"]])
+        XCTAssertEqual(posts, [["task_id": "task", "activity_id": "message", "worker_id": "worker", "question_id": "question", "option_id": "continue", "custom_input": "A note"]])
         XCTAssertEqual(app.conversations.first?.messages.first?.card_status, "confirmed")
         let duplicate = await submit("continue")
         XCTAssertFalse(duplicate); XCTAssertEqual(posts.count, 1)
@@ -5972,7 +5976,7 @@ final class SkiffTests: XCTestCase {
         await app.refresh()
         let canceled = await submit("cancel", "Not allowed")
         XCTAssertTrue(canceled)
-        XCTAssertEqual(posts.last, ["worker_id": "worker", "question_id": "question", "option_id": "cancel"])
+        XCTAssertEqual(posts.last, ["task_id": "task", "activity_id": "message", "worker_id": "worker", "question_id": "question", "option_id": "cancel"])
         XCTAssertEqual(app.conversations.first?.messages.first?.card_status, "canceled")
         cardStatus = nil; expired = true; await app.refresh()
         let stale = await submit("continue")
@@ -8497,6 +8501,7 @@ final class GlobalSearchTests: XCTestCase {
         var cardMsg = ChatMessage(id: msgID, user: false, content: "")
         cardMsg.question_card = QuestionCard(kind: "worker-decision", title: "确认工作台配置", name: "", description: "「Mac」「Codex」",
                                              fields: [], selections: nil, workspace_action: action)
+        cardMsg.question_card?.task_id = "task"; cardMsg.question_card?.activity_id = msgID
         var convo = Conversation(id: sessionID, botID: botID, title: "Config", needsYou: true)
         convo.messages = [cardMsg]
         let encodedBots = try JSONSerialization.jsonObject(with: JSONEncoder().encode([Bot(id: botID, name: "Member")]))
@@ -8522,6 +8527,9 @@ final class GlobalSearchTests: XCTestCase {
                 ]))
             case "/api/v1/sessions/" + sessionID + "/workspace-action":
                 XCTAssertEqual(request.httpMethod, "POST")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields["task_id"], "task")
+                XCTAssertEqual(fields["activity_id"], msgID)
                 lock.withLock { calledPaths.append(path) }
                 let mode = lock.withLock { responseMode }
                 if mode == "busy" {
@@ -8723,6 +8731,193 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertGreaterThan(app.projectHistoryRevision, revBefore)
         XCTAssertTrue(lock.withLock { deltaQueries.contains { $0.contains("domains=projects") || $0.contains("projects") } })
         await app.setSceneActive(false)
+    }
+}
+
+final class ApprovalContractTests: XCTestCase {
+    @MainActor func testPersonalTaskCreationLinkMoveAndUnlinkRequests() async throws {
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: UUID().uuidString, email: "", expiresAt: .distantFuture, origin: gateway.origin)
+        let repo = Repository(auth: AuthService(gateway: gateway, store: store, transport: MockProtocol.session()))
+        _ = try await repo.auth.restore()
+        MockProtocol.respond = { request in
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+            var row: [String: Any] = ["id": "t", "code": "T-009", "title": "Review", "status": "planned",
+                                      "project_id": NSNull(), "has_active_workers": true]
+            switch request.url?.path {
+            case "/api/v1/tasks":
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(fields["title"] as? String, "Review")
+                XCTAssertNil(fields["project_id"])
+                return (201, MockProtocol.json(row))
+            case "/api/v1/tasks/T-009":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                XCTAssertEqual(Set(fields.keys), ["project_id"])
+                row["project_id"] = fields["project_id"]
+            case "/api/v1/tasks/T-009/done":
+                XCTAssertEqual(request.httpMethod, "POST")
+                row["status"] = "done"
+            default: throw URLError(.unsupportedURL)
+            }
+            return (200, MockProtocol.json(row))
+        }
+        defer { MockProtocol.respond = nil }
+        let created = try await repo.createProjectTask(nil, title: "Review")
+        XCTAssertNil(created.project_id)
+        for project in ["p1", "p2", nil] {
+            let result = try await repo.linkTask(created.code, projectID: project)
+            XCTAssertEqual(result.task.project_id, project)
+            XCTAssertEqual(result.task.code, created.code)
+            XCTAssertTrue(result.has_active_workers)
+        }
+        let done = try await repo.doneTask(created.code)
+        XCTAssertFalse(done.task.isActive)
+    }
+
+    func testNullableTaskAndActivityProjection() throws {
+        let data = MockProtocol.json(["id": "personal", "code": "T-001", "title": "Review", "status": "doing",
+            "project_id": NSNull(), "project_name": NSNull(), "project_code": NSNull(),
+            "activities": [["id": "m", "task_id": "personal", "activity_id": "m", "activity_type": "needs_you",
+                "decision_kind": "agent-approval", "approval_id": "a", "status": "allowed", "expires_at": "2032-01-01T00:00:00Z"]]])
+        let row = try JSONDecoder().decode(ProjectTask.self, from: data)
+        XCTAssertNil(row.project_id); XCTAssertNil(row.project_name); XCTAssertNil(row.project_code)
+        XCTAssertEqual(row.activities.first?.activity_id, "m")
+        XCTAssertEqual(row.activities.first?.approval_id, "a")
+        XCTAssertEqual(row.activities.first?.decision_kind, "agent-approval")
+        XCTAssertEqual(row.activities.first?.status, "allowed")
+        XCTAssertTrue(row.isActive)
+        var workspace = Workspace()
+        var attached = row
+        attached.project_id = "p"
+        var project = Project(id: "p", name: "Project")
+        project.tasks = [attached]
+        workspace.projects = [project]
+        workspace.tasks = [row, row]
+        XCTAssertEqual(workspace.personalTasks, [row])
+        XCTAssertTrue(workspace.activeTasks(for: project).isEmpty)
+        workspace.tasks = [attached]
+        XCTAssertEqual(workspace.activeTasks(for: project), [attached])
+        XCTAssertTrue(workspace.personalTasks.isEmpty)
+        attached.project_id = nil; attached.status = "done"
+        workspace.tasks = [attached]
+        XCTAssertTrue(workspace.personalTasks.isEmpty)
+    }
+
+    func testDecisionIdentityAndDeadlines() throws {
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        var message = ChatMessage(id: "m", user: false, content: "")
+        for kind in ["worker-decision", "group-bootstrap", "project-relation", "execution-route", "agent-approval"] {
+            let bytes = MockProtocol.json(["kind": kind, "activity_id": "m", "task_id": "task", "approval_id": "a",
+                "expires_at": deadline.ISO8601Format()])
+            message.question_card = try JSONDecoder().decode(QuestionCard.self, from: bytes)
+            let fields = try message.decisionFields(["confirm": false])
+            XCTAssertEqual(fields["task_id"] as? String, "task")
+            XCTAssertEqual(fields["activity_id"] as? String, "m")
+        }
+        let before = deadline.addingTimeInterval(-1)
+        XCTAssertEqual(message.approvalState(online: true, submitting: false, now: before), .pending)
+        XCTAssertEqual(message.approvalState(online: true, submitting: false, now: deadline), .expired)
+        XCTAssertEqual(message.approvalState(online: false, submitting: false, now: before), .offline)
+        XCTAssertEqual(message.approvalState(online: true, submitting: true, now: before), .submitting)
+        message.question_card?.task_id = nil
+        XCTAssertEqual(message.approvalState(online: true, submitting: false, now: before), .invalid)
+        XCTAssertThrowsError(try message.decisionFields([:]))
+        message.question_card = nil; message.item_id = "item"
+        let fields = try message.decisionFields(["decision": "Yes"])
+        XCTAssertEqual(fields["task_id"] as? String, "item")
+        XCTAssertEqual(fields["activity_id"] as? String, "m")
+    }
+
+    @MainActor func testApprovalReceiptsConflictAndIndependentEvents() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        let account = AuthSession(token: UUID().uuidString, email: "", expiresAt: .distantFuture, origin: gateway.origin)
+        store.session = account
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
+        let cards: [[String: Any]] = (1...4).map { n in
+            ["id": "m\(n)", "role": "assistant", "content": "Request", "turn_id": "live",
+             "question_card": ["kind": "agent-approval", "task_id": "task", "activity_id": "m\(n)",
+                               "approval_id": "a\(n)", "expires_at": Date.now.addingTimeInterval(120).ISO8601Format()]]
+        }
+        var writes = 0
+        var reads = 0
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace":
+                let bot: [String: Any] = ["id": "b", "name": "Pai", "persona": "", "model": "", "thinking": "", "default_engine": ""]
+                let chat: [String: Any] = ["id": "s", "bot_id": "b", "active_turn_id": "live", "messages": cards, "needs_you": true]
+                let other: [String: Any] = ["id": "other", "bot_id": "b", "needs_you": true, "messages": [
+                    ["id": "group-card", "role": "assistant", "content": "", "question_card":
+                        ["kind": "group-bootstrap", "task_id": "group-task", "activity_id": "group-card"]],
+                    ["id": "item-card", "role": "assistant", "content": "", "item_id": "item"]
+                ]]
+                let item = Item(id: "item", title: "Review", status: "needs-you", session_id: "other")
+                let items = try JSONSerialization.jsonObject(with: JSONEncoder().encode([item]))
+                return (200, MockProtocol.json(["bots": [bot], "sessions": [chat, other],
+                    "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
+                    "items": items, "projects": [], "groups": [], "skills": [], "workers": []]))
+            case "/api/v1/sessions/other/group-question":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                XCTAssertEqual(fields["task_id"] as? String, "group-task")
+                XCTAssertEqual(fields["activity_id"] as? String, "group-card")
+                XCTAssertEqual(fields["confirm"] as? Bool, false)
+                return (200, Data())
+            case "/api/v1/items/item":
+                XCTAssertEqual(request.httpMethod, "PATCH")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["task_id": "item", "activity_id": "item-card", "status": "done", "decision": "Yes"])
+                return (200, Data())
+            case "/api/v1/sessions/s/approvals/a1", "/api/v1/sessions/s/approvals/a2", "/api/v1/sessions/s/approvals/a3":
+                writes += 1
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(path, "/api/v1/sessions/s/approvals/a\(writes)")
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["task_id": "task", "activity_id": "m\(writes)", "decision": writes == 2 ? "deny" : "allow"])
+                if writes == 3 { return (409, MockProtocol.json(["error": "conflict"])) }
+                return (200, MockProtocol.json(["task_id": "task", "activity_id": "m\(writes)",
+                    "approval_id": "a\(writes)", "status": writes == 1 ? "allowed" : "denied"]))
+            case "/api/v1/sessions/s/messages":
+                reads += 1
+                var updated = cards[2]; updated["card_status"] = "expired"
+                return (200, MockProtocol.json(["items": [updated]]))
+            default: XCTFail("Unexpected path: " + path); return (500, Data())
+            }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
+                           notificationTransport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let chat = try XCTUnwrap(app.conversations.first(where: { $0.id == "s" }))
+        XCTAssertEqual(chat.attentionEntries(collaborations: []).count, 4)
+        await app.answerApproval(sessionID: chat.id, message: chat.messages[0], decision: "allow")
+        XCTAssertEqual(writes, 0)
+        await app.handleNotificationSignal(.ready, session: account)
+        for i in 0...2 {
+            await app.answerApproval(sessionID: chat.id, message: chat.messages[i], decision: i == 1 ? "deny" : "allow")
+        }
+        XCTAssertEqual(writes, 3); XCTAssertEqual(reads, 1)
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.compactMap(\.card_status), ["allowed", "denied", "expired"])
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.attentionEntries(collaborations: []).map(\.id), ["m4"])
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "type": "question.updated", "event_id": "e", "resource_type": "session", "resource_id": "s",
+            "user_id": "account", "occurred_at": "", "payload": ["task_id": "task", "activity_id": "m4", "status": "denied"]]))
+        await app.receiveWorkspaceEvent(event)
+        await app.receiveWorkspaceEvent(event)
+        XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.last?.card_status, "denied")
+        XCTAssertTrue(app.approvalRequests.isEmpty)
+        let canceled = await app.answerGroupQuestion(sessionID: "other", confirm: false, messageID: "group-card")
+        XCTAssertTrue(canceled)
+        let item = try XCTUnwrap(app.workspace.items.first)
+        let answered = await app.updateItem(item, status: "done", decision: "Yes", messageID: "item-card")
+        XCTAssertTrue(answered)
     }
 }
 

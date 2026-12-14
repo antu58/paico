@@ -257,13 +257,15 @@ class AgentConfigurationTest {
         repo.toggleAgent(mac, "codex", false)
         val session = repo.createConversation("bot-1")
         repo.chat("bot-1", "Review release notes", session.id, execute = true)
-        val choice = repo.conversationMessages(session.id).last().execution_route!!
+        val message = repo.conversationMessages(session.id).last()
+        val choice = message.execution_route!!
         assertEquals("select_node", choice.status)
         assertTrue(choice.options!!.none { it.id in setOf("demo-ios", "browser-preview", "demo-no-cli") })
         val picked = ExecutionConfirmation("demo-mac", engine = "agy", model = "not-sent", thinking = "max")
-        val route = repo.confirmExecution(session.id, picked)!!
+        val route = repo.confirmExecution(session.id, message, picked)!!
         assertEquals(Call("/api/v1/sessions/${session.id}/execution", "POST",
-            json("confirm" to true, "node_id" to "demo-mac")), endpoint.lastWrite())
+            json("confirm" to true, "node_id" to "demo-mac", "task_id" to message.decisionTaskId,
+                "activity_id" to message.id)), endpoint.lastWrite())
         assertEquals("agent_unavailable", route.status)
         assertNull(route.engine)
         assertNull(route.model)
@@ -273,7 +275,7 @@ class AgentConfigurationTest {
         assertEquals(route, optimistic.messages.last().execution_route)
         repo.saveAgent(mac.node_id, codex.copy(model = "external/model", thinking = "off"))
         repo.setDefaultWorker(repo.load().nodes.single { it.node_id == mac.node_id }, "codex")
-        assertNull(repo.confirmExecution(session.id, ExecutionConfirmation("demo-mac")))
+        assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-mac")))
         val final = repo.load()
         assertFalse(final.sessions.single { it.id == session.id }.needsYou)
         assertEquals("codex", final.bots.single { it.id == "bot-1" }.last_engine)

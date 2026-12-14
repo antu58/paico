@@ -61,16 +61,19 @@ class AuditClosureTest {
         val repo = Repository(fixture, "test")
         val session = repo.createConversation("bot-1")
         repo.chat("bot-1", "Execute", session.id, execute = true)
-        repo.cancelExecution(session.id)
-        assertEquals(Call("/api/v1/sessions/${session.id}/execution", "POST", json("confirm" to false)), fixture.calls.last())
+        val route = repo.conversationMessages(session.id).last()
+        repo.cancelExecution(session.id, route)
+        assertEquals(Call("/api/v1/sessions/${session.id}/execution", "POST", json("confirm" to false, "task_id" to route.decisionTaskId, "activity_id" to route.id)), fixture.calls.last())
         assertEquals("canceled", repo.conversationMessages(session.id).first { it.execution_route != null }.card_status)
-        repo.confirmProjectRelation("s-5", "proposal-preview", "skip")
+        val relation = repo.conversationMessages("s-5").first()
+        repo.confirmProjectRelation("s-5", relation, "skip")
         assertEquals(Call("/api/v1/sessions/s-5/project-relation", "POST",
-            json("proposal_id" to "proposal-preview", "choice" to "skip")), fixture.calls.last())
+            json("proposal_id" to "proposal-preview", "choice" to "skip", "task_id" to relation.decisionTaskId, "activity_id" to relation.id)), fixture.calls.last())
         assertEquals("canceled", repo.conversationMessages("s-5").first().card_status)
-        repo.cancelQuestion("s-audit-group")
+        val group = repo.conversationMessages("s-audit-group").first()
+        repo.cancelQuestion("s-audit-group", group)
         assertEquals(Call("/api/v1/sessions/s-audit-group/group-question", "POST",
-            json("confirm" to false)), fixture.calls.last())
+            json("confirm" to false, "task_id" to group.decisionTaskId, "activity_id" to group.id)), fixture.calls.last())
         assertEquals("canceled", repo.conversationMessages("s-audit-group").first().card_status)
     }
 
@@ -79,12 +82,12 @@ class AuditClosureTest {
         val repo = Repository(fixture, "test")
         val session = repo.createConversation("bot-1")
         repo.chat("bot-1", "Stable original task", session.id, execute = true)
-        val conflict = repo.confirmExecution(session.id, ExecutionConfirmation("demo-no-cli"))!!
+        val conflict = repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-no-cli"))!!
         assertEquals("agent_unavailable", conflict.status)
         assertNull(conflict.engine)
         assertTrue(conflict.options.orEmpty().any { it.id == "cloud" && it.online })
         val previousSize = repo.conversationMessages(session.id).size
-        assertNull(repo.confirmExecution(session.id, ExecutionConfirmation("cloud")))
+        assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("cloud")))
         val history = repo.conversationMessages(session.id)
         assertEquals(1, history.count { it.role == "user" })
         assertEquals("Stable original task", history.first().text)

@@ -4123,6 +4123,48 @@ final class ChatDeviceFilesUITests: XCTestCase {
     }
 }
 
+final class ApprovalUITests: XCTestCase {
+    @MainActor func testPersonalTaskAndLiveApprovals() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        defer { app.terminate() }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            func capture(_ name: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "approval-\(language)-\(theme)-\(name)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-approvals",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", language == "zh" ? "(zh-Hans)" : "(en)"]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            app.buttons[phone ? "skiff-phone-tab-projects" : "skiff-rail-projects"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["skiff-personal-tasks"].waitForExistence(timeout: 8))
+            let task = app.buttons["skiff-project-task-personal"].firstMatch
+            XCTAssertTrue(task.waitForExistence(timeout: 5))
+            capture("tasks")
+            task.tap()
+            let deny = app.buttons["approval-deny-approval-1"].firstMatch
+            let allow = app.buttons["approval-allow-approval-2"].firstMatch
+            XCTAssertTrue(deny.waitForExistence(timeout: 10))
+            XCTAssertTrue(deny.isEnabled)
+            capture("pending")
+            deny.tap()
+            XCTAssertTrue(app.staticTexts[language == "zh" ? "已拒绝" : "Denied"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(deny.isEnabled)
+            XCTAssertTrue(allow.isEnabled)
+            allow.tap()
+            XCTAssertTrue(app.staticTexts[language == "zh" ? "已允许" : "Allowed"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(allow.isEnabled)
+            capture("settled")
+            app.terminate()
+        }
+    }
+}
+
 final class Stage2TasksWorkspaceUITests: XCTestCase {
     @MainActor func testStage2WorkspaceActionTasksAndDevicePurpose() throws {
         continueAfterFailure = false

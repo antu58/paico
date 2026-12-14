@@ -628,7 +628,14 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun drafts(id: String) = attachments.values.filter { it.session == id && it.messageId == null }
         .map { it.metadata.deepCopy().decode<Attachment>() }
-    private fun sessionWire(session: Conversation) = session.copy(draft_attachments = drafts(session.id)).wire()
+    private fun Message.previewBinding(): Message {
+        if (question_card?.kind == "bot-collaboration") return this
+        val task = decisionTaskId ?: "task-$id"
+        return copy(question_card = question_card?.copy(task_id = task, activity_id = id),
+            execution_route = execution_route?.copy(task_id = task, activity_id = id))
+    }
+    private fun sessionWire(session: Conversation) = session.copy(draft_attachments = drafts(session.id),
+        messages = session.messages.map { it.previewBinding() }).wire()
     private val previewChatEngine get() = cloud?.catalog()?.setup?.chat?.engine ?: "codex"
     private fun chatCodexProbe() = AgentProbe("codex", true, true, models = listOf(
         ModelCapability("codex/standard", is_default = true,
@@ -757,7 +764,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun emitTaskChange(task: ProjectTask) {
         chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "task.updated", task.id,
             json("project_id" to task.project_id, "code" to task.code), "task"))
-        chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "project.updated", task.project_id,
+        if (task.project_id != null) chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "project.updated", task.project_id,
             json("project_id" to task.project_id), "project"))
     }
 
@@ -889,6 +896,30 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val name = created.str("name")
         return t("已为你新建派派「$name」，并根据你的说明写好了自我介绍。你现在可以在派派列表中找到 TA。",
             "I've created the Pai “$name” and written an introduction based on your description. You can now find them in your Pai list.")
+    }
+
+    internal fun seedApprovals() {
+        val title = t("检查构建", "Review build")
+        val session = "approval-session"
+        val messages = (1..2).map { n ->
+            val id = "approval-$n"
+            val summary = if (n == 1) t("Codex 请求执行命令", "Codex requests a command")
+                          else t("Codex 请求修改文件", "Codex requests file changes")
+            val expiry = Instant.now().plusSeconds(150).toString()
+            val card = QuestionCard("agent-approval", t("权限申请", "Permission request"), "", summary, emptyList(),
+                task_id = "personal", activity_id = id, approval_id = "request-$n", expires_at = expiry,
+                operation = if (n == 1) "command" else "file", target = "workspace")
+            Message("assistant", summary, id, card, turnId = "live")
+        }
+        val activities = messages.map {
+            ProjectActivity(it.id, "needs_you", "needs-you", it.text, task_id = "personal", bot_id = "bot-1",
+                session_id = session, activity_id = it.id, decision_kind = "agent-approval",
+                approval_id = it.question_card?.approval_id, expires_at = it.question_card?.expires_at)
+        }
+        projectTasks.add(0, ProjectTask("personal", null, bot_id = "bot-1", session_id = session,
+            title = title, status = "doing", activities = activities, code = "T-010"))
+        conversations = conversations.copy(sessions = conversations.sessions + Conversation(session, "bot-1", title,
+            messages, needsYou = true, status = "running", activeTurnId = "live"))
     }
 
     private fun snapshot() = json(
@@ -1438,6 +1469,25 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     "attachments" to files.map { it.metadata }, "messages" to conversations.sessions.first { it.id == session }.messages.takeLast(2).map { it.wire() })
             }
             if (parts[0] == "sessions") {
+                if (sub == "approvals" && method == "POST") {
+                    val message = previewSession(id).messages.singleOrNull { it.id == input.str("activity_id") &&
+                        it.decisionTaskId == input.str("task_id") && it.question_card?.approval_id == parts.getOrNull(3) &&
+                        it.approvalState(true, false) == ApprovalState.Pending } ?: throw ApiFailure(409)
+                    val status = when (input.str("decision")) {
+                        "allow" -> "allowed"
+                        "deny" -> "denied"
+                        else -> throw ApiFailure(400)
+                    }
+                    settleCard(id, status) { it.id == message.id }
+                    val session = previewSession(id)
+                    updatePreviewSession(session.copy(needsYou = session.messages.any { it.isPendingCard }))
+                    val index = projectTasks.indexOfFirst { it.id == message.decisionTaskId }
+                    if (index >= 0) projectTasks[index] = projectTasks[index].let { task ->
+                        task.copy(activities = task.activities.map { if (it.id == message.id) it.copy(status = status) else it })
+                    }
+                    return json("task_id" to message.decisionTaskId, "activity_id" to message.id,
+                        "approval_id" to message.question_card?.approval_id, "status" to status)
+                }
                 if (sub == "stop" && method == "POST") {
                     val session = previewSession(id)
                     val turn = session.activeTurnId?.takeIf { input.str("turn_id").isBlank() || it == input.str("turn_id") }
@@ -1465,7 +1515,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         return previewReceipt(id, messageId)
                     }
                 }
-                if (sub == "messages") return json("items" to (conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)).messages.map { it.wire() },
+                if (sub == "messages") return json("items" to (conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)).messages.map { it.previewBinding().wire() },
                     "draft_attachments" to drafts(id))
                 if (sub == "retry" && method == "POST") {
                     val session = conversations.sessions.find { it.id == id } ?: throw ApiFailure(404)
@@ -1712,15 +1762,15 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 independentActivities.filter { projectId == null || it.project_id == projectId }.map(::hydrateActivity)
             return json("tasks" to tasks, "activities" to activities)
         }
-        if (type == "projects" && sub == "tasks" && method == "POST") {
-            if (row == null) throw ApiFailure(404)
+        if ((type == "projects" && sub == "tasks" || type == "tasks" && id.isBlank()) && method == "POST") {
+            if (type == "projects" && row == null) throw ApiFailure(404)
             val title = input.str("title").trim()
             val description = input.str("description").trim()
             val status = input.str("status", "planned")
             if (title.isBlank() || title.codePointCount(0, title.length) > 120 ||
                 description.codePointCount(0, description.length) > 8000 || status !in setOf("planned", "doing")) throw ApiFailure(400)
             val now = Instant.now().toString()
-            val task = ProjectTask(UUID.randomUUID().toString(), id, row.str("code"), row.str("name"),
+            val task = ProjectTask(UUID.randomUUID().toString(), id.ifBlank { null }, row?.str("code"), row?.str("name"),
                 title = title, description = description, status = status, created_at = now, updated_at = now,
                 code = "T-" + (++taskCodeSequence).toString().padStart(3, '0'))
             projectTasks.add(0, task)
@@ -1766,8 +1816,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     addProperty("has_active_workers", taskHasActiveWorkers(updated.id))
                 }
             }
-            if (method == "POST" && sub in setOf("complete", "cancel")) {
-                val targetStatus = if (sub == "complete") "done" else "canceled"
+            if (method == "POST" && sub in setOf("complete", "done", "cancel")) {
+                val targetStatus = if (sub != "cancel") "done" else "canceled"
                 if (!current.active && current.status != targetStatus) throw ApiFailure(409, json("error" to "task already closed"))
                 val updated = current.copy(
                     status = targetStatus,
@@ -1792,7 +1842,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     status !in setOf("planned", "todo", "doing", "needs-you", "blocked", "done", "canceled")) throw ApiFailure(400)
                 val closed = status in setOf("done", "canceled")
                 if (!current.active && closed && status != current.status) throw ApiFailure(409)
+                val project = if (input.has("project_id")) input.str("project_id").ifBlank { null } else current.project_id
+                if (project != null && list("projects").none { it.str("id") == project }) throw ApiFailure(404)
                 val updated = current.copy(title = nextTitle, summary = nextSummary, description = nextDesc, status = status,
+                    project_id = project, project_code = null, project_name = null,
                     closed_at = if (closed) current.closed_at ?: now else null, updated_at = now)
                 projectTasks[idx] = updated
                 emitTaskChange(updated)

@@ -27,7 +27,7 @@ class Stage2TasksWorkspaceTest {
 
         // Confirm update_skill via dedicated workspace-action endpoint (never worker cancel)
         val beforeVersion = initial.skills.single { it.id == "skill-1" }.version
-        repo.answerWorkspaceAction(updateSession.id, "wa-preview-update", "confirm")
+        repo.answerWorkspaceAction(updateSession.id, updateMsg, "confirm")
         assertTrue(requests.any { it == ("POST" to "/api/v1/sessions/${updateSession.id}/workspace-action") })
         assertTrue(requests.none { it.second.contains("/workers/") && it.second.endsWith("/cancel") })
         val afterUpdate = repo.load()
@@ -37,7 +37,8 @@ class Stage2TasksWorkspaceTest {
         assertFalse(settledUpdate.needsYou)
 
         // Cancel delete_skill preserves skill and settles card as canceled
-        repo.answerWorkspaceAction("s-workspace-stage2-delete", "wa-preview-delete", "cancel")
+        repo.answerWorkspaceAction("s-workspace-stage2-delete", initial.sessions.single { it.id == "s-workspace-stage2-delete" }
+                .messages.single { it.pendingWorkspaceAction }, "cancel")
         val afterCancel = repo.load()
         assertTrue(afterCancel.skills.any { it.id == "skill-2" })
         assertEquals("canceled", afterCancel.sessions.single { it.id == "s-workspace-stage2-delete" }
@@ -45,7 +46,8 @@ class Stage2TasksWorkspaceTest {
 
         // disable_device_agent conflict (409 ACTIVE_WORKERS_EXIST) keeps card pending
         val conflict = runCatching {
-            repo.answerWorkspaceAction("s-workspace-stage2-agent", "wa-preview-disable", "confirm")
+            repo.answerWorkspaceAction("s-workspace-stage2-agent", initial.sessions.single { it.id == "s-workspace-stage2-agent" }
+                .messages.single { it.pendingWorkspaceAction }, "confirm")
         }.exceptionOrNull() as ApiFailure
         assertEquals(409, conflict.status)
         assertEquals("ACTIVE_WORKERS_EXIST", conflict.body.str("code"))

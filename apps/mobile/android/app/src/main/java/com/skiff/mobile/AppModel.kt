@@ -716,6 +716,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     private var notificationRevision = 0L
     internal fun receiveNotification(event: WorkspaceEvent) {
+        if (event.type == "question.updated" && event.resourceType == "session") {
+            settleDecision(event.resourceId, event.payload.str("task_id"), event.payload.str("activity_id"), event.payload.str("status"))
+            return
+        }
         if (event.type !in setOf("notification.created", "notification.updated", "toast")) return
         notificationRevision++
         notificationCenter = notificationCenter.event(event)
@@ -753,7 +757,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private var notificationJob: Job? = null
     private var notifications: WorkspaceNotifications? = null
-    private var notificationConnected = false
+    private var notificationConnected by mutableStateOf(false)
+    internal val approvalsOnline get() = preview || (notificationConnected && toolNetworkAvailable)
+    internal var approvalRequests by mutableStateOf(emptySet<String>())
+        private set
     private var realtimeGeneration = 0L
     private var invalidations = SnapshotInvalidations()
     private var pendingNodes = false
@@ -1046,6 +1053,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationRevision++
         invalidations = SnapshotInvalidations()
         pendingNodes = false; pendingCloud = false; pendingProjects = false; pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
+        approvalRequests = emptySet()
         projectHistoryRevision = 0L; workspaceActionsInFlight = emptySet(); taskActionsInFlight = emptySet()
         chatJobs.values.toList().forEach { it.cancel() }
         chatJobs.clear()
@@ -1155,7 +1163,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                                 refreshNodes = event.refreshesNodes(), refreshProjects = event.refreshesProjects(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
                                 refreshIdentity = event == null || event.type == "cloud_storage.updated" || event.type == "attachment.updated",
                                 refreshCloud = event == null,
-                                sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" }?.resourceId
+                                sessionIds = setOfNotNull(event?.takeIf { it.type == "session.updated" || (it.type == "question.updated" && it.resourceType == "session") }?.resourceId
                                     ?: event?.payload?.str("session_id")?.takeIf(String::isNotBlank)))
                         }
                         if (event == null || event.type.startsWith("transfer."))
@@ -1189,7 +1197,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun receiveLiveStream(event: WorkspaceEvent) {
         val id = event.resourceId
         val turn = event.payload.str("turn_id")
-        if (book.sessions.find { it.id == id }?.messages?.any { it.role == "assistant" && it.turnId == turn } == true) return
+        if (book.sessions.find { it.id == id }?.messages?.any { it.role == "assistant" && !it.isApproval && it.turnId == turn } == true) return
         val previous = liveChatStreams.entries[id]
         val hadStream = previous != null
         val updated = liveChatStreams.accept(event)
@@ -1314,7 +1322,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 AvatarTurnFeedback(previous)
             else prior ?: previous?.let(::AvatarTurnFeedback)
             if (pulse != null && pulse.terminal == null) {
-                val reply = session.messages.firstOrNull { it.role == "assistant" && it.turnId == pulse.turnId }
+                val reply = session.messages.firstOrNull { it.role == "assistant" && !it.isApproval && it.turnId == pulse.turnId }
                 if (reply != null) {
                     val status = if (reply.interrupted || reply.status in setOf("failed", "canceled", "cancelled") ||
                         reply.error.isNotBlank()) "canceled" else "completed"
@@ -1441,6 +1449,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     ) {
         deleteConnector(bot, id)
         showOperationToast("连接器已删除", "Connector deleted")
+    }
+    internal fun openActivity(activity: ProjectActivity) {
+        val bot = activity.bot_id ?: return
+        val session = activity.session_id ?: return
+        openSourceConversation(bot, session)
+        if (activity.activity_type == "needs_you") {
+            searchMessageTarget = SearchMessageTarget(session, activity.activity_id ?: activity.id, ++searchTargetSequence)
+        }
     }
     internal fun openSourceConversation(botId: String, sessionId: String) {
         if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
@@ -1672,7 +1688,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun consumeChatNavigation() { chatNavigation = 0; preservePaiExpansion = false }
     internal fun openTaskProject(task: ProjectTask) {
-        openProject(task.project_id, "project")
+        openProject(task.project_id ?: return, "project")
         taskJump = ProjectTaskJump(task.project_id, task.id, !task.active, ++searchTargetSequence)
     }
 
@@ -1701,25 +1717,71 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatNavigation++
         send(NewPaiDelegation.message(description, display.english()), execute = false)
     }
-    fun confirmProjectRelation(id: String, proposalId: String, choice: String) = mutate { confirmProjectRelation(id, proposalId, choice) }
-    fun answerQuestion(id: String, group: Boolean, input: com.google.gson.JsonObject) = mutate { answerQuestion(id, group, input) }
-    fun submitWorkerDecision(sessionId: String, decision: WorkerDecision, optionId: String, customInput: String = "") {
-        val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.any {
-            it.pendingWorkerDecision && it.question_card?.worker_decision == decision
-        } == true
-        if (!pending) return
-        mutate { submitWorkerDecision(sessionId, decision, optionId, customInput) }
+    private fun settleDecision(sessionId: String, taskId: String, activityId: String, status: String) {
+        if (taskId.isBlank() || activityId.isBlank()) return
+        fun settle(rows: List<Conversation>) = rows.map { session ->
+            if (session.id != sessionId) session else session.copy(messages = session.messages.map { message ->
+                message.settleDecision(taskId, activityId, status)
+            })
+        }
+        val settled = settle(book.sessions)
+        if (settled == book.sessions) return
+        actionRevision++ // Ignore a background delta that predates this terminal receipt.
+        book = book.copy(sessions = settled)
+        workspace = workspace.copy(sessions = settle(workspace.sessions))
+    }
+
+    internal suspend fun refreshApproval(id: String, message: Message) {
+        val repo = repository ?: return
+        try {
+            val row = repo.conversationMessages(id).firstOrNull { it.id == message.id && it.decisionTaskId == message.decisionTaskId }
+            if (repository === repo && row != null) settleDecision(id, row.decisionTaskId.orEmpty(), row.id, row.card_status.orEmpty())
+        } catch (e: CancellationException) { throw e }
+        catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
+        catch (_: Exception) { /* Reconcile via the session delta on reconnect. */ }
+        finally { if (repository === repo) requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id)) }
+    }
+
+    internal fun answerApproval(id: String, message: Message, decision: String) {
+        val repo = repository ?: return
+        val current = book.sessions.firstOrNull { it.id == id }?.messages?.firstOrNull { it.id == message.id } ?: return
+        if (id.isBlank() || current.question_card != message.question_card ||
+            current.approvalState(approvalsOnline, current.id in approvalRequests) != ApprovalState.Pending) return
+        approvalRequests += current.id
+        viewModelScope.launch {
+            try {
+                val status = repo.answerApproval(id, current, decision)
+                if (repository !== repo) return@launch
+                settleDecision(id, current.decisionTaskId.orEmpty(), current.id, status)
+                requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id))
+            } catch (e: CancellationException) { throw e }
+            catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
+            catch (e: Exception) {
+                if (repository !== repo) return@launch
+                requestWorkspaceSync(refreshProjects = true, sessionIds = setOf(id))
+                if (e is ApiFailure && e.status == 409)
+                    showOperationToast("申请状态已变更，请查看最新消息", "Request changed. Check the latest message.")
+                else showOperationToast("未能确认申请，请检查连接", "Could not confirm. Check your connection.", true)
+            } finally { if (repository === repo) approvalRequests -= current.id }
+        }
+    }
+
+    fun confirmProjectRelation(id: String, message: Message, choice: String) = mutate { confirmProjectRelation(id, message, choice) }
+    fun answerQuestion(id: String, message: Message, input: com.google.gson.JsonObject) = mutate { answerQuestion(id, message, input) }
+    fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
+        val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
+        mutate { submitWorkerDecision(sessionId, message, optionId, customInput) }
     }
     internal suspend fun answerWorkspaceAction(sessionId: String, proposalId: String, choice: String): String? {
         val repo = repository ?: return workspaceActionErrorText(ApiFailure(401), display.english())
         if (proposalId.isBlank() || proposalId in workspaceActionsInFlight) return null
-        val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.any {
+        val pending = book.sessions.firstOrNull { it.id == sessionId }?.messages?.singleOrNull {
             it.pendingWorkspaceAction && it.question_card?.workspace_action?.proposal_id == proposalId
-        } == true
-        if (!pending) return null
+        } ?: return null
         workspaceActionsInFlight = workspaceActionsInFlight + proposalId
         return try {
-            repo.answerWorkspaceAction(sessionId, proposalId, choice)
+            repo.answerWorkspaceAction(sessionId, pending, choice)
             if (repository === repo) {
                 syncWorkspace(repo, forceNodes = true, forceProjects = true, requestedSessions = setOf(sessionId))
                 receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", proposalId,
@@ -1783,22 +1845,18 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    fun cancelQuestion(id: String) = mutate { cancelQuestion(id) }
-    fun cancelExecution(id: String) = mutate { cancelExecution(id) }
-    fun confirmExecution(id: String, confirmation: ExecutionConfirmation) = launchAction {
+    fun cancelQuestion(id: String, message: Message) = mutate { cancelQuestion(id, message) }
+    fun cancelExecution(id: String, message: Message) = mutate { cancelExecution(id, message) }
+    fun confirmExecution(id: String, message: Message, confirmation: ExecutionConfirmation) = launchAction {
         val repo = repository ?: return@launchAction
-        val updatedRoute = try { repo.confirmExecution(id, confirmation) }
+        try { repo.confirmExecution(id, message, confirmation) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            runCatching { syncWorkspace(repo) }
+            runCatching { syncWorkspace(repo, requestedSessions = setOf(id)) }
             throw e
         }
-        if (updatedRoute != null) {
-            // The server persists the refreshed question before replying 409.
-            // Show the response immediately even if the snapshot refresh fails.
-            book = book.executionQuestion(id, updatedRoute)
-        }
-        syncWorkspace(repo)
+        // Only the persisted card can supply the next activity ID after a conflict.
+        syncWorkspace(repo, requestedSessions = setOf(id))
     }
     fun deleteNode(id: String) = mutate {
         val current = workspace.nodes.find { it.node_id == id } ?: throw ApiFailure(404)
@@ -2038,9 +2096,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal suspend fun createProjectTask(projectId: String, title: String, description: String): String? =
+    internal suspend fun createProjectTask(projectId: String?, title: String, description: String): String? =
         runTaskAction("create:$projectId", "计划已新建", "Plan created") { repo ->
             TaskMutationResult(repo.createProjectTask(projectId, title, description), false)
+        }
+
+    internal suspend fun linkTask(task: ProjectTask, projectId: String?): String? =
+        runTaskAction(task.id, "已更新", "Updated") { repo ->
+            repo.linkTask(task.id, projectId).also {
+                require(it.task.id == task.id && it.task.code == task.code && it.task.project_id == projectId)
+            }
         }
 
     internal suspend fun startProjectTask(taskId: String): String? =
@@ -2165,11 +2230,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         referenceWarning = null
         if (confirm) mutate { deleteSkill(id, true) }
     }
-    fun updateItem(item: WorkItem, status: String, decision: String) = mutate { updateItem(item, status, decision) }
-    fun saveItem(item: WorkItem) = mutate {
-        save("items", item.id, json("title" to item.title, "description" to item.description,
-            "project_id" to item.project_id, "status" to item.status, "decision" to item.decision))
-    }
+    fun updateItem(item: WorkItem, status: String, decision: String, message: Message) = mutate { updateItem(item, status, decision, message) }
     fun drafts(sessionId: String): List<AttachmentDraft> = attachmentDrafts[sessionId].orEmpty()
     fun hasDrafts(sessionId: String) = drafts(sessionId).isNotEmpty()
     fun canSendAttachments(sessionId: String) = sessionId !in pendingAttachmentSync &&

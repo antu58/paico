@@ -847,7 +847,11 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
     var target_bot_name: String? = nil
     var updated_at: String = ""
 
-    var uniqueKey: String { activity_type + ":" + id }
+    var activity_id: String?
+    var decision_kind: String?
+    var approval_id: String?
+    var expires_at: String?
+    var uniqueKey: String { activity_type + ":" + (activity_id ?? id) }
     var isActive: Bool { ["queued", "running", "waiting_user", "needs-you"].contains(status) }
 
     init(id: String, activity_type: String, status: String, summary: String = "",
@@ -864,6 +868,10 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         activity_type = try c.decode(String.self, forKey: .activity_type)
+        activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
+        decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
+        approval_id = try c.decodeIfPresent(String.self, forKey: .approval_id)
+        expires_at = try c.decodeIfPresent(String.self, forKey: .expires_at)
         status = try c.decode(String.self, forKey: .status)
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         project_id = try c.decodeIfPresent(String.self, forKey: .project_id)
@@ -882,7 +890,7 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
 struct ProjectTask: Codable, Identifiable, Equatable {
     var id: String
     var code: String = ""
-    var project_id: String
+    var project_id: String?
     var project_code: String? = nil
     var project_name: String? = nil
     var bot_id: String? = nil
@@ -907,7 +915,7 @@ struct ProjectTask: Codable, Identifiable, Equatable {
     }
     var displaySummary: String { !summary.isEmpty ? summary : description }
 
-    init(id: String, project_id: String, project_code: String? = nil, project_name: String? = nil,
+    init(id: String, project_id: String?, project_code: String? = nil, project_name: String? = nil,
          bot_id: String? = nil, bot_name: String? = nil, session_id: String? = nil, session_title: String? = nil,
          title: String, description: String = "", summary: String = "", status: String,
          created_at: String = "", updated_at: String = "", closed_at: String? = nil, activities: [ProjectActivity] = [],
@@ -922,7 +930,7 @@ struct ProjectTask: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
-        project_id = try c.decode(String.self, forKey: .project_id)
+        project_id = try c.decodeIfPresent(String.self, forKey: .project_id)
         project_code = try c.decodeIfPresent(String.self, forKey: .project_code)
         project_name = try c.decodeIfPresent(String.self, forKey: .project_name)
         bot_id = try c.decodeIfPresent(String.self, forKey: .bot_id)
@@ -1125,6 +1133,17 @@ struct QuestionCard: Codable, Equatable {
     var relation: RelationProposal? = nil
     var worker_decision: WorkerDecision? = nil
     var workspace_action: WorkspaceAction? = nil
+    var task_id: String?
+    var activity_id: String?
+    var approval_id: String?
+    var operation: String?
+    var target: String?
+    var expires_at: String?
+
+    var deadline: Date? {
+        guard let expires_at else { return nil }
+        return try? Date.ISO8601FormatStyle(includingFractionalSeconds: expires_at.contains(".")).parse(expires_at)
+    }
 
     init(kind: String, title: String, name: String, description: String, fields: [QuestionField],
          selections: QuestionSelections?, relation: RelationProposal? = nil, worker_decision: WorkerDecision? = nil,
@@ -1139,17 +1158,16 @@ struct QuestionCard: Codable, Equatable {
         workspace_action = try c.decodeIfPresent(WorkspaceAction.self, forKey: .workspace_action)
         worker_decision = try c.decodeIfPresent(WorkerDecision.self, forKey: .worker_decision)
         collaboration = try c.decodeIfPresent(BotCollaboration.self, forKey: .collaboration)
-        if workspace_action != nil || kind == "worker-decision" || kind == "bot-collaboration" {
-            title = try c.decodeIfPresent(String.self, forKey: .title) ?? worker_decision?.title ?? ""
-            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-            description = try c.decodeIfPresent(String.self, forKey: .description) ?? worker_decision?.summary ?? ""
-            fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
-        } else {
-            title = try c.decode(String.self, forKey: .title)
-            name = try c.decode(String.self, forKey: .name)
-            description = try c.decode(String.self, forKey: .description)
-            fields = try c.decode([QuestionField].self, forKey: .fields)
-        }
+        task_id = try c.decodeIfPresent(String.self, forKey: .task_id)
+        activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
+        approval_id = try c.decodeIfPresent(String.self, forKey: .approval_id)
+        operation = try c.decodeIfPresent(String.self, forKey: .operation)
+        target = try c.decodeIfPresent(String.self, forKey: .target)
+        expires_at = try c.decodeIfPresent(String.self, forKey: .expires_at)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? worker_decision?.title ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? worker_decision?.summary ?? ""
+        fields = try c.decodeIfPresent([QuestionField].self, forKey: .fields) ?? []
         selections = try c.decodeIfPresent(QuestionSelections.self, forKey: .selections)
         relation = try c.decodeIfPresent(RelationProposal.self, forKey: .relation)
     }
@@ -1160,6 +1178,8 @@ struct ExecutionRoute: Codable, Equatable {
     var status: String; var node_id: String?; var node_name: String?; var engine: String?; var message: String; var options: [Option]?
     var model: String? = nil
     var thinking: String? = nil
+    var task_id: String?
+    var activity_id: String?
     var candidates: [Candidate]? = nil
     var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
 }
@@ -1500,6 +1520,31 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     private var userManaged: Bool { user && source?.kind != "collaboration" }
     var allowsQueuedActions: Bool { userManaged && status == "queued" }
     var allowsRetry: Bool { userManaged && status == "failed" }
+    var isApproval: Bool { question_card?.kind == "agent-approval" }
+    var decisionTaskID: String? { item_id ?? question_card?.task_id ?? execution_route?.task_id }
+    var activityID: String? { item_id != nil ? id : question_card?.activity_id ?? execution_route?.activity_id }
+
+    func decisionFields(_ input: [String: Any]) throws -> [String: Any] {
+        guard let task = decisionTaskID, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let activity = activityID, !activity.isEmpty, activity == id else { throw SkiffError.invalidInput }
+        return input.merging(["task_id": task, "activity_id": activity]) { _, original in original }
+    }
+
+    func approvalState(online: Bool, submitting: Bool, now: Date = Date()) -> ApprovalState {
+        switch settledCardStatus {
+        case "allowed": return .allowed
+        case "denied": return .denied
+        case "expired": return .expired
+        case nil: break
+        default: return .invalid
+        }
+        guard isApproval, let card = question_card, let approval = card.approval_id,
+              !approval.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (try? decisionFields([:])) != nil, let deadline = card.deadline else { return .invalid }
+        guard now < deadline else { return .expired }
+        if submitting { return .submitting }
+        return online ? .pending : .offline
+    }
     var settledCardStatus: String? { card_status == "pending" ? nil : card_status }
     var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
     var workspaceAction: WorkspaceAction? { question_card?.workspace_action }
@@ -1515,6 +1560,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         self.id = id; role = user ? "user" : "assistant"; self.content = content
     }
 }
+enum ApprovalState { case pending, submitting, offline, invalid, expired, allowed, denied }
+
 struct AttentionEntry: Identifiable {
     let id: String
     let title: String
@@ -1554,10 +1601,10 @@ struct Conversation: Codable, Identifiable, Equatable {
     var pendingStandardCards: [ChatMessage] {
         var seen = Set<String>()
         return messages.reversed().filter { message in
-            guard message.workspaceAction == nil else { return false }
+            guard message.workspaceAction == nil, message.item_id == nil else { return false }
             let kind = message.execution_route != nil ? "execution" : message.question_card?.kind
             guard let kind, kind != "bot-collaboration", kind != "worker-decision",
-                  seen.insert(kind).inserted else { return false }
+                  seen.insert(message.activityID ?? kind).inserted else { return false }
             return message.pendingCard
         }.reversed()
     }
@@ -1584,7 +1631,7 @@ struct Conversation: Codable, Identifiable, Equatable {
                 entries.append(.init(id: message.id, title: action.displayTitle(chinese: chinese)))
             } else if standard.contains(message.id) || (message.workerDecision != nil && message.pendingCard) {
                 entries.append(.init(id: message.id, title: message.workerDecision?.title ?? message.question_card?.title ?? message.execution_route?.message ?? message.content))
-            } else if let item = items.first(where: { $0.id == message.item_id && ["needs-you","blocked"].contains($0.status) }) {
+            } else if message.settledCardStatus == nil, let item = items.first(where: { $0.id == message.item_id && ["needs-you","blocked"].contains($0.status) }) {
                 entries.append(.init(id: message.id, title: item.title))
             }
         }
@@ -1718,7 +1765,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         let linked = Set(replies.values.flatMap { $0.map(\.id) })
         var rows: [ChatMessage] = []
         var pendingLive = live
-        if let live, messages.contains(where: { !$0.user && $0.turn_id == live.turn_id }) { pendingLive = nil }
+        if let live, messages.contains(where: { !$0.user && !$0.isApproval && $0.turn_id == live.turn_id }) { pendingLive = nil }
         for message in messages where !linked.contains(message.id) {
             rows.append(message)
             if let paired = replies[message.id] { rows.append(contentsOf: paired) }
@@ -1880,9 +1927,13 @@ struct Workspace: Equatable {
     func hasStructuredTasks(for project: Project) -> Bool {
         project.tasks != nil || project.activities != nil || tasks != nil || activities != nil
     }
+    var activeTaskRows: [ProjectTask] {
+        var seen = Set<String>()
+        return ((tasks ?? []) + projects.flatMap { $0.tasks ?? [] }).filter { seen.insert($0.id).inserted && $0.isActive }
+    }
+    var personalTasks: [ProjectTask] { activeTaskRows.filter { $0.project_id == nil } }
     func activeTasks(for project: Project) -> [ProjectTask] {
-        let source = project.tasks ?? tasks ?? []
-        return source.filter { $0.project_id == project.id && $0.isActive }
+        activeTaskRows.filter { $0.project_id == project.id }
     }
     func independentActivities(for project: Project) -> [ProjectActivity] {
         if let direct = project.activities { return direct }

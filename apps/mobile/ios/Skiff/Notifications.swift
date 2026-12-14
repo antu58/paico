@@ -127,6 +127,8 @@ struct AcceptedOperation: Decodable {
 
 struct WorkspaceEvent: Decodable, Equatable {
     struct Payload: Decodable, Equatable {
+        var task_id: String?
+        var activity_id: String?
         var operation: String?
         var source_node_id: String?
         var target_node_id: String?
@@ -144,9 +146,11 @@ struct WorkspaceEvent: Decodable, Equatable {
         var count: Int?
         var summary: String?
 
-        enum CodingKeys: String, CodingKey { case operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, summary }
+        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, summary }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            task_id = try? c.decodeIfPresent(String.self, forKey: .task_id)
+            activity_id = try? c.decodeIfPresent(String.self, forKey: .activity_id)
             operation = try c.decodeIfPresent(String.self, forKey: .operation)
             source_node_id = try c.decodeIfPresent(String.self, forKey: .source_node_id)
             target_node_id = try c.decodeIfPresent(String.self, forKey: .target_node_id)
@@ -175,7 +179,7 @@ struct WorkspaceEvent: Decodable, Equatable {
     var occurred_at: String
     var payload: Payload
     var refreshesProjects: Bool {
-        resource_type == "project" || resource_type == "task" || ["worker.updated", "project.updated", "task.updated"].contains(type)
+        resource_type == "project" || resource_type == "task" || ["worker.updated", "project.updated", "task.updated", "question.updated"].contains(type)
     }
     var refreshesProfile: Bool {
         resource_type == "profile" || type == "profile.updated"
@@ -288,7 +292,7 @@ struct LiveChatStreams: Equatable {
         for (id, entry) in entries {
             let turn = entry.stream.turn_id
             let session = sessions.first { $0.id == id }
-            let persisted = session?.messages.contains { !$0.user && $0.turn_id == turn } == true
+            let persisted = session?.messages.contains { !$0.user && !$0.isApproval && $0.turn_id == turn } == true
             // A durable session whose active turn is gone also fences a
             // missed end frame. Only use this check for turns observed before
             // the request and sessions actually refreshed by it.

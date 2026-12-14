@@ -87,7 +87,7 @@ internal fun Conversation.attentionMessages(workspace: Workspace): List<Message>
             message.pendingWorkspaceAction || message.pendingWorkerDecision || pendingConfirmation(message) -> true
             else -> items[message.item_id]?.let { pendingItem(message, it) } == true
         }
-    }
+    }.distinctBy { it.activityId ?: it.id }
 }
 
 @Composable

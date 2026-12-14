@@ -76,7 +76,7 @@ class WorkerCancellationTest {
             assertEquals("idle", settled.status)
             assertFalse(settled.needsYou)
             assertEquals(settled.messages, repo.conversationMessages(session.id))
-            assertEquals(409, (runCatching { repo.submitWorkerDecision(session.id, question, "cancel") }.exceptionOrNull() as ApiFailure).status)
+            assertEquals(409, (runCatching { repo.submitWorkerDecision(session.id, session.messages.single(), "cancel") }.exceptionOrNull() as ApiFailure).status)
             if (kind == "permission") {
                 assertEquals(initial.sessions.single { it.id == "s-worker-decision" },
                     snapshot.sessions.single { it.id == "s-worker-decision" })

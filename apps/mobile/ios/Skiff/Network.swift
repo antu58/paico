@@ -747,6 +747,7 @@ struct Repository {
         if refreshNodes { domains.append("nodes") }
         if refreshCloud { domains.append("cloud_setup") }
         if refreshProjects { domains.append("projects") }
+        if refreshProjects && !sessionIDs.isEmpty { domains.append("sessions") }
         if refreshProfile { domains.append("profile") }
         if !domains.isEmpty { path += "&domains=" + domains.joined(separator: ",") }
         if !sessionIDs.isEmpty { path += "&session_ids=" + sessionIDs.sorted().map(HTTPClient.segment).joined(separator: ",") }
@@ -777,11 +778,20 @@ struct Repository {
     func projectTasks(_ id: String, status: String = "all") async throws -> TaskProjection {
         try await tasks(projectID: id, status: status)
     }
-    func createProjectTask(_ projectID: String, title: String, description: String = "",
+    func createProjectTask(_ projectID: String?, title: String, description: String = "",
                            status: String = "planned") async throws -> ProjectTask {
         var fields = ["title": title, "status": status]
         if !description.isEmpty { fields["description"] = description }
-        return try await write(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/tasks", "POST", fields)
+        let path = projectID.map { "/projects/" + HTTPClient.segment($0) } ?? ""
+        return try await write(Self.base + path + "/tasks", "POST", fields)
+    }
+    func linkTask(_ id: String, projectID: String?) async throws -> TaskMutationResult {
+        guard projectID != "" else { throw SkiffError.invalidInput }
+        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH",
+                               ["project_id": projectID.map { $0 as Any } ?? NSNull()])
+    }
+    func doneTask(_ id: String, summary: String? = nil) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/done", "POST", summary.map { ["summary": $0] } ?? [:])
     }
     func startTask(_ id: String) async throws -> TaskMutationResult {
         try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/start", "POST", [:])
@@ -815,12 +825,12 @@ struct Repository {
         return try await write(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/nodes/" + HTTPClient.segment(nodeID),
                                "PATCH", ["relation_description": description.trimmingCharacters(in: .whitespacesAndNewlines)])
     }
-    func answerWorkspaceAction(sessionID: String, proposalID: String, choice: String) async throws {
+    func answerWorkspaceAction(sessionID: String, message: ChatMessage, proposalID: String, choice: String) async throws {
         guard !sessionID.isEmpty, !proposalID.isEmpty, ["confirm", "cancel"].contains(choice) else {
             throw SkiffError.invalidInput
         }
         try await change(Self.base + "/sessions/" + HTTPClient.segment(sessionID) + "/workspace-action",
-                         "POST", ["proposal_id": proposalID, "choice": choice])
+                         "POST", message.decisionFields(["proposal_id": proposalID, "choice": choice]))
     }
     func activeChatStreams() async throws -> [LiveChatStream] {
         struct Streams: Decodable { var streams: [LiveChatStream] }
