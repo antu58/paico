@@ -111,7 +111,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   node.alias=t("研发 Mac","Dev Mac");
   const task=(number:number,id:string,project_id:string,title:string,summary:string,status:ProjectTask["status"],activities:ProjectActivity[]=[]):ProjectTask=>({
     id,code:taskCode(number),project_id,project_code:s.projects.find(p=>p.project_id===project_id)?.code,project_name:s.projects.find(p=>p.project_id===project_id)?.name,bot_id,bot_name:t("开发派派","Dev Pai"),session_id,session_title:t("发布与配置","Release & configuration"),
-    title,summary,description:"",status,activities,created_at:at,updated_at:at,closed_at:status==="done"?at:null
+    title,summary,description:"",status,activities:activities.map(a=>({...a,task_id:id,activity_id:a.id})),created_at:at,updated_at:at,closed_at:status==="done"?at:null
   });
   const activity=(id:string,activity_type:ProjectActivity["activity_type"],summary:string,status:string,fields:Partial<ProjectActivity>={}):ProjectActivity=>
     ({id,activity_type,summary,status,bot_id,session_id,updated_at:at,...fields});
@@ -120,15 +120,16 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
     task(1,"task-preview-release","project-web",t("发布前界面验收","Release UI review"),t("已完成主要页面检查，正在验证深浅主题。","Main screens reviewed; checking both themes."),"doing",[
       run,activity("activity-review","collaboration",t("正在复核交付范围","Reviewing release scope"),"running",{target_bot_id:"bot-web-manager",target_bot_name:t("项目经理","Project lead")})]),
     task(2,"task-preview-config","project-web",t("更新共享文档技能","Update shared writing skill"),t("等待主人确认技能变更。","Waiting for approval of skill changes."),"needs-you",[
-      activity(session_id,"needs_you","","needs-you")]),
+      activity("workspace-stage2-update","needs_you","","needs-you")]),
     task(3,"task-preview-docs","project-web",t("整理上线清单","Prepare rollout checklist"),t("汇总界面验收结果。","Collect UI review results."),"todo"),
     task(6,"task-preview-plan","project-web",t("安排发布演练","Plan release test"),"","planned")
   ];
   const serverTasks=[task(4,"task-preview-api","project-server",t("核对任务接口","Review task endpoints"),t("等待接口验收资料。","Waiting for API acceptance notes."),"blocked"),
     task(7,"task-preview-notes","project-server",t("准备变更说明","Draft change notes"),"","planned")];
-  const independent=[activity("activity-unlinked","collaboration",t("准备发布摘要","Preparing release summary"),"queued",{project_id:"project-server",task_id:null,target_bot_id:"bot-server",target_bot_name:t("项目经理","Project lead")})];
+  const summaryActivity=activity("activity-unlinked","collaboration",t("准备发布摘要","Preparing release summary"),"queued",{task_id:"task-preview-api",activity_id:"activity-unlinked",target_bot_id:"bot-server",target_bot_name:t("项目经理","Project lead")});
+  serverTasks[0].activities.push(summaryActivity);
   const card=(id:string,action:"update_skill"|"delete_skill",target_id:string,name:string,members:string[]):Message=>({
-    message_id:id,role:"assistant",content:"",created_at:at,question_card:{kind:"worker-decision",workspace_action:{proposal_id:id,action,target_id,affected_members:members},
+    message_id:id,role:"assistant",content:"",created_at:at,question_card:{kind:"worker-decision",activity_id:id,task_id:action==="update_skill"?"task-preview-config":"task-preview-cleanup",workspace_action:{proposal_id:id,action,target_id,affected_members:members},
       worker_decision:{worker_id:id,question_id:id,kind:"decision",title:t("确认工作台配置","Confirm workspace configuration"),summary:`「${name}」`,options:[{id:"confirm",label:t("确认","Confirm"),style:"primary"},{id:"cancel",label:t("取消","Cancel")}]}}});
   const skill=s.skills.find(v=>v.skill_id==="skill-docs")!;
   const review=s.skills.find(v=>v.skill_id==="skill-review")!;
@@ -141,18 +142,20 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
       card("workspace-stage2-update","update_skill",skill.skill_id,skill.name,members)]};
   const cancelSession:Session={...emptySession("session-workspace-stage2-cancel",bot_id,t("技能清理","Skill cleanup")),needs_you:true,updated_at:at,last_message_at:at,
     messages:[{message_id:"workspace-stage2-cancel-request",role:"user",content:t("移除不再使用的审查技能。","Remove the unused review skill."),created_at:at},card("workspace-stage2-delete","delete_skill",review.skill_id,review.name,[])]};
+  serverTasks.push({...task(8,"task-preview-cleanup","project-server",cancelSession.title,"","needs-you",[
+    activity("workspace-stage2-delete","needs_you","","needs-you",{session_id:cancelSession.session_id})]),session_id:cancelSession.session_id,session_title:cancelSession.title});
   const collaborations:Collaboration[]=[
-    {id:"activity-review",kind:"ask",from_bot_id:bot_id,to_bot_id:"bot-web-manager",origin_session_id:session_id,target_session_id:"session-stage2-review",title:t("复核交付范围","Review release scope"),status:"running",progress_note:webTasks[0].activities[1].summary},
-    {id:"activity-unlinked",kind:"delegate",from_bot_id:bot_id,to_bot_id:"bot-server",origin_session_id:session_id,target_session_id:"session-stage2-summary",title:independent[0].summary,status:"queued"}
+    {task_id:"task-preview-release",activity_id:"activity-review",id:"activity-review",kind:"ask",from_bot_id:bot_id,to_bot_id:"bot-web-manager",origin_session_id:session_id,target_session_id:"session-stage2-review",title:t("复核交付范围","Review release scope"),status:"running",progress_note:webTasks[0].activities[1].summary},
+    {task_id:"task-preview-api",activity_id:"activity-unlinked",id:"activity-unlinked",kind:"delegate",from_bot_id:bot_id,to_bot_id:"bot-server",origin_session_id:session_id,target_session_id:"session-stage2-summary",title:summaryActivity.summary,status:"queued"}
   ];
   const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
   const ownerWorker={worker_id:run.id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
-  const independentWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{project_id:"project-web",task_id:null,session_id:"session-launch",node_id:"node-cloud",node_name:t("云电脑","Cloud Computer")});
-  independent.push(independentWorker);
-  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:independent,
+  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("云电脑","Cloud Computer")});
+  webTasks[2].activities.push(layoutWorker);
+  return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:[],
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
     projects:s.projects.map(p=>({...p,archived_task_count:p.project_id==="project-web"?1:0,bot_ids:p.project_id==="project-server"?[...p.bot_ids,bot_id]:p.bot_ids,tasks:p.project_id==="project-web"?webTasks:p.project_id==="project-server"?serverTasks:[],
-      activities:independent.filter(a=>a.project_id===p.project_id),
+      activities:[],
       active_tasks:p.project_id==="project-web"?[...(p.active_tasks||[]),{worker_id:run.id,project_id:p.project_id,project_code:p.code!,project_name:p.name,bot_id,bot_name:webTasks[0].bot_name!,node_id:node.node_id,node_name:node.alias||node.name,session_id,session_title:session.title,title:webTasks[0].title,description:run.summary,status:"running",created_at:at,updated_at:at,started_at:at}]:p.active_tasks,
       node_relations:p.project_id==="project-web"?[{project_id:p.project_id,node_id:node.node_id,node_name:node.alias||node.name,relation_description:t("界面开发与发布前视觉验收","UI development and pre-release visual review")}]:[]}))
   };
@@ -275,6 +278,15 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
           : session);
       return {...s, items, sessions};
     }
+    case "approval.answer": {
+      const chat=s.sessions.find(x=>x.session_id===a.session_id);
+      const card=chat?.messages.find(m=>!m.card_status&&m.message_id===a.activity_id&&m.question_card?.kind==="agent-approval"&&m.question_card.approval_id===a.approval_id&&m.question_card.task_id===a.task_id);
+      if(!chat||!card||!(Date.parse(card.question_card?.expires_at??"")>Date.now()))throw new RemoteRequestError("Approval expired",409);
+      const status=a.decision==="allow"?"allowed" as const:"denied" as const;
+      const messages=chat.messages.map(m=>m===card?{...m,card_status:status}:m);
+      const update=(task:ProjectTask)=>task.id===a.task_id?{...task,activities:task.activities.map(act=>act.id===a.activity_id?{...act,status}:act)}:task;
+      return {...s,tasks:s.tasks?.map(update),projects:s.projects.map(p=>({...p,tasks:p.tasks?.map(update)})),sessions:s.sessions.map(x=>x===chat?{...chat,messages,needs_you:needsAttention(messages,s.items)}:x)};
+    }
     case "workspace.action.answer": {
       const session=s.sessions.find(x=>x.session_id===a.session_id);
       const message=session?.messages.find(m=>!m.card_status&&m.question_card?.workspace_action?.proposal_id===a.proposal_id);
@@ -321,7 +333,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "task.reopen": {
       const history=(s as PreviewWorkspace).closed_project_tasks||[];
       const task=s.projects.flatMap(p=>p.tasks||[]).find(t=>t.id===a.task_id)||s.tasks?.find(t=>t.id===a.task_id)||history.find(t=>t.id===a.task_id);
-      if(!task||!s.projects.some(p=>p.project_id===task.project_id))throw new RemoteRequestError("Task not found",404);
+      if(!task||task.project_id&&!s.projects.some(p=>p.project_id===task.project_id))throw new RemoteRequestError("Task not found",404);
       if(a.type==="task.start"&&task.status!=="planned"&&task.status!=="doing")throw new RemoteRequestError("Task is not planned",409);
       const summary=a.type==="task.reopen"&&a.summary!==undefined?a.summary.trim():task.summary;
       if([...summary].length>4000)throw new RemoteRequestError("Invalid task summary",400);
@@ -341,6 +353,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       if(!task)throw new RemoteRequestError("Task not found",404);
       if(["done","canceled"].includes(task.status))throw new RemoteRequestError("Task already closed",409);
       const updated:ProjectTask={...task,updated_at:now(),...(a.type==="task.edit"?a.patch:{status:a.type==="task.complete"?"done":"canceled",closed_at:now()})};
+      if(a.type==="task.edit"&&"project_id" in a.patch){
+        const project=s.projects.find(p=>p.project_id===updated.project_id);
+        updated.project_name=project?.name;updated.project_code=project?.code;
+        return {...s,tasks:s.tasks?.map(t=>t.id===updated.id?updated:t),projects:s.projects.map(p=>({...p,tasks:[...(p===project?[updated]:[]),...(p.tasks??[]).filter(t=>t.id!==updated.id)]}))};
+      }
       const closed=a.type!=="task.edit";
       const has_active_workers=closed&&task.activities.some(act=>act.activity_type==="device_run"&&["running","queued","waiting_user"].includes(act.status));
       const history=(s as PreviewWorkspace).closed_project_tasks||[];
@@ -682,12 +699,16 @@ export function createPreviewApi(
       return {...a,status:run?(run.status==="completed"?"succeeded":run.status):collab?.status||a.status};
     };
     const activeActivity=(a:ProjectActivity)=>["queued","running","waiting_user"].includes(a.status);
-    const refreshTask=(t:ProjectTask):ProjectTask=>({...t,activities:t.activities.map(refreshActivity).filter(a=>a.activity_type!=="needs_you"||s.sessions.some(chat=>chat.session_id===a.session_id&&chat.needs_you))});
+    const refreshTask=(t:ProjectTask):ProjectTask=>({...t,activities:t.activities.map(a=>{
+      if(a.activity_type!=="needs_you")return refreshActivity(a);
+      const message=s.sessions.find(chat=>chat.session_id===a.session_id)?.messages.find(m=>m.message_id===a.id&&m.question_card?.task_id===t.id);
+      return message?.card_status?{...a,status:message.card_status}:a;
+    })});
     const first_chat_receipts=s.first_chat_receipts&&Object.fromEntries(Object.entries(s.first_chat_receipts).filter(([id])=>s.sessions.some(row=>row.session_id===id)));
     const next=withDrafts({...s,first_chat_receipts,projects:projects.map(p=>({...p,archived_task_count:s.closed_project_tasks?.filter(t=>t.project_id===p.project_id).length,tasks:p.tasks?.map(refreshTask),activities:p.activities?.map(refreshActivity).filter(activeActivity),
       node_relations:p.node_relations?.filter(r=>s.nodes.some(n=>n.node_id===r.node_id)).map(r=>({...r,node_name:nodeNameForId(s.nodes,r.node_id,r.node_name)}))})),
-      tasks:s.tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask),activities:s.activities?.filter(a=>projects.some(p=>p.project_id===a.project_id)).map(refreshActivity).filter(activeActivity),
-      closed_project_tasks:s.closed_project_tasks?.filter(t=>projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
+      tasks:s.tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask),activities:s.activities?.filter(a=>projects.some(p=>p.project_id===a.project_id)).map(refreshActivity).filter(activeActivity),
+      closed_project_tasks:s.closed_project_tasks?.filter(t=>!t.project_id||projects.some(p=>p.project_id===t.project_id)).map(refreshTask)});
     const {cloud_setup: _cloudSetup, ...persisted} = next;
     storage.setItem(key, JSON.stringify(persisted));
     return next;

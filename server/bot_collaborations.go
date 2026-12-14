@@ -176,7 +176,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
               WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, user, saved, call.Bot, call.Session).Scan(&project, &to)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
-			if i.str("task_id") != "" || i.str("task_code") != "" || i.str("target_task_id") != "" {
+			if project != "" && (i.str("task_id") != "" || i.str("task_code") != "" || i.str("target_task_id") != "") {
 				require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 			}
 			result = collaborationRow(ctx, t, user, saved)
@@ -228,8 +228,8 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			}
 		}
 		var task string
-		task, project = resolveTaskAttachment(ctx, t, user, call.Session, project, i, false)
-		if task != "" || i.str("target_task_id") != "" {
+		task, project = resolveTaskAttachment(ctx, t, user, call.Bot, project, i)
+		if project != "" && (task != "" || i.str("target_task_id") != "") {
 			require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 		}
 		if depends != "" {
@@ -290,13 +290,19 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				d := a.platformChatDefaults()
 				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, target, user, to, title, call.Bot, key, d.Engine, d.Model, d.Thinking)
 			}
+			if task == "" && targetTaskID != "" {
+				task = targetTaskID
+			}
+			if task == "" {
+				task = a.insertTask(ctx, t, user, project, call.Bot, call.Session, "doing", input{"title": mustJSON(textPreview(title, 120))})
+			}
 			message := id()
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant','',clock_timestamp())`, message, call.Session)
 			exec(ctx, t, `INSERT INTO bot_collaborations(id,user_id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,depends_on_id,root_id,parent_id,depth,status,title,request_body,root_origin,task_id,expect_reply)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11,nullif($12,''),$13,'queued',$14,$15,$16,nullif($17,''),coalesce($18,true))`, key, user, kind, call.Bot, call.Session, message, to, target, project, depends, root, parent, depth, title, body, origin, task, expectReply)
 		}
 		tagReceiptGroup(ctx, t, call, key)
-		touchTask(ctx, t, user, task)
+		touchTask(ctx, t, user, task, call.Session)
 		inFlight = many(ctx, t, collaborationSelect+` AND c.id<>$2 AND c.status IN `+collaborationActive+` AND (c.to_bot_id=$3 OR ($4<>'' AND c.project_id=$4)) ORDER BY c.created_at,c.id`, user, key, to, project)
 		enqueueCollaborationTurn(ctx, t, user, key, target, "request", body, worker, targetTaskID)
 		result = collaborationRow(ctx, t, user, key)

@@ -1,5 +1,5 @@
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
-import { ProjectSummary, ProjectTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
+import { ProjectSummary, ProjectTasks, UnassignedTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
 import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
@@ -123,6 +123,7 @@ export function ProjectsGrid({
       </WorkspacePageHeader>
       <div className="projects-scroll" key={String(showTasks)}>
         {showTasks?<WorkspaceTasks listWorkspaceTasks={listWorkspaceTasks} historyRevision={historyRevision} state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
+        <UnassignedTasks state={state} lang={lang} mutate={mutate} openTask={openTask}/>
         {groups.length > 0 && <div className="project-groups">
           {groups.map(group => (
             <article key={group.group_id} className="project-card group-card">

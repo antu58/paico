@@ -144,7 +144,7 @@ func reauditAsk(t *testing.T, a *app, p actor, node, worker string) string {
 
 func reauditDecide(t *testing.T, a *app, session, worker, qid, option string, code int) {
 	t.Helper()
-	callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", fmt.Sprintf(`{"worker_id":%q,"question_id":%q,"option_id":%q}`, worker, qid, option), false, code)
+	callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", decisionInput(a.db, session, fmt.Sprintf(`{"worker_id":%q,"question_id":%q,"option_id":%q}`, worker, qid, option)), false, code)
 }
 
 func TestReauditDurableNodeACKAndTerminalResult(t *testing.T) {

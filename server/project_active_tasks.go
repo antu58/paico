@@ -52,12 +52,13 @@ func (a *app) activeTaskCards(ctx context.Context, q querier, user string, proje
 		w.task_title AS title,coalesce(nullif(w.task_description,''),w.task) AS description,
 		w.task_description='' AS fallback,
 		w.status,w.created_at,w.started_at,w.updated_at
-		FROM workers w JOIN projects p ON (p.user_id,p.id)=(w.user_id,w.project_id)
+		FROM workers w LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+        JOIN projects p ON p.user_id=w.user_id AND p.id=CASE WHEN i.id IS NULL THEN w.project_id ELSE i.project_id END
 		JOIN bots b ON (b.user_id,b.id)=(w.user_id,w.bot_id)
 		JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 		LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(w.user_id,w.bot_id,w.session_id)
-		WHERE w.user_id=$1 AND w.project_id IS NOT NULL AND w.status IN `+collaborationActive+`
-			AND ($2::text[] IS NULL OR w.project_id=ANY($2)) AND ($3='' OR w.bot_id=$3) AND ($4='' OR w.session_id=$4)
+		WHERE w.user_id=$1 AND w.status IN `+collaborationActive+`
+			AND ($2::text[] IS NULL OR p.id=ANY($2)) AND ($3='' OR w.bot_id=$3) AND ($4='' OR w.session_id=$4)
 		ORDER BY w.created_at DESC,w.id`, user, pq.Array(projects), bot, session)
 	var records []struct {
 		projectActiveTask
@@ -104,7 +105,6 @@ func (a *app) attachProjectTasks(ctx context.Context, q querier, user string, ro
 		}
 	}
 	byTaskProject := taskProjectionByProject(a.projectTasks(ctx, q, user, "", bot, "", "active"))
-	byActivityProject := taskProjectionByProject(a.independentTaskActivities(ctx, q, user, "", bot))
 	for i, project := range projects {
 		cards := byProject[ids[i]]
 		project["active_tasks"] = json.RawMessage("[]")
@@ -112,12 +112,9 @@ func (a *app) attachProjectTasks(ctx context.Context, q querier, user string, ro
 			project["active_tasks"] = mustJSON(cards)
 		}
 		project["tasks"] = mustJSON(byTaskProject[ids[i]])
-		project["activities"] = mustJSON(byActivityProject[ids[i]])
+		project["activities"] = json.RawMessage("[]")
 		if byTaskProject[ids[i]] == nil {
 			project["tasks"] = json.RawMessage("[]")
-		}
-		if byActivityProject[ids[i]] == nil {
-			project["activities"] = json.RawMessage("[]")
 		}
 		if compact {
 			project["active_task_count"] = mustJSON(len(cards))

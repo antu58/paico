@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Only the runtime holds the server callback capability. Neither the CLI nor
+// MCP receives it. Keep the callback open: losing it revokes the live request.
+func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	require(ok && len(token) == 64, 401, "invalid callback capability")
+	a.callsMu.Lock()
+	call, ok := a.calls[token]
+	a.callsMu.Unlock()
+	require(ok && call.Until.After(time.Now()), 401, "invalid callback capability")
+	require(taskWriteAllowed(call), 403, "owner turn required")
+	ctx := r.Context()
+	i := readInputLimit(w, r, 2048)
+	scheduleFields(i, "operation", "target", "timeout_seconds")
+	op := i.str("operation")
+	label := map[string]string{"command": "执行命令", "file": "修改文件", "permissions": "扩大访问权限", "tool": "调用外部工具"}[op]
+	require(label != "", 400, "invalid operation")
+	target := map[string]string{"workspace": "当前工作区", "network": "网络资源", "external": "外部服务", "skiff": "派派协作工具"}[i.str("target")]
+	require(target != "", 400, "invalid target")
+	seconds := 150
+	if _, found := i["timeout_seconds"]; found {
+		require(json.Unmarshal(i["timeout_seconds"], &seconds) == nil && seconds >= 1 && seconds <= 180, 400, "invalid timeout")
+	}
+	start := time.Now()
+	deadline := start.Add(time.Duration(seconds) * time.Second)
+	if call.Until.Before(deadline) {
+		deadline = call.Until
+	}
+	approval, activity := id(), id()
+	answer := make(chan string, 1)
+	a.approvals.Store(activity, answer)
+	defer a.approvals.Delete(activity)
+	summary := "Codex 请求" + label + " · " + target
+	card := map[string]any{"kind": "agent-approval", "title": "权限申请", "description": summary, "approval_id": approval, "operation": op, "target": target, "expires_at": deadline.UTC(), "options": []string{"allow", "deny"}}
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, call.Actor.UserID)
+		taskWriteCapability(ctx, t, call)
+		require(deadline.After(time.Now()), 409, "approval expired")
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,question_card,created_at) VALUES($1,$2,'assistant',$3,$4,$5,clock_timestamp())`, activity, call.Session, call.Turn, summary, string(mustJSON(card)))
+		changed(ctx, t, `UPDATE bot_sessions SET has_unread=true,unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE id=$1 AND active_turn_id=$2`, call.Session, call.Turn, summary)
+	})
+	log.Printf("event=approval_requested activity_id=%s operation=%s", activity, op)
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	var status string
+	select {
+	case status = <-answer:
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	if status == "" {
+		// A commit just before the deadline wins even if delivery was delayed.
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := a.db.ExecContext(cleanup, `UPDATE session_messages SET card_status='expired' WHERE id=$1 AND card_status IS NULL`, activity)
+		must(err)
+		status = "expired"
+		err = a.db.QueryRowContext(cleanup, `SELECT card_status FROM session_messages WHERE id=$1`, activity).Scan(&status)
+		if err != sql.ErrNoRows {
+			must(err)
+		}
+	}
+	log.Printf("event=approval_result activity_id=%s status=%s elapsed_ms=%d", activity, status, time.Since(start).Milliseconds())
+	jsonOut(w, 200, map[string]string{"status": status, "activity_id": activity, "approval_id": approval})
+}
+
+func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	ctx, p := r.Context(), who(r)
+	i := readInput(w, r)
+	scheduleFields(i, "task_id", "activity_id", "decision")
+	session, approval := safeID(r.PathValue("id")), safeID(r.PathValue("approval"))
+	task, activity := safeID(i.str("task_id")), safeID(i.str("activity_id"))
+	status := map[string]string{"allow": "allowed", "deny": "denied"}[i.str("decision")]
+	require(status != "", 400, "invalid decision")
+	waiter, ok := a.approvals.Load(activity)
+	require(ok, 409, "approval no longer active")
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		a.chatSessionBot(ctx, t, p, session)
+		res, err := t.ExecContext(ctx, `UPDATE session_messages m SET card_status=$6 FROM bot_sessions s
+   WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL AND m.session_id=s.id AND m.turn_id=s.active_turn_id
+   AND m.id=$3 AND m.question_card->>'task_id'=$4 AND m.question_card->>'approval_id'=$5
+   AND m.question_card->>'kind'='agent-approval' AND m.card_status IS NULL
+   AND (m.question_card->>'expires_at')::timestamptz>clock_timestamp()`, p.UserID, session, activity, task, approval, status)
+		must(err)
+		n, err := res.RowsAffected()
+		must(err)
+		require(n == 1, 409, "approval no longer active")
+	})
+	waiter.(chan string) <- status
+	jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
+}
+
+// A session is only a transport. Decisions identify one exact pending card.
+func checkDecision(ctx context.Context, q querier, session, kind, proposal string, i input) {
+	require(exists(ctx, q, `SELECT 1 FROM session_messages WHERE session_id=$1 AND id=$2 AND card_status IS NULL
+ AND question_card->>'task_id'=$3 AND question_card->>'kind'=$4 AND ($5='' OR
+ coalesce(question_card#>>'{worker_decision,question_id}',question_card#>>'{relation,proposal_id}')=$5)`, session, safeID(i.str("activity_id")), safeID(i.str("task_id")), kind, proposal), 409, "decision no longer active")
+}

@@ -387,16 +387,17 @@ func AgentThinkingLevels(engine string) []string {
 // AgentProbeStatus describes local installation and login/model readiness
 // without transmitting executable paths, arguments or credentials.
 type AgentProbeStatus struct {
-	Engine          string                 `json:"engine"`
-	Found           bool                   `json:"found"`
-	Runnable        bool                   `json:"runnable"`
-	Reason          string                 `json:"reason,omitempty"`
-	Available       bool                   `json:"available"`
-	Status          string                 `json:"status,omitempty"`
-	Version         string                 `json:"version,omitempty"`
-	Models          []AgentModelCapability `json:"models,omitempty"`
-	DefaultModel    string                 `json:"default_model,omitempty"`
-	DefaultThinking string                 `json:"default_thinking,omitempty"`
+	InteractiveApproval bool                   `json:"interactive_approval"`
+	Engine              string                 `json:"engine"`
+	Found               bool                   `json:"found"`
+	Runnable            bool                   `json:"runnable"`
+	Reason              string                 `json:"reason,omitempty"`
+	Available           bool                   `json:"available"`
+	Status              string                 `json:"status,omitempty"`
+	Version             string                 `json:"version,omitempty"`
+	Models              []AgentModelCapability `json:"models,omitempty"`
+	DefaultModel        string                 `json:"default_model,omitempty"`
+	DefaultThinking     string                 `json:"default_thinking,omitempty"`
 }
 
 type Message struct {

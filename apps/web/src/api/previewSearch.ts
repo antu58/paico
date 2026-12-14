@@ -78,7 +78,12 @@ export function previewSearch(workspace: PreviewWorkspace, options: SearchOption
     const title = redact(s.title), loweredTitle = needle(title);
     if (scope !== "sessions") for (const m of s.messages) {
       if (m.role === "system") continue;
-      const content = redact(m.content), lower = needle(content);
+      const card=m.question_card;
+      const text=card?.kind==="agent-approval"?[
+        workspace.tasks?.find(t=>t.id===card.task_id)?.code,"权限申请",m.content,
+        m.card_status==="allowed"?"已允许":m.card_status==="denied"?"已拒绝":m.card_status==="expired"?"已超时失效":"待你处理",
+      ].filter(Boolean).join(" "):m.content;
+      const content = redact(text), lower = needle(content);
       if (!matches(lower, folded)) continue;
       messages.push({rank: lower.includes(phrase) ? 0 : 1, time: m.created_at, id: m.message_id, item: {...common, message_id: m.message_id, session_title: title, role: m.role, created_at: m.created_at, ...previewSnippet(content, folded)}});
     }

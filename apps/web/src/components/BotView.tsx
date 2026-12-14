@@ -11,6 +11,7 @@ import {
   ProjectRelationQuestion,
   QuestionOptions,
 } from "./QuestionCard";
+import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -840,6 +841,8 @@ export function BotView({
             )}
             {session&&chatMessages(session.messages).map((m) => {
               const text = executionCardContent(m,state.nodes,lang);
+              const decision=m.question_card??m.execution_route;
+              const ref=decision?.task_id&&decision.activity_id ? {task_id:decision.task_id,activity_id:decision.activity_id}:{};
               const workerOnly = m.role === "assistant" && !text.trim() && !m.thinking?.trim() &&
                 Boolean(m.workers?.length || m.worker_ids?.length) && !m.question_card && !m.execution_route &&
                 !m.item_ids?.length && !m.created_project_id && !m.created_group_id && !m.attachments?.length && !m.local_files?.length &&
@@ -887,23 +890,23 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking content={m.thinking} />}
-                    {m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
+                    {m.question_card?.kind==="agent-approval"?<AgentApproval message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
                           lang={lang} select={selectSession} cancel={cancelCollaboration}/>
                       : text.trim() ? <Markdown content={text} /> : null}
-                    {m.card_status&&!m.question_card?.workspace_action&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&!m.question_card?.workspace_action&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={disabled||Boolean(running)||!session.needs_you}
-                      submit={(choice,onError)=>mutate({type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
+                      submit={(choice,onError)=>mutate({...ref,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
                     {m.question_card?.kind==="worker-decision" && !m.question_card.workspace_action && m.question_card.worker_decision && !m.card_status &&
                       <WorkerDecisionQuestion key={m.question_card.worker_decision.question_id}
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={disabled || Boolean(running)}
-                        submit={(option_id,custom_input)=>mutate({type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
-                    {m.question_card?.kind==="project-relation"&&!m.card_status&&<ProjectRelationQuestion card={m.question_card} lang={lang} disabled={disabled || !session.needs_you} submit={(proposal_id,choice)=>mutate({type:"project.relation.answer",session_id:session.session_id,proposal_id,choice})}/>}
+                        submit={(option_id,custom_input)=>mutate({...ref,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
+                    {m.question_card?.kind==="project-relation"&&!m.card_status&&<ProjectRelationQuestion card={m.question_card} lang={lang} disabled={disabled || !session.needs_you} submit={(proposal_id,choice)=>mutate({...ref,type:"project.relation.answer",session_id:session.session_id,proposal_id,choice})}/>}
                     {m.question_card?.kind === "group-bootstrap"&&!m.card_status&&(
-                      <GroupQuestion lang={lang} card={m.question_card} state={state} disabled={disabled || !session.needs_you} cancel={()=>mutate({type:"group.answer",session_id:session.session_id,data:{name:"",description:"",project_ids:[]},confirm:false})} submit={data=>mutate({type:"group.answer",session_id:session.session_id,data})}/>
+                      <GroupQuestion lang={lang} card={m.question_card} state={state} disabled={disabled || !session.needs_you} cancel={()=>mutate({...ref,type:"group.answer",session_id:session.session_id,data:{name:"",description:"",project_ids:[]},confirm:false})} submit={data=>mutate({...ref,type:"group.answer",session_id:session.session_id,data})}/>
                     )}
                     {m.created_project_id &&
                       state.projects.some(
@@ -934,10 +937,10 @@ export function BotView({
                         lang={lang}
                         disabled={disabled || !session.needs_you}
                         openNode={openNode}
-                        cancel={()=>mutate({type:"execution.confirm",session_id:session.session_id,confirm:false})}
+                        cancel={()=>mutate({...ref,type:"execution.confirm",session_id:session.session_id,confirm:false})}
                         submit={(node_id, local_path) =>
                           mutate({
-                            type: "execution.confirm",
+                            ...ref, type: "execution.confirm",
                             session_id: session.session_id,
                             node_id,
                             local_path,

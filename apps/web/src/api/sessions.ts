@@ -66,15 +66,15 @@ export function sidebarSessions<
   >,
 >(sessions: readonly T[], hasDraft = false, previews?: ReadonlyMap<string, string>): T[] {
   const recent = recentSessions(sessions);
-  const unread = recent.filter((s) => s.has_unread);
-  const attention = recent.filter((s) => !s.has_unread && s.needs_you);
+  const unread = recent.filter((s) => !s.needs_you && s.has_unread);
+  const attention = recent.filter((s) => s.needs_you).sort((a,b)=>Number(b.has_unread)-Number(a.has_unread));
   const running = recent.filter(
     (s) => !s.has_unread && !s.needs_you && s.status === "running",
   );
   const history = recent.filter(
     (s) => !s.has_unread && !s.needs_you && s.status !== "running",
   );
-  const priority = [...unread, ...attention, ...running];
+  const priority = [...attention, ...unread, ...running];
   // Keep draft rows visible without reordering the tabs on every edit.
   const drafts = history.filter(s => previews?.has(s.session_id));
   const remaining = Math.max(0, 4 - priority.length - Number(hasDraft) - drafts.length);

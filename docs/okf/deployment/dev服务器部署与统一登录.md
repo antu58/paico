@@ -24,7 +24,7 @@ sources:
     resource: "本仓库 deploy/dev/web.Dockerfile、server/Dockerfile、packages/flat-avatars/verify-assets.mjs、server/avatar_files.go"
     title: "头像资产构建、完整性校验与启动初始化"
   - id: collaboration-upgrade
-    resource: "本仓库 deploy/dev/ops/arch-hardening-p0-p1.psql、deploy/dev/ops/arch-hardening-p0-p1.sql、deploy/dev/ops/collaboration-expect-reply.sql、server/migrations/001_initial.sql"
+    resource: "本仓库 server/migrations/001_initial.sql"
     title: "协作回执、会话恢复和记忆请求的单基线升级"
   - id: beta-smoke
     resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
@@ -33,7 +33,7 @@ sources:
     resource: "本仓库 deploy/dev/README.md、apps/mobile/ios/Skiff.xcodeproj/project.pbxproj、apps/mobile/android/app/build.gradle.kts"
     title: "新包推送配置与切换窗口"
   - id: uploads
-    resource: "本仓库 deploy/dev/ops/symmetric-file-uploads.psql、deploy/dev/ops/task-codes-and-planned.psql、deploy/dev/ops/more-cli-agents.psql、server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
+    resource: "本仓库 server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
     title: "上传偏好迁移和云节点内部访问"
 generated:
   by: "pi/gpt-6.3-astra"
@@ -42,7 +42,7 @@ generated:
 
 # 部署形态与路由
 
-开源默认使用[云端模型与受控登录](../services/云端模型与受控登录.md)。Runtime 与云节点分别以读写、只读方式挂载 `user-cli-homes` 到 `/data/user-cli-homes`（UID 1000、0700），两边保持一致的受控 CLI 版本。单独备份和保护该卷，禁止作为共享工作区或日志导出。存量数据库按 [Core 升级说明](../../../server/README.md#云端模型与受控登录)停写并执行 `deploy/dev/ops/user-cli-auth.psql`。[^dev]
+开源默认使用[云端模型与受控登录](../services/云端模型与受控登录.md)。Runtime 与云节点分别以读写、只读方式挂载 `user-cli-homes` 到 `/data/user-cli-homes`（UID 1000、0700），两边保持一致的受控 CLI 版本。单独备份和保护该卷，禁止作为共享工作区或日志导出。[^dev]
 
 独立 Compose 项目 `skiff-dev` 面向 `linux/amd64`。示例入口为 [https://paico.example.com/](https://paico.example.com/)。`render.py` 和 `register_user.py` 优先读取 `SKIFF_PUBLIC_ORIGIN`，其次读取仓库根目录 `skiff.local.json` 的 `deploy_public_origin`。使用自己的 HTTPS 源站与匹配的 TLS 证书，已有部署不自动更换 issuer。[^dev]
 
@@ -91,7 +91,7 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 
 # 部署与巡检入口
 
-新库使用 `001_initial.sql`。存量库在备份并停写后依照 [部署升级索引](../../../deploy/dev/README.md#单基线数据库与升级索引)核对校验和：`symmetric-file-uploads.psql` 登记接收设备偏好，`task-codes-and-planned.psql` 为历史事项补齐永久编号并加入计划状态，`more-cli-agents.psql` 扩展八种引擎的约束并以关闭状态登记三个新开关。确认基线校验和后再切换 Core，重新生成网关合同。[^uploads]
+新库使用 `001_initial.sql`，核对基线摘要后切换 Core 并重新生成网关合同。云端 Codex 默认 `prompt`，配置见[部署手册](../../../deploy/dev/README.md#单基线数据库)。[^uploads]
 
 联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
 
@@ -101,14 +101,14 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 每次升级须在同一事务内校验来源并登记目标版本。禁止手改校验和、清空持久卷或影响同机其他业务。[^dev]
 
-用户头像工作负载由完整 `render.py` 注册配置生成（私有文件 workload 与独立只读目录 workload），已有库按 [部署手册](../../../deploy/dev/README.md#单基线数据库与升级索引) 执行幂等 bootstrap，保留文件服务及 Identity 的既有账号权限。[^dev]
+用户头像工作负载由完整 `render.py` 注册配置生成（私有文件 workload 与独立只读目录 workload），已有库按 [部署手册](../../../deploy/dev/README.md#单基线数据库) 执行幂等 bootstrap，保留文件服务及 Identity 的既有账号权限。[^dev]
 
 公测定向冒烟按 [scripts/README.md](../../../scripts/README.md) 使用隔离账号与专用执行设备，验证真实记忆、任务及动态生命周期和 SSE 补同步。[^beta-smoke]
 
 完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 7 项初始化种子技能）、`/` 与 `/callback` 静默 SSO、25 张受保护 PNG 头像初始化与派派规范 ID 回填及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
 
-[^collaboration-upgrade]: `deploy/dev/ops/arch-hardening-p0-p1.psql`、`deploy/dev/ops/arch-hardening-p0-p1.sql`、`deploy/dev/ops/collaboration-expect-reply.sql` 与 `server/migrations/001_initial.sql`。
-[^dev]: `deploy/dev/public_config.py`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/ops/user-profile-avatar.sql`、`deploy/user_avatar_env.py`、`deploy/dev/ops/project-tasks-activities.sql`、`deploy/dev/ops/chat-queue-interrupt.sql`、`deploy/dev/docker-compose.yml`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/up.sh`、`deploy/dev/web.Dockerfile`、`apps/web/src/operations/`、`deploy/dev/register_user.py`。
+[^collaboration-upgrade]: `server/migrations/001_initial.sql`。
+[^dev]: `deploy/dev/public_config.py`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/user_avatar_env.py`、`deploy/dev/docker-compose.yml`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/up.sh`、`deploy/dev/web.Dockerfile`、`apps/web/src/operations/`、`deploy/dev/register_user.py`。
 [^probe]: `handleAdminSession`、Nginx `auth_request` 及 Gateway 系统路由白名单。
 [^web]: `apps/web/src/api/auth.ts`、`apps/web/src/api/remote.ts`、`apps/web/src/components/WorkspaceDialogs.tsx`、`apps/web/src/components/AccountCenter.tsx`、`apps/web/public/sw.js`、`apps/web/vite.config.ts`。
 [^desktop]: `apps/desktop/src/main.ts`、`apps/desktop/src/server-settings.ts`。
@@ -117,4 +117,4 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 [^beta-smoke]: [正式接口冒烟脚本](../../../scripts/README.md)及 `scripts/beta-lifeline-smoke.mjs`。
 [^push-cutover]: [dev 消息推送配置](../../../deploy/dev/README.md#消息推送配置)，iOS 工程与 Android Gradle 应用标识配置。
-[^uploads]: `deploy/dev/ops/symmetric-file-uploads.psql`、`deploy/dev/ops/task-codes-and-planned.psql`、`deploy/dev/ops/more-cli-agents.psql`、`server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`node-runner/shared_host.go`。
+[^uploads]: `server/migrations/001_initial.sql`、`deploy/dev/docker-compose.yml`、`node-runner/shared_host.go`。

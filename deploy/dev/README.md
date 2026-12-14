@@ -46,55 +46,11 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 运维台使用同源 `/push/v1/admin/`。设备操作使用现有派派协作资源令牌直接由 Gateway 剥离 `/push` 转发至推送服务；运维管理请求用 Identity account Bearer，经 Gateway userinfo、Core 管理员鉴权和受信任单值身份上下文转发。推送服务仅信任 [Compose 固定的 Gateway 和 Core 管理代理地址](docker-compose.yml)（各自精确到 `/32`，不得扩展到整个子网），服务消息接口不公开。关闭离线分发可设置 `PUSH_SERVICE_URL=`，SSE 实时流继续工作。
 
-## 单基线数据库与升级索引
+## 单基线数据库
 
-当前源码的校验基线 `server/migrations/001_initial.sql` SHA-256 为：
+新库由 `skiff-migrate` 应用唯一基线。变更前备份并验证恢复，停止写入；比对数据库记录与 `sha256sum server/migrations/001_initial.sql`，构建配套镜像，经 `skiff-migrate` 校验基线，`render.py --contract` 重新生成网关合同，再运行 `up.sh`。脚本仅在同一 Compose 项目中移除孤立容器，保留各持久卷，禁止 `down -v`。检查 Gateway、Core、资源、派派运行时、云节点及独立通知服务健康，验证云电脑上线、两类空间计量、会话原地切换及主人 `GET /api/v1/me/memory-upkeep`（全局开关、周期、冷却和压力阈值见 [Core 记忆契约](../../server/README.md#派派个人记忆)）。
 
-```text
-e6cfa61d0ae7c7e5c910dc4ed4c42cb2cdb5db4607dba038ef0c43f642023d32
-```
-
-新库直接由 `skiff-migrate` 从唯一的 `001_initial.sql` 初始化。已有数据库在维护窗口等待在途工作结束、停止 Gateway 和全部业务写入，备份数据库、工作区卷、持久 CLI 目录及私密配置。以业务库所有者核对 `schema_migrations` 中 `001_initial.sql` 的校验和，从下表对应的来源校验和开始顺序执行后续 SQL（表内使用前 12 位定位，脚本校验完整 SHA-256）。每个脚本仅接受预期来源或本脚本目标，DDL 与基线校验和同事务提交；不手动篡改校验和，不跳级执行、不清空数据卷。
-
-| 升级脚本（`deploy/dev/ops/`） | 来源 → 目标校验和前缀 | 内容 |
-| --- | --- | --- |
-| [stage1-resource.sql](ops/stage1-resource.sql) | `423cb3db2502` → `cd7dc229d961` | 历史账户资源结构 |
-| [stage2-decouple.sql](ops/stage2-decouple.sql) | `cd7dc229d961` → `2fdbeb92c26d` | 派派对话与设备执行解耦、引擎标识和工作区拆分 |
-| [connector-v2.sql](ops/connector-v2.sql) | `2fdbeb92c26d` → `c617084b4216` | 派派连接器归属与会话映射 |
-| [chat-queue-interrupt.sql](ops/chat-queue-interrupt.sql) | `c617084b4216` → `6773319b443c` | 持久前台排队及精确打断 |
-| [project-active-tasks.sql](ops/project-active-tasks.sql) | `6773319b443c` → `6e6ab33d4a8b` | 项目活动任务投影及定向路由 |
-| [device-alias.sql](ops/device-alias.sql) | `6e6ab33d4a8b` → `f1eab7d15bb4` | 设备别名 |
-| [session-engine-switch.sql](ops/session-engine-switch.sql) | `f1eab7d15bb4` → `8d9a919461ff` | 会话配置快照、跨引擎代数与上下文交接 |
-| [bot-personal-memory.sql](ops/bot-personal-memory.sql) | `8d9a919461ff` → `412970305b11` | 两层个人记忆、摘要游标及后台整理 |
-| [workspace-control-soul-sync.sql](ops/workspace-control-soul-sync.sql) | `412970305b11` → `971d8e5be070` | 设备用途备注、协作链根源、派派档案游标与配置确认卡 |
-| [project-tasks-activities.sql](ops/project-tasks-activities.sql) | `971d8e5be070` → `5ecd78beaf0c` | 项目任务、Worker/协作动态关联及 SSE 投影 |
-| [user-profile-avatar.sql](ops/user-profile-avatar.sql) | `5ecd78beaf0c` → `6534e953e0c8` | 用户资料、自定义头像清理队列、SSE 投影 |
-| [event-subscriptions-and-session-titles.sql](ops/event-subscriptions-and-session-titles.sql) | `6534e953e0c8` → `98194561293f` | 持久设备订阅、会话标题与加入标记 |
-| [worker-event-stream-cleanup.sql](ops/worker-event-stream-cleanup.sql) | `98194561293f` → `34c40c3db794` | 迁入待派设备事实与在途 Worker 监听 |
-| [event-platform-outbox-inbox.sql](ops/event-platform-outbox-inbox.sql) | `34c40c3db794` → `3b8620c59cfa` | 保留待派事实及 Inbox 去重键，新增发布状态与退避索引 |
-| [session-intent-receipts.sql](ops/session-intent-receipts.sql) | `3b8620c59cfa` → `0c5f87e847d5` | 保留历史消息，补齐发送意图回执 |
-| [collaboration-expect-reply.sql](ops/collaboration-expect-reply.sql) | `0c5f87e847d5` → `57913caceff3` | 增加协作回执开关，同步卡片与会话状态；既有协作仍需回执 |
-| [arch-hardening-p0-p1.psql](ops/arch-hardening-p0-p1.psql) | `57913caceff3` → `d54719aeb5f4` | 前台轮次到期、设备回执对账索引与逐项记忆保存请求 |
-| [user-cli-auth.psql](ops/user-cli-auth.psql) | `d54719aeb5f4` → `1ed636e90620` | 个人受控登录与双模型偏好 |
-| [retire-fuel-and-builtin-pi.psql](ops/retire-fuel-and-builtin-pi.psql) | `1ed636e90620` → `eef316c2823e` | 云存储内聚与外部 CLI 选择 |
-| [symmetric-file-uploads.psql](ops/symmetric-file-uploads.psql) | `eef316c2823e` → `1ea6725a9cfb` | 账号接收设备偏好 |
-| [task-codes-and-planned.psql](ops/task-codes-and-planned.psql) | `1ea6725a9cfb` → `b0afd4087539` | 任务永久编号、计划状态与事件投影 |
-| [more-cli-agents.psql](ops/more-cli-agents.psql) | `b0afd4087539` → `e6cfa61d0ae7` | 放宽八种 CLI 约束，新增三项默认关闭的平台开关 |
-
-升级前备份并验证可恢复，停止旧版写入服务。任务编号升级按账号内创建时间、ID 顺序为缺号事项补号，保留已有编号与时间戳，并在有补号时刷新工作台同步代际。旧版上传偏好脚本若只加列未登记校验和，仍从表内对应的校验和重跑。退役旧模型脚本在同一事务中移除旧模型目录和用量表、清理失效选择、终止无法续跑的旧任务并登记新校验和。保留历史消息、任务记录及已有用户容量。缺少平台双选择时恢复个人配置模式。迁移后重新核对探测结果、登录及默认项，回退需配套恢复备份和旧程序。
-
-执行方式（先设置 `SCRIPT` 为上述对应的文件名，并连接目标业务库）：
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f "deploy/dev/ops/$SCRIPT"
-```
-
-涉及对应升级阶段时，额外维护存量资源：
-
-- 分卷升级：执行 `stage2-decouple.sql` 后，用 [split-stage2-workspaces.sh](ops/split-stage2-workspaces.sh) 将原卷拆分至派派与设备卷。参数依次为原 workspaces 卷、bot-workspaces 卷、worker-workspaces 卷；先核对实际卷名，要求目标为空，原卷只读挂载并保留以供回滚。原云任务与设备记忆归档在对应账户 Worker 卷的 legacy 目录。
-- 运行时密钥：`render.py` 在新变量缺失时复制原有运行时密钥至 `BOT_RUNTIME_SECRET`，保留旧值用于回滚。
-
-完成全部升级后，比对数据库记录与 `sha256sum server/migrations/001_initial.sql`，构建配套镜像，经 `skiff-migrate` 校验基线，`render.py --contract` 重新生成网关合同，再运行 `up.sh`。脚本仅在同一 Compose 项目中移除孤立容器，保留各持久卷，禁止 `down -v`。检查 Gateway、Core、资源、派派运行时、云节点及独立通知服务健康，验证云电脑上线、两类空间计量、会话原地切换及主人 `GET /api/v1/me/memory-upkeep`（全局开关、周期、冷却和压力阈值见 [Core 记忆契约](../../server/README.md#派派个人记忆)）。
+云端 Codex 审批默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`。验证后可设为 `full_auto` 并重建 Runtime 容器；业务确认仍由主人决定。
 
 需要回滚时重新停写，恢复同一备份点的数据库、工作区、镜像、密钥及合同；基线与服务版本必须配套。
 

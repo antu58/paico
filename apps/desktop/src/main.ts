@@ -611,7 +611,7 @@ function installIpc() {
     }
   );
   handle("skiff:push-notify",(payload:unknown)=>pushNotices.notify(payload));
-  handle("skiff:push-clear",()=>pushNotices.clear());
+  handle("skiff:push-clear",(activityId?:string)=>pushNotices.clear(activityId));
   handle("skiff:notify-transfer",(message:string)=>{if(typeof message!=="string"||message.length>1024)throw Error("Invalid transfer notice");if(Notification.isSupported())new Notification({title:localizedAppName(systemLocale()),body:message}).show();});
   handle("skiff:receive-dir",currentReceiveDir);
   handle("skiff:select-receive-dir",async()=>{

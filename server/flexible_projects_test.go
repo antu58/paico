@@ -191,7 +191,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 		return *card.Relation
 	}
 	answer := func(pr projectRelationProposal, choice string, status int) map[string]any {
-		return request(a.answerProjectRelation, "POST", `{"proposal_id":"`+pr.ProposalID+`","choice":"`+choice+`"}`, session, "", status)
+		return request(a.answerProjectRelation, "POST", decisionInput(db, session, `{"proposal_id":"`+pr.ProposalID+`","choice":"`+choice+`"}`), session, "", status)
 	}
 	updateInFreshTurn := func(body string, statuses ...int) {
 		t.Helper()

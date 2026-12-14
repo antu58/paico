@@ -94,7 +94,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	// reference has already committed, and refuse to discard an active job.
 	session := a.createChatSession(ctx, db, p, member, "任务闭环")
 	invoke(a.plainChat, "POST", member, `{"session_id":"`+session+`","message":"执行任务","execute":true,"node_id":"cloud"}`, 200)
-	confirm := invoke(a.confirmExecution, "POST", session, `{"confirm":true,"node_id":"cloud","engine":"codex","model":"discarded"}`, 202)
+	confirm := invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"cloud","engine":"codex","model":"discarded"}`), 202)
 	worker := confirm["worker_id"].(string)
 	var frame protocol.Message
 	must(ws.ReadJSON(&frame))
@@ -209,7 +209,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	invoke(a.projectNodes, "POST", project, `{"node_id":"cloud"}`, 410)
 	// B09: cancel execution, preserve other real pending facts.
 	invoke(a.plainChat, "POST", itemBot, `{"session_id":"`+itemSession+`","message":"执行任务","execute":true,"node_id":"cloud"}`, 200)
-	invoke(a.confirmExecution, "POST", itemSession, `{"confirm":false}`, 200)
+	invoke(a.confirmExecution, "POST", itemSession, decisionInput(db, itemSession, `{"confirm":false}`), 200)
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you AND execution_state IS NULL", itemSession) {
 		t.Fatal("cancel erased real item or left route pending")
 	}
@@ -218,7 +218,7 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	must(db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&secretary))
 	groupSession := a.createChatSession(ctx, db, p, secretary, "项目组")
 	invoke(a.plainChat, "POST", secretary, `{"session_id":"`+groupSession+`","message":"创建项目组"}`, 200)
-	invoke(a.answerGroup, "POST", groupSession, `{"cancel":true}`, 200)
+	invoke(a.answerGroup, "POST", groupSession, decisionInput(db, groupSession, `{"cancel":true}`), 200)
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR group_state IS NOT NULL)", groupSession) {
 		t.Fatal("group cancel not closed")
 	}
@@ -233,10 +233,10 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 	remove("projects", project, 409)
 	update("items", item, `{"status":"done"}`, 200)
 	remove("projects", project, 204)
-	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.item_id=$2 AND m.card_status='expired'", itemSession, item) {
+	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND NOT s.needs_you AND m.item_id=$2 AND m.card_status='confirmed' AND EXISTS(SELECT 1 FROM items WHERE id=$2 AND project_id IS NULL)", itemSession, item) {
 		t.Fatal("deleted project left item pending")
 	}
-	invoke(a.answerProjectRelation, "POST", relationSession, `{"proposal_id":"`+proposal.Relation.ProposalID+`","choice":"unlink"}`, 409)
+	invoke(a.answerProjectRelation, "POST", relationSession, decisionInput(db, relationSession, `{"proposal_id":"`+proposal.Relation.ProposalID+`","choice":"unlink"}`), 409)
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND (needs_you OR project_relation_state IS NOT NULL)", relationSession) {
 		t.Fatal("stale relation not expired")
 	}

@@ -96,7 +96,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 	}
 	if selection.domains["projects"] {
 		snapshot["tasks"] = a.projectTasks(ctx, t, p.UserID, "", "", "", "active")
-		snapshot["activities"] = a.independentTaskActivities(ctx, t, p.UserID, "", "")
+		snapshot["activities"] = json.RawMessage("[]")
 		// Keep history rows lazy. Only the owner's workspace needs totals on the grid.
 		const overview = `SELECT p.*, coalesce(h.total, 0) AS archived_task_count FROM (` + projectSelect + `) p
 			LEFT JOIN (SELECT project_id, count(*) AS total FROM items
@@ -117,7 +117,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		snapshot["workers"] = many(ctx, t, `SELECT x.*,COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1 ORDER BY created_at DESC LIMIT 500`, p.UserID)
 	}
 	if selection.domains["collaborations"] {
-		snapshot["collaborations"] = many(ctx, t, `SELECT id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,depends_on_id,root_id,parent_id,depth,status,title,progress_note,result_summary,error_message,created_at,started_at,updated_at,completed_at,expect_reply FROM bot_collaborations WHERE user_id=$1 ORDER BY created_at DESC,id`, p.UserID)
+		snapshot["collaborations"] = many(ctx, t, `SELECT id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,task_id,depends_on_id,root_id,parent_id,depth,status,title,progress_note,result_summary,error_message,created_at,started_at,updated_at,completed_at,expect_reply FROM bot_collaborations WHERE user_id=$1 ORDER BY created_at DESC,id`, p.UserID)
 	}
 	if selection.domains["sessions"] {
 		query := `SELECT ` + chatSessionColumns + `,COALESCE((SELECT json_agg(m ORDER BY m.created_at,m.id) FROM (SELECT ` + publicSessionMessageColumns + `,` + messageAttachments + ` FROM session_messages m WHERE m.session_id=bot_sessions.id) m),'[]') AS messages FROM bot_sessions WHERE bot_sessions.user_id=$1` + visibleChatSessionSQL("bot_sessions")

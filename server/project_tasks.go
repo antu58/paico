@@ -34,7 +34,7 @@ func taskReference(ctx context.Context, q querier, user string, i input, filter 
 		return code
 	}
 	var resolved string
-	err := q.QueryRowContext(ctx, "SELECT id FROM items WHERE user_id=$1 AND code=$2 AND project_id IS NOT NULL", user, code).Scan(&resolved)
+	err := q.QueryRowContext(ctx, "SELECT id FROM items WHERE user_id=$1 AND code=$2", user, code).Scan(&resolved)
 	if err != sql.ErrNoRows {
 		must(err)
 	}
@@ -58,13 +58,21 @@ const taskSelect = `SELECT i.id,i.code,p.id AS project_id,p.code AS project_code
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (
-	 SELECT id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id
-	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id AND a.project_id=i.project_id
-	 UNION ALL SELECT s.id,'needs_you','needs-you','需要主人确认',NULL,NULL,NULL,NULL,NULL,s.updated_at,s.bot_id,s.id
-	 WHERE s.needs_you AND i.status IN ` + taskInProgress + ` AND (i.status='needs-you' OR (
-	   NOT EXISTS (SELECT 1 FROM items other WHERE other.user_id=i.user_id AND other.session_id=i.session_id AND other.id<>i.id AND other.status IN ` + taskInProgress + `)))
+	 SELECT id,id AS activity_id,task_id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,
+        NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind
+	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
+	 UNION ALL SELECT m.id,m.id,i.id,'needs_you',coalesce(m.card_status,'needs-you'),
+        coalesce(m.question_card->>'description',m.question_card->>'title','需要主人确认'),
+        NULL,NULL,NULL,NULL,NULL,m.created_at,owner.bot_id,m.session_id,
+        m.question_card->>'approval_id',m.question_card->>'expires_at',m.question_card->>'kind'
+     FROM session_messages m JOIN bot_sessions owner ON owner.id=m.session_id
+     WHERE owner.user_id=i.user_id AND m.question_card->>'task_id'=i.id AND m.question_card->>'kind'<>'bot-collaboration'
+     UNION ALL SELECT i.id,i.id,i.id,'needs_you','needs-you',coalesce(nullif(i.summary,''),'需要主人确认'),
+        NULL,NULL,NULL,NULL,NULL,i.updated_at,i.bot_id,i.session_id,NULL,NULL,NULL
+     WHERE i.status='needs-you' AND NOT EXISTS (SELECT 1 FROM session_messages m
+         WHERE m.question_card->>'task_id'=i.id AND m.card_status IS NULL AND m.question_card->>'kind'<>'bot-collaboration')
 	 ORDER BY updated_at DESC,id LIMIT 50) a),'[]') AS activities
-	FROM items i JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
+	FROM items i LEFT JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
 	LEFT JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
 	LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
 	WHERE i.user_id=$1`
@@ -115,23 +123,6 @@ func (a *app) filteredTasks(ctx context.Context, q querier, user, project, bot, 
 	 AND ($4='' OR i.session_id=$4) AND ($5='' OR i.id=$5 OR i.code=$5)`+taskStatusFilter(status)+` ORDER BY i.updated_at DESC,i.id`, user, project, bot, session, ref))
 }
 
-func (a *app) independentTaskActivities(ctx context.Context, q querier, user, project, bot string, sessions ...string) json.RawMessage {
-	session := ""
-	if len(sessions) > 0 {
-		session = sessions[0]
-	}
-	rows := many(ctx, q, `SELECT a.* FROM (`+taskActivities+`) a WHERE a.task_id IS NULL AND a.project_id IS NOT NULL AND ($2='' OR a.project_id=$2)
-	 AND a.status IN `+collaborationActive+` AND ($3='' OR a.bot_id=$3) AND ($4='' OR a.session_id=$4) ORDER BY a.updated_at DESC,a.id`, user, project, bot, session)
-	var activities []map[string]json.RawMessage
-	must(json.Unmarshal(rows, &activities))
-	for _, activity := range activities {
-		var summary string
-		must(json.Unmarshal(activity["summary"], &summary))
-		activity["summary"] = mustJSON(a.collaborationSummary(summary, 1200))
-	}
-	return mustJSON(activities)
-}
-
 func (a *app) taskRow(ctx context.Context, q querier, user, key string) json.RawMessage {
 	rows := a.sanitizeTaskActivities(many(ctx, q, taskSelect+" AND i.id=$2", user, key))
 	var records []json.RawMessage
@@ -159,11 +150,7 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 func (a *app) taskList(ctx context.Context, user, project, bot, session, status string, i input) map[string]any {
 	ref := taskReference(ctx, a.db, user, i, true)
 	tasks := a.filteredTasks(ctx, a.db, user, project, bot, session, status, ref)
-	activities := json.RawMessage("[]")
-	if ref == "" && status != "planned" {
-		activities = a.independentTaskActivities(ctx, a.db, user, project, bot, session)
-	}
-	return map[string]any{"tasks": tasks, "activities": activities}
+	return map[string]any{"tasks": tasks, "activities": json.RawMessage("[]")}
 }
 
 func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[string]any {
@@ -186,7 +173,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 	} else {
 		require(a.owner(ctx, a.db, call.Actor), 403, "owner conversation required")
 	}
-	if call.Project == "" && externalTaskOrigin(call) {
+	if call.Project == "" && (externalTaskOrigin(call) || call.Collaboration) {
 		require(bot == "" || bot == call.Bot, 403, "external conversation can only read this Pai's tasks")
 		bot = call.Bot
 	}
@@ -218,22 +205,22 @@ func (a *app) insertTask(ctx context.Context, t *sql.Tx, user, project, bot, ses
 	scheduleString(i, "status", &status)
 	require(status == "planned" || status == "doing", 400, "invalid initial task status")
 	key := id()
-	// The shared immutable code trigger allocates T numbers for all item writers.
-	exec(ctx, t, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,summary,status)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, user, key, project, bot, session,
+	// Only a task established by this turn can receive its subsequent approval.
+	exec(ctx, t, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,summary,status,source_turn_id)
+        VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8,$9,(SELECT active_turn_id FROM bot_sessions WHERE user_id=$1 AND bot_id=$4 AND id=$5))`, user, key, project, bot, session,
 		required(taskText(a, i, "title", 120)), taskText(a, i, "description", 8000), taskText(a, i, "summary", 4000), status)
 	return key
 }
 
 func (a *app) createOwnerTask(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	ctx, p, project := r.Context(), who(r), safeID(r.PathValue("id"))
+	ctx, p, project := r.Context(), who(r), r.PathValue("id")
 	i := readInput(w, r)
 	scheduleFields(i, "title", "description", "status")
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		require(a.projectAccess(ctx, t, p, project, ""), 404, "project not found")
+		require(project == "" || a.projectAccess(ctx, t, p, safeID(project), ""), 404, "project not found")
 		key := a.insertTask(ctx, t, p.UserID, project, "", "", "planned", i)
 		result = a.taskRow(ctx, t, p.UserID, key)
 	})
@@ -247,7 +234,7 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)
 		project := taskProjectID(ctx, t, call.Actor.UserID, i)
-		require(project != "" && a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "project access denied")
+		require(project == "" || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "project access denied")
 		receipt := toolIntent(ctx)
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			result = a.taskRow(ctx, t, call.Actor.UserID, saved)
@@ -262,7 +249,7 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 
 func (a *app) changeTask(ctx context.Context, t *sql.Tx, user, key, bot, status string, i input) json.RawMessage {
 	var current string
-	err := t.QueryRowContext(ctx, `SELECT status FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NOT NULL AND ($3='' OR bot_id=$3) FOR UPDATE`, user, key, bot).Scan(&current)
+	err := t.QueryRowContext(ctx, `SELECT status FROM items WHERE user_id=$1 AND id=$2 AND ($3='' OR bot_id=$3) FOR UPDATE`, user, key, bot).Scan(&current)
 	require(err != sql.ErrNoRows, 404, "task not found")
 	must(err)
 	if status != "" {
@@ -277,7 +264,7 @@ func (a *app) changeTask(ctx context.Context, t *sql.Tx, user, key, bot, status 
 			require(current != "done" && current != "canceled" || current == status, 409, "task already closed")
 		}
 		if status != "done" && status != "canceled" {
-			require(!exists(ctx, t, `SELECT 1 FROM items i WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id<>'' AND NOT EXISTS (
+			require(!exists(ctx, t, `SELECT 1 FROM items i WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id<>'' AND i.session_id<>'' AND NOT EXISTS (
 				SELECT 1 FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
 				WHERE (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id) AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, user, key), 409, "原任务会话已删除，无法重新打开")
 		}
@@ -298,15 +285,22 @@ func (a *app) changeTask(ctx context.Context, t *sql.Tx, user, key, bot, status 
 }
 
 func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) json.RawMessage {
-	scheduleFields(i, "task_id", "task_code", "title", "description", "summary", "status")
+	scheduleFields(i, "task_id", "task_code", "title", "description", "summary", "status", "project_code", "unlink_project")
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)
 		key := required(taskReference(ctx, t, call.Actor.UserID, i, false))
-		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND project_id IS NOT NULL", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
+		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
 		var status string
 		scheduleString(i, "status", &status)
+		if _, link := i["project_code"]; link || scheduleBool(i, "unlink_project", false) {
+			require(link != scheduleBool(i, "unlink_project", false), 400, "choose link or unlink")
+			project := taskProjectID(ctx, t, call.Actor.UserID, i)
+			require(!link || project != "" && a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "project access denied")
+			exec(ctx, t, "UPDATE items SET project_id=nullif($3,'') WHERE user_id=$1 AND id=$2", call.Actor.UserID, key, project)
+		}
+		touchTask(ctx, t, call.Actor.UserID, key, call.Session)
 		result = a.changeTask(ctx, t, call.Actor.UserID, key, call.Bot, status, i)
 	})
 	return result
@@ -321,7 +315,7 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 	}
 	start := status == "start"
 	if status == "" {
-		scheduleFields(i, "title", "description", "summary", "status")
+		scheduleFields(i, "title", "description", "summary", "status", "project_id")
 		if _, ok := i["status"]; ok {
 			scheduleString(i, "status", &status)
 			required(status)
@@ -343,6 +337,14 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 			require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND status NOT IN ('planned','doing')", p.UserID, key), 409, "task is not planned")
 			status = "doing"
 		}
+		if raw, ok := i["project_id"]; ok {
+			var project string
+			if string(raw) != "null" {
+				scheduleString(i, "project_id", &project)
+				require(a.projectAccess(ctx, t, p, safeID(project), ""), 404, "project not found")
+			}
+			exec(ctx, t, "UPDATE items SET project_id=nullif($3,'') WHERE user_id=$1 AND id=$2", p.UserID, key, project)
+		}
 		result = a.changeTask(ctx, t, p.UserID, key, "", status, i)
 		running = exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, p.UserID, key)
 	})
@@ -356,25 +358,23 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 // status update, not an implicit promotion by an external dispatch.
 // Explicit attachments must match both account and project; the caller's
 // device route still independently enforces project permissions.
-func resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, session, project string, i input, auto bool) (string, string) {
+func resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot, project string, i input) (string, string) {
 	key := taskReference(ctx, t, user, i, false)
 	if key != "" {
 		var resolved, status string
-		err := t.QueryRowContext(ctx, `SELECT project_id,status FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NOT NULL AND status IN `+taskActive, user, key).Scan(&resolved, &status)
+		err := t.QueryRowContext(ctx, `SELECT coalesce(project_id,''),status FROM items WHERE user_id=$1 AND id=$2 AND (bot_id='' OR bot_id=$3) AND status IN `+taskActive, user, key, bot).Scan(&resolved, &status)
 		require(err != sql.ErrNoRows, 403, "active task access denied")
 		must(err)
 		require(project == "" || project == resolved, 400, "task project mismatch")
 		require(status != "planned", 409, "start planned task before attaching work")
 		return key, resolved
 	}
-	if auto && session != "" && project != "" && strings.TrimSpace(i.str("project_code")) != "" {
-		must(t.QueryRowContext(ctx, `SELECT CASE WHEN count(*)=1 THEN min(id) ELSE '' END FROM items WHERE user_id=$1 AND session_id=$2 AND project_id=$3 AND status IN `+taskInProgress, user, session, project).Scan(&key))
-	}
 	return key, project
 }
 
-func touchTask(ctx context.Context, t *sql.Tx, user, key string) {
-	if key != "" {
-		exec(ctx, t, "UPDATE items SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", user, key)
-	}
+func touchTask(ctx context.Context, t *sql.Tx, user, key, session string) {
+	// An explicit reference from the active turn, not just a chat match.
+	exec(ctx, t, `UPDATE items i SET updated_at=clock_timestamp(), source_turn_id=CASE WHEN i.session_id=$3 THEN
+      (SELECT active_turn_id FROM bot_sessions WHERE user_id=$1 AND id=$3) ELSE source_turn_id END
+      WHERE user_id=$1 AND id=$2`, user, key, session)
 }

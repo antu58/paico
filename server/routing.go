@@ -310,15 +310,15 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 		userLock(ctx, t, p.UserID)
 		changed(ctx, t, "UPDATE bot_sessions SET execution_state=$4,status='idle',needs_you=true,active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$5,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, string(encoded), content)
 		exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND status='sending'", key, turn)
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,execution_route,turn_id,reply_to_message_id,created_at) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),clock_timestamp())", id(), key, content, string(routeJSON), turn)
+		must(t.QueryRowContext(ctx, "INSERT INTO session_messages(id,session_id,role,content,execution_route,turn_id,reply_to_message_id,created_at) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),clock_timestamp()) RETURNING execution_route", id(), key, content, string(routeJSON), turn).Scan(&routeJSON))
 	})
-	return true, map[string]any{"text": content, "session_id": key, "execution_route": route}
+	return true, map[string]any{"text": content, "session_id": key, "execution_route": json.RawMessage(routeJSON)}
 }
 func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	i := readInput(w, r)
 	if cancelConfirmation(i) {
-		a.cancelSessionConfirmation(w, r, p, key, "execution_state", "execution_route", "已取消本次执行。")
+		a.cancelSessionConfirmation(w, r, p, key, "execution_state", "execution_route", "已取消本次执行。", i)
 		return
 	}
 	require(i.yes("confirm"), 400, "explicit execution confirmation required")
@@ -331,6 +331,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		var active bool
 		must(t.QueryRowContext(ctx, "SELECT execution_state::text,bot_id,active_turn_id IS NOT NULL FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, key).Scan(&raw, &bot, &active))
 		require(raw.Valid && !active, 409, "no pending execution")
+		checkDecision(ctx, t, key, "execution-route", "", i)
 		must(json.Unmarshal([]byte(raw.String), &state))
 		changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, turn)
 	})
@@ -354,7 +355,9 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 					panic(v)
 				}
 			}()
-			job = a.dispatch(context.WithValue(ctx, workspaceOriginContextKey{}, originOwner), p, bot, input{"task": jsonString(state.Task), "node_id": jsonString(route.NodeID), "local_path": jsonString(i.str("local_path"))}, "full", "", dispatchOrigin{Session: key, Turn: turn})
+			args := input{"task": jsonString(state.Task), "node_id": jsonString(route.NodeID), "local_path": jsonString(i.str("local_path"))}
+			args["task_id"] = i["task_id"]
+			job = a.dispatch(context.WithValue(ctx, workspaceOriginContextKey{}, originOwner), p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
 		}()
 	}
 	if route.Status != "ready" {
@@ -368,10 +371,10 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			changed(ctx, t, "UPDATE bot_sessions SET execution_state=$4,status='idle',needs_you=true,active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$5,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, string(encoded), route.Message)
 			markSessionCards(ctx, t, key, "execution_route", "expired")
-			exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,execution_route,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), key, route.Message, string(routeJSON))
+			must(t.QueryRowContext(ctx, "INSERT INTO session_messages(id,session_id,role,content,execution_route,created_at) VALUES($1,$2,'assistant',$3,$4::jsonb || jsonb_build_object('task_id',$5::text),clock_timestamp()) RETURNING execution_route", id(), key, route.Message, string(routeJSON), i.str("task_id")).Scan(&routeJSON))
 		})
 		finished = true
-		jsonOut(w, 409, map[string]any{"error": route.Message, "code": strings.ToUpper(route.Status), "execution_route": route})
+		jsonOut(w, 409, map[string]any{"error": route.Message, "code": strings.ToUpper(route.Status), "execution_route": json.RawMessage(routeJSON)})
 		return
 	}
 	finished = true

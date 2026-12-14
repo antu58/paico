@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -158,37 +157,4 @@ func TestCloudFileRefs(t *testing.T) {
 	}
 	cloud.IsDirectory = true
 	assertBadLocalFiles(t, asInput(cloud))
-}
-
-func TestUploadTargetUpgradeTwice(t *testing.T) {
-	db := connectorTestDB(t)
-	baseline, err := migrations.ReadFile("migrations/001_initial.sql")
-	must(err)
-	upgrade, err := os.ReadFile("../deploy/dev/ops/symmetric-file-uploads.psql")
-	must(err)
-	_, sql, _ := strings.Cut(string(upgrade), "\n")
-	ddl := "ALTER TABLE users ADD COLUMN default_upload_node_id text DEFAULT 'cloud'::text NOT NULL;"
-	if !strings.Contains(strings.Replace(sql, "IF NOT EXISTS ", "", 1), ddl) {
-		t.Fatal("upload target DDL missing")
-	}
-	before := strings.Replace(string(baseline), ddl, "", 1)
-	if before == string(baseline) {
-		t.Fatal("upgrade no longer matches baseline")
-	}
-	_, err = db.Exec(before)
-	must(err)
-	_, err = db.Exec(`CREATE TABLE schema_migrations(version text PRIMARY KEY,checksum text NOT NULL);
-		INSERT INTO schema_migrations VALUES('001_initial.sql','eef316c2823ee001b78bb34cd5417fc87358e6db38ae6a62a1504f608be722bc');
-		INSERT INTO users(id,subject) VALUES('existing','existing')`)
-	must(err)
-	for range 2 {
-		_, err = db.Exec(sql)
-		must(err)
-	}
-	if !exists(t.Context(), db, `SELECT 1 FROM schema_migrations WHERE checksum='1ea6725a9cfb59796626d0d454f14cc0d5cdecaf513b90a483d7a8e45b71c73b'`) {
-		t.Fatal("upload target migration ledger mismatch")
-	}
-	if !exists(t.Context(), db, `SELECT 1 FROM users WHERE id='existing' AND default_upload_node_id='cloud'`) {
-		t.Fatal("existing account not initialized")
-	}
 }

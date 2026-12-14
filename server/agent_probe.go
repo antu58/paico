@@ -36,7 +36,7 @@ func nodeAgentProbes(input *[]protocol.AgentProbeStatus, detected []string, conf
 var agentVersionPattern = regexp.MustCompile(`\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b`)
 
 func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus {
-	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed"}
+	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed", InteractiveApproval: input.Engine == "codex" && input.InteractiveApproval}
 	if !p.Found {
 		return p
 	}

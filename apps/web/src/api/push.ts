@@ -83,8 +83,13 @@ export function eventPush(event: WorkspaceEvent, workspace: Workspace, english: 
   if (event.type === "message.created" && p.operation === "insert" && p.role === "assistant") {
     const message=workspace.sessions.find(s=>s.session_id===session)?.messages.find(m=>m.message_id===event.resource_id);
     if (!message || message.interrupted || (message.status && message.status!=="sent")) return;
-    text = ["收到一条新回复。","You have a new reply."];
+    if(message.question_card?.kind==="agent-approval"){
+      if(message.card_status)return;
+      text=["有一项权限申请需要你确认。","A permission request needs your decision."];
+      tag="approval:"+message.message_id;
+    }else text = ["收到一条新回复。","You have a new reply."];
   } else if (event.type === "question.updated" && (p.needs_you === true || (event.resource_type === "item" && workspace.items.some(item=>item.item_id===event.resource_id && item.status==="needs-you")))) {
+    if(workspace.sessions.find(s=>s.session_id===session)?.messages.some(m=>m.question_card?.kind==="agent-approval"&&!m.card_status))return;
     text = ["有一项操作需要你确认。","An action needs your confirmation."];
   } else if (event.type === "notification.created" && p.status === "pending") {
     text = ["有一项操作需要你处理。","An action needs your attention."];
@@ -117,7 +122,7 @@ export function createPushNotifications(options: PushClientOptions, bridge: Desk
     // Native click event comes back via the narrow preload IPC.
     const sdk = new ElectronPushClient({...options,suppressWhenFocused:false,host:{
       isSupported:()=>true,isWindowFocused:pageActive,focusWindow:()=>{},
-      createNotification:payload=>({on:()=>{},show:()=>{void bridge.notifyPush!({title:payload.title,body:payload.body,deepLink:payload.deepLink||"skiff://home"}).catch(()=>{});}})
+      createNotification:payload=>({on:()=>{},show:()=>{void bridge.notifyPush!({title:payload.title,body:payload.body,deepLink:payload.deepLink||"skiff://home",...(payload.tag?.startsWith("approval:")?{activityId:payload.tag.slice(9)}:{})}).catch(()=>{});}})
     }});
     const dispose=bridge.onPushNavigate?.(navigate);
     return {notify:(payload:LocalNotificationPayload)=>sdk.notify(payload),dispose:()=>{dispose?.();void bridge.clearPushNotices?.().catch(()=>{});}};

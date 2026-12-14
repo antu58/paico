@@ -181,15 +181,15 @@ func (a *app) groupTurn(ctx context.Context, p actor, bot, key, turn, message st
 		userLock(ctx, t, p.UserID)
 		changed(ctx, t, "UPDATE bot_sessions SET group_state=$4,status='idle',needs_you=true,active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$5,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, string(b), content)
 		exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND status='sending'", key, turn)
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,question_card,turn_id,reply_to_message_id,created_at) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),clock_timestamp())", id(), key, content, string(c), turn)
+		must(t.QueryRowContext(ctx, "INSERT INTO session_messages(id,session_id,role,content,question_card,turn_id,reply_to_message_id,created_at) VALUES($1,$2,'assistant',$3,$4,$5,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),clock_timestamp()) RETURNING question_card", id(), key, content, string(c), turn).Scan(&c))
 	})
-	return true, map[string]any{"text": content, "session_id": key, "question_card": card}
+	return true, map[string]any{"text": content, "session_id": key, "question_card": json.RawMessage(c)}
 }
 func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session := who(r), r.Context(), safeID(r.PathValue("id"))
 	i := readInput(w, r)
 	if cancelConfirmation(i) {
-		a.cancelSessionConfirmation(w, r, p, session, "group_state", "group-bootstrap", "已取消创建项目组。")
+		a.cancelSessionConfirmation(w, r, p, session, "group_state", "group-bootstrap", "已取消创建项目组。", i)
 		return
 	}
 	require(i.yes("confirm"), 400, "explicit confirmation required")
@@ -202,6 +202,7 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 		var active bool
 		must(t.QueryRowContext(ctx, "SELECT group_state::text,active_turn_id IS NOT NULL FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE", p.UserID, session).Scan(&raw, &active))
 		require(raw.Valid && !active, 409, "no pending group question")
+		checkDecision(ctx, t, session, "group-bootstrap", "", i)
 		data := parseGroup(i)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user','确认创建项目组',clock_timestamp())", id(), session)
 		content = a.groupResult(ctx, t, p, key, session, data)

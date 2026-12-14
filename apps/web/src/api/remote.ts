@@ -76,7 +76,7 @@ type WorkspaceSnapshot = {
 const mapMessage = (m: Row): Message => ({client_message_id:m.client_message_id??undefined,message_id:m.id,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,content:m.content,attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,worker_ids:m.worker_ids||[],workers:m.workers||[],status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card?.kind==="project-bootstrap"?undefined:m.question_card||undefined,execution_route:m.execution_route||undefined,item_ids:m.item_id?[m.item_id]:m.item_ids||undefined,created_project_id:m.created_project_id||undefined,created_group_id:m.created_group_id||undefined,created_at:m.created_at});
 const mapSession = (row: Row): Session => ({session_id:row.id,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.status,active_turn_id:row.active_turn_id,unread_count:row.unread_count,has_unread:row.has_unread,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],worker_ids:row.worker_ids||[],workers:row.workers||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
-const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
+const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,status:["available","unavailable","not_installed"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
 function mapSkill(s: Row): Skill {
   return normalizeSkillMetadata<Skill>({skill_id:s.skill_id || s.id,name:s.name,description:s.description,version:String(s.version),
@@ -503,7 +503,7 @@ export function createRemoteApi(base: string): SkiffApi {
       const {has_active_workers,...task}=await request<ProjectTask & {has_active_workers:boolean}>(
         path("/tasks/"+encodeURIComponent(taskId)+"/reopen"),"POST",summary===undefined?{}:{summary});
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
-      if(cacheIdentity===identity&&unfilteredCache.projects.some(p=>p.project_id===task.project_id)){
+      if(cacheIdentity===identity&&(!task.project_id||unfilteredCache.projects.some(p=>p.project_id===task.project_id))){
         const insert=(rows:ProjectTask[])=>
           [task,...rows.filter(t=>t.id!==task.id)].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
         unfilteredCache={...unfilteredCache,
@@ -597,6 +597,7 @@ export function createRemoteApi(base: string): SkiffApi {
           await write("/items/" + i.item_id, "DELETE");
         else {
           await write("/items/" + i.item_id, "PATCH", {
+            task_id:i.item_id,activity_id:cache.sessions.flatMap(s=>s.messages).find(m=>!m.card_status&&m.item_ids?.includes(i.item_id))?.message_id,
             status: wireStatus[i.status],
             decision: i.resolution || "",
           });
@@ -614,8 +615,10 @@ export function createRemoteApi(base: string): SkiffApi {
       case "group.bootstrap": {
         const result=await write("/project-groups/bootstrap","POST",a.data);created_id=result.group_id;created_session_id=result.session_id;break;
       }
+      case "approval.answer":
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{task_id:a.task_id,activity_id:a.activity_id,decision:a.decision});break;
       case "workspace.action.answer":
-        await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{proposal_id:a.proposal_id,choice:a.choice});break;
+        await write("/sessions/"+encodeURIComponent(a.session_id)+"/workspace-action","POST",{task_id:a.task_id,activity_id:a.activity_id,proposal_id:a.proposal_id,choice:a.choice});break;
       case "project.node.relation":
         await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
       case "task.create":
@@ -630,15 +633,15 @@ export function createRemoteApi(base: string): SkiffApi {
       case "task.edit":
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",a.patch);break;
       case "worker.decision":
-        await write("/sessions/"+a.session_id+"/worker-decision","POST",{worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
-      case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{proposal_id:a.proposal_id,choice:a.choice});break;
+        await write("/sessions/"+a.session_id+"/worker-decision","POST",{task_id:a.task_id,activity_id:a.activity_id,worker_id:a.worker_id,question_id:a.question_id,option_id:a.option_id,...(a.custom_input?{custom_input:a.custom_input}:{})});break;
+      case "project.relation.answer": await write("/sessions/"+a.session_id+"/project-relation","POST",{task_id:a.task_id,activity_id:a.activity_id,proposal_id:a.proposal_id,choice:a.choice});break;
       case "group.answer": {
-        const result=await write("/sessions/"+a.session_id+"/group-question","POST",{...a.data,confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
+        const result=await write("/sessions/"+a.session_id+"/group-question","POST",{task_id:a.task_id,activity_id:a.activity_id,...a.data,confirm:a.confirm!==false});created_id=result.group_id;created_session_id=result.session_id;break;
       }
       case "group.update":{const old=cache.groups.find(g=>g.group_id===a.group.group_id);if(!old)throw Error("项目组不存在");const nextIds=a.group.direct_bot_ids||[],oldIds=old.direct_bot_ids||[];await write("/project-groups/"+a.group.group_id,"PATCH",{name:a.group.name,description:a.group.description,context_note:a.group.context_note,link_bot_ids:diff(nextIds,oldIds),unlink_bot_ids:diff(oldIds,nextIds),member_relations:a.group.members?.filter(m=>nextIds.includes(m.bot_id)&&old.members?.find(x=>x.bot_id===m.bot_id)?.relation_description!==m.relation_description).map(({bot_id,relation_description})=>({bot_id,relation_description}))});break;}
       case "group.delete":await write("/project-groups/"+a.group_id,"DELETE");break;
       case "execution.confirm":
-        await write("/sessions/"+a.session_id+"/execution","POST",{confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
+        await write("/sessions/"+a.session_id+"/execution","POST",{task_id:a.task_id,activity_id:a.activity_id,confirm:a.confirm!==false,node_id:a.node_id,local_path:a.local_path});break;
       case "session.stop":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/stop","POST",{turn_id:a.turn_id});break;
       case "session.queue.cancel":

@@ -45,8 +45,8 @@ const domains={
   }],
   project_tasks:["Permanent code T-001. Create planned to queue or doing (default) to work. Update by task_code or task_id. List active by default; all includes history.",{
     list:op("list_project_tasks","project_code project_id bot_id session_id task_id task_code",{status:{...choice("","active","planned","in_progress","all","done","canceled"),default:"active"},current_session_only:B}),
-    create:op("create_project_task","project_code title description summary",{status:choice("planned","doing")},["project_code","title"]),
-    update:op("update_project_task","task_id task_code title description summary",{status:choice("planned","todo","doing","needs-you","blocked","done","canceled")}),
+    create:op("create_project_task","project_code title description summary",{status:choice("planned","doing")},["title"]),
+    update:op("update_project_task","task_id task_code title description summary project_code",{unlink_project:B,status:choice("planned","todo","doing","needs-you","blocked","done","canceled")}),
   }],
   pais:["Find Pais by role or project, or manage your profile. Only Ella can create a Pai.",{
     list:op("lookup_bots","query role",{scope:choice("project","project_group","global")}),

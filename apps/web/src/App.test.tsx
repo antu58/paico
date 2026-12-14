@@ -1017,7 +1017,7 @@ describe("member sidebar navigation", () => {
     expect(ownList("艾拉")?.textContent).toContain("Secretary chat");
     expect(ownList("开发派派")?.textContent).toContain("Dev recent");
     expect(ownList("开发派派")?.querySelectorAll(".new-session")).toHaveLength(0);
-    expect(ownList("开发派派")?.firstElementChild?.querySelector(".session-name")?.textContent).toBe("Dev unread");
+    expect(ownList("开发派派")?.firstElementChild?.querySelector(".session-name")?.textContent).toBe("Dev needs you");
     expect(ownList("开发派派")?.textContent).not.toContain("Secretary chat");
     for (const title of ["Dev unread", "Dev needs you", "Dev running"]) expect(findSession("开发派派", title)).toBeTruthy();
     for (const [title, state] of [["Dev running", "running"], ["Dev needs you", "attention"], ["Dev unread", "complete-unread"], ["Dev recent", "complete-read"]]) {
@@ -1051,7 +1051,7 @@ describe("member sidebar navigation", () => {
     await click(member("研究员"));
     await act(async () => vi.advanceTimersByTimeAsync(501));
     expect([...ownList("开发派派")!.querySelectorAll(".session-name")].map(row => row.textContent))
-      .toEqual(["Dev unread", "Dev needs you", "Dev running", "Dev recent"]);
+      .toEqual(["Dev needs you", "Dev unread", "Dev running", "Dev recent"]);
     expect(findSession("研究员", "Research history")).toBeTruthy();
     expect(findSession("艾拉", "Secretary chat")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
@@ -1170,7 +1170,7 @@ describe("member sidebar navigation", () => {
     await click(developer);
     expect(document.querySelector(".project-drawer")).toBeNull();
     expect(heading()).toBe("开发派派");
-    expect(selected()).toBe("Dev unread");
+    expect(selected()).toBe("Dev needs you");
     expect(ownList("开发派派")).not.toBeNull();
     expect(ownList("艾拉")).not.toBeNull();
   });

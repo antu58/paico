@@ -394,7 +394,8 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	state, _ := json.Marshal(executionState{Task: "confirmed replacement", Route: executionRoute{Status: "ready", NodeID: node, NodeName: "Test desktop", Engine: "codex"}})
 	exec(ctx, db, "INSERT INTO bot_sessions(id,user_id,bot_id,needs_you,execution_state) VALUES($1,$2,$3,true,$4)", sid, user, bot, string(state))
 	confirmPath := "/sessions/" + sid + "/execution"
-	call("POST", confirmPath, "confirmExecution", `{"confirm":true}`, 202)
+	exec(ctx, db, "INSERT INTO session_messages(id,session_id,role,content,execution_route) VALUES($1,$2,'assistant','','{}')", id(), sid)
+	call("POST", confirmPath, "confirmExecution", decisionInput(db, sid, `{"confirm":true}`), 202)
 	replacement := readJob(ws2)
 	assertJob(replacement, "gemini", "fixture/model", "low")
 	if !exists(ctx, db, "SELECT 1 FROM bot_sessions s JOIN workers w ON w.session_id=s.id JOIN session_messages m ON m.id=w.message_id WHERE s.id=$1 AND w.id=$2 AND s.status='running' AND m.worker_ids->>0=w.id", sid, replacement.ID) {

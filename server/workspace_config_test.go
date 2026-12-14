@@ -257,9 +257,9 @@ func TestWorkspaceSkillConfirmAndCancel(t *testing.T) {
 	confirm := func(proposal, choice string, old bool, want int) {
 		t.Helper()
 		if old {
-			workspaceHTTP(t, f, f.a.answerWorkerDecision, "POST", f.origin, "", string(mustJSON(map[string]string{"worker_id": proposal, "question_id": proposal, "option_id": choice})), want)
+			workspaceHTTP(t, f, f.a.answerWorkerDecision, "POST", f.origin, "", decisionInput(f.a.db, f.origin, string(mustJSON(map[string]string{"worker_id": proposal, "question_id": proposal, "option_id": choice}))), want)
 		} else {
-			workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", string(mustJSON(map[string]string{"proposal_id": proposal, "choice": choice})), want)
+			workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", decisionInput(f.a.db, f.origin, string(mustJSON(map[string]string{"proposal_id": proposal, "choice": choice}))), want)
 		}
 	}
 	proposal := propose("update_skill", map[string]any{"skill_id": key, "content": "shared edit"})
@@ -315,10 +315,10 @@ func TestWorkspaceDeviceSessionAndProjectControls(t *testing.T) {
 	worker = id()
 	exec(f.ctx, db, "INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status) VALUES($1,$2,$3,$4,'desk','codex','fixture','running')", p.UserID, worker, f.bots[1], p.Subject)
 	confirm := string(mustJSON(map[string]string{"proposal_id": proposal, "choice": "confirm"}))
-	workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", confirm, 409)
+	workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", decisionInput(f.a.db, f.origin, confirm), 409)
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND enabled", codex)
 	exec(f.ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", worker)
-	workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", confirm, 200)
+	workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", decisionInput(f.a.db, f.origin, confirm), 200)
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND NOT enabled AND NOT ready", codex)
 	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND default_worker_engine IS NULL", p.UserID)
 	f.nextWorkspaceTurn()

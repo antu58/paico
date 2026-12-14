@@ -4514,6 +4514,11 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .member-summary-count { display:block; text-align:right; color:var(--muted); }
 
 /* Project tasks are durable; execution and collaboration are nested activity. */
+.unassigned-tasks { margin-bottom: 18px; }
+.unassigned-tasks .project-task-label { font-size:12px; color:var(--ink-muted); }
+.agent-approval .task-code { margin-inline-start:8px; }
+.agent-approval p { color:var(--ink-muted); margin:0 0 12px; }
+.agent-approval .card-status { display:block; margin-top:8px; }
 .structured-tasks { position:relative; min-width:0; display:grid; gap:7px; }
 .structured-task-list, .project-activity-list ul { list-style:none; margin:0; padding:0; display:grid; gap:5px; min-width:0; }
 .structured-task { min-width:0; border:1px solid var(--line); border-radius:8px; background:var(--surface); }

@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Simulate a client posting the identity read from the selected card.
+func decisionInput(q querier, session, body string) string {
+	var i input
+	must(json.Unmarshal([]byte(body), &i))
+	var task, activity string
+	must(q.QueryRowContext(context.Background(), `SELECT question_card->>'task_id',id FROM session_messages WHERE session_id=$1 AND question_card ? 'activity_id'
+ AND ($2='' OR coalesce(question_card#>>'{worker_decision,question_id}',question_card#>>'{relation,proposal_id}')=$2)
+ ORDER BY created_at DESC LIMIT 1`, session, firstConfigured(i.str("proposal_id"), i.str("question_id"))).Scan(&task, &activity))
+	i["task_id"] = mustJSON(task)
+	i["activity_id"] = mustJSON(activity)
+	return string(mustJSON(i))
+}
+
+func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel"), id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
+	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
+	token := f.cap(p, bot, session, turn)
+	if exists(ctx, a.db, "SELECT FROM items WHERE user_id=$1", p.UserID) {
+		t.Fatal("chat created a task")
+	}
+	var previous string
+	for _, result := range []string{"allowed", "denied", "expired", "disconnect"} {
+		if previous != "" {
+			turn = id()
+			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", session, turn)
+			token = f.cap(p, bot, session, turn)
+		}
+		callback, cancel := context.WithCancel(ctx)
+		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":1}`)).WithContext(callback)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() { defer close(done); a.handler().ServeHTTP(w, r) }()
+		var activity, approval, task, code string
+		for n := 0; n < 100; n++ {
+			err := a.db.QueryRow(`SELECT m.id,m.question_card->>'approval_id',i.id,i.code FROM session_messages m JOIN items i ON i.id=m.question_card->>'task_id' WHERE m.turn_id=$1 AND m.card_status IS NULL AND i.project_id IS NULL`, turn).Scan(&activity, &approval, &task, &code)
+			if err == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if task == "" || task == previous {
+			cancel()
+			<-done
+			t.Fatalf("missing or misrouted card: %d %s", w.Code, w.Body)
+		}
+		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", session)
+		f.fact("SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'activity_id'=$1", activity)
+		path := "/api/v1/sessions/" + session + "/approvals/" + approval
+		answer := func(key, choice string, status int) {
+			t.Helper()
+			callPlatform(t, a, "POST", path, "answerApproval", string(mustJSON(map[string]string{"task_id": key, "activity_id": activity, "decision": choice})), false, status)
+		}
+		if previous != "" {
+			answer(previous, "allow", 409)
+		}
+		switch result {
+		case "allowed":
+			answer(task, "allow", 200)
+		case "denied":
+			answer(task, "deny", 200)
+		case "disconnect":
+			cancel()
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("runtime not resumed")
+		}
+		cancel()
+		want := result
+		if want == "disconnect" {
+			want = "expired"
+		}
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatal(w.Code, w.Body)
+		}
+		answer(task, "deny", 409)
+		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you", session)
+		var row struct {
+			Activities []struct {
+				Status string
+				Task   string `json:"task_id"`
+			}
+		}
+		must(json.Unmarshal(a.taskRow(ctx, a.db, p.UserID, task), &row))
+		if len(row.Activities) != 1 || row.Activities[0].Status != want || row.Activities[0].Task != task {
+			t.Fatal(row)
+		}
+		if previous == "" {
+			first, second := id(), id()
+			exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'A'),($1,$3,'B')`, p.UserID, first, second)
+			for _, project := range []any{first, second, nil} {
+				linked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/tasks/"+code, "updateTask", string(mustJSON(map[string]any{"project_id": project})), false, 200))
+				if linked["code"] != code || linked["project_id"] != project || len(linked["activities"].([]any)) != 1 {
+					t.Fatal(linked)
+				}
+			}
+			if _, err := a.db.Exec("UPDATE items SET code='T-98765' WHERE id=$1", task); err == nil {
+				t.Fatal("mutable code")
+			}
+		}
+		previous = task
+	}
+}
+
+func TestProjectlessHandoffIsTaskScoped(t *testing.T) {
+	f := newCollaborationFixture(t)
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,project_id,title) VALUES($1,$2,$3,'unrelated-private-asset')", f.p.UserID, id(), f.project)
+	task := f.tool(f.sender, "create_project_task", map[string]any{"title": "public-goal"}, 201)
+	f.send(f.sender, f.bots[1], map[string]any{"project_code": "", "task_id": task["id"]}, 202)
+	j, _ := f.claim()
+	if !strings.Contains(j.Prompt, "public-goal") || strings.Contains(j.Prompt, "unrelated-private-asset") || strings.Contains(j.Prompt, "MEMORY.md") {
+		t.Fatal(j.Prompt)
+	}
+}

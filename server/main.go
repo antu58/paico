@@ -46,6 +46,7 @@ type app struct {
 	preferences                                        preferenceQueue
 	nodes                                              map[string]*nodeConn
 	calls                                              map[string]callContext
+	approvals                                          sync.Map // activity ID -> live engine decision channel
 	imOnce                                             sync.Once
 	imQueue                                            *imDispatcher
 	managerOnce                                        sync.Once
@@ -545,6 +546,8 @@ func (a *app) routes() []route {
 		add("PATCH", path+"/{id}", "update_"+t, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, t) })
 		add("DELETE", path+"/{id}", "delete_"+t, func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, t) })
 	}
+	add("POST", base+"/tasks", "createTask", a.createOwnerTask)
+	add("POST", base+"/sessions/{id}/approvals/{approval}", "answerApproval", a.answerApproval)
 	add("GET", base+"/tasks", "listTasks", a.listTasks)
 	add("GET", base+"/projects/{id}/tasks", "listProjectTasks", a.listTasks)
 	add("POST", base+"/projects/{id}/tasks", "createProjectTask", a.createOwnerTask)
@@ -658,6 +661,7 @@ func (a *app) handler() http.Handler {
 	m.HandleFunc("GET /internal/cloud-node/users", a.sharedUsers)
 	m.HandleFunc("POST /internal/cloud-node/storage/{action}", a.nodeAuth(a.workerStorage, nil))
 	m.HandleFunc("POST /internal/cloud-node/workers/{id}/admit", a.nodeAuth(a.admitCloudAgent, nil))
+	m.HandleFunc("POST /internal/v1/approvals", a.requestApproval)
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
 	m.HandleFunc("POST /internal/v1/device-tools/updated", a.runtimeToolsUpdated)
 	m.HandleFunc("POST /internal/v1/cloud-storage/check", a.runtimeQuota)
@@ -793,6 +797,7 @@ func main() {
 	// In-flight HTTP turns cannot resume after a server restart. Confirmed
 	// Workers are recovered by the terminal-state trigger below.
 	a.recoverChatTurns(upkeepCtx)
+	exec(upkeepCtx, db, "UPDATE session_messages SET card_status='expired' WHERE question_card->>'kind'='agent-approval' AND card_status IS NULL")
 	a.recoverMemorySaves(upkeepCtx)
 	if err = recoverWorkerStateContext(upkeepCtx, db); err != nil {
 		log.Fatal(err)

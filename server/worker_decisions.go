@@ -90,6 +90,7 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 	option := firstConfigured(i.str("option_id"), i.str("action"))
 	note := firstConfigured(i.raw("custom_input"), i.raw("note"))
 	require(len(note) <= 4096 && !strings.ContainsRune(note, 0), 400, "invalid custom input")
+	checkDecision(ctx, a.db, session, "worker-decision", qid, i)
 	if worker == qid {
 		require(note == "", 400, "custom input is not allowed")
 		a.answerWorkspaceAction(w, r, p, session, qid, option)
@@ -102,9 +103,9 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		a.chatSessionBot(ctx, t, p, session)
 		var status, questionID string
 		var question, history []byte
-		job.ID, job.UserID = worker, p.UserID
+		job.ID, job.UserID, job.TaskID = worker, p.UserID, i.str("task_id")
 		err := t.QueryRowContext(ctx, `SELECT bot_id,COALESCE(project_id,''),node_id,engine,local_path,task,model,thinking,status,COALESCE(pending_question_id,''),COALESCE(pending_question,'{}'),resume_history,session_ref,auth_kind
-			FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3 FOR UPDATE`, p.UserID, worker, session).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
+			FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3 AND task_id=$4 FOR UPDATE`, p.UserID, worker, session, job.TaskID).Scan(&job.BotID, &job.ProjectID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &status, &questionID, &question, &history, &job.SessionRef, &job.AuthKind)
 		require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 		must(err)
 		require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")

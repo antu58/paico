@@ -215,7 +215,7 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	}
 	decide := func(session, worker, option string) {
 		t.Helper()
-		call("POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", fmt.Sprintf(`{"worker_id":%q,"question_id":%q,"option_id":%q}`, worker, qid(worker), option), 200)
+		call("POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", decisionInput(a.db, session, fmt.Sprintf(`{"worker_id":%q,"question_id":%q,"option_id":%q}`, worker, qid(worker), option)), 200)
 	}
 	decide(firstSession, local, "cancel")
 	if !exists(ctx, a.db, "SELECT 1 FROM worker_commands WHERE worker_id=$1 AND command_type='worker_cancel' AND delivered_at IS NULL", local) || a.cloudStorage(ctx, a.db, user).UsedBytes-before != bytes {

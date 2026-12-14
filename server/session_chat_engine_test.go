@@ -424,6 +424,7 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	call("PATCH", "/sessions/"+empty+"/state", "updateChatSession", `{"status":"idle"}`, 200)
 	readCall("/chat/abort", map[string]any{"session_key": sessionKey, "user_id": user})
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", empty, id())
+	exec(ctx, a.db, "UPDATE items SET status='done' WHERE session_id=$1 AND status='doing'", empty)
 	call("DELETE", "/sessions/"+empty, "deleteChatSession", "", 204)
 	readCall("/chat/abort", map[string]any{"session_key": sessionKey, "user_id": user})
 }

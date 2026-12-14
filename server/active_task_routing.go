@@ -24,10 +24,10 @@ func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSe
 		}
 	}
 	if task != "" {
-		err := t.QueryRowContext(ctx, `SELECT s.id,p.id FROM items i
+		err := t.QueryRowContext(ctx, `SELECT s.id,coalesce(p.id,'') FROM items i
 		 JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
 		 JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
-		 JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
+		 LEFT JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
 		 WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id=$3 AND ($4='' OR s.id=$4)
 		 AND ($5='' OR p.id=$5) AND ($6='' OR p.code=$6)
 		 AND i.status IN `+taskActive+` AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
@@ -41,7 +41,8 @@ func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSe
 	err := t.QueryRowContext(ctx, `SELECT s.id,p.id,w.id FROM workers w
 		JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(w.user_id,w.bot_id,w.session_id)
 		JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
-		JOIN projects p ON (p.user_id,p.id)=(w.user_id,w.project_id)
+		LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+        JOIN projects p ON p.user_id=w.user_id AND p.id=CASE WHEN i.id IS NULL THEN w.project_id ELSE i.project_id END
 		WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR s.id=$3) AND ($4='' OR w.id=$4)
 		  AND ($5='' OR p.id=$5) AND ($6='' OR p.code=$6)
 		  AND ($7 OR w.status IN `+collaborationActive+`) AND s.deleting_at IS NULL
@@ -82,11 +83,11 @@ func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i 
 				WHERE m.id=$1 AND s.user_id=$2 AND s.bot_id=$3 AND s.deleting_at IS NULL AND NOT (m.queue_input ? 'canceling')`, saved, user, call.Bot).Scan(&status, &target, &project)
 			require(err != sql.ErrNoRows, 409, "INTENT_CANCELED: forwarded message removed")
 			must(err)
-			require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
+			require((project == "" && !externalTaskOrigin(call)) || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 			return
 		}
 		target, project, workerID = resolveActiveTaskTarget(ctx, t, user, call.Bot, call.Session, i, false)
-		require(a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
+		require((project == "" && !externalTaskOrigin(call)) || a.projectAccess(ctx, t, call.Actor, project, call.Bot), 403, "Pai project access required")
 		messageID = id()
 		a.checkQuota(ctx, t, user, int64(len(body)))
 		status = "queued"

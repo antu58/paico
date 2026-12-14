@@ -92,6 +92,8 @@ def verify_project_active_tasks_contract(contract):
     _verify_skiff_operations(contract, {
         ("GET", "/api/v1/projects/{id}/active-tasks", "listProjectActiveTasks"),
         ("GET", "/api/v1/tasks", "listTasks"),
+        ("POST", "/api/v1/tasks", "createTask"),
+        ("POST", "/api/v1/sessions/{id}/approvals/{approval}", "answerApproval"),
         ("GET", "/api/v1/projects/{id}/tasks", "listProjectTasks"),
         ("POST", "/api/v1/projects/{id}/tasks", "createProjectTask"),
         ("POST", "/api/v1/tasks/{id}/start", "startTask"),

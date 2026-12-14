@@ -330,7 +330,7 @@ async function agyModels(executable,location,files,rescan,clean,env) {
 }
 const hasEnv = (engine,env)=>engineKeys[engine].some(key=>!!env[key]?.trim());
 export async function probe(engine,location,rescan,configuration,allSecrets,env) {
-  const p={engine,found:false,runnable:false,available:false,status:"not_installed",version:"",default_model:"",default_thinking:"",models:[]};
+  const p={engine,interactive_approval:engine==="codex",found:false,runnable:false,available:false,status:"not_installed",version:"",default_model:"",default_thinking:"",models:[]};
   const executable=await resolveAgent(engine,location);
   if(!executable)return {p};
   p.found=true;p.status="unavailable";

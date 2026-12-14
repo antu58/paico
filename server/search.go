@@ -229,9 +229,13 @@ func (r *searchRanked[T]) items() []T {
 }
 
 func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o searchOptions, terms []string) ([]searchMessage, int) {
-	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,s.title,b.id,b.name,m.role,s.connector_kind,s.closed_at,m.content,m.created_at`+
-		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id`+searchSessionFilter+
-		` AND m.role IN ('user','assistant')`+strings.ReplaceAll(searchTermPredicate, "%s", "m.content")+` ORDER BY m.created_at DESC,m.id ASC`,
+	const searchable = `CASE WHEN m.question_card->>'kind'='agent-approval' THEN concat_ws(' ',i.code,'权限申请',m.content,
+        CASE m.card_status WHEN 'allowed' THEN '已允许' WHEN 'denied' THEN '已拒绝' WHEN 'expired' THEN '已超时失效' ELSE '待你处理' END)
+        ELSE m.content END`
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,s.title,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
+		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id
+        LEFT JOIN items i ON i.user_id=s.user_id AND i.id=m.question_card->>'task_id'`+searchSessionFilter+
+		` AND m.role IN ('user','assistant')`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
 		user, o.bot, o.connector, pq.Array(terms))
 	must(err)
 	defer rows.Close()

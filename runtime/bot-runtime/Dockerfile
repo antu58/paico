@@ -11,7 +11,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY --from=sandbox-build /tmp/external-sandbox /app/external-sandbox
-COPY files.mjs service.mjs attachments.mjs cloud-agents.mjs user-cli.mjs device-tools.mjs external-cli.mjs external-chat.mjs bot-context.mjs skiff-mcp.mjs chat-stream.mjs ./
+COPY files.mjs service.mjs attachments.mjs cloud-agents.mjs user-cli.mjs device-tools.mjs external-cli.mjs external-chat.mjs codex-approval.mjs bot-context.mjs skiff-mcp.mjs chat-stream.mjs ./
 RUN install -d -o 1000 -g 1000 -m 0700 /data/user-tool-homes /data/user-cli-homes && mkdir -p /data/cloud-agents/bin /data/cloud-agents/home && chown -R 1000:1000 /data/cloud-agents
 USER 1000:1000
 EXPOSE 8090

@@ -199,10 +199,23 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		return fmt.Sprintf("协作回执 · %s\n%s\n请在本会话承接其他派派的回执，按主人原意继续或汇总。", header, j.Body)
 	}
 	var mode struct {
-		ExpectReply bool `json:"expect_reply"`
+		ExpectReply bool   `json:"expect_reply"`
+		Project     string `json:"project_code"`
+		Task        string `json:"task_id"`
 	}
 	must(json.Unmarshal(header, &mode))
 	noReply := "此为单向交办或任务动态（expect_reply=false），无需向发起派派回传结论；处理完直接更新自身任务或向主人说明。"
+	if mode.Project == "" {
+		// A projectless hand-off is scoped by the order. Never serialize
+		// member-wide work, project assets, memory or another session here.
+		target := firstConfigured(j.TargetTask, mode.Task)
+		task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NULL`, j.User, target)
+		instruction := "请按本任务目标处理来信并回执。"
+		if !mode.ExpectReply {
+			instruction = noReply
+		}
+		return fmt.Sprintf("协作来信 · %s\n任务：%s\n%s\n%s", header, task, instruction, j.Body)
+	}
 	if j.Targeted {
 		cards := d.app.projectActiveTasks(ctx, t, j.User, "", j.Bot, j.Session)
 		tasks := d.app.projectTasks(ctx, t, j.User, "", j.Bot, j.Session, "active")

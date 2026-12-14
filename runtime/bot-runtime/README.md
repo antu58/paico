@@ -40,7 +40,15 @@ Codex 的首次和续聊命令只对本轮 `tools/list` 中的 `skiff` 工具逐
 
 派派执行具体目标前用 `projects.list` 核对已有项目，并用 `project_tasks(action="list",status="all",current_session_only=true)` 查本会话任务及已关闭历史（也可指定 `session_id`）。主人直发任务明确指向一个没有同名或疑似相关项目的独立新项目时，直接 `projects(action="create",link_self=true)`；归属不确定先通过 `projects.propose_relation` 或提问确认，发现多个目录候选先列清单请主人选择。后台来信仅汇报位置线索，不扩大配置写权限。派工优先将共享 `context_note` 或个人记忆里的目标设备项目主目录传入 `local_path`。
 
-获准主人轮次用 `project_tasks(action="create",project_code,title,description?,summary?,status?)` 建任务，默认 `doing`。多步计划用 `planned` 排队，向主人报出返回的永久 `code`（如 T-001）。`project_tasks.list` 默认查未完成，可按 `planned` 或 `in_progress` 分开查询。每步先 `project_tasks(action="update",task_code="T-001",status="doing")`，完成置 `done` 或取消置 `canceled`。主人同会话补充、返工或追问原任务时重开原任务为 `doing`；无关新事项另建任务。多个任务可共用会话。查询、更新、`device_tasks.dispatch` 和 `collaborations.send` 均可用 `task_id` 或 `task_code` 指定任务。计划项需先开始再关联动态；单次动态完成不结束父任务。相关来信用 `collaborations.send` 或 `collaborations.forward` 的 `target_task_id` 定向送达原活跃任务会话，即使无活跃设备。`collaborations.send` 的 `expect_reply` 默认 `true`；单向移交或补充任务动态且无需回报时传 `false`。追加沿用原设置，也可显式切换。Core 将 `task_write_allowed` 连同根源和权限注入 MCP 会话签名，只有有效主人直发或主人源受控协作/回执开放任务写工具；外部源只按授权读、转发、派工。Core 独立复核账号、项目、负责派派和当前轮次。[接口契约](../../server/README.md#项目任务task与动态activity)。
+获准主人轮次用 `project_tasks(action="create",project_code?,title,description?,summary?,status?)` 建任务，默认 `doing`。多步计划用 `planned` 排队，向主人报出返回的永久 `code`（如 T-001）。`project_tasks.list` 默认查未完成，可按 `planned` 或 `in_progress` 分开查询。每步先 `project_tasks(action="update",task_code="T-001",status="doing")`，完成置 `done` 或取消置 `canceled`。主人同会话补充、返工或追问原任务时重开原任务为 `doing`；无关新事项另建任务。多个任务可共用会话。查询、更新、`device_tasks.dispatch` 和 `collaborations.send` 均可用 `task_id` 或 `task_code` 指定任务。计划项需先开始再关联动态；单次动态完成不结束父任务。相关来信用 `collaborations.send` 或 `collaborations.forward` 的 `target_task_id` 定向送达原活跃任务会话，即使无活跃设备。`collaborations.send` 的 `expect_reply` 默认 `true`；单向移交或补充任务动态且无需回报时传 `false`。追加沿用原设置，也可显式切换。Core 将 `task_write_allowed` 连同根源和权限注入 MCP 会话签名，只有有效主人直发或主人源受控协作/回执开放任务写工具；外部源只按授权读、转发、派工。Core 独立复核账号、项目、负责派派和当前轮次。[接口契约](../../server/README.md#项目任务task与动态activity)。
+
+项目归属可后补。`project_tasks.update` 传 `project_code` 关联或改挂，传 `unlink_project:true` 解除，编号不变。闲聊不建任务。无项目协作仅转交该任务的明确输入，不附带派派私密记忆或其他项目材料。
+
+## 交互审批
+
+主人授权的 Codex 轮次使用 0.177.4 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限与无需填写字段的 MCP 确认经 Core 挂起，主人单次允许或拒绝；超时、断连或子进程退出后重新发起。诊断只记录类别、结果、关联标识与耗时。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
+
+需全自动时将模式改为 `full_auto` 并重建 Runtime 容器。Codex 在现有容器和 Landlock 边界内自动执行，Core 仍复核每次业务操作；切回 `prompt` 同样重建容器。派派不能代表主人确认。
 
 ## 云电脑第三方工具
 

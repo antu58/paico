@@ -352,6 +352,8 @@ services:
       <<: *outbound-proxy
       BOT_RUNTIME_SECRET: ${BOT_RUNTIME_SECRET:?run render.py}
       SKIFF_CALLBACK_URL: http://skiff-server:8080
+      CLOUD_CLI_APPROVAL_MODE: ${CLOUD_CLI_APPROVAL_MODE:-prompt}
+      CLOUD_CLI_APPROVAL_SECONDS: ${CLOUD_CLI_APPROVAL_SECONDS:-150}
       BOT_WORKSPACES_DIR: /data/bot-workspaces
       CLOUD_AGENTS_DIR: /data/cloud-agents
       SKIFF_USER_TOOL_HOMES_DIR: /data/user-tool-homes

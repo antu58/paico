@@ -2,67 +2,9 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 )
-
-func TestTaskCodeUpgrade(t *testing.T) {
-	a := platformTestApp(t)
-	db, ctx := a.db, context.Background()
-	// Recreate the prior shape in this test's disposable schema. Keep the
-	// real timestamp, projection and workspace triggers during the upgrade.
-	exec(ctx, db, `DROP TRIGGER immutable_task_code ON items;
-		ALTER TABLE items DROP COLUMN code, DROP CONSTRAINT items_status_check,
-		ADD CONSTRAINT items_status_check CHECK (status IN ('todo','doing','needs-you','done','canceled','blocked'));
-		ALTER TABLE project_code_counters DROP CONSTRAINT project_code_counters_prefix_check,
-		ADD CONSTRAINT project_code_counters_prefix_check CHECK (prefix IN ('P','PG'));
-		UPDATE schema_migrations SET checksum='1ea6725a9cfb59796626d0d454f14cc0d5cdecaf513b90a483d7a8e45b71c73b';
-		INSERT INTO users(id,subject) VALUES ('a','a'),('b','b');
-		INSERT INTO items(user_id,id,title,status,created_at,updated_at) VALUES
-		('a','z','Z','done','2025-01-01','2025-01-02'),('a','b','B','todo','2025-01-02','2025-01-02'),
-		('a','a','A','doing','2025-01-02','2025-01-02'),('b','b','B','blocked','2025-01-02','2025-01-02')`)
-	body, err := os.ReadFile("../deploy/dev/ops/task-codes-and-planned.psql")
-	must(err)
-	sql := strings.Replace(string(body), `\set ON_ERROR_STOP on`, "", 1)
-	var generation string
-	must(db.QueryRow("SELECT generation FROM workspace_sync_meta").Scan(&generation))
-	for attempt := range 2 {
-		exec(ctx, db, sql)
-		var after string
-		must(db.QueryRow("SELECT generation FROM workspace_sync_meta").Scan(&after))
-		if (generation != after) != (attempt == 0) {
-			t.Fatal("only the initial backfill should invalidate stale workspace cursors")
-		}
-		generation = after
-		if !exists(ctx, db, "SELECT 1 FROM schema_migrations WHERE checksum='b0afd40875393a3070fa014da9e40e5a1d52f95fdff59b41eb60b941e52a21cf'") {
-			t.Fatal("task upgrade ledger mismatch")
-		}
-		var result string
-		must(db.QueryRow(`SELECT string_agg(user_id||id||code,',' ORDER BY user_id,code) FROM items WHERE updated_at='2025-01-02'`).Scan(&result))
-		if result != "azT-001,aaT-002,abT-003,bbT-001" {
-			t.Fatal(result)
-		}
-	}
-	upgrade, err := os.ReadFile("../deploy/dev/ops/more-cli-agents.psql")
-	must(err)
-	for range 2 {
-		exec(ctx, db, strings.Replace(string(upgrade), `\set ON_ERROR_STOP on`, "", 1))
-		must(migrate(db))
-	}
-	if _, err := db.Exec("UPDATE items SET code='T-200' WHERE user_id='b'"); err == nil {
-		t.Fatal("task number must be immutable")
-	}
-	exec(ctx, db, `DELETE FROM items WHERE user_id='a' AND code='T-003';
-		INSERT INTO items(user_id,id,title,status) VALUES ('a','next','Next','planned'),('b','next','Next','doing');
-		UPDATE project_code_counters SET last_number=999 WHERE user_id='a' AND prefix='T';
-		INSERT INTO items(user_id,id,title,code) VALUES ('a','large','Large','T-001')`)
-	for key, code := range map[string]string{"anext": "T-004", "bnext": "T-002", "alarge": "T-1000"} {
-		if !exists(ctx, db, "SELECT 1 FROM items WHERE user_id||id=$1 AND code=$2", key, code) {
-			t.Fatal(key, code)
-		}
-	}
-}
 
 func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	a := platformTestApp(t)
@@ -116,11 +58,11 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'Other')`, other, project)
 	exec(ctx, a.db, `INSERT INTO items(user_id,id,project_id,title,status) VALUES($1,$2,$3,'Other','planned')`, other, id(), project)
 	request("POST", "/tasks/t-001/reopen", "reopenTask", "", 200)
-	if !exists(ctx, a.db, `SELECT 1 FROM items WHERE user_id=$1 AND status='planned' AND code='T-001'`, other) {
+	if !exists(ctx, a.db, `SELECT 1 FROM items WHERE user_id=$1 AND status='planned' AND code='T-002'`, other) {
 		t.Fatal("cross-account update")
 	}
 	item := request("POST", "/items", "create_items", `{"title":"Legacy"}`, 201)
-	if item["code"] != "T-002" {
+	if item["code"] != "T-003" {
 		t.Fatal(item)
 	}
 }
@@ -174,17 +116,17 @@ func TestPlannedTaskToolsAndAttachment(t *testing.T) {
 			args["task_code"] = code
 		}
 		f.tool(cap, "dispatch_worker", args, 202)
-		if job := readSharedDispatch(t, ws).Job; job.TaskID != want {
+		if job := readSharedDispatch(t, ws).Job; job.TaskID == "" || want != nil && job.TaskID != want {
 			t.Fatal(job.TaskID, want)
 		}
 	}
-	dispatch("", "")
+	dispatch("", nil)
 	second := f.tool(cap, "create_project_task", map[string]any{"project_code": f.code, "title": "Current"}, 201)
-	if second["code"] != "T-002" || second["status"] != "doing" {
+	if second["code"] != "T-003" || second["status"] != "doing" {
 		t.Fatal(second)
 	}
-	dispatch("", second["id"])
-	if rows := f.tool(cap, "list_project_tasks", map[string]any{"status": "in_progress"}, 200)["tasks"].([]any); len(rows) != 1 || rows[0].(map[string]any)["id"] != second["id"] {
+	dispatch("t-003", second["id"])
+	if rows := f.tool(cap, "list_project_tasks", map[string]any{"status": "in_progress"}, 200)["tasks"].([]any); len(rows) != 2 || rows[0].(map[string]any)["id"] != second["id"] {
 		t.Fatal(rows)
 	}
 	for _, status := range []string{"canceled", "planned", "doing"} {

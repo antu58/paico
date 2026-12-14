@@ -99,7 +99,7 @@ CREATE TABLE project_code_counters (
     prefix text NOT NULL,
     last_number bigint NOT NULL,
     CONSTRAINT project_code_counters_last_number_check CHECK ((last_number > 0)),
-    CONSTRAINT project_code_counters_prefix_check CHECK (prefix IN ('P','PG','T')),
+    CONSTRAINT project_code_counters_prefix_check CHECK (prefix IN ('P','PG')),
     CONSTRAINT project_code_counters_pkey PRIMARY KEY (user_id, prefix)
 );
 
@@ -438,7 +438,8 @@ CREATE TABLE items (
     updated_at timestamptz DEFAULT now() NOT NULL,
     closed_at timestamptz,
     code text NOT NULL,
-    CONSTRAINT items_user_id_code_key UNIQUE (user_id, code),
+    source_turn_id text,
+    CONSTRAINT items_code_key UNIQUE (code),
     CONSTRAINT items_status_check CHECK (status IN ('planned','todo','doing','needs-you','done','canceled','blocked')),
     CONSTRAINT items_pkey PRIMARY KEY (user_id, id)
 );
@@ -757,7 +758,7 @@ ALTER TABLE ONLY items
     ADD CONSTRAINT items_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY items
-    ADD CONSTRAINT items_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT items_user_id_project_id_fkey FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE SET NULL (project_id);
 
 ALTER TABLE ONLY node_agents
     ADD CONSTRAINT node_agents_user_id_node_id_fkey FOREIGN KEY (user_id, node_id) REFERENCES agent_nodes(user_id, id) ON DELETE CASCADE;
@@ -1213,7 +1214,7 @@ BEGIN
   IF NEW.message_id IS NOT NULL THEN
     UPDATE session_messages SET
       worker_ids=jsonb_build_array(NEW.id),
-      workers=jsonb_build_array(jsonb_build_object('id',NEW.id,'status',NEW.status,
+      workers=jsonb_build_array(jsonb_build_object('id',NEW.id,'activity_id',NEW.id,'task_id',NEW.task_id,'status',NEW.status,
         'summary',CASE WHEN NEW.status='succeeded' THEN NEW.log_summary ELSE '' END,
         'error',CASE WHEN NEW.status='failed' THEN NEW.log_summary ELSE '' END,'updated_at',NEW.updated_at))
     WHERE id=NEW.message_id AND session_id=NEW.session_id;
@@ -1702,7 +1703,19 @@ CREATE OR REPLACE FUNCTION skiff_session_pending(session_key text) RETURNS boole
 $$;
 
 -- Durable project tasks and their live activities.
-CREATE TRIGGER immutable_task_code BEFORE INSERT OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION assign_project_code('T');
+CREATE SEQUENCE task_number AS bigint;
+CREATE FUNCTION assign_task_code() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE n text;
+BEGIN
+    IF TG_OP='INSERT' THEN
+        n := nextval('task_number')::text;
+        NEW.code := 'T-'||lpad(n,greatest(3,length(n)),'0');
+    ELSIF NEW.code IS DISTINCT FROM OLD.code THEN
+        RAISE EXCEPTION 'task code is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER immutable_task_code BEFORE INSERT OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION assign_task_code();
 CREATE INDEX items_project_status ON items(user_id,project_id,status,updated_at DESC);
 CREATE INDEX items_session_status ON items(user_id,session_id,status);
 CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
@@ -1739,10 +1752,8 @@ BEGIN
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
     IF TG_TABLE_NAME='items' THEN
-        IF row_data->>'project_id' IS NOT NULL OR before_row->>'project_id' IS NOT NULL THEN
-            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            VALUES('task.updated',recipient,'task',resource_key,jsonb_build_object('operation',lower(TG_OP),'code',row_data->>'code'));
-        END IF;
+        INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+        VALUES('task.updated',recipient,'task',resource_key,jsonb_build_object('operation',lower(TG_OP),'code',row_data->>'code'));
     ELSIF TG_TABLE_NAME='bot_sessions' THEN
         IF TG_OP='UPDATE' AND (row_data->'needs_you',row_data->'title') IS NOT DISTINCT FROM
             (before_row->'needs_you',before_row->'title') THEN RETURN NULL; END IF;
@@ -1754,15 +1765,20 @@ BEGIN
         IF TG_OP <> 'UPDATE' OR (row_data->'name',row_data->'alias') IS NOT DISTINCT FROM
             (before_row->'name',before_row->'alias') THEN RETURN NULL; END IF;
         INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-            SELECT DISTINCT 'project.updated',recipient,'project',w.project_id,jsonb_build_object('operation','update','task_projection',true)
-            FROM workers w WHERE w.user_id=recipient AND w.node_id=resource_key AND w.task_id IS NOT NULL AND w.project_id IS NOT NULL;
+            SELECT DISTINCT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','task_projection',true,'code',i.code)
+            FROM workers w JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+            WHERE w.user_id=recipient AND w.node_id=resource_key;
         RETURN NULL;
     ELSE
-        -- A change in a linked activity or independent collaboration changes the project projection.
+        -- Activity events follow the task's current project, not its original execution scope.
         IF row_data->>'task_id' IS NOT NULL OR before_row->>'task_id' IS NOT NULL THEN
             INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
             SELECT 'task.updated',recipient,'task',i.id,jsonb_build_object('operation','update','task_projection',true,'code',i.code)
             FROM items i WHERE i.user_id=recipient AND i.id IN (row_data->>'task_id',before_row->>'task_id');
+            INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+            SELECT DISTINCT 'project.updated',recipient,'project',i.project_id,jsonb_build_object('operation','update','task_projection',true)
+            FROM items i WHERE i.user_id=recipient AND i.project_id IS NOT NULL AND i.id IN (row_data->>'task_id',before_row->>'task_id');
+            RETURN NULL;
         ELSIF TG_TABLE_NAME='workers' THEN RETURN NULL; END IF;
     END IF;
     INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
@@ -1983,7 +1999,7 @@ CREATE OR REPLACE FUNCTION skiff_session_pending(session_key text) RETURNS boole
      (EXISTS (SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id AND c.origin_session_id=s.id AND c.expect_reply AND c.status='waiting_user')
       OR s.bootstrap_state IS NOT NULL OR s.execution_state IS NOT NULL OR s.group_state IS NOT NULL OR s.project_relation_state IS NOT NULL OR s.workspace_action_state IS NOT NULL
       OR EXISTS (SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id AND w.status='waiting_user')
-      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind'='worker-decision' AND m.card_status IS NULL)
+      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind' IN ('worker-decision','agent-approval') AND m.card_status IS NULL)
       OR EXISTS (SELECT 1 FROM session_messages m JOIN items i ON i.user_id=s.user_id AND i.id=m.item_id
                  WHERE m.session_id=s.id AND i.status IN ('needs-you','blocked')))
  );
@@ -2048,7 +2064,7 @@ BEGIN
         'id',NEW.id,'kind',NEW.kind,'from_bot_id',NEW.from_bot_id,'to_bot_id',NEW.to_bot_id,
         'origin_session_id',NEW.origin_session_id,'target_session_id',NEW.target_session_id,'project_id',NEW.project_id,
         'title',NEW.title,'status',NEW.status,'progress_note',NEW.progress_note,'result_summary',NEW.result_summary,
-        'error_message',NEW.error_message,'expect_reply',NEW.expect_reply));
+        'error_message',NEW.error_message,'expect_reply',NEW.expect_reply), 'task_id',NEW.task_id,'activity_id',NEW.id);
     UPDATE session_messages SET question_card=card
       WHERE id=NEW.origin_message_id AND session_id=NEW.origin_session_id AND question_card IS DISTINCT FROM card;
     active := NEW.status IN ('queued','running','waiting_user');
@@ -2132,3 +2148,83 @@ ALTER TABLE bot_sessions DROP CONSTRAINT IF EXISTS bot_sessions_chat_engine_chec
     ADD CONSTRAINT bot_sessions_chat_engine_check CHECK (chat_engine IN ('','codex','claude','agy','zcode','gemini','copilot','cursor','kimi'));
 INSERT INTO platform_cloud_agents(engine,enabled) VALUES ('gemini',false),('copilot',false),('cursor',false),('kimi',false) ON CONFLICT DO NOTHING;
 INSERT INTO platform_settings(key,value) VALUES ('user_managed_models','true') ON CONFLICT DO NOTHING;
+
+-- A decision has one status: the message's card_status. The activity
+-- projection follows its task, never the session's aggregate attention flag.
+CREATE INDEX decision_task ON session_messages ((question_card->>'task_id'),created_at DESC)
+    WHERE question_card IS NOT NULL;
+CREATE FUNCTION bind_decision_activity() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    owner_id text;
+    pai text;
+    task_key text;
+    worker text;
+    turn_key text;
+    card jsonb := NEW.question_card;
+BEGIN
+    IF NEW.role <> 'assistant' OR NEW.card_status IS NOT NULL THEN RETURN NEW; END IF;
+    IF NEW.execution_route IS NOT NULL THEN
+        card := jsonb_build_object('kind','execution-route','title','确认执行设备',
+            'task_id',NEW.execution_route->>'task_id');
+    ELSIF NEW.item_id IS NOT NULL THEN
+        NEW.question_card := jsonb_build_object('kind','item-decision','title',NEW.content,
+            'task_id',NEW.item_id,'activity_id',NEW.id);
+        RETURN NEW;
+    ELSIF coalesce(card->>'kind','') NOT IN ('worker-decision','group-bootstrap','project-relation','agent-approval') THEN
+        RETURN NEW;
+    END IF;
+    SELECT user_id,bot_id,coalesce(NEW.turn_id,active_turn_id) INTO owner_id,pai,turn_key
+        FROM bot_sessions WHERE id=NEW.session_id;
+    task_key := card->>'task_id';
+    IF card->>'kind'='worker-decision' AND NOT card ? 'workspace_action' THEN
+        worker := card#>>'{worker_decision,worker_id}';
+        SELECT task_id INTO task_key FROM workers WHERE user_id=owner_id AND id=worker AND session_id=NEW.session_id;
+    ELSIF task_key IS NULL AND turn_key IS NOT NULL THEN
+        SELECT CASE WHEN count(*)=1 THEN min(id) END INTO task_key FROM items
+        WHERE user_id=owner_id AND session_id=NEW.session_id AND bot_id=pai AND source_turn_id=turn_key
+            AND status IN ('doing','todo','needs-you','blocked');
+    END IF;
+    IF task_key IS NULL THEN
+        IF card ? 'workspace_action' OR card->>'kind' IN ('project-relation','group-bootstrap','agent-approval','execution-route') THEN
+            card := card || '{"decision_only":true}'::jsonb;
+        END IF;
+        task_key := replace(gen_random_uuid()::text,'-','');
+        INSERT INTO items(user_id,id,bot_id,session_id,source_turn_id,title,status)
+            VALUES(owner_id,task_key,pai,NEW.session_id,turn_key,left(coalesce(nullif(card->>'title',''),'待确认事项'),120),'doing');
+        IF worker IS NOT NULL THEN
+            UPDATE workers SET task_id=task_key WHERE user_id=owner_id AND id=worker AND session_id=NEW.session_id AND task_id IS NULL;
+        END IF;
+    END IF;
+    NEW.question_card := card || jsonb_build_object('task_id',task_key,'activity_id',NEW.id);
+    IF NEW.execution_route IS NOT NULL THEN
+        NEW.execution_route := NEW.execution_route || jsonb_build_object('task_id',task_key,'activity_id',NEW.id);
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER bind_decision_activity BEFORE INSERT ON session_messages
+    FOR EACH ROW EXECUTE FUNCTION bind_decision_activity();
+
+CREATE FUNCTION publish_decision_activity() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE owner_id text; task_key text := NEW.question_card->>'task_id';
+BEGIN
+    IF task_key IS NULL OR NEW.question_card->>'kind' IN ('bot-collaboration','item-decision') THEN RETURN NEW; END IF;
+    SELECT user_id INTO owner_id FROM bot_sessions WHERE id=NEW.session_id;
+    UPDATE items SET updated_at=clock_timestamp(),
+        status=CASE WHEN NEW.card_status IS NOT NULL AND NEW.question_card->>'decision_only'='true'
+            AND (NEW.question_card->>'kind'<>'execution-route' OR NEW.card_status='canceled')
+            AND NOT EXISTS(SELECT FROM session_messages m WHERE m.question_card->>'task_id'=task_key AND m.card_status IS NULL AND m.question_card->>'kind'<>'bot-collaboration')
+            AND status='doing' AND NOT EXISTS(SELECT FROM workers WHERE task_id=task_key AND user_id=owner_id)
+            AND NOT EXISTS(SELECT FROM bot_collaborations WHERE task_id=task_key AND user_id=owner_id)
+            THEN CASE WHEN NEW.card_status IN ('confirmed','allowed') THEN 'done' ELSE 'canceled' END ELSE status END
+        WHERE user_id=owner_id AND id=task_key;
+    INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+        VALUES('question.updated',owner_id,'session',NEW.session_id,jsonb_build_object(
+            'task_id',task_key,'activity_id',NEW.id,'status',coalesce(NEW.card_status,'needs-you')));
+    IF NEW.question_card->>'kind'='agent-approval' THEN
+        UPDATE bot_sessions SET needs_you=skiff_session_pending(id),updated_at=clock_timestamp()
+            WHERE id=NEW.session_id;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER publish_decision_activity AFTER INSERT OR UPDATE OF card_status ON session_messages
+    FOR EACH ROW WHEN (NEW.question_card IS NOT NULL) EXECUTE FUNCTION publish_decision_activity();

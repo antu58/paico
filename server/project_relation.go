@@ -172,6 +172,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 		require(!active && needs && raw.Valid, 409, "no pending project relation")
 		var proposal projectRelationProposal
 		must(json.Unmarshal([]byte(raw.String), &proposal))
+		checkDecision(ctx, t, session, "project-relation", proposalID, i)
 		require(proposal.ProposalID == proposalID, 409, "project relation proposal changed")
 		allowed := false
 		for _, opt := range proposal.card().Fields[0].Options {

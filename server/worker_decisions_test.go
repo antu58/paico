@@ -173,7 +173,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	decision := func(session, worker, qid, option, note string, status int) {
 		body := string(mustJSON(map[string]string{"worker_id": worker, "question_id": qid, "option_id": option, "custom_input": note}))
-		invoke(a.answerWorkerDecision, session, "", body, "", status)
+		invoke(a.answerWorkerDecision, session, "", decisionInput(db, session, body), "", status)
 	}
 	// Both read-only flavors remain forbidden, including an actual
 	// project-scoped external channel belonging to the owner.

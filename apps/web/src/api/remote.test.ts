@@ -261,7 +261,8 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   const mem = new Map([["skiff.auth.session", JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const seed = previewSeed().sessions.find(s=>s.session_id==="session-preview-decision")!;
-  const question = seed.messages[1].question_card!;
+  const ref={task_id:"task",activity_id:"card"};
+  const question = {...seed.messages[1].question_card!,...ref};
   const message = {id:"card",role:"assistant",content:"",question_card:question,card_status:null as string|null};
   const snapshot = {bots:[{id:"bot",kind:"project",name:"Member"},{id:"router",kind:"router",name:"Internal route"}],projects:[],groups:[],skills:[],nodes:[],items:[],workers:[{id:"worker",bot_id:"bot",status:"waiting_user"}],connectors:[],
     sessions:[{id:"session",bot_id:"bot",messages:[message],needs_you:true},{id:"router-session",bot_id:"router",messages:[],needs_you:false}]};
@@ -281,15 +282,15 @@ it("posts worker decisions with only the agreed fields, and reloads the handled 
   expect(loaded.sessions.map(s=>s.session_id)).toEqual(["session"]);
   expect(loaded.sessions[0].messages[0].question_card).toEqual(question);
   expect(loaded.workers[0].status).toBe("waiting_user");
-  const action = {type:"worker.decision" as const,session_id:"session",worker_id:"worker",question_id:"question",option_id:"merge"};
+  const action = {...ref,type:"worker.decision" as const,session_id:"session",worker_id:"worker",question_id:"question",option_id:"merge"};
   const handled = await api.mutate(action);
   expect(handled.sessions[0].messages[0].card_status).toBe("confirmed");
   await api.mutate({...action,custom_input:"Keep dates"});
   await api.mutate({...action,option_id:"cancel"});
   expect(writes).toEqual([
-    ["POST",{worker_id:"worker",question_id:"question",option_id:"merge"}],
-    ["POST",{worker_id:"worker",question_id:"question",option_id:"merge",custom_input:"Keep dates"}],
-    ["POST",{worker_id:"worker",question_id:"question",option_id:"cancel"}],
+    ["POST",{...ref,worker_id:"worker",question_id:"question",option_id:"merge"}],
+    ["POST",{...ref,worker_id:"worker",question_id:"question",option_id:"merge",custom_input:"Keep dates"}],
+    ["POST",{...ref,worker_id:"worker",question_id:"question",option_id:"cancel"}],
   ]);
 });
 
@@ -494,8 +495,9 @@ it("normalizes Worker cards, failed turns and server drafts before retry and can
   });
   const {createRemoteApi}=await import("./remote");const api=createRemoteApi("");
   const loaded=await api.load();expect(loaded.sessions[0].draft_attachments).toEqual([draft]);expect(loaded.sessions[0].messages[0]).toMatchObject({status:"failed",error:"云模型不可用"});expect(loaded.sessions[0].messages[1]).toMatchObject({workers,worker_ids:["job"],card_status:"canceled"});
-  await api.mutate({type:"session.retry",session_id:"session",message_id:"turn"});await api.mutate({type:"execution.confirm",session_id:"session",confirm:false});
-  expect(writes).toEqual([["/api/v1/sessions/session/retry","POST",{message_id:"turn"}],["/api/v1/sessions/session/execution","POST",{confirm:false}]]);
+  await api.mutate({type:"session.retry",session_id:"session",message_id:"turn"});await api.mutate({type:"execution.confirm",task_id:"t",activity_id:"a",session_id:"session",confirm:false});
+  await api.mutate({type:"approval.answer",task_id:"t2",activity_id:"a2",session_id:"session",approval_id:"grant",decision:"deny"});
+  expect(writes).toEqual([["/api/v1/sessions/session/retry","POST",{message_id:"turn"}],["/api/v1/sessions/session/execution","POST",{task_id:"t",activity_id:"a",confirm:false}],["/api/v1/sessions/session/approvals/grant","POST",{task_id:"t2",activity_id:"a2",decision:"deny"}]]);
 });
 
 it("initializes notifications and deletion markers from workspace and sends accepted async commands without an extra snapshot", async () => {
@@ -905,13 +907,13 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect(initial.tasks?.find(t=>t.code==="T-006")?.status).toBe("planned");
   expect(initial.projects[0].node_relations).toEqual(project.node_relations);
   expect(initial.items[0].status).toBe("cancelled");
-  const answer={type:"workspace.action.answer" as const,session_id:chat.session_id,proposal_id:"workspace-stage2-update",choice:"confirm" as const};
+  const answer={type:"workspace.action.answer" as const,task_id:"task-preview-config",activity_id:"workspace-stage2-update",session_id:chat.session_id,proposal_id:"workspace-stage2-update",choice:"confirm" as const};
   conflict="active";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,message:"ACTIVE_WORKERS_EXIST"});
   conflict="expired";await expect(api.mutate(answer)).rejects.toMatchObject({status:409,responseStatus:"expired"});
   expect((await api.sync!({sessionIds:[chat.session_id]})).sessions[0].messages[1].card_status).toBe("expired");
   conflict=undefined;row.messages[1].card_status=undefined;expect((await api.mutate({...answer,choice:"cancel"})).sessions[0].messages[1].card_status).toBe("canceled");
   expect(writes.slice(0,3).map(w=>(w as unknown[])[1])).toEqual(Array(3).fill("/api/v1/sessions/"+chat.session_id+"/workspace-action"));
-  expect(writes[2]).toEqual(["POST","/api/v1/sessions/"+chat.session_id+"/workspace-action",{proposal_id:answer.proposal_id,choice:"cancel"}]);
+  expect(writes[2]).toEqual(["POST","/api/v1/sessions/"+chat.session_id+"/workspace-action",{task_id:answer.task_id,activity_id:answer.activity_id,proposal_id:answer.proposal_id,choice:"cancel"}]);
   for(const note of ["Build and review",""]){
     const state=await api.mutate({type:"project.node.relation",project_id:"project-web",node_id:"node-mac",relation_description:note});
     expect(state.projects[0].node_relations![0].relation_description).toBe(note);

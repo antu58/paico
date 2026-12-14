@@ -815,12 +815,30 @@ it("keeps permanent task numbers across preview history, search and project dele
   expect((await api.mutate({...create,project_id:"project-web"})).tasks![0].code).toBe("T-012");
 });
 
-it("previews parallel durable tasks, independent activity, owner operations and device purposes",async()=>{
+it("rejects stale and mismatched approvals without resolving a parallel card",async()=>{
+  const {previewStage2}=await import("./preview"),seed=previewStage2("en");
+  const chat=seed.sessions.find(s=>s.session_id==="session-workspace-stage2")!;
+  chat.messages=["one","two"].map(id=>({message_id:id,role:"assistant",content:"",created_at:new Date().toISOString(),
+    question_card:{kind:"agent-approval",activity_id:id,task_id:"task-"+id,approval_id:"approval-"+id,expires_at:new Date(Date.now()+60_000).toISOString()}}));
+  const storage=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
+  const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v)}},0);
+  await api.load();
+  const answer={type:"approval.answer" as const,session_id:chat.session_id,task_id:"task-two",activity_id:"two",approval_id:"approval-two",decision:"deny" as const};
+  await expect(api.mutate({...answer,task_id:"task-one"})).rejects.toMatchObject({status:409});
+  const next=await api.mutate(answer);
+  const active=next.sessions.find(s=>s.session_id===chat.session_id)!;
+  expect(active.needs_you).toBe(true);
+  expect(active.messages.map(m=>m.card_status)).toEqual([undefined,"denied"]);
+  await expect(api.mutate(answer)).rejects.toMatchObject({status:409});
+});
+
+it("previews parallel durable tasks, explicitly owned activity, owner operations and device purposes",async()=>{
   const {previewStage2}=await import("./preview"),seed=previewStage2("en"),storage=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);
   const state=await api.load(),task=state.projects[0].tasks![0];
   expect(state.tasks?.filter(t=>t.session_id===task.session_id).map(t=>t.project_id)).toContain("project-server");
-  expect(state.projects[0].activities?.some(a=>a.task_id===null)).toBe(true);
+  expect(state.projects[0].activities).toEqual([]);
+  expect(state.tasks?.every(t=>t.activities.every(a=>a.task_id===t.id&&a.activity_id===a.id))).toBe(true);
   expect(state.projects[0].tasks?.flatMap(t=>t.activities).map(a=>a.activity_type)).toEqual(expect.arrayContaining(["device_run","collaboration","needs_you"]));
   expect((await api.mutate({type:"task.cancel",task_id:"task-preview-api"})).has_active_workers).toBe(false);
   const edited=await api.mutate({type:"task.edit",task_id:task.id,patch:{title:"Updated",summary:"Progress"}});
@@ -855,7 +873,7 @@ it("reopens historical tasks by ID in preview, retains their activity and suppor
     expect(reopened.updated_at).not.toBe(task.updated_at);
     expect(state.projects.find(p=>p.project_id===task.project_id)?.tasks?.[0]).toEqual(reopened);
     expect(state.has_active_workers).toBe(task.id===canceled.id);
-    expect((await api.listProjectTasks(task.project_id)).tasks.filter(t=>t.id===task.id)).toEqual([reopened]);
+    expect((await api.listProjectTasks(task.project_id!)).tasks.filter(t=>t.id===task.id)).toEqual([reopened]);
     expect((await api.reopenProjectTask(task.id)).tasks!.find(t=>t.id===task.id)).toEqual(reopened);
   }
   const edited=await api.reopenProjectTask(done.id,"New follow-up");

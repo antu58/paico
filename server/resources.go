@@ -222,6 +222,10 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				a.updateBotProfileTx(ctx, tx, p, key, i)
 				return
 			}
+			if t == "items" && i["decision"] != nil {
+				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+                WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, safeID(i.str("activity_id"))), 409, "item decision no longer active")
+			}
 			for _, f := range allowed[t] {
 				if _, ok := i[f]; !ok {
 					continue
@@ -425,8 +429,8 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 			require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND project_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeProjectTaskError)
 			var code string
 			must(tx.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
-			exec(ctx, tx, "DELETE FROM workers WHERE user_id=$1 AND project_id=$2", p.UserID, key)
-			exec(ctx, tx, "DELETE FROM items WHERE user_id=$1 AND project_id=$2", p.UserID, key)
+			exec(ctx, tx, "UPDATE workers SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
+			exec(ctx, tx, "UPDATE items SET project_id=NULL WHERE user_id=$1 AND project_id=$2", p.UserID, key)
 			changed(ctx, tx, "DELETE FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key)
 			a.syncProjectMemory(ctx, tx, p.UserID, code)
 		default:

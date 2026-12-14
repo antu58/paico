@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"strings"
 )
 
 const activeWorkersError = "ACTIVE_WORKERS_EXIST: 仍有任务正在执行，请等待完成或停止后再删除"
@@ -26,11 +27,12 @@ func markSessionCards(ctx context.Context, t *sql.Tx, session, kind, status stri
 	}
 }
 
-func (a *app) cancelSessionConfirmation(w http.ResponseWriter, r *http.Request, p actor, session, field, kind, content string) {
+func (a *app) cancelSessionConfirmation(w http.ResponseWriter, r *http.Request, p actor, session, field, kind, content string, i input) {
 	ctx := r.Context()
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
+		checkDecision(ctx, t, session, strings.ReplaceAll(kind, "_", "-"), "", i)
 		// Field and kind are server-owned constants at each call site.
 		require(field == "execution_state" || field == "group_state", 500, "invalid confirmation kind")
 		require(exists(ctx, t, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL AND "+field+" IS NOT NULL", p.UserID, session), 409, "no pending confirmation")

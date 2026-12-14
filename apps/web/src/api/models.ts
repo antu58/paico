@@ -34,7 +34,7 @@ export type PlatformChatDefaults = {
   effective_engine: string; effective_model: string; effective_thinking: string; available: boolean;
 };
 export type ChatResources = {agents: AgentCapability[]; chat_defaults?: PlatformChatDefaults};
-export type AgentCapability = {engine: AgentKind; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
+export type AgentCapability = {engine: AgentKind; interactive_approval?:boolean; found: boolean; runnable: boolean; available?: boolean; status?: "available"|"unavailable"|"not_installed"; version?: string; default_model?: string; default_thinking?: string; models?: AgentModel[]};
 export type Agent = { agent_id: string; record_id?: string; kind: AgentKind; enabled: boolean; name?: string; command?: string;auth_status?:"authenticated"|"unauthenticated"|"not_required";ready?:boolean;quota?:AgentQuota; model?: string | null; thinking?: string | null; runnable?:boolean; reason?:string };
 export type DeviceType = "cloud" | "desktop" | "server" | "ios" | "android" | "browser";
 export type Node = {
@@ -93,7 +93,7 @@ export type Bot = ChatDefaults & {
   connectors?: MemberConnector[];
 };
 export type CollaborationStatus = "queued" | "running" | "waiting_user" | "completed" | "failed" | "canceled";
-export type Collaboration = {
+export type Collaboration = DecisionRef & {
   id: string;
   kind: "ask" | "delegate";
   from_bot_id: string;
@@ -165,7 +165,7 @@ export type Message = {
   workers?: WorkerSummary[];
   status?: string;
   error?: string;
-  card_status?:"confirmed"|"canceled"|"expired"|null;
+  card_status?:"confirmed"|"canceled"|"expired"|"allowed"|"denied"|null;
   item_ids?: string[];
   question_card?: QuestionCard;
   execution_route?: ExecutionRoute;
@@ -220,14 +220,15 @@ export type WorkerDecisionCard = {
   allow_custom_input?: boolean;
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"; target_id:string; affected_members?:string[]|null};
-export type QuestionCard = { workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
+export type DecisionRef = { task_id?:string; activity_id?:string };
+export type QuestionCard = DecisionRef & { approval_id?:string; expires_at?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
 export type MemberRelation={bot_id:string;relation_description:string;name?:string;summary?:string;updated_at?:string|null;direct?:boolean};
 export type ProjectRelation={entity_id:string;kind:"project"|"project_group";project_id?:string|null;group_id?:string|null;code:string;name:string;relation_description:string;updated_at?:string};
 export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string;bot_ids?:string[];member_relations?:MemberRelation[]};
 export type GroupInput = {name:string;description:string;project_ids:string[];bot_ids?:string[];context_note?:string;member_relations?:MemberRelation[]};
 export type ProjectGroup = GroupInput & {group_id:string;manager_bot_id?:string|null;code?:string;direct_bot_ids?:string[];members?:MemberRelation[];created_at?:string;updated_at?:string};
-export type ExecutionRoute = {status:"ready"|"select_node"|"agent_unavailable"|"node_offline";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
-export type WorkerSummary = {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
+export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
+export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
   worker_id: string;
   node_id?: string;
@@ -281,12 +282,12 @@ export type ProjectActiveTask = {
 export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
 export type ProjectActivity = {
   id:string; activity_type:"device_run"|"collaboration"|"needs_you"; status:string; summary:string;
-  project_id?:string; task_id?:string|null; bot_id?:string|null; session_id?:string|null;
+  project_id?:string|null; task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; bot_id?:string|null; session_id?:string|null;
   node_id?:string|null; node_name?:string|null; node_alias?:string|null;
   target_bot_id?:string|null; target_bot_name?:string|null; updated_at:string;
 };
 export type ProjectTask = {
-  id:string; code:string; project_id:string; project_code?:string; project_name?:string; bot_id?:string|null; bot_name?:string;
+  id:string; code:string; project_id:string|null; project_code?:string|null; project_name?:string|null; bot_id?:string|null; bot_name?:string;
   session_id?:string|null; session_title?:string; title:string; description:string; summary:string;
   status:TaskStatus; created_at:string; updated_at:string; closed_at?:string|null; activities:ProjectActivity[];
 };
@@ -438,20 +439,21 @@ export type Action =
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | { type: "item.update"; item: Item }
   | { type: "project.save"; project: Project }
-  | { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
+  | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
+  | DecisionRef & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"project.node.relation"; project_id:string; node_id:string; relation_description:string }
   | { type:"task.create"; project_id:string; title:string; description:string }
   | { type:"task.start"|"task.complete"|"task.cancel"; task_id:string }
   | { type:"task.reopen"; task_id:string; summary?:string }
-  | { type:"task.edit"; task_id:string; patch:{title:string;summary:string} }
+  | { type:"task.edit"; task_id:string; patch:{title:string;summary:string} | {project_id:string|null} }
   | { type: "project.delete"; project_id: string }
   | {type:"group.bootstrap";data:GroupInput}
-  | {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
-  | {type:"project.relation.answer";session_id:string;proposal_id:string;choice:RelationChoice}
-  | {type:"group.answer";session_id:string;data:GroupInput;confirm?:boolean}
+  | DecisionRef & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}
+  | DecisionRef & {type:"project.relation.answer";session_id:string;proposal_id:string;choice:RelationChoice}
+  | DecisionRef & {type:"group.answer";session_id:string;data:GroupInput;confirm?:boolean}
   | {type:"group.update";group:ProjectGroup}
   | {type:"group.delete";group_id:string}
-  | { type:"execution.confirm"; session_id:string; node_id?:string;local_path?:string;confirm?:boolean }
+  | DecisionRef & { type:"execution.confirm"; session_id:string; node_id?:string;local_path?:string;confirm?:boolean }
   | { type: "skill.save"; skill: Skill }
   | { type: "skill.delete"; skill_id: string }
   | { type: "node.save"; node: Node }

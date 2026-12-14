@@ -7,6 +7,15 @@ import type { DesktopBridge } from "../desktop";
 
 const flush = async () => { for(let i=0;i<10;i++)await Promise.resolve(); };
 describe("push integration",()=>{
+  it("distinguishes active approvals in the same session and ignores resolved cards",()=>{
+    const messages=["a","b"].map(message_id=>({message_id,role:"assistant",content:"private",question_card:{kind:"agent-approval",activity_id:message_id},card_status:null as string|null}));
+    const workspace={sessions:[{session_id:"s",bot_id:"b",messages}]} as unknown as Workspace;
+    const notice=(id:string)=>eventPush({event_id:id,type:"message.created",resource_type:"message",resource_id:id,user_id:"account",occurred_at:"",payload:{operation:"insert",role:"assistant",session_id:"s"}},workspace,true);
+    expect(notice("a")).toMatchObject({tag:"approval:a",body:"A permission request needs your decision."});
+    messages[0].card_status="allowed";
+    expect(notice("a")).toBeUndefined();
+    expect(notice("b")?.tag).toBe("approval:b");
+  });
   it("resolves uncached historical sessions from REST and refuses wrong ownership",async()=>{
     const workspace={account:{user_id:"account"},bots:[{bot_id:"bot1"}],sessions:[{session_id:"old",bot_id:"bot1"}]} as unknown as Workspace;
     const load=vi.fn(async()=>workspace);

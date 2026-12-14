@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Circle, CircleDot, CircleHelp, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Monitor, Users, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search } from "lucide-react";
+import { Circle, CircleDot, CircleHelp, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Monitor, Users, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, Folder } from "lucide-react";
 import type { Project, ProjectActivity, ProjectTask, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
@@ -20,6 +20,7 @@ const activityStatuses:Record<string,[string,string]>={
   queued:["排队中","Queued"], running:["执行中","Running"], waiting_user:["待确认","Needs you"], "needs-you":["待确认","Needs you"],
   succeeded:["已完成","Completed"], completed:["已完成","Completed"], done:["已完成","Completed"],
   failed:["失败","Failed"], canceled:["已取消","Canceled"], cancelled:["已取消","Canceled"],
+  allowed:["已允许","Allowed"], denied:["已拒绝","Denied"], expired:["已超时失效","Expired"], confirmed:["已确认","Confirmed"],
   delivered:["已送达","Delivered"], blocked:["受阻","Blocked"],
 };
 export function hasStructuredTasks(project:Project,state:Workspace){
@@ -65,7 +66,7 @@ function ActivityList({activities,state,lang,openTask}:{activities:ProjectActivi
         :a.activity_type==="collaboration"?memberName(state,a.target_bot_id,a.target_bot_name,lang):zh?"需要你确认":"Your confirmation";
       const label=name||(a.activity_type==="device_run"?zh?"设备执行":"Device run":zh?"派派协作":"Collaboration");
       const status=activityStatuses[a.status]?.[zh?0:1]|| (zh?"已更新":"Updated");
-      const summary=a.activity_type==="needs_you"?null:a.summary;
+      const summary=a.activity_type==="needs_you"&&!a.decision_kind?null:a.summary;
       const content=<><Icon size={13} aria-hidden="true"/><span className="project-activity-copy"><strong>{label}</strong>{summary&&<small title={summary}>{summary}</small>}</span><small className="project-activity-status" data-status={a.status}>{status}</small></>;
       return <li key={a.activity_type+":"+a.id}>{openTask&&a.bot_id&&a.session_id?<button className="project-activity-row" onClick={()=>openTask(a.bot_id!,a.session_id!)}>{content}</button>:<div className="project-activity-row">{content}</div>}</li>;
     })}</ul>
@@ -74,7 +75,8 @@ function ActivityList({activities,state,lang,openTask}:{activities:ProjectActivi
 type TaskViewProps={summarize?:boolean;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
 function TaskCard({task,state,lang,openTask,mutate,openProject,summarize}:TaskViewProps & {task:ProjectTask;openProject?:(id:string)=>void}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
-  const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
+  const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|"link"|null>(null);
+  const [project,setProject]=useState(task.project_id??"");
   const [title,setTitle]=useState(task.title),[summary,setSummary]=useState(task.summary||""),[busy,setBusy]=useState(false);
   const submitting=useRef(false);
   const submit=async(action:Parameters<Mutate>[0])=>{
@@ -92,19 +94,28 @@ function TaskCard({task,state,lang,openTask,mutate,openProject,summarize}:TaskVi
   return <li className="structured-task" data-task-id={task.id} data-task-code={task.code} data-status={task.status}>
     <div className="structured-task-head">
       {task.bot_id&&task.session_id?<button className="structured-task-link structured-task-clickable" onClick={()=>openTask(task.bot_id!,task.session_id!)}>{contents}</button>:<div className="structured-task-link">{contents}</div>}
-      {openProject&&<button className="task-project" title={task.project_name} onClick={()=>openProject(task.project_id)}>{task.project_code} · {task.project_name}</button>}
+      {openProject&&task.project_id&&<button className="task-project" title={task.project_name??undefined} onClick={()=>openProject(task.project_id!)}>{task.project_code} · {task.project_name}</button>}
       {task.status==="planned"&&<button className="task-start" disabled={busy} title={zh?"开始执行":"Start task"} aria-label={zh?"开始执行":"Start task"}
         onClick={()=>void submit({type:"task.start",task_id:task.id})}><Play size={13}/><span>{zh?"开始执行":"Start task"}</span></button>}
       <button className="icon-button task-more" ref={anchor} disabled={busy} aria-label={(zh?"任务操作":"Task actions")+" · "+task.title} aria-haspopup="true" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><Ellipsis size={17}/></button>
     </div>
-    {!summarize && <ActivityList activities={task.activities||[]} state={state} lang={lang}/>}
+    {!summarize && <ActivityList activities={task.activities||[]} state={state} lang={lang} openTask={openTask}/>}
     {menu&&<Popover anchor={anchor} label={zh?"任务操作":"Task actions"} close={()=>setMenu(false)} placement="below" className="agent-menu task-action-menu">
       {active(task)?<>
+      {(task.project_id||state.projects.length>0)&&<button onClick={()=>{setMenu(false);setProject(task.project_id??"");setDialog("link")}}><Folder size={15}/>{zh?"关联项目":"Link project"}</button>}
       <button onClick={()=>{setMenu(false);void submit({type:"task.complete",task_id:task.id});}}><Check size={15}/>{zh?"标记完成":"Mark complete"}</button>
       <button onClick={()=>{setMenu(false);setTitle(task.title);setSummary(task.summary||"");setDialog("edit");}}><Pencil size={15}/>{zh?"编辑标题/摘要":"Edit title / summary"}</button>
       <button className="danger" onClick={()=>{setMenu(false);setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
       </>:<button disabled={busy} onClick={()=>{setMenu(false);void submit({type:"task.reopen",task_id:task.id});}}><RotateCcw size={15}/>{zh?"重新打开":"Reopen"}</button>}
     </Popover>}
+    {dialog==="link"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"关联项目":"Link project"}
+      onSubmit={e=>{e.preventDefault();void submit({type:"task.edit",task_id:task.id,patch:{project_id:project||null}})}}>
+      <Field label={task.code+" · "+task.title}><select value={project} onChange={e=>setProject(e.target.value)}>
+        <option value="">{zh?"无项目":"No project"}</option>
+        {state.projects.map(p=><option key={p.project_id} value={p.project_id}>{[p.code,p.name].filter(Boolean).join(" · ")}</option>)}
+      </select></Field>
+      <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||project===(task.project_id??"")}>{zh?"保存":"Save"}</button></DialogActions>
+    </Modal>}
     {dialog==="edit"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"编辑任务":"Edit task"}
       onSubmit={e=>{e.preventDefault();if(title.trim())void submit({type:"task.edit",task_id:task.id,patch:{title:title.trim(),summary:summary.trim()}});}}>
       <Field label={zh?"标题":"Title"}><input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={120}/></Field>
@@ -138,6 +149,15 @@ export function NewPlan({project,lang,mutate}:{project:Project;lang:Lang;mutate:
         <button className="primary" disabled={busy||!title.trim()}>{zh?"创建":"Create"}</button></DialogActions>
     </Modal>}
   </>;
+}
+
+export function UnassignedTasks(props:TaskViewProps){
+  const tasks=props.state.tasks?.filter(t=>!t.project_id&&active(t));
+  if(!tasks?.length)return null;
+  return <section className="structured-tasks unassigned-tasks">
+    <div className="project-task-label">{props.lang==="zh"?"无项目任务":"Tasks without a project"}</div>
+    <TaskGroups {...props} tasks={tasks} compact summarize/>
+  </section>;
 }
 
 function TaskGroups({tasks,compact,openProject,...props}:TaskViewProps & {tasks:ProjectTask[];compact?:boolean;openProject?:(id:string)=>void}){

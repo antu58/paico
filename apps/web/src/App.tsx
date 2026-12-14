@@ -69,6 +69,7 @@ import { BootstrapDialog, GroupDialog } from "./components/QuestionCard";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { PageHeaderHost } from "./components/WorkspacePageHeader";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
+import { attentionEntries } from "./api/attention";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
@@ -499,6 +500,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const push=pushRef.current;
       if(!push || next.offline)return;
       for(const event of events){
+        if(event.type==="question.updated"&&typeof event.payload.activity_id==="string"&&event.payload.status!=="needs-you"){
+          void desktop?.clearPushNotices?.(event.payload.activity_id).catch(()=>{});
+        }
         const notice=eventPush(event,next,lang==="en");
         if(!notice || (notice.tag && push.seen.has(notice.tag)))continue;
         if(notice.tag){
@@ -822,12 +826,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       else if (action.type === "schedule.toggle") noticeSuccess(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
       else if (action.type === "skill.delete") noticeSuccess(lang==="zh"?"已删除技能":"Skill deleted");
       else if (action.type === "skill.save") noticeSuccess(lang==="zh"?"已保存技能":"Skill saved");
-      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
+      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
       if (await handleCloudConflict(e)) return false;
-      if (action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "group.answer" || action.type === "session.retry") {
+      if (action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "project.relation.answer" || action.type === "group.answer" || action.type === "session.retry") {
         // A rejected route can persist a fresh choice card with actual ready alternatives.
         try { const refreshed=await (api.sync?.(action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined)??api.load());if(epoch===authEpoch.current)setState(refreshed); } catch { /* retain original failure */ }
         // An explicit expired response is authoritative even if a follow-up
@@ -1744,7 +1748,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>
       </header>}/>
   </>;
-  const notificationCenter = () => <NotificationCenter placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
+  const notificationCenter = () => <NotificationCenter decisions={attentionEntries(state,lang)} openDecision={entry=>{
+    closeProject();selectSession(entry.session,entry.bot);
+    if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
+  }} placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
   const mergePageHeader = desktop && !mobile && page !== "bots";
   const showList = page !== "profile" && page!=="projects" && page !== "schedules";

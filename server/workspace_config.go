@@ -54,8 +54,9 @@ func (a *app) proposeWorkspaceAction(ctx context.Context, t *sql.Tx, call callCo
 	a.checkQuota(ctx, t, call.Actor.UserID, int64(len(mustJSON(p))))
 	changed(ctx, t, `UPDATE bot_sessions SET workspace_action_state=$3,needs_you=true,updated_at=now(),unread_count=unread_count+1,
 		has_unread=true,last_message_at=now(),last_message_preview=$4 WHERE user_id=$1 AND id=$2`, call.Actor.UserID, call.Session, string(mustJSON(p)), textPreview(p.Summary, 160))
-	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant',$3,$4)`, id(), call.Session, p.Summary, string(mustJSON(card)))
-	return map[string]any{"status": "needs_you", "proposal_id": p.ID, "question_card": card}
+	var bound json.RawMessage
+	must(t.QueryRowContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant',$3,$4) RETURNING question_card`, id(), call.Session, p.Summary, string(mustJSON(card))).Scan(&bound))
+	return map[string]any{"status": "needs_you", "proposal_id": p.ID, "question_card": bound}
 }
 
 type skillMount struct {
@@ -393,7 +394,8 @@ func (a *app) workspaceConfigTool(ctx context.Context, w http.ResponseWriter, ca
 func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	i := readInput(w, r)
-	scheduleFields(i, "proposal_id", "choice")
+	scheduleFields(i, "proposal_id", "choice", "task_id", "activity_id")
+	checkDecision(r.Context(), a.db, r.PathValue("id"), "worker-decision", i.str("proposal_id"), i)
 	a.answerWorkspaceAction(w, r, who(r), safeID(r.PathValue("id")), safeID(i.str("proposal_id")), i.str("choice"))
 }
 

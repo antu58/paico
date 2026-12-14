@@ -612,7 +612,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Fatal("retry cleared or duplicated the pending relationship card")
 	}
 	cancelProposal, _ := json.Marshal(map[string]string{"proposal_id": proposal.ProposalID, "choice": "skip"})
-	call("POST", "/api/v1/sessions/"+retrySession+"/project-relation", "answerProjectRelation", owner, bytes.NewReader(cancelProposal), "application/json", 200)
+	call("POST", "/api/v1/sessions/"+retrySession+"/project-relation", "answerProjectRelation", owner, strings.NewReader(decisionInput(db, retrySession, string(cancelProposal))), "application/json", 200)
 	if exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", retrySession) {
 		t.Fatal("canceled recovered relation still pending")
 	}

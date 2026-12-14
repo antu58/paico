@@ -1,3 +1,4 @@
+import { approvalConfig, codexSession } from "./codex-approval.mjs";
 import { personalAgent } from "./user-cli.mjs";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
@@ -121,6 +122,7 @@ class ChatResult {
       return;
     }
     if(!e||typeof e!=="object")return;
+    if(this.rpc){this.rpc.onMessage(e);return}
     if(this.engine==="codex"){
       if(e.type==="thread.started")this.reference(e.thread_id);
       if(["item.started","item.updated","item.completed"].includes(e.type)&&e.item?.type==="agent_message")this.answer(e.item.text);
@@ -220,7 +222,7 @@ class ChatResult {
 async function run(program,args,env,workspace,control,checkAbort,timeout,result,onTerminal,onPartial){
   checkAbort();
   let child;
-  try{child=spawn(program,args,{cwd:workspace,env,stdio:["ignore","pipe","pipe"],detached:true})}
+  try{child=spawn(program,args,{cwd:workspace,env,stdio:[result.interactive?"pipe":"ignore","pipe","pipe"],detached:true})}
   catch(error){result.diagnostics.report("cli_spawn_failed",error.errno);throw failure()}
   let killer,timer,stopping=false,expired=false,spawnError=false,streaming,projecting,pending;
   // Credential refresh can involve disk I/O. Coalesce cumulative candidates
@@ -237,6 +239,7 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
   const stop=()=>{
     if(stopping)return;
     stopping=true;
+    result.rpc?.close();
     // Linux's trusted subreaper owns escalation and reaping across groups.
     // Killing the wrapper itself would orphan the code-mode host.
     if(process.platform==="linux"){child.kill("SIGTERM");return}
@@ -244,11 +247,13 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     killer=setTimeout(()=>signal("SIGKILL"),2000);
   };
   control.external={stop};
+  if(result.interactive)result.rpc=codexSession(result.interactive,result,child,stop);
   child.stderr.setEncoding("utf8").on("data",result.diagnostics.stderr).on("end",result.diagnostics.end);
   child.on("error",error=>{spawnError=true;result.diagnostics.report("cli_spawn_failed",error.errno)});
   child.stdout.setEncoding("utf8").on("data",chunk=>{
     const prior=result.text,wasTerminal=result.terminal;
-    result.feed(chunk);
+    try{result.feed(chunk)}catch{result.failed=true}
+    if(result.rpc&&result.failed)stop();
     if(!result.failed&&(prior!==result.text||wasTerminal!==result.terminal))project(result.text,result.terminal);
     if(result.terminal&&!streaming&&!result.failed&&result.text.trim())
       streaming=onTerminal(result.text).catch(()=>{});
@@ -257,6 +262,7 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
   if(control.explicitCanceled||control.transportAborted)stop();
   try{
     const code=await new Promise(resolve=>child.once("close",resolve));
+    result.rpc?.close();
     clearTimeout(timer);
     if(process.platform!=="linux")signal("SIGKILL");
     await streaming;
@@ -264,7 +270,7 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     checkAbort();
     result.finish();
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
-    if(spawnError||code!==0||result.failed){
+    if(spawnError||code!==0||result.failed||result.rpc&&!result.terminal){
       if(!spawnError)result.diagnostics.report(code===125?"cli_launch_failed":"cli_failed");
       throw failure();
     }
@@ -393,6 +399,9 @@ export async function externalChat(body,control,ctx){
   const resultFile=turnID?join(dir,".skiff-turn-result-"+turnID+".json"):null;
   const options={checkAbort,checkQuota};
   const upkeep=body.permission==="memory_upkeep";
+  const approval=approvalConfig();
+  // The authoritative turn grant is issued by Core, never by model input.
+  const interactive=engine==="codex"&&body.permission==="plain_chat"&&body.task_write_allowed===true&&body.turn_id;
   const model=string(body.model).trim(),thinking=string(body.thinking).trim();
   let clean=redactor([mcpToken,body.token,process.env.SKIFF_CALLBACK_URL],[root]),committed=false;
   const attached=[];
@@ -507,6 +516,10 @@ export async function externalChat(body,control,ctx){
       if(upkeep)permissions.deny=["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"];
       args.splice(args.length-1,0,"--disable-slash-commands","--settings",JSON.stringify({agentMode:"",toolPermission:"request-review",permissions}));
     }else if(engine==="codex"){
+      if(interactive){
+        args.splice(0,args.length,"app-server","--stdio","-c","mcp_servers.skiff.url="+JSON.stringify(mcpURL),"-c",'mcp_servers.skiff.bearer_token_env_var="SKIFF_MCP_TOKEN"');
+        if(approval.mode==="full_auto")for(const name of mcpToolNames)args.push("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
+      }else{
       if(upkeep){
         if(ref)args[args.indexOf('sandbox_mode="workspace-write"')]='sandbox_mode="read-only"';
         else args[args.indexOf("--sandbox")+1]="read-only";
@@ -516,6 +529,7 @@ export async function externalChat(body,control,ctx){
       // exec has no interactive approver. Authorize only the tools listed by
       // this turn's skiff grant; action checks and Core confirmation still apply.
       for(const name of mcpToolNames)beforePrompt("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
+      }
       env.SKIFF_MCP_TOKEN=mcpToken;
     }else if(engine==="claude"){
       const file=join(home,".claude-mcp.json");
@@ -538,6 +552,7 @@ export async function externalChat(body,control,ctx){
     }
     const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
     const result=new ChatResult(engine,ref,diagnostics);
+    if(interactive)result.interactive={...approval,model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
     const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;
     let streamed="";

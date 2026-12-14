@@ -28,6 +28,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		partial = stream.freeze()
 		onTransactionRollback(t, stream.unfreeze)
 	}
+	exec(ctx, t, `UPDATE session_messages SET card_status='expired' WHERE session_id=$1 AND turn_id=$2 AND question_card->>'kind'='agent-approval' AND card_status IS NULL`, session, stopped.turn)
 	exec(ctx, t, `UPDATE session_messages SET status='sent',error='' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'`, session, stopped.turn)
 	if strings.TrimSpace(partial) != "" {
 		stopped.replyID = id()

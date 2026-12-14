@@ -57,7 +57,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 		}
 		return worker
 	}
-	workerA, workerB := dispatch("P-001", ""), dispatch("P-002", taskB)
+	workerA, workerB := dispatch("P-001", taskA), dispatch("P-002", taskB)
 	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, workerA, taskA, projectA)
 	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, workerB, taskB, projectB)
 	for _, pair := range [][2]string{{"P-001", taskA}, {"P-002", taskB}} {
@@ -148,7 +148,12 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	// Two active tasks in one project make auto-attachment ambiguous.
 	extra := create("P-001", "Concurrent same project")
 	standalone := dispatch("P-001", "")
-	f.fact("SELECT 1 FROM workers WHERE id=$1 AND task_id IS NULL", standalone)
+	var separate string
+	must(a.db.QueryRow("SELECT task_id FROM workers WHERE id=$1", standalone).Scan(&separate))
+	if separate == taskA || separate == extra || separate == "" {
+		t.Fatal("ambiguous task reuse")
+	}
+	callPlatform(t, a, "POST", "/api/v1/tasks/"+separate+"/complete", "completeTask", "", false, 200)
 	f.tool(token, "run_on_node", map[string]any{"project_code": "P-001", "task_id": taskB, "node_id": "task-device", "task": "mismatch"}, 400)
 	get := func(path, op string) map[string]any {
 		return platformObject(t, callPlatform(t, a, "GET", path, op, "", false, 200))
@@ -185,12 +190,12 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	}
 	for _, row := range delta["projects"].([]any) {
 		project := row.(map[string]any)
-		if (project["id"] == projectA || project["id"] == projectB) && project["archived_task_count"] != float64(1) {
+		if (project["id"] == projectA || project["id"] == projectB) && project["archived_task_count"] != map[any]float64{projectA: 2, projectB: 1}[project["id"]] {
 			t.Fatal("missing completed or canceled task count", project)
 		}
 	}
 	all := get("/api/v1/tasks?status=all&session_id="+session, "listTasks")
-	if len(all["tasks"].([]any)) != 3 {
+	if len(all["tasks"].([]any)) != 4 {
 		t.Fatal(all)
 	}
 	if !strings.Contains(string(mustJSON(get("/api/v1/tasks?status=done", "listTasks"))), taskA) {
@@ -219,12 +224,12 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	for _, filter := range []struct {
 		status string
 		want   []string
-	}{{"", []string{extra}}, {"active", []string{extra}}, {"all", []string{taskA, taskB, extra}}, {"done", []string{taskA}}, {"canceled", []string{taskB}}} {
+	}{{"", []string{extra}}, {"active", []string{extra}}, {"all", []string{taskA, taskB, extra, separate}}, {"done", []string{taskA, separate}}, {"canceled", []string{taskB}}} {
 		assertTasks(map[string]any{"session_id": session, "status": filter.status}, filter.want...)
 		assertTasks(map[string]any{"current_session_only": true, "status": filter.status}, filter.want...)
 	}
-	assertTasks(map[string]any{"status": "all"}, taskA, taskB, extra, otherTask)
-	assertTasks(map[string]any{"session_id": session, "current_session_only": true, "status": "all"}, taskA, taskB, extra)
+	assertTasks(map[string]any{"status": "all"}, taskA, taskB, extra, otherTask, separate)
+	assertTasks(map[string]any{"session_id": session, "current_session_only": true, "status": "all"}, taskA, taskB, extra, separate)
 	otherRows := assertTasks(map[string]any{"session_id": otherSession, "status": "all"}, otherTask)
 	if len(otherRows["activities"].([]any)) != 0 {
 		t.Fatal("independent activities leaked across sessions", otherRows)
@@ -258,7 +263,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	reopened := assertReopened(taskA, "doing", func() map[string]any {
 		return f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing", "summary": "owner follow-up"}, 200)
 	})
-	if len(reopened["activities"].([]any)) != 2 || reopened["summary"] != "owner follow-up" {
+	if len(reopened["activities"].([]any)) != 3 || reopened["summary"] != "owner follow-up" {
 		t.Fatal(reopened)
 	}
 	ownerReopen := func(key, body string) map[string]any {
@@ -280,7 +285,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	f.fact("SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newCollaboration, taskA, projectA)
 	for _, row := range assertTasks(map[string]any{"current_session_only": true, "status": "active"}, taskA, taskB, extra)["tasks"].([]any) {
 		task := row.(map[string]any)
-		if task["id"] == taskA && len(task["activities"].([]any)) != 4 {
+		if task["id"] == taskA && len(task["activities"].([]any)) != 5 {
 			t.Fatal("new activities not projected onto reopened task", task)
 		}
 	}
