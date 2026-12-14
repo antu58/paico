@@ -8,7 +8,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 ## Core 接单与恢复
 
-迁移后用独立 PostgreSQL 连接获取会话锁 `4075141`，与平台配置更新的事务锁 `4075140` 分离。升级或回退跨越锁号变更时，先停旧 Core，再启动新 Core，避免两个实例同时接单。等待上限由 `CORE_LOCK_WAIT` 控制，默认 30 秒。持锁后才恢复运行状态、启动消费者并接单。每秒检查锁，连接失效或失锁时停止接单并关闭服务。HTTP 开始监听后并发校验项目记忆投影，失败账号稍后重试。设备成功后异步合并派派偏好，写前核对最新完成记录。
+迁移后用独立 PostgreSQL 连接获取会话锁 `4075141`，与平台配置更新的事务锁 `4075140` 分离。切换版本先停止在用 Core，避免两个实例同时接单。等待上限由 `CORE_LOCK_WAIT` 控制，默认 30 秒。持锁后才恢复运行状态、启动消费者并接单。每秒检查锁，连接失效或失锁时停止接单并关闭服务。HTTP 开始监听后并发校验项目记忆投影，失败账号稍后重试。设备成功后异步合并派派偏好，写前核对最新完成记录。
 
 排查异步失败时，在 Core、Runtime、云电脑和通知服务的标准日志中按 `event`、`class` 和关联 ID 定位，再核对 `attempt`、`elapsed_ms`。区分存储繁忙、超额、服务不可用、模型超时、空答复及会话失效；不记录正文、凭据、租约值或物理路径。
 
@@ -51,7 +51,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 模型只调用[按轮次裁剪的领域工具](../runtime/bot-runtime/README.md#mcp-工具契约)。文中 `域.动作` 表示工具名与 `action`，如 `projects.list`。下方 Core 工具表列出服务端 `/internal/tools/<backend_tool>` 的参数：MCP 选择固定端点，移除路由用的 `action`，将 `save_action` 或 `relation_action` 还原为该端点的 `action`。各端点仍独立验证身份、来源、业务权限、归属与事务条件。
 
-Core 以 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
+Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
 ## 派派个人记忆
 
@@ -111,7 +111,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 - PATCH `/{engine}`：显式 `{enabled:boolean}`；仅已安装且可用的外部引擎可以开放，否则 409 `CLOUD_AGENT_UNAVAILABLE`。
 - DELETE `/{engine}`：不支持删除。
 
-云节点的 `agents` 与 `default_worker_engine` 只投影执行选择，旧节点写接口不能覆盖云模型。排队任务启动前检查模式、任务归属与所选引擎，个人模式再次校验登录和能力。个人电脑配置不受切换影响。
+云节点的 `agents` 与 `default_worker_engine` 只投影执行选择，`set_device_defaults` 不能覆盖云模型。排队任务启动前检查模式、任务归属与所选引擎，个人模式再次校验登录和能力。个人电脑配置不受切换影响。
 
 
 <a id="平台默认-bot-对话配置"></a>
@@ -132,7 +132,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 外部引擎须运行时可达、已安装且就绪，空 model 跟随探针默认模型；空 thinking 使用探针默认值或模型支持的默认档位。显式模型须命中已上报的模型清单（外部引擎没有清单时允许指定），显式思考强度须为所选模型支持的档位。当前配置失效时返回 `SESSION_ENGINE_UNAVAILABLE`，不改选其他引擎、不暴露运行时诊断。
 
-新派派、新会话保存当前平台配置；实际认领工作台、FIFO、重试、连接器 IM、跨派派协作或 Webhook 对话时，在会话行锁内重新解析有效目标。同引擎更新模型与思考强度，只复用当前受众的原生会话标识。跨引擎在原会话静默写入新引擎与模型，清空原生会话标识，有历史时递增代数并记录待交接（`DividerMessageID` 为空），空白会话无需交接。第一次实际生成前置同一受众最近 200 条已完成、脱敏的真实消息（背景段最多 96 KiB UTF-8；CLI 参数预算可进一步截断），成功落库后消费交接，失败或停止保留。管理员保存不修改任何在途轮次；下一次认领才切换，旧回复按认领时的代数完成，不污染新引擎。后台个人记忆整理优先从来源会话解析目标，临时轮次不修改来源会话、不参与会话交接。定时任务与业务事件的新会话继承执行派派配置（未设时用平台默认），已有定时会话沿用实际配置和原生历史。
+新派派、新会话保存配置快照；实际认领工作台、FIFO、重试、连接器 IM、跨派派协作或 Webhook 对话时，在会话行锁内重新解析有效目标。同引擎更新模型与思考强度，只复用当前受众的原生会话标识。跨引擎在原会话静默写入新引擎与模型，清空原生会话标识，有历史时递增代数并记录待交接（`DividerMessageID` 为空），空白会话无需交接。第一次实际生成前置同一受众最近 200 条已完成、脱敏的真实消息（背景段最多 96 KiB UTF-8；CLI 参数预算可进一步截断），成功落库后消费交接，失败或停止保留。管理员保存不修改任何在途轮次；下一次认领才切换，旧回复按认领时的代数完成，不污染新引擎。后台个人记忆整理优先从来源会话解析目标，临时轮次不修改来源会话、不参与会话交接。定时任务与业务事件的新会话继承执行派派配置（未设时用平台默认），已有定时会话沿用实际配置和原生历史。
 
 静默切换随会话状态提交产生既有 `session.updated`；不写入 `role=system` / `engine_switch` 分割线消息。既有历史系统消息仍可读取，四端按现有 SSE 工作台增量替换会话，不需要轮询。四端派派信息和输入区分别保留派派资料及对话操作，隐藏派派模型设置、输入框模型标识及历史系统分割线；设备执行设置独立保留。
 
@@ -178,7 +178,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | POST /projects | `{name,description?,context_note?,group_id?,bot_ids?,member_relations?}`；201 Project，名称必填，不生成派派 |
 | POST /projects/bootstrap | 同建项参数；返回 Project 及 `project_id,bot_id,session_id,text` |
 | PATCH /projects/{id} | `{name?,description?,context_note?,group_id?,bot_ids?,link_bot_ids?,unlink_bot_ids?,member_relations?}`；200 Project |
-| DELETE /projects/{id} | 204，标记关联派派记忆中的编号已删除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消 |
+| DELETE /projects/{id} | 204，标记关联派派记忆中的编号已删除，保留派派与会话；有活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；有未完成任务（含计划中）返回 409，需先完成或取消。删除项目后已关闭任务解除关联，保留编号和历史 |
 | GET /projects/{id}/nodes | 用途备注数组 `[{project_id,node_id,node_name,relation_description}]`；不参与设备路由 |
 | PATCH /projects/{id}/nodes/{nodeId} | `{relation_description:"一句话"}`；200 返回备注行，空字符串清空备注，未有关系时 upsert |
 | POST/DELETE /projects/{id}/nodes[/nodeId] | 410 PROJECT_NODES_REMOVED；不提供设备绑定/解绑式路由 |
@@ -190,7 +190,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | GET /bots；GET /bots/{id} | 独立派派：`id,user_id,kind,role_kind,role_type,is_protected,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at,project_relations[]`；旧归属与配置字段不用于执行 |
 | POST /bots | `{description}` 生成名称、简介和初始工作方式；也支持 `{name,summary?,persona?,avatar?,role_type?,project_id?}`；201 `Bot` |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?}`；200 `Bot` |
-| DELETE /bots/{id} | 204；艾拉受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；仍活跃的项目任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
+| DELETE /bots/{id} | 204；艾拉受保护；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话及关系，项目保留 |
 | GET /bots/{id}/memory | `{content,content_hash}` |
 | POST /bots/{id}/memory | `{content}`；追加记忆并返回内容/哈希 |
 | PUT /bots/{id}/memory | `{content,content_hash,confirm:true}`；当前哈希匹配后创建备份 |
@@ -213,9 +213,9 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 ## 项目任务（Task）与动态（Activity）
 
-任务以 `items` 为准，项目是可选关联。闲聊和即时问答不建任务；派工、跨派派协作、主人决策或明确跟踪目标时创建或复用任务。一个会话可以有多个任务，动态按明确归属展示；单次执行结束不改变父任务状态。主人手建任务不会发起对话或派工。
+`items` 是任务权威表，`project_id` 可空。闲聊和即时问答不建任务；派工、跨派派协作、主人决策或明确跟踪目标时创建或复用任务。一个会话可以并行推进多个任务。主人手建任务不发起对话或派工。关联、改挂、解除项目不改变任务编号。
 
-`items.code` 由数据库独立序列全局分配，从 T-001 递增，允许跳号，超过三位不截断；删除、取消、重开均不复用或重编号。以下任务路径的 `{id}` 可用任务 ID 或完整编号（大小写不敏感）。查询及工具以 `task_id` 或 `task_code` 定位，两者同时传必须一致，否则 400。编号须符合 `^[Tt]-[0-9]+$`，保留前导零。
+`items.code` 由数据库序列 `task_number` 全局分配，从 T-001 递增，允许跳号，超过三位不截断；删除、取消、重开均不复用或重编号。以下任务路径的 `{id}` 可用任务 ID 或完整编号（大小写不敏感）。查询及工具以 `task_id` 或 `task_code` 定位，两者同时传必须一致，否则 400。编号须符合 `^[Tt]-[0-9]+$`，保留前导零。
 
 | 方法/路径（均以 /api/v1 开头，需 skiff.access） | 请求和响应 |
 | --- | --- |
@@ -228,9 +228,9 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | POST /tasks/{id}/cancel | 可选 `{summary}`；200 Task，置 canceled 和 closed_at，响应 `has_active_workers` 标识尚在执行的设备动态；不停止设备进程 |
 | POST /tasks/{id}/reopen | 可选 `{summary}`；200 权威 Task（含 `has_active_workers`），将已关闭任务置 doing，已 doing 时幂等返回；保留原任务及动态 |
 
-Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,session_id,session_title,title,description,summary,status,created_at,updated_at,closed_at,activities[]`。未完成状态为 planned（计划中）、todo、doing、needs-you、blocked；已关闭为 done、canceled。任务按更新时间倒序；活动查询不包含已关闭任务，历史可用 status=all/done/canceled。活动包括 `device_run,collaboration,needs_you` 三类，字段为 `id,activity_id,task_id,decision_kind,approval_id,expires_at,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id`；不适用字段为 null。父任务内保留最近 50 条动态。未关联项目时项目三字段为 null。取消后仍可用 status=canceled 查询关联动态及显式 worker 取消接口停止设备。
+Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,session_id,session_title,title,description,summary,status,created_at,updated_at,closed_at,activities[]`。未完成状态为 planned（计划中）、todo、doing、needs-you、blocked；已关闭为 done、canceled。任务按更新时间倒序；默认查询不包含已关闭任务，历史可用 status=all/done/canceled。动态包括 `device_run,collaboration,needs_you` 三类，字段为 `id,activity_id,task_id,decision_kind,approval_id,expires_at,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id`；不适用字段为 null。每个父任务投影最近 50 条动态。未关联项目时项目三字段为 null。取消后仍可用 status=canceled 查询关联动态及显式 worker 取消接口停止设备。
 
-工作台顶层 `tasks[]` 含未关联任务，项目只聚合已关联任务。动态在 `tasks[].activities`，外层 `activities` 为空数组。项目的 `active_tasks[]`、`GET /projects/{id}/active-tasks`、Core 内部接口 `list_project_active_tasks` 维持活跃 Worker 投影兼容。任务、关联动态及相关标签变化触发 `task.updated` 或 `project.updated`，按 SSE 游标补同步。重开任务由现有数据库触发器清空 `closed_at`、刷新 `updated_at` 并恢复活跃投影，可继续挂接新设备执行和协作动态；不重启或停止原设备进程。
+工作台顶层 `tasks[]` 含全部未完成任务，项目只聚合已关联任务。动态在 `tasks[].activities`，外层 `activities` 为空数组。项目的 `active_tasks[]`、`GET /projects/{id}/active-tasks` 和 Core `list_project_active_tasks` 只投影活跃 Worker。任务与动态变更通过 `task.updated` 或 `project.updated` 触发 SSE 增量同步。重开保留原 ID 和动态，清空 `closed_at`；结项、取消或重开都不隐式停止或重启设备进程。
 
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
@@ -238,16 +238,20 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 | create_project_task | `project_code?,title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 排队 |
 | update_project_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status,project_code` 或 `unlink_project:true`；仅负责派派，可将 done/canceled 重开至任一未完成状态，两个终态不能直接互换 |
 | run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时创建任务，不按会话猜测。显式关联 planned 返回 409，须先开始 |
-| send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；`expect_reply?` 默认为 `true`，单向交办传 `false` |
+| send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |
 
-创建和更新（含重开）仅主人工作台直发的有效轮次或保持主人根源的受控协作/设备回执轮次开放；外部连接器、Webhook、定时任务及外部来源的派生轮次无权创建或更新任务。Core 在事务锁内复核授权与归属，父任务与动态的项目不得串扰。任务/项目事件仅 SSE 同步，不重复生成离线推送；消息、确认和执行回执沿用既有推送规则。
+任务写工具（含重开）仅对主人直发或保持主人根源的受控协作、设备回执轮次开放。外部连接器、Webhook、定时任务及外部派生轮次不得调用任务写工具；获准派工或委托时，Core 仍为动态绑定任务，不提升来源权限。任务与项目事件不重复生成离线推送。
 
 ### 会话决策
 
-确认请求从对应消息的 `question_card` 取 `task_id,activity_id`，连同业务选项提交；执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 仅汇总待办，不作为授权或归属依据。
+三类动态共用 `task_id + activity_id`。主人决策取 `session_messages.id`，派派间协作取 `bot_collaborations.id`，设备执行取 `workers.id`。设备执行中的决策有独立消息 ID，不用 Worker ID 代替。客户端从原消息 `question_card` 取两个标识，执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 是权威待办汇总，不是授权或卡片标识。
 
-Codex 挂起时，Runtime 用本轮能力调用内部 `POST /internal/v1/approvals`，只提交操作和目标类别及等待秒数。`question_card.target` 为 `workspace/network/external/skiff`，`engine_name` 来自本轮引擎。审批超时后对话请求返回 HTTP 409 `APPROVAL_EXPIRED`，原消息标为失败并保留超时原因。主人向 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。校验账号、活跃轮次、有效期和卡片，事务提交后唤醒原请求；重复或失效返回 409。消息 `card_status` 从 null 变为 `allowed`、`denied` 或 `expired`，以 `question.updated`、`task.updated` 和会话事件刷新。连接断开、轮次取消或进程重启不恢复授权。
+[activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。提议参数只保存在 Core 私有的 `session_messages.decision_payload`，结算写 `card_status` 并清空载荷。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
+
+带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，只传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
+
+主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。超时将卡片标为 `expired`，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`。断连、停止或重启后不得续用审批。
 
 ## 对话式工作台配置
 
@@ -279,13 +283,13 @@ Core 将最初触发源头 `root_origin` 与当轮 `workspace_write_mode`（`dir
 
 `pais.create` 仅允许系统受保护派派（`bots.kind=secretary` / `is_protected=true`）在 `plain_chat` 或 `full` 的主人工作台直发写轮次（`root_origin=owner_workbench`、`workspace_write_mode=direct`）调用。Core 在账户事务锁内独立复核身份、授权和活动输入；普通派派、外部 IM、Webhook、项目范围、定时任务、记忆整理、跨派派协作以及转达链统一拒绝（403），运行时同样隐藏工具。艾拉按主人明确描述直接创建；仅角色方向无法确定时追问。
 
-名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。可选已有 `project_id` 必须属于当前账户，创建时关联项目并同步 `MEMORY.md`。与 REST 创建共用 `insertBot`，在本次建档的短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。201 返回新派派的完整结构化 Bot（含 `id,name,summary,persona,role_type,avatar,project_relations`）。既有事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台 change log；客户端通过 SSE 驱动 delta 刷新侧栏，无需额外轮询或数据库迁移。
+名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。可选已有 `project_id` 必须属于当前账户，创建时关联项目并同步 `MEMORY.md`。与 REST 创建共用 `insertBot`，在建档短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。201 返回新派派的完整结构化 Bot（含 `id,name,summary,persona,role_type,avatar,project_relations`）。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台 change log；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 
 ### 配置确认卡
 
-`session_messages.id` 是决策的 `activity_id`，`question_card` 保存 `task_id` 和 `kind`，私有 `decision_payload` 保存待确认参数。`card_status` 是结算结果，同会话可并行多张同类卡。
+配置确认与设备决策、引擎审批使用不同的卡片类型及接口，均须绑定[原决策消息](#会话决策)。
 
-技能修改、删除及关停设备智能体的提议返回 `{status:"needs_you",proposal_id,question_card}`。卡片 `kind="workspace-action"`，`workspace_action={proposal_id,action,target_id,affected_members}`。仅通过 `POST /api/v1/sessions/{id}/workspace-action` 提交 `{task_id,activity_id,proposal_id,choice:"confirm"|"cancel"}`。
+技能修改、删除及关停设备智能体的提议返回 `{status:"needs_you",proposal_id,question_card}`。卡片 `question_card.kind="workspace-action"`，`workspace_action={proposal_id,action,target_id,affected_members}`。仅通过 `POST /api/v1/sessions/{id}/workspace-action` 提交 `{task_id,activity_id,proposal_id,choice:"confirm"|"cancel"}`。
 
 主人确认时在同一事务校验会话、指定卡片及提议、受影响派派/技能版本及设备在途执行，再执行；拒绝只取消；已变化的技能或目标令卡片失效（409 + expired），关停出现新的执行任务则 409 并保留待确认。响应 `{session_id,proposal_id,status:"confirmed"|"canceled"|"expired",text}`。重复确认 409；卡片随消息持久化，失败或重启不会丢失。SSE `question.updated` / `message.created` / `session.updated` 通知补同步，处理后重算 needs_you。四端均使用专用确认卡和端点，提供设备用途备注入口并保留历史卡终态。
 
@@ -340,24 +344,27 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | GET /sessions/{id}/messages | `{items:SessionMessage[],draft_attachments:Attachment[]}` |
 | POST /sessions/{id}/read | 200 BotSession（清未读，保留 needs_you） |
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；200 BotSession |
-| DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；仍活跃的项目任务须先完成或取消，否则 409 |
+| DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
 | POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；空闲且无队列时默认即时生成（兼容 200 `{text,thinking?,session_id,attachments?,messages?,question_card?,execution_route?}`）。忙碌时默认入队，指定 interrupt 则停止旧轮次并优先执行新消息；均返回 202 `{session_id,message_id,queued,session,message}`。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队返回 202；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 可选 `{turn_id,cancel_queued:true}`；turn_id 可指定观测到的活跃轮次以安全重试，轮次已切换时不执行停止；只停止当前生成轮次，默认未执行队列自动续跑；cancel_queued 可一并取消未执行消息、释放附件。不取消设备任务或派派协作。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued}`，无被停止轮次/部分回复时对应 ID 为空字符串 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
-| POST /sessions/{id}/question | 410 PROJECT_BOOTSTRAP_REMOVED；已清理废弃建项确认卡 |
+| POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED`；项目关系确认使用 `/sessions/{id}/project-relation` |
+| POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；已失效返回 409 |
 | POST /sessions/{id}/group-question | GroupInput + `task_id,activity_id,confirm:true`；201 `{session_id,group_id,text}`；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | GET /bots/{id}/execution-route?project_id=&node_id=&engine=&model=&thinking= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
-| POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪 409 带 execution_route 及可改选 options；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
+| POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | POST /bots/{id}/workers | `{task,task_id?,task_code?,project_id?,node_id?,engine?,model?,thinking?,local_path?}`；202 `{worker_id,task_id,user_id,bot_id,project_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
-| GET /workers；GET /workers/{id} | Worker 记录：`user_id,id,bot_id,user_subject,session_id?,message_id?,project_id,node_id,engine,model,thinking,task,local_path,status,log_summary,created_at,updated_at,skills`；`log_summary` 仅保存终态答复或失败原因（最多 8 KiB），运行中为空 |
+| GET /workers；GET /workers/{id} | Worker 记录含 `user_id,id,task_id,bot_id,user_subject,session_id?,message_id?,project_id,node_id,engine,model,thinking,task,local_path,status,log_summary,created_at,updated_at,skills`；`log_summary` 仅保存终态答复或失败原因（最多 8 KiB），运行中为空 |
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令，云端先中止运行，再异步回收运行文件。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers:[{id,status,summary,error,updated_at}]`，状态 queued/running/succeeded/failed/canceled；确认派工后会话 running 直到全部关联 Worker 终态，更新原消息卡并标记未读，广播 worker.updated、session.updated、message.created。已处理确认卡有 `card_status:confirmed|canceled|expired`，未处理为 null；needs_you 由待决事项、关系、建组、执行状态共同派生。消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。已持久化的项目关系提议在失败、复位、重启后仍可确认或取消。前端顺序：待你处理 > 未读 > 进行中 > 已读，前三类不裁减，普通已读只显示 24 小时内活跃会话；历史在派派会话页查看。
+BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers`；设备动态卡含 `id,activity_id,task_id,status,summary,error,updated_at`，执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
-未使用新会话由客户端内存草稿持有，首发复用预生成 ID 和消息幂等键（最多 128 字节），有效附件先准备会话再上传；列表、工作台全量/增量及搜索仅隐藏原始无业务引用的纯空壳，不物理删除。已使用及系统会话保留；详见[会话历史可见性](../docs/okf/data-models/个人工作台与项目模型.md#会话历史可见性)及[附件契约](../docs/okf/data-models/会话附件模型.md)。
+消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。已持久化的项目关系提议在失败、复位、重启后仍可确认或取消。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
+
+未使用新会话由客户端内存草稿持有，首发复用预生成 ID 和消息幂等键（最多 128 字节），有效附件先准备会话再上传；列表、工作台全量/增量及搜索按 `bot_sessions.activated_at IS NOT NULL` 判断可见性。仅由附件激活的会话清空附件后可再次隐藏，不物理删除；详见[会话历史可见性](../docs/okf/data-models/个人工作台与项目模型.md#会话历史可见性)及[附件契约](../docs/okf/data-models/会话附件模型.md)。
 
 前台连发、取消、停止与跨端接入详见 [前台会话排队与打断](../docs/okf/services/前台会话排队与打断.md)。入队、认领、取消和停止均沿用 session.updated/message.created 事件的权威增量同步；`chat.stream.end` 状态 canceled 只结束对应轮次，不影响新轮次。
 
@@ -405,7 +412,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | GET/POST /skills；GET/PATCH/DELETE /skills/{id} | Skill：`id,skill_id,user_id,name,description,scope,builtin,recommended_roles,tags,version,content_hash,source_type,source_ref,created_at`。POST name 必填，content 或 source_ref 二选一；scope bot/worker/both，PATCH 元信息或来源/正文；DELETE 已挂载时需 ?confirm=true，409 返回引用 bots |
 | GET /skills/{id}/versions；GET /skills/{id}/versions/{version} | 版本列表（不含正文）/版本记录含 content；source_type manual/external |
 | GET/POST /bots/{id}/skills；DELETE /bots/{id}/skills/{skill} | GET 当前挂载 Skill 列表；POST `{skill_id}`，DELETE 204 |
-| GET/POST /items；GET/PATCH/DELETE /items/{id} | `{id,user_id,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at}`；status todo/doing/needs-you/done/canceled/blocked，PATCH decision/status；DELETE 204 |
+| GET/POST /items；GET/PATCH/DELETE /items/{id} | 读写同一张 `items` 表，含 `id,code,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at`。POST 默认 `todo`；PATCH 提交 `decision` 时必须带匹配的 `task_id,activity_id`，失效返回 409。任务改挂或解绑使用 `PATCH /tasks/{id}`。DELETE 成功 204 |
 | GET/POST /bots/{id}/connectors | 查询或创建派派名下的飞书、企业微信、Webhook 连接器 |
 | PATCH/DELETE /bots/{id}/connectors/{connectorId} | 修改设置或删除连接器 |
 | GET /bots/{id}/connectors/{connectorId}/status | 当前状态、最近测试时间与结果 |
@@ -481,7 +488,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 - `GET /ws/node`：Bearer 认证，首消息 `{type:"register",user_id,node_id,name,engines:string[],detected_engines:string[],capabilities:{device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities}}`。user_id 必须与认证一致；响应 registered（user_id,node_id），heartbeat、dispatch（job）、retire_skill；Worker worker_running/worker_result、transfer_signal/transfer_status、terminal_*、desktop_* 详见 [协议结构](../packages/protocol/protocol.go)。注册与心跳的 detected_engines 是本机实时探测的五类外部引擎，`agent_probes:[{engine,found,runnable,reason?}]` 区分安装与执行适配器就绪（Agy/ZCode 须有本机审核过的参数），engines 是已启用且配置的执行能力；不自动写入手动 Agent 表。
 - 按需扫描：个人电脑注册声明 `probe_agents_supported: true`；Core 向当前连接发送 `probe_agents_request`，按 32 位小写十六进制 `request_id` 等待 `probe_agents_result`，15 秒超时。成功结果需含 `detected_engines` 和 `agent_probes`（显式空数组表示无结果）；完整探测清单为权威，清洗后按连接代次、归属及消息顺序更新，不改变启用开关或云电脑管控。未匹配/过期的结果不落库，不传本机路径、命令参数或凭据。
-- Worker 生命周期：节点启动执行发送 `worker_running`（仅 Worker ID），15 秒心跳附带 `active_worker_ids`（空数组表示当前无活跃 Worker，省略表示未声明活跃集）；服务端仅更新当前账户、节点及连接代次的运行记录存活时间。任务结束发送 `worker_result`（Worker ID、终态及 `log` 精炼摘要），服务端将摘要写入 `log_summary`；空成功摘要收敛为 failed。执行过程、工具调用与 stdout/stderr 留在节点本地，过程帧不落库、不广播。
+- Worker 生命周期：节点启动执行发送 `worker_running`（Worker ID，续跑附命令和决定 ID），15 秒心跳附带 `active_worker_ids`（空数组表示当前无活跃 Worker，省略表示未声明活跃集）；服务端仅更新当前账户、节点及连接代次的运行记录存活时间。任务结束发送 `worker_result`（Worker ID、终态及 `log` 精炼摘要），服务端将摘要写入 `log_summary`；空成功摘要收敛为 failed。执行过程、工具调用与 stdout/stderr 留在节点本地，过程帧不落库、不广播。
 - 按需实时进展：有 `worker_live_progress_supported` 注册能力且在线的在途 Worker 通过 `worker_progress_read` / `worker_progress_result` 按 RequestID 和 Worker ID 关联，5 秒内读取单次有界快照。成功返回 `live_source=node_live` 与 `live_progress`；离线、未声明能力、超时或节点无记录返回 `live_source=database`、当前状态、`log_summary` 和 `live_note`。终态直接读取数据库，不请求节点；响应前重新校验归属和终态。快照不写数据库、不发 SSE，不触发任务派发、续跑或取消。
 - Worker 续跑与取消：物理节点的 `worker_resume` / `worker_cancel` 携带顶层 `command_id`、`decision_id` 和 `worker_id`。当前节点持久接单后返回匹配的 `worker_command_ack`，确认送达并剥离载荷；实际执行由 `worker_running` 或 `worker_question` 确认。断线或服务重启保留未开工续跑，已开工任务收敛为失败。重连先通过 `worker_reconcile` 对账本地排队命令（每批最多 256 项），服务端回 `worker_reconcile_result`，逐项返回 `proceed`（可继续）、`canceled`（已取消）或 `drop`（不再执行）；未 ACK 的有效续跑及取消命令仍会补投。
 - 云节点与普通电脑共用派单、决策、取消及重连协议。节点支持进度消息时上报准备技能、启动和生成结果三个阶段。云端终态与删除动作登记清理请求，收到节点确认后移除请求。
@@ -491,7 +498,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ## 工作台事件广播与通知流（四端共用）
 
-独立 Go 进程 `skiff-notification` 在内网监听 :8080，通过 network-base Gateway 的独立路由 `GET /notifications/stream` 对外服务，健康检查为容器内 `GET /healthz`（Redis 订阅和 PostgreSQL 均就绪才返回 200）。`skiff-server` 持有业务事实；PostgreSQL AFTER trigger 将精简变更信封与业务写入放在同一事务，回滚不产生广播；outbox 分发器以 Redis Pub/Sub 频道 `skiff:workspace-events:v1` 发布已提交事件，成功后移除 outbox 行，错误重试。发布成功但删除前崩溃可能重发同一 ID。通知服务每实例一个 Redis 订阅，按精确 user_id 广播到该用户的每个 SSE 连接，慢客户端队列满会断开重同步。Redis 不保存可供客户端回放的历史。基线 `001_initial.sql` 定义的触发器在 outbox 插入时同事务写入精简 `workspace_change_log`，独立保留增量对账索引；不包含正文、凭据或完整事件载荷。
+独立 Go 进程 `skiff-notification` 在内网监听 :8080，通过 network-base Gateway 的独立路由 `GET /notifications/stream` 对外服务，健康检查为容器内 `GET /healthz`（Redis 订阅和 PostgreSQL 均就绪才返回 200）。`skiff-server` 持有业务事实；Core 与 PostgreSQL 投影触发器在业务事务中写入精简变更信封，回滚不产生广播；outbox 分发器以 Redis Pub/Sub 频道 `skiff:workspace-events:v1` 发布已提交事件，成功后移除 outbox 行，错误重试。发布成功但删除前崩溃可能重发同一 ID。通知服务每实例一个 Redis 订阅，按精确 user_id 广播到该用户的每个 SSE 连接，慢客户端队列满会断开重同步。Redis 不保存可供客户端回放的历史。基线 `001_initial.sql` 定义的触发器在 outbox 插入时同事务写入精简 `workspace_change_log`，独立保留增量对账索引；不包含正文、凭据或完整事件载荷。
 
 **协议（SSE v1）**
 
@@ -545,7 +552,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role（不广播正文） |
 | attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话与云空间 |
 | cloud_storage.updated | workspace | 会话/派派/项目运行文件清理完成；重新读取云空间快照 |
-| question.updated | session / item | 提问等待、确认或状态变化；通过会话或事项重新读取 |
+| question.updated | session / item | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新；事项事件按事项重新读取 |
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |
 | worker.updated / item.updated / skill.updated / connector.updated | worker / item / skill / connector | 工作台其他持久变更 |
 

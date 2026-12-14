@@ -23,9 +23,9 @@ sources:
   - id: avatars
     resource: "本仓库 deploy/dev/web.Dockerfile、server/Dockerfile、packages/flat-avatars/verify-assets.mjs、server/avatar_files.go"
     title: "头像资产构建、完整性校验与启动初始化"
-  - id: collaboration-upgrade
-    resource: "本仓库 server/migrations/001_initial.sql"
-    title: "协作回执、会话恢复和记忆请求的单基线升级"
+  - id: baseline
+    resource: "本仓库 server/migrations/001_initial.sql、server/main.go、deploy/dev/docker-compose.yml"
+    title: "数据库基线、校验和与 Core 启动条件"
   - id: beta-smoke
     resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
     title: "正式网关核心链路定向验收"
@@ -34,10 +34,10 @@ sources:
     title: "新包推送配置与切换窗口"
   - id: uploads
     resource: "本仓库 server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"
-    title: "上传偏好迁移和云节点内部访问"
+    title: "上传偏好和云节点内部访问"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-13T10:37:50Z"
+  at: "2026-12-14T16:50:02Z"
 ---
 
 # 部署形态与路由
@@ -91,7 +91,7 @@ Core 与派派运行时共享 `bot-workspaces`。云电脑编排器独占 `worke
 
 # 部署与巡检入口
 
-新库使用 `001_initial.sql`，核对基线摘要后切换 Core 并重新生成网关合同。云端 Codex 默认 `prompt`，配置见[部署手册](../../../deploy/dev/README.md#单基线数据库)。[^uploads]
+`skiff-migrate` 在事务内应用唯一基线 `001_initial.sql`，按文件名与 `schema_migrations.checksum` 校验已登记版本。摘要不符即停止，禁止手改校验和、清空持久卷或影响同机其他业务。备份、停写、合同生成和恢复步骤见[部署手册](../../../deploy/dev/README.md#单基线数据库)。[^baseline][^dev]
 
 联动更新云节点与 Core，保持 `CLOUD_NODE_SECRET` 一致，仅在内部网络开放编排器 8091。确认 [账号容器](../services/设备节点与Agent执行器.md#上传目录)可读上传路径、工作台返回接收设备、`cloud_storage.updated` 刷新 Worker 用量。[^uploads]
 
@@ -99,7 +99,7 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 仅更新派派协作公开客户端策略时，`python3 deploy/dev/render.py --public-clients` 输出公开注册 JSON；使用临时只读挂载运行 `identity-bootstrap up`（`--no-deps`，禁用 confidential-client 与初始管理员 bootstrap），无需重启 Identity 或改写密钥文件。既有登录按原授权期限，新登录才应用新策略。[^dev]
 
-每次升级须在同一事务内校验来源并登记目标版本。禁止手改校验和、清空持久卷或影响同机其他业务。[^dev]
+云端 Codex 默认 `prompt`。`full_auto` 仅影响引擎审批，不替主人确认业务操作；变更模式须重建 Runtime 容器。见[交互审批](../../../runtime/bot-runtime/README.md#交互审批)。[^baseline]
 
 用户头像工作负载由完整 `render.py` 注册配置生成（私有文件 workload 与独立只读目录 workload），已有库按 [部署手册](../../../deploy/dev/README.md#单基线数据库) 执行幂等 bootstrap，保留文件服务及 Identity 的既有账号权限。[^dev]
 
@@ -107,7 +107,7 @@ Web 与 Core Docker 构建以仓库根目录为 context：Web 将 `apps/web/`、
 
 完整部署命令、镜像导入与开户方式见 [deploy/dev/README.md](../../../deploy/dev/README.md)。日常巡检核对 `skiff-dev` 容器健康、公开端口纠偏、相对跳转和多站点隔离、`/__gateway/readyz`、`/login/`、`/account/`、`/operations/`（含「消息推送」及派派协作「云存储」「推荐技能」「云端智能体」三页及 7 项初始化种子技能）、`/` 与 `/callback` 静默 SSO、25 张受保护 PNG 头像初始化与派派规范 ID 回填及平台默认对话引擎、默认执行模型与 5 GiB 配额生效状态。
 
-[^collaboration-upgrade]: `server/migrations/001_initial.sql`。
+[^baseline]: `server/main.go` 的迁移事务、`server/migrations/001_initial.sql` 与 `deploy/dev/docker-compose.yml` 中的服务依赖及审批配置。
 [^dev]: `deploy/dev/public_config.py`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/user_avatar_env.py`、`deploy/dev/docker-compose.yml`、`deploy/dev/render.py`、`deploy/dev/nginx.conf.tmpl`、`deploy/dev/up.sh`、`deploy/dev/web.Dockerfile`、`apps/web/src/operations/`、`deploy/dev/register_user.py`。
 [^probe]: `handleAdminSession`、Nginx `auth_request` 及 Gateway 系统路由白名单。
 [^web]: `apps/web/src/api/auth.ts`、`apps/web/src/api/remote.ts`、`apps/web/src/components/WorkspaceDialogs.tsx`、`apps/web/src/components/AccountCenter.tsx`、`apps/web/public/sw.js`、`apps/web/vite.config.ts`。

@@ -22,14 +22,14 @@ sources:
     title: "内部上传服务与挂载边界"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-13T10:37:50Z"
+  at: "2026-12-14T16:50:02Z"
 ---
 
 # 本机服务栈（`skiff-local`）
 
 准备 Docker Compose v2、BuildKit 和 Python 3。`platform/` 内置 Identity、gateway、file-platform、event-platform/tools、push-platform。部署只需本仓及公开依赖；`NETWORK_BASE_DIR` 可选。维护者用 `python3 scripts/sync-platform-base.py --source /path/to/network-base` 从已提交快照单向更新，`--check` 离线扫描。[^snapshot]
 
-派派协作（PaiCo）本机运行 `./deploy/local/up.sh` 自动生成配置并启动完整的 `skiff-local` 本地 Docker 服务栈：[^deploy]
+执行 `./deploy/local/up.sh` 生成配置并启动 `skiff-local`。`skiff-migrate` 成功校验数据库基线后才启动 Core。云端 Codex 默认逐次审批，配置见[交互审批](../../../runtime/bot-runtime/README.md#交互审批)。[^deploy]
 
 - **工作台**：`edge-nginx` 统一接入，`skiff-web` 提供[工作台](http://127.0.0.1:28130/)、登录、账号中心与[管理后台](http://127.0.0.1:28130/operations/)。验证码见[本机收件箱](http://127.0.0.1:28135/)。本机 `render.py` 配置的 OAuth2 闲置期限为 `skiff-client` 12 小时、`skiff-local-cli` 30 天。[^deploy]
 - **后台准入**：管理员先登录工作台，从「账号中心 → 管理后台」进入。`/operations`、`/skiff/operations` 及子路径先验证 SSO。访客、普通及禁用账号直接收到 HTTP 404，不跳转。[^deploy]
@@ -49,7 +49,7 @@ Core 通过内部网络调用 `http://skiff-cloud-node:8091/internal/cloud-uploa
 
 # 账号开通与云端空间
 
-管理员执行 `python3 deploy/local/register_user.py user@skiff.test --name "User"`，脚本通过 `identity-account-frontend` 登录引导管理员 `admin@skiff.test` 并调用 `POST /admin/users`，重复开户为幂等成功。用户登录使用 `login.py <email> --output <token-file>`；验收脚本先预注册测试账号。默认每用户 5 GiB 云空间，`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 仅在首次初始化生效，后续在运维台按全局或用户调整。[^deploy]
+管理员执行 `python3 deploy/local/register_user.py user@skiff.test --name "User"`，脚本使用客户端 ID `identity-account-frontend` 登录引导管理员 `admin@skiff.test` 并调用 `POST /admin/users`，重复开户为幂等成功。用户登录使用 `login.py <email> --output <token-file>`；验收脚本先预注册测试账号。默认每用户 5 GiB 云空间，`SKIFF_DEFAULT_CLOUD_STORAGE_QUOTA_BYTES` 仅在首次初始化生效，后续在运维台按全局或用户调整。[^deploy]
 
 # 标准验收命令
 
@@ -67,7 +67,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 # 3. 运行全链路端到端验收脚本
 python3 deploy/local/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员开户、合并计量及配额拦截（隔离测试用户）
 python3 deploy/local/verify.py               # 身份隔离、建项/建组、路由、协作、Skill 与系统头像
-python3 deploy/local/verify_sessions.py      # 4 级会话排序、已读/状态复位与防卡死
+python3 deploy/local/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
 python3 deploy/local/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
 python3 deploy/local/verify_notifications.py # 跨客户端实时 SSE 推送、用户隔离与节点硬删重登
 python3 deploy/local/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
@@ -85,6 +85,7 @@ API 验收可执行 `python3 deploy/local/verify_all.py` 共享本机管理员�
 
 本机推送服务使用独立 push 角色、数据库和持久加密密钥；`/operations/#push-panel` 配证书，与 [dev 部署](dev服务器部署与统一登录.md) 使用相同推送接口和安全边界。[^deploy]
 
+[^snapshot]: `scripts/sync-platform-base.py`、`platform/SYNC_MANIFEST.json`、`deploy/build-platform.sh` 和 `apps/web/src/operations/IdentityPage.tsx`。
 [^deploy]: `deploy/local/render.py`、`deploy/local/nginx.conf`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`deploy/local/verify*.py`、`deploy/local/register_user.py`。
 [^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`deploy/local/verify.py`。
 

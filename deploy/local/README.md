@@ -12,7 +12,7 @@ Core 通过 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 云端 CLI 需要出站代理时，启动前导出 `SKIFF_OUTBOUND_PROXY`，使用运行时和用户容器均可访问的地址。未设置时分别沿用 `HTTP_PROXY`、`HTTPS_PROXY`；`ALL_PROXY` 独立透传。默认绕过内部服务和回环地址；如用 `SKIFF_OUTBOUND_NO_PROXY` 覆盖，请保留 `skiff-server` 和回环地址。代理配置对任务进程可见，请勿包含凭据。
 
-数据库新库由 `skiff-migrate` 应用单一校验基线；既有库先核对基线摘要。云端 Codex 默认 `CLOUD_CLI_APPROVAL_MODE=prompt`、`CLOUD_CLI_APPROVAL_SECONDS=150`；改为 `full_auto` 后重建 Runtime 容器。
+数据库新库由 `skiff-migrate` 应用单一校验基线；既有库先核对基线摘要。云端 Codex 默认 `CLOUD_CLI_APPROVAL_MODE=prompt`、`CLOUD_CLI_APPROVAL_SECONDS=150`；切换 `full_auto` 后重建 Runtime 容器。引擎审批不替代业务确认，过期请求须重新发起。见[交互审批](../../runtime/bot-runtime/README.md#交互审批)。
 
 ## 业务事实与 JetStream
 
@@ -23,7 +23,7 @@ python3 deploy/local/verify.py --event-contract
 python3 deploy/events/verify.py --race
 ```
 
-第二条命令创建独立随机 Compose 项目，只绑定回环临时端口。需要 Docker、Go、可读取旧基线的 Git 历史；验证 PG16 双次升级、真实 Broker 投递、事务回滚、重放幂等、停机恢复与 Core 回归后清理测试容器和卷。不会连接既有 local/dev 数据库。
+第一条命令离线检查事件契约。第二条需要 Docker 和 Go，创建独立 Compose 项目并使用回环端口，在新库执行迁移，两次初始化事件服务，验证 Broker 投递与恢复，再运行 Core 竞态测试。结束时只清理该测试项目的资源，不连接既有 local/dev 数据库。
 
 ## 连发排队、停止与打断验收
 

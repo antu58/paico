@@ -34,7 +34,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-13T10:37:50Z"
+  at: "2026-12-14T16:53:27Z"
 ---
 
 # 节点体系与生命周期
@@ -64,13 +64,13 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 主人在四端的云电脑、桌面电脑或服务器详情查看 `nodes[].tools`。GitHub 按已登录（显示账号）、未登录、未安装区分。实体电脑以 `gh auth status` 为准，Git 全局用户名只补充已验证的登录；扫描不读取凭据文件。工具不作为派派、Webhook 或 IM 操作开放。[^device-tools]
 
-统一入口 `/api/v1/nodes/{node_id}/tools`，云电脑用 `cloud`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，离开时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
+统一入口 `/api/v1/nodes/{node_id}/tools`，云电脑用 `cloud`。登录从 `POST /github/login/start` 开始，短时查询 `GET /login/{session_id}`。客户端只在弹窗中接收官方授权链接和设备码，浏览器授权返回前台后补查原会话，确认成功自动关闭弹窗并刷新工具状态；主动取消时 `POST /login/{session_id}/cancel`，会话 5 分钟超时。GitHub 不接收回调输入。确认退出调用 `DELETE /github`。工作台以 `node.updated` 补同步，数据库仅保存公开工具快照，不保留挑战。[^device-tools][^notify]
 
 实体电脑由节点经当前连接运行固定命令；云电脑由 Runtime 按账号隔离登录，原子发布 `github/`，退出清空本账号配置。Git 使用 gh 凭据助手；云电脑提交身份为用户名和 noreply 邮箱。账号容器只读挂载本用户工具子目录，工具配置不随执行记录持久化。[^device-tools][^container]
 
 ## 对话式设备配置
 
-主人直发轮次可用 devices.rename 更改设备别名，devices.set_defaults 切换后续任务的默认执行引擎及模型、思考档位。devices.disable_agent 在同一账户事务拒绝云电脑管理员管控开关及仍有 queued/running/waiting_user 任务的智能体；否则向会话发确认卡，主人确认时再次检查活跃任务并关闭。不会停止在途执行。详情见[工作台配置](云端大脑与调度服务.md#对话式工作台配置与自治)。[^devices]
+主人直发可用 `devices.rename` 设置别名，并用 `devices.set_defaults`（Core `set_device_defaults`）配置个人电脑或服务器后续执行的引擎、模型和思考档位。云电脑拒绝该配置（409 `CLOUD_AGENT_ADMIN_MANAGED`），按[云端执行选择](云端模型与受控登录.md)派工。`devices.disable_agent` 拒绝云电脑和仍有 `queued/running/waiting_user` 执行的智能体；其他情况须经[工作台配置卡](云端大脑与调度服务.md#对话式工作台配置与自治)确认，并再次检查在途执行。[^devices]
 
 ## 设备别名
 
@@ -129,18 +129,20 @@ Core 独立于自身操作系统验证设备绝对路径的语法（包含 Windo
 
 # Worker 生命周期、挂起决策与结果
 
+Worker 是任务下的一条 `device_run` 动态，`activity_id` 为 Worker ID；结束执行不自动关闭父任务。`worker-decision` 是另一条动态，确认时向 `POST /api/v1/sessions/{id}/worker-decision` 提交原卡的 `task_id`、`activity_id`（消息 ID）、`worker_id`、`question_id`、`option_id` 和可选 `custom_input`。Core 校验设备归属与当前待决问题。该续跑协议独立于[云端实时审批](云端大脑与调度服务.md#云端实时审批)。[^devices]
+
 Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端通过以下生命周期消息和 15 秒节点心跳感知 Worker 状态：[^devices][^runner]
 
 | 消息 | 契约 |
 | --- | --- |
 | `worker_running` | Worker ID（续跑开工时附带 `command_id`/`decision_id`），标志着任务已从排队真正开始执行并写入服务端 `started_at` |
 | `worker_question` | 固定结构化权限或决策挂起请求（`kind=permission/decision`、`title`、`summary`、`guide?`、`blocked_path?`、`options`、`allow_custom_input?`、`session_ref?`），`node-runner` 在工具/输出层逐行检测未解决的真实系统权限错误（`Operation not permitted`/`EACCES`/`Permission denied`/`Read-only file system`；内置文件护栏拒绝与成功摘要引用错误文本均不发权限卡；有未解决的结构化工具失败或真实失败证据才转为权限卡片）；服务端发卡前校验 32 轮上限后写入原会话 `worker-decision` 卡片并置 `waiting_user` |
-| `worker_resume` / `worker_cancel` / `worker_command_ack` / `worker_reconcile` | 用户在原会话点选待决卡或通过 `POST /api/v1/workers/{id}/cancel` 取消排队/运行/待决任务后，服务端同事务写入 `worker_commands`（含外键级联清理与 `started_at`）并推送节点；节点先持久化接单再回 `worker_command_ack`，服务端收到当前代次合法 ACK 后标记 `delivered_at` 并剥离载荷。断线或服务重启豁免尚未开工（`started_at IS NULL`）的排队续跑，节点重连后先发 `worker_reconcile` 按命令与决定 ID 对账，仅收到 `worker_reconcile_result` 的 `proceed` 才执行，收到 `canceled`/`drop` 立即丢弃，保证双端按命令及决定 ID 对账；已开工期间进程崩溃则明确回报中断而不盲目重跑 |
+| `worker_resume` / `worker_cancel` / `worker_command_ack` / `worker_reconcile` | 用户在原会话点选待决卡或通过 `POST /api/v1/workers/{id}/cancel` 取消排队/运行/待决任务后，服务端在同一事务写入 `worker_commands`（含外键级联清理与 `started_at`），提交后推送节点；节点先持久化接单再回 `worker_command_ack`，服务端收到当前代次合法 ACK 后标记 `delivered_at` 并剥离载荷。断线或服务重启豁免尚未开工（`started_at IS NULL`）的排队续跑，节点重连后先发 `worker_reconcile` 按命令与决定 ID 对账，仅收到 `worker_reconcile_result` 的 `proceed` 才执行，收到 `canceled`/`drop` 立即丢弃，保证双端按命令及决定 ID 对账；已开工期间进程崩溃则明确回报中断而不盲目重跑 |
 | `heartbeat` | `active_worker_ids`：当前活跃 Worker ID 集合（含排队中与等待用户确认中的任务）；空数组表示空闲 |
 | `worker_result` | Worker ID、`succeeded` / `failed` / `canceled` 终态与精炼结果摘要（服务端统一拦截任何空答复伪报 `succeeded` 并收敛为 `failed`）；REST `log_summary` 在终态保存答复或失败原因（最多 8 KiB） |
 | `worker_progress_read` / `worker_progress_result` | 支持方注册声明 `worker_live_progress_supported=true`。服务端按需读取，通过顶层 RequestID 与 Worker ID 匹配回复；节点独立短协程读取内存快照。 |
 
-服务端按账户、节点和连接代次刷新运行记录。连续明确心跳均缺少该 Worker 且距离最后活动满 45 秒，或节点心跳中断 45 秒、连接断开或换代时，未结束任务收敛为失败并触发 `worker.updated`。节点侧仅从结构化最终答复提取文本，过滤已知凭据和常见凭据格式；失败只回传简短原因。
+服务端按账户、节点和连接代次刷新运行记录。连续明确心跳均缺少该 Worker 且距离最后活动满 45 秒，或节点心跳中断 45 秒、连接断开或换代时，除受重连对账保护的未开工续跑外，未结束执行收敛为失败并触发 `worker.updated`。节点侧仅从结构化最终答复提取文本，过滤已知凭据和常见凭据格式；失败只回传简短原因。
 
 ## 按需查看实时进展
 
@@ -183,9 +185,9 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 - 原生移动端实现相同 WS 与 DataChannel 契约、自动保存和提醒，iOS 保存到系统「文件」可见的 App Documents（也可选择授权目录），Android 使用公共 Downloads/Skiff 或 SAF 授权目录；系统挂起应用时不保证持续接收。
 
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
-[^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
+[^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/activity_transitions.go`、`server/workspace_config.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
 [^container]: `node-runner/user_container.go`、`node-runner/container_turn.go`、`node-runner/shared_workspace.go`、`node-runner/user-sandbox.Dockerfile`、`node-runner/user_container_test.go`。
-[^runner]: `node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`node-runner/worker_summary.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
+[^runner]: `node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
 [^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。

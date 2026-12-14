@@ -48,9 +48,9 @@ Core 使用 `BOT_RUNTIME_URL` 和 `BOT_RUNTIME_SECRET` 访问派派运行时，�
 
 ## 单基线数据库
 
-新库由 `skiff-migrate` 应用唯一基线。变更前备份并验证恢复，停止写入；比对数据库记录与 `sha256sum server/migrations/001_initial.sql`，构建配套镜像，经 `skiff-migrate` 校验基线，`render.py --contract` 重新生成网关合同，再运行 `up.sh`。脚本仅在同一 Compose 项目中移除孤立容器，保留各持久卷，禁止 `down -v`。检查 Gateway、Core、资源、派派运行时、云节点及独立通知服务健康，验证云电脑上线、两类空间计量、会话原地切换及主人 `GET /api/v1/me/memory-upkeep`（全局开关、周期、冷却和压力阈值见 [Core 记忆契约](../../server/README.md#派派个人记忆)）。
+新库由 `skiff-migrate` 应用唯一基线。变更前备份并验证恢复，停止写入；比对数据库记录与 `sha256sum server/migrations/001_initial.sql`，构建配套镜像，经 `skiff-migrate` 校验基线（摘要不符立即停止，禁止手改校验和），`render.py --contract` 重新生成网关合同，再运行 `up.sh`。脚本仅在同一 Compose 项目中移除孤立容器，保留各持久卷，禁止 `down -v`。检查 Gateway、Core、资源、派派运行时、云节点及独立通知服务健康，验证云电脑上线、两类空间计量、会话原地切换及主人 `GET /api/v1/me/memory-upkeep`（全局开关、周期、冷却和压力阈值见 [Core 记忆契约](../../server/README.md#派派个人记忆)）。
 
-云端 Codex 审批默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`。验证后可设为 `full_auto` 并重建 Runtime 容器；业务确认仍由主人决定。
+云端 Codex 审批默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`。验证后可设为 `full_auto` 并重建 Runtime 容器；业务确认仍由主人决定。过期审批不能恢复，需重新发起。见[交互审批](../../runtime/bot-runtime/README.md#交互审批)。
 
 需要回滚时重新停写，恢复同一备份点的数据库、工作区、镜像、密钥及合同；基线与服务版本必须配套。
 

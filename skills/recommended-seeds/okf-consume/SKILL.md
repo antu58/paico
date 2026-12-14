@@ -55,7 +55,7 @@ metadata:
 1. 只把 Frontmatter 含非空 `type` 的 `.md` 当作概念；跳过 `index.md`、`log.md`、无 `type` 的文件以及 `.` 开头的隐藏路径。
 2. 先看 Frontmatter：`type`、`title`、`description`、`resource`、`tags` 以及来源/可信/状态/保鲜字段。
 3. 再读正文及相关链接（如依赖服务、关联表、策略或计算文档）。
-4. 按 [references/trust.md](references/trust.md#路径解析) 解析链接与路径字段；禁止读取解析到知识包根目录之外的本地文件；断链视为知识缺失，不作为报错中止。
+4. 按 [路径解析](references/trust.md#路径解析6) 解析链接与路径字段；禁止读取解析到知识包根目录之外的本地文件；断链视为知识缺失，不作为报错中止。
 
 ### 4. 评估可信度、状态与时效
 
@@ -89,7 +89,7 @@ metadata:
 1. 加载 `runtime`、`parameters`、`executor`、`attester` 及计算逻辑（`computation` 字段指向的文件，或 `# Computation` / `# 计算逻辑` 章节内首个代码块）；缺失则声明不可核验。
 2. 仅填声明参数（必填参数不明时询问用户），严禁修改计算逻辑或追加筛选条件。
 3. 严格按 `executor.resource` 执行并收集 `executor.receipt`，再运行 `attester.resource` 获取 `{ ok, reason }` 判定。
-4. 严格遵守 [references/trust.md](references/trust.md#可核验计算闸门)：
+4. 严格遵守 [可核验计算闸门](references/trust.md#可核验计算闸门102--105)：
    - 校验未通过：禁止以任何形式展示计算结果，只输出失败原因；
    - 缺少 `runtime` 或 `attester`：绝不能称结果已核验（标为 `not attested`）；
    - 无法执行（如缺凭据/缺执行器）：展示绑定参数后的计算语句并说明未执行、`not attested`；

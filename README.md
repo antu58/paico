@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/d7915512-2bca-4181-a2a2-c8fc6f46c036
 
 - **A team of specialists.** Give each Pai a distinct role and its own conversations. Equip it with recommended skills or ones you write yourself.
 - **Shared projects, lasting memory.** Pais working on the same project share its context. Each Pai also remembers your preferences and working habits across projects through its own long-term memory.
-- **Async handoffs, decisions in your hands.** Pais delegate work to one another and report back in the original conversation. The **Needs you** view surfaces requests that require your approval or decision.
+- **[Tasks and activities](./docs/okf/data-models/个人工作台与项目模型.md#项目任务与动态).** Start without a project and link, move, or unlink the task later. Its number (e.g. `T-001`) stays the same. Track handoffs, device runs, and decisions together. Answer each request in the original conversation.
 - **The right machine for each job.** Use a single workspace to run tasks locally on your Mac, compute-intensive jobs on a GPU workstation, and server-side tasks on Linux. Access conversation attachments across clients and send files directly to connected computers and mobile devices.
 - **Separate models for chat and execution.** Install and sign in to any of eight supported CLIs: Codex, Claude Code, Gemini CLI, Agy, ZCode, GitHub Copilot CLI, Cursor CLI, and Kimi Code CLI. Run jobs on the isolated cloud computer included with your account or on your own machine.
 - **One workspace across platforms.** Pick up conversations, projects, and approvals on the web (including PWA), desktop (Electron), iOS/iPadOS, or Android. Connect a Pai to Feishu, WeCom, or a webhook, and schedule one-off or recurring tasks.

@@ -13,9 +13,13 @@
 ## 常用功能
 
 - 搜索消息并回到原会话，连续发送消息或停止生成。
-- 在项目里查看任务和设备动态，在「需要你」处理确认请求。
+- 在项目页新建个人任务，关联、更换或解除项目；查看动态并在原会话逐卡确认。
 - 分别选择对话和云电脑执行模型，查看在线电脑的可用工具。
 - 发送图片、选择收文件的电脑，或在「文件」App 中打开收到的文件。
+
+## 工作台数据
+
+`AppState` 通过 [WorkspaceRepository](Skiff/WorkspaceRepository.swift) 访问当前账号数据。[RemoteWorkspaceRepository](Skiff/RemoteWorkspaceRepository.swift) 处理真实请求；[PreviewRepository](Skiff/PreviewRepository.swift) 隔离每次预览的队列与状态，[Fixtures](Skiff/PreviewRepository+Fixtures.swift) 提供示例数据。任务与决策分别见 [AppState+Tasks](Skiff/AppState+Tasks.swift) 和 [AppState+Decisions](Skiff/AppState+Decisions.swift)。
 
 ## 签名与测试
 

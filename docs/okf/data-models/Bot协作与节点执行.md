@@ -1,15 +1,18 @@
 ---
 type: Data Model
 title: "派派协作与节点执行"
-description: "派派之间的协作单、单向交办、原会话回执和设备任务。"
+description: "派派委派与设备执行的任务归属、定向协作、逐卡决策及原会话回执。"
 tags: [派派, Worker, 协作, 会话, MCP]
 sources:
   - id: db
     resource: "https://github.com/antu58/paico/blob/main/server/migrations/001_initial.sql"
-    title: "数据库约束与卡片同步"
+    title: "协作表约束与待决条件"
   - id: api
     resource: "https://github.com/antu58/paico/blob/main/server/bot_collaborations.go"
     title: "所有者协作工具与状态机"
+  - id: transitions
+    resource: "本仓库 server/activity_transitions.go、server/session_pending.go、server/workers.go、server/project_tasks.go、server/active_task_routing.go"
+    title: "任务归属、卡片与待决状态的事务同步"
   - id: queue
     resource: "https://github.com/antu58/paico/blob/main/server/bot_collaboration_queue.go"
     title: "接单执行与会话回执队列"
@@ -24,7 +27,7 @@ sources:
     title: "设备任务按需只读进展查询"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-12T19:55:07Z"
+  at: "2026-12-14T16:45:33Z"
 ---
 
 派派（Pai）是主人可对话的 AI 协作角色，可以向其他派派提问或委托任务，也可以把具体工作交给设备（内部任务记录为 Worker）。设备使用其执行引擎完成任务，复杂任务可使用该引擎原生支持的并行子任务能力，由接单 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -33,7 +36,9 @@ generated:
 
 每单记录所属账号、发起派派和原会话、原卡消息、接单派派和接单会话。新单默认创建独立会话，来源保存为 `source_bot_id` 和 `collaboration_id`。追问或返工引用原单，沿用两端会话及原定向任务 ID；目标任务已完成仍可沿原单继续，不能把同一协作单切换到同会话的其他任务。发送方可带项目编号和前置单，同单链路最多三跳，每个派派仅出现一次。协作单的 `root_origin` 记录最初触发源（owner_workbench、external_im、external_webhook、schedule、memory_upkeep、business_event），多跳不变；不同来源不得跟进已有协作单来提升权限。关联设备任务及后续回执保留可信根源，定向转发记录 source.root_origin。[^db][^api][^origin]
 
-派派先查[项目任务与动态](个人工作台与项目模型.md#项目任务与动态)。相关委派在 `collaborations.send` 指定 `target_task_id`，即使没有运行中的设备也可命中任务来源会话；也可指定 `target_worker_id` 与 `target_session_id`。关联自己的任务时带 `task_code`（如 T-001）或 `task_id`；计划任务须先开始，单次协作完成不结束父任务。服务端核对账号、接单派派、会话、任务与可选项目编号，随后将协作单锚定原会话。无目标的新单仍创建独立接单会话。原会话的前台输入、协作请求和回执在可运行时按顺序共用一个回复轮次。接单派派结合正在进行的设备任务决定继续、补充引导或取消重派。[^api][^queue]
+派派先查[任务与动态](个人工作台与项目模型.md#项目任务与动态)。`collaborations.send` 的 `task_id` 或 `task_code` 指定父任务；`target_task_id` 定位接单派派的原会话，派工间隙也能送达。新单未指定父任务时优先挂到定向任务，否则创建任务。`target_session_id`、`target_worker_id` 与项目条件须指向同一目标。无定向目标时创建独立接单会话。原会话按顺序处理前台输入、协作请求和回执。[^api][^queue][^transitions]
+
+每条动态以 `task_id + activity_id` 定位。派派协作用协作单 ID，设备执行用 Worker ID，主人决策用卡片消息 ID。`syncCollaboration` 与 `syncWorker` 在账号锁和业务事务内更新原卡与会话状态。专用会话随协作单传递待办；共享会话只向上游传递该单所属的待决执行和需回执子单，不把无关卡片算给发起人。[^transitions]
 
 定向请求入队即产生带 `source.kind=collaboration` 的用户消息。来源字段包含 `session_id`、`bot_id`、`bot_name`、`collaboration_id` 和 `channel=session`，可用 `project_id`、`target_task_id`、`worker_id` 定位所选任务。待处理的协作来信由协作单管理，通过协作单撤回。发起方始终保留协作卡。`expect_reply` 新单默认 `true`；仅单向交办或补充任务动态且无需回传时传 `false`。追加时省略沿用原值，显式布尔值可切换；`null` 等同省略。[^db][^api]取消定向单时，服务端仅围绕该单及其下级协作停止所属轮次和设备任务；原会话、既有设备任务与其他来信继续保留。[^db][^api]
 
@@ -70,13 +75,14 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 主人询问进度时，派派先通过 `device_tasks.list` 找到目标任务，再按需查询 `device_tasks.inspect`。本人工作台、获准飞书/企微及接单轮次沿用相同账号、派派归属校验；无关派派及跨账号查询返回 403。成功响应融合 Worker、Task、项目、节点、引擎、状态、待确认卡和节点内存快照（`live_source=node_live`）。终态直接使用数据库结果；在线节点无能力、离线、超时或未找到记录时使用数据库状态与 `log_summary`，附 `live_note` 解释实时数据不可用。派派据实汇报进展，不把长时间静默直接判为卡死，也不因查看进度打断或重派任务。[^live-progress]
 
-服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部只读渠道无权发起协作，获准 IM 与 auto_dispatch Webhook 可按授权委托，但其子链无工作台配置权限。主人直发可请求受控配置；主人根源的跨派派轮次只可自行挂载或移除个人库已有技能，其他写配置工具均被隐藏并拒绝 403；项目任务进展与结项按独立的 Task 写入授权。后台 Worker 和待办卡持续存在时，主人仍可在原会话发普通消息，已存在的待确认项直到显式处理才消失。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
+服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部只读渠道无权发起协作，获准 IM 与 auto_dispatch Webhook 可按授权委托，但其子链无工作台配置权限。主人直发可请求受控配置；主人根源的跨派派轮次只可自行挂载或移除个人库已有技能，其他写配置工具均被隐藏并拒绝 403；任务更新与结项按独立的写入授权。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
 
 # 客户端同步
 
 协作变化产生包含 `expect_reply` 的 `collaboration.updated`，写入同事务变更日志。客户端通过 SSE 触发工作台增量读取，以 `collaborations` 更新卡片和输入框上方的状态胶囊，以 `session_ids` 合并受影响会话。输入区的待确认清单定位本地卡片或转入接单会话。[^db][^api]
 
-[^db]: 唯一终态基线中的 `bot_collaborations`、`bot_collaboration_turns`、会话与事件触发器。
+[^db]: `server/migrations/001_initial.sql` 中的协作表、外键与 `skiff_session_pending`。
+[^transitions]: `server/activity_transitions.go` 和 `server/session_pending.go` 维护状态；`server/workers.go`、`server/project_tasks.go` 与 `server/active_task_routing.go` 校验任务归属。
 [^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/workspace_delta.go`。
 [^queue]: `server/bot_collaboration_queue.go`、`server/collaboration_receipts.go`、`server/collaboration_ownership.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
 [^skills]: `node-runner/worker_skills.go`、`node-runner/shared_host.go`。
