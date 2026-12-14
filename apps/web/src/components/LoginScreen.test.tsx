@@ -152,9 +152,9 @@ describe("direct email login", () => {
     expect(mock.beginLogin).not.toHaveBeenCalled();
   });
   it("keeps the language control below immersive native window controls", async () => {
-    mock.desktop = { isDesktop: true, windowChrome: { platform: "win32", immersive: true, controlsSide: "right", titleBarHeight: 42, insetLeft: 0, insetRight: 140 } };
+    mock.desktop = { isDesktop: true, windowChrome: { platform: "win32", immersive: true, controlsSide: "right", titleBarHeight: 48, insetLeft: 0, insetRight: 140 } };
     await render();
-    expect(host.querySelector(".login-screen.immersive-login")).not.toBeNull();
+    expect(host.querySelector<HTMLElement>(".login-screen.immersive-login")?.style.getPropertyValue("--titlebar-height")).toBe("48px");
     await click("语言");
     expect(host.querySelector(".login-language-menu")).not.toBeNull();
   });

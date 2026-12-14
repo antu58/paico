@@ -1249,7 +1249,7 @@ describe("workspace title bar", () => {
     ["linux", "none", 0, false], ["win32", "right", 0, true],
   ] as const)("keeps the %s desktop rail below the titlebar (%s controls)", async (platform, controlsSide, insetLeft, immersive) => {
     bridge.desktop = {isDesktop:true,hostname:"Local",runnerStatus:async()=>({running:false,configured:false}),
-      windowChrome:{platform,immersive,controlsSide,titleBarHeight:42,insetLeft,insetRight:0,customWindowControls:platform==="win32"},
+      windowChrome:{platform,immersive,controlsSide,titleBarHeight:immersive ? 48 : 42,insetLeft,insetRight:0,customWindowControls:platform==="win32"},
     } as unknown as DesktopBridge;
     localStorage.setItem("skiff.language", "en");
     await render();
@@ -1257,8 +1257,7 @@ describe("workspace title bar", () => {
     const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
     expect(titlebar.dataset.controlsSide).toBe(controlsSide);
     expect(titlebar.style.getPropertyValue("--titlebar-inset-left")).toBe(`${insetLeft}px`);
-    expect(titlebar.parentElement?.getAttribute("data-window-chrome")).toBe(immersive ? "immersive" : null);
-    expect(titlebar.style.getPropertyValue("--native-titlebar-height")).toBe(immersive ? "42px" : "");
+    expect(titlebar.parentElement?.style.getPropertyValue("--titlebar-height")).toBe(immersive ? "48px" : "");
     expect(titlebar.querySelector(".browser-chat-title")).toBeNull();
     expect(host.querySelector(".context-sidebar .sidebar-head h2")?.textContent).toBe("Chats");
     expect(host.querySelector(".context-sidebar .sidebar-head button[aria-label=\"New Pai\"]")).not.toBeNull();
@@ -1529,7 +1528,7 @@ describe("workspace title bar", () => {
   it.each(["darwin", "win32"])("preserves %s window controls and a single chat toolbar at 125% zoom", async platform => {
     const windows = platform === "win32";
     bridge.desktop = {isDesktop: true, hostname: "Local", runnerStatus: async () => ({running:false,configured:false}),
-      windowChrome: {platform, immersive:true, titleBarHeight:42, controlsSide: windows ? "right" : "left",
+      windowChrome: {platform, immersive:true, titleBarHeight:48, controlsSide: windows ? "right" : "left",
         customWindowControls: windows, insetLeft: windows ? 0 : 80, insetRight:0}} as unknown as DesktopBridge;
     await render(624);
     const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
@@ -1540,7 +1539,7 @@ describe("workspace title bar", () => {
   });
   it.each([['left', 'darwin', 80, 0], ['right', 'win32', 0, 0]] as const)("reserves the %s window-controls inset and syncs resolved theme", async (side, platform, left, right) => {
     const setTitleBarTheme = vi.fn().mockResolvedValue(undefined);
-    bridge.desktop = { isDesktop: true, hostname: "Local", runnerStatus: async () => ({running: false, configured: false}), windowChrome: {platform, immersive: true, titleBarHeight: 42, controlsSide: side, customWindowControls: platform === "win32", insetLeft: left, insetRight: right}, setTitleBarTheme } as unknown as DesktopBridge;
+    bridge.desktop = { isDesktop: true, hostname: "Local", runnerStatus: async () => ({running: false, configured: false}), windowChrome: {platform, immersive: true, titleBarHeight: 48, controlsSide: side, customWindowControls: platform === "win32", insetLeft: left, insetRight: right}, setTitleBarTheme } as unknown as DesktopBridge;
     await render();
     const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
     expect(host.querySelector(".bot-workspace > .bot-panel")).not.toBeNull();
@@ -2441,7 +2440,7 @@ describe("custom window controls", () => {
     let maximizeChanged: (value:boolean)=>void = () => {};
     const minimizeWindow = vi.fn(async()=>{}), toggleMaximizeWindow = vi.fn(async()=>true), closeWindow = vi.fn(async()=>{});
     const unlisten = vi.fn();
-    bridge.desktop = {isDesktop:true,hostname:"Mock",runnerStatus:async()=>({running:false,configured:false}),windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:42,customWindowControls:true,insetLeft:0,insetRight:0}, minimizeWindow,toggleMaximizeWindow,closeWindow,isWindowMaximized:async()=>false,onWindowMaximizedChanged:(listener:(value:boolean)=>void)=>{maximizeChanged=listener;return unlisten;}} as unknown as DesktopBridge;
+    bridge.desktop = {isDesktop:true,hostname:"Mock",runnerStatus:async()=>({running:false,configured:false}),windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:48,customWindowControls:true,insetLeft:0,insetRight:0}, minimizeWindow,toggleMaximizeWindow,closeWindow,isWindowMaximized:async()=>false,onWindowMaximizedChanged:(listener:(value:boolean)=>void)=>{maximizeChanged=listener;return unlisten;}} as unknown as DesktopBridge;
     await render();
     const controls = () => host.querySelector(".window-controls")!;
     expect([...controls().querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["最小化","最大化","关闭窗口"]);
@@ -2464,7 +2463,7 @@ describe("custom window controls", () => {
     expect(controls().parentElement).toBe(host.querySelector(".workspace-titlebar-center .workspace-titlebar-actions"));
     act(()=>root.unmount()); expect(unlisten).toHaveBeenCalled();
     root=createRoot(host);
-    bridge.desktop={...bridge.desktop,windowChrome:{platform:"darwin",immersive:true,controlsSide:"left",titleBarHeight:42,customWindowControls:false,insetLeft:80,insetRight:0}} as DesktopBridge;
+    bridge.desktop={...bridge.desktop,windowChrome:{platform:"darwin",immersive:true,controlsSide:"left",titleBarHeight:48,customWindowControls:false,insetLeft:80,insetRight:0}} as DesktopBridge;
     await render();
     expect(controls()).toBeNull();
     act(()=>root.unmount()); root=createRoot(host); bridge.desktop=undefined; await render();

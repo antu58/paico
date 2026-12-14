@@ -14,17 +14,17 @@ const {
 } = require("../dist/window-chrome");
 
 test("macOS uses inset traffic lights and only reserves space on the left", () => {
-  assert.equal(TITLE_BAR_HEIGHT, 42);
+  assert.equal(TITLE_BAR_HEIGHT, 48);
   for (const theme of ["light", "dark"]) {
     assert.deepEqual(windowChromeOptions("darwin", theme), {
       titleBarStyle: "hiddenInset",
-      trafficLightPosition: { x: 14, y: 13 },
+      trafficLightPosition: { x: 14, y: 18 },
     });
   }
   assert.deepEqual(getWindowChrome("darwin"), {
     platform: "darwin",
     immersive: true,
-    titleBarHeight: 42,
+    titleBarHeight: 48,
     controlsSide: "left",
     customWindowControls: false,
     insetLeft: 80,
@@ -41,7 +41,7 @@ test("Windows hides native controls and leaves room for custom renderer controls
   assert.deepEqual(getWindowChrome("win32"), {
     platform: "win32",
     immersive: true,
-    titleBarHeight: 42,
+    titleBarHeight: 48,
     controlsSide: "right",
     customWindowControls: true,
     insetLeft: 0,

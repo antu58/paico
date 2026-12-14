@@ -41,11 +41,32 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
     const chrome = getWindowChrome(process.platform);
     assert.deepEqual(await page.evaluate(() => window.skiffDesktop.windowChrome), chrome);
     assert.equal(await page.evaluate(() => Object.isFrozen(window.skiffDesktop.windowChrome)), true);
-    if (process.platform === "darwin")
-      assert.deepEqual(await electron.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0].getWindowButtonPosition()), { x: 14, y: 13 });
+    if (chrome.immersive) assert.equal(chrome.titleBarHeight, 48);
+    if (process.platform === "darwin") {
+      const position = await electron.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].getWindowButtonPosition());
+      assert.deepEqual(position, { x: 14, y: 18 });
+      assert.equal(position.y + 6, chrome.titleBarHeight / 2);
+    }
     if (process.platform === "win32")
-      assert.equal(await page.evaluate(() => navigator.windowControlsOverlay.visible), true);
+      assert.equal(await page.evaluate(() => navigator.windowControlsOverlay?.visible ?? false), false);
+
+    const titlebar = page.locator(".workspace-titlebar");
+    const titleButton = (name) => titlebar.getByRole("button", { name, exact: true });
+    const navButton = (name) => page.locator(".rail").getByRole("button", { name, exact: true });
+    const assertTitlebarAxis = async (label) => {
+      const layout = await titlebar.evaluate((header) => {
+        const { top, height } = header.getBoundingClientRect();
+        const offAxis = [...header.querySelectorAll("button, .session-tab, .session-tab-title, .window-controls-divider")]
+          .filter((element) => {
+            const bounds = element.getBoundingClientRect();
+            return bounds.height > 0 && bounds.top + bounds.height / 2 !== 24;
+          })
+          .map((element) => element.getAttribute("aria-label") || element.className);
+        return { top, height, offAxis };
+      });
+      assert.deepEqual(layout, { top: 0, height: 48, offAxis: [] }, label);
+    };
 
     const setViewport = async (width, height) => {
       await electron.evaluate(
@@ -76,6 +97,21 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
         assert.equal(await page.title(), nameText);
         assert.equal(await page.locator(".workspace-brand").innerText(), nameText);
         assert.equal(await page.locator(".workspace-brand").getAttribute("title"), nameText);
+        if (chrome.immersive) {
+          const zh = lang === "zh";
+          await titleButton(zh ? "新建会话" : "New chat").click();
+          await titlebar.getByRole("tab").first().waitFor();
+          await assertTitlebarAxis(`${name} ${theme} ${lang} expanded`);
+          await titleButton(zh ? "收起左侧栏" : "Collapse sidebar").click();
+          await assertTitlebarAxis(`${name} ${theme} ${lang} folded`);
+          await titleButton(zh ? "展开左侧栏" : "Expand sidebar").click();
+          for (const route of zh ? ["项目", "技能", "设备", "定时任务"] : ["Projects", "Skills", "Devices", "Schedules"]) {
+            await navButton(route).click();
+            await page.locator(".content-shell").waitFor();
+            await assertTitlebarAxis(`${name} ${theme} ${lang} ${route}`);
+          }
+          await navButton(zh ? "对话" : "Chats").click();
+        }
         const overlaps = await page.evaluate(({ immersive, titleBarHeight, insetLeft, insetRight }) => {
           if (!immersive) return [];
           return [...document.querySelectorAll('body :is(button, a[href], input, select, textarea, [role="button"])')]
@@ -91,6 +127,19 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
         if (overlaps.length) chromeFailures.push([name, theme, overlaps]);
         if (screenshots) await page.screenshot({ path: join(screenshots, `electron-window-${name}-${theme}-${lang}.png`) });
       }
+    }
+    if (chrome.immersive) {
+      await electron.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        window.setMinimumSize(700, 560);
+        window.setContentSize(700, 600);
+      });
+      await page.waitForFunction(() => innerWidth === 700);
+      await titlebar.getByRole("tablist").waitFor({ state: "detached" });
+      await assertTitlebarAxis("compact desktop viewport");
+      await electron.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setMinimumSize(...size), initial.minimum);
+      await setViewport(...initial.minimum);
+      await titlebar.getByRole("tablist").waitFor();
     }
     console.log(JSON.stringify({ initial, chrome, chromeFailures }));
     assert.deepEqual(chromeFailures, [], "Native title-bar controls overlap renderer controls");

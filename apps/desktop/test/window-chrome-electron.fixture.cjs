@@ -25,7 +25,7 @@ async function check(window) {
   assert.equal(bridge.frozen, true);
   assert.equal(bridge.themeSetter, "function");
   if (process.platform === "darwin")
-    assert.deepEqual(window.getWindowButtonPosition(), { x: 14, y: 13 });
+    assert.deepEqual(window.getWindowButtonPosition(), { x: 14, y: 18 });
   if (process.platform === "win32")
     assert.equal(await window.webContents.executeJavaScript(
       "Boolean(navigator.windowControlsOverlay?.visible)"

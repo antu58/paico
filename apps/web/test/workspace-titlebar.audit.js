@@ -8,6 +8,16 @@ async (page) => {
   const header=p=>p.locator(".workspace-titlebar");
   const row=(p,title)=>p.locator(`.chat-sidebar .sidebar-session-row[title="${title}"]`);
   const panel=p=>p.locator(".bot-panel");
+  async function checkAxis(p,name){
+    const bar=await header(p).evaluate(el=>{
+      const {top,height}=el.getBoundingClientRect();
+      const offAxis=[...el.querySelectorAll("button, .session-tab, .session-tab-title, .window-controls-divider")]
+        .filter(e=>{const r=e.getBoundingClientRect();return r.height>0&&r.top+r.height/2!==24;})
+        .map(e=>e.getAttribute("aria-label")||e.className);
+      return {top,height,offAxis};
+    });
+    assert(bar.top===0&&bar.height===48&&!bar.offAxis.length,name+": expected all titlebar elements at y=24 "+JSON.stringify(bar));
+  }
   const shot=async(p,name)=>{
     await p.mouse.move(600,65);
     await p.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished)));
@@ -15,6 +25,7 @@ async (page) => {
     await p.screenshot({path:`${output}/${name}.png`});
   };
   async function geometry(p,name,side,{left=true,panelMode="none"}={}){
+    await checkAxis(p,name);
     const g=await p.evaluate(()=>{
       const rect=el=>el?{x:el.getBoundingClientRect().x,right:el.getBoundingClientRect().right,top:el.getBoundingClientRect().top,width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height,br:getComputedStyle(el).borderRightWidth,region:getComputedStyle(el).getPropertyValue("-webkit-app-region")||getComputedStyle(el).getPropertyValue("app-region")}:null;
       const get=s=>document.querySelector(s);
@@ -31,7 +42,6 @@ async (page) => {
         sharedTabs:[...document.querySelectorAll(".session-tab .session-status-ring:not(.complete-read)")].every(e=>getComputedStyle(e).width==="15px"&&getComputedStyle(e).height==="15px"),
         tabs:[...document.querySelectorAll(".session-tab")].map(rect),
         chatActions:[...document.querySelectorAll(".workspace-titlebar-actions > button")].map(rect),
-        windowButtons:[...document.querySelectorAll(".window-controls button")].map(rect),
         panel:get(".bot-workspace > .bot-panel")?"inline":get("dialog.web-member-drawer[open]")?"web-drawer":get("dialog.drawer-right[open] .bot-panel")?"drawer":"none",
         actions:[...document.querySelectorAll(".workspace-titlebar-actions button")].map(b=>b.getAttribute("aria-label")),
         regions:all.map(rect), overflow:document.documentElement.scrollWidth>innerWidth+1,
@@ -39,9 +49,7 @@ async (page) => {
         composerAligned:!attach||!send||Math.abs(attach.getBoundingClientRect().y+attach.getBoundingClientRect().height/2-send.getBoundingClientRect().y-send.getBoundingClientRect().height/2)<=1};
     });
     assert(g.header.top===0&&g.leading.top===0,name+": titlebar vertically offset");
-    assert(g.header.height===48,name+": titlebar must match the web height");
-    const chatAxis=left?23.5:24;
-    assert([...g.tabs,...g.chatActions].every(b=>b.height===30&&b.top+b.height/2===chatAxis),name+": session tabs and actions must share an axis");
+    assert([...g.tabs,...g.chatActions].every(b=>b.height===30),name+": session tabs and action heights changed");
     assert(g.header.x===(side==="none"?48:0),name+": incorrect rail/titlebar origin");
     if(left){
       assert(g.sidebar&&near(g.leading.right,g.sidebar.right)&&g.leading.br==="1px",name+": sidebar divider mismatch");
@@ -50,14 +58,13 @@ async (page) => {
     }else{
       assert(!g.sidebar&&!g.add,name+": sidebar still visible");
     }
-    if(g.brand)assert(g.brand.x>=(side==="left"?80:0)&&g.toggle.x>=g.brand.right&&[g.brand,g.toggle].every(b=>b.top+b.height/2===21),name+": native controls overlap or moved");
+    if(g.brand)assert(g.brand.x>=(side==="left"?80:0)&&g.toggle.x>=g.brand.right,name+": native controls overlap");
     assert(near(g.center.right,g.w),name+": center controls must stay right-aligned");
     assert(g.panel===panelMode,name+": wrong detail surface "+g.panel);
     if(g.histSpacing)assert(near(g.histSpacing.left,10)&&near(g.histSpacing.right,10),name+": asymmetric history ring spacing "+JSON.stringify(g.histSpacing));
     assert(g.actions.slice(0,2).join()===`新建会话,${panelMode==="none"?"展开":"收起"}派派详情`,name+": center tab actions changed");
     if(side==="right"){
       assert(g.actions.slice(-3).join()==="最小化,最大化,关闭窗口",name+": Windows controls changed");
-      assert(g.windowButtons.every(b=>b.top+b.height/2===(left?20.5:21)),name+": Windows controls moved");
     }
     if(g.header.region)assert(g.header.region==="drag"&&g.regions.every(b=>b.region==="no-drag"),name+": click target intercepts desktop drag");
     assert(g.sharedTabs&&g.composerAligned&&!g.overflow,name+": tab ring, composer or overflow regression "+JSON.stringify(g));
@@ -70,7 +77,7 @@ async (page) => {
     await p.addInitScript(({theme,side,origin})=>{
       localStorage.setItem("skiff.language","zh");
       localStorage.setItem("skiff.theme",theme);
-      if(side!=="none")window.skiffDesktop={isDesktop:true,hostname:"Fixture",windowChrome:{platform:side==="right"?"win32":"darwin",immersive:true,titleBarHeight:42,controlsSide:side,insetLeft:side==="left"?80:0,insetRight:0,customWindowControls:side==="right"},
+      if(side!=="none")window.skiffDesktop={isDesktop:true,hostname:"Fixture",windowChrome:{platform:side==="right"?"win32":"darwin",immersive:true,titleBarHeight:48,controlsSide:side,insetLeft:side==="left"?80:0,insetRight:0,customWindowControls:side==="right"},
         serverSettings:async()=>({baseUrl:origin,clientId:"skiff-local-cli",proxyMode:"direct",proxyUrl:""}),runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{}};
     },{theme,side,origin:new URL(url).origin});
     await p.goto(url);
@@ -140,10 +147,18 @@ async (page) => {
         });
         await button(header(p),"展开左侧栏").click();
       }
+      if(side!=="none"){
+        for(const route of ["项目","技能","设备","定时任务"]){
+          await button(p.locator(".rail"),route).click();
+          await p.locator(".content-shell").waitFor();
+          await checkAxis(p,prefix+"-"+route);
+        }
+        await button(p.locator(".rail"),"对话").click();
+      }
       await p.setViewportSize({width:390,height:844});
       await p.locator(".session-tabs").waitFor({state:"detached"});
       if(side==="none") await header(p).waitFor({state:"hidden"});
-      else assert((await header(p).boundingBox())?.height===42,prefix+": compact native titlebar changed");
+      else await checkAxis(p,prefix+"-compact");
       await p.locator(".mobile-list-button").click();
       await p.locator(".chat-sidebar .sidebar-new-pai").waitFor();
       assert(await p.locator(".chat-sidebar .sidebar-member-row [data-status]").count()===0,"Main Pai row shows status");

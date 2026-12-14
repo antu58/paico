@@ -1,6 +1,6 @@
 import { useToast } from "./Toast";
 import { DialogActions } from "./overlays";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Languages } from "lucide-react";
 import { api } from "../api";
 import { desktop } from "../desktop";
@@ -205,8 +205,10 @@ export function LoginScreen({
     } catch (error) { failure(error); }
     finally { requestInFlight.current = false; setBusy(null); }
   }
+  const chrome = desktop?.windowChrome;
   return (
-    <div className={"login-screen" + (desktop?.windowChrome?.immersive ? " immersive-login" : "")} data-auth-state="signed-out">
+    <div className={"login-screen" + (chrome?.immersive ? " immersive-login" : "")} data-auth-state="signed-out"
+      style={chrome?.immersive ? { "--titlebar-height": `${chrome.titleBarHeight}px` } as CSSProperties : undefined}>
       <header className="login-controls">
         <div className="login-language" ref={languageRef}>
           <button type="button" className="secondary" ref={languageButton} aria-expanded={languageOpen} aria-controls="login-language-options" onClick={() => setLanguageOpen(!languageOpen)}>
