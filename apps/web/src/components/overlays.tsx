@@ -17,17 +17,24 @@ import { X } from "lucide-react";
 // stacking contexts. The explicit stack owns scroll locking and rejects
 // stale cancellation events, while the browser handles inertness and focus.
 const stack: HTMLDialogElement[] = [];
+const dialogListeners = new Set<() => void>();
 export function topDialog() {
   return stack.at(-1);
+}
+export function subscribeToDialogs(listener: () => void) {
+  dialogListeners.add(listener);
+  return () => { dialogListeners.delete(listener); };
 }
 
 function register(dialog: HTMLDialogElement) {
   stack.push(dialog);
   document.documentElement.dataset.modalOpen = "true";
+  dialogListeners.forEach(listener => listener());
   return () => {
     const index = stack.indexOf(dialog);
     if (index !== -1) stack.splice(index, 1);
     if (!stack.length) delete document.documentElement.dataset.modalOpen;
+    dialogListeners.forEach(listener => listener());
   };
 }
 
@@ -410,22 +417,5 @@ export function Popover({
       {children}
     </div>,
     anchor.current?.closest("dialog") ?? document.body,
-  );
-}
-
-export function Toast({ children, className = "" }: { children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    element?.showPopover?.();
-    return () => {
-      element?.hidePopover?.();
-    };
-  }, []);
-  return createPortal(
-    <div ref={ref} className={"toast " + className} role="status" popover="manual">
-      {children}
-    </div>,
-    document.body,
   );
 }

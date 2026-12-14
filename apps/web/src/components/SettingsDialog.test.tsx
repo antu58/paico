@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesktopBridge, FolderPermission, FolderPermissionsResult } from "../desktop";
+import { ToastProvider } from "./Toast";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 
 const bridge = vi.hoisted(() => ({ desktop: undefined as DesktopBridge | undefined }));
@@ -16,7 +17,7 @@ const initial: FolderPermission[] = [
 const response = (entries = initial): FolderPermissionsResult => ({ supported: true, entries });
 let host: HTMLDivElement, root: Root;
 const render = (lang: "zh" | "en" = "zh", preview = false, initialTab: SettingsTab = "device") => act(async () => {
-  root.render(<SettingsDialog lang={lang} preview={preview} initialTab={initialTab} close={()=>{}} language={lang} setLanguage={()=>{}} theme="system" setTheme={()=>{}}/>);
+  root.render(<ToastProvider lang={lang}><SettingsDialog lang={lang} preview={preview} initialTab={initialTab} close={()=>{}} language={lang} setLanguage={()=>{}} theme="system" setTheme={()=>{}}/></ToastProvider>);
 });
 const panel = () => document.querySelector<HTMLElement>(".folder-permissions-setting")!;
 const rows = () => [...panel().querySelectorAll<HTMLLIElement>("li")];
@@ -117,7 +118,7 @@ it("shows loading and retryable localized failures; prevents overlapping user ac
   await act(async () => finish(response()));
   calls.folderPermissionCheck.mockRejectedValueOnce(Error("private path"));
   await click(button("Check / Allow: Desktop"));
-  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("Could not check this folder");
+  expect(document.querySelector('.toast [role="alert"]')?.textContent).toContain("Could not check this folder");
   expect(panel().textContent).not.toContain("private path");
 
   calls.folderPermissionsAuthorizeAll.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -141,7 +142,7 @@ it("retries a failed list and handles System Settings errors without leaking det
   expect(rows()).toHaveLength(4);
   calls.openSystemPrivacySettings.mockRejectedValueOnce(Error("private path"));
   await click(button("打开完全磁盘访问权限"));
-  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("无法打开系统设置");
+  expect(document.querySelector('.toast [role="alert"]')?.textContent).toContain("无法打开系统设置");
 });
 
 it.each(["win32", "linux"])("hides the panel on %s desktop", async platform => {

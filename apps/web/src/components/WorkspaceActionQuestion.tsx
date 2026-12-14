@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Message, QuestionCard, Workspace } from "../api/models";
@@ -10,7 +11,8 @@ export function WorkspaceActionQuestion({card, status, state, lang, disabled, su
 }) {
   const action=card.workspace_action!;
   const zh=lang==="zh";
-  const [pending,setPending]=useState<"confirm"|"cancel"|null>(null),[error,setError]=useState("");
+  const [pending,setPending]=useState<"confirm"|"cancel"|null>(null);
+  const {show} = useToast();
   const node=state.nodes.find(n=>n.agents.some(a=>a.record_id===action.target_id||a.agent_id===action.target_id));
   const agent=node?.agents.find(a=>a.record_id===action.target_id||a.agent_id===action.target_id);
   const skill=state.skills.find(s=>s.skill_id===action.target_id);
@@ -22,8 +24,8 @@ export function WorkspaceActionQuestion({card, status, state, lang, disabled, su
   const names=action.affected_members||[];
   const answer=async(choice:"confirm"|"cancel")=>{
     if(pending||status||disabled)return;
-    setPending(choice);setError("");
-    try{await submit(choice,setError);}finally{setPending(null);}
+    setPending(choice);
+    try{await submit(choice, message => show(message, {tone:"error"}));}finally{setPending(null);}
   };
   return <section className="question-card worker-decision-card workspace-action-card" aria-label={verb}>
     <header className="worker-decision-header">
@@ -38,6 +40,6 @@ export function WorkspaceActionQuestion({card, status, state, lang, disabled, su
     {!status&&<><div className="worker-decision-actions">
       <button className="primary" disabled={disabled||!!pending} onClick={()=>void answer("confirm")}>{pending==="confirm"&&<LoaderCircle size={14} className="worker-decision-spinner"/>}{zh?"确认":"Confirm"}</button>
       <button className="secondary" disabled={disabled||!!pending} onClick={()=>void answer("cancel")}>{pending==="cancel"&&<LoaderCircle size={14} className="worker-decision-spinner"/>}{zh?"取消":"Cancel"}</button>
-    </div>{error&&<p role="alert" className="workspace-action-error">{error}</p>}</>}
+    </div></>}
   </section>;
 }

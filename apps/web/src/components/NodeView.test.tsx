@@ -1,3 +1,4 @@
+import { ToastProvider } from "./Toast";
 // @vitest-environment jsdom
 import {act} from "react";
 import {createRoot,type Root} from "react-dom/client";
@@ -144,23 +145,23 @@ describe("Codex reset cards",()=>{
   vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:[card]});
   const consume=vi.spyOn(api,"consumeResetCredit").mockResolvedValue({outcome,available_count:0,credits:[],quota});
   const onQuota=vi.fn();
-  await act(async()=>root.render(<ResetCardsDialog nodeId="desktop" agentId="codex" lang="zh" close={()=>{}} onQuota={onQuota}/>));
+  await act(async()=>root.render(<ToastProvider lang="zh"><ResetCardsDialog nodeId="desktop" agentId="codex" lang="zh" close={()=>{}} onQuota={onQuota}/></ToastProvider>));
   expect(dialog().textContent).toContain("Codex 额度重置卡");
   expect(dialog().textContent).toContain("Fixture card");
   const use=button("使用");
   await act(async()=>{use.click();use.click();});
   expect(consume).toHaveBeenCalledTimes(1);
   expect(consume).toHaveBeenCalledWith("desktop","codex","card-1",expect.stringMatching(/^[a-f0-9-]{36}$/));
-  expect(dialog().textContent).toContain(message);
+  expect(dialog().querySelector(".toast [role=status]")?.textContent).toBe(message);
   expect(onQuota).toHaveBeenCalledWith(quota);
   expect(button("使用")).toBeUndefined();
  });
  it("uses a null identifier for count-only replies and reuses the attempt key on failed submission",async()=>{
   vi.spyOn(api,"resetCredits").mockResolvedValue({available_count:1,credits:null});
   const consume=vi.spyOn(api,"consumeResetCredit").mockRejectedValueOnce(Error("CODEX_RESET_TIMEOUT")).mockResolvedValue({outcome:"reset",available_count:0,credits:null});
-  await act(async()=>root.render(<ResetCardsDialog nodeId="desktop" agentId="codex" lang="en" close={()=>{}} onQuota={()=>{}}/>));
+  await act(async()=>root.render(<ToastProvider lang="en"><ResetCardsDialog nodeId="desktop" agentId="codex" lang="en" close={()=>{}} onQuota={()=>{}}/></ToastProvider>));
   await act(async()=>button("Use reset card").click());
-  expect(dialog().textContent).toContain("Codex did not respond in time");
+  expect(dialog().querySelector(".toast [role=alert]")?.textContent).toContain("Codex did not respond in time");
   await act(async()=>button("Use reset card").click());
   expect(consume.mock.calls[0]).toEqual(consume.mock.calls[1]);
   expect(consume.mock.calls[0][2]).toBeNull();
@@ -275,16 +276,16 @@ it("reconfigures an actual remote-mode local runner after a stop cleared its nat
  const startRunner=vi.fn(async()=>{calls.push("start");if(configured)running=true;return status();});
  bridge.desktop={isDesktop:true,runnerStatus:async()=>status(),startRunner,probeLocalAgents:async()=>previewAgentProbes} as unknown as DesktopBridge;
  const mutate=vi.fn(async()=>{calls.push("configure");configured=true;return true;});
- const notice=vi.fn(),mode=api.mode;api.mode="remote";
+ const mode=api.mode;api.mode="remote";
  try{
-  await act(async()=>root.render(<NodeView node={node} state={seed} lang="en" mutate={mutate} onNotice={notice} openList={()=>{}}/>));
+  await act(async()=>root.render(<ToastProvider lang="en"><NodeView node={node} state={seed} lang="en" mutate={mutate} openList={()=>{}}/></ToastProvider>));
   const toggle=host.querySelector<HTMLButtonElement>('.node-title-row [role="switch"]')!;
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await act(async()=>toggle.click());
   expect(calls).toEqual(["configure","start"]);
   expect(mutate).toHaveBeenCalledWith({type:"node.save",node},expect.any(Function));
   expect(toggle.getAttribute("aria-checked")).toBe("true");
-  expect(notice).toHaveBeenCalledWith("Local device started");
+  expect(document.querySelector(".toast [role=status]")?.textContent).toBe("Local device started");
  }finally{api.mode=mode;}
 });
 

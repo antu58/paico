@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { DialogActions } from "./overlays";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Languages } from "lucide-react";
@@ -35,7 +36,7 @@ export function CreateDialog({
 }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const {show} = useToast();
   const title = {
     bot: lang==="zh"?"新建派派":"New Pai",
   }[type];
@@ -49,18 +50,16 @@ export function CreateDialog({
       onSubmit={async (e) => {
         e.preventDefault();
         if(busy||!body.trim())return;
-        setError("");
         setBusy(true);
         try {
-          await create(type,"","",body,setError);
+          await create(type,"","",body, message => show(message, {tone:"error"}));
         } finally {
           setBusy(false);
         }
       }}
     >
       <>
-        {type==="bot"&&<textarea className="new-member-description" aria-label={lang==="zh"?"派派描述":"Pai description"} autoFocus required rows={4} value={body} onChange={e=>{setBody(e.target.value);setError("");}} placeholder={lang==="zh"?"描述新派派的职责和风格，艾拉会帮你创建。":"Describe the new Pai’s responsibilities and style. Ella will create it for you."}/>}
-        {error&&<p className="danger-text small" role="alert">{error}</p>}
+        {type==="bot"&&<textarea className="new-member-description" aria-label={lang==="zh"?"派派描述":"Pai description"} autoFocus required rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder={lang==="zh"?"描述新派派的职责和风格，艾拉会帮你创建。":"Describe the new Pai’s responsibilities and style. Ella will create it for you."}/>}
         <DialogActions>
           <button
             type="button"

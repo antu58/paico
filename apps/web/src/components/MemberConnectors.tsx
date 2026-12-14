@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Ellipsis, History, KeyRound, MessageSquare, MessagesSquare, Pencil, Plus, Send, Trash2, Webhook, Zap } from "lucide-react";
 import type { ConnectorKind, ConnectorStatus, MemberConnector, MemberConnectorApi, MemberConnectorResult } from "../api/types";
@@ -22,8 +23,8 @@ function deliveryStatus(status: string, lang: Lang) {
 }
 const validSecret = (value: string) => !value || ([...value].length >= 8 && [...value].length <= 512 && value.trim() === value && !/\p{Cc}/u.test(value));
 
-function SecretReset({lang, row, busy, error, close, submit}: {
-  lang: Lang; row: MemberConnector; busy: boolean; error: string; close: () => void; submit: (secret?: string) => void;
+function SecretReset({lang, row, busy, close, submit}: {
+  lang: Lang; row: MemberConnector; busy: boolean; close: () => void; submit: (secret?: string) => void;
 }) {
   const t = translate(lang);
   const [secret, setSecret] = useState("");
@@ -38,11 +39,11 @@ function SecretReset({lang, row, busy, error, close, submit}: {
       <button type="submit" className="primary" disabled={busy}>{busy ? t("轮换中…", "Rotating…") : t("轮换密钥", "Rotate secret")}</button></>}>
     <p>{t(`「${row.name}」原密钥将立即失效，请同步更新发送方。`, `The old secret for “${row.name}” will stop working immediately. Update the sender as well.`)}</p>
     <Field label={t("自定义签名密钥（可选）", "Custom signing secret (optional)")}><input type="password" autoComplete="new-password" value={secret} onChange={e => {setSecret(e.target.value);setValidation("");}} placeholder={t("留空自动生成", "Generated if left blank")} disabled={busy}/></Field>
-    {(validation || error) && <p className="webhook-error" role="alert">{validation || error}</p>}
+    {validation && <p className="webhook-error" role="alert">{validation}</p>}
   </Modal>;
 }
-function DeleteConnector({lang, row, busy, error, close, submit}: {
-  lang: Lang; row: MemberConnector; busy: boolean; error: string; close: () => void; submit: () => void;
+function DeleteConnector({lang, row, busy, close, submit}: {
+  lang: Lang; row: MemberConnector; busy: boolean; close: () => void; submit: () => void;
 }) {
   const t = translate(lang);
   const [confirmation, setConfirmation] = useState("");
@@ -52,7 +53,6 @@ function DeleteConnector({lang, row, busy, error, close, submit}: {
       <button type="submit" className="danger" disabled={busy || confirmation !== row.name}>{busy ? t("删除中…", "Deleting…") : t("删除", "Delete")}</button></>}>
     <p>{t(`「${row.name}」将停止收发消息，连接配置和投递记录将永久删除。已有会话保留在历史记录中。`, `The configuration and delivery history for “${row.name}” will be permanently deleted. Existing conversations are retained.`)}</p>
     <Field label={t("输入连接器名称确认删除", "Enter the connector name to confirm")}><input value={confirmation} onChange={e => setConfirmation(e.target.value)} placeholder={row.name} disabled={busy}/></Field>
-    {error && <p className="webhook-error" role="alert">{error}</p>}
   </Modal>;
 }
 function DeliveryHistory({lang, row, close, openSession}: {
@@ -161,10 +161,10 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
   disabled?: boolean; openSession: (id: string) => Promise<boolean>;
 }) {
   const t = translate(lang);
+  const {show: toast} = useToast();
   const [rows, setRows] = useState(snapshot || []);
   const [dialog, setDialog] = useState<Dialog>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const revision = useRef(0), locked = useRef(false), mounted = useRef(true);
   useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
@@ -181,12 +181,12 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
     if (!locked.current) void reload();
     return () => {revision.current++;};
   }, [api, botId, syncVersion, lang]);
-  function show(next?: Dialog) {setError(""); setDialog(next);}
+  function show(next?: Dialog) {setDialog(next);}
   async function run(action: () => Promise<void>) {
     if (locked.current || disabled) return;
-    locked.current = true; revision.current++; setBusy(true); setError("");
+    locked.current = true; revision.current++; setBusy(true);
     try {await action();}
-    catch (e) {if (mounted.current) setError(failure(e, lang));}
+    catch (e) {if (mounted.current) toast(failure(e, lang), {tone:"error"});}
     finally {
       locked.current = false;
       if (mounted.current) {setBusy(false); void reload();}
@@ -201,13 +201,15 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
     const result = await api.testBotConnector(botId, row.id);
     setRows(current => current.map(c => c.id === row.id ? {...c, last_tested_at: result.tested_at,
       last_test_ok: result.ok, last_test_error: result.ok ? "" : result.message} : c));
+    toast(result.ok ? t("连接测试通过", "Connection test passed") : testFailure(result.message, lang),
+      {tone:result.ok ? "success" : "error"});
     const status = await api.getBotConnectorStatus(botId, row.id);
     setRows(current => current.map(c => c.id === row.id ? {...c, ...status} : c));
   }
   async function jump(id: string) {
     show();
     try {if (await openSession(id)) return;} catch { /* Show the same retryable message for an unavailable history item. */ }
-    setError(t("暂时无法打开会话，请稍后重试。", "Could not open the conversation. Try again."));
+    toast(t("暂时无法打开会话，请稍后重试。", "Could not open the conversation. Try again."), {tone:"error"});
   }
   const row = dialog && "id" in dialog ? rows.find(c => c.id === dialog.id) : undefined;
   const saving = busy || Boolean(disabled);
@@ -233,7 +235,10 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
       return <article className="member-connector" key={c.id}>
         <div className="member-connector-heading"><strong title={c.name}>{c.name}</strong><span className="webhook-tag">{connectorName(c.kind, lang)}</span>
           <Toggle checked={c.enabled} disabled={saving} label={t("启用", "Enable ") + c.name}
-            onChange={enabled => void run(async () => put(await api.updateBotConnector(botId, c.id, {enabled})))}/>
+            onChange={enabled => void run(async () => {
+              put(await api.updateBotConnector(botId, c.id, {enabled}));
+              toast(enabled ? t("连接器已启用", "Connector enabled") : t("连接器已停用", "Connector disabled"), {tone:"success"});
+            })}/>
           <ConnectorMenu label={t(c.name + "的操作", c.name + " actions")} items={items} disabled={busy}><Ellipsis size={17}/></ConnectorMenu>
         </div>
         <div className="member-connector-status"><span className={"connector-status-dot status-" + (c.enabled ? c.status : "disabled")}/>{t(...status)}</div>
@@ -243,24 +248,25 @@ export function MemberConnectors({botId, snapshot, api, lang, syncVersion, disab
         </div>}
       </article>;
     })}</div>
-    {error && (!dialog || !row && dialog.kind !== "create") && <small className="webhook-error" role="alert">{error}</small>}
     {(dialog?.kind === "create" || (row && dialog?.kind === "edit")) &&
-      <ConnectorForm kind={dialog.kind === "create" ? dialog.channel : row!.kind} row={row} lang={lang} busy={saving} error={error} close={() => show()}
+      <ConnectorForm kind={dialog.kind === "create" ? dialog.channel : row!.kind} row={row} lang={lang} busy={saving} close={() => show()}
         save={(input, patch) => void run(async () => {
           if (row && !Object.keys(patch).length) {show(); return;}
           const result = row ? await api.updateBotConnector(botId, row.id, patch) : await api.createBotConnector(botId, input);
           show(); put(result);
+          toast(t("连接器已保存", "Connector saved"), {tone:"success"});
         })}/>}
-    {dialog?.kind === "rotate" && row && <SecretReset lang={lang} row={row} busy={saving} error={error} close={() => show()}
-      submit={secret => void run(async () => {const result = await api.rotateBotConnectorSecret(botId, row.id, secret); show(); put(result);})}/>}
+    {dialog?.kind === "rotate" && row && <SecretReset lang={lang} row={row} busy={saving} close={() => show()}
+      submit={secret => void run(async () => {const result = await api.rotateBotConnectorSecret(botId, row.id, secret); show(); put(result); toast(t("密钥已轮换", "Secret rotated"), {tone:"success"});})}/>}
     {dialog?.kind === "credentials" && <Modal className="webhook-credentials-modal" title={t("一次性签名密钥", "One-time signing secret")}
       close={() => show()} closeLabel={t("关闭", "Close")} footer={<button className="primary" onClick={() => show()}>{t("完成", "Done")}</button>}>
       <CopyValue label={t("接收 URL", "Receiving URL")} value={dialog.url} lang={lang}/>
       <CopyValue label={t("签名密钥", "Signing secret")} value={dialog.secret} lang={lang}/>
     </Modal>}
     {dialog?.kind === "history" && row && <DeliveryHistory row={row} lang={lang} close={() => show()} openSession={id => void jump(id)}/>}
-    {dialog?.kind === "delete" && row && <DeleteConnector row={row} lang={lang} close={() => show()} busy={saving} error={error} submit={() => void run(async () => {
+    {dialog?.kind === "delete" && row && <DeleteConnector row={row} lang={lang} close={() => show()} busy={saving} submit={() => void run(async () => {
       await api.deleteBotConnector(botId, row.id); setRows(current => current.filter(c => c.id !== row.id)); show();
+      toast(t("连接器已删除", "Connector deleted"), {tone:"success"});
     })}/>}
   </Section>;
 }

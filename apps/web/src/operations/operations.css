@@ -96,8 +96,6 @@
 .ops-modal .modal-footer .text-button { margin-right: auto; }
 .storage-capacity { align-items: start; }
 .ops-modal small.danger-text { color: var(--danger); }
-.ops-toast { position: fixed; bottom: max(24px, env(safe-area-inset-bottom)); width: max-content; max-width: calc(100% - 32px); overflow-wrap: anywhere; left: 50%; transform: translateX(-50%); background: var(--floating-bg); box-shadow: var(--floating-shadow); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
-.ops-toast[role=alert] { color: var(--danger); }
 
 @media (max-width: 1120px) {
   .ops-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

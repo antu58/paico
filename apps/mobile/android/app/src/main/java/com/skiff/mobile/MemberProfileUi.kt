@@ -105,7 +105,6 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
 private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean, close: () -> Unit) {
     var value by remember { mutableStateOf(if (name) model.memberName(member) else member.summary) }
     var submitted by remember { mutableStateOf<Long?>(null) }
-    var failure by remember { mutableStateOf<Throwable?>(null) }
     val completion = model.completionFor(submitted)
     val focus = remember { FocusRequester() }
     val valid = if (name) value.isNotBlank() && value.trim().length <= 60 else value.length <= 120
@@ -113,7 +112,6 @@ private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean,
         if (!valid || model.busy || submitted != null) return
         val baseline = model.workspace.bots.firstOrNull { it.id == member.id } ?: member
         val prior = model.actionId
-        failure = null
         if (name && value.trim() == model.memberName(baseline)) { close(); return }
         model.saveBot(if (name) baseline.copy(name = value.trim()) else baseline.copy(summary = value), baseline)
         if (model.actionId != prior) submitted = model.actionId
@@ -122,10 +120,10 @@ private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean,
         if (submitted != null && completion != null && submitted == completion.id) {
             submitted = null
             if (completion.failure == null) close()
-            else { failure = completion.failure; if (model.error === completion.failure) model.clearError() }
         }
     }
     LinearDialog(
+        feedback = model,
         onDismissRequest = { if (submitted == null) close() },
         title = { Text(if (name) model.t("修改名称", "Rename") else model.t("编辑简介", "Edit summary")) },
         text = {
@@ -144,7 +142,6 @@ private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean,
                     else model.t("简介最多 120 个字符", "Summary must be at most 120 characters"),
                     color = linear.danger, style = MaterialTheme.typography.labelSmall
                 )
-                failure?.let { Text(model.errorText(it), color = linear.danger, style = MaterialTheme.typography.bodySmall) }
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
         },
@@ -162,7 +159,8 @@ private fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit) 
     FormDialog(
         model, model.t("更换头像", "Change avatar"), close,
         avatar != selectedBefore && choices.any { it.id == avatar },
-        save = { model.saveBot(baseline.copy(avatar = avatar), baseline) }
+        save = { model.saveBot(baseline.copy(avatar = avatar), baseline) },
+        toastFeedback = true
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { asset ->
@@ -192,17 +190,12 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
     var chosen by remember(member.id) { mutableStateOf(baseline) }
     var query by rememberSaveable(member.id) { mutableStateOf("") }
     var submitted by remember { mutableStateOf<Long?>(null) }
-    var failure by remember { mutableStateOf<Throwable?>(null) }
     val completion = model.completionFor(submitted)
     val filtered = searchMemberSkills(model.workspace.userSkills, query)
     LaunchedEffect(submitted, completion) {
         if (submitted != null && completion != null && completion.id == submitted) {
             submitted = null
             if (completion.failure == null) close()
-            else {
-                failure = completion.failure
-                if (model.error === completion.failure) model.clearError()
-            }
         }
     }
     KeyboardDismissDialog(
@@ -210,6 +203,7 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            DialogNotificationToast(model, belowHeader = true)
             val wide = maxWidth >= 768.dp
             Surface(
                 modifier = if (wide) Modifier.widthIn(max = 600.dp).fillMaxWidth(0.86f).heightIn(max = 600.dp).testTag("member-skill-picker")
@@ -268,13 +262,11 @@ internal fun AddMemberSkillsDialog(model: AppModel, member: Bot, close: () -> Un
                             }
                         }
                     }
-                    failure?.let { Text(model.errorText(it), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = linear.danger, style = MaterialTheme.typography.bodySmall) }
                     HorizontalDivider(color = linear.border)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
                         LinearPrimaryButton(
                             onClick = {
                                 if (submitted == null && !model.busy) {
-                                    failure = null
                                     val prior = model.actionId
                                     model.changeBotSkills(member.id, baseline, chosen)
                                     if (model.actionId != prior) submitted = model.actionId

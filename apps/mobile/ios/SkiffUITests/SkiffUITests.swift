@@ -1466,6 +1466,11 @@ final class SkiffUITests: XCTestCase {
                 screenshot("Soft Avatar picker " + suffix)
                 next.tap()
                 XCTAssertTrue(next.waitForNonExistence(timeout: 8))
+                let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+                XCTAssertTrue(toast.waitForExistence(timeout: 3))
+                XCTAssertEqual(toast.label, zh ? "派派头像已更新" : "Pai avatar updated")
+                screenshot("Avatar success toast " + suffix)
+                app.buttons[zh ? "关闭提示" : "Dismiss toast"].firstMatch.tap()
                 avatar.tap()
                 XCTAssertTrue(next.waitForExistence(timeout: 8))
                 XCTAssertTrue(next.isSelected, "Avatar choice must round-trip to the member profile")

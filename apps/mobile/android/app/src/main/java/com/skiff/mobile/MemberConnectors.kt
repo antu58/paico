@@ -166,7 +166,8 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
         FormDialog(
             model, model.t("轮换签名密钥", "Rotate signing secret"), { rotating = null },
             valid = validWebhookSecret(secret), saveLabel = model.t("轮换", "Rotate"),
-            save = { model.rotateConnector(member.id, row.id, secret, ::receive) }
+            save = { model.rotateConnector(member.id, row.id, secret, ::receive) },
+            toastFeedback = true
         ) {
             Text(model.t("原密钥将立即失效。", "The current secret will stop working immediately."), style = MaterialTheme.typography.bodySmall)
             Field(
@@ -181,6 +182,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
     }
     if (editing == null && rotating == null) credential?.let { (url, secret) ->
         LinearDialog(
+            feedback = model,
             onDismissRequest = { credential = null },
             title = { Text(model.t("保存签名密钥", "Save signing secret")) },
             text = {
@@ -264,6 +266,7 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
         if (creating) model.t(if (hook) "添加 Webhook" else "添加$channel", "Add $channel") else model.t("编辑$channel", "Edit $channel"),
         close, valid,
         saveLabel = if (creating) model.t("创建", "Create") else model.t("保存", "Save"),
+        toastFeedback = true,
         save = {
             val values = JsonObject()
             if (hook) {
@@ -424,19 +427,15 @@ private fun WebhookHistory(model: AppModel, hook: Connector, close: () -> Unit, 
 private fun DeleteConnectorDialog(model: AppModel, hook: Connector, close: () -> Unit, delete: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf<Long?>(null) }
-    var failure by remember { mutableStateOf<Throwable?>(null) }
     val completion = model.completionFor(submitted)
     LaunchedEffect(completion) {
         if (completion != null && completion.id == submitted) {
             submitted = null
             if (completion.failure == null) close()
-            else {
-                failure = completion.failure
-                if (model.error === completion.failure) model.clearError()
-            }
         }
     }
     LinearDialog(
+        feedback = model,
         onDismissRequest = { if (submitted == null) close() },
         title = { Text(model.t("删除连接器？", "Delete connector?")) },
         text = {
@@ -453,14 +452,12 @@ private fun DeleteConnectorDialog(model: AppModel, hook: Connector, close: () ->
                     name, { name = it }, model.t("名称", "Name"), enabled = submitted == null,
                     modifier = Modifier.fillMaxWidth().testTag("webhook-delete-name")
                 )
-                failure?.let { Text(model.errorText(it), color = linear.danger, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             LinearDangerButton(
                 onClick = {
                     if (!model.busy && submitted == null && name == hook.name) {
-                        failure = null
                         val prior = model.actionId
                         delete()
                         if (model.actionId != prior) submitted = model.actionId

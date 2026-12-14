@@ -21,17 +21,15 @@ export function MemberSkillsDialog({ bot, skills, lang, close, save }: {
   const [selected, setSelected] = useState(() => new Set(bot.skill_ids.filter(id=>visibleIds.has(id))));
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
   const results = visible.filter(skill => matchesSkillQuery(skill, query));
 
   async function submit() {
     if (busy) return;
     const ids = [...selected].filter(id=>visibleIds.has(id));
     if (sameSkillSet(ids, bot.skill_ids.filter(id=>visibleIds.has(id)))) { close(); return; }
-    setBusy(true); setError(false);
+    setBusy(true);
     try {
       if (await save(ids)) close();
-      else setError(true);
     } finally { setBusy(false); }
   }
 
@@ -48,6 +46,5 @@ export function MemberSkillsDialog({ bot, skills, lang, close, save }: {
       </label>)}
       {!results.length && <p className="section-empty">{zh ? "未找到匹配的技能" : "No matching skills"}</p>}
     </div>
-    {error && <p className="member-save-error" role="alert">{zh ? "保存失败，请重试。" : "Could not save. Try again."}</p>}
   </Modal>;
 }

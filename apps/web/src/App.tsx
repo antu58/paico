@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MessageSquare,
   Box,
-  Check,
   Clock,
   ChevronRight,
   Folder,
@@ -69,8 +68,8 @@ import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { BootstrapDialog, GroupDialog } from "./components/QuestionCard";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
-import { NotificationCenter, NotificationToastQueue, type QueuedToast } from "./components/NotificationCenter";
-import { applyNotificationEvent, updatePendingNotifications } from "./api/notifications";
+import { NotificationCenter } from "./components/NotificationCenter";
+import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
 import {
   NodeView,
@@ -78,7 +77,8 @@ import {
 } from "./components/DetailViews";
 import { ProjectsGrid, ProjectDrawer } from "./components/ProjectViews";
 import { Empty, IconButton, Modal } from "./components/ui";
-import { Drawer, Popover, Toast, useMediaQuery } from "./components/overlays";
+import { Drawer, Popover, useMediaQuery } from "./components/overlays";
+import { ToastProvider, useToast } from "./components/Toast";
 import { AppIcon } from "./components/AppIcon";
 import { useLanguagePreference, useThemePreference, type Lang } from "./preferences";
 import { useSystemFavicon } from "./app-icon";
@@ -100,6 +100,15 @@ const nav = [
 const pageName = (page: Page, lang: Lang) =>
   nav.find((n) => n.id === page)?.[lang] || (lang === "zh" ? "我的" : "Me");
 function App() {
+  const language = useLanguagePreference();
+  return <ToastProvider lang={language[2]}><WorkspaceApp languagePreference={language}/></ToastProvider>;
+}
+
+function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<typeof useLanguagePreference>}) {
+  const [language, setLanguage, lang] = languagePreference;
+  const {show: showToast, clear: clearToasts} = useToast();
+  const noticeSuccess = (message: string) => showToast(message, {tone: "success"});
+  const noticeError = (message: string) => showToast(message, {tone: "error"});
   const [state, setState] = useState<Workspace | null>(null);
   const workspaceRef=useRef(state);
   workspaceRef.current=state;
@@ -110,19 +119,19 @@ function App() {
   const [retryingRunner,setRetryingRunner]=useState(false);
   const [error, setError] = useState("");
   const [callbackError, setCallbackError] = useState<unknown>(null);
-  const [notice, setNotice] = useState("");
-  const [toastQueue, setToastQueue] = useState<QueuedToast[]>([]);
   const [connectorSyncVersion, setConnectorSyncVersion] = useState(0);
   const [projectHistoryRevision, setProjectHistoryRevision] = useState(0);
   const [taskFocus,setTaskFocus]=useState<string>();
   const transferToasts = useRef(new Set<string>());
-  function enqueueToast(toast: QueuedToast) {
+  function enqueueToast(toast: NotificationToast & {error?: boolean}) {
     if (toast.kind === "transfer.completed" || toast.kind === "transfer.failed") {
       const key = toast.kind+":"+(toast.transfer_id||toast.resource_id);
       if (transferToasts.current.has(key)) return;
       transferToasts.current.add(key);
     }
-    setToastQueue(previous => [...previous, toast]);
+    const {title, message} = notificationCopy(toast, lang);
+    showToast(title, {tone: toast.error || toast.kind.endsWith(".failed") ? "error" : "success",
+      detail: message, scope: toast.resource_type === "transfer" ? toast.resource_id : undefined});
   }
   const completedBotOperations = useRef(new Map<string, number>());
   const notificationLocks = useRef(new Set<string>());
@@ -130,11 +139,10 @@ function App() {
   const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
   const [cloudDeferredUser,setCloudDeferredUser] = useState<{user:string; workspace:boolean}>();
   const [cloudSuppressedUser,setCloudSuppressedUser] = useState<string>();
-  const [cloudHint,setCloudHint] = useState("");
   const cloudUser = state?.account?.user_id;
   const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
   const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || page === "nodes"));
-  useEffect(()=>{setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);setCloudHint("");},[cloudUser]);
+  useEffect(()=>{setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
   useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
   const [expandedBots, setExpandedBots] = useState<Set<string>>(() => new Set());
@@ -245,7 +253,6 @@ function App() {
   const pendingTaskChat = useRef<AbortController | null>(null);
   useEffect(() => () => pendingTaskChat.current?.abort(), [page, groupId, selected.projects, state?.account?.user_id]);
   const [creationGroup, setCreationGroup] = useState("");
-  const [language, setLanguage, lang] = useLanguagePreference();
   const [theme, setTheme, resolvedTheme] = useThemePreference();
   useSystemFavicon();
   const [accountPinned, setAccountPinned] = useState(false);
@@ -306,7 +313,6 @@ function App() {
   }
   function cloudModeChanged() {
     setCloudSuppressedUser(workspaceRef.current?.account?.user_id);
-    setCloudHint("");
     void refreshCloudSetup();
   }
   const applyCloudProjection: CloudProjectionChange = (catalog,reason) => {
@@ -319,22 +325,21 @@ function App() {
     if (reason === "onboarding") {
       // Reuse the existing default Ella chat. No message or session write.
       setPage("bots");setDrawer(false);setBotId("");setSessionId(null);
-      setCloudHint("");setCloudDeferredUser(undefined);setNotice("");
+      setCloudDeferredUser(undefined);clearToasts();
     }
     void refreshCloudSetup();
   };
   async function handleCloudConflict(error: unknown) {
     if (isCloudConflict(error,"CLOUD_MODE_PLATFORM_MANAGED")) {
       cloudModeChanged();
-      setNotice(lang === "zh" ? "云电脑设置已更新，请重试。" : "Cloud Computer settings changed. Try again.");
+      noticeError(lang === "zh" ? "云电脑设置已更新，请重试。" : "Cloud Computer settings changed. Try again.");
       return true;
     }
     if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
     setCloudDeferredUser(undefined);
     const hint = lang === "zh" ? "请配置云电脑模型后重试。" : "Set up your Cloud Computer models, then try again.";
-    setCloudHint(hint);
-    const setup = await refreshCloudSetup();
-    if (!needsCloudSetup(setup ?? workspaceRef.current?.cloud_setup)) setNotice(hint);
+    await refreshCloudSetup();
+    noticeError(hint);
     return true;
   }
   function refreshAttachmentStorage(scope?:DraftScope) {
@@ -344,7 +349,7 @@ function App() {
       setState(prev=>reconcileWorkspace(prev,next));
     }).catch(()=>{}); // The independent notification stream also resyncs remote clients.
   }
-  const attachmentDrafts=useAttachmentDrafts(api,state,refreshAttachmentStorage,setNotice);
+  const attachmentDrafts=useAttachmentDrafts(api,state,refreshAttachmentStorage,noticeError);
   const [transferRevision, setTransferRevision] = useState(0);
   useEffect(()=>{
     const showResult=(record:Transfer,direction:"sent"|"received")=>{
@@ -355,13 +360,13 @@ function App() {
       const nodes=workspaceRef.current?.nodes||[];
       const title=success?(direction==="sent"?`已发送「${record.file_name}」到 ${nodeNameForId(nodes,record.target_node_id,target,"zh")}`:`已接收「${record.file_name}」`):`接收「${record.file_name}」失败`;
       const title_en=success?(direction==="sent"?`Sent "${record.file_name}" to ${nodeNameForId(nodes,record.target_node_id,target,"en")}`:`Received "${record.file_name}"`):`Could not receive "${record.file_name}"`;
-      const message=success?(direction==="received"?record.saved_path:""):(record.error_message||p2pFailure);
+      const message=success?(direction==="received"?record.saved_path:""):p2pFailure;
       const message_en=message===p2pFailure?"Direct connection failed. Check both network connections and try again.":message;
-      enqueueToast({kind,title,title_en,message,message_en,resource_type:"transfer",resource_id:record.id,resource_name:record.file_name,eventId:kind+":"+record.id,error:!success});
+      enqueueToast({kind,title,title_en,message,message_en,resource_type:"transfer",resource_id:record.id,resource_name:record.file_name,error:!success});
     };
     const onResult=(event:Event)=>{const detail=(event as CustomEvent<{record:Transfer;direction:"sent"|"received"}>).detail;if(detail?.record)showResult(detail.record,detail.direction);};
     window.addEventListener("skiff:transfer-result",onResult);
-    const dispose=desktop?.onTransferResult?.(event=>{if(event.record){nodeApi.rememberReceived(event.record);showResult(event.record,"received");}else if(event.message)setNotice(event.message);setTransferRevision(n=>n+1);});
+    const dispose=desktop?.onTransferResult?.(event=>{if(event.record){nodeApi.rememberReceived(event.record);showResult(event.record,"received");}else if(event.message)noticeError(lang==="zh"?"接收文件失败，请重试。":"Could not receive the file. Try again.");setTransferRevision(n=>n+1);});
     const unsubscribe=nodeApi.subscribe(()=>setTransferRevision(n=>n+1));
     const clear=desktop?.onWindowHidden?.(()=>{nodeApi.clear();setTransferRevision(n=>n+1);});
     return()=>{window.removeEventListener("skiff:transfer-result",onResult);dispose?.();clear?.();unsubscribe();};
@@ -384,13 +389,8 @@ function App() {
     document.title = lang === "zh" ? "派派协作" : "PaiCo";
   }, [lang]);
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), /设备仍在执行|Device runs continue/.test(notice)?5000:2600);
-    return () => clearTimeout(timer);
-  }, [notice]);
-  useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setExpandedBots(new Set());setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");setNotice("");setRunnerFailed(false);setRetryingRunner(false);setToastQueue([]);transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setExpandedBots(new Set());setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();setRunnerFailed(false);setRetryingRunner(false);transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -470,7 +470,7 @@ function App() {
     const runnerNotice=(event:Event)=>{
       const detail=(event as CustomEvent<RunnerNotice>).detail;
       setRunnerFailed(detail.failed);
-      setNotice(lang==="zh"?detail.zh:detail.en);
+      showToast(lang==="zh"?detail.zh:detail.en,{tone:detail.failed?"error":"success"});
     };
     window.addEventListener("skiff:runner-notice",runnerNotice);
     return()=>window.removeEventListener("skiff:runner-notice",runnerNotice);
@@ -653,7 +653,7 @@ function App() {
           }
           setState(prev => prev ? applyNotificationEvent(prev, event) : prev);
           if (event.type === "toast") {
-            enqueueToast({...payload, resource_id: payload.resource_id || event.resource_id, eventId: event.event_id});
+            enqueueToast({...payload, resource_id: payload.resource_id || event.resource_id});
           }
         }
         // Durable events invalidate projections; the cursor identifies exactly
@@ -729,11 +729,11 @@ function App() {
   const mutate: Mutate = async (action, onError) => {
     if(workspaceRef.current?.offline&&action.type!=="account.logout"){
       const message=lang==="zh"?"网络暂不可用，请在连接恢复后重试。":"Network unavailable. Try again when connected.";
-      if(onError)onError(message);else setNotice(message);
+      if(onError)onError(message);else noticeError(message);
       return false;
     }
     if (mutationLock.current) {
-      onError?.(lang === "zh" ? "上一项操作尚未完成，请重试。" : "Another operation is in progress. Try again.");
+      if (action.type !== "session.read") (onError ?? noticeError)(lang === "zh" ? "上一项操作尚未完成，请重试。" : "Another operation is in progress. Try again.");
       return false;
     }
     mutationLock.current = true;
@@ -769,7 +769,7 @@ function App() {
         setPendingDeleteMember(undefined);
         if (!desktop) setPanel(false);
         setCollapsedState([]);
-        setToastQueue([]);
+        clearToasts();
         transferToasts.current.clear();
         setAccountProfile(undefined);setAccountCenterOpen(false);setSettingsTab(undefined);
         completedBotOperations.current.clear();
@@ -790,19 +790,19 @@ function App() {
         setCreationGroup("");
         closeProject();
       }
-      if (action.type === "task.cancel") setNotice(next.has_active_workers
+      if (action.type === "task.cancel") showToast(next.has_active_workers
         ? (lang==="zh"?"任务已取消；设备仍在执行，如需停止请前往会话或设备取消。":"Task canceled. Device runs continue. Stop them from the chat or device if needed.")
-        : (lang==="zh"?"任务已取消":"Task canceled"));
-      else if (action.type === "task.reopen") setNotice(lang==="zh"?"任务已重新打开":"Task reopened");
-      else if (action.type === "task.start") setNotice(lang==="zh"?"任务已开始":"Task started");
-      else if (action.type === "task.create") setNotice(lang==="zh"?"已加入计划":"Task planned");
-      else if (action.type === "task.complete") setNotice(lang==="zh"?"任务已完成":"Task completed");
-      else if (action.type === "schedule.run") setNotice(lang === "zh" ? "执行请求已受理" : "Run requested");
-      else if (action.type === "schedule.delete") setNotice(lang === "zh" ? "已删除定时任务" : "Scheduled task deleted");
-      else if (action.type === "schedule.toggle") setNotice(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
-      else if (action.type === "skill.delete") setNotice(lang==="zh"?"已删除技能":"Skill deleted");
-      else if (action.type === "skill.save") setNotice(lang==="zh"?"已保存技能":"Skill saved");
-      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save") setNotice(lang === "zh" ? "已更新" : "Updated");
+        : (lang==="zh"?"任务已取消":"Task canceled"), {tone:"success",duration:next.has_active_workers?5000:undefined});
+      else if (action.type === "task.reopen") noticeSuccess(lang==="zh"?"任务已重新打开":"Task reopened");
+      else if (action.type === "task.start") noticeSuccess(lang==="zh"?"任务已开始":"Task started");
+      else if (action.type === "task.create") noticeSuccess(lang==="zh"?"已加入计划":"Task planned");
+      else if (action.type === "task.complete") noticeSuccess(lang==="zh"?"任务已完成":"Task completed");
+      else if (action.type === "schedule.run") noticeSuccess(lang === "zh" ? "执行请求已受理" : "Run requested");
+      else if (action.type === "schedule.delete") noticeSuccess(lang === "zh" ? "已删除定时任务" : "Scheduled task deleted");
+      else if (action.type === "schedule.toggle") noticeSuccess(action.enabled ? (lang === "zh" ? "已启用" : "Enabled") : (lang === "zh" ? "已暂停" : "Paused"));
+      else if (action.type === "skill.delete") noticeSuccess(lang==="zh"?"已删除技能":"Skill deleted");
+      else if (action.type === "skill.save") noticeSuccess(lang==="zh"?"已保存技能":"Skill saved");
+      else if (action.type !== "account.upload-target" && action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "node.save" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
@@ -839,10 +839,12 @@ function App() {
         const stage2Fallback=action.type==="task.reopen"?(lang==="zh"?"暂时无法重新打开任务，请稍后重试。":"Could not reopen the task. Try again later."):(action.type==="workspace.action.answer"||action.type==="project.node.relation"||action.type.startsWith("task."))?(lang==="zh"?"暂时无法保存，请稍后重试。":"Could not save. Try again later."):undefined;
         const taskGuard=e instanceof Error&&e.message.includes("请先完成或取消仍在推进的项目任务")
           ? (lang==="zh"?"请先完成或取消未完成的项目任务。":"Complete or cancel open project tasks first."):undefined;
-        const message = workspaceError || taskGuard || projectError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
-          : raw.includes("ACTIVE_WORKERS_EXIST") ? (lang === "zh" ? "仍有任务正在执行，请等待完成或停止后再删除。" : "Tasks are still running. Wait for them to finish or stop them before deleting.") : skillError || raw);
-        if (onError) onError(message);
-        else setNotice((lang==="en"?"Operation failed: ":"操作失败：") + message);
+        const safeMessage = workspaceError || taskGuard || projectError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
+          : raw.includes("ACTIVE_WORKERS_EXIST") ? (lang === "zh" ? "仍有任务正在执行，请等待完成或停止后再删除。" : "Tasks are still running. Wait for them to finish or stop them before deleting.") : skillError);
+        if (onError) onError(safeMessage || (action.type === "bot.delete"
+          ? (lang==="zh"?"无法删除派派，请重试。":"Could not delete the Pai. Try again.")
+          : raw));
+        else noticeError(safeMessage || (lang==="zh"?"操作失败，请重试。":"Operation failed. Try again."));
       }
       return false;
     } finally {
@@ -857,11 +859,11 @@ function App() {
       else await api.cancelWorker(id);
       canceled = true;
       if (epoch === authEpoch.current)
-        setNotice(lang === "zh" ? "已请求取消任务" : "Task cancellation requested");
+        noticeSuccess(lang === "zh" ? "已请求取消任务" : "Task cancellation requested");
     } catch (e) {
       if (epoch === authEpoch.current) {
         const ended = e instanceof RemoteRequestError && (e.status === 404 || e.status === 409);
-        setNotice(ended ? (lang === "zh" ? "任务已结束或不存在。" : "The task has already ended or no longer exists.")
+        noticeError(ended ? (lang === "zh" ? "任务已结束或不存在。" : "The task has already ended or no longer exists.")
           : (lang === "zh" ? "无法取消任务，请重试。" : "Could not cancel the task. Try again."));
       }
     }
@@ -895,7 +897,12 @@ function App() {
       markBotDeleting(id, before);
       return true;
     } catch (e) {
-      if (epoch === authEpoch.current) onError(cleanClientError(e,lang));
+      if (epoch === authEpoch.current) {
+        const inProgress = e instanceof Error && (e.message === "DELETION_IN_PROGRESS" || (e as RemoteRequestError).code === "DELETION_IN_PROGRESS");
+        onError(inProgress
+          ? (lang==="zh"?"删除已在进行中。":"Deletion is already in progress.")
+          : (lang==="zh"?"无法删除派派，请重试。":"Could not delete the Pai. Try again."));
+      }
       return false;
     }
   }
@@ -1235,7 +1242,7 @@ function App() {
       closeProject();
       selectSession(id, owner);
     } catch {
-      if (isCurrent()) setNotice(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
+      if (isCurrent()) noticeError(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
     } finally {
       if (pendingTaskChat.current === request) pendingTaskChat.current = null;
     }
@@ -1261,7 +1268,7 @@ function App() {
       setPendingCloseId(id);
       return;
     }
-    if (!closing.closed_at && !await mutate({type:"session.close", session_id:id}, setNotice)) return;
+    if (!closing.closed_at && !await mutate({type:"session.close", session_id:id}, () => noticeError(lang==="zh"?"无法关闭会话，请重试。":"Could not close the chat. Try again."))) return;
     setCollapsedState(records => [...records.filter(s => s.session_id !== id), collapsedSessionSnapshot(closing)]);
     setPendingCloseId(pending => pending === id ? undefined : pending);
     setOpenedTabs(tabs => tabs.filter(tab => tab !== id));
@@ -1319,7 +1326,7 @@ function App() {
     if(draft?.clientMessageId&&!draft.prepared){
       // An uncertain first text admission must be reconciled or retried
       // before reserving its ID for another operation.
-      setNotice(lang==="zh"?"请先重试发送上一条消息。":"Retry the previous send first.");
+      showToast(lang==="zh"?"请先重试发送上一条消息。":"Retry the previous send first.");
       return;
     }
     const images=desktop?files:files.filter(isChatImage);
@@ -1340,14 +1347,22 @@ function App() {
       });
     }:undefined);
     if(!documents.length)return;
-    if(slot.files.length+documents.length>maxLocalFiles)
-      throw Error(lang==="zh"?"每条消息最多添加 10 个文件或文件夹。":"Add up to 10 files or folders per message.");
+    if(slot.files.length+documents.length>maxLocalFiles) {
+      noticeError(lang==="zh"?"每条消息最多添加 10 个文件或文件夹。":"Add up to 10 files or folders per message.");
+      return;
+    }
     // Sequential admission avoids contending for this account’s storage lease.
     // A failed transfer must not discard previously completed references.
     for(const file of documents){
       if(epoch!==authEpoch.current||draft&&!drafts.isCurrent(draft))return;
-      const ref=await uploadDeviceFile(file,{state,lang,bot_id:scope.bot_id,session_id:id,api,transfers:nodeApi,prepare});
-      if(epoch!==authEpoch.current||slot.add([ref])===undefined)return;
+      try {
+        const ref=await uploadDeviceFile(file,{state,lang,bot_id:scope.bot_id,session_id:id,api,transfers:nodeApi,prepare});
+        if(epoch!==authEpoch.current||slot.add([ref])===undefined)return;
+      } catch (cause) {
+        // uploadDeviceFile translates failures before returning to the workspace.
+        if (epoch===authEpoch.current) noticeError(cleanClientError(cause,lang));
+        return;
+      }
     }
   }
   async function send(
@@ -1469,7 +1484,10 @@ function App() {
       // Older gateways could reject a busy conversation. Preserve the draft
       // without telling the user that an accepted turn failed.
       if(e instanceof RemoteRequestError&&e.status===409&&/session (?:is )?busy/i.test(e.message))return false;
-      setNotice((lang === "zh" ? "发送失败：" : "Could not send: ") + cleanClientError(e,lang));
+      const code = (e as {code?: string} | undefined)?.code;
+      noticeError(code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
+        ? cleanClientError(e,lang)
+        : (lang === "zh" ? "发送失败，请重试。" : "Could not send. Try again."));
       return false;
     } finally {
       if(draft)drafts.update(draft,{submitting:false});
@@ -1496,8 +1514,8 @@ function App() {
         } catch { /* SSE will refresh again */ }
         return false;
       }
-      setNotice(action.type==="session.queue.cancel"&&error instanceof RemoteRequestError&&error.status===503?
-        (lang==="zh"?"附件暂时无法清理，请重试取消。":"Couldn't remove attachments. Try canceling again."):cleanClientError(error,lang));
+      noticeError(action.type==="session.queue.cancel"&&error instanceof RemoteRequestError&&error.status===503?
+        (lang==="zh"?"附件暂时无法清理，请重试取消。":"Couldn't remove attachments. Try canceling again."):(lang==="zh"?"无法更新待发送消息，请重试。":"Could not update the queued message. Try again."));
       return false;
     }
   }
@@ -1512,7 +1530,7 @@ function App() {
       if (skill.builtin===true) throw Error("Invalid installed skill");
       setState(prev=>prev?{...prev,skills:[...prev.skills.filter(s=>s.skill_id!==skill.skill_id),skill]}:prev);
       select("skills",skill.skill_id);
-      setNotice(lang==="zh"?`已添加「${skill.name}」`:`Added “${skill.name}”`);
+      noticeSuccess(lang==="zh"?`已添加「${skill.name}」`:`Added “${skill.name}”`);
       return skill;
     } finally {mutationLock.current = false;}
   }
@@ -1521,7 +1539,7 @@ function App() {
     name: string,
     link: string,
     body: string,
-    onError: (message:string)=>void = setNotice,
+    onError: (message:string)=>void = noticeError,
   ) {
     if (!state) return false;
     let action: Action;
@@ -1585,7 +1603,7 @@ function App() {
     if (epoch !== authEpoch.current) return;
     revision.current++;
     setState(prev => (prev ? { ...prev, profile } : prev));
-    setNotice(lang === "zh" ? "头像已更新" : "Avatar updated");
+    noticeSuccess(lang === "zh" ? "头像已更新" : "Avatar updated");
   }
   async function handleDeleteUserAvatar() {
     if (!api.deleteUserAvatar || !state?.account) return;
@@ -1597,7 +1615,7 @@ function App() {
     if (epoch !== authEpoch.current) return;
     revision.current++;
     setState(prev => (prev ? { ...prev, profile } : prev));
-    setNotice(lang === "zh" ? "已恢复默认头像" : "Default avatar restored");
+    noticeSuccess(lang === "zh" ? "已恢复默认头像" : "Default avatar restored");
   }
   const accountOptions = (
     <>
@@ -1671,7 +1689,7 @@ function App() {
     {accountDialog}
     <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
       onDefer={!desktop && cloudUser ? ()=>setCloudDeferredUser({user:cloudUser,workspace:true}) : undefined}
-      onProjection={applyCloudProjection} onModeChange={cloudModeChanged} notice={cloudHint} onSignOut={()=>void mutate({type:"account.logout"})}
+      onProjection={applyCloudProjection} onModeChange={cloudModeChanged} onSignOut={()=>void mutate({type:"account.logout"})}
       chrome={desktop?.windowChrome?.immersive && <header className="cloud-window-bar" style={{height:desktop.windowChrome.titleBarHeight,paddingLeft:desktop.windowChrome.insetLeft,paddingRight:desktop.windowChrome.insetRight}}>
         <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>
       </header>}/>
@@ -1714,7 +1732,7 @@ function App() {
           draftSessionIds={attachmentDrafts.drafts.filter(d=>d.user_id===state.account?.user_id&&d.bot_id===bot.bot_id).map(d=>d.session_id)}
           uploadFiles={uploadFiles}
           removeAttachment={draft=>void attachmentDrafts.remove(draft)}
-          attachmentError={setNotice}
+          attachmentError={noticeError}
           openList={() => setDrawer(true)}
           messageJump={searchOpen ? undefined : messageJump}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
@@ -1769,7 +1787,6 @@ function App() {
           state={state}
           lang={lang}
           transferRevision={transferRevision}
-          onNotice={setNotice}
           mutate={mutate}
           cloudRevision={cloudCatalogRevision}
           cloudSuppressed={cloudSuppressed}
@@ -1786,7 +1803,7 @@ function App() {
         openSession={task => {
           if (task.session_id && allSessions.some(s => s.session_id === task.session_id && s.bot_id === task.executor_bot_id))
             selectSession(task.session_id);
-          else setNotice(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
+          else noticeError(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
         }}
         back={mobile ? () => switchPage("profile") : undefined} notificationEntry={mobileNotification} />
     ) : (
@@ -2009,12 +2026,6 @@ function App() {
       {accountDialog}
       {settingsTab && <SettingsDialog uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
-      <NotificationToastQueue lang={lang} queue={toastQueue} dismiss={id => setToastQueue(prev => prev.filter(toast => toast.eventId !== id))} />
-      {notice && !toastQueue.length && (
-        <Toast key={notice}>
-          {(notice === "已更新" || notice === "Updated" || notice === "头像已更新" || notice === "Avatar updated" || notice === "已恢复默认头像" || notice === "Default avatar restored" || notice.startsWith("已添加") || notice.startsWith("Added “") || ["本机设备已启用","本机设备已停止","Local device started","Local device stopped"].includes(notice)) && <Check size={16} />} {cleanClientError(notice,lang)}
-        </Toast>
-      )}
     </div>
   </>);
 }

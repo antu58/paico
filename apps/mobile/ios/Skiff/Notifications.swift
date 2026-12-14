@@ -102,6 +102,7 @@ struct OperationToast: Codable, Hashable {
     var resolved_notification_id: String?
     var transfer_id: String? = nil
     var duration_ms: Int? = nil
+    var isError: Bool { kind.hasSuffix(".failed") }
     var displayDurationMs: Int { max(1500, duration_ms ?? 2800) }
     var completedTransferID: String? {
         guard kind == "transfer.completed" else { return nil }
@@ -520,25 +521,51 @@ struct NotificationCenterSheet: View {
 struct OperationToastView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Group {
             if let toast = state.currentOperationToast {
-                HStack(spacing: 7) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(SkiffTheme.success)
+                HStack(spacing: 10) {
+                    Image(systemName: toast.isError ? "exclamationmark.circle" : "checkmark.circle")
+                        .foregroundStyle(toast.isError ? SkiffTheme.danger : SkiffTheme.success)
+                        .accessibilityHidden(true)
                     Text(toast.displayTitle(chinese: p.chinese))
                         .foregroundStyle(SkiffTheme.ink)
+                        .accessibilityIdentifier("skiff-operation-toast")
+                    Button { state.dismissOperationToast() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(p.text("关闭提示", "Dismiss toast"))
                 }
                 .font(.system(size: 13.5, weight: .medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .skiffFloating(radius: 999)
+                .padding(.leading, 13)
+                .padding(.trailing, 4)
+                .skiffFloating(radius: 13)
+                .padding(.horizontal, 12)
                 .padding(.top, 8)
-                .accessibilityIdentifier("skiff-operation-toast")
                 .transition(.opacity)
                 .id(toast)
+                .onAppear {
+                    AccessibilityNotification.Announcement(toast.displayTitle(chinese: p.chinese)).post()
+                }
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: state.currentOperationToast)
-        .allowsHitTesting(false)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: state.currentOperationToast)
+    }
+}
+
+struct OperationToastSheet: ViewModifier {
+    @EnvironmentObject private var state: AppState
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) { OperationToastView().padding(.top, 48) }
+            .onAppear { state.operationToastSheetCount += 1 }
+            .onDisappear { state.operationToastSheetCount = max(0, state.operationToastSheetCount - 1) }
     }
 }

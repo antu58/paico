@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import { matchesSkillQuery } from "../api/skillSearch";
@@ -55,7 +56,7 @@ export function RecommendedSkills({lang,skills,install,onBusy}:{lang:Lang;skills
   const [expanded, setExpanded] = useState<string>();
   const [details, setDetails] = useState<Record<string, RecommendedSkill>>({});
   const [detailErrors, setDetailErrors] = useState<Record<string, boolean>>({});
-  const [installError, setInstallError] = useState<string>();
+  const {show} = useToast();
   const [busy, setBusy] = useState<string>();
   const installLock = useRef(false);
   const personalSkills = skills.filter(s=>s.builtin!==true);
@@ -93,11 +94,10 @@ export function RecommendedSkills({lang,skills,install,onBusy}:{lang:Lang;skills
     if (busy || installLock.current) return;
     installLock.current = true;
     setBusy(id);onBusy?.(true);
-    setInstallError(undefined);
     try {
       const skill = await install(id);
       setCatalog(old => old.status === "ready" ? {...old,rows:old.rows.map(row=>row.id===id?{...row,installed:true,installed_skill_id:skill.skill_id}:row)} : old);
-    } catch {setInstallError(id);}
+    } catch {show(t("添加失败，请重试。","Could not add. Try again."), {tone:"error"});}
     finally {installLock.current = false;setBusy(undefined);onBusy?.(false);}
   }
 
@@ -122,7 +122,6 @@ export function RecommendedSkills({lang,skills,install,onBusy}:{lang:Lang;skills
               </div>
               {installed ? <span className="recommended-installed"><Check size={14}/>{t("已添加","Added")}</span> : <button type="button" className="secondary recommended-add" aria-label={t(`添加 ${row.name}`,`Add ${row.name}`)} disabled={!!busy} onClick={()=>void copy(row.id)}><Plus size={14}/>{busy===row.id?t("添加中…","Adding…"):t("添加","Add")}</button>}
             </div>
-            {installError===row.id&&<p className="danger-text recommended-feedback" role="alert">{t("添加失败，请重试。","Could not add. Try again.")}</p>}
             {open&&<div className="recommended-preview">
               {detail ? <><Markdown content={detail.content||""}/>{!!detail.references?.length && <SkillReferences references={detail.references}/>}</> : detailErrors[row.id] ? <p role="alert" className="danger-text">{t("无法加载正文，请重新打开预览。","Could not load content. Reopen the preview to retry.")}</p> : <p className="muted" role="status">{t("正在加载正文…","Loading content…")}</p>}
             </div>}

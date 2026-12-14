@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ToastProvider } from "./Toast";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { SessionWorkerCard } from "./BotView";
 import { previewSeed } from "../api/seed";
@@ -33,7 +34,7 @@ it("renders an accessible permission request with path, guide and cancel option"
 it("submits a custom note once, disables every control while pending, and unlocks after a failed request", async () => {
   let resolve: (value: boolean) => void = () => {};
   const submit = vi.fn(() => new Promise<boolean>(r => { resolve = r; }));
-  await act(async () => root.render(<WorkerDecisionQuestion card={card("decision", "en")} lang="en" disabled={false} submit={submit}/>));
+  await act(async () => root.render(<ToastProvider lang="en"><WorkerDecisionQuestion card={card("decision", "en")} lang="en" disabled={false} submit={submit}/></ToastProvider>));
   expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("Decision needed");
   expect(host.querySelectorAll("button")).toHaveLength(3);
   expect(host.querySelector(".worker-decision-guide")).toBeNull();
@@ -49,9 +50,9 @@ it("submits a custom note once, disables every control while pending, and unlock
   expect(button.textContent).toBe("Submitting…");
   expect([...host.querySelectorAll("button,input")].every(el => (el as HTMLButtonElement).disabled)).toBe(true);
   await act(async () => resolve(false));
-  expect(host.querySelector("[role=alert]")?.textContent).toBe("Could not submit. Try again.");
+  expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Could not submit. Try again.");
   expect(button.disabled).toBe(false);
-  await act(async () => root.render(<WorkerDecisionQuestion card={card("decision", "en")} lang="en" disabled submit={submit}/>));
+  await act(async () => root.render(<ToastProvider lang="en"><WorkerDecisionQuestion card={card("decision", "en")} lang="en" disabled submit={submit}/></ToastProvider>));
   expect([...host.querySelectorAll("button,input")].every(el => (el as HTMLButtonElement).disabled)).toBe(true);
   button.click();
   expect(submit).toHaveBeenCalledTimes(1);

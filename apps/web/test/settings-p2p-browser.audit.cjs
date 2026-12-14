@@ -52,6 +52,7 @@ async function run() {
         const metrics=[];
         for(const [key,label] of [["projects",t("项目","Projects")],["skills",t("技能","Skills")],["nodes",t("设备","Devices")],["schedules",t("定时任务","Schedules")]]){
           await nav(label);
+          if(["skills","nodes"].includes(key)) await page.locator(".context-sidebar .list-row").first().click();
           const row=page.locator(".workspace-page-header").first();await row.waitFor();
           const headers=await page.locator(".workspace-page-header:visible").evaluateAll(elements=>elements.map(element=>{
             const r=element.getBoundingClientRect(),title=element.querySelector(".workspace-page-title"),style=getComputedStyle(element),titleStyle=getComputedStyle(title);
@@ -68,11 +69,10 @@ async function run() {
           metrics.push({page:key,...headers[0]});
           if(["skills","nodes"].includes(key)){
             assert.equal(await page.locator(".detail-view > header").count(),0,`${base} ${key}: no repeated detail header`);
-            assert.equal(await page.locator(".detail-inner h1").count(),1,`${base} ${key}: one detail title`);
+            assert.equal(await page.locator(".detail-title-row > h1").count(),1,`${base} ${key}: one detail title`);
           }
           await screenshot(`header-${key}`);
           if(desktop&&key==="nodes"){
-            await page.locator(".list-row").filter({hasText:"MacBook Pro"}).click();
             assert.equal(await page.locator(".work-directory-list").count(),0);
             assert.equal(await page.getByRole("button",{name:t("在设置中管理","Manage in Settings"),exact:true}).count(),0);
             const picker=page.locator('input[type="file"]');
@@ -82,8 +82,10 @@ async function run() {
             await picker.setInputFiles({name:"quarterly-report.png",mimeType:"image/png",buffer:Buffer.alloc(1024*1024)});
             await page.locator(".transfer-card.connecting").waitFor();await page.locator(".transfer-card.connecting").scrollIntoViewIfNeeded();await screenshot("06-connecting");
             await page.locator(".transfer-card.transferring progress").waitFor();await page.locator(".transfer-card.transferring").getByText(/25%|50%|75%/).waitFor();await page.locator(".transfer-card.transferring").scrollIntoViewIfNeeded();await screenshot("07-progress");
-            await page.locator(".transfer-card.completed").waitFor();await page.locator(".transfer-card.completed").scrollIntoViewIfNeeded();await page.locator(".notification-toast").waitFor();await screenshot("08-completed");
-            await page.locator(".notification-toast button").click();
+            await page.locator(".transfer-card.completed").waitFor();await page.locator(".transfer-card.completed").scrollIntoViewIfNeeded();
+            const sentToast=page.locator('.toast[data-tone="success"]').filter({hasText:"quarterly-report.png"});
+            await sentToast.waitFor();await screenshot("08-completed");
+            await sentToast.locator(".toast-close").click();
             // Synthetic read failure exercises the error presentation without making a real transfer.
             await page.evaluate(()=>{const original=File.prototype.slice;File.prototype.slice=function(...args){if(this.name==="failed-demo.png")throw Error("点对点直连失败，请检查双方网络环境后重试");return original.apply(this,args);};});
             await picker.setInputFiles({name:"failed-demo.png",mimeType:"image/png",buffer:Buffer.from("fixture")});

@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Loader2 } from "lucide-react";
 import type { Lang } from "../preferences";
@@ -7,6 +8,7 @@ import {
   peekUserAvatarUrl,
   reconcileUserAvatarCache,
   USER_AVATAR_ACCEPT,
+  UserAvatarError,
   userAvatarErrorMessage,
   validUserAvatarId,
   validUserAvatarSha256,
@@ -120,7 +122,8 @@ export function UserAvatarEditor({
   const t = (zh: string, en: string) => (lang === "zh" ? zh : en);
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<"upload" | "delete" | null>(null);
-  const [error, setError] = useState("");
+  const {show} = useToast();
+  const [validation, setValidation] = useState("");
   const hasCustomAvatar = Boolean(profile?.avatar_sha256);
   const fallback = (name || "").trim().slice(0, 1) || t("我", "M");
   const disabled = Boolean(busy) || offline;
@@ -129,12 +132,15 @@ export function UserAvatarEditor({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || busy || offline) return;
-    setError("");
+    setValidation("");
     setBusy("upload");
     try {
       await onUpload(file);
     } catch (err) {
-      setError(userAvatarErrorMessage(err, lang));
+      const message = userAvatarErrorMessage(err, lang);
+      if (err instanceof UserAvatarError && ["invalid_type", "file_too_large", "decode_failed"].includes(err.code)) {
+        setValidation(message);
+      } else show(message, {tone:"error"});
     } finally {
       setBusy(null);
     }
@@ -142,12 +148,12 @@ export function UserAvatarEditor({
 
   async function handleReset() {
     if (busy || offline || !hasCustomAvatar) return;
-    setError("");
+    setValidation("");
     setBusy("delete");
     try {
       await onDelete();
     } catch (err) {
-      setError(userAvatarErrorMessage(err, lang));
+      show(userAvatarErrorMessage(err, lang), {tone:"error"});
     } finally {
       setBusy(null);
     }
@@ -218,11 +224,6 @@ export function UserAvatarEditor({
               {actions}
             </div>
           </div>
-          {error && (
-            <p className="danger-text small user-avatar-error" role="alert">
-              {error}
-            </p>
-          )}
         </>
       ) : (
         <div className="account-avatar-row-inner">
@@ -235,13 +236,9 @@ export function UserAvatarEditor({
               {actions}
             </div>
           </div>
-          {error && (
-            <p className="danger-text small user-avatar-error" role="alert">
-              {error}
-            </p>
-          )}
         </div>
       )}
+      {validation && <p className="danger-text small user-avatar-error" role="alert">{validation}</p>}
     </div>
   );
 }

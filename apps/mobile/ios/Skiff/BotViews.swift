@@ -2813,6 +2813,7 @@ struct MemberInformation: View {
         .fullScreenCover(item: $editField) { field in
             MemberProfileDialog(bot: bot, editingName: field == .name)
                 .presentationBackground(.clear)
+                .modifier(OperationToastSheet())
         }
         .sheet(isPresented: $avatarSheet) {
             VStack(spacing: 0) {
@@ -2856,9 +2857,11 @@ struct MemberInformation: View {
             }
             .background(SkiffTheme.canvas.ignoresSafeArea())
             .task { await state.loadAvatars() }
+            .modifier(OperationToastSheet())
         }
         .sheet(isPresented: $addSkill) {
             MemberSkillPicker(bot: bot, skills: state.workspace.skills, mounted: mounts)
+                .modifier(OperationToastSheet())
         }
     }
 }
@@ -2950,7 +2953,6 @@ private struct MemberProfileDialog: View {
         saving = true
         Task {
             if await state.saveBotProfile(changed, baseline: current) { dismiss() }
-            else { error = state.error.map(p.message) ?? p.text("保存失败，请重试。", "Could not save. Try again."); state.error = nil }
             saving = false
         }
     }

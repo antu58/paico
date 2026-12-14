@@ -400,7 +400,7 @@ describe("personal Cloud Computer", () => {
     await typeText(host.querySelector(".composer textarea")!,"Keep this unsent draft");
     await click(host.querySelector<HTMLButtonElement>(".send-button")!);
     expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
-    expect(host.textContent).toContain("Set up your Cloud Computer models, then try again.");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Cloud Computer models, then try again.");
     await click(button("Next"));await click(button("Next"));
     needsSetup=false;
     await click(button("Get Started"));
@@ -421,7 +421,7 @@ describe("personal Cloud Computer", () => {
     await render();await click(button("Confirm task"));
     expect(mutate).toHaveBeenCalledExactlyOnceWith({type:"execution.confirm",session_id:ella.session_id,node_id:"node-cloud",local_path:undefined});
     expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
-    expect(host.textContent).toContain("Set up your Cloud Computer models, then try again.");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Cloud Computer models, then try again.");
   });
 
   it("closes the personal modal and fetches the workspace when a request reports platform management",async()=>{
@@ -930,9 +930,9 @@ describe("scheduled tasks", () => {
     await render(); await go();
     await click(toggle("schedule-research"));
     expect(toggle("schedule-research").getAttribute("aria-checked")).toBe("false");
-    expect(row("schedule-research").querySelector('[role="alert"]')?.textContent).toContain("最多启用 20 个定时任务");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("最多启用 20 个定时任务");
     await click(action("schedule-daily","立即执行一次"));
-    expect(row("schedule-daily").querySelector('[role="alert"]')?.textContent).toContain("正在执行或等待执行");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("正在执行或等待执行");
     expect(action("schedule-daily","立即执行一次").disabled).toBe(false);
   });
   it("applies schedule.updated from the independent subscription on demand, without polling", async () => {
@@ -1920,7 +1920,7 @@ describe("member profile autosave and skill picker", () => {
     mutate.mockRejectedValueOnce(new Error("fixture failure"));
     await click(save());
     expect(picker()).not.toBeNull();
-    expect(picker().querySelector("[role=alert]")?.textContent).toContain("保存失败");
+    expect(picker().querySelector(".toast [role=alert]")?.textContent).toContain("保存失败");
     expect(option("代码审查").checked).toBe(false);
   });
 });
@@ -2139,7 +2139,7 @@ describe("personal skill library and recommendations", () => {
     expect(list).toHaveBeenCalledTimes(2);
     const directRow=()=>[...host.querySelectorAll<HTMLElement>(".recommended-library .recommended-row")].find(r=>r.querySelector(".recommended-name")?.textContent==="skiff-design")!;
     await click(directRow().querySelector<HTMLButtonElement>(".recommended-add")!);
-    expect(directRow().querySelector("[role=alert]")?.textContent).toContain("添加失败");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("添加失败");
     expect((await api.load()).skills).toHaveLength(2);
     await click(directRow().querySelector<HTMLButtonElement>(".recommended-add")!);
     expect(install).toHaveBeenCalledTimes(2);
@@ -2229,6 +2229,36 @@ describe("strong member deletion confirmation", () => {
   });
 });
 
+it("reports avatar save failures and successes without changing the Pai profile header", async () => {
+  await render();
+  await click(member("开发派派"));
+  await click(findSession("开发派派", "Dev recent"));
+  const panel = await openDetails();
+  await click([...panel.querySelectorAll<HTMLButtonElement>(".tabs button")].find(button => button.textContent === "信息")!);
+  const profileHeader = panel.querySelector(".member-profile")!;
+  const content = profileHeader.textContent;
+  const botId = "bot-orange";
+  const before = (await api.load()).bots.find(bot => bot.bot_id === botId)!.avatar;
+  const failingSave = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("fixture backend detail"));
+
+  await click(panel.querySelector<HTMLButtonElement>(".member-avatar-button")!);
+  const picker = document.querySelector<HTMLDialogElement>("dialog:has(.avatar-picker)")!;
+  const choice = picker.querySelector<HTMLButtonElement>('.avatar-picker button[aria-pressed="false"]')!;
+  await click(choice);
+  expect(failingSave.mock.calls[0][0].type).toBe("bot.save");
+  expect(picker.querySelector(".toast [role=alert]")?.textContent).toBe("头像保存失败，请重试。");
+  expect(panel.querySelector(".member-save-error")).toBeNull();
+  expect(profileHeader.textContent).toBe(content);
+  expect((await api.load()).bots.find(bot => bot.bot_id === botId)?.avatar).toBe(before);
+
+  await click(picker.querySelector<HTMLButtonElement>(".toast-close")!);
+  await click(choice);
+  expect(document.querySelector("dialog:has(.avatar-picker)")).toBeNull();
+  expect(document.querySelector(".toast [role=status]")?.textContent).toBe("派派头像已更新");
+  expect(profileHeader.textContent).toBe(content);
+  expect((await api.load()).bots.find(bot => bot.bot_id === botId)?.avatar).not.toBe(before);
+});
+
 describe("global notifications and async member deletion", () => {
   const notification: UserNotification = {
     id:"failure", user_id:"preview-user", kind:"bot.delete", title:"删除派派失败", title_en:"Could not delete Pai",
@@ -2240,7 +2270,7 @@ describe("global notifications and async member deletion", () => {
   const center = () => document.querySelector(".notification-center")!;
   const bell = () => titleButton("通知中心");
   const action = (name: string) => [...center().querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === name)!;
-  const status = () => document.querySelector(".notification-toast");
+  const status = () => document.querySelector(".toast");
   let emit: (event?: WorkspaceEvent) => void;
   let snapshot: Workspace;
   function events() {
@@ -2290,10 +2320,11 @@ describe("global notifications and async member deletion", () => {
       expect(bell().querySelector(".notification-dot")).toBeNull();
       expect(status()?.textContent).toContain("完成清理");
       await event("toast", {...toast, title:"第二条"});
-      expect(status()?.textContent).not.toContain("第二条");
-      await click(status()!.querySelector("button")!);
+      expect(document.querySelectorAll(".toast")).toHaveLength(2);
       expect(status()?.textContent).toContain("第二条");
-      await act(async () => vi.advanceTimersByTimeAsync(2850));
+      await click(status()!.querySelector("button")!);
+      expect(status()?.textContent).toContain("完成清理");
+      await act(async () => vi.advanceTimersByTimeAsync(3300));
       expect(status()).toBeNull();
       await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"})));
       expect(center()).toBeNull();
@@ -2348,7 +2379,7 @@ describe("global notifications and async member deletion", () => {
       const card = document.querySelector<HTMLDialogElement>(".member-delete-modal")!;
       await typeText(card.querySelector("input")!, "我确认删除开发派派");
       await click(card.querySelector<HTMLButtonElement>(".danger")!);
-      expect(card.querySelector("[role=alert]")?.textContent).toContain("DELETION_IN_PROGRESS");
+      expect(card.querySelector(".toast [role=alert]")?.textContent).toBe("删除已在进行中。");
       expect(card.querySelector("input")?.value).toBe("我确认删除开发派派");
       await click(card.querySelector<HTMLButtonElement>(".danger")!);
       expect(deletion).toHaveBeenCalledWith("bot-orange");
@@ -2780,11 +2811,11 @@ it("routes desktop receive success and failure into the unified toast queue",asy
   await render();
   const record={id:"receive-1",file_name:"report.txt",file_size:5,source_node_id:null,target_node_id:"node-mac",sha256:"fixture",status:"completed" as const,saved_path:"/tmp/report.txt",error_message:"",created_at:new Date().toISOString()};
   await act(async()=>receive({message:"complete",record}));
-  const toast=()=>document.querySelector(".notification-toast");
+  const toast=()=>document.querySelector(".toast");
   expect(toast()?.textContent).toContain("已接收「report.txt」");expect(toast()?.textContent).toContain("/tmp/report.txt");
   await click(toast()!.querySelector("button")!);
   await act(async()=>receive({message:"failed",record:{...record,id:"receive-2",status:"failed",saved_path:"",error_message:"直连失败"}}));
-  expect(toast()?.classList.contains("transfer-error-toast")).toBe(true);expect(toast()?.textContent).toContain("直连失败");
+  expect(toast()?.getAttribute("data-tone")).toBe("error");expect(toast()?.textContent).toContain("直连失败");
 });
 
 it("does not expose native local-device permissions in a regular Web settings dialog",async()=>{
@@ -3232,10 +3263,10 @@ it("renames cloud and personal devices, uses the live display name on task cards
   dialog=await rename();input=dialog.querySelector("input")!;
   expect(input.value).toBe("云编译机");
   await typeText(input,"");
-  // API failures remain in the dialog instead of showing a false success.
+  // Failed writes leave the name unchanged and keep the dialog available for retry.
   const mocked=vi.spyOn(api,"mutate").mockRejectedValueOnce(Error("保存失败，请重试"));
   await submit(dialog);
-  expect(dialog.querySelector("[role=alert]")?.textContent).toContain("保存失败");
+  expect(dialog.querySelector(".toast [role=alert]")?.textContent).toContain("保存失败");
   expect(detailTitle()).toBe("云编译机");
   mocked.mockRestore();
   await submit(dialog);
@@ -3561,7 +3592,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     expect(reopen).toHaveBeenCalledTimes(2);
     expect(card(drawer(),canceled.id).dataset.status).toBe("canceled");
     await act(async()=>reject(Error("offline")));
-    expect(card(drawer(),canceled.id).querySelector("[role=alert]")?.textContent).toContain("无法重新打开任务");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("无法重新打开任务");
     expect(more.disabled).toBe(false);
     expect(card(drawer(),canceled.id).textContent).toContain(canceled.summary);
     await menu(drawer(),canceled.id);await click(button(document,"重新打开"));
@@ -3630,7 +3661,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await click(button(question(),"确认"));
     expect(button(question(),"取消").disabled).toBe(true);
     await act(async()=>reject(new RemoteRequestError("ACTIVE_WORKERS_EXIST",409)));
-    expect(question().textContent).toContain("设备智能体仍有任务执行");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("设备智能体仍有任务执行");
     expect(button(question(),"确认").disabled).toBe(false);
     await click(button(question(),"确认"));
     await act(async()=>reject(new RemoteRequestError("changed",409,undefined,undefined,"expired")));
@@ -3697,7 +3728,7 @@ describe("memory save status hint", () => {
     expect(hint()?.getAttribute("data-memory-save-status")).toBe("saving");
     expect(hint()?.textContent).toBe("正在保存记忆…");
     expect(host.querySelector(".notification-badge")).toBeNull();
-    expect(host.querySelector(".notification-toast")).toBeNull();
+    expect(document.querySelector(".toast")).toBeNull();
     expect(setItemSpy).not.toHaveBeenCalled();
 
     // Switch to another session -> hidden; switch back -> still visible
@@ -4306,7 +4337,7 @@ describe("desktop local file references", () => {
     const cloud=vi.spyOn(api,"uploadCloudFile"),image=vi.spyOn(api,"uploadAttachment");
     await render();
     await transfer(host.querySelector(".composer")!,"drop",[new File(["notes"],"notes.txt")]);
-    expect(host.querySelector(".composer [role=alert]")?.textContent).toContain("已离线");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("已离线");
     expect(cloud).not.toHaveBeenCalled();expect(image).not.toHaveBeenCalled();
   });
 });

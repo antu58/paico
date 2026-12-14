@@ -524,7 +524,7 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func perform(chatSession: String? = nil, concurrentChat: Bool = false, automatic: Bool = false,
-                 retrySessionIDs: Set<String> = [], _ action: () async throws -> Void) async -> Bool {
+                 retrySessionIDs: Set<String> = [], onFailure: (() -> Void)? = nil, _ action: () async throws -> Void) async -> Bool {
         let startedInScene = sceneGeneration
         if let chatSession {
             guard concurrentChat || !sendingConversationIDs.contains(chatSession) else { return false }
@@ -566,7 +566,7 @@ final class AppState: ObservableObject {
                             refreshProjects: retrySessionIDs.isEmpty, refreshIdentity: retrySessionIDs.isEmpty,
                             sessionIDs: retrySessionIDs)
             } else if startedInScene == sceneGeneration || !MobileConnectionFailure.isTransient(error) {
-                reportActionError(error)
+                if let onFailure { onFailure() } else { reportActionError(error) }
             }
             return false
         }
@@ -3073,7 +3073,10 @@ final class AppState: ObservableObject {
     }
     @discardableResult
     func setScheduleEnabled(_ id: String, enabled: Bool) async -> Bool {
-        await perform {
+        await perform(onFailure: {
+            self.showLocalToast(zh: "无法更新定时任务，请重试。", en: "Could not update the schedule. Try again.",
+                                resourceType: "schedule", resourceID: id, error: true)
+        }) {
             guard var task = workspace.schedules.first(where: { $0.id == id }), !task.completed else { throw SkiffError.invalidInput }
             if preview {
                 if enabled, !task.active, workspace.activeScheduleCount >= workspace.scheduleLimits.max_active {
@@ -3088,11 +3091,16 @@ final class AppState: ObservableObject {
                 task = try await repository.setScheduleEnabled(id, enabled: enabled)
             }
             workspace.schedules.upsert(task)
+            showLocalToast(zh: enabled ? "定时任务已启用" : "定时任务已暂停",
+                           en: enabled ? "Schedule enabled" : "Schedule paused", resourceType: "schedule", resourceID: id)
         }
     }
     @discardableResult
     func runSchedule(_ id: String) async -> Bool {
-        await perform {
+        await perform(onFailure: {
+            self.showLocalToast(zh: "无法执行定时任务，请重试。", en: "Could not run the schedule. Try again.",
+                                resourceType: "schedule", resourceID: id, error: true)
+        }) {
             guard var task = workspace.schedules.first(where: { $0.id == id }), !task.running else { throw SkiffError.invalidInput }
             if preview {
                 let runTime = Conversation.now()
@@ -3135,9 +3143,13 @@ final class AppState: ObservableObject {
     }
     @discardableResult
     func deleteSchedule(_ id: String) async -> Bool {
-        await perform {
+        await perform(onFailure: {
+            self.showLocalToast(zh: "无法删除定时任务，请重试。", en: "Could not delete the schedule. Try again.",
+                                resourceType: "schedule", resourceID: id, error: true)
+        }) {
             if !preview { try await repository.deleteSchedule(id) }
             workspace.schedules.removeAll { $0.id == id }
+            showLocalToast(zh: "定时任务已删除", en: "Schedule deleted", resourceType: "schedule", resourceID: id)
         }
     }
     func openScheduleConversation(_ id: String) {
@@ -3908,11 +3920,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int = 2800) {
+    func showLocalToast(zh: String, en: String, resourceType: String, resourceID: String, durationMs: Int? = nil, error: Bool = false) {
         applyOperationToast(OperationToast(
-            kind: "local.notice", title: zh, title_en: en, message: "", message_en: "",
+            kind: error ? "local.failed" : "local.notice", title: zh, title_en: en, message: "", message_en: "",
             resource_type: resourceType, resource_id: resourceID, resource_name: "",
-            resolved_notification_id: nil, transfer_id: nil, duration_ms: durationMs
+            resolved_notification_id: nil, transfer_id: nil, duration_ms: durationMs ?? (error ? 4800 : 3300)
         ))
     }
 
@@ -3954,7 +3966,12 @@ final class AppState: ObservableObject {
                           dispatch: false, agent: nil)
     }
     func saveBotProfile(_ bot: Bot, baseline: Bot) async -> Bool {
-        await perform {
+        let avatarChanged = bot.avatar != baseline.avatar
+        let saved = await perform(onFailure: {
+            self.showLocalToast(zh: avatarChanged ? "头像保存失败，请重试。" : "派派资料保存失败，请重试。",
+                                en: avatarChanged ? "Could not save the avatar. Try again." : "Could not save Pai details. Try again.",
+                                resourceType: "bot", resourceID: bot.id, error: true)
+        }) {
             guard let current = workspace.bots.first(where: { $0.id == bot.id }),
                   bot.profileValidation == nil,
                   bot.avatar != SoftAvatarCatalog.ellaID || current.protected else { throw SkiffError.invalidInput }
@@ -3969,12 +3986,21 @@ final class AppState: ObservableObject {
             }
             try await reload()
         }
+        if saved, !bot.profileChanges(from: baseline).isEmpty {
+            showLocalToast(zh: avatarChanged ? "派派头像已更新" : "派派资料已更新",
+                           en: avatarChanged ? "Pai avatar updated" : "Pai details updated",
+                           resourceType: "bot", resourceID: bot.id)
+        }
+        return saved
     }
     func setBotSkill(botID: String, skillID: String, mounted: Bool) async -> Bool {
         await setBotSkills(botID: botID, adding: mounted ? [skillID] : [], removing: mounted ? [] : [skillID])
     }
     func setBotSkills(botID: String, adding: Set<String>, removing: Set<String>) async -> Bool {
-        await perform {
+        let saved = await perform(onFailure: {
+            self.showLocalToast(zh: "派派技能保存失败，请重试。", en: "Could not save Pai skills. Try again.",
+                                resourceType: "bot", resourceID: botID, error: true)
+        }) {
             guard workspace.bots.contains(where: { $0.id == botID }),
                   adding.isDisjoint(with: removing),
                   adding.union(removing).isSubset(of: Set(workspace.skills.map(\.id))) else { throw SkiffError.invalidInput }
@@ -3998,6 +4024,10 @@ final class AppState: ObservableObject {
             }
             try await reload()
         }
+        if saved, !adding.isEmpty || !removing.isEmpty {
+            showLocalToast(zh: "派派技能已更新", en: "Pai skills updated", resourceType: "bot", resourceID: botID)
+        }
+        return saved
     }
     func updateItem(_ item: Item, status: String, decision: String = "", cancel: Bool = false) async -> Bool {
         await perform {
@@ -4018,6 +4048,7 @@ final class AppState: ObservableObject {
     @Published private(set) var deletingBotIDs: Set<String> = []
     @Published private(set) var operationToasts: [OperationToast] = []
     @Published var showsNotificationCenter = false
+    @Published var operationToastSheetCount = 0
     private var notificationRevision = 0
     private var deletedBotIDs: Set<String> = []
     private var toastTask: Task<Void, Never>?
@@ -4063,7 +4094,22 @@ final class AppState: ObservableObject {
             removeBots([toast.resource_id])
         }
         if let id = toast.completedTransferID, !transfers.claimCompletionToast(id) { return }
-        operationToasts.append(toast)
+        guard !operationToasts.contains(toast) else { return }
+        if operationToasts.count < 4 { operationToasts.append(toast) }
+        else { operationToasts[operationToasts.count - 1] = toast }
+        startOperationToastTimer()
+    }
+
+    func dismissOperationToast() {
+        guard !operationToasts.isEmpty else { return }
+        toastTask?.cancel()
+        toastTask = nil
+        operationToasts.removeFirst()
+        startOperationToastTimer()
+    }
+
+    private func startOperationToastTimer() {
+        guard !operationToasts.isEmpty else { return }
         guard toastTask == nil else { return }
         toastTask = Task { [weak self] in
             while !Task.isCancelled {

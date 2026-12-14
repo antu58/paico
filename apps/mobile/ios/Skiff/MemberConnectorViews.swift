@@ -111,6 +111,7 @@ struct MemberConnectorManagement: ViewModifier {
                     }
                 }
                 .interactiveDismissDisabled(state.busy)
+                .modifier(OperationToastSheet())
             }
             .alert(p.text("操作失败", "Operation failed"), isPresented: Binding(get: { presentation.failure != nil }, set: { if !$0 { presentation.failure = nil } })) {
                 Button(p.text("关闭", "Close"), role: .cancel) {}
@@ -176,7 +177,17 @@ struct MemberConnectorSection: View {
                             }
                             Spacer(minLength: 6)
                             Toggle(row.name, isOn: Binding(get: { row.enabled }, set: { enabled in
-                                Task { await presentation.perform(p) { try await state.setConnectorEnabled(row, enabled: enabled) } }
+                                Task {
+                                    do {
+                                        try await state.setConnectorEnabled(row, enabled: enabled)
+                                        state.showLocalToast(zh: enabled ? "连接器已启用" : "连接器已停用",
+                                                             en: enabled ? "Connector enabled" : "Connector disabled",
+                                                             resourceType: "connector", resourceID: row.id)
+                                    } catch {
+                                        state.showLocalToast(zh: "无法更新连接器，请重试。", en: "Could not update the connector. Try again.",
+                                                             resourceType: "connector", resourceID: row.id, error: true)
+                                    }
+                                }
                             }))
                             .labelsHidden()
                             .fixedSize()
@@ -277,7 +288,6 @@ struct MemberConnectorEditor: View {
     let source: Connector?
     @State private var draft: ConnectorDraft
     @State private var credential: ConnectorWriteResponse?
-    @State private var failure: String?
 
     init(botID: String, kind: ConnectorKind, source: Connector?) {
         self.botID = botID
@@ -305,7 +315,11 @@ struct MemberConnectorEditor: View {
                             do {
                                 let result = try await state.saveMemberConnector(botID, draft: draft, baseline: source)
                                 if result.secret != nil { credential = result } else { dismiss() }
-                            } catch { failure = p.message(error) }
+                                state.showLocalToast(zh: "连接器已保存", en: "Connector saved", resourceType: "connector", resourceID: botID)
+                            } catch {
+                                state.showLocalToast(zh: "无法保存连接器，请重试。", en: "Could not save the connector. Try again.",
+                                                     resourceType: "connector", resourceID: botID, error: true)
+                            }
                         }
                     }
                     .font(.system(size: 14, weight: .semibold))
@@ -375,11 +389,6 @@ struct MemberConnectorEditor: View {
                             }
                         }
 
-                        if let failure {
-                            Text(failure)
-                                .font(.system(size: 13))
-                                .foregroundStyle(SkiffTheme.danger)
-                        }
                     }
                     .padding(16)
                     .frame(maxWidth: 560)
@@ -582,7 +591,6 @@ private struct ConnectorConfirmation: View {
     let rotating: Bool
     @State private var value = ""
     @State private var credential: ConnectorWriteResponse?
-    @State private var failure: String?
     private var valid: Bool {
         if !rotating { return value == row.name }
         return value.isEmpty || ((8...512).contains(value.count) && value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
@@ -625,15 +633,18 @@ private struct ConnectorConfirmation: View {
                                     .accessibilityIdentifier("skiff-connector-confirm-name")
                             }
                         }
-                        if let failure {
-                            Text(failure).font(.system(size: 13)).foregroundStyle(SkiffTheme.danger)
-                        }
                         Button(role: .destructive) {
                             Task {
                                 do {
                                     if rotating { credential = try await state.rotateConnectorSecret(row, proposed: value) }
                                     else { try await state.deleteMemberConnector(row); dismiss() }
-                                } catch { failure = p.message(error) }
+                                    state.showLocalToast(zh: rotating ? "密钥已轮换" : "连接器已删除",
+                                                         en: rotating ? "Secret rotated" : "Connector deleted",
+                                                         resourceType: "connector", resourceID: row.id)
+                                } catch {
+                                    state.showLocalToast(zh: "操作失败，请重试。", en: "Operation failed. Try again.",
+                                                         resourceType: "connector", resourceID: row.id, error: true)
+                                }
                             }
                         } label: {
                             Text(rotating ? p.text("轮换密钥", "Rotate secret") : p.text("删除连接器", "Delete connector"))
@@ -655,7 +666,6 @@ private struct ConnectorDeliveries: View {
     @Environment(\.dismiss) private var dismiss
     let row: Connector
     let choose: (String) -> Void
-    @State private var failure: String?
     var body: some View {
         let deliveries = state.memberConnectors(row.bot_id).first { $0.id == row.id }?.deliveries ?? []
         VStack(spacing: 0) {
@@ -674,7 +684,10 @@ private struct ConnectorDeliveries: View {
                                 guard let id = delivery.session_id else { return }
                                 Task {
                                     do { try await state.prepareSourceConversation(row.bot_id, sessionID: id); choose(id) }
-                                    catch { failure = p.message(error) }
+                                    catch {
+                                        state.showLocalToast(zh: "暂时无法打开会话，请重试。", en: "Could not open the chat. Try again.",
+                                                             resourceType: "connector", resourceID: row.id, error: true)
+                                    }
                                 }
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -692,9 +705,6 @@ private struct ConnectorDeliveries: View {
                             .buttonStyle(.plain)
                             .disabled(delivery.session_id?.isEmpty != false)
                             .accessibilityIdentifier("skiff-connector-delivery-" + delivery.id)
-                        }
-                        if let failure {
-                            Text(failure).font(.system(size: 13)).foregroundStyle(SkiffTheme.danger)
                         }
                     }
                     .padding(16)

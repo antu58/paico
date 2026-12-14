@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import type {PlatformChatDefaults} from "../api/models";
 import { avatarState } from "../api/avatarState";
 import type { LiveChat } from "../api/chatStreams";
@@ -271,22 +272,26 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
   }, [tab, onIdentityActive]);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
-  const [saveError,setSaveError]=useState(false);
+  const {show} = useToast();
+  const saveFailed = (avatar = false) => show(avatar
+    ? (zh ? "头像保存失败，请重试。" : "Could not save the avatar. Try again.")
+    : (zh ? "派派资料保存失败，请重试。" : "Could not save Pai details. Try again."), {tone:"error"});
   const latestBot=useRef(bot),saveQueue=useRef(Promise.resolve(true));
   useEffect(()=>{latestBot.current=bot;},[bot]);
   // Blur, avatar selection and skill edits may happen in quick succession.
   // Merge each patch into the latest saved member, so one edit cannot undo another.
-  function saveBot(update:(value:Bot)=>Bot):Promise<boolean> {
+  function saveBot(update:(value:Bot)=>Bot, avatar = false):Promise<boolean> {
     const operation=saveQueue.current.then(async()=>{
       const current=latestBot.current,next=update(current);
       if(next.name===current.name && (next.summary||"")===(current.summary||"") && next.avatar===current.avatar && next.avatar_file_id===current.avatar_file_id && next.avatar_filename===current.avatar_filename && sameSkillSet(next.skill_ids,current.skill_ids))return true;
-      setSaveError(false);
-      const ok=await mutate({type:"bot.save",bot:next});
-      if(ok){if(latestBot.current===current)latestBot.current=next;}
-      else setSaveError(true);
+      const ok=await mutate({type:"bot.save",bot:next}, () => {});
+      if(ok) {
+        if(latestBot.current===current)latestBot.current=next;
+        show(avatar ? (zh ? "派派头像已更新" : "Pai avatar updated") : (zh ? "派派技能已更新" : "Pai skills updated"), {tone:"success"});
+      } else saveFailed(avatar);
       return ok;
     });
-    saveQueue.current=operation.catch(()=>{setSaveError(true);return false;});
+    saveQueue.current=operation.catch(()=>{saveFailed(avatar);return false;});
     return saveQueue.current;
   }
   function edit(field:"name"|"summary") {
@@ -299,9 +304,12 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
     if(editing==="name"&&(!next||next.length>60)){setEditError(zh?"名称不能为空，最多 60 字。":"Enter a name of up to 60 characters.");return;}
     if(editing==="summary"&&next.length>120){setEditError(zh?"简介最多 120 字。":"Summary must be at most 120 characters.");return;}
     if(next===(editing==="name"?memberDisplayName(bot,lang):bot.summary||"")){setEditing(undefined);return;}
-    setSaving(true);
+    setSaving(true);setEditError("");
     try {
-      if(await mutate({type:"bot.profile",bot_id:bot.bot_id,patch:editing==="name"?{name:next}:{summary:next}},setEditError))setEditing(undefined);
+      if(await mutate({type:"bot.profile",bot_id:bot.bot_id,patch:editing==="name"?{name:next}:{summary:next}}, () => {})) {
+        show(editing==="name" ? (zh ? "派派名称已更新" : "Pai name updated") : (zh ? "派派简介已更新" : "Pai summary updated"), {tone:"success"});
+        setEditing(undefined);
+      } else saveFailed();
     } finally {setSaving(false);}
   }
   const projects=state.projects.filter(p=>p.bot_ids.includes(bot.bot_id));
@@ -328,13 +336,12 @@ export function BotPanel({lang="zh",bot,state,mutate,close,showClose=false,sessi
             {bot.kind!=="secretary"&&<button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>}
           </Popover>}
         </div>
-        {saveError&&<small className="member-save-error" role="alert">{zh?"保存失败，请重试。":"Could not save. Try again."}</small>}
       </div>
       {editing&&<Modal title={editing==="name"?(zh?"修改名称":"Rename"):(zh?"编辑简介":"Edit summary")} close={()=>setEditing(undefined)} closeLabel={zh?"关闭":"Close"} dismissible={!saving} onSubmit={saveProfile} footer={<div className="actions"><button type="button" className="secondary" disabled={saving} onClick={()=>setEditing(undefined)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={saving} type="submit">{zh?"保存":"Save"}</button></div>}>
-        {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
+        {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
-      {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename})))setAvatarOpen(false);}}/>{saveError&&<p className="member-save-error" role="alert">{zh?"保存失败，请重试。":"Could not save. Try again."}</p>}</Modal>}
+      {avatarOpen&&<Modal title={zh?"选择派派头像":"Choose avatar"} close={()=>setAvatarOpen(false)}><AvatarPicker ella={bot.kind==="secretary"} lang={lang} value={bot.avatar} pool={state.avatar_pool} onChange={async avatar=>{const asset=state.avatar_pool.find(a=>a.id===avatar);if(await saveBot(current=>({...current,avatar,avatar_file_id:asset?.file_id,avatar_filename:asset?.filename}),true))setAvatarOpen(false);}}/></Modal>}
       <Section title={zh?"技能":"Skills"} action={<IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
         {!state.skills.some(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id))&&<p className="section-empty">{zh?"暂无技能":"No skills"}</p>}
         {state.skills.filter(s=>s.builtin!==true&&bot.skill_ids.includes(s.skill_id)).map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot(current=>({...current,skill_ids:current.skill_ids.filter(id=>id!==s.skill_id)}))}>{zh?"移除":"Remove"}</button></div>)}
@@ -463,7 +470,7 @@ export function BotView({
       return next;
     });
   }
-  const [fileError,setFileError]=useState<{id:string;message:string}>();
+  const {show: showToast} = useToast();
   const [uploadingSelections,setUploadingSelections]=useState<Record<string,number>>({});
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
@@ -643,13 +650,11 @@ export function BotView({
   function addFiles(files:File[]) {
     if(!files.length||!session)return;
     if(selecting&&files.some(file=>!isChatImage(file))){
-      setFileError({id:session.session_id,message:lang==="zh"?"请在当前上传完成后再添加文件。":"Wait for the current upload to finish before adding more files."});return;
+      showToast(lang==="zh"?"请在当前上传完成后再添加文件。":"Wait for the current upload to finish before adding more files.");return;
     }
-    const id=session.session_id;
-    setFileError(undefined);
     return runSelection(async()=>{
       try {await uploadFiles(files);}
-      catch(error){setFileError({id,message:error instanceof Error?error.message:(lang==="zh"?"上传失败。":"Upload failed.")});}
+      catch{showToast(lang==="zh"?"上传失败，请重试。":"Upload failed. Try again.", {tone:"error"});}
     });
   }
   async function addNativeFiles<T>(select:()=>Promise<ChatFileSelection<T>>, images:(result:T[])=>File[]) {
@@ -686,7 +691,6 @@ export function BotView({
     }
     // The draft registry owns unsent text until the first durable receipt.
     const settle=composerDraft?.takeText?.();
-    setFileError(undefined);
     const settleFiles=localFileDraft?.take();
     let ok=false;
     try {ok=localFiles.length
@@ -985,10 +989,7 @@ export function BotView({
             }}
           >
             {!desktop&&selecting&&<div role="status" className="composer-file-status">{lang==="zh"?"正在上传…":"Uploading…"}</div>}
-            {fileError&&fileError.id===session.session_id&&<div role="alert" className="composer-file-status">
-              <span>{fileError.message}</span>
-              <button type="button" className="icon-button" aria-label={lang==="zh"?"关闭":"Dismiss"} onClick={()=>setFileError(undefined)}>×</button>
-            </div>}
+
             <DraftAttachments lang={lang} drafts={attachmentDrafts} api={attachmentApi} disabled={composerDisabled} remove={removeAttachment}>
               {localFileDraft&&localFiles.length>0&&<DraftLocalFiles draft={localFileDraft} lang={lang} disabled={composerDisabled}/>}
             </DraftAttachments>

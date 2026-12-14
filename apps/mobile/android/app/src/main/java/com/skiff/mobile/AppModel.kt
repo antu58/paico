@@ -10,6 +10,7 @@ import java.io.IOException
 import java.util.UUID
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -707,6 +708,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.event(event)
         retryingNotifications = retryingNotifications - event.resourceId - event.payload.str("resolved_notification_id")
     }
+    internal var operationToastDialogs by mutableIntStateOf(0)
+    internal fun showOperationToast(zh: String, en: String, error: Boolean = false) {
+        notificationCenter = notificationCenter.showToast(ToastNotice(
+            "local:$actionId:$en", zh, en, "", "", if (error) 4800L else 3300L, error
+        ))
+    }
+    private fun toastFailure(zh: String, en: String): (Exception) -> Unit = {
+        showOperationToast(zh, en, error = true)
+    }
     internal fun consumeToast(id: String) { notificationCenter = notificationCenter.consumeToast(id) }
     internal fun retryNotification(id: String) = launchAction(quiet = true) {
         val repo = repository ?: return@launchAction
@@ -1381,25 +1391,31 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     internal fun writeConnector(bot: String, id: String, body: JsonObject, saved: (JsonObject) -> Unit = {}) =
-        launchAction(quiet = true) {
+        launchAction(quiet = true, onFailure = toastFailure("无法保存连接器，请重试。", "Could not save the connector. Try again.")) {
             val repo = repository ?: return@launchAction
             val result = repo.saveConnector(bot, id, body)
             if (repository !== repo) return@launchAction
             saved(result)
+            showOperationToast("连接器已保存", "Connector saved")
             syncAfterWrite(repo)
         }
 
     internal fun rotateConnector(bot: String, id: String, secret: String, saved: (JsonObject) -> Unit) =
-        launchAction(quiet = true) {
+        launchAction(quiet = true, onFailure = toastFailure("无法轮换密钥，请重试。", "Could not rotate the secret. Try again.")) {
             val repo = repository ?: return@launchAction
             val result = repo.rotateConnectorSecret(bot, id, secret)
             if (repository !== repo) return@launchAction
             saved(result)
+            showOperationToast("密钥已轮换", "Secret rotated")
             syncAfterWrite(repo)
         }
 
-    internal fun testConnector(bot: String, id: String) = mutate {
-        testConnector(bot, id)
+    internal fun testConnector(bot: String, id: String) = mutate(
+        onFailure = toastFailure("连接测试失败，请重试。", "Connection test failed. Try again.")
+    ) {
+        val result = testConnector(bot, id)
+        if (result.str("ok").toBoolean()) showOperationToast("连接测试通过", "Connection test passed")
+        else showOperationToast("连接测试失败，请检查配置。", "Connection test failed. Check the settings.", error = true)
         val status = connectorStatus(bot, id)
         val rows = workspace.bots.firstOrNull { it.id == bot }?.connectors.orEmpty()
         replaceMemberConnectors(bot, rows.map { if (it.id == id) it.copy(status = status.str("status"),
@@ -1407,7 +1423,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             last_tested_at = status.str("last_tested_at"), last_test_error = status.str("last_test_error")) else it })
     }
 
-    internal fun removeConnector(bot: String, id: String) = mutate { deleteConnector(bot, id) }
+    internal fun removeConnector(bot: String, id: String) = mutate(
+        onFailure = toastFailure("无法删除连接器，请重试。", "Could not delete the connector. Try again.")
+    ) {
+        deleteConnector(bot, id)
+        showOperationToast("连接器已删除", "Connector deleted")
+    }
     internal fun openSourceConversation(botId: String, sessionId: String) {
         if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
         else launchAction {
@@ -1417,19 +1438,31 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             else throw ApiFailure(404)
         }
     }
-    internal fun toggleSchedule(id: String, enabled: Boolean) = mutate {
+    internal fun toggleSchedule(id: String, enabled: Boolean) = mutate(
+        onFailure = toastFailure("无法更新定时任务，请重试。", "Could not update the schedule. Try again.")
+    ) {
         val task = workspace.schedules.firstOrNull { it.id == id } ?: throw ApiFailure(404)
-        if (task.canToggle && task.enabled != enabled) toggleSchedule(id, enabled)
+        if (task.canToggle && task.enabled != enabled) {
+            toggleSchedule(id, enabled)
+            if (enabled) showOperationToast("定时任务已启用", "Schedule enabled")
+            else showOperationToast("定时任务已暂停", "Schedule paused")
+        }
     }
-    internal fun runSchedule(id: String) = mutate {
+    internal fun runSchedule(id: String) = mutate(
+        onFailure = toastFailure("无法执行定时任务，请重试。", "Could not run the schedule. Try again.")
+    ) {
         val task = workspace.schedules.firstOrNull { it.id == id } ?: throw ApiFailure(404)
         if (task.canRun) {
             runSchedule(id)
-            receiveNotification(WorkspaceEvent(UUID.randomUUID().toString(), "toast", id,
-                json("title" to "已提交执行", "title_en" to "Run requested")))
+            showOperationToast("已提交执行", "Run requested")
         }
     }
-    internal fun deleteSchedule(id: String) = mutate { deleteSchedule(id) }
+    internal fun deleteSchedule(id: String) = mutate(
+        onFailure = toastFailure("无法删除定时任务，请重试。", "Could not delete the schedule. Try again.")
+    ) {
+        deleteSchedule(id)
+        showOperationToast("定时任务已删除", "Schedule deleted")
+    }
     internal fun openScheduleConversation(task: ScheduledTask) {
         val id = task.session_id ?: return
         openSourceConversation(task.executor_bot_id, id)
@@ -1816,7 +1849,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (repository === repo) requestWorkspaceSync(refreshNodes = true)
         return result
     }
-    private fun mutate(refreshNodes: Boolean = false, action: suspend Repository.() -> Unit) = launchAction {
+    private fun mutate(refreshNodes: Boolean = false, onFailure: ((Exception) -> Unit)? = null, action: suspend Repository.() -> Unit) = launchAction(onFailure = onFailure) {
         val repo = repository ?: return@launchAction
         try { repo.action() }
         catch (e: CancellationException) { throw e }
@@ -1836,8 +1869,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (!suppressMobileError(e, foreground, automatic = true)) error = e
         }
     }
-    fun saveBot(bot: Bot, baseline: Bot) = mutate {
-        saveBot(bot, baseline)
+    fun saveBot(bot: Bot, baseline: Bot) {
+        val avatarChanged = bot.avatarId != baseline.avatarId
+        mutate(onFailure = {
+            if (avatarChanged) showOperationToast("头像保存失败，请重试。", "Could not save the avatar. Try again.", error = true)
+            else showOperationToast("派派资料保存失败，请重试。", "Could not save Pai details. Try again.", error = true)
+        }) {
+            saveBot(bot, baseline)
+            if (avatarChanged) showOperationToast("派派头像已更新", "Pai avatar updated")
+            else showOperationToast("派派资料已更新", "Pai details updated")
+        }
     }
     internal fun editMemberProfile(id: String, name: String? = null, summary: String? = null) {
         if (workspace.bots.none { it.id == id }) return
@@ -1882,13 +1923,21 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    internal fun changeBotSkills(id: String, baseline: Set<String>, chosen: Set<String>) = mutate {
+    internal fun changeBotSkills(id: String, baseline: Set<String>, chosen: Set<String>) = mutate(onFailure = {
+        showOperationToast("派派技能保存失败，请重试。", "Could not save Pai skills. Try again.", error = true)
+    }) {
         val member = workspace.bots.first { it.id == id }
         val changes = memberSkillChanges(workspace.userSkills, baseline, chosen)
         (changes.add - member.skills).forEach { addBotSkill(id, it) }
         changes.remove.intersect(member.skills).forEach { removeBotSkill(id, it) }
+        showOperationToast("派派技能已更新", "Pai skills updated")
     }
-    fun removeBotSkill(id: String, skill: String) = mutate { removeBotSkill(id, skill) }
+    fun removeBotSkill(id: String, skill: String) = mutate(onFailure = {
+        showOperationToast("无法移除技能，请重试。", "Could not remove the skill. Try again.", error = true)
+    }) {
+        removeBotSkill(id, skill)
+        showOperationToast("已移除技能", "Skill removed")
+    }
     fun deleteBot(id: String) = launchAction(quiet = true) {
         val repo = repository ?: return@launchAction
         val bot = workspace.bots.first { it.id == id }

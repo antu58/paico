@@ -1,7 +1,8 @@
+import { useToast } from "./Toast";
 import { useEffect, useState, useRef } from "react";
 import { UserRound, KeyRound, Copy, Plus, Check, Trash2, ExternalLink } from "lucide-react";
 import { Modal, Field } from "./ui";
-import { DialogActions, Toast } from "./overlays";
+import { DialogActions } from "./overlays";
 import { accountRequest, confirmation, needsReauthentication, previewAccount, operationsUrl, type AccountProfile, type AccountRequest, type CodeReceipt, type PersonalToken } from "../api/account";
 import { AuthRequestError } from "../api/auth";
 import type { Account, UserProfile } from "../api/models";
@@ -35,12 +36,12 @@ function useCooldown() {
   useEffect(()=>{if(!remaining)return;const timer=setTimeout(()=>setNow(Date.now()),1000);return()=>clearTimeout(timer);},[remaining,now]);
   return [remaining,(seconds=60)=>{setNow(Date.now());setUntil(Date.now()+seconds*1000);}] as const;
 }
-function useAction(t:T) {
+function useAction(t:T, notify?: (text:string) => void) {
   const lock=useRef(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
   async function run(task:()=>Promise<void>,onError?:(e:unknown)=>void) {
     if(lock.current)return;
     lock.current=true;setBusy(true);setError("");
-    try{await task();}catch(e){setError(message(e,t));onError?.(e);}finally{lock.current=false;setBusy(false);}
+    try{await task();}catch(e){(notify ?? setError)(message(e,t));onError?.(e);}finally{lock.current=false;setBusy(false);}
   }
   return {busy,error,run,setError};
 }
@@ -53,7 +54,9 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
   const t:T=(zh,en)=>lang==="zh"?zh:en;
   const [request]=useState(()=>provided||(preview?previewAccount(account):accountRequest));
   const [tab,setTab]=useState<"profile"|"tokens">("profile"),[profile,setProfile]=useState<AccountProfile>(),[tokens,setTokens]=useState<PersonalToken[]>([]);
-  const [name,setName]=useState(""),[toast,setToast]=useState("");
+  const [name,setName]=useState("");
+  const {show} = useToast();
+  const setToast = (text: string) => show(text, {tone:"success"});
   const [contact,setContact]=useState<{kind:Contact;action:"bind"|"unbind"}>();
   const [deletion,setDeletion]=useState(false),[create,setCreate]=useState(false),[revoke,setRevoke]=useState<PersonalToken>();
   const [secret,setSecret]=useState(""),[reauth,setReauth]=useState<{receipt:CodeReceipt;replay:()=>Promise<void>}>();
@@ -62,7 +65,6 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
   const loadTokens=async()=>{const data=await request<{personal_access_tokens:PersonalToken[]}>("/api/me/personal-access-tokens");setTokens(data.personal_access_tokens||[]);};
   useEffect(()=>{void run(loadProfile);},[]);
   useEffect(()=>{if(tab==="tokens")void run(loadTokens);},[tab]);
-  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(""),2200);return()=>clearTimeout(timer);},[toast]);
   const saved=(p:AccountProfile)=>{setProfile(p);setName(p.name);updated?.(p);setToast(t("已保存","Saved"));};
   async function patOperation(operation:()=>Promise<void>) {
     try{await operation();}catch(e){
@@ -95,7 +97,10 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
               onDelete={onDeleteAvatar}
             />
           )}
-          {profile?<><div className="account-detail-row account-name-row"><div><strong>{t("昵称","Display name")}</strong></div><form onSubmit={e=>{e.preventDefault();void run(async()=>saved(await request<AccountProfile>("/api/me","PATCH",{name:name.trim()})));}}><input autoComplete="nickname" aria-label={t("昵称","Display name")} value={name} required onChange={e=>setName(e.target.value)}/><button className="primary" disabled={busy||!name.trim()||name.trim()===profile.name}>{t("保存","Save")}</button></form></div>
+          {profile?<><div className="account-detail-row account-name-row"><div><strong>{t("昵称","Display name")}</strong></div><form onSubmit={e=>{e.preventDefault();void run(async()=>{
+          try { saved(await request<AccountProfile>("/api/me","PATCH",{name:name.trim()})); }
+          catch (cause) { show(message(cause,t), {tone:"error"}); }
+        });}}><input autoComplete="nickname" aria-label={t("昵称","Display name")} value={name} required onChange={e=>setName(e.target.value)}/><button className="primary" disabled={busy||!name.trim()||name.trim()===profile.name}>{t("保存","Save")}</button></form></div>
           {(["email","phone"] as const).map(kind=><div className="account-detail-row" key={kind}><div><strong>{contactLabel(kind,t)}</strong><p>{profile[kind]||t("未绑定","Not linked")}{profile[kind+"_verified" as "email_verified"|"phone_verified"]&&<span className="account-verified"><Check size={12}/>{t("已验证","Verified")}</span>}</p></div><div className="account-row-actions"><button className="secondary" onClick={()=>setContact({kind,action:"bind"})}>{profile[kind]?(profile[kind+"_verified" as "email_verified"|"phone_verified"]?t("更换","Change"):t("验证","Verify")):t("绑定","Link")}</button>{profile.email_verified&&profile.phone_verified&&<button className="text-button" onClick={()=>setContact({kind,action:"unbind"})}>{t("解绑","Unlink")}</button>}</div></div>)}
           {operationsHref && <div className="account-detail-row"><a className="secondary account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a></div>}
           <div className="account-detail-row account-delete-row"><strong>{t("注销账号","Delete account")}</strong><button className="danger" onClick={()=>setDeletion(true)}>{t("注销账号","Delete account")}</button></div></>:<p className="muted">{busy?t("加载中…","Loading…"):<button className="secondary" onClick={()=>void run(loadProfile)}>{t("重试","Retry")}</button>}</p>}
@@ -112,8 +117,7 @@ export function AccountCenter({account,lang,preview,close,deleted,request:provid
     {create&&<CreateTokenDialog t={t} close={()=>setCreate(false)} create={(name,days)=>patOperation(async()=>{const {token,...metadata}=await request<PersonalToken>("/api/me/personal-access-tokens","POST",{name,expires_in_days:days});setCreate(false);setSecret(token||"");setTokens(current=>[...current.filter(row=>row.id!==metadata.id),metadata]);await loadTokens().catch(()=>{});})}/>}
     {revoke&&<ConfirmRevoke t={t} token={revoke} close={()=>setRevoke(undefined)} revoke={()=>patOperation(async()=>{await request("/api/me/personal-access-tokens/"+encodeURIComponent(revoke.id),"DELETE");setRevoke(undefined);setTokens(current=>current.filter(row=>row.id!==revoke.id));await loadTokens().catch(()=>{});setToast(t("令牌已撤销","Token revoked"));})}/>}
     {reauth&&<ReauthDialog t={t} request={request} receipt={reauth.receipt} close={()=>setReauth(undefined)} replay={async()=>{await reauth.replay();setReauth(undefined);}}/>}
-    {secret&&<Modal title={t("个人访问令牌","Personal access token")} close={()=>setSecret("")} closeLabel={t("关闭","Close")}><p>{t("请立即复制并妥善保存，此令牌只显示一次。","Copy and store this token securely. It is shown only once.")}</p><div className="account-secret"><code>{secret}</code><button className="icon-button" aria-label={t("复制","Copy")} onClick={async()=>{try{await navigator.clipboard.writeText(secret);setToast(t("已复制","Copied"));}catch{setToast(t("复制失败，请手动复制","Copy failed. Copy manually."));}}}><Copy size={17}/></button></div><DialogActions><button className="primary" onClick={()=>setSecret("")}>{t("完成","Done")}</button></DialogActions></Modal>}
-    {toast&&<Toast className="account-center-toast">{toast}</Toast>}
+    {secret&&<Modal title={t("个人访问令牌","Personal access token")} close={()=>setSecret("")} closeLabel={t("关闭","Close")}><p>{t("请立即复制并妥善保存，此令牌只显示一次。","Copy and store this token securely. It is shown only once.")}</p><div className="account-secret"><code>{secret}</code><button className="icon-button" aria-label={t("复制","Copy")} onClick={async()=>{try{await navigator.clipboard.writeText(secret);setToast(t("已复制","Copied"));}catch{show(t("复制失败，请手动复制","Copy failed. Copy manually."), {tone:"error"});}}}><Copy size={17}/></button></div><DialogActions><button className="primary" onClick={()=>setSecret("")}>{t("完成","Done")}</button></DialogActions></Modal>}
   </Modal>;
 }
 
@@ -215,18 +219,20 @@ function DeletionDialog({profile,t,request,close,deleted}:{profile:AccountProfil
   </Modal>;
 }
 function CreateTokenDialog({t,close,create}:{t:T;close:()=>void;create:(name:string,days:number)=>Promise<void>}) {
-  const [name,setName]=useState(""),[days,setDays]=useState(90),{busy,error,run}=useAction(t);
+  const {show} = useToast();
+  const [name,setName]=useState(""),[days,setDays]=useState(90),{busy,run}=useAction(t, text => show(text, {tone:"error"}));
   const valid=!!name.trim()&&new TextEncoder().encode(name.trim()).length<=100;
   return <Modal title={t("创建个人访问令牌","Create personal access token")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy} onSubmit={e=>{e.preventDefault();if(valid)void run(()=>create(name.trim(),days));}}>
     <Field label={t("名称","Name")}><input required value={name} onChange={e=>setName(e.target.value)}/></Field>
     <Field label={t("有效期","Expiration")}><select value={days} onChange={e=>setDays(Number(e.target.value))}>{[[30,t("30 天","30 days")],[90,t("90 天","90 days")],[180,t("180 天","180 days")],[365,t("1 年","1 year")],[0,t("长期有效","Never")]].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field>
-    {!valid&&name.trim()&&<p className="danger-text small">{t("名称不能超过 100 字节。","Name must be at most 100 bytes.")}</p>}<ErrorLine error={error}/>
+    {!valid&&name.trim()&&<p className="danger-text small">{t("名称不能超过 100 字节。","Name must be at most 100 bytes.")}</p>}
     <DialogActions><button type="button" className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={busy||!valid}>{t("创建","Create")}</button></DialogActions>
   </Modal>;
 }
 function ConfirmRevoke({t,token,close,revoke}:{t:T;token:PersonalToken;close:()=>void;revoke:()=>Promise<void>}) {
-  const {busy,error,run}=useAction(t);
-  return <Modal title={t("撤销令牌","Revoke token")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy}><p>{t("撤销后，使用此令牌的应用将无法继续访问。","Apps using this token will no longer have access.")} <strong>{token.name}</strong></p><ErrorLine error={error}/><DialogActions><button className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button><button className="danger" disabled={busy} onClick={()=>void run(revoke)}>{t("确认撤销","Revoke")}</button></DialogActions></Modal>;
+  const {show} = useToast();
+  const {busy,run}=useAction(t, text => show(text, {tone:"error"}));
+  return <Modal title={t("撤销令牌","Revoke token")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy}><p>{t("撤销后，使用此令牌的应用将无法继续访问。","Apps using this token will no longer have access.")} <strong>{token.name}</strong></p><DialogActions><button className="secondary" disabled={busy} onClick={close}>{t("取消","Cancel")}</button><button className="danger" disabled={busy} onClick={()=>void run(revoke)}>{t("确认撤销","Revoke")}</button></DialogActions></Modal>;
 }
 function ReauthDialog({t,request,receipt,close,replay}:{t:T;request:AccountRequest;receipt:CodeReceipt;close:()=>void;replay:()=>Promise<void>}) {
   const [code,setCode]=useState(""),[target,setTarget]=useState(receipt.identifier),[verified,setVerified]=useState(false),[remaining,cooldown]=useCooldown(),{busy,error,run}=useAction(t);

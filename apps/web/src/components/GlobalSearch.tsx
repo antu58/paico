@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, CornerDownLeft, Folder, LoaderCircle, MessageSquare, Search, X } from "lucide-react";
 import type { Bot, SkiffApi } from "../api/models";
@@ -85,7 +86,7 @@ export function GlobalSearch({lang, bots, search, close, navigate}: SearchProps)
   const [result, setResult] = useState<{key: string; value: SearchResult}>();
   const [failure, setFailure] = useState<{key: string}>();
   const [knownCounts, setKnownCounts] = useState<{key: string; counts: Partial<SearchResult["counts"]>}>();
-  const [navigationError, setNavigationError] = useState("");
+  const {show} = useToast();
   const [opening, setOpening] = useState(false);
   const [active, setActive] = useState(0);
   const navigateRequest = useRef<AbortController | null>(null);
@@ -113,7 +114,6 @@ export function GlobalSearch({lang, bots, search, close, navigate}: SearchProps)
     navigateRequest.current?.abort();
     navigateRequest.current = null;
     setOpening(false);
-    setNavigationError("");
   }
   useEffect(() => {
     if (!valid) return;
@@ -143,7 +143,7 @@ export function GlobalSearch({lang, bots, search, close, navigate}: SearchProps)
     if (botId && !validBotId) {
       interruptNavigation();
       setBotId("");
-      setNavigationError(label(lang, "此派派已不可访问。", "This Pai is no longer available."));
+      show(label(lang, "此派派已不可访问。", "This Pai is no longer available."), {tone:"error"});
     }
   }, [botId, validBotId]);
   function changeFilter(update: () => void, preserveCounts = false) {
@@ -164,17 +164,16 @@ export function GlobalSearch({lang, bots, search, close, navigate}: SearchProps)
     const controller = new AbortController();
     navigateRequest.current = controller;
     setOpening(true);
-    setNavigationError("");
     try {
       await navigate(hit, controller.signal);
       if (!controller.signal.aborted) close();
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof RemoteRequestError && [403, 404].includes(error.status)) {
-        setNavigationError(label(lang, "此内容已删除或不可访问。", "This item is no longer available."));
+        show(label(lang, "此内容已删除或不可访问。", "This item is no longer available."), {tone:"error"});
         setRefresh(n => n + 1);
       } else {
-        setNavigationError(label(lang, "暂时无法打开，请重试。", "Could not open this item. Please try again."));
+        show(label(lang, "暂时无法打开，请重试。", "Could not open this item. Please try again."), {tone:"error"});
       }
     } finally {
       if (navigateRequest.current === controller) {
@@ -228,7 +227,6 @@ export function GlobalSearch({lang, bots, search, close, navigate}: SearchProps)
         </select>
       </div>
     </div>
-    {navigationError && <div className="search-feedback" role="alert">{navigationError}</div>}
     <div className="search-results" id="workspace-search-results" role="listbox" aria-label={label(lang, "搜索结果", "Search results")} aria-busy={loading || opening}>
       {!trimmed ? <div className="search-empty"><Search size={24} strokeWidth={1.5}/><span>{label(lang, "输入关键词搜索", "Enter a keyword to search")}</span></div>
         : !valid ? <div className="search-empty" role="alert">{label(lang, "请输入 1–200 个有效字符", "Enter 1–200 valid characters")}</div>

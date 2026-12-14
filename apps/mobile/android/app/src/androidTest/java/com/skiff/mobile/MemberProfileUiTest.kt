@@ -151,6 +151,44 @@ class MemberProfileUiTest {
         ready(model) { model.workspace.bots.single { it.protected }.avatarId == ellaId }
     }
 
+    @Test fun avatarSaveFailureAndRetryUseToastWithoutMovingProfile() {
+        val model = init()
+        for ((appearance, name) in listOf(Appearance.light to "light", Appearance.dark to "dark")) {
+            val preview = PreviewEndpoint(english = true)
+            var throwOnce = true
+            val endpoint = object : Endpoint by preview {
+                override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                    if (throwOnce && path == "/api/v1/bots/bot-1" && method == "PATCH") {
+                        throwOnce = false
+                        error("fixture avatar save failure")
+                    }
+                    return preview.request(path, method, body)
+                }
+            }
+            compose.runOnIdle { model.changeAppearance(appearance); model.enterPreview(endpoint) }
+            ready(model) { model.preview && model.workspace.bots.any { it.id == "bot-1" } }
+            openInfo(model, "bot-1", "s-1")
+            val avatar = compose.onNodeWithTag("member-avatar")
+            val profile = compose.onNodeWithTag("member-profile-name")
+            val originalBounds = profile.fetchSemanticsNode().boundsInRoot
+            avatar.performScrollTo().performClick()
+            compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().performClick()
+            compose.onNodeWithText("Save").performClick()
+            ready(model) { model.notificationCenter.toasts.any { it.isError } }
+            assertFalse(throwOnce)
+            shot("avatar-save-error-$name")
+            compose.onNodeWithText("Could not save the avatar. Try again.").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Dismiss toast").performClick()
+            compose.onNodeWithText("Save").performClick()
+            ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId == "mascot:panda" }
+            compose.onNodeWithText("Pai avatar updated").assertIsDisplayed()
+            assertEquals(originalBounds, profile.fetchSemanticsNode().boundsInRoot)
+            shot("avatar-save-success-$name")
+            compose.onNodeWithContentDescription("Dismiss toast").performClick()
+            compose.closeChatMemberDetails()
+        }
+    }
+
     @Test fun inlineProfileAvatarAndFullScreenSkillSearch() {
         val model = init()
         compose.runOnIdle { model.saveSkill(Skill("", "Release quality", "QA checklist", content = "# Check")) }

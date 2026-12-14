@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { ArrowLeft, Bell, HardDrive, Cpu, Puzzle, Users, Sun, Moon } from "lucide-react";
 import { RemoteAuth } from "../api/auth";
 import { basePath } from "../routes";
 import { AppIcon } from "../components/AppIcon";
 import { LoginScreen } from "../components/WorkspaceDialogs";
+import { ToastProvider, useToast } from "../components/Toast";
 import { Modal } from "../components/overlays";
 import { useLanguagePreference, useThemePreference } from "../preferences";
 import { AccountError, authorizeOperations, t, type AccountClient } from "./api";
@@ -46,7 +46,13 @@ function Verify({client, pending, close}: {client: AccountClient; pending: Verif
 }
 
 export function IdentityPage({login}: {login: boolean}) {
-  const [language, setLanguage, lang] = useLanguagePreference();
+  const language = useLanguagePreference();
+  return <ToastProvider lang={language[2]}><IdentityContent login={login} languagePreference={language}/></ToastProvider>;
+}
+
+function IdentityContent({login, languagePreference}: {login: boolean; languagePreference: ReturnType<typeof useLanguagePreference>}) {
+  const [language, setLanguage, lang] = languagePreference;
+  const {show} = useToast();
   const [, setTheme, theme] = useThemePreference();
   const [auth] = useState(() => {
     const challenge = new URLSearchParams(location.search).get("login_challenge");
@@ -57,17 +63,11 @@ export function IdentityPage({login}: {login: boolean}) {
   const [session, setSession] = useState<Awaited<ReturnType<typeof authorizeOperations>>>();
   const [notFound, setNotFound] = useState(false);
   const [pending, setPending] = useState<Verification>();
-  const [notice, setNotice] = useState<{text: string; host: Element; warning: boolean}>();
   const started = useRef(false);
   const notify = useCallback((text: string, intent?: "warning") => {
-    setNotice({text, warning: !!intent, host: (intent && document.querySelector("dialog[open]:last-of-type")) || document.body});
-  }, []);
+    show(text, {tone:intent ? "error" : "success"});
+  }, [show]);
   const onError = useCallback((cause: unknown) => notify(message(cause), "warning"), [notify]);
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
@@ -102,6 +102,5 @@ export function IdentityPage({login}: {login: boolean}) {
     </aside>
     <main key={panel.id} id={panel.id}><panel.Panel {...session} notify={notify} onError={onError} /></main>
     {pending && <Verify client={session.client} pending={pending} close={() => setPending(undefined)} />}
-    {notice && createPortal(<div className="ops-toast" role={notice.warning ? "alert" : "status"}>{notice.text}</div>, notice.host)}
   </div>;
 }

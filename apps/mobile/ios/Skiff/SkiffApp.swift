@@ -219,9 +219,13 @@ struct SkiffApp: App {
                 }
             }
             .overlay(alignment: .top) { TransferToastView(controller: state.transfers) }
-            .overlay(alignment: .top) {
-                if !state.showsNotificationCenter {
-                    OperationToastView().environmentObject(preferences).environmentObject(state).padding(.top, 52)
+            .overlay {
+                if state.currentOperationToast != nil && !state.showsNotificationCenter && state.operationToastSheetCount == 0 {
+                    GeometryReader { geometry in
+                        OperationToastView().environmentObject(preferences).environmentObject(state)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: geometry.size.height * 0.65, alignment: .bottom)
+                    }
                 }
             }
             .alert(preferences.text("提示", "Notice"), isPresented: Binding(

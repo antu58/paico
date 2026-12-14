@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -219,32 +220,19 @@ export function Markdown({ content, readOnly = false, lang = "zh" }: { content: 
 }
 function CopyBlock({ children, lang }: { children: ReactNode; lang: "zh" | "en" }) {
   const ref = useRef<HTMLPreElement>(null);
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      clearTimeout(timer.current);
-    };
-  }, []);
+  const {show} = useToast();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(ref.current?.innerText || "");
-      if (!mounted.current) return;
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 1500);
+      show(lang === "zh" ? "已复制" : "Copied", {tone:"success"});
     } catch {
-      setCopied(false);
+      show(lang === "zh" ? "复制失败，请手动复制。" : "Copy failed. Copy manually.", {tone:"error"});
     }
   };
   return (
     <div className="code-block">
       <button onClick={copy} title={lang==="zh"?"复制代码":"Copy code"} aria-label={lang==="zh"?"复制代码":"Copy code"}>
-        {copied ? <Check size={14} /> : <Copy size={14} />}{" "}
-        {copied ? (lang==="zh"?"已复制":"Copied") : (lang==="zh"?"复制":"Copy")}
+        <Copy size={14} /> {lang==="zh"?"复制":"Copy"}
       </button>
       <pre ref={ref}>{children}</pre>
     </div>

@@ -25,14 +25,12 @@ function ScheduleRow({task, lang, mutate, openSession, confirmDelete}: {
 }) {
   const zh = lang === "zh";
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const lock = useRef(false);
   const run = async (action: Action) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setError("");
-    try { await mutate(action, setError); }
+    try { await mutate(action); }
     finally { lock.current = false; setBusy(false); }
   };
   const frequency = formatScheduleFrequency(task, lang);
@@ -55,7 +53,6 @@ function ScheduleRow({task, lang, mutate, openSession, confirmDelete}: {
       <div><dt>{zh ? "创建派派" : "Created by"}</dt><dd>{task.creator_bot_name || "—"}</dd></div>
     </dl>
     {!running(task) && task.last_error && <p className="schedule-last-error" title={task.last_error}><strong>{zh ? "最近失败" : "Last failure"}</strong> {task.last_error}</p>}
-    {error && <p className="schedule-action-error" role="alert">{error}</p>}
     <footer className="schedule-row-actions">
       <button type="button" className="schedule-action" disabled={busy || running(task)} onClick={() => void run({type:"schedule.run", schedule_id:task.id})}><Play size={15} strokeWidth={1.8} />{zh ? "立即执行一次" : "Run now"}</button>
       {task.session_id && <button type="button" className="schedule-action" onClick={openSession}><MessageSquare size={15} strokeWidth={1.8} />{zh ? "查看会话" : "View chat"}</button>}
@@ -69,15 +66,13 @@ function DeleteScheduleDialog({task, lang, mutate, close}: {
 }) {
   const zh = lang === "zh";
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const lock = useRef(false);
   const remove = async () => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setError("");
     try {
-      if (await mutate({type:"schedule.delete",schedule_id:task.id}, setError)) close();
+      if (await mutate({type:"schedule.delete",schedule_id:task.id})) close();
     } finally { lock.current = false; setBusy(false); }
   };
   return <Modal title={zh ? "删除定时任务？" : "Delete scheduled task?"} close={close} closeLabel={zh ? "关闭" : "Close"} dismissible={!busy}
@@ -88,7 +83,6 @@ function DeleteScheduleDialog({task, lang, mutate, close}: {
     </>}>
     <p className="schedule-delete-content">{task.content}</p>
     <p>{zh ? "删除后不再自动执行，已有会话将保留。此操作无法撤销。" : "The task will no longer run automatically. Existing chats will be kept. This cannot be undone."}</p>
-    {error && <p className="schedule-action-error" role="alert">{error}</p>}
   </Modal>;
 }
 

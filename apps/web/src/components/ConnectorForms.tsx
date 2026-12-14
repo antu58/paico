@@ -1,5 +1,6 @@
+import { useToast } from "./Toast";
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Copy } from "lucide-react";
 import type { ConnectorEvent, ConnectorKind, MemberConnector, MemberConnectorInput, MemberConnectorPatch, WebhookAdapter } from "../api/types";
 import type { Lang } from "../preferences";
 import { Field, IconButton, Modal, Toggle } from "./ui";
@@ -18,17 +19,15 @@ const events: [ConnectorEvent, string, string][] = [
 ];
 
 export function CopyValue({label, value, lang}: {label: string; value: string; lang: Lang}) {
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState(false);
+  const {show} = useToast();
   return <div className="webhook-credential">
     <div className="webhook-credential-label">{label}</div>
     <div className="webhook-credential-value"><pre>{value}</pre>
       <IconButton label={lang === "zh" ? "复制" + label : "Copy " + label.toLowerCase()} onClick={async () => {
-        try {await navigator.clipboard.writeText(value); setError(false); setCopied(true);}
-        catch {setError(true);}
-      }}>{copied ? <Check size={15}/> : <Copy size={15}/>}</IconButton>
+        try {await navigator.clipboard.writeText(value); show(lang === "zh" ? "已复制" : "Copied", {tone:"success"});}
+        catch {show(lang === "zh" ? "请选中文字后复制。" : "Select and copy the text manually.", {tone:"error"});}
+      }}><Copy size={15}/></IconButton>
     </div>
-    {error && <small role="alert">{lang === "zh" ? "请选中文字后复制。" : "Select and copy the text manually."}</small>}
   </div>;
 }
 
@@ -37,11 +36,11 @@ function SwitchRow({label, checked, change}: {label: string; checked: boolean; c
 }
 
 type FormProps = {
-  kind: ConnectorKind; lang: Lang; row?: MemberConnector; busy: boolean; error: string; close: () => void;
+  kind: ConnectorKind; lang: Lang; row?: MemberConnector; busy: boolean; close: () => void;
   save: (input: MemberConnectorInput, patch: MemberConnectorPatch) => void;
 };
 
-export function ConnectorForm({kind, lang, row, busy, error, close, save}: FormProps) {
+export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [base] = useState(row);
   const original = base?.config;
@@ -148,7 +147,6 @@ export function ConnectorForm({kind, lang, row, busy, error, close, save}: FormP
         </div>
         {invalidDirection && <small className="webhook-error" role="alert">{t("请选择至少一个方向。", "Choose at least one direction.")}</small>}
       </>}
-      {error && <small className="webhook-error" role="alert">{error}</small>}
     </fieldset>
   </Modal>;
 }

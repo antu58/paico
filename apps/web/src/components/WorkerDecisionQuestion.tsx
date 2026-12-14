@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useRef, useState } from "react";
 import { GitBranch, LoaderCircle, ShieldAlert } from "lucide-react";
 import { isWorkerCancellation, type WorkerDecisionCard } from "../api/models";
@@ -23,13 +24,12 @@ export function WorkerDecisionQuestion({ card, lang, disabled, submit }: Props) 
     : card.options;
   const [note, setNote] = useState("");
   const [pending, setPending] = useState<string>();
-  const [error, setError] = useState(false);
+  const {show} = useToast();
   const lock = useRef(false);
 
   async function answer(optionId: string) {
     if (disabled || lock.current) return;
     lock.current = true;
-    setError(false);
     setPending(optionId);
     try {
       // Keep the card locked after acceptance until the updated message arrives.
@@ -39,7 +39,7 @@ export function WorkerDecisionQuestion({ card, lang, disabled, submit }: Props) 
     }
     lock.current = false;
     setPending(undefined);
-    setError(true);
+    show(zh ? "提交失败，请重试。" : "Could not submit. Try again.", {tone:"error"});
   }
 
   return <section className={`question-card worker-decision-card ${permission ? "permission" : "decision"}`}
@@ -64,7 +64,6 @@ export function WorkerDecisionQuestion({ card, lang, disabled, submit }: Props) 
       disabled={disabled || Boolean(pending)}
       onChange={event => setNote(event.target.value)}
     />}
-    {error && <p className="danger-text small" role="alert">{zh ? "提交失败，请重试。" : "Could not submit. Try again."}</p>}
     <div className="worker-decision-actions">
       {options.map(option => <button
         type="button"

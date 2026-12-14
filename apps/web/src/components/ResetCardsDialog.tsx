@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import {useEffect,useRef,useState} from "react";
 import {api} from "../api";
 import type {AgentQuota,ResetCredits,ResetCreditOutcome} from "../api/models";
@@ -22,7 +23,8 @@ function resetError(error:unknown,lang:Lang) {
 }
 export function ResetCardsDialog({nodeId,agentId,lang,close,onQuota}:{nodeId:string;agentId:string;lang:Lang;close:()=>void;onQuota:(quota:AgentQuota)=>void}) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
-  const [data,setData]=useState<ResetCredits>(),[loading,setLoading]=useState(true),[error,setError]=useState(""),[notice,setNotice]=useState(""),[using,setUsing]=useState<string|null>(null),[revision,setRevision]=useState(0);
+  const {show} = useToast();
+  const [data,setData]=useState<ResetCredits>(),[loading,setLoading]=useState(true),[error,setError]=useState(""),[using,setUsing]=useState<string|null>(null),[revision,setRevision]=useState(0);
   const attempts=useRef(new Map<string,string>()),busy=useRef(false),quotaRef=useRef(onQuota);
   quotaRef.current=onQuota;
   useEffect(()=>{
@@ -38,22 +40,21 @@ export function ResetCardsDialog({nodeId,agentId,lang,close,onQuota}:{nodeId:str
     if(busy.current)return;
     const key=creditId??"";
     const attempt=attempts.current.get(key)||crypto.randomUUID();
-    attempts.current.set(key,attempt);busy.current=true;setUsing(key);setError("");setNotice("");
+    attempts.current.set(key,attempt);busy.current=true;setUsing(key);setError("");
     try {
       const result=await api.consumeResetCredit(nodeId,agentId,creditId,attempt);
       attempts.current.delete(key);
-      setNotice(messages[result.outcome][lang==="zh"?0:1]);
+      show(messages[result.outcome][lang==="zh"?0:1], {tone:result.outcome==="reset"?"success":"info"});
       if(result.quota)quotaRef.current(result.quota);
       if(result.available_count!==undefined)setData({available_count:result.available_count,credits:result.credits??null,quota:result.quota});
       else {setData(undefined);setRevision(value=>value+1);}
-    } catch(error){setError(resetError(error,lang));}
+    } catch(error){show(resetError(error,lang), {tone:"error"});}
     finally{busy.current=false;setUsing(null);}
   };
   const cards=data?.credits?.filter(card=>card.status==="available"&&(card.expires_at==null||card.expires_at>Date.now()/1000))??[];
   const empty=!loading&&data?.available_count===0&&cards.length===0;
   const date=(value:number)=>new Date(value*1000).toLocaleDateString(lang==="zh"?"zh-CN":"en-US");
   return <Modal title={t("重置卡","Reset cards")} className="reset-cards-modal" close={close} closeLabel={t("关闭","Close")} dismissible={using===null}>
-    {notice&&!(empty&&notice===messages.noCredit[lang==="zh"?0:1])&&<p role="status" className="reset-cards-message">{notice}</p>}
     {error&&<div role="alert" className="reset-cards-message">{error} <button type="button" className="secondary" disabled={using!==null} onClick={()=>setRevision(value=>value+1)}>{t("重试","Retry")}</button></div>}
     {loading?<div className="reset-cards-empty" role="status">{t("正在加载…","Loading…")}</div>:data&&<>
       {empty?<div className="reset-cards-empty" role="status">{t("暂无可用重置卡","No reset cards available")}</div>:<>

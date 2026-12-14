@@ -49,13 +49,13 @@ type TaskViewProps={state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
 function TaskCard({task,state,lang,openTask,mutate,openProject}:TaskViewProps & {task:ProjectTask;openProject?:(id:string)=>void}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
   const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
-  const [title,setTitle]=useState(task.title),[summary,setSummary]=useState(task.summary||""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [title,setTitle]=useState(task.title),[summary,setSummary]=useState(task.summary||""),[busy,setBusy]=useState(false);
   const submitting=useRef(false);
   const submit=async(action:Parameters<Mutate>[0])=>{
     if(submitting.current)return;
     submitting.current=true;
-    setBusy(true);setError("");
-    try{if(await mutate(action,setError))setDialog(null);}finally{submitting.current=false;setBusy(false);}
+    setBusy(true);
+    try{if(await mutate(action))setDialog(null);}finally{submitting.current=false;setBusy(false);}
   };
   const name=memberName(state,task.bot_id,task.bot_name,lang);
   const contents=<><Icon className="project-task-mark" size={15}/><span className="project-task-copy">
@@ -72,24 +72,21 @@ function TaskCard({task,state,lang,openTask,mutate,openProject}:TaskViewProps & 
       <button className="icon-button task-more" ref={anchor} disabled={busy} aria-label={(zh?"任务操作":"Task actions")+" · "+task.title} aria-haspopup="true" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><Ellipsis size={17}/></button>
     </div>
     <ActivityList activities={task.activities||[]} state={state} lang={lang}/>
-    {error&&!dialog&&<small className="task-inline-error" role="alert">{error}</small>}
     {menu&&<Popover anchor={anchor} label={zh?"任务操作":"Task actions"} close={()=>setMenu(false)} placement="below" className="agent-menu task-action-menu">
       {active(task)?<>
       <button onClick={()=>{setMenu(false);void submit({type:"task.complete",task_id:task.id});}}><Check size={15}/>{zh?"标记完成":"Mark complete"}</button>
-      <button onClick={()=>{setMenu(false);setTitle(task.title);setSummary(task.summary||"");setError("");setDialog("edit");}}><Pencil size={15}/>{zh?"编辑标题/摘要":"Edit title / summary"}</button>
-      <button className="danger" onClick={()=>{setMenu(false);setError("");setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
+      <button onClick={()=>{setMenu(false);setTitle(task.title);setSummary(task.summary||"");setDialog("edit");}}><Pencil size={15}/>{zh?"编辑标题/摘要":"Edit title / summary"}</button>
+      <button className="danger" onClick={()=>{setMenu(false);setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
       </>:<button disabled={busy} onClick={()=>{setMenu(false);void submit({type:"task.reopen",task_id:task.id});}}><RotateCcw size={15}/>{zh?"重新打开":"Reopen"}</button>}
     </Popover>}
     {dialog==="edit"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"编辑任务":"Edit task"}
       onSubmit={e=>{e.preventDefault();if(title.trim())void submit({type:"task.edit",task_id:task.id,patch:{title:title.trim(),summary:summary.trim()}});}}>
       <Field label={zh?"标题":"Title"}><input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={120}/></Field>
       <Field label={zh?"进展摘要":"Progress summary"}><textarea rows={3} value={summary} onChange={e=>setSummary(e.target.value)} maxLength={4000}/></Field>
-      {error&&<small role="alert" className="task-inline-error">{error}</small>}
       <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!title.trim()}>{zh?"保存":"Save"}</button></DialogActions>
     </Modal>}
     {dialog==="cancel"&&<Modal close={()=>setDialog(null)} dismissible={!busy} title={zh?"取消任务？":"Cancel task?"} closeLabel={zh?"关闭":"Close"}>
       <p>{zh?"任务将移入历史。仍在设备上运行的执行任务不会停止。":"The task will move to history. Existing device runs will not stop."}</p>
-      {error&&<small role="alert" className="task-inline-error">{error}</small>}
       <DialogActions><button className="secondary" disabled={busy} onClick={()=>setDialog(null)}>{zh?"返回":"Go back"}</button><button className="danger" disabled={busy} onClick={()=>void submit({type:"task.cancel",task_id:task.id})}>{zh?"取消任务":"Cancel task"}</button></DialogActions>
     </Modal>}
   </li>;
@@ -98,20 +95,19 @@ function TaskCard({task,state,lang,openTask,mutate,openProject}:TaskViewProps & 
 export function NewPlan({project,lang,mutate}:{project:Project;lang:Lang;mutate:Mutate}){
   const zh=lang==="zh", label=zh?"新建计划":"New plan";
   const [open,setOpen]=useState(false),[title,setTitle]=useState(""),[description,setDescription]=useState("");
-  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
   return <>
-    <button className="secondary" onClick={()=>{setTitle("");setDescription("");setError("");setOpen(true);}}><Plus size={14}/>{label}</button>
+    <button className="secondary" onClick={()=>{setTitle("");setDescription("");setOpen(true);}}><Plus size={14}/>{label}</button>
     {open&&<Modal title={label} close={()=>setOpen(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy} onSubmit={async e=>{
       e.preventDefault();
       if(!title.trim()||busy)return;
-      setBusy(true);setError("");
+      setBusy(true);
       try {
-        if(await mutate({type:"task.create",project_id:project.project_id,title:title.trim(),description:description.trim()},setError))setOpen(false);
+        if(await mutate({type:"task.create",project_id:project.project_id,title:title.trim(),description:description.trim()}))setOpen(false);
       } finally {setBusy(false);}
     }}>
       <Field label={zh?"标题":"Title"}><input autoFocus required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></Field>
       <Field label={zh?"描述":"Description"}><textarea rows={3} maxLength={8000} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
-      {error&&<small className="task-inline-error" role="alert">{error}</small>}
       <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setOpen(false)}>{zh?"取消":"Cancel"}</button>
         <button className="primary" disabled={busy||!title.trim()}>{zh?"创建":"Create"}</button></DialogActions>
     </Modal>}

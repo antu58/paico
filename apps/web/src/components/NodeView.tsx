@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
 import { useEffect, useRef, useState } from "react";
@@ -31,7 +32,6 @@ export function NodeView({
   openList,
   transferRevision = 0,
   notificationEntry,
-  onNotice,
   cloudRevision = 0,
   cloudSuppressed = false,
   onCloudProjection = () => {},
@@ -46,7 +46,6 @@ export function NodeView({
   openList: () => void;
   transferRevision?: number;
   notificationEntry?: React.ReactNode;
-  onNotice?: (message:string)=>void;
   cloudRevision?: number;
   cloudSuppressed?: boolean;
   onCloudProjection?: CloudProjectionChange;
@@ -54,6 +53,7 @@ export function NodeView({
   onCloudConfigure?: () => void;
   mobile?: boolean;
 }) {
+  const {show} = useToast();
   const [probeOpen,setProbeOpen]=useState(false);
   const cloudSetup = node.type === "cloud" ? state.cloud_setup : undefined;
   const modernCloud = node.type === "cloud" && (cloudSetup !== undefined || cloudSuppressed);
@@ -99,23 +99,23 @@ export function NodeView({
         // Stopping clears the native runner configuration. Reuse the existing
         // authenticated node.save path before restarting, not stale credentials.
         if(start&&!r.configured&&api.mode==="remote"&&!await mutate({type:"node.save",node:{...node,local:true}},()=>{})){
-          setRunnerState(r);onNotice?.(failed());return;
+          setRunnerState(r);show(failed(), {tone:"error"});return;
         }
         r=await (start?desktop.startRunner():desktop.stopRunner());
       }
       setRunnerState(r);
       if(r.running!==start){
-        onNotice?.(start&&!r.configured?t("本机设备尚未配置，无法启用。","The local device is not configured yet."):failed());return;
+        show(start&&!r.configured?t("本机设备尚未配置，无法启用。","The local device is not configured yet."):failed(), {tone:"error"});return;
       }
       if(api.mode==="preview"&&node.online!==r.running)await mutate({type:"node.save",node:{...node,online:r.running}},()=>{});
-      onNotice?.(start?t("本机设备已启用","Local device started"):t("本机设备已停止","Local device stopped"));
+      show(start?t("本机设备已启用","Local device started"):t("本机设备已停止","Local device stopped"), {tone:"success"});
     } catch (error) {
       // A failed IPC can still have changed the native state. Re-read it.
       try{setRunnerState(await desktop.runnerStatus());}catch{/* keep the last confirmed value */}
       // Keep arbitrary native details private; the known scan failure has a
       // useful localized explanation without the Electron channel wrapper.
       const reason=cleanClientError(error,"en");
-      onNotice?.(reason==="Could not scan local agents. Please try again."?cleanClientError(error,lang):failed());
+      show(reason==="Could not scan local agents. Please try again."?cleanClientError(error,lang):failed(), {tone:"error"});
     } finally {
       runnerBusy.current=false;setBusy(false);
     }
@@ -143,7 +143,7 @@ export function NodeView({
               </Section>}
               {modernCloud && !cloudSuppressed && cloudSetup && (cloudSetup.user_managed_models
                 ? <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}
-                  onProjection={onCloudProjection} onModeChange={onCloudModeChange} onConfigure={onCloudConfigure} onNotice={onNotice}/>
+                  onProjection={onCloudProjection} onModeChange={onCloudModeChange} onConfigure={onCloudConfigure}/>
                 : <CloudModelReadOnly setup={cloudSetup} lang={lang}/>)}
               {!modernCloud && node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={manageable&&<button type="button" className="icon-button node-add-agent" title={t("管理智能体","Manage agents")} aria-label={t("管理智能体","Manage agents")} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}>
                 {visibleAgents.map(a=>{
@@ -240,6 +240,7 @@ function RenameDeviceDialog({node,lang,close,save}:{
   node:Node;lang:"zh"|"en";close:()=>void;save:(alias:string,onError:(message:string)=>void)=>Promise<boolean>;
 }) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
+  const {show} = useToast();
   const [alias,setAlias]=useState(node.alias||"");
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState("");
@@ -251,8 +252,11 @@ function RenameDeviceDialog({node,lang,close,save}:{
       if(invalid){setError(invalid);return;}
       setSaving(true);setError("");
       try{
-        if(await save(alias.trim(),setError))close();
-      }catch(e){setError(cleanClientError(e,lang));}
+        if(await save(alias.trim(), () => {})) {
+          show(t("设备名称已更新","Device name updated"), {tone:"success"});
+          close();
+        } else show(t("设备名称保存失败，请重试。","Could not save the device name. Try again."), {tone:"error"});
+      }catch{show(t("设备名称保存失败，请重试。","Could not save the device name. Try again."), {tone:"error"});}
       finally{setSaving(false);}
     }}>
     <input autoFocus type="text" aria-label={t("设备名称","Device name")} placeholder={node.name} value={alias}
@@ -318,7 +322,8 @@ export function AgentConfigDialog({agent,lang,close,save,probe}:{
 
 export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,localScan=false}:{node:Node;lang:"zh"|"en";close:()=>void;scan:(options?:{localOnly?:boolean})=>Promise<AgentCapability[]>;save:(engine:AgentKind,enabled:boolean)=>Promise<boolean>;readOnly?:boolean;localScan?:boolean}) {
  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
- const [rows,setRows]=useState<AgentCapability[]>(node.agent_probes||[]),[scanning,setScanning]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const {show} = useToast();
+ const [rows,setRows]=useState<AgentCapability[]>(node.agent_probes||[]),[scanning,setScanning]=useState(false),[busy,setBusy]=useState(false);
  const [enabled,setEnabled]=useState<Record<string,boolean>>(()=>Object.fromEntries(node.agents.map(agent=>[agent.kind,agent.enabled])));
  useEffect(()=>setEnabled(Object.fromEntries(node.agents.map(agent=>[agent.kind,agent.enabled]))),[node.agents]);
  useEffect(()=>{if(!localScan)setRows(node.agent_probes||[]);},[node.agent_probes,localScan]);
@@ -328,13 +333,13 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,loca
   if(!canScan)return;
   const revision=++scanRevision.current;
   const current=()=>revision===scanRevision.current;
-  setScanning(true);setError("");
+  setScanning(true);
   try{
    const local=await (localScan?scan({localOnly:true}):scan());
    if(!current())return;
    setRows(local);setScanning(false);
   }catch{
-   if(current()){setScanning(false);setError(t("扫描失败，请重试。","Scan failed. Try again."));}
+   if(current()){setScanning(false);show(t("扫描失败，请重试。","Scan failed. Try again."), {tone:"error"});}
    return;
   }
   if(!localScan)return;
@@ -365,9 +370,12 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,loca
    const showSwitch=installed||checked;
    const status=available?t("可用","Available"):installed?(t("需登录","Sign in required")):row?t("未安装","Not installed"):t("未扫描","Not scanned");
    return <div className="manage-agent-row" key={engine}><div><strong>{name}</strong>{showSwitch&&<span className="linear-pill">{status}</span>}{available&&row?.version&&<small className="muted manage-agent-version">{row.version}</small>}{available&&!!row?.models?.length&&<small className="muted manage-agent-models" title={row.models.map(model=>model.name||model.id).join(" · ")}>{t(`${row.models.length} 个模型`,row.models.length===1?"1 model":`${row.models.length} models`)}</small>}</div>
-    {showSwitch?<Toggle label={name} checked={checked} disabled={scanning||busy||readOnly||(!checked&&(!node.online||!available))} onChange={async value=>{setBusy(true);setError("");try{if(await save(engine,value))setEnabled(old=>({...old,[engine]:value}));else setError(t("更新失败，请重试。","Update failed. Try again."));}catch{setError(t("更新失败，请重试。","Update failed. Try again."));}finally{setBusy(false);}}}/>:<span className="muted small">{!row&&scanning?t("扫描中…","Scanning…"):status}</span>}
+    {showSwitch?<Toggle label={name} checked={checked} disabled={scanning||busy||readOnly||(!checked&&(!node.online||!available))} onChange={async value=>{setBusy(true);try{
+      if(!await save(engine,value))throw new Error();
+      setEnabled(old=>({...old,[engine]:value}));show(t("智能体设置已更新","Agent settings updated"), {tone:"success"});
+    }catch{show(t("更新失败，请重试。","Update failed. Try again."), {tone:"error"});}finally{setBusy(false);}}}/>:<span className="muted small">{!row&&scanning?t("扫描中…","Scanning…"):status}</span>}
    </div>;
-  })}</div>{error&&<p role="alert" className="danger-text small">{error}</p>}
+  })}</div>
   {!canScan&&<p className="muted small">{!node.online?t("设备离线，上线后可重新扫描或启用。","Device is offline. Rescan or enable agents when it is online."):t("网络暂不可用，请在连接恢复后重试。","Network unavailable. Try again when connected.")}</p>}
   <DialogActions><button type="button" className="secondary" disabled={!canScan||scanning||busy} onClick={()=>void rescan()}>{scanning?t("扫描中…","Scanning…"):t("重新扫描","Rescan")}</button><button type="button" className="primary" disabled={busy} onClick={close}>{t("完成","Done")}</button></DialogActions>
  </Modal>;

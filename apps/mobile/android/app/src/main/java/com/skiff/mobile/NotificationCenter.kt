@@ -26,7 +26,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -59,7 +70,7 @@ data class UserNotification(
 }
 
 internal data class ToastNotice(val id: String, val title: String, val titleEn: String, val message: String, val messageEn: String,
-                                val durationMillis: Long = 2800L) {
+                                val durationMillis: Long = 3300L, val isError: Boolean = false) {
     fun title(english: Boolean) = if (english) titleEn.ifBlank { title } else title.ifBlank { titleEn }
     fun message(english: Boolean) = if (english) messageEn.ifBlank { message } else message.ifBlank { messageEn }
 }
@@ -93,18 +104,26 @@ internal data class NotificationCenterState(
                 val transferId = if (payload.str("kind") == "transfer.completed")
                     payload.str("resource_id").ifBlank { event.resourceId } else ""
                 val duplicate = transferId.isNotBlank() && transferId in completedTransferIds
+                val failed = payload.str("kind").endsWith(".failed")
+                val notice = ToastNotice(
+                    event.id, payload.str("title"), payload.str("title_en"), payload.str("message"), payload.str("message_en"),
+                    payload.str("duration_ms").toLongOrNull()?.takeIf { it > 0 } ?: if (failed) 4800L else 3300L, failed
+                )
                 copy(
                     pending = pending.filterNot { it.id == payload.str("resolved_notification_id") },
                     terminalIds = terminalIds + listOf(payload.str("resolved_notification_id")).filter(String::isNotBlank),
                     completedTransferIds = if (transferId.isBlank()) completedTransferIds else completedTransferIds + transferId,
-                    toasts = if (duplicate) toasts else toasts + ToastNotice(
-                        event.id, payload.str("title"), payload.str("title_en"), payload.str("message"), payload.str("message_en"),
-                        payload.str("duration_ms").toLongOrNull()?.takeIf { it > 0 } ?: 2800L
-                    )
-                )
+                ).let { if (duplicate) it else it.showToast(notice) }
             }
             else -> this
         }
+    }
+    fun showToast(notice: ToastNotice): NotificationCenterState {
+        if (toasts.any {
+            it.id == notice.id ||
+                (it.id.startsWith("local:") && notice.id.startsWith("local:") && it.copy(id = notice.id) == notice)
+        }) return this
+        return copy(toasts = toasts.take(3) + notice)
     }
     fun consumeToast(id: String) = copy(toasts = toasts.filterNot { it.id == id })
 }
@@ -213,7 +232,9 @@ internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
         label = "Notification toast"
     ) { notice ->
         if (notice != null) Surface(
-            Modifier.padding(12.dp).widthIn(max = 420.dp).testTag("notification-toast"),
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 420.dp)
+                .semantics { liveRegion = if (notice.isError) LiveRegionMode.Assertive else LiveRegionMode.Polite }
+                .testTag("notification-toast"),
             shape = LinearTokens.floating,
             color = linear.floating,
             border = linearFloatingBorder,
@@ -221,11 +242,25 @@ internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
             tonalElevation = 0.dp
         ) {
             Row(
-                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                Modifier.padding(start = 13.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("✓", color = linear.success, style = MaterialTheme.typography.titleMedium)
+                val tint = if (notice.isError) linear.danger else linear.success
+                Canvas(Modifier.size(17.dp)) {
+                    val stroke = 1.5.dp.toPx()
+                    val unit = size.width / 17
+                    fun line(x: Float, y: Float, toX: Float, toY: Float) =
+                        drawLine(tint, Offset(x * unit, y * unit), Offset(toX * unit, toY * unit), stroke, StrokeCap.Round)
+                    drawCircle(tint, radius = (size.width - stroke) / 2, style = Stroke(stroke))
+                    if (notice.isError) {
+                        line(8.5f, 4.5f, 8.5f, 8.8f)
+                        drawCircle(tint, stroke / 2, Offset(8.5f * unit, 11.8f * unit))
+                    } else {
+                        line(5f, 8.5f, 7.4f, 10.8f)
+                        line(7.4f, 10.8f, 12f, 6.3f)
+                    }
+                }
                 Column(Modifier.weight(1f, fill = false)) {
                     Text(notice.title(model.display.english()), style = MaterialTheme.typography.titleSmall, color = linear.ink)
                     val message = notice.message(model.display.english())
@@ -233,7 +268,35 @@ internal fun NotificationToast(model: AppModel, modifier: Modifier = Modifier) {
                         Text(message, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                     }
                 }
+                LinearIconAction("×", model.t("关闭提示", "Dismiss toast"), onClick = { model.consumeToast(notice.id) })
             }
+        }
+    }
+}
+
+@Composable
+internal fun DialogNotificationToast(model: AppModel, belowHeader: Boolean = false) {
+    DisposableEffect(model) {
+        model.operationToastDialogs++
+        onDispose { model.operationToastDialogs-- }
+    }
+    val header = with(LocalDensity.current) { 52.dp.roundToPx() }
+    val view = LocalView.current
+    val position = remember(view, header, belowHeader) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val location = IntArray(2)
+                view.getLocationOnScreen(location)
+                val safeTop = view.rootWindowInsets?.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars())?.top ?: 0
+                val above = location[1] - popupContentSize.height >= safeTop
+                return IntOffset((windowSize.width - popupContentSize.width) / 2,
+                    if (belowHeader || !above) header else -popupContentSize.height)
+            }
+        }
+    }
+    if (model.notificationCenter.toasts.isNotEmpty()) {
+        Popup(popupPositionProvider = position, properties = PopupProperties(clippingEnabled = belowHeader)) {
+            NotificationToast(model)
         }
     }
 }

@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, Cloud, MessageSquare, Plus, Terminal } from "lucide-react";
 import {
@@ -111,7 +112,7 @@ export function CloudModelReadOnly({setup,lang}: Pick<CloudPanelProps,"setup"|"l
   </Section>;
 }
 
-export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; chrome?: React.ReactNode; onDefer?: () => void; onSignOut: () => void; notice?: string}) {
+export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; chrome?: React.ReactNode; onDefer?: () => void; onSignOut: () => void}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
   const {catalog,loading,error,update,refresh} = useCloudCatalog(props);
@@ -120,7 +121,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
   const [chat,setChat] = useState<PersonalCloudSelection | null>(null);
   const [exec,setExec] = useState<PersonalCloudSelection | null>(null);
   const [loginActive,setLoginActive] = useState(false);
-  const [saveError,setSaveError] = useState("");
+  const {show} = useToast();
   const [busy,setBusy] = useState(false);
   const submitting = useRef(false);
   const alive = useRef(false);
@@ -133,19 +134,19 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
   const chatModel = selected("chat");
   const execModel = selected("exec");
   function next() {
-    setSaveError(""); setStep(step+1);
+    setStep(step+1);
     if (step === 1) { setChat(chatModel); setExec(execModel); }
   }
   async function save() {
     if (submitting.current || !chatModel || !execModel || offline) return;
-    submitting.current = true; setBusy(true); setSaveError("");
+    submitting.current = true; setBusy(true);
     try {
       const next = await client.updateCloudPreferences({chat:chatModel,exec:execModel,complete_onboarding:true});
       if (!alive.current) return;
       if (!next.user_managed_models) { onModeChange(); return; }
       update(next);
       if (next.setup_required) {
-        setSaveError(t("云电脑还未就绪，请重新检查智能体和模型。","Cloud Computer isn’t ready. Check your agents and models."));
+        show(t("云电脑还未就绪，请重新检查智能体和模型。","Cloud Computer isn’t ready. Check your agents and models."), {tone:"error"});
         return;
       }
       onProjection(next,"onboarding");
@@ -153,7 +154,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       if (!alive.current) return;
       if (isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) onModeChange();
       else {
-        setSaveError(cloudError(cause,lang));
+        show(cloudError(cause,lang), {tone:"error"});
         if (cloudErrorCode(cause) === "INVALID_CLOUD_SELECTION") refresh();
       }
     } finally { submitting.current = false; if (alive.current) setBusy(false); }
@@ -182,11 +183,9 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       {step>1 && error && <div className="cloud-catalog-feedback"><p className="cloud-error" role="alert">{error}</p>
         <button type="button" className="secondary" disabled={offline||loading} onClick={refresh}>{t("刷新","Refresh")}</button>
       </div>}
-      {saveError && <p className="cloud-error" role="alert">{saveError}</p>}
-      {props.notice && <p className="cloud-help" role="status">{props.notice}</p>}
       <div className="cloud-wizard-footer">
         {step===1 ? <button type="button" className="secondary" disabled={busy||loginActive} onClick={props.onSignOut}>{t("退出登录","Sign out")}</button>
-          : <button type="button" className="secondary" disabled={busy} onClick={()=>{setSaveError("");setStep(step-1);}}>{t("上一步","Back")}</button>}
+          : <button type="button" className="secondary" disabled={busy} onClick={()=>{setStep(step-1);}}>{t("上一步","Back")}</button>}
         {step<3 ? <button type="button" className="primary" disabled={offline||loading||Boolean(error)||!usable||loginActive||!chatModel} onClick={next}>{t("下一步","Next")}</button>
           : <button type="button" className="primary" disabled={offline||loading||Boolean(error)||busy||!chatModel||!execModel} onClick={()=>void save()}>{busy?t("正在保存…","Saving…"):t("开始使用","Get Started")}</button>}
       </div>
@@ -195,7 +194,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
   </div>;
 }
 
-export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => void; onNotice?: (text: string) => void}) {
+export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => void}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
   const {catalog,loading,error,update,refresh} = useCloudCatalog(props);
@@ -203,7 +202,7 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
   const [remove,setRemove] = useState<{agent: CloudAgent; last: boolean}>();
   const [confirmation,setConfirmation] = useState("");
   const [busy,setBusy] = useState(false);
-  const [formError,setFormError] = useState("");
+  const {show} = useToast();
   const [draft,setDraft] = useState<{chat: PersonalCloudSelection; exec: PersonalCloudSelection}>();
   const inFlight = useRef(false);
   const alive = useRef(false);
@@ -214,43 +213,43 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
   const disabled = offline || busy || loading || Boolean(error);
   const phrase = t(`移除 ${remove?.agent.name ?? ""}`,`Remove ${remove?.agent.name ?? ""}`);
   const notReady = catalog?.setup_required ?? props.setup.setup_required;
-  function closeRemove() { setRemove(undefined);setConfirmation("");setFormError(""); }
+  function closeRemove() { setRemove(undefined);setConfirmation("");}
   async function save(role: CloudRole, value: PersonalCloudSelection) {
     const next = {chat:role === "chat" ? value : chat,exec:role === "exec" ? value : exec};
     if (!next.chat || !next.exec || disabled || inFlight.current) return;
     const selections = {chat:next.chat,exec:next.exec};
-    inFlight.current = true; setDraft(selections); setBusy(true); setFormError("");
+    inFlight.current = true; setDraft(selections); setBusy(true);
     try {
       const result = await client.updateCloudPreferences(selections);
       if (!alive.current) return;
       if (!result.user_managed_models) { onModeChange(); return; }
       update(result); onProjection(result,"preferences");
-      props.onNotice?.(t("模型已保存","Model saved"));
+      show(t("模型已保存","Model saved"), {tone:"success"});
     } catch (cause) {
       if (!alive.current) return;
       if (isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) onModeChange();
       else {
-        setFormError(cloudError(cause,lang));
+        show(cloudError(cause,lang), {tone:"error"});
         if (cloudErrorCode(cause) === "INVALID_CLOUD_SELECTION") refresh();
       }
     } finally { inFlight.current = false; if (alive.current) { setBusy(false);setDraft(undefined); } }
   }
   async function deleteAgent() {
     if (!remove || offline || inFlight.current || (remove.last && confirmation !== phrase)) return;
-    inFlight.current = true; setBusy(true); setFormError("");
+    inFlight.current = true; setBusy(true);
     try {
       const result = await client.deleteCloudAgent(remove.agent.engine, remove.last || undefined);
       if (!alive.current) return;
       if (!result.user_managed_models) { onModeChange(); return; }
       update(result); closeRemove(); onProjection(result,"removed");
-      props.onNotice?.(t("已移除智能体","Agent removed"));
+      show(t("已移除智能体","Agent removed"), {tone:"success"});
     } catch (cause) {
       if (!alive.current) return;
       if (isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) onModeChange();
       else if (isCloudConflict(cause,"LAST_CLOUD_AGENT_CONFIRM_REQUIRED")) {
         setRemove({...remove,last:true}); setConfirmation("");
       } else {
-        setFormError(cloudError(cause,lang));
+        show(cloudError(cause,lang), {tone:"error"});
         if (cloudErrorCode(cause) === "CLOUD_AGENT_NOT_FOUND") refresh();
       }
     } finally { inFlight.current = false; if (alive.current) setBusy(false); }
@@ -263,21 +262,20 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
       <fieldset className="cloud-model-card"><ModelTitle role="chat" lang={lang}/><CloudModelFields catalog={catalog} role="chat" value={chat} lang={lang} disabled={disabled} onChange={value=>void save("chat",value)}/></fieldset>
       <fieldset className="cloud-model-card"><ModelTitle role="exec" lang={lang}/><CloudModelFields catalog={catalog} role="exec" value={exec} lang={lang} disabled={disabled} onChange={value=>void save("exec",value)}/></fieldset>
     </div> : catalog && !loading && !error ? <div className="cloud-unavailable"><p>{t("模型已不可用。","The selected models are unavailable.")}</p><button type="button" className="secondary" onClick={refresh}>{t("刷新","Refresh")}</button></div> : null}
-    <Section title={t("已登录智能体","Signed-in agents")} action={!notReady && <button type="button" className="secondary cloud-add" disabled={disabled} onClick={()=>{setFormError("");setAdd(true);}}><Plus size={15}/>{t("添加智能体","Add agent")}</button>}>
+    <Section title={t("已登录智能体","Signed-in agents")} action={!notReady && <button type="button" className="secondary cloud-add" disabled={disabled} onClick={()=>{setAdd(true);}}><Plus size={15}/>{t("添加智能体","Add agent")}</button>}>
       {agents.length > 0 ? <ul className="cloud-agent-list cloud-signed-in-list">{agents.map(agent=><li key={agent.engine}>
         <Terminal size={16} aria-hidden="true"/>
         <div className="cloud-agent-name"><strong title={agent.name}>{agent.name}</strong><small>{[agent.version,t(`${agent.models?.length ?? 0} 个模型`,agent.models?.length===1?"1 model":`${agent.models?.length ?? 0} models`)].filter(Boolean).join(" · ")}</small></div>
-        <button type="button" className="secondary" disabled={disabled} aria-label={t(`移除 ${agent.name}`,`Remove ${agent.name}`)} onClick={()=>{setFormError("");setRemove({agent,last:agents.length===1});}}>{t("移除","Remove")}</button>
+        <button type="button" className="secondary" disabled={disabled} aria-label={t(`移除 ${agent.name}`,`Remove ${agent.name}`)} onClick={()=>{setRemove({agent,last:agents.length===1});}}>{t("移除","Remove")}</button>
       </li>)}</ul> : !error && <p className="cloud-help" role="status">{loading?t("正在加载智能体…","Loading agents…"):t("暂无已登录的智能体。","No agents signed in.")}</p>}
       {error && !add && <div className="cloud-unavailable"><p className="cloud-error" role="alert">{error}</p><button type="button" className="secondary" disabled={offline} onClick={refresh}>{t("刷新","Refresh")}</button></div>}
-      {formError && !remove && <p className="cloud-error" role="alert">{formError}</p>}
     </Section>
     {add && <Modal className="cloud-modal" title={t("添加智能体","Add agent")} close={()=>setAdd(false)} closeLabel={t("关闭","Close")}>
       <CloudLogin mode="add" client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
         onRefresh={refresh} onModeChange={onModeChange} onComplete={(_,next)=>{
           if (next && !next.user_managed_models) { onModeChange(); return; }
           if (next) { update(next);onProjection(next,"login"); } else refresh();
-          setAdd(false); props.onNotice?.(t("智能体已登录","Agent signed in"));
+          setAdd(false); show(t("智能体已登录","Agent signed in"), {tone:"success"});
         }}/>
     </Modal>}
     {remove && <Modal className="cloud-modal" title={remove.last ? t("移除最后一个智能体？","Remove the last agent?") : t(`移除 ${remove.agent.name}？`,`Remove ${remove.agent.name}?`)}
@@ -286,7 +284,6 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
         <p><AlertTriangle size={17}/>{t("删除最后一个智能体后，派派对话和云端执行功能将暂时不可用，需要重新登录智能体才能恢复使用。","Removing the last agent makes Pai conversations and cloud tasks unavailable until you sign in to an agent again.")}</p>
         <Field label={t(`输入“${phrase}”以确认`,`Type “${phrase}” to confirm`)}><input type="text" autoComplete="off" spellCheck={false} value={confirmation} disabled={busy} onChange={event=>setConfirmation(event.target.value)}/></Field>
       </div>}
-      {formError && <p className="cloud-error" role="alert">{formError}</p>}
       <DialogActions><button type="button" className="secondary" disabled={busy} onClick={closeRemove}>{t("取消","Cancel")}</button>
         <button type="button" className={remove.last?"danger":"primary"} disabled={offline||busy||(remove.last&&confirmation!==phrase)} onClick={()=>void deleteAgent()}>{busy?t("正在移除…","Removing…"):t("确认移除","Remove agent")}</button></DialogActions>
     </Modal>}

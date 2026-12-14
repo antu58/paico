@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -368,7 +369,9 @@ fun AppShell(model: AppModel) {
                         }
                     }
                 }
-                if (!model.notificationOpen) NotificationToast(model, Modifier.align(Alignment.TopCenter))
+                if (!model.notificationOpen && model.operationToastDialogs == 0) {
+                    NotificationToast(model, Modifier.align(BiasAlignment(0f, 0.25f)))
+                }
             }
         }
         when (userDialog) {
@@ -877,6 +880,7 @@ fun Panel(content: @Composable ColumnScope.() -> Unit) {
 fun FormDialog(
     model: AppModel, title: String, close: () -> Unit, valid: Boolean = true,
     saveLabel: String = model.t("保存", "Save"), save: () -> Unit,
+    toastFeedback: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var submitted by remember { mutableStateOf<Long?>(null) }
@@ -886,7 +890,7 @@ fun FormDialog(
         if (submitted != null && completion != null && completion.id == submitted) {
             submitted = null
             if (completion.failure == null) close()
-            else {
+            else if (!toastFeedback) {
                 failure = completion.failure
                 if (model.error === completion.failure) model.clearError()
             }
@@ -894,6 +898,7 @@ fun FormDialog(
     }
     val submitting = submitted != null
     LinearDialog(
+        feedback = model.takeIf { toastFeedback },
         onDismissRequest = { if (submitted == null) close() },
         title = { Text(title) },
         text = {

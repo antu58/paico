@@ -402,7 +402,8 @@ internal fun LinearDialog(
     onDismissRequest: () -> Unit, title: @Composable () -> Unit,
     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit, dismissButton: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit
+    securePolicy: androidx.compose.ui.window.SecureFlagPolicy = androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+    feedback: AppModel? = null
 ) {
     KeyboardDismissDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = securePolicy)) {
         Surface(
@@ -434,6 +435,7 @@ internal fun LinearDialog(
                 }
             }
         }
+        if (feedback != null) DialogNotificationToast(feedback)
     }
 }
 

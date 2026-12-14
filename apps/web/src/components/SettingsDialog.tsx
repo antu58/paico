@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useState } from "react";
 import { ChevronRight, Info, Laptop, Settings2 } from "lucide-react";
 import { desktop } from "../desktop";
@@ -39,21 +40,25 @@ type Props = {
 export function SettingsDialog({lang, preview, initialTab = "general", close, language, setLanguage, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [savingTarget,setSavingTarget]=useState(false);
-  const [targetError,setTargetError]=useState(false);
+  const {show} = useToast();
   const computers=nodes.filter(isUploadComputer);
   const targetLabel=t("文件上传默认接收设备","Default device for file uploads");
   async function changeTarget(target:string) {
     if(!setUploadTarget||savingTarget)return;
-    setSavingTarget(true);setTargetError(false);
-    try {setTargetError(!await setUploadTarget(target));}
-    catch {setTargetError(true);}
+    setSavingTarget(true);
+    try {
+      if (!await setUploadTarget(target)) throw new Error();
+      show(t("接收设备已更新","Receiving device updated"), {tone:"success"});
+    } catch {
+      show(t("无法保存接收设备，请重试。","Could not save the receiving device. Try again."), {tone:"error"});
+    }
     finally {setSavingTarget(false);}
   }
   const showDevice = Boolean(desktop?.isDesktop || preview);
   const [tab, setTab] = useState<SettingsTab>(initialTab === "device" && !showDevice ? "general" : initialTab);
   const [privacy, setPrivacy] = useState(false);
-  const skillCache = useSkillCacheSetting(preview, tab === "device");
-  const folderPermissions = useFolderPermissionsSetting(preview, tab === "device");
+  const skillCache = useSkillCacheSetting(preview, tab === "device", lang);
+  const folderPermissions = useFolderPermissionsSetting(preview, tab === "device", lang);
   const tabs = [
     {id: "general", title: t("通用", "General"), icon: Settings2},
     ...(showDevice ? [{id: "device", title: t("本机设备", "Local Device"), icon: Laptop}] : []),
@@ -92,7 +97,6 @@ export function SettingsDialog({lang, preview, initialTab = "general", close, la
               </select>
             </label>
             {desktop?.isDesktop&&<p className="upload-target-note">{t("桌面端直接发送本机文件路径，无需上传。此设置用于网页端与移动端上传非图片文件。","Desktop shares local paths without uploading. This setting applies to non-image files on web and mobile.")}</p>}
-            {targetError&&<p role="alert" className="upload-target-note">{t("无法保存接收设备，请重试。","Could not save the receiving device. Try again.")}</p>}
           </>}
         </>}
         {tab === "device" && <>

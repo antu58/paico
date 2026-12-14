@@ -747,6 +747,32 @@ final class SkiffTests: XCTestCase {
         }
     }
 
+    @MainActor func testMemberAvatarSaveUsesOperationToastForFailureAndSuccess() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
+        var changed = bot
+        changed.avatar = SoftAvatarCatalog.ellaID
+        let failed = await app.saveBotProfile(changed, baseline: bot)
+        XCTAssertFalse(failed)
+        XCTAssertNil(app.error)
+        XCTAssertEqual(app.workspace.bots.first { $0.id == bot.id }?.avatar, bot.avatar)
+        let failure = try XCTUnwrap(app.currentOperationToast)
+        XCTAssertTrue(failure.isError)
+        XCTAssertEqual(failure.title_en, "Could not save the avatar. Try again.")
+        XCTAssertEqual(failure.displayDurationMs, 4800)
+        app.dismissOperationToast()
+        XCTAssertNil(app.currentOperationToast)
+
+        changed.avatar = bot.avatar == "mascot:cloudlet" ? "mascot:panda" : "mascot:cloudlet"
+        let saved = await app.saveBotProfile(changed, baseline: bot)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(app.workspace.bots.first { $0.id == bot.id }?.avatar, changed.avatar)
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Pai avatar updated")
+        XCTAssertEqual(app.currentOperationToast?.isError, false)
+    }
+
     @MainActor func testUnusedDraftMemoryTabsAndCleanup() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -1587,14 +1613,20 @@ final class SkiffTests: XCTestCase {
         XCTAssertTrue(Area.tabletAreas.contains(.schedules))
         let stop = await app.setScheduleEnabled(active.id, enabled: false)
         XCTAssertTrue(stop)
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Schedule paused")
+        app.dismissOperationToast()
         XCTAssertEqual(app.workspace.activeScheduleCount, 0)
         XCTAssertNil(app.workspace.schedules.first { $0.id == active.id }?.next_run_at)
         let resume = await app.setScheduleEnabled(paused.id, enabled: true)
         XCTAssertTrue(resume)
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Schedule enabled")
+        app.dismissOperationToast()
         XCTAssertEqual(app.workspace.activeScheduleCount, 1)
         XCTAssertEqual(app.workspace.schedules.first { $0.id == paused.id }?.last_error, "")
         let resumeCompleted = await app.setScheduleEnabled(completed.id, enabled: true)
         XCTAssertFalse(resumeCompleted)
+        XCTAssertTrue(app.currentOperationToast?.isError == true)
+        app.dismissOperationToast()
         app.openScheduleConversation(active.id)
         XCTAssertEqual(app.navigationRequest, Destination(id: active.executor_bot_id, conversation: active.session_id))
         XCTAssertTrue(app.sidebarConversations(for: active.executor_bot_id).contains { $0.id == active.session_id })
@@ -1666,6 +1698,8 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(app.navigationRequest, Destination(id: task.executor_bot_id, conversation: sessionID))
         let pause = await app.setScheduleEnabled(task.id, enabled: false)
         XCTAssertTrue(pause)
+        XCTAssertEqual(app.currentOperationToast?.title_en, "Schedule paused")
+        app.dismissOperationToast()
         XCTAssertEqual(app.workspace.activeScheduleCount, 0)
         let run = await app.runSchedule(task.id)
         XCTAssertTrue(run)

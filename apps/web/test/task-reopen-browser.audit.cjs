@@ -27,12 +27,7 @@ async function audit(page,platform,theme,lang,width,height){
     await card(scope,id).locator(".task-more").click();
     const actions=page.locator(".task-action-menu");await actions.waitFor();
     const b=await actions.boundingBox();assert.ok(b&&b.x>=0&&b.y>=0&&b.x+b.width<=width+1&&b.y+b.height<=height+1);
-    // Native top-layer notices must not visually cover the reopened action.
-    for(const toast of await page.locator(".toast:popover-open:not(.notification-toast)").all()){
-      const r=await toast.boundingBox();
-      if(r&&r.x<b.x+b.width&&b.x<r.x+r.width&&r.y<b.y+b.height&&b.y<r.y+r.height)
-        assert.equal(await toast.evaluate(el=>getComputedStyle(el).opacity),"0");
-    }
+    await actions.locator("button").first().click({trial:true});
     return actions;
   };
   const reopen=actions=>actions.getByRole("button",{name:t("重新打开","Reopen"),exact:true});

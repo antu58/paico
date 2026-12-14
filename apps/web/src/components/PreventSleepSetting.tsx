@@ -1,3 +1,4 @@
+import { useToast } from "./Toast";
 import { useEffect, useId, useRef, useState } from "react";
 import { BatteryCharging } from "lucide-react";
 import { desktop, type PowerSaveState } from "../desktop";
@@ -20,14 +21,15 @@ function PreviewPowerControl({lang}: Props) {
 function PowerControl({ lang, compact = false, minimal = false }: Props) {
   const [state, setState] = useState<PowerSaveState | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const {show} = useToast();
+  const [readFailed, setReadFailed] = useState(false);
   const revision = useRef(0);
   const descriptionId = useId();
   const zh = lang === "zh";
   const label = zh ? "防止电脑休眠" : "Prevent computer sleep";
   const description = zh ? "保持设备在线，允许息屏" : "Keeps the device online; display may still sleep";
   const status = state === null
-    ? (zh ? "读取中…" : "Loading…")
+    ? (readFailed ? (zh ? "暂不可用" : "Unavailable") : (zh ? "读取中…" : "Loading…"))
     : state.preventSleep ? (zh ? "开启中" : "On") : (zh ? "已关闭" : "Off");
 
   useEffect(() => {
@@ -37,12 +39,12 @@ function PowerControl({ lang, compact = false, minimal = false }: Props) {
     const unsubscribe = desktop!.onPowerSettingsChanged!((next) => {
       revision.current++;
       setState(next);
-      setError(false);
+      setReadFailed(false);
     });
     void desktop!.powerSettings!().then((next) => {
       if (mounted && revision.current === readRevision) setState(next);
     }).catch(() => {
-      if (mounted && revision.current === readRevision) setError(true);
+      if (mounted && revision.current === readRevision) setReadFailed(true);
     });
     return () => { mounted = false; unsubscribe(); };
   }, []);
@@ -51,12 +53,12 @@ function PowerControl({ lang, compact = false, minimal = false }: Props) {
     if (!state || busy) return;
     const requestRevision = revision.current;
     setBusy(true);
-    setError(false);
     try {
       const next = await desktop!.setPreventSleep!(!state.preventSleep);
       if (revision.current === requestRevision) setState(next);
+      show(zh ? "防休眠设置已更新" : "Sleep prevention updated", {tone:"success"});
     } catch {
-      setError(true);
+      show(zh ? "无法更新防休眠设置，请重试。" : "Could not update sleep prevention. Try again.", {tone:"error"});
     } finally {
       setBusy(false);
     }
@@ -78,19 +80,13 @@ function PowerControl({ lang, compact = false, minimal = false }: Props) {
       <span className="power-status" aria-live="polite">{status}</span>
     </button>
   );
-  const feedback = error && (
-    <p className="danger-text power-error" role="alert">
-      {zh ? "无法更新防休眠设置，请重试。" : "Could not update sleep prevention. Please try again."}
-    </p>
-  );
-  return compact ? <>{control}{feedback}</> : (
+  return compact ? control : (
     <section className="power-setting">
       <div className="power-setting-copy">
         <strong>{label}</strong>
         {!minimal&&<small id={descriptionId}>{description}</small>}
       </div>
       {control}
-      {feedback}
     </section>
   );
 }
