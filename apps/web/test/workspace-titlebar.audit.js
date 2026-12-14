@@ -1,7 +1,7 @@
 // Run the preview in real Chrome (Playwright disposable context).
 // playwright-cli run-code --filename test/workspace-titlebar.audit.js
-async (page) => {
-  const url=page.url(), output="/tmp/skiff-titlebar-chrome", results=[], errors=[];
+async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
+  const url=page.url(), results=[], errors=[];
   const assert=(yes,message)=>{if(!yes)throw Error(message);};
   const near=(a,b)=>Math.abs(a-b)<=1;
   const button=(scope,name)=>scope.getByRole("button",{name,exact:true});
@@ -17,6 +17,81 @@ async (page) => {
       return {top,height,offAxis};
     });
     assert(bar.top===0&&bar.height===48&&!bar.offAxis.length,name+": expected all titlebar elements at y=24 "+JSON.stringify(bar));
+  }
+  async function checkTabStates(p, name, theme) {
+    const strip = header(p).getByRole("tablist");
+    const tabs = strip.getByRole("tab");
+    const read = () => strip.evaluate(list => ({
+      bar: getComputedStyle(list.closest(".workspace-titlebar")).backgroundColor,
+      tabs: [...list.querySelectorAll(".session-tab")].map(tab => {
+        const style = getComputedStyle(tab);
+        const title = getComputedStyle(tab.querySelector(".session-tab-title"));
+        const close = getComputedStyle(tab.querySelector(".session-tab-close"));
+        return {
+          fill: style.backgroundColor,
+          flat: style.boxShadow === "none" && style.outlineStyle === "none" &&
+            ["Top", "Right", "Bottom", "Left"].every(edge => style[`border${edge}Width`] === "0px"),
+          radius: style.borderRadius,
+          divider: getComputedStyle(tab, "::before").content !== "none",
+          color: title.color,
+          weight: title.fontWeight,
+          closeOpacity: close.opacity,
+          closeFill: close.backgroundColor,
+        };
+      }),
+    }));
+    const dividerPattern = state => state.tabs.map(tab => tab.divider).join();
+    const brightness = fill => {
+      const [r, g, b] = fill.match(/\d+/g).map(Number);
+      return 0.2126*r + 0.7152*g + 0.0722*b;
+    };
+    const waitForHoveredClose = () => p.waitForFunction(() => {
+      const close = document.querySelector(".session-tab:hover .session-tab-close");
+      return close && getComputedStyle(close).opacity === "1";
+    });
+    const transparent = "rgba(0, 0, 0, 0)";
+
+    assert(await tabs.count() === 4, name+": expected four tabs");
+    await tabs.nth(1).click();
+    await p.mouse.move(600, 65);
+    const selected = await read();
+    assert(dividerPattern(selected) === "false,false,false,true", name+": divider visible beside selected tab");
+    await tabs.nth(1).hover();
+    const selectedHovered = await read();
+    assert(selectedHovered.tabs[1].fill === selected.tabs[1].fill, name+": hovering changes the selected fill");
+
+    await tabs.last().click();
+    await p.mouse.move(600, 65);
+    await p.waitForFunction(() => [...document.querySelectorAll(".session-tab:not(.active) .session-tab-close")]
+      .every(close => getComputedStyle(close).opacity === "0"));
+    const resting = await read();
+    assert(dividerPattern(resting) === "false,true,true,false", name+": resting dividers didn't return");
+    const regular = resting.tabs[1];
+    assert(regular.fill === transparent && regular.weight === "400", name+": wrong resting tab style");
+
+    await tabs.nth(1).hover();
+    await waitForHoveredClose();
+    const hovered = await read();
+    const hover = hovered.tabs[1], active = hovered.tabs[3];
+    assert(dividerPattern(hovered) === "false,false,false,false", name+": divider visible beside hovered tab");
+    assert(hover.flat && active.flat && hover.radius === "8px" && active.radius === "8px", name+": tab fill has a border, shadow or wrong radius");
+    const direction = theme === "light" ? -1 : 1;
+    assert([hover.fill, active.fill].every(fill => fill.startsWith("rgb(")) &&
+      (brightness(hover.fill) - brightness(hovered.bar))*direction >= 8 &&
+      (brightness(active.fill) - brightness(hover.fill))*direction >= 8,
+    name+": top bar, hover and active fills need distinct steps "+JSON.stringify([hovered.bar, hover.fill, active.fill]));
+    assert(active.weight === "550" && hover.weight === "400" && hover.color !== regular.color &&
+      hover.closeOpacity === "1" && active.closeOpacity === "1", name+": wrong active or hover text/close style");
+
+    await strip.locator(".session-tab").nth(1).getByRole("button").hover();
+    const closeHovered = await read();
+    assert(closeHovered.tabs[1].fill === hover.fill &&
+      closeHovered.tabs[1].closeFill !== transparent, name+": close hover changes the tab fill or has no feedback");
+    await tabs.nth(2).hover();
+    await waitForHoveredClose();
+    assert(dividerPattern(await read()) === "false,true,false,false", name+": divider didn't follow the pointer");
+    await p.screenshot({path:`${output}/${name}-states.png`});
+    results.push({name:`${name}-states`, bar:hovered.bar, hover:hover.fill, active:active.fill});
   }
   const shot=async(p,name)=>{
     await p.mouse.move(600,65);
@@ -70,17 +145,7 @@ async (page) => {
     assert(g.sharedTabs&&g.composerAligned&&!g.overflow,name+": tab ring, composer or overflow regression "+JSON.stringify(g));
     results.push({name,sidebarDelta:g.delta,panelMode});
   }
-  async function initialize(theme,side){
-    const p=await page.context().newPage();
-    p.on("pageerror",e=>errors.push(e.message));
-    await p.setViewportSize({width:1440,height:900});
-    await p.addInitScript(({theme,side,origin})=>{
-      localStorage.setItem("skiff.language","zh");
-      localStorage.setItem("skiff.theme",theme);
-      if(side!=="none")window.skiffDesktop={isDesktop:true,hostname:"Fixture",windowChrome:{platform:side==="right"?"win32":"darwin",immersive:true,titleBarHeight:48,controlsSide:side,insetLeft:side==="left"?80:0,insetRight:0,customWindowControls:side==="right"},
-        serverSettings:async()=>({baseUrl:origin,clientId:"skiff-local-cli",proxyMode:"direct",proxyUrl:""}),runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{}};
-    },{theme,side,origin:new URL(url).origin});
-    await p.goto(url);
+  async function seedTabs(p){
     await p.locator("[data-auth-state=signed-in]").waitFor();
     if(!await p.evaluate(()=>localStorage.getItem("skiff.preview.v2"))){
       await button(header(p),"新建会话").click();
@@ -90,17 +155,48 @@ async (page) => {
       const data=JSON.parse(localStorage.getItem("skiff.preview.v2")),stamp=new Date().toISOString();
       const secretary=data.bots.find(b=>b.kind==="secretary");
       data.workers=[];data.items=[];data.collaborations=[];data.schedules=[];
-      data.sessions=["项目计划","接口联调","测试报告"].map((title,i)=>({session_id:`titlebar-${i}`,bot_id:secretary.bot_id,title,updated_at:stamp,last_message_at:stamp,last_message_preview:"进度已同步。",status:i===1?"running":"idle",has_unread:false,needs_you:i===1,unread_count:0,messages:[{message_id:`u${i}`,role:"user",content:`请同步${title}的进度。`,created_at:stamp}]}));
+      data.sessions=["项目计划","接口联调","测试报告","主聊天"].map((title,i)=>({session_id:`titlebar-${i}`,bot_id:secretary.bot_id,title,updated_at:stamp,last_message_at:stamp,last_message_preview:"进度已同步。",status:i===1?"running":"idle",has_unread:false,needs_you:i===1,unread_count:0,messages:[{message_id:`u${i}`,role:"user",content:`请同步${title}的进度。`,created_at:stamp}]}));
       localStorage.setItem("skiff.preview.v2",JSON.stringify(data));
     });
     await p.reload();
-    await row(p,"项目计划").click();await row(p,"接口联调").click();await row(p,"测试报告").click();
-    return p;
+    for (const title of ["项目计划", "接口联调", "测试报告", "主聊天"]) await row(p,title).click();
+  }
+  if (native) {
+    page.on("pageerror", e => errors.push(e.message));
+    const platform = await page.evaluate(() => window.skiffDesktop.windowChrome.platform);
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(theme => {
+        localStorage.setItem("skiff.language", "zh");
+        localStorage.setItem("skiff.theme", theme);
+      }, theme);
+      await page.reload();
+      await seedTabs(page);
+      const name = `${theme}-${platform}-native`;
+      await checkAxis(page, name);
+      await checkTabStates(page, name, theme);
+    }
+    assert(!errors.length, "Page errors: "+errors.join(" | "));
+    return "PASS: "+JSON.stringify(results);
   }
   for(const theme of ["dark","light"])for(const side of ["none","left","right"]){
-    const p=await initialize(theme,side), prefix=theme+"-"+(side==="none"?"web":side==="right"?"windows":"mac");
+    const p=await page.context().newPage(), prefix=theme+"-"+(side==="none"?"web":side==="right"?"windows":"mac");
     try{
+      p.on("pageerror",e=>errors.push(e.message));
+      await p.setViewportSize({width:1440,height:900});
+      await p.addInitScript(({theme,side,origin})=>{
+        localStorage.setItem("skiff.language","zh");
+        localStorage.setItem("skiff.theme",theme);
+        if(side!=="none")window.skiffDesktop={isDesktop:true,hostname:"Fixture",windowChrome:{platform:side==="right"?"win32":"darwin",immersive:true,titleBarHeight:48,controlsSide:side,insetLeft:side==="left"?80:0,insetRight:0,customWindowControls:side==="right"},
+          serverSettings:async()=>({baseUrl:origin,clientId:"skiff-local-cli",proxyMode:"direct",proxyUrl:""}),runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{}};
+      },{theme,side,origin:new URL(url).origin});
+      await p.goto(url);
+      await seedTabs(p);
       await geometry(p,prefix+"-1440",side,{panelMode:side==="none"?"none":"inline"});
+      await p.setViewportSize({width:1280,height:760});
+      await checkTabStates(p,prefix,theme);
+      await p.setViewportSize({width:1440,height:900});
+      await button(header(p),"关闭会话 主聊天").click();
+      await row(p,"主聊天").waitFor({state:"detached"});
       await shot(p,prefix+"-1440");
       if(side==="none"){
         await button(header(p),"展开派派详情").click();
@@ -140,11 +236,13 @@ async (page) => {
           const strip=document.querySelector(".session-tabs");
           return strip.scrollWidth>strip.clientWidth&&["::before","::after"].some(edge=>getComputedStyle(strip,edge).backgroundImage!=="none");
         });
+        await shot(p,prefix+"-780-overflow");
         await button(header(p),"收起左侧栏").click();
         await p.waitForFunction(()=>{
           const strip=document.querySelector(".session-tabs");
           return strip.scrollWidth===strip.clientWidth&&["::before","::after"].every(edge=>getComputedStyle(strip,edge).backgroundImage==="none");
         });
+        await shot(p,prefix+"-780-folded");
         await button(header(p),"展开左侧栏").click();
       }
       if(side!=="none"){

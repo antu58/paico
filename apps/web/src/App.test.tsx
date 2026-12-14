@@ -1395,8 +1395,12 @@ describe("workspace title bar", () => {
     };
     for (const [title, state, label] of states) assertRing(title, state, label);
     expect(details("Dev running").closest(".all-session-entry")?.textContent).not.toContain("重置为空闲");
+    expect(tab("Dev unread").getAttribute("aria-selected")).toBe("false");
+    expect(tab("Dev unread").closest(".session-tab")?.classList.contains("unread")).toBe(true);
     await click(tab("Dev unread"));
     await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(tab("Dev unread").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Dev unread").closest(".session-tab")?.classList.contains("unread")).toBe(false);
     assertRing("Dev unread", "complete-read", "已完成");
     await click(titleButton("新建会话"));
     expect(tab("新会话").querySelector(".session-status-ring")).toBeNull();

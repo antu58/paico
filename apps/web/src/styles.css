@@ -19,6 +19,8 @@
   --surface: #141517;
   --hover: #191a1b;
   --selected: #1f2023;
+  --session-tab-hover: #1a1c20;
+  --session-tab-active: #262830;
   --text: #f7f8f8;
   --ink-muted: #d0d6e0;
   --muted: #8a8f98;
@@ -234,6 +236,8 @@
   --surface: #f7f8f9;
   --hover: #f0f1f4;
   --selected: #e9ebef;
+  --session-tab-hover: #edeff3;
+  --session-tab-active: #e2e5eb;
   --text: #111318;
   --ink-muted: #363b45;
   --muted: #5e6470;
@@ -304,6 +308,8 @@
     --surface: #f7f8f9;
     --hover: #f0f1f4;
     --selected: #e9ebef;
+    --session-tab-hover: #edeff3;
+    --session-tab-active: #e2e5eb;
     --text: #111318;
     --ink-muted: #363b45;
     --muted: #5e6470;
@@ -2895,7 +2901,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .session-status-ring.complete-unread { color: var(--status-complete); }
 .session-status-ring.complete-read { color: var(--status-complete-read); }
 @keyframes session-ring-spin { to { transform: rotate(360deg); } }
-.session-row.unread .session-name, .session-row.unread .all-session-text strong, .session-tab.unread .session-tab-title { color: var(--text); font-weight: 650; }
+.session-row.unread .session-name, .session-row.unread .all-session-text strong, .session-tab.unread:not(.active) .session-tab-title { color: var(--text); font-weight: 650; }
 .all-sessions {
   display: flex;
   flex-direction: column;
@@ -3453,12 +3459,15 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
     .session-tabs::after { content: ""; right: 0; margin-left: -16px; background: linear-gradient(to left, var(--sidebar) 4px, transparent); }
   }
 }
-.session-tab { display: flex; align-items: center; position: relative; min-width: 104px; max-width: 212px; flex: 0 1 auto; height: 30px; padding: 0 3px 0 9px; gap: 3px; border-radius: 8px; color: var(--muted); }
-.session-tab:not(.active) + .session-tab:not(.active)::before { content: ""; position: absolute; top: 7px; bottom: 7px; left: 0; width: 1px; background: var(--hairline); }
-.session-tab:hover { background: var(--hover); }
+.session-tab { display: flex; align-items: center; position: relative; min-width: 104px; max-width: 212px; flex: 0 1 auto; height: 30px; padding: 0 3px 0 9px; gap: 3px; border-radius: 8px; color: var(--muted); font-weight: 400; }
+.session-tab + .session-tab { margin-inline-start: 4px; }
+.session-tab:not(.active, :hover) + .session-tab:not(.active, :hover)::before { content: ""; position: absolute; top: 7px; bottom: 7px; inset-inline-start: -2px; width: 1px; background: var(--hairline); }
+.session-tab:not(.active):hover {
+  background: var(--session-tab-hover);
+  color: var(--ink-muted);
+}
 .session-tab.active {
-  background: var(--floating-bg);
-  box-shadow: 0 0 0 1px var(--hairline), 0 1px 3px var(--hairline);
+  background: var(--session-tab-active);
   color: var(--text);
   font-weight: 550;
 }
@@ -3473,7 +3482,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   clip-path: inset(50%);
 }
 .session-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 12px; }
-.session-tab-close { display: grid; place-items: center; width: 22px; height: 24px; border-radius: 5px; flex: none; color: var(--muted); }
+.session-tab-close { display: grid; place-items: center; width: 22px; height: 24px; border-radius: 5px; flex: none; color: var(--muted); transition: opacity 120ms ease; }
 @media (hover: hover) and (pointer: fine) {
   .session-tab:not(.active, :hover, :focus-within) .session-tab-close { opacity: 0; }
 }
@@ -3492,6 +3501,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 @media (prefers-reduced-motion: reduce) {
   .popover, .login-language-menu, .modal[open], .session-status-ring.running { animation: none; }
   .session-tabs { scroll-behavior: auto; }
+  .session-tab-close { transition: none; }
 }
 
 @media (max-width: 360px) {
