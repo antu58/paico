@@ -37,6 +37,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
   const controls = chrome?.immersive ? chrome.controlsSide : "none";
   const style = {
     "--titlebar-inset-left": `${controls === "left" ? chrome?.insetLeft ?? 0 : 0}px`,
+    "--native-titlebar-height": chrome?.immersive ? `${chrome.titleBarHeight}px` : undefined,
   } as CSSProperties;
   const activeTab = useRef<HTMLDivElement>(null);
   useEffect(() => {

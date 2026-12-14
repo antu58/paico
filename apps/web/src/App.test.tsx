@@ -1257,6 +1257,8 @@ describe("workspace title bar", () => {
     const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
     expect(titlebar.dataset.controlsSide).toBe(controlsSide);
     expect(titlebar.style.getPropertyValue("--titlebar-inset-left")).toBe(`${insetLeft}px`);
+    expect(titlebar.parentElement?.getAttribute("data-window-chrome")).toBe(immersive ? "immersive" : null);
+    expect(titlebar.style.getPropertyValue("--native-titlebar-height")).toBe(immersive ? "42px" : "");
     expect(titlebar.querySelector(".browser-chat-title")).toBeNull();
     expect(host.querySelector(".context-sidebar .sidebar-head h2")?.textContent).toBe("Chats");
     expect(host.querySelector(".context-sidebar .sidebar-head button[aria-label=\"New Pai\"]")).not.toBeNull();

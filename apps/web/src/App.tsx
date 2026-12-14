@@ -1888,6 +1888,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     <div
       data-auth-state="signed-in"
       data-connection-state={state.offline?"offline":"online"}
+      data-window-chrome={desktop?.windowChrome?.immersive ? "immersive" : undefined}
       className={
         "app-shell " +
         (!showList || (page==="bots"&&!sidebarOpen) ? "profile-shell" : "") + (page==="bots" ? " chat-shell"+(sidebarOpen?"":" sidebar-folded") : " content-shell") +

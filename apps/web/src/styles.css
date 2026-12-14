@@ -501,10 +501,11 @@ code {
   --rail-width: 48px;
   --sidebar-width: 248px;
   --bot-panel-width: 304px;
+  --titlebar-height: 42px;
   height: 100dvh;
   display: grid;
   grid-template-columns: var(--rail-width) var(--sidebar-width) minmax(0, 1fr);
-  grid-template-rows: 42px minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
   overflow: hidden;
   background: var(--bg);
 }
@@ -3393,10 +3394,12 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 @media (prefers-reduced-motion: reduce) { .member-delete-spinner, .modal.member-delete-closing[open] { animation: none; } }
 
 .workspace-titlebar {
+  /* Keep window controls and their neighbors on the native titlebar axis. */
+  --titlebar-control-offset: max(0px, var(--titlebar-height) - var(--native-titlebar-height, var(--titlebar-height)));
   grid-column: 1 / -1;
   display: flex;
   align-items: stretch;
-  height: 42px;
+  height: var(--titlebar-height);
   min-width: 0;
   background: var(--sidebar);
   -webkit-app-region: drag;
@@ -3416,7 +3419,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   gap: 10px;
   flex: none;
   width: var(--titlebar-leading-width);
-  padding: 0 8px 0 calc(10px + var(--titlebar-inset-left, 0px));
+  padding: 0 8px var(--titlebar-control-offset) calc(10px + var(--titlebar-inset-left, 0px));
 }
 
 .workspace-titlebar-center {
@@ -3434,7 +3437,25 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .workspace-titlebar-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
 .session-tabs { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-behavior: smooth; }
 .session-tabs::-webkit-scrollbar { display: none; }
-.session-tab { display: flex; align-items: center; position: relative; min-width: 104px; max-width: 212px; flex: 0 0 auto; height: 30px; padding: 0 3px 0 9px; gap: 3px; border-radius: 8px; color: var(--muted); }
+@supports (container-type: scroll-state) {
+  /* Fade the clipped edge only while more tabs can scroll into view. */
+  .session-tabs { container-type: scroll-state; }
+  .session-tabs::before, .session-tabs::after {
+    position: sticky;
+    z-index: 1;
+    align-self: stretch;
+    flex: 0 0 16px;
+    pointer-events: none;
+    -webkit-app-region: none;
+  }
+  @container scroll-state(scrollable: left) {
+    .session-tabs::before { content: ""; left: 0; margin-right: -16px; background: linear-gradient(to right, var(--sidebar) 4px, transparent); }
+  }
+  @container scroll-state(scrollable: right) {
+    .session-tabs::after { content: ""; right: 0; margin-left: -16px; background: linear-gradient(to left, var(--sidebar) 4px, transparent); }
+  }
+}
+.session-tab { display: flex; align-items: center; position: relative; min-width: 104px; max-width: 212px; flex: 0 1 auto; height: 30px; padding: 0 3px 0 9px; gap: 3px; border-radius: 8px; color: var(--muted); }
 .session-tab:not(.active) + .session-tab:not(.active)::before { content: ""; position: absolute; top: 7px; bottom: 7px; left: 0; width: 1px; background: var(--hairline); }
 .session-tab:hover { background: var(--hover); }
 .session-tab.active {
@@ -3504,7 +3525,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .notification-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; font-size: 12px; }
 .notification-actions .secondary { padding: 3px 10px; }
 .notification-spinner { animation: session-ring-spin 1s linear infinite; }
-.window-controls { display: flex; align-items: center; flex: none; gap: 2px; -webkit-app-region: no-drag; }
+.window-controls { display: flex; align-items: center; flex: none; gap: 2px; margin-block-end: var(--titlebar-control-offset, 0px); -webkit-app-region: no-drag; }
 .window-controls-divider { height: 19px; width: 1px; background: var(--hairline); margin: 0 5px 0 3px; }
 .window-controls .window-close:hover { color: var(--danger); background: var(--danger-bg); }
 .member-deleting-label { color: var(--muted); font-size: 11px; font-weight: 400; white-space: nowrap; }
@@ -4140,8 +4161,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .recommended-library .recommended-row { border:1px solid var(--line); border-radius:9px; padding:14px; background:var(--sidebar); flex:none; }
 .recommended-library .recommended-row-info > p { margin:4px 0 8px; color:var(--muted); font-size:12px; line-height:1.5; }
 @media (min-width:768px) {
-  .browser-shell.chat-shell { grid-template-rows:48px minmax(0,1fr); }
-  .browser-shell.chat-shell > .workspace-titlebar { height:48px; }
+  .app-shell:is(.browser-shell.chat-shell, [data-window-chrome="immersive"]) { --titlebar-height: 48px; }
   .browser-shell.chat-shell:not(.sidebar-folded) .workspace-titlebar-leading { padding:0 12px 0 16px; gap:4px; }
   .browser-chat-title { flex:1; min-width:0; font-size:15px; font-weight:700; letter-spacing:0; line-height:1.4; color:var(--text); margin:0; }
   .browser-shell.sidebar-folded .workspace-titlebar-leading > .icon-button { margin-left:0; }
