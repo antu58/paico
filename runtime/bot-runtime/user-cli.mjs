@@ -89,6 +89,7 @@ export function recommend(engine,models,exec=false){
 // Only sanitized capability metadata may be cached. Re-read the credential
 // files on every lookup; a deleted/replaced account cannot hit an old entry.
 const catalogs=new Map();
+const loginTTL=60_000, modelTTL=30*60_000;
 export function personalAgent(user,engine,env=process.env,refresh=false){
   check(user,engine);
   return serial(user+":"+engine,()=>scanAgent(user,engine,env,refresh));
@@ -100,21 +101,27 @@ function cacheCatalog(home,entry){
 }
 async function scanAgent(user,engine,env,refresh,stage){
   const location=stage||await userLocation(user,engine,env);
+  const {home}=location;
+  const cached=refresh?null:catalogs.get(home);
+  // Drop stale entries even when resolution, discovery or publication fails.
+  catalogs.delete(home);
   const executable=await resolveAgent(engine,location);
   if(!executable)return null;
   const sourceEnv=personalEnv(env);
   const config=await agentConfiguration(engine,location,sourceEnv);
-  const {home}=location;
-  const stamp=(await lstat(home)).ino+":"+(await lstat(executable.resolved)).mtimeMs;
-  const cached=catalogs.get(home);
-  const key=stamp+":"+createHash("sha256").update(JSON.stringify([...config.files])).digest("hex");
-  let result=cached?.key===key&&Date.now()-cached.time<60000&&!refresh?cached.result:null;
-  let entry,issue;
+  const binary=await lstat(executable.resolved);
+  const key=createHash("sha256").update(JSON.stringify([user,engine,(await lstat(home)).ino,
+    executable.resolved,binary.dev,binary.ino,binary.size,binary.mtimeMs,binary.ctimeMs,...config.files])).digest("hex");
+  const prior=cached?.key===key?cached:null;
+  const now=Date.now();
+  const models=prior?.models&&now-prior.models.at<modelTTL?prior.models:null;
+  let result=prior?.login&&now-prior.login.at<loginTTL&&(!prior.models||models)?prior.login.result:null;
+  let entry=prior,issue;
   if(!result){
-    const discovery=await probe(engine,location,true,config,config.secrets,sourceEnv);
+    const discovery=await probe(engine,location,true,config,config.secrets,sourceEnv,models);
     const {p,rawAgyFamilies}=discovery;
     issue=discovery.issue;
-    if(engine==="agy"&&p.available&&rawAgyFamilies){
+    if(engine==="agy"&&p.available&&rawAgyFamilies&&!discovery.reusedModels){
       const models=[...rawAgyFamilies.values()].flatMap(family=>[...family.raw.values()]);
       const tmp=join(home,".paico-models-"+randomBytes(16).toString("hex"));
       await writeFile(tmp,JSON.stringify({models}),{mode:0o600,flag:"wx"});
@@ -123,16 +130,30 @@ async function scanAgent(user,engine,env,refresh,stage){
     const logged_in=p.available;
     if(!logged_in){p.models=[];p.default_model=p.default_thinking=""}
     result={agent:{...p,auth_kind:"cli_login",logged_in,recommended_chat:recommend(engine,p.models),recommended_exec:recommend(engine,p.models,true)},rawAgyFamilies};
-    if(!discovery.fromStatus&&issue!=="probe_timeout")entry={key,result,time:Date.now()};
-    if(!stage)cacheCatalog(home,entry);
+    entry=undefined;
+    if(!issue&&logged_in&&p.models.length){
+      const at=Date.now();
+      const login=discovery.fromStatus?null:{at,result};
+      // Absolute TTL: a steady stream of status checks cannot extend the catalog.
+      const metadata=discovery.reusedModels?models:{at,version:p.version,models:p.models,
+        default_model:p.default_model,default_thinking:p.default_thinking,rawAgyFamilies};
+      entry={key,login,models:metadata};
+    }else if(!discovery.fromStatus&&issue==="no_token_file"){
+      entry={key,login:{at:Date.now(),result}};
+    }
   }
+  if(!stage)cacheCatalog(home,entry);
   return {...result,location,executable,config,sourceEnv,entry,issue};
 }
 export async function probeUser(user,env=process.env,refresh=false){
   const entries=await Promise.all(engines.map(engine=>personalAgent(user,engine,env,refresh)));
   const available_engines=entries.filter(Boolean).map(e=>e.agent);
   const first=available_engines.find(e=>e.logged_in&&e.models.length);
-  return {available_engines,logged_in_count:available_engines.filter(e=>e.logged_in).length,
+  // An unreachable CLI is not a confirmed logout. Only send engine IDs,
+  // never command output or account details, to the workspace projector.
+  const incomplete=entries.filter(e=>e&&(e.issue==="probe_timeout"||e.issue==="version_failed"||
+    e.agent.logged_in&&!e.agent.models.length)).map(e=>e.agent.engine);
+  return {available_engines,...(incomplete.length?{incomplete_engines:incomplete}:{}),logged_in_count:available_engines.filter(e=>e.logged_in).length,
     recommended_chat:first?.recommended_chat??null,recommended_exec:first?.recommended_exec??null};
 }
 
@@ -397,7 +418,7 @@ export class LoginManager {
   async handle(method,path,body){
     const user=body?.user_id;
     if(typeof user!=="string"||!uid.test(user))reject();
-    if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.rescan===true);
+    if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.rescan===true||body.refresh===true);
     if(path==="/login/start"&&method==="POST")return this.start(user,body.engine);
     const account=path.match(/^\/accounts\/([a-f0-9]{32})\/([a-z]+)$/);
     if(account&&method==="DELETE"&&account[1]===user){

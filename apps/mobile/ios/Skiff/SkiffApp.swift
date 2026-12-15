@@ -152,17 +152,7 @@ struct SkiffApp: App {
         WindowGroup {
             Group {
                 switch state.authScreenState {
-                case .loading:
-                    VStack(spacing: 16) {
-                        SkiffMark(size: 52)
-                        ProgressView()
-                            .tint(SkiffTheme.muted)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(SkiffTheme.canvas.ignoresSafeArea())
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier(AuthScreenState.loading.identifier(isIsolated: state.storage.isIsolated))
-                case .signedIn:
+                case .loading, .signedIn:
                     Group {
                         if state.workspace.cloudSetup?.needsSetup == true {
                             CloudPanel(onboarding: true).id(state.workspace.account?.user_id)
@@ -171,7 +161,8 @@ struct SkiffApp: App {
                         }
                     }
                         .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier(AuthScreenState.signedIn.identifier(isIsolated: state.storage.isIsolated))
+                        .disabled(state.loading)
+                        .accessibilityIdentifier(state.authScreenState.identifier(isIsolated: state.storage.isIsolated))
                 case .signedOut:
                     LoginView()
                         .accessibilityElement(children: .contain)
@@ -198,14 +189,13 @@ struct SkiffApp: App {
                 if !state.signedIn && ProcessInfo.processInfo.arguments.contains("--preview") { await state.startPreview() }
                 #endif
             }
-            .onChange(of: state.workspace.account?.user_id) { _, _ in
+            .task(id: state.transportAccount?.user_id) {
+                // Populate the bell independently on a slow first snapshot.
+                guard state.initialAccount != nil, state.workspace.account == nil else { return }
+                await state.refreshNotifications()
+            }
+            .onChange(of: state.transportAccount?.user_id) { _, _ in
                 Task { await notifications.attach(state) }
-            }
-            .onChange(of: state.loading) { _, loading in
-                if !loading { Task { await notifications.attach(state) } }
-            }
-            .onChange(of: state.busy) { _, busy in
-                if !busy { Task { await notifications.attach(state) } }
             }
             .onOpenURL { url in
                 notifications.receiveLink(url.absoluteString)
@@ -1323,7 +1313,9 @@ struct TabletChatWorkspace: View {
         GeometryReader { geometry in
             ZStack(alignment: .trailing) {
                 Group {
-                    if let active = tabs.active, let bot = activeBot {
+                    if state.isHydratingWorkspace {
+                        SkiffTheme.canvas
+                    } else if let active = tabs.active, let bot = activeBot {
                         // Keep task details inside the active conversation pane.
                         NavigationStack {
                             BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false)

@@ -127,14 +127,16 @@ async function setupAgy(t,{redirect="https://antigravity.google/oauth-callback",
  const {env}=ctx;
  await writeFile(join(env.CLOUD_AGENTS_DIR,"bin/agy"),`#!${process.execPath}
  const fs=require('fs');
- if(process.argv[2]==='--version'){console.log('agy 1.5.30');process.exit(0)}
+ if(process.argv[2]==='--version'){console.log('agy '+(fs.existsSync('version')?fs.readFileSync('version','utf8'):'1.5.30'));process.exit(0)}
  if(process.argv.slice(2).join(' ')==='login --status'){
+   fs.appendFileSync('status-scans','s');
    console.error('private-account@example.invalid');
    process.exit(fs.existsSync('alternate-store')?0:1);
  }
  if(process.argv[2]==='models'){
    fs.appendFileSync('model-scans','m');
-   setTimeout(()=>console.log(JSON.stringify({models:['gemini-4-neon-high','gemini-3-flash-low']})),${slow?8250:0});
+   const models=fs.existsSync('version')?['gemini-5-flash-low']:['gemini-4-neon-high','gemini-3-flash-low'];
+   setTimeout(()=>console.log(JSON.stringify({models})),${slow?8250:0});
    return;
  }
  if(process.argv.slice(2).join(' ')!=='login --no-browser')process.exit(1);
@@ -189,6 +191,56 @@ test("Agy accepts a bare code and personal families survive canceled replacement
  assert.equal(account.agent.logged_in,true);
  assert.ok(argumentsFor(done.recommended_exec,"","fixture","",account.rawAgyFamilies).includes("gemini-4-neon-high"));
  assert.equal((await personalAgent(bob,"agy",env)).agent.models.length,0);
+});
+test("Agy rechecks status but reuses only the current owner's versioned models",async t=>{
+ const {env,call,start,completed}=await setupAgy(t);
+ const {home}=await userLocation(alice,"agy",env);
+ const scan=()=>personalAgent(alice,"agy",env);
+ const scans=()=>readFile(join(home,"model-scans"),"utf8");
+ await writeFile(join(home,"alternate-store"),"fixture");
+ const [first,second]=await Promise.all([scan(),scan()]);
+ assert.deepEqual(first.agent,second.agent);
+ assert.equal(second.rawAgyFamilies.get("gemini-4-neon").raw.get("high"),"gemini-4-neon-high");
+ assert.equal(await scans(),"m");
+ assert.equal(await readFile(join(home,"status-scans"),"utf8"),"ss");
+ assert.equal((await personalAgent(bob,"agy",env)).agent.logged_in,false);
+ await writeFile(join(home,"version"),"1.6.0");
+ assert.equal((await scan()).agent.recommended_chat.model,"gemini-5-flash");
+ assert.equal(await scans(),"mm");
+ await call("POST","/probe",{refresh:true});
+ assert.equal(await scans(),"mmm");
+ await rm(join(home,"alternate-store"));
+ assert.equal((await scan()).agent.logged_in,false);
+ await writeFile(join(home,"alternate-store"),"fixture");
+ assert.equal((await scan()).agent.logged_in,true);
+ assert.equal(await scans(),"mmmm");
+ const login=await start("agy");
+ await call("POST","/login/"+login.session_id+"/callback",{callback:"4/fixture-code"});
+ assert.equal((await completed(login.session_id)).recommended_chat.model,"gemini-3-flash");
+ assert.equal(await scans(),"m");
+ await call("DELETE","/accounts/"+alice+"/agy");
+ assert.equal((await scan()).agent.logged_in,false);
+ await writeFile(join(home,"alternate-store"),"fixture");
+ await scan();
+ assert.equal(await scans(),"m");
+});
+test("Agy model TTL is absolute and reinstalling the CLI invalidates identical version strings",async t=>{
+ const {env}=await setupAgy(t);
+ const {home}=await userLocation(alice,"agy",env);
+ await writeFile(join(home,"alternate-store"),"fixture");
+ const scan=()=>personalAgent(alice,"agy",env);
+ let now=Date.now();
+ t.mock.method(Date,"now",()=>now);
+ await scan();
+ now+=29*60_000;
+ await scan();
+ assert.equal(await readFile(join(home,"model-scans"),"utf8"),"m");
+ now+=2*60_000;
+ await scan();
+ assert.equal(await readFile(join(home,"model-scans"),"utf8"),"mm");
+ await writeFile(join(env.CLOUD_AGENTS_DIR,"bin/agy"),"\n// updated installation\n",{flag:"a"});
+ await scan();
+ assert.equal(await readFile(join(home,"model-scans"),"utf8"),"mmm");
 });
 test("Agy personal status is checked afresh without a file; compatible tokens are redacted and invalidate cache",async t=>{
  const {env}=await setupAgy(t);
@@ -257,6 +309,7 @@ test("Agy reports a cold probe timeout without discarding valid credentials",asy
  await call("POST","/login/"+s.session_id+"/callback",{callback:"4/fixture-code"});
  const done=await completed(s.session_id);
  assert.equal(done.logged_in_count,1);assert.equal(done.recommended_exec,null);
+ assert.deepEqual(done.incomplete_engines,["agy"]);
  assert.deepEqual(logs,[["cli_login",{engine:"agy",stage:"probe",exit_code:0,reason:"probe_timeout"}]]);
  assert.equal((await personalAgent(alice,"agy",env)).agent.logged_in,true);
 });

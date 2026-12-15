@@ -4,14 +4,39 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/lib/pq"
 )
+
+// Sample at most one response per endpoint per minute. No request identifiers,
+// URLs, bodies, headers or runtime diagnostics are recorded.
+type timingSample struct{ last atomic.Int64 }
+
+var workspaceTiming, cloudAgentsTiming timingSample
+
+func (s *timingSample) due(start time.Time) bool {
+	last := s.last.Load()
+	return start.Unix()-last >= 60 && s.last.CompareAndSwap(last, start.Unix())
+}
+
+type sizedJSONWriter struct {
+	http.ResponseWriter
+	size int
+}
+
+func (w *sizedJSONWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.size += n
+	return n, err
+}
 
 // A dashboard snapshot replaces the per-Bot/session HTTP fanout, keeping
 // frequent refreshes within the Gateway's existing admission policy.
@@ -23,23 +48,34 @@ func (a *app) workspaceSnapshot(w http.ResponseWriter, r *http.Request) {
 	for _, domain := range workspaceDomains {
 		selection.add(domain)
 	}
+	started := time.Now()
+	var locked time.Time
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		locked = time.Now()
 		// Capture the cursor before reading projections. Any concurrent commit
 		// not visible at this point is covered by the next delta (even if a
 		// READ COMMITTED projection happened to see the newer state already).
 		snapshot["cursor"] = workspaceCursorAt(ctx, t, p.UserID).encode()
 		a.readWorkspaceDomains(ctx, t, p, selection, snapshot)
 	})
+	committed := time.Now()
 	snapshot["nodes"] = a.nodeProjection(ctx, p, "")
-	jsonOut(w, 200, snapshot)
+	projected := time.Now()
+	out := &sizedJSONWriter{ResponseWriter: w}
+	jsonOut(out, 200, snapshot)
+	if workspaceTiming.due(started) {
+		log.Printf("workspace begin_lock_ms=%d domains_commit_ms=%d nodes_ms=%d encode_write_ms=%d bytes=%d",
+			locked.Sub(started).Milliseconds(), committed.Sub(locked).Milliseconds(), projected.Sub(committed).Milliseconds(),
+			time.Since(projected).Milliseconds(), out.size)
+	}
 }
 
 // Full and partial snapshots share their projections. Missing delta fields
 // are untouched; an explicitly returned empty list is authoritative.
 func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, selection workspaceSelection, snapshot map[string]any) {
 	if selection.domains["cloud_setup"] {
-		snapshot["cloud_setup"] = a.cloudView(ctx, t, p.UserID, false).cloudSetup
+		snapshot["cloud_setup"] = a.workspaceCloudSetup(ctx, t, p.UserID)
 	}
 	if selection.domains["profile"] {
 		snapshot["profile"] = readUserProfile(ctx, t, p.UserID).profile

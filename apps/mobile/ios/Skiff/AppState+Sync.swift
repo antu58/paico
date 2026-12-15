@@ -119,7 +119,7 @@ extension AppState {
     }
     func startNotifications() {
         guard sceneActive, notificationTask == nil, !preview, let session,
-              let account = workspace.account else { return }
+              let account = transportAccount else { return }
         let generation = streamGeneration
         let lastEventID = lastNotificationEventID
         let stream = NotificationStream(gateway: gateway, transport: notificationTransport)
@@ -135,10 +135,18 @@ extension AppState {
         switch signal {
         case .ready:
             clearMemorySaveHints()
-            cloudRefresh += 1
+            // Still close the snapshot-to-stream gap by cursor. Only skip
+            // forcing an unchanged cloud domain on the very first handshake.
+            let recent = initialCloudSnapshotAt.map { $0.duration(to: .now) < .seconds(2) } ?? false
+            let freshCloud = firstHandshake && (recent || initialAccount != nil)
+            firstHandshake = false
+            initialCloudSnapshotAt = nil
+            if !freshCloud { cloudRefresh += 1 }
             notificationReady = true
-            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: true)
+            requestSync(workspace: true, transfers: true, refreshNodes: true, refreshProjects: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true, refreshCloud: !freshCloud)
         case .disconnected:
+            firstHandshake = false
+            initialCloudSnapshotAt = nil
             clearMemorySaveHints()
             notificationReady = false
         case .expired:
@@ -275,17 +283,20 @@ extension AppState {
         if event.type == "transfer.signal" { await transfers.signalAvailable(event.resource_id) }
         else {
             let nodes = event.resource_type == "node" || event.resource_type == "node_agent" || event.type.hasPrefix("node.") || event.type == "cloud_storage.updated"
-            if event.type == "node.updated", event.resource_id == "cloud" { cloudRefresh += 1 }
+            let cloud = event.type == "node.updated" && event.resource_id == "cloud"
+            if cloud { cloudRefresh += 1 }
             let projects = event.refreshesProjects
             let profile = event.refreshesProfile
             let changedSession = event.resource_type == "session" ? event.resource_id : event.payload.session_id
             requestSync(workspace: event.type != "transfer.updated", transfers: event.type == "transfer.updated", refreshNodes: nodes,
                         refreshProjects: projects, refreshProfile: profile,
                         refreshIdentity: event.type == "cloud_storage.updated" || event.type == "attachment.updated",
-                        sessionIDs: Set(changedSession.map { [$0] } ?? []))
+                        refreshCloud: cloud, sessionIDs: Set(changedSession.map { [$0] } ?? []))
         }
     }
     func stopNotifications() {
+        if notificationTask != nil { firstHandshake = false }
+        initialCloudSnapshotAt = nil
         streamGeneration += 1
         notificationTask?.cancel(); notificationTask = nil
         syncTask?.cancel(); syncTask = nil
@@ -295,7 +306,7 @@ extension AppState {
     }
     func requestSync(workspace: Bool, transfers: Bool, immediate: Bool = false,
                              refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, recoverStreams: Bool = false, refreshIdentity: Bool = false, refreshCloud: Bool = false, sessionIDs: Set<String> = []) {
-        guard !preview, let session, self.workspace.account != nil else { return }
+        guard !preview, let session, transportAccount != nil else { return }
         pendingWorkspace = pendingWorkspace || workspace
         pendingTransfers = pendingTransfers || transfers
         pendingNodes = pendingNodes || refreshNodes
@@ -305,7 +316,8 @@ extension AppState {
         pendingStreams = pendingStreams || recoverStreams
         pendingIdentity = pendingIdentity || refreshIdentity
         pendingSessions.formUnion(sessionIDs)
-        guard sceneActive, syncTask == nil else { return }
+        // Early SSE signals coalesce here until the snapshot installs its cursor.
+        guard sceneActive, self.workspace.account != nil, syncTask == nil else { return }
         let generation = streamGeneration
         syncTask = Task { [weak self] in
             var delay = 100

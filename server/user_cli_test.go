@@ -92,7 +92,9 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 				}
 				accounts[uid][engine] = true
 			}
-			if accounts[uid][engine] {
+			if strings.HasSuffix(path, "/cancel") {
+				status = "canceled"
+			} else if accounts[uid][engine] {
 				status = "completed"
 			}
 			jsonOut(w, 200, cliSession{ID: sid, Engine: engine, Status: status, Expires: time.Now().Add(time.Minute)})
@@ -121,6 +123,19 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 		}
 	}
 	f := agentProbeFixture{t: t, a: a, h: a.handler(), p: actor{Expires: time.Now().Add(time.Hour)}}
+	cached := func() (cloudSetup, bool) {
+		a.workspaceCLI.mu.Lock()
+		defer a.workspaceCLI.mu.Unlock()
+		if e := a.workspaceCLI.users[user]; e != nil {
+			return e.setup, true
+		}
+		return cloudSetup{}, false
+	}
+	cancel := call("POST", "/cloud/agents/codex/login/start", "startCloudLogin", "", 200)
+	call("POST", "/cloud/agents/login/"+cancel["session_id"].(string)+"/cancel", "cancelCloudLogin", "", 200)
+	if _, ok := cached(); ok {
+		t.Fatal("cancellation retained cached setup")
+	}
 	login := func(engine string) {
 		s := call("POST", "/cloud/agents/"+engine+"/login/start", "startCloudLogin", `{"user_id":"ignored"}`, 200)
 		path := "/cloud/agents/login/" + s["session_id"].(string)
@@ -149,7 +164,7 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 		t.Fatal(out)
 	}
 	delta := call("GET", "/workspace/delta?since="+url.QueryEscape(workspace["cursor"].(string)), "workspaceDelta", "", 200)
-	if s, ok := delta["cloud_setup"].(map[string]any); !ok || s["setup_required"] != false {
+	if s, ok := delta["cloud_setup"].(map[string]any); !ok || s["setup_required"] != false || s["logged_in_count"] != float64(1) {
 		t.Fatal("missing setup delta")
 	}
 	chat(200)
@@ -214,8 +229,14 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	}
 	admit(200)
 	login("gemini")
+	if _, ok := cached(); ok {
+		t.Fatal("completed login retained old setup")
+	}
 	if next := call("DELETE", "/cloud/agents/codex", "deleteUserCloudAgent", "", 200); next["chat_selection"].(map[string]any)["engine"] != "gemini" || next["exec_selection"].(map[string]any)["engine"] != "gemini" || next["setup_required"] != false {
 		t.Fatal(next)
+	}
+	if s, ok := cached(); !ok || s.Count != 1 || s.Exec == nil || s.Exec.Engine != "gemini" {
+		t.Fatal("logout did not replace cached selections")
 	}
 	admit(409)
 	if err := call("DELETE", "/cloud/agents/gemini", "deleteUserCloudAgent", "", 409); err["code"] != "LAST_CLOUD_AGENT_CONFIRM_REQUIRED" {
@@ -223,6 +244,9 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	}
 	if next := call("DELETE", "/cloud/agents/gemini?confirm=true", "deleteUserCloudAgent", "", 200); next["setup_required"] != true || next["chat_selection"] != nil || next["exec_selection"] != nil || next["onboarding_completed"] != false {
 		t.Fatal(next)
+	}
+	if s, ok := cached(); !ok || !s.Required || s.Count != 0 || s.Completed {
+		t.Fatal("last logout retained completed onboarding")
 	}
 	chat(409)
 	work(409)

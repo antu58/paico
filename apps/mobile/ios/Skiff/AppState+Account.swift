@@ -5,13 +5,14 @@ import CryptoKit
 extension AppState {
     func restore() async {
         defer {
-            loading = false
+            if loading { loading = false }
             startAuthRefresh()
             if pendingPush != nil { Task { await consumePendingPush() } }
         }
         guard !preview else { return }
         await perform(automatic: true) {
             session = try await auth.restore()
+            loading = false
             if session != nil { try await reload() }
         }
     }
@@ -42,6 +43,7 @@ extension AppState {
                 loginRetryAfter = (error as? SkiffError)?.retryAfter
                 throw error
             }
+            loading = false
             explicitLogin = true
             challengeIdentifier = ""
             try await reload()
@@ -61,9 +63,9 @@ extension AppState {
         resetWorkspace()
     }
 
-    var pushEnabled: Bool { !pushSigningOut && !preview && !storage.isIsolated && session != nil && workspace.account != nil }
+    var pushEnabled: Bool { !pushSigningOut && !preview && !storage.isIsolated && session != nil && transportAccount != nil }
     func configurePushClient() {
-        guard !pushSigningOut, (pushEnabled || (transport != nil && !preview)), let session, let account = workspace.account,
+        guard !pushSigningOut, (pushEnabled || (transport != nil && !preview)), let session, let account = transportAccount,
               let base = URL(string: session.origin + "/push") else { return }
         let scope = session.origin + "|" + account.user_id
         if pushScope != scope || pushClient == nil {
@@ -82,17 +84,28 @@ extension AppState {
             pushHTTP.timeoutIntervalForRequest = 5
             pushHTTP.timeoutIntervalForResource = 8
             pushClient = PushClient(configuration: config, transport: URLSessionPushTransport(session: transport ?? URLSession(configuration: pushHTTP, delegate: NoRedirect(), delegateQueue: nil)), tokenStore: InMemoryPushTokenStore())
+            pushRegistrationToken = nil
             pushScope = scope
         }
     }
     @discardableResult func registerPushToken(_ data: Data) -> Task<Void, Never>? {
         configurePushClient()
-        guard !pushSigningOut, let client = pushClient, let scope = pushScope, let account = workspace.account else { return nil }
+        guard !pushSigningOut, let client = pushClient, let scope = pushScope, let account = transportAccount else { return nil }
+        // The APNs callback and account/foreground attachment can overlap.
+        // Share both in-flight and successful registrations for this client.
+        if pushRegistrationToken == data, let pushRegistration { return pushRegistration }
+        pushRegistrationToken = data
         let prior = pushRegistration
         pushRegistration = Task {
             await prior?.value
-            guard !Task.isCancelled, self.pushScope == scope else { return }
-            _ = try? await client.register(deviceToken: data, userScope: account.user_id)
+            guard !Task.isCancelled, self.pushScope == scope, self.pushClient === client else { return }
+            do {
+                try await client.register(deviceToken: data, userScope: account.user_id)
+            } catch {
+                if self.pushClient === client, self.pushRegistrationToken == data {
+                    self.pushRegistrationToken = nil // Allow foreground recovery to retry.
+                }
+            }
         }
         return pushRegistration
     }
@@ -104,6 +117,7 @@ extension AppState {
         pushClient = nil
         let pending = pushRegistration
         pushRegistration = nil
+        pushRegistrationToken = nil
         await pending?.value
         if let client { try? await client.unregister() }
         if !storage.isIsolated { UIApplication.shared.unregisterForRemoteNotifications() }
@@ -182,10 +196,13 @@ extension AppState {
         pendingPush = nil; pushNavigationRevision += 1
         pushRetryTask?.cancel(); pushRetryTask = nil
         pendingReadIDs.removeAll()
+        initialTransferRefresh?.cancel(); initialTransferRefresh = nil
+        pushRegistrationToken = nil
         pushScope = nil; pushClient = nil; pushRegistration?.cancel(); pushRegistration = nil; pushSigningOut = false
         clearAttachmentReferences()
         stopNotifications()
         lastNotificationEventID = nil
+        firstHandshake = true; initialAccount = nil
         approvalRequests.removeAll()
         session = nil; identityProfile = nil; endpoint = RemoteWorkspaceRepository(); challengeIdentifier = ""; loginRetryAfter = nil
         workspace = Workspace()

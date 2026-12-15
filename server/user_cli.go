@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -53,9 +54,10 @@ func (e cliEngine) MarshalJSON() ([]byte, error) {
 }
 
 type cliCatalog struct {
-	Engines []cliEngine           `json:"available_engines"`
-	Chat    *platformChatDefaults `json:"recommended_chat"`
-	Exec    *platformChatDefaults `json:"recommended_exec"`
+	incomplete []string              // Internal only; a timeout is not a confirmed logout.
+	Engines    []cliEngine           `json:"available_engines"`
+	Chat       *platformChatDefaults `json:"recommended_chat"`
+	Exec       *platformChatDefaults `json:"recommended_exec"`
 }
 type cloudAgentsView struct {
 	cloudSetup
@@ -180,11 +182,15 @@ func (e cliEngine) fallback(exec bool) *platformChatDefaults {
 }
 
 func (a *app) cliProbe(ctx context.Context, user string) (cliCatalog, bool) {
-	var wire cliCatalog
+	var wire struct {
+		cliCatalog
+		Incomplete []string `json:"incomplete_engines"`
+	}
 	result := cliCatalog{Engines: []cliEngine{}}
 	if a.cliCall(ctx, user, "POST", "/probe", nil, &wire) != 200 || wire.Engines == nil {
 		return result, false
 	}
+	result.incomplete = wire.Incomplete
 	for _, e := range wire.Engines {
 		if !e.Found || !slices.Contains(cloudExternalEngines, e.Engine) || result.engine(e.Engine) != nil {
 			continue
@@ -216,8 +222,11 @@ func readCLI(ctx context.Context, q querier, user string) cliPreferences {
 	p.AuthKind = "cli_login"
 	return p
 }
+
+const notifyCLISQL = `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',id,'node','cloud','{}' FROM users WHERE $1='' OR id=$1`
+
 func notifyCLI(ctx context.Context, q querier, user string) {
-	exec(ctx, q, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',id,'node','cloud','{}' FROM users WHERE $1='' OR id=$1`, user)
+	exec(ctx, q, notifyCLISQL, user)
 }
 func saveCLI(ctx context.Context, t *sql.Tx, user string, p cliPreferences) {
 	exec(ctx, t, "UPDATE users SET cloud_preferences=$2::jsonb WHERE id=$1", user, string(mustJSON(p)))
@@ -233,13 +242,13 @@ func (c cliCatalog) view(p cliPreferences) cloudAgentsView {
 	s.Required = !p.Completed || !c.valid(p.Chat) || !c.valid(p.Exec)
 	return cloudAgentsView{s, c}
 }
-func (a *app) cloudView(ctx context.Context, q querier, user string, strict bool) cloudAgentsView {
+func (a *app) cloudView(ctx context.Context, q querier, user string) cloudAgentsView {
 	if !a.userManaged() {
 		return a.platformView()
 	}
 	p := readCLI(ctx, q, user)
 	c, ok := a.cliProbe(ctx, user)
-	if strict && !ok {
+	if !ok {
 		fail(503, cliUnavailable)
 	}
 	return c.view(p)
@@ -275,7 +284,14 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	a.cloudAgentSyncMu.RLock()
 	defer a.cloudAgentSyncMu.RUnlock()
 	if r.Method == "GET" && r.PathValue("session_id") == "" {
-		jsonOut(w, 200, a.cloudView(ctx, a.db, user, true))
+		started := time.Now()
+		view := a.cloudView(ctx, a.db, user)
+		projected := time.Now()
+		out := &sizedJSONWriter{ResponseWriter: w}
+		jsonOut(out, 200, view)
+		if cloudAgentsTiming.due(started) {
+			log.Printf("cloud_agents projection_ms=%d encode_write_ms=%d bytes=%d", projected.Sub(started).Milliseconds(), time.Since(projected).Milliseconds(), out.size)
+		}
 		return
 	}
 	require(a.userManaged(), 409, "CLOUD_MODE_PLATFORM_MANAGED: 当前由平台统一配置")
@@ -295,7 +311,7 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 		var result cloudAgentsView
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, user)
-			view := a.cloudView(ctx, t, user, true)
+			view := a.cloudView(ctx, t, user)
 			p := view.cliPreferences
 			c := view.cliCatalog
 			if r.Method == "PATCH" {
@@ -307,6 +323,7 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 				require(e != nil && e.LoggedIn, 404, "CLOUD_AGENT_NOT_FOUND: 智能体未登录")
 				require(view.Count > 1 || r.URL.Query().Get("confirm") == "true", 409, "LAST_CLOUD_AGENT_CONFIRM_REQUIRED: 删除后对话与云端执行功能将不可用")
 				require(a.cliCall(ctx, user, "DELETE", "/accounts/"+user+"/"+engine, nil, nil) == 200, 503, cliUnavailable)
+				a.workspaceCLI.invalidate(user) // External logout survives a DB rollback.
 				e.LoggedIn, e.Available, e.Runnable = false, false, false
 				e.Status = "unavailable"
 				e.DefaultModel, e.DefaultThinking = "", ""
@@ -332,6 +349,7 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			saveCLI(ctx, t, user, p)
 			result = c.view(p)
+			a.installWorkspaceCLI(t, user, result.cloudSetup)
 		})
 		jsonOut(w, 200, result)
 		return
@@ -371,8 +389,12 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	if s.Status != "pending" {
 		s.Flow, s.URL, s.Code, s.Instructions = "", "", "", nil
 	}
+	if s.Status == "canceled" || strings.HasSuffix(path, "/cancel") {
+		a.workspaceCLI.invalidate(user)
+	}
 	if s.Status == "completed" {
-		view := a.cloudView(ctx, a.db, user, true)
+		a.workspaceCLI.invalidate(user)
+		view := a.cloudView(ctx, a.db, user)
 		s.cloudAgentsView = &view
 		if _, seen := a.completedLogins.LoadOrStore(s.ID, true); !seen {
 			notifyCLI(ctx, a.db, user)

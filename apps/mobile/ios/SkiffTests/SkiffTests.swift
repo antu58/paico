@@ -629,9 +629,14 @@ private struct NativeSheetSnapshotHost<Content: View, Sheet: View>: View {
 private final class MockProtocol: URLProtocol {
     static var respond: ((URLRequest) throws -> (Int, Data))?
     static var responseHeaders: [String: String] = [:]
+    static var hold: ((String, @escaping () -> Void) -> Bool)?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if Self.hold?(request.url?.path ?? "", { self.deliver() }) == true { return }
+        deliver()
+    }
+    private func deliver() {
         do {
             let (status, data) = try Self.respond!(request)
             let type = request.url?.path == "/notifications/stream" ? "text/event-stream; charset=utf-8" : "application/json"
@@ -718,6 +723,147 @@ final class ChatTimelineFollowTests: XCTestCase {
 }
 
 final class MobileExperienceTests: XCTestCase {
+    @MainActor func testRestoreShowsChatSkeletonUntilSnapshotWithoutWaitingForTransfers() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: "fixture")
+        let snapshot = expectation(description: "Workspace in flight")
+        let transfers = expectation(description: "Transfers in parallel")
+        let bell = expectation(description: "Early notifications in parallel")
+        let notice = UserNotification.preview(resourceID: "member", name: "Member")
+        let restored = expectation(description: "Workspace published")
+        let lock = NSLock()
+        var resumeSnapshot: (() -> Void)?, resumeTransfers: (() -> Void)?, resumeBell: (() -> Void)?
+        MockProtocol.hold = { path, resume in
+            switch path {
+            case "/api/v1/workspace":
+                lock.withLock { resumeSnapshot = resume }; snapshot.fulfill()
+            case "/api/v1/transfers":
+                lock.withLock { resumeTransfers = resume }; transfers.fulfill()
+            case "/api/v1/notifications":
+                lock.withLock { resumeBell = resume }; bell.fulfill()
+            default: return false
+            }
+            return true
+        }
+        MockProtocol.respond = { request in
+            switch request.url?.path {
+            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "owner"]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/notifications":
+                let older = try JSONSerialization.jsonObject(with: JSONEncoder().encode([notice]))
+                return (200, MockProtocol.json(["notifications": older, "pending_count": 1]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json(["cursor": "initial", "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]],
+                    "bots": [], "items": [], "projects": [], "groups": [], "skills": [], "workers": [], "sessions": [],
+                    "cloud_setup": ["auth_mode": "user_cli", "user_managed_models": true, "setup_required": false,
+                                    "onboarding_completed": true, "logged_in_count": 0]]))
+            default: XCTFail("Unexpected startup request"); return (500, Data())
+            }
+        }
+        defer { MockProtocol.hold = nil; MockProtocol.respond = nil }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        let load = Task { await app.restore(); restored.fulfill() }
+        await fulfillment(of: [snapshot, transfers], timeout: 3)
+        XCTAssertEqual(app.authScreenState, .signedIn)
+        XCTAssertFalse(app.loading)
+        XCTAssertTrue(app.isHydratingWorkspace && app.busy)
+        XCTAssertNil(app.workspace.account)
+        XCTAssertEqual(app.transportAccount?.user_id, "owner")
+        let notificationRequest = Task { await app.refreshNotifications() }
+        await fulfillment(of: [bell], timeout: 2)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            prefs.language = style == .light ? .zh : .en
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: Workbench()
+                .environmentObject(prefs).environmentObject(app).environment(\.locale, prefs.locale))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(300))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = style == .light ? "Cold-chats-light" : "Cold-chats-dark"
+            shot.lifetime = .keepAlways
+            add(shot)
+            let sidebar = WorkspaceList(area: .bots, embeddedSidebar: true)
+                .environmentObject(prefs).environmentObject(app).frame(width: 232, height: 400)
+                .environment(\.colorScheme, style == .light ? .light : .dark)
+            let compact = try XCTUnwrap(ImageRenderer(content: sidebar).uiImage)
+            let sideShot = XCTAttachment(image: compact)
+            sideShot.name = style == .light ? "Cold-chats-sidebar-light" : "Cold-chats-sidebar-dark"
+            sideShot.lifetime = .keepAlways
+            add(sideShot)
+        }
+        lock.withLock { resumeSnapshot }?()
+        await fulfillment(of: [restored], timeout: 2)
+        XCTAssertFalse(app.isHydratingWorkspace)
+        XCTAssertEqual(app.workspace.cursor, "initial")
+        XCTAssertFalse(app.deviceRemoved)
+        lock.withLock { resumeBell }?()
+        await notificationRequest.value
+        XCTAssertTrue(app.workspace.notifications.isEmpty, "An older bell response cannot overwrite the snapshot")
+        lock.withLock { resumeTransfers }?()
+        await load.value
+        await app.initialTransferRefresh?.value
+        let session = try XCTUnwrap(app.session)
+        await app.handleNotificationSignal(.ready, session: session)
+        XCTAssertTrue(app.pendingWorkspace, "Ready must still catch up by cursor")
+        XCTAssertFalse(app.pendingCloud)
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "type": "node.updated", "event_id": "1", "resource_type": "node", "resource_id": "cloud",
+            "user_id": "owner", "occurred_at": "", "payload": [:]]))
+        await app.receiveWorkspaceEvent(event)
+        XCTAssertTrue(app.pendingCloud)
+        app.pendingCloud = false
+        await app.handleNotificationSignal(.disconnected, session: session)
+        await app.handleNotificationSignal(.ready, session: session)
+        XCTAssertTrue(app.pendingCloud)
+        app.resetWorkspace()
+    }
+
+    @MainActor func testPushRegistrationCoalescesAndRetriesPerAccountAndToken() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let lock = NSLock()
+        var calls = 0
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/push/v1/devices/register")
+            return lock.withLock { calls += 1; return (calls == 1 ? 400 : 204, Data()) }
+        }
+        defer { MockProtocol.respond = nil }
+        let app = AppState(preferences: Preferences(defaults: storage.defaults),
+                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        app.session = try await app.auth.restore()
+        app.initialAccount = Account(subject: "fixture", user_id: "one")
+        let token = Data([1, 2])
+        let first = try XCTUnwrap(app.registerPushToken(token))
+        XCTAssertEqual(first, app.registerPushToken(token))
+        await first.value
+        let retry = try XCTUnwrap(app.registerPushToken(token))
+        XCTAssertNotEqual(first, retry)
+        await retry.value
+        app.workspace.account = app.initialAccount
+        app.initialAccount = nil
+        XCTAssertEqual(app.registerPushToken(token), retry)
+        await app.registerPushToken(Data([3]))?.value
+        app.workspace.account = Account(subject: "other", user_id: "two")
+        await app.registerPushToken(Data([3]))?.value
+        XCTAssertEqual(lock.withLock { calls }, 4)
+        app.resetWorkspace()
+    }
+
     @MainActor func testNotificationClickCompletesOnMainAndRoutesAfterRestoreAndBusy() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)

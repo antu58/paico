@@ -17,14 +17,30 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
     }
 
     func refresh(_ state: AppState, refreshNodes: Bool, refreshProjects: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
+        let session = state.session
         let account: Account = try await state.repository.get("/api/me")
+        guard state.session == session else { return }
+        let initialLoad = state.workspace.account?.user_id != account.user_id
+        if state.workspace.account == nil {
+            state.initialAccount = account
+            state.startNotifications()
+        }
+        // Keep the device-deletion fence ahead of the authoritative snapshot.
         try await state.registerDevice(account)
+        if initialLoad {
+            state.initialTransferRefresh?.cancel()
+            state.initialTransferRefresh = Task { [weak state] in
+                guard let state, !Task.isCancelled, state.session == session,
+                      state.transportAccount?.user_id == account.user_id else { return }
+                await state.transfers.refresh()
+            }
+        }
         let noticeRevision = state.notificationRevision
         let ended = state.liveChatStreams.terminalTurns
         let checkedTurns = state.liveChatStreams.activeTurns
         var fresh: Workspace
         var baseTools: [String: [DeviceTool]] = [:]
-        if state.workspace.account?.user_id == account.user_id {
+        if !initialLoad {
             var base: Workspace
             var historyRevision: Int
             repeat {
@@ -39,9 +55,21 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
             state.clearMemorySaveHints()
             fresh = try await state.repository.load(account: account)
         }
-        if noticeRevision != state.notificationRevision { fresh.notifications = state.workspace.notifications }
+        guard state.session == session else { return }
+        // The first full response supersedes the early bell request. Events
+        // overlapping this snapshot are reconciled by the cursor catch-up.
+        if !initialLoad && noticeRevision != state.notificationRevision { fresh.notifications = state.workspace.notifications }
         try await state.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedProjects: refreshProjects, baseTools: baseTools)
-        await state.transfers.refresh()
+        if initialLoad {
+            state.initialAccount = nil
+            let hasCloud = fresh.cloudSetup != nil && fresh.cursor?.isEmpty == false
+            state.initialCloudSnapshotAt = hasCloud && state.firstHandshake ? .now : nil
+            if state.pendingWorkspace || state.pendingTransfers {
+                state.requestSync(workspace: false, transfers: false, refreshCloud: !hasCloud)
+            }
+        } else {
+            await state.transfers.refresh()
+        }
         state.startNotifications()
         state.ensureConversations()
     }

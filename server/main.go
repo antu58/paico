@@ -34,6 +34,7 @@ var migrations embed.FS
 
 type app struct {
 	cloudPolicy                                        atomic.Pointer[cloudModelPolicy]
+	workspaceCLI                                       workspaceCLICache
 	completedLogins                                    sync.Map
 	db                                                 *sql.DB
 	leases                                             storageLeases
