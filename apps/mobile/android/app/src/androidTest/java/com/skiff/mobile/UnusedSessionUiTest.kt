@@ -48,6 +48,72 @@ class UnusedSessionUiTest {
         captureUxScreenshot("unused-$scene")
     }
 
+    @Test fun optimisticSendFailureRetryAndTargetedRefresh() {
+        val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Managed)
+        val posts = mutableListOf<JsonObject>()
+        val refreshes = mutableListOf<String>()
+        var gate = CompletableDeferred<Unit>()
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.startsWith("/api/v1/cloud/agents?")) refreshes.add(path)
+                if (path.endsWith("/chat")) {
+                    posts.add(requireNotNull(body).deepCopy())
+                    if (posts.size % 2 == 1) {
+                        gate.await()
+                        throw java.io.IOException("offline")
+                    }
+                    return preview.request(path, method, body).asJsonObject.apply { addProperty("queued", false) }
+                }
+                return preview.request(path, method, body)
+            }
+        }
+        val model = open(endpoint)
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        for (dark in listOf(false, true)) {
+            gate = CompletableDeferred()
+            val theme = if (dark) "dark" else "light"
+            val message = if (dark) "Summarize this week’s project updates" else "帮我整理本周的项目进展"
+            compose.runOnIdle {
+                model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
+                model.changeLanguage(if (dark) Language.en else Language.zh)
+                model.openNewConversation("secretary")
+            }
+            ready(model) { model.activeSessionDraft != null }
+            val target = model.selection
+            compose.runOnIdle { model.updateComposerText(target, message) }
+            tag("composer-send").performClick()
+            ready(model) { model.outbox.rows.size == 1 }
+            tag("local-sending").assertIsDisplayed()
+            assertEquals("", model.composerText(target))
+            shot("outbox-$theme-sending")
+            gate.complete(Unit)
+            ready(model) { model.outbox.rows.singleOrNull()?.failed == true }
+            tag("local-failed").assertIsDisplayed()
+            tag("local-delete").assertIsDisplayed()
+            shot("outbox-$theme-failed")
+            tag("local-retry").performClick()
+            ready(model) { model.outbox.rows.isEmpty() && model.sessionDraft(target) == null }
+            tag("local-failed").assertDoesNotExist()
+            assertEquals(posts.last(), posts[posts.lastIndex - 1])
+            assertEquals(1, model.book.sessions.single { it.id == target.conversation }.messages.count { it.role == "user" })
+            shot("outbox-$theme-confirmed")
+        }
+        compose.runOnIdle { model.page = Page.Nodes }
+        tag("node-row-cloud").performScrollTo().performClick()
+        ready(model) { compose.onAllNodesWithTag("cloud-refresh-codex").fetchSemanticsNodes().isNotEmpty() }
+        for (dark in listOf(true, false)) {
+            compose.runOnIdle {
+                model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
+                model.changeLanguage(if (dark) Language.en else Language.zh)
+            }
+            val target = if (dark) "codex" else "claude"
+            tag("cloud-refresh-$target").performScrollTo().assertIsDisplayed().performClick()
+            ready(model) { refreshes.lastOrNull() == "/api/v1/cloud/agents?engine=$target" }
+            shot("outbox-cloud-$target")
+        }
+        assertEquals(2, refreshes.size)
+    }
+
     @Test fun draftPreviewAppearsInRowsOnly() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "phone")
         val model = open(PreviewEndpoint(true))
@@ -337,15 +403,16 @@ class UnusedSessionUiTest {
             val retryKey = model.activeSessionDraft!!.clientMessageId
             compose.runOnIdle { reject = true }
             compose.onNodeWithTag("composer-send").performClick()
-            ready(model) { model.error != null && model.activeSessionDraft?.submitting == false }
+            ready(model) { model.outbox.rows.singleOrNull()?.failed == true && model.activeSessionDraft?.submitting == false }
             assertEquals(retry, model.selection)
-            assertEquals("retained text", model.composerText(retry))
-            assertEquals(retryKey, model.activeSessionDraft!!.clientMessageId)
+            assertEquals("", model.composerText(retry))
+            assertEquals("retained text", model.outbox.rows.single().text)
+            assertEquals(retryKey, model.outbox.rows.single().key)
             val failed = posts.last().second
             assertEquals(retry.conversation, failed.str("new_session_id"))
             assertFalse(failed.has("session_id"))
             compose.runOnIdle { model.clearError(); hold = true }
-            compose.onNodeWithTag("composer-send").performClick()
+            compose.onNodeWithTag("local-retry").performClick()
             compose.waitUntil(10_000) { admitted.isCompleted }
             assertTrue(model.activeSessionDraft!!.submitting)
             compose.runOnIdle { model.openNewConversation("secretary"); model.openChat("bot-1", "s-1") }

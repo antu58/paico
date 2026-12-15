@@ -35,8 +35,6 @@ extension AppState {
         let createdAt = Conversation.now()
         var text = ""
         var submitting = false
-        var clientMessageId = UUID().uuidString.lowercased()
-        var submittedText: String?
         var shell: Conversation?
         var shellRequested = false
     }
@@ -45,7 +43,7 @@ extension AppState {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     func hasDraftContent(_ id: String?) -> Bool {
-        hasDraftText(draftText(for: id)) || !drafts(for: id).isEmpty
+        hasDraftText(draftText(for: id)) || !drafts(for: id).isEmpty || localSends.contains { $0.sessionID == id }
     }
     func initialChat(for botID: String) -> String? {
         resumableChat(botID) ?? sidebarConversations(for: botID).first?.id ?? newChat(botID)
@@ -119,7 +117,7 @@ extension AppState {
     func conversationRows(for botID: String, sidebar: Bool = false) -> [Conversation] {
         let rows = conversations(for: botID, shortlist: sidebar)
         guard let draft = newChatDrafts[botID], draft.accountID == workspace.account?.user_id,
-              draftPreview(for: draft.draftSessionId) != nil,
+              draftPreview(for: draft.draftSessionId) != nil || localSends.contains(where: { $0.sessionID == draft.draftSessionId }),
               !rows.contains(where: { $0.id == draft.draftSessionId }),
               let row = chatConversation(draft.draftSessionId) else { return rows }
         return [row] + rows
@@ -135,6 +133,7 @@ extension AppState {
     }
     func discardNewChat(_ id: String) {
         guard let draft = newChatDraft(for: id) else { return }
+        localSends.removeAll { $0.sessionID == id }
         cancelDraftFocus(for: id)
         invalidateUpload(sessionID: id)
         newChatDrafts.removeValue(forKey: draft.storageKey)
@@ -155,7 +154,7 @@ extension AppState {
         shellRequests.removeAll()
         newChatDrafts.removeAll()
     }
-    func promoteNewChat(_ row: Conversation, admittedMessage: Bool, admittedText: String? = nil) {
+    func promoteNewChat(_ row: Conversation, admittedMessage: Bool) {
         guard let draft = newChatDraft(for: row.id), draft.botID == row.botID else {
             if !conversations.contains(where: { $0.id == row.id }) { conversations.append(row) }
             return
@@ -169,7 +168,7 @@ extension AppState {
         }
         cancelDraftFocus(for: row.id)
         newChatDrafts.removeValue(forKey: draft.storageKey)
-        if !draft.text.isEmpty && (!admittedMessage || draft.text != (admittedText ?? draft.submittedText)) {
+        if !draft.text.isEmpty {
             setDraftText(draft.text, sessionID: row.id)
         }
         if activeConversation == row.id { revealConversation(row.id) }
@@ -259,14 +258,13 @@ extension AppState {
         let key = "chat.drafts." + hash
         guard draftScope != key else { return }
         draftScope = key
-        sendIntents = preferences.defaults.data(forKey: key + ".intents").flatMap { try? JSONDecoder().decode([String: SendIntent].self, from: $0) } ?? [:]
+        preferences.defaults.removeObject(forKey: key + ".intents")
         unsentMessages = (preferences.defaults.dictionary(forKey: key + ".text") as? [String: String] ?? [:]).filter { hasDraftText($0.value) }
         preferences.defaults.removeObject(forKey: key)
     }
     func persistDrafts() {
         guard let draftScope else { return }
         preferences.defaults.set(unsentMessages.filter { hasDraftText($0.value) }, forKey: draftScope + ".text")
-        preferences.defaults.set(try? JSONEncoder().encode(sendIntents), forKey: draftScope + ".intents")
     }
     func reconcileDrafts(_ sessions: [Conversation]) {
         let ids = Set(sessions.map(\.id))
@@ -278,7 +276,7 @@ extension AppState {
     }
     func reconcileDrafts(sessionID: String, attachments: [Attachment]?) {
         guard let attachments else { return }
-        let inFlight = sendingAttachmentIDs[sessionID] ?? []
+        let inFlight = Set(localSends.filter { $0.sessionID == sessionID }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
         let existing = drafts(for: sessionID)
         let available = attachments.filter { !inFlight.contains($0.id) }
         var remaining = Set(available.map(\.id))
@@ -298,32 +296,27 @@ extension AppState {
         invalidateUpload(sessionID: sessionID)
         endpoint.discardFiles(self, sessionID: sessionID)
         attachmentDrafts.removeValue(forKey: sessionID)
-        sendIntents.removeValue(forKey: sessionID)
+        localSends.removeAll { $0.sessionID == sessionID }
         unsentMessages.removeValue(forKey: sessionID)
         persistDrafts()
     }
     func clearAttachmentReferences() {
         clearNewChats()
         if let draftScope { preferences.defaults.removeObject(forKey: draftScope); preferences.defaults.removeObject(forKey: draftScope + ".text"); preferences.defaults.removeObject(forKey: draftScope + ".intents") }
-        sendIntents = [:]
+        localSends = []
+        replacedDraft = nil
         draftScope = nil
         attachmentDrafts = [:]
         unsentMessages = [:]
-        sendingAttachmentIDs = [:]
 
         uploadScopes = [:]; uploadErrors = [:]; attachmentBatch = nil
         let pendingTransfers = outgoingChatTransfers.values
         outgoingChatTransfers = [:]
         for transfer in pendingTransfers { transfer.cancel() }
     }
-    func setDraftText(_ value: String, sessionID: String, preservingIntent: Bool = false) {
-        if !preservingIntent { sendIntents.removeValue(forKey: sessionID) }
+    func setDraftText(_ value: String, sessionID: String) {
         if let draft = newChatDraft(for: sessionID) {
-            guard !draft.submitting else { return }
-            if draft.text != value {
-                newChatDrafts[draft.storageKey]?.text = value
-                if !preservingIntent { newChatDrafts[draft.storageKey]?.clientMessageId = UUID().uuidString.lowercased() }
-            }
+            newChatDrafts[draft.storageKey]?.text = value
             return
         }
         guard let row = conversations.first(where: { $0.id == sessionID }) else { return }

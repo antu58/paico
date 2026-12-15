@@ -694,7 +694,9 @@ internal fun Conversation.workerRows(workspaceWorkers: Map<String, Worker>): Map
 
 private fun List<Message>.uniqueMessages(): List<Message> {
     val ids = mutableSetOf<String>()
-    return filter { it.id.isBlank() || ids.add(it.id) }
+    val keys = mutableSetOf<String>()
+    return filter { (it.id.isBlank() || ids.add(it.id)) &&
+        (it.role != "user" || it.clientMessageId.isNullOrBlank() || keys.add(it.clientMessageId)) }
 }
 internal fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 internal fun JsonObject.strings(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
@@ -860,7 +862,8 @@ class Repository(
         else -> throw DeviceToolsException(DeviceToolFailure.Unavailable)
     }
 
-    internal suspend fun cloudAgents() = CloudCatalog.from(cloudObject("/cloud/agents"))
+    internal suspend fun cloudAgents(engine: CloudEngine? = null) =
+        CloudCatalog.from(cloudObject("/cloud/agents" + (engine?.let { "?engine=" + enc(it.wire) } ?: "")))
     internal suspend fun startCloudLogin(engine: CloudEngine) =
         CloudLoginSession.from(cloudObject("/cloud/agents/${engine.wire}/login/start", "POST"))
     private fun cloudLoginPath(id: String): String {

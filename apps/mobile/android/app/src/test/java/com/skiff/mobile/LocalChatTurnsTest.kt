@@ -1,0 +1,138 @@
+package com.skiff.mobile
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+
+class LocalChatTurnsTest {
+    private val draft = NewSessionDraft(SessionDraftKey("account", "secretary"))
+    private fun turn(first: NewSessionDraft? = null) =
+        LocalSend("account", draft.selection, " same ", emptyList(), false, null, false, first, 1L)
+
+    @Test fun sameTextDifferentIntentsAndEitherReceiptOrderAreIndependent() {
+        val a = turn()
+        val b = turn()
+        assertNotEquals(a.key, b.key)
+        val initial = LocalChatTurns().begin(a).begin(b)
+        val row = draft.render()
+        assertEquals(listOf(a, b), initial.visible("account", row))
+        assertTrue(initial.visible("other", row).isEmpty())
+        assertTrue(initial.visible("account", row.copy(botId = "other")).isEmpty())
+        val saved = row.copy(messages = listOf(a.bubble.copy(id = "real", status = "failed")))
+        assertEquals(listOf(b), initial.visible("account", saved))
+        val sse = initial.observe("account", listOf(saved))
+        assertEquals(listOf(b), sse.fail(a).rows)
+        assertEquals(sse, initial.finish(a).observe("account", listOf(saved)))
+        assertTrue(sse.observe("another", listOf(saved)).rows.isEmpty())
+        assertEquals(initial, initial.observe("account", listOf(saved.copy(id = "other"))))
+        assertEquals(initial, initial.observe("account", listOf(saved.copy(messages = listOf(a.bubble.copy(role = "assistant"))))))
+    }
+
+    @Test fun failedTurnOwnsReferencesAndRetryIsSingleFlightAndLocalDeleteIsFinal() = runBlocking {
+        val ref = DeviceFileRef("computer", "Computer", "file", "/file", 12)
+        val slots = listOf("b", "a").map {
+            AttachmentDraft(it, it, 1, Attachment(it, it, "text/plain", 1, "file", ""), false)
+        } + AttachmentDraft("ref", "file", 12, uploading = false, deviceFile = ref)
+        val first = turn(draft)
+        val shell = turn(draft.copy(shellCreated = true, shellReady = true)).copy(slots = slots)
+        val existing = turn().copy(slots = slots, interrupt = true)
+        val posts = mutableListOf<JsonObject>()
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                assertEquals("/api/v1/bots/secretary/chat", path)
+                posts.add(requireNotNull(body).deepCopy())
+                return json("queued" to false)
+            }
+        }, "fixture")
+        for (send in listOf(first, shell, existing)) {
+            send.post(repo)
+            val sending = LocalChatTurns().begin(send)
+            assertNull(sending.retry(send.key))
+            val failed = sending.fail(send)
+            assertTrue(failed.rows.single().failed)
+            val (retrying, retry) = requireNotNull(failed.retry(send.key))
+            assertFalse(retrying.rows.single().failed)
+            assertEquals(retrying, retrying.finish(send))
+            assertNull(retrying.retry(send.key))
+            assertEquals("false", retry.post(repo).str("queued"))
+            assertEquals(posts.last(), posts[posts.lastIndex - 1])
+            assertEquals(" same ", posts.last().str("message"))
+            assertEquals(send.key, posts.last().str("client_message_id"))
+            if (send == first) {
+                assertEquals(first.id, posts.last().str("new_session_id"))
+                assertFalse(posts.last().has("session_id"))
+            } else {
+                assertEquals(send.id, posts.last().str("session_id"))
+                assertFalse(posts.last().has("new_session_id"))
+                assertEquals(listOf("b", "a"), posts.last().strings("attachment_ids"))
+                assertEquals(ref, DeviceFileRef.from(posts.last().rows("local_files").single()))
+                assertEquals(if (send == existing) "interrupt" else "queue", posts.last().str("delivery"))
+            }
+            val deleted = failed.discard(send.key)
+            assertNull(deleted.retry(send.key))
+            assertTrue(deleted.fail(send).rows.isEmpty())
+        }
+        assertEquals(6, posts.size)
+    }
+
+    @Test fun lostReceiptConvergesByExactKeyWithoutAnotherPost() = runBlocking {
+        val preview = PreviewEndpoint(true)
+        var posts = 0
+        val repo = Repository(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                val response = preview.request(path, method, body)
+                if (path.endsWith("/chat")) { posts++; throw IOException() }
+                return response
+            }
+        }, "fixture")
+        val send = turn(draft)
+        val pending = LocalChatTurns().begin(send)
+        assertTrue(runCatching { send.post(repo) }.exceptionOrNull() is IOException)
+        val after = repo.load(sessionIds = setOf(send.id))
+        assertTrue(pending.observe("account", after.sessions).rows.isEmpty())
+        assertEquals(1, posts)
+    }
+
+    @Test fun ambiguousVsRejectedAndDraftOwnership() {
+        listOf(IOException(), SocketTimeoutException(), CancellationException(), ApiFailure(408), ApiFailure(429),
+            ApiFailure(499), ApiFailure(503)).forEach { assertTrue(uncertainAdmission(it)) }
+        for (code in listOf("CLOUD_AGENT_SETUP_REQUIRED", "INTENT_CONFLICT", "INTENT_CANCELED", "SESSION_ID_CONFLICT")) {
+            assertFalse(uncertainAdmission(ApiFailure(409, json("code" to code))))
+        }
+        val send = turn()
+        assertEquals(send.text, send.restore("", 1))
+        assertEquals("later", send.restore("later", 2))
+        assertEquals("", send.restore("", 2))
+    }
+
+    @Test fun executionRetryAndTargetedCatalogUseDedicatedRoutes() = runBlocking {
+        val paths = mutableListOf<String>()
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                paths.add(path)
+                if (path.endsWith("/retry")) {
+                    assertEquals("POST", method)
+                    assertEquals(json("message_id" to "real"), body)
+                    return json()
+                }
+                assertEquals("GET", method)
+                return json("user_managed_models" to true, "onboarding_completed" to true, "setup_required" to false,
+                    "logged_in_count" to 0, "available_engines" to emptyList<Any>())
+            }
+        }, "fixture")
+        repo.retryMessage("session", "real")
+        assertFalse(repo.cloudAgents().setup.needsSetup)
+        assertFalse(repo.cloudAgents(CloudEngine.Codex).setup.needsSetup)
+        assertEquals(listOf("/api/v1/sessions/session/retry", "/api/v1/cloud/agents", "/api/v1/cloud/agents?engine=codex"), paths)
+        for (code in listOf("CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE", "CLI_QUOTA_EXHAUSTED")) {
+            assertEquals(code, CloudCode.from(ApiFailure(409, json("code" to code)))?.wire)
+            assertNotNull(cliHint(code, true))
+            assertNotEquals(cliHint(code, true), cliHint(code.lowercase(), false))
+        }
+    }
+}

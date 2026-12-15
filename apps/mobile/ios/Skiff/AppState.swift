@@ -127,9 +127,8 @@ final class AppState: ObservableObject {
     var shellRequests: [String: ShellRequest] = [:]
     @Published var attachmentDrafts: [String: [PendingAttachment]] = [:]
     @Published var unsentMessages: [String: String] = [:]
-    var sendingAttachmentIDs: [String: Set<String>] = [:]
-    struct SendIntent: Codable { let key: String; let signature: String }
-    var sendIntents: [String: SendIntent] = [:]
+    @Published var localSends: [LocalSend] = []
+    @Published var replacedDraft: (old: String, new: String)?
     var draftScope: String?
     var uploadScopes: [String: UUID] = [:]
     var outgoingChatTransfers: [String: Task<DeviceFileRef, Error>] = [:]

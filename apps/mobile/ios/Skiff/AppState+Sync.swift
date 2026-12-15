@@ -251,16 +251,8 @@ extension AppState {
             let accepted = streams.event(event)
             if accepted {
                 liveChatStreams = streams
-                if let draft = newChatDraft(for: id), draft.submitting,
-                   let turn = event.payload.turn_id {
-                    // A stream can only start after admission has committed.
-                    // Keep the stream and active view on their preallocated ID;
-                    // the targeted snapshot and HTTP receipt supply history.
-                    var row = draft.shell ?? Conversation(id: id, botID: draft.botID)
-                    row.updated_at = nil
-                    row.status = "running"
-                    row.active_turn_id = turn
-                    promoteNewChat(row, admittedMessage: true)
+                if newChatDraft(for: id) != nil, event.type == "chat.stream.start" {
+                    requestSync(workspace: true, transfers: false, sessionIDs: [id])
                 }
                 if let turn = event.payload.turn_id {
                     if event.type == "chat.stream.end" {
@@ -337,6 +329,7 @@ extension AppState {
         pendingStreams = pendingStreams || recoverStreams
         pendingIdentity = pendingIdentity || refreshIdentity
         pendingSessions.formUnion(sessionIDs)
+        if recoverStreams { pendingSessions.formUnion(localSends.map(\.sessionID)) }
         // Early SSE signals coalesce here until the snapshot installs its cursor.
         guard sceneActive, self.workspace.account != nil, syncTask == nil else { return }
         let generation = streamGeneration
@@ -527,12 +520,14 @@ extension AppState {
         } else { next = fresh.sessions }
         // A workspace delta can beat the HTTP receipt. Only a projected used
         // session promotes; the backend omits unused attachment shells.
+        observeAdmissions(next)
         for row in next where newChatDraft(for: row.id) != nil {
+            guard !localSends.contains(where: { $0.sessionID == row.id }) else { continue }
             let admitted = row.hasHistory || row.foregroundBusy
             if admitted || !(row.draft_attachments ?? []).isEmpty || row.status != "idle" ||
                 row.needs_you || row.unread || row.closed_at != nil || row.connector_kind != nil ||
                 row.activeWorkers || row.source_bot_id != nil || row.collaboration_id != nil {
-                promoteNewChat(row, admittedMessage: admitted, admittedText: row.realMessages.first(where: \.user)?.content)
+                promoteNewChat(row, admittedMessage: admitted)
             }
         }
         next.removeAll { newChatDraft(for: $0.id) != nil }
@@ -563,6 +558,7 @@ extension AppState {
         }
         if conversations != next {
             let removed = Set(conversations.map(\.id)).subtracting(next.map(\.id))
+            localSends.removeAll { removed.contains($0.sessionID) || deletingSessionIDs.contains($0.sessionID) || deletingBotIDs.contains($0.bot.id) }
             for id in removed.union(deletingSessionIDs) { clearMemorySaveHint(for: id) }
             conversations = next
         }

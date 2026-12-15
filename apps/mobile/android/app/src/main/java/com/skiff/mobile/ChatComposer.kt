@@ -110,7 +110,7 @@ internal fun ChatComposer(
     val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
     val submitting = draft?.submitting == true
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
-    val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
+    val canSend = hasContent && !submitting && (draft == null || !model.outbox.has(conversation.id)) && !preparing && model.canSendAttachments(conversation.id)
     val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
     val target = Selection(conversation.botId, conversation.id)
     val focusRequester = remember(target) { FocusRequester() }
@@ -207,7 +207,7 @@ internal fun ChatComposer(
                         AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
                         key(target) {
                             BasicTextField(
-                                value = input, onValueChange = update, readOnly = submitting,
+                                value = input, onValueChange = update,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
                                 interactionSource = editorInteraction,

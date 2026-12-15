@@ -51,21 +51,14 @@ internal data class NewSessionDraft(
     val clientMessageId: String = newDraftSessionId(),
     val shellCreated: Boolean = false,
     val shellReady: Boolean = false,
-    val preparingAttachments: Boolean = false,
-    val submittedText: String? = null
+    val preparingAttachments: Boolean = false
 ) {
     val selection get() = Selection(key.botId, draftSessionId)
     fun hasContent(hasAttachments: Boolean) = text.isNotBlank() || hasAttachments
     fun discardOnLeave(hasAttachments: Boolean) = !submitting && !hasContent(hasAttachments)
     // A render-only value, never inserted into SessionBook or Workspace.
     fun render() = Conversation(id = draftSessionId, botId = key.botId, updatedAt = "")
-    fun edit(value: String) = if (submitting || value == text) this
-        else copy(text = value, clientMessageId = newDraftSessionId())
-
-    /** A delayed authoritative row can confirm a request whose response was lost. */
-    fun textAfterPromotion(session: Conversation): String =
-        if (submittedText != null && text.trim() == submittedText.trim() &&
-            session.messages.any { it.role == "user" && it.text == submittedText }) "" else text
+    fun edit(value: String) = if (value == text) this else copy(text = value, clientMessageId = newDraftSessionId())
 }
 
 internal fun newDraftSessionId(): String = java.util.UUID.randomUUID().toString().replace("-", "").lowercase()

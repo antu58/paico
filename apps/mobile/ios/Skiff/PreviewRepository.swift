@@ -799,7 +799,7 @@ final class PreviewRepository: WorkspaceRepository {
         return true
     }
 
-    func send(_ state: AppState, bot: Bot, previous: Conversation, userMessage: ChatMessage, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
+    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
         let conversation = previous.id
         guard let index = state.conversations.firstIndex(where: { $0.id == conversation }) else { throw SkiffError.invalidInput }
         let message = userMessage.content

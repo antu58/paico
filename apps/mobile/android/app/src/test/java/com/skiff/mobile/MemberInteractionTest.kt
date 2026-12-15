@@ -66,12 +66,9 @@ class MemberInteractionTest {
     }
 
 
-    @Test fun delayedPromotionConsumesOnlyTextThatWasActuallyAccepted() {
-        val draft = NewSessionDraft(SessionDraftKey("account", "bot")).edit(" first ")
-            .copy(submittedText = "first", submitting = false)
-        val accepted = draft.render().copy(messages = listOf(Message("user", "first", "accepted")))
-        assertEquals("", draft.textAfterPromotion(accepted))
-        assertEquals("next text", draft.edit("next text").textAfterPromotion(accepted))
-        assertEquals(" first ", draft.textAfterPromotion(draft.render()))
+    @Test fun laterEditsDuringSubmissionAreNeverConsumedByPromotion() {
+        val draft = NewSessionDraft(SessionDraftKey("account", "bot"), submitting = true)
+        assertEquals("first", draft.edit("first").text)
+        assertEquals("next text", draft.edit("next text").text)
     }
 }

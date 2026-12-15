@@ -44,7 +44,7 @@ import java.util.UUID
 
 private fun AppModel.cloudTitle(role: CloudModelUse) = if (role == CloudModelUse.Chat) t("对话模型", "Chat model") else t("执行模型", "Execution model")
 
-private fun AppModel.cloudError(code: CloudCode?) = when (code) {
+private fun AppModel.cloudError(code: CloudCode?) = code?.let { cliHint(it.wire, display.english()) } ?: when (code) {
     CloudCode.InvalidCallback -> t("请检查回调链接或授权码，然后重试。", "Check the callback link or authorization code, then try again.")
     CloudCode.InvalidSelection -> t("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
     CloudCode.LoginMissing -> t("登录已过期，请重试。", "Sign-in expired. Try again.")
@@ -85,6 +85,7 @@ private class CloudDraft {
     var confirm by mutableStateOf<CloudEngine?>(null)
     var refresh by mutableIntStateOf(0)
     var mutation = 0
+    var target by mutableStateOf<CloudEngine?>(null)
 
     class LoginTarget(val engine: CloudEngine? = null)
 
@@ -92,7 +93,7 @@ private class CloudDraft {
         catalog = next
         fun choice(role: CloudModelUse, draft: CloudSelection?, saved: CloudSelection?) = if (onboarding) {
             next.validated(draft.takeUnless { resetChoices }) ?: next.recommended(role, preferred) ?: next.validated(saved)
-        } else next.validated(saved) ?: next.recommended(role)
+        } else next.validated(saved)
         chat = choice(CloudModelUse.Chat, chat, next.setup.chat)
         exec = choice(CloudModelUse.Execution, exec, next.setup.exec)
         if (step > 1 && next.loggedIn.isEmpty()) step = 1
@@ -110,7 +111,11 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
         val catalog = draft.catalog ?: return
         val selectedChat = catalog.validated(chat ?: draft.chat)
         val selectedExec = catalog.validated(exec ?: draft.exec)
-        if (remove == null && (selectedChat == null || selectedExec == null)) return
+        if (remove == null && (selectedChat == null || selectedExec == null)) {
+            draft.chat = selectedChat
+            draft.exec = selectedExec
+            return
+        }
         draft.confirm = null
         draft.saving = true; draft.error = null; draft.mutation++
         model.cloudScope.launch {
@@ -150,8 +155,10 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     LaunchedEffect(repo, draft.refresh, model.cloudRefresh, model.workspace.cloudSetup) {
         if (draft.saving) return@LaunchedEffect
         val version = draft.mutation
+        val target = draft.target
+        if (target != null) { draft.saving = true; draft.error = null }
         try {
-            val next = repo.cloudAgents()
+            val next = repo.cloudAgents(target)
             if (!active() || draft.mutation != version) return@LaunchedEffect
             if (draft.catalog == null) draft.error = null
             draft.apply(next, onboarding)
@@ -166,6 +173,8 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
             val code = CloudCode.from(e)
             if (code == CloudCode.PlatformManaged) model.refreshCloudWorkspace()
             else draft.error = model.cloudError(code)
+        } finally {
+            if (target != null) { draft.target = null; draft.saving = false }
         }
     }
     if (onboarding) CloudWizard(model, draft) { mutate(complete = true) }
@@ -243,9 +252,21 @@ private fun CloudWizard(model: AppModel, draft: CloudDraft, complete: () -> Unit
         }
         if (catalog != null && catalog.loggedIn.isNotEmpty() && catalog.selectable.isEmpty()) {
             Guidance(model.t("已登录的智能体暂无可用模型。", "Signed-in agents don’t have any available models yet."))
-            CloudRetry(model, draft)
         }
+        catalog?.loggedIn?.forEach { RefreshAgent(model, draft, it, named = true) }
         CloudError(draft.error)
+    }
+}
+
+@Composable
+private fun RefreshAgent(model: AppModel, draft: CloudDraft, agent: CloudAgent, named: Boolean = false) {
+    val title = model.t("刷新 ${agent.name}", "Refresh ${agent.name}")
+    LinearTextButton({
+        draft.target = agent.engine
+        draft.refresh++
+    }, Modifier.testTag("cloud-refresh-${agent.engine.wire}").semantics { contentDescription = title },
+        enabled = !draft.saving && draft.target == null) {
+        Text(if (draft.target == agent.engine) model.t("刷新中", "Refreshing") else if (named) title else model.t("刷新", "Refresh"))
     }
 }
 
@@ -275,18 +296,23 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
                     if (catalog.loggedIn.isNotEmpty()) CloudIcon("+", addLabel, "cloud-add-agent", canAdd) { draft.login = CloudDraft.LoginTarget() }
                 }
                 if (catalog.loggedIn.isEmpty()) Panel {
-                    Guidance(model.t("派派对话和云端执行暂时不可用。", "Chat and cloud execution are unavailable."))
+                    Guidance(model.t("暂无已登录的智能体。", "No signed-in agents."))
                     LinearSecondaryButton({ draft.login = CloudDraft.LoginTarget() }, Modifier.testTag("cloud-add-agent"), canAdd) { Text(addLabel) }
                 } else Surface(Modifier.fillMaxWidth(), shape = LinearTokens.lg, border = linearBorder, color = linear.panel) {
                     Column {
                         catalog.loggedIn.forEachIndexed { i, agent ->
                             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(agent.name, Modifier.weight(1f), fontWeight = FontWeight.Medium, color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                RefreshAgent(model, draft, agent)
                                 var expanded by remember(agent.engine) { mutableStateOf(false) }
                                 Box {
                                     CloudIcon("···", model.t("操作：${agent.name}", "Actions for ${agent.name}"),
                                         "cloud-actions-${agent.engine.wire}", !draft.saving) { expanded = true }
                                     LinearDropdownMenu(expanded, { expanded = false }) {
+                                        LinearDropdownItem(model.t("重新登录", "Sign in again"), {
+                                            expanded = false
+                                            draft.login = CloudDraft.LoginTarget(agent.engine)
+                                        })
                                         LinearDropdownItem(model.t("删除", "Remove"), { expanded = false; remove(agent.engine) },
                                             Modifier.testTag("cloud-remove-${agent.engine.wire}"), danger = true)
                                     }
@@ -557,7 +583,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
         if (model.foreground) state.poll(::accept, modeChanged, expired)
     }
     LaunchedEffect(catalog, state.session?.pendingId, state.busy, model.foreground) {
-        if (model.foreground) state.reconcile(catalog, completed)
+        if (model.foreground && initialEngine == null) state.reconcile(catalog, completed)
     }
     LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
     fun cancel() { state.close(); dismiss() }

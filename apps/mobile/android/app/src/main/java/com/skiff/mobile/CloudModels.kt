@@ -171,7 +171,21 @@ internal class CloudLoginSession(
 }
 
 internal val cloudSessionId = Regex("[a-f0-9]{32}")
+internal fun cliHint(reason: String, english: Boolean): String? = when (reason.uppercase()) {
+    "CLI_AUTH_REQUIRED", "云端智能体登录已失效或未就绪，请重新登录后再试" ->
+        if (english) "Sign in to the cloud agent again, then retry." else "云端智能体登录已失效或未就绪，请重新登录后再试。"
+    "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员" ->
+        if (english) "The cloud agent can’t start. Switch agents or contact your administrator." else "云端智能体未安装或无法启动，请切换智能体或联系管理员。"
+    "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型" ->
+        if (english) "This model is unavailable. Choose another in cloud model settings." else "当前模型不可用，请在云端模型设置中切换模型。"
+    "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请检查账号额度或切换模型" ->
+        if (english) "Model quota exhausted. Check your account quota or switch models." else "当前模型额度不足，请检查账号额度或切换模型。"
+    else -> null
+}
+
 internal enum class CloudCode(val wire: String) {
+    AuthRequired("CLI_AUTH_REQUIRED"), NotFound("CLI_NOT_FOUND"),
+    ModelUnavailable("CLI_MODEL_UNAVAILABLE"), QuotaExhausted("CLI_QUOTA_EXHAUSTED"),
     SetupRequired("CLOUD_AGENT_SETUP_REQUIRED"), ConfirmLast("LAST_CLOUD_AGENT_CONFIRM_REQUIRED"),
     PlatformManaged("CLOUD_MODE_PLATFORM_MANAGED"), InvalidCallback("INVALID_CLI_CALLBACK"),
     InvalidSelection("INVALID_CLOUD_SELECTION"), LoginMissing("CLI_LOGIN_NOT_FOUND"),
@@ -231,7 +245,7 @@ internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLo
     private fun fail(code: CloudCode): Nothing = throw ApiFailure(409, json("code" to code.wire))
 
     fun request(path: String, method: String, body: JsonObject?): JsonObject {
-        if (path == "/api/v1/cloud/agents" && method == "GET") return catalog().wire()
+        if (path.substringBefore('?') == "/api/v1/cloud/agents" && method == "GET") return catalog().wire()
         if (mode == CloudPreviewMode.Platform) fail(CloudCode.PlatformManaged)
         if (path == "/api/v1/cloud/preferences" && method == "PATCH") {
             val nextChat = catalog().validated(body?.obj("chat")?.let(CloudSelection::from)) ?: fail(CloudCode.InvalidSelection)

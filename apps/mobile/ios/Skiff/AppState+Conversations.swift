@@ -284,6 +284,7 @@ extension AppState {
                 found.draft_attachments = history.draft_attachments
                 conversations.upsert(found)
                 workspace.sessions.upsert(found)
+                observeAdmissions([found])
                 reconcileDrafts(sessionID: sessionID, attachments: history.draft_attachments)
                 revealConversation(sessionID)
             case .project(.group, let id):

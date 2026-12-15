@@ -471,7 +471,7 @@ final class CloudPreferencesTests: XCTestCase {
         let sessionID = String(repeating: "a", count: 32)
         let sessionPath = "/api/v1/cloud/agents/login/" + sessionID
         let match: [(String, String)] = [
-            ("GET", "/api/v1/cloud/agents"), ("POST", "/api/v1/cloud/agents/claude/login/start"),
+            ("GET", "/api/v1/cloud/agents"), ("GET", "/api/v1/cloud/agents"), ("POST", "/api/v1/cloud/agents/claude/login/start"),
             ("GET", sessionPath), ("POST", sessionPath + "/callback"),
             ("POST", sessionPath + "/cancel"), ("PATCH", "/api/v1/cloud/preferences"),
             ("DELETE", "/api/v1/cloud/agents/claude")
@@ -498,7 +498,7 @@ final class CloudPreferencesTests: XCTestCase {
                 return (200, catalog)
             }
             XCTAssertTrue(body(request).isEmpty)
-            XCTAssertEqual(request.url?.query, request.httpMethod == "DELETE" ? "confirm=true" : nil)
+            XCTAssertEqual(request.url?.query, call == 2 ? "engine=codex" : request.httpMethod == "DELETE" ? "confirm=true" : nil)
             if request.url?.path == "/api/v1/cloud/agents" || request.httpMethod == "DELETE" {
                 return (200, catalog)
             }
@@ -507,6 +507,7 @@ final class CloudPreferencesTests: XCTestCase {
                 "expires_at": "2026-12-13T00:00:00.123Z"]))
         }
         _ = try await repo.cloudAgents()
+        _ = try await repo.cloudAgents(engine: .codex)
         let start = try await repo.startCloudLogin(.claude)
         XCTAssertEqual(start.session_id, sessionID)
         XCTAssertNotNil(start.deadline)
@@ -1239,6 +1240,182 @@ final class SkiffTests: XCTestCase {
         XCTAssertNil(app.pendingNewChat(other.id))
     }
 
+    @MainActor func testOptimisticOutboxNativeScreens() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let prefs = Preferences(defaults: storage.defaults)
+        let store = MemoryStore()
+        let account = "outbox"
+        store.session = .init(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: Gateway.local, subject: account)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        defer { window.isHidden = true; previous?.makeKeyAndVisible(); MockProtocol.respond = nil }
+        let lock = NSLock()
+        var requests: [[String: Any]] = []
+        var rows: [String: [String: Any]] = [:]
+        let member = ["id": "b", "name": "Ella", "persona": "", "model": "", "thinking": "", "default_engine": ""]
+        var retryID = ""
+        MockProtocol.respond = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/read") { return (200, Data()) }
+            if path.hasSuffix("/messages") {
+                let sid = request.url!.deletingLastPathComponent().lastPathComponent
+                return (200, MockProtocol.json(["items": lock.withLock { rows[sid]?["messages"] ?? [] }]))
+            }
+            if path.hasSuffix("/retry") {
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: String])
+                XCTAssertEqual(fields, ["message_id": "persisted"])
+                retryID = fields["message_id"]!
+                return (200, MockProtocol.json(["session_id": request.url!.deletingLastPathComponent().lastPathComponent]))
+            }
+            switch path {
+            case "/api/me": return (200, MockProtocol.json(["subject": account, "user_id": account]))
+            case "/api/v1/nodes/register-device": return (201, Data())
+            case "/api/v1/transfers": return (200, MockProtocol.json([]))
+            case "/api/v1/workspace":
+                return (200, MockProtocol.json(["cursor": "same", "bots": [member], "items": [], "projects": [], "groups": [],
+                    "skills": [], "workers": [], "sessions": [], "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
+            case "/api/v1/workspace/delta":
+                let ids = query(request.url?.query ?? "")["session_ids"]?.components(separatedBy: ",") ?? []
+                return (200, MockProtocol.json(["cursor": "same", "session_ids": ids, "sessions": lock.withLock { ids.compactMap { rows[$0] } }]))
+            case "/api/v1/bots/b/chat":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                let id = try XCTUnwrap((fields["new_session_id"] ?? fields["session_id"]) as? String)
+                let text = try XCTUnwrap(fields["message"] as? String)
+                let key = try XCTUnwrap(fields["client_message_id"] as? String)
+                let attempt = lock.withLock { requests.append(fields); return requests.filter { $0["client_message_id"] as? String == key }.count }
+                if text == "conflict" { return (409, MockProtocol.json(["code": "SESSION_ID_CONFLICT"])) }
+                if text == "setup" { return (409, MockProtocol.json(["code": "CLOUD_AGENT_SETUP_REQUIRED"])) }
+                if text == "cancel" { throw URLError(.cancelled) }
+                if text == "timeout" { throw URLError(.timedOut) }
+                if attempt == 1 && text != "lost" { throw URLError(.notConnectedToInternet) }
+                let msg: [String: Any] = ["id": "m-" + key, "role": "user", "content": text, "client_message_id": key,
+                                           "status": "sent", "created_at": Conversation.now()]
+                let row: [String: Any] = ["id": id, "bot_id": "b", "status": "idle", "messages": [msg],
+                                          "title": text, "updated_at": Conversation.now()]
+                lock.withLock { rows[id] = row }
+                if text == "lost" { throw URLError(.networkConnectionLost) }
+                return (200, MockProtocol.json(["session_id": id, "message_id": msg["id"]!, "queued": false, "session": row, "message": msg]))
+            default: XCTFail("Unexpected request \(path)"); return (500, Data())
+            }
+        }
+        let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        await app.restore()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        func show<V: View>(_ content: V, app: AppState) {
+            let root = NavigationStack { content }.environmentObject(prefs).environmentObject(app).environment(\.locale, prefs.locale)
+            window.rootViewController = UIHostingController(rootView: root)
+            window.makeKeyAndVisible()
+        }
+        func capture(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(430))
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Outbox-" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        for dark in [false, true] {
+            let sceneName = dark ? "Dark" : "Light"
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            prefs.language = dark ? .en : .zh
+            let id = try XCTUnwrap(app.newChat(bot.id))
+            let text = prefs.text("帮我整理本周的项目进展", "Summarize this week’s project updates")
+            app.setDraftText(text, sessionID: id)
+            let turn = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: text, dispatch: false, agent: nil))
+            XCTAssertEqual(app.draftText(for: id), "")
+            XCTAssertTrue(app.blocksFirstSend(id))
+            XCTAssertFalse(app.conversations.contains { $0.id == id })
+            show(BotChat(bot: bot, requestedSession: id), app: app)
+            try await capture(sceneName + "-Sending")
+            await app.deliver(turn)
+            XCTAssertEqual(app.localSends.first?.failed, true)
+            XCTAssertTrue(app.blocksFirstSend(id))
+            try await capture(sceneName + "-Failed")
+            await app.retrySend(turn.id)
+            XCTAssertTrue(app.localSends.isEmpty)
+            XCTAssertEqual(app.chatConversation(id)?.messages.filter { $0.user }.count, 1)
+            XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
+            try await capture(sceneName + "-Confirmed")
+            let cloud = AppState(preferences: prefs, store: MemoryStore(), storage: storage)
+            await cloud.startPreview()
+            (cloud.endpoint as? PreviewRepository)?.previewCloud = PreviewCloudClient(.managed)
+            show(ScrollView { CloudPanel(onboarding: false).padding(16) }
+                .navigationTitle(prefs.text("云端模型", "Cloud models")).navigationBarTitleDisplayMode(.inline), app: cloud)
+            try await capture(sceneName + "-Cloud")
+        }
+        let id = try XCTUnwrap(app.conversations.first?.id)
+        let slots = ["b", "a"].map { key in
+            AppState.PendingAttachment(filename: key, size: 1, image: false, attachment:
+                Attachment(id: key, filename: key, mime_type: "text/plain", size_bytes: 1, kind: "file", content_url: ""))
+        }
+        let ref = DeviceFileRef(node_id: "desktop", device_name: "Desktop", name: "notes", path: "/notes", size_bytes: 3, is_directory: false)
+        app.attachmentDrafts[id] = slots + [.init(filename: "notes", size: 3, image: false, deviceFile: ref)]
+        let first = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil, interrupt: true))
+        let second = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil))
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(app.localSends.count, 2)
+        await app.deliver(first)
+        app.reconcileDrafts(sessionID: id, attachments: slots.compactMap(\.attachment))
+        XCTAssertTrue(app.drafts(for: id).isEmpty)
+        await app.retrySend(first.id)
+        XCTAssertEqual(requests.last?["attachment_ids"] as? [String], ["b", "a"])
+        XCTAssertEqual(requests.last?["delivery"] as? String, "interrupt")
+        XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
+        XCTAssertEqual(app.localSends.map(\.id), [second.id])
+        await app.deliver(second)
+        let count = requests.count
+        app.discardSend(second.id)
+        await app.retrySend(second.id)
+        XCTAssertEqual(requests.count, count)
+        for text in ["cancel", "timeout"] {
+            _ = await app.send(bot: bot, conversation: id, message: text, dispatch: false, agent: nil)
+            let failed = try XCTUnwrap(app.localSends.first)
+            XCTAssertTrue(failed.failed)
+            app.discardSend(failed.id)
+        }
+        let lost = await app.send(bot: bot, conversation: id, message: "lost", dispatch: false, agent: nil)
+        XCTAssertTrue(lost)
+        XCTAssertTrue(app.localSends.isEmpty)
+        let draft = try XCTUnwrap(app.newChat(bot.id))
+        let setup = try XCTUnwrap(app.beginSend(bot: bot, conversation: draft, message: "setup", dispatch: false, agent: nil))
+        app.setDraftText("later", sessionID: draft)
+        await app.deliver(setup)
+        XCTAssertEqual(app.draftText(for: draft), "later")
+        XCTAssertTrue(app.localSends.isEmpty)
+        app.setDraftText("conflict", sessionID: draft)
+        _ = await app.send(bot: bot, conversation: draft, message: "conflict", dispatch: false, agent: nil)
+        let replacement = try XCTUnwrap(app.newChat(bot.id))
+        XCTAssertNotEqual(draft, replacement)
+        XCTAssertEqual(app.draftText(for: replacement), "conflict")
+        let index = try XCTUnwrap(app.conversations.firstIndex { $0.id == id })
+        var persisted = ChatMessage(id: "persisted", user: true, content: "failed")
+        persisted.status = "failed"
+        app.conversations[index].messages.append(persisted)
+        let posts = requests.count
+        _ = await app.retryMessage(sessionID: id, messageID: persisted.id)
+        XCTAssertEqual(retryID, persisted.id)
+        XCTAssertEqual(requests.count, posts)
+        let old = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "stale", dispatch: false, agent: nil))
+        app.clearAttachmentReferences()
+        await app.deliver(old)
+        XCTAssertTrue(app.localSends.isEmpty)
+        XCTAssertEqual(requests.count, posts)
+        for code in ["CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE", "CLI_QUOTA_EXHAUSTED"] {
+            prefs.language = .en
+            let en = try XCTUnwrap(prefs.cliHint(code))
+            prefs.language = .zh
+            XCTAssertNotEqual(en, try XCTUnwrap(prefs.cliHint(code.lowercased())))
+        }
+    }
+
     @MainActor func testUnusedDraftWireAdmissionRetryAndEarlyStream() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -1275,14 +1452,15 @@ final class SkiffTests: XCTestCase {
                 } else { XCTAssertNotNil(fields["client_message_id"] as? String) }
                 if count == 1 { return (409, MockProtocol.json(["error": "SESSION_ENGINE_UNAVAILABLE"])) }
                 if count == 5 { return (502, Data()) }
-                let msg: [String: Any] = ["id": "m\(count)", "role": "user", "content": fields["message"]!, "status": "queued"]
+                let msg: [String: Any] = ["id": "m\(count)", "role": "user", "content": fields["message"]!,
+                                          "client_message_id": fields["client_message_id"]!, "status": count == 2 ? "sent" : "queued"]
                 var row: [String: Any] = ["id": id, "bot_id": "b", "status": "running", "active_turn_id": "turn", "updated_at": Conversation.now()]
                 lock.withLock {
                     row["messages"] = ((rows[id]?["messages"] as? [[String: Any]]) ?? []) + [msg]
                     rows[id] = row
                 }
                 if count == 4 { reached.fulfill(); _ = release.wait(timeout: .now() + 10) }
-                return (202, MockProtocol.json(["session_id": id, "message_id": msg["id"]!, "queued": true, "session": row, "message": msg]))
+                return (count == 2 ? 200 : 202, MockProtocol.json(["session_id": id, "message_id": msg["id"]!, "queued": count != 2, "session": row, "message": msg]))
             default: XCTFail("Unexpected request \(request.url?.path ?? "")"); return (500, Data())
             }
         }
@@ -1302,7 +1480,7 @@ final class SkiffTests: XCTestCase {
         let accepted = await app.send(bot: bot, conversation: id, message: "First", dispatch: false, agent: nil)
         XCTAssertTrue(accepted)
         XCTAssertNil(app.newChatDraft(for: id))
-        XCTAssertEqual(lock.withLock { requests[0]["client_message_id"] as? String }, lock.withLock { requests[1]["client_message_id"] as? String })
+        XCTAssertNotEqual(lock.withLock { requests[0]["client_message_id"] as? String }, lock.withLock { requests[1]["client_message_id"] as? String })
         let second = await app.send(bot: bot, conversation: id, message: "Second", dispatch: false, agent: nil)
         XCTAssertTrue(second)
         XCTAssertEqual(lock.withLock { requests[2]["session_id"] as? String }, id)
@@ -1319,7 +1497,17 @@ final class SkiffTests: XCTestCase {
             "occurred_at": Conversation.now(), "payload": ["session_id": newID, "bot_id": bot.id, "turn_id": "turn", "seq": 0]
         ]))
         await app.receiveWorkspaceEvent(event)
+        XCTAssertNotNil(app.newChatDraft(for: newID))
+        XCTAssertEqual(app.localSends.count, 1)
+        app.setDraftText("Early SSE", sessionID: newID)
+        var snapshot = app.workspace
+        let row = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(lock.withLock { rows[newID]! }))
+        snapshot.sessions = app.conversations + [row]
+        snapshot.sessionChanges = [newID]
+        try await app.applySnapshot(snapshot)
         XCTAssertNil(app.newChatDraft(for: newID))
+        XCTAssertTrue(app.localSends.isEmpty)
+        XCTAssertEqual(app.draftText(for: newID), "Early SSE")
         XCTAssertEqual(app.activeConversation, newID)
         let another = try XCTUnwrap(app.newChat(bot.id))
         let newerOwner = UUID()
@@ -1333,8 +1521,10 @@ final class SkiffTests: XCTestCase {
         app.setDraftText("identical", sessionID: id)
         let unavailable = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
         XCTAssertFalse(unavailable)
-        XCTAssertEqual(app.draftText(for: id), "identical")
-        let replay = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)
+        XCTAssertEqual(app.draftText(for: id), "")
+        let failed = try XCTUnwrap(app.localSends.first)
+        XCTAssertTrue(failed.failed)
+        let replay = await app.retrySend(failed.id)
         XCTAssertTrue(replay)
         app.setDraftText("identical", sessionID: id)
         let independent = await app.send(bot: bot, conversation: id, message: "identical", dispatch: false, agent: nil)

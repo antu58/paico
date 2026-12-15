@@ -1,6 +1,5 @@
 import SwiftUI
 import NetworkBasePush
-import CryptoKit
 
 extension AppState {
     func turnIsActive(in conversation: Conversation) -> Bool {
@@ -16,12 +15,12 @@ extension AppState {
         if let index = conversations.firstIndex(where: { $0.id == sessionID }) {
             conversations[index].draft_attachments?.removeAll { ids.contains($0.id) }
         }
-        if unsentMessages[sessionID] == message { setDraftText("", sessionID: sessionID, preservingIntent: true) }
+        if draftText(for: sessionID) == message { setDraftText("", sessionID: sessionID) }
     }
 
     func restoreDraftIfEmpty(sessionID: String, text: String?, attachments: [PendingAttachment]) {
-        if let text, !text.isEmpty, (unsentMessages[sessionID] ?? "").isEmpty {
-            setDraftText(text, sessionID: sessionID, preservingIntent: true)
+        if let text, !text.isEmpty, draftText(for: sessionID).isEmpty {
+            setDraftText(text, sessionID: sessionID)
         }
         if !attachments.isEmpty {
             var current = attachmentDrafts[sessionID] ?? []
@@ -39,219 +38,221 @@ extension AppState {
         }
     }
 
-    // Queue admission is a separate request from the currently executing turn.
-    // Do not insert a speculative bubble: SSE and the server-assigned message ID
-    // are the only owners of a durable message.
-    func send(bot: Bot, conversation: String, message: String, dispatch: Bool, agent: AgentChoice?, attachmentIDs: [String]? = nil, interrupt: Bool = false) async -> Bool {
-        let localFiles = drafts(for: conversation).compactMap(\.deviceFile)
-        guard localFiles.count <= DeviceFileRef.maximum, !dispatch || localFiles.isEmpty,
-              !drafts(for: conversation).contains(where: \.pending) else { return false }
-        if let draft = newChatDraft(for: conversation) {
-            guard draft.botID == bot.id, !draft.submitting, !interrupt,
-                  drafts(for: conversation).allSatisfy({ $0.deviceFile != nil }), attachmentIDs?.isEmpty != false,
-                  !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !localFiles.isEmpty else { return false }
-            guard endpoint.prepareDraft(self, conversation: conversation, bot: bot) else {
-                return await sendFirstMessage(draft: draft, bot: bot, message: message, dispatch: dispatch, agent: agent, localFiles: localFiles)
-            }
-        }
-        var admitted = true
-        let succeeded = await perform(chatSession: conversation, concurrentChat: true) {
-            let attachments = drafts(for: conversation).compactMap(\.attachment)
-            guard !drafts(for: conversation).contains(where: { $0.pending || $0.attachment?.deleting == true }),
-                  (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !localFiles.isEmpty),
-                  !dispatch || attachments.isEmpty,
-                  let index = conversations.firstIndex(where: { $0.id == conversation && $0.botID == bot.id && $0.closed_at == nil }) else { throw SkiffError.invalidInput }
-            guard attachmentIDs == nil || attachmentIDs == attachments.map(\.id) else { throw SkiffError.invalidInput }
-            guard !dispatch || conversations[index].pendingCard == nil else { throw SkiffError.http(409, "PENDING_CONFIRMATION") }
-            let previous = conversations[index]
-            let intentParts = [message, String(dispatch), String(interrupt), dispatch ? agent?.node ?? "" : ""] + attachments.map(\.id)
-            let signature = try Self.sendSignature(intentParts, localFiles: localFiles)
-            let intent = sendIntents[conversation].flatMap { $0.signature == signature ? $0 : nil } ?? SendIntent(key: UUID().uuidString.lowercased(), signature: signature)
-            sendIntents[conversation] = intent
-            persistDrafts()
-            var uncertain = false
-            defer {
-                if !uncertain && sendIntents[conversation]?.key == intent.key { sendIntents.removeValue(forKey: conversation); persistDrafts() }
-            }
-            let submittedAttachmentIDs = Set(attachments.map(\.id))
-            let clearedDraftText = (!message.isEmpty && unsentMessages[conversation] == message) ? message : nil
-            let clearedAttachmentSlots = drafts(for: conversation).filter { slot in
-                slot.attachment.map { submittedAttachmentIDs.contains($0.id) } == true ||
-                slot.deviceFile.map { localFiles.contains($0) } == true
-            }
-            let account = workspace.account?.user_id
-            sendingAttachmentIDs[conversation, default: []].formUnion(submittedAttachmentIDs)
-            defer {
-                sendingAttachmentIDs[conversation]?.subtract(submittedAttachmentIDs)
-                if sendingAttachmentIDs[conversation]?.isEmpty == true { sendingAttachmentIDs.removeValue(forKey: conversation) }
-            }
-            consumeDraft(sessionID: conversation, message: message, attachments: attachments, localFiles: localFiles)
-            var userMessage = ChatMessage(user: true, content: message)
-            userMessage.client_message_id = intent.key
-            userMessage.attachments = attachments
-            userMessage.local_files = localFiles
-            do {
-                guard let result = try await endpoint.send(self, bot: bot, previous: previous, userMessage: userMessage,
-                                                           agent: agent, dispatch: dispatch, interrupt: interrupt) else { return }
+    // Outbox entries never enter the authoritative workspace or assistant streams.
+    struct LocalSend: Identifiable {
+        let id: String
+        let account: String
+        let bot: Bot
+        let sessionID: String
+        let lazySession: Bool
+        let message: ChatMessage
+        let slots: [PendingAttachment]
+        let dispatch: Bool
+        let agent: AgentChoice?
+        let interrupt: Bool
+        var failed = false
 
-                guard workspace.account?.user_id == account else { return }
+        func matches(_ row: Conversation) -> Bool {
+            row.id == sessionID && row.botID == bot.id &&
+                row.messages.contains { $0.user && $0.client_message_id == id }
+        }
+    }
+
+    func observeAdmissions(_ rows: [Conversation]) {
+        guard !localSends.isEmpty else { return }
+        localSends.removeAll { send in rows.contains(where: send.matches) }
+    }
+
+    func outbox(for row: Conversation) -> [LocalSend] {
+        localSends.filter { $0.sessionID == row.id && $0.bot.id == row.botID &&
+            $0.account == workspace.account?.user_id && !$0.matches(row) }
+    }
+
+    func blocksFirstSend(_ id: String?) -> Bool {
+        newChatDraft(for: id) != nil && localSends.contains { $0.sessionID == id }
+    }
+
+    func beginSend(bot: Bot, conversation id: String, message: String, dispatch: Bool, agent: AgentChoice?,
+                   attachmentIDs: [String]? = nil, interrupt: Bool = false) -> LocalSend? {
+        let slots = drafts(for: id)
+        let files = slots.compactMap(\.deviceFile), attachments = slots.compactMap(\.attachment)
+        guard let account = workspace.account?.user_id, let row = chatConversation(id), row.botID == bot.id,
+              row.closed_at == nil, row.deleting_at == nil, !blocksFirstSend(id),
+              !slots.contains(where: { $0.pending || $0.attachment?.deleting == true }),
+              hasDraftText(message) || !slots.isEmpty, files.count <= DeviceFileRef.maximum,
+              !dispatch || slots.isEmpty, attachmentIDs == nil || attachmentIDs == attachments.map(\.id) else { return nil }
+        if dispatch && row.pendingCard != nil { error = SkiffError.http(409, "PENDING_CONFIRMATION"); return nil }
+        if newChatDraft(for: id) != nil {
+            guard !interrupt else { return nil }
+            _ = endpoint.prepareDraft(self, conversation: id, bot: bot)
+        }
+        let draft = newChatDraft(for: id)
+        let key = UUID().uuidString.lowercased()
+        var user = ChatMessage(id: "local-" + key, user: true, content: message)
+        user.client_message_id = key
+        user.created_at = Conversation.now()
+        user.attachments = attachments
+        user.local_files = files
+        let send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
+                             lazySession: draft != nil && draft?.shell == nil && draft?.shellRequested == false,
+                             message: user, slots: slots, dispatch: dispatch, agent: agent, interrupt: interrupt)
+        localSends.append(send)
+        if let draft { newChatDrafts[draft.storageKey]?.submitting = true }
+        consumeDraft(sessionID: id, message: message, attachments: attachments, localFiles: files)
+        return send
+    }
+
+    func send(bot: Bot, conversation: String, message: String, dispatch: Bool, agent: AgentChoice?,
+              attachmentIDs: [String]? = nil, interrupt: Bool = false) async -> Bool {
+        guard let send = beginSend(bot: bot, conversation: conversation, message: message, dispatch: dispatch,
+                                   agent: agent, attachmentIDs: attachmentIDs, interrupt: interrupt) else { return false }
+        return await deliver(send)
+    }
+
+    func discardSend(_ key: String) {
+        localSends.removeAll { $0.failed && $0.id == key }
+    }
+
+    @discardableResult
+    func retrySend(_ key: String) async -> Bool {
+        guard let index = localSends.firstIndex(where: { $0.id == key && $0.failed }) else { return false }
+        localSends[index].failed = false
+        let send = localSends[index]
+        if let draft = newChatDraft(for: send.sessionID) { newChatDrafts[draft.storageKey]?.submitting = true }
+        return await deliver(send)
+    }
+
+    private func current(_ send: LocalSend) -> Bool {
+        workspace.account?.user_id == send.account && !deletingBotIDs.contains(send.bot.id) &&
+            chatConversation(send.sessionID)?.botID == send.bot.id && localSends.contains { $0.id == send.id }
+    }
+
+    private func replaceConflictingDraft(_ id: String) {
+        guard let old = newChatDraft(for: id) else { return }
+        let next = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let draft = NewChatDraft(accountID: old.accountID, botID: old.botID, draftSessionId: next,
+                                 isDelegation: old.isDelegation, text: old.text)
+        newChatDrafts.removeValue(forKey: old.storageKey)
+        newChatDrafts[draft.storageKey] = draft
+        attachmentDrafts[next] = attachmentDrafts.removeValue(forKey: id)
+        if activeConversation == id { activeConversation = next }
+        replacedDraft = (id, next)
+    }
+
+    // Only a matching user row can settle an ambiguous POST. Do not replace the
+    // workspace with this read: another admission or SSE may already be newer.
+    private func recover(_ send: LocalSend, messageID: String? = nil) async {
+        let id = send.sessionID
+        guard let fresh = try? await ChatRecovery.$reading.withValue(true, operation: {
+            try await repository.loadChanges(from: workspace, sessionIDs: [id])
+        }), current(send), let row = fresh.sessions.first(where: { $0.id == id && $0.botID == send.bot.id }),
+              let user = row.messages.first(where: { $0.user && ($0.client_message_id == send.id || $0.id == messageID) }) else { return }
+        if newChatDraft(for: id) != nil { promoteNewChat(row, admittedMessage: true) }
+        mergeAdmission(ChatResponse(session_id: id, session: row, message: user), sessionID: id, observedTurn: nil)
+        localSends.removeAll { $0.id == send.id }
+        requestSync(workspace: true, transfers: false, sessionIDs: [id])
+    }
+
+    @discardableResult
+    func deliver(_ send: LocalSend) async -> Bool {
+        let id = send.sessionID
+        guard current(send), let previous = chatConversation(id) else { return false }
+        var accepted = true
+        let succeeded = await perform(chatSession: id, concurrentChat: true) {
+            do {
+                if !send.lazySession, let draft = newChatDraft(for: id), draft.shell == nil {
+                    try await ensureAttachmentShell(botID: send.bot.id, sessionID: id)
+                    guard current(send) else { return }
+                }
+                guard let result = try await endpoint.send(self, bot: send.bot, previous: previous, lazySession: send.lazySession,
+                    userMessage: send.message, agent: send.agent, dispatch: send.dispatch, interrupt: send.interrupt) else {
+                    localSends.removeAll { $0.id == send.id }
+                    return
+                }
+                guard current(send) else { return }
+                guard result.session_id == id, result.session.map({ $0.id == id && $0.botID == send.bot.id }) != false,
+                      result.message.map({ $0.user && !$0.id.isEmpty && ($0.client_message_id ?? send.id) == send.id &&
+                          (result.message_id ?? $0.id) == $0.id }) != false else { throw SkiffError.invalidResponse }
+                if let draft = newChatDraft(for: id) {
+                    guard let row = result.session ?? draft.shell else { throw SkiffError.invalidResponse }
+                    promoteNewChat(row, admittedMessage: true)
+                }
                 revision += 1
+                localSends.removeAll { $0.id == send.id }
                 if result.message != nil {
-                    mergeAdmission(result, sessionID: conversation, observedTurn: previous.active_turn_id)
-                } else if let current = conversations.firstIndex(where: { $0.id == conversation }),
-                          let messages = result.messages, !messages.isEmpty {
-                    let replyID = messages.last(where: { !$0.user })?.id
+                    mergeAdmission(result, sessionID: id, observedTurn: previous.active_turn_id)
+                    requestSync(workspace: true, transfers: false, sessionIDs: [id])
+                    return
+                }
+                // Older synchronous servers can return a reply without a receipt.
+                if let index = conversations.firstIndex(where: { $0.id == id }), let messages = result.messages {
+                    let reply = messages.last(where: { !$0.user })?.id
                     for var item in messages {
-                        if let turn = item.turn_id, item.completes(turn) { liveChatStreams.retire(conversation, turn: turn) }
-                        if item.id == replyID {
+                        if let turn = item.turn_id, item.completes(turn) { liveChatStreams.retire(id, turn: turn) }
+                        if item.id == reply {
                             if let card = result.question_card { item.question_card = card }
                             if let route = result.execution_route { item.execution_route = route }
                         }
-                        conversations[current].messages.upsert(item)
+                        conversations[index].messages.upsert(item)
                     }
-                    if let turn = conversations[current].active_turn_id, messages.contains(where: { $0.completes(turn) }) {
-                        conversations[current].active_turn_id = nil
-                        conversations[current].status = hasBackgroundWork(conversation) ? "running" : "idle"
+                    if let turn = conversations[index].active_turn_id, messages.contains(where: { $0.completes(turn) }) {
+                        conversations[index].active_turn_id = nil
+                        conversations[index].status = hasBackgroundWork(id) ? "running" : "idle"
                     }
-
                 }
-                // Deterministic confirmation cards can return only text and
-                // session_id. Their actual message IDs arrive in this refresh;
-                // never fabricate local IDs for a persisted reply.
-                do { try await reload(sessionIDs: [conversation]) } catch {
-                    if MobileConnectionFailure.isTransient(error) {
-                        requestSync(workspace: true, transfers: false, sessionIDs: [conversation])
-                    } else { reportActionError(error) }
-                }
-            } catch SkiffError.persistedMessageFailure(let status, let reason, let sid, let messageID) where sid == conversation {
-                guard workspace.account?.user_id == account else { return }
-                if let current = conversations.firstIndex(where: { $0.id == conversation }),
-                   !conversations[current].messages.contains(where: { $0.id == messageID && $0.status == "sent" }) {
-                    var failed = conversations[current].messages.first { $0.id == messageID } ?? userMessage
-                    failed.id = messageID; failed.status = "failed"
-                    failed.error = preferences.message(SkiffError.http(status, reason))
-                    conversations[current].messages.upsert(failed)
-                }
-                try? await reload(sessionIDs: [conversation])
-            } catch SkiffError.http(409, "session was reset or deleted") {
-                // The original synchronous HTTP request can finish after Stop
-                // and after the successor starts. Its admitted draft is gone.
-                guard workspace.account?.user_id == account else { return }
-                try? await reload(sessionIDs: [conversation])
-                requestSync(workspace: true, transfers: false, recoverStreams: true, sessionIDs: [conversation])
+                try? await reload(sessionIDs: [id])
             } catch {
-                guard workspace.account?.user_id == account else { return }
-                requestSync(workspace: true, transfers: false, recoverStreams: true, sessionIDs: [conversation])
-                try? await reload(sessionIDs: [conversation])
-                if case SkiffError.sessionEngineUnavailable = error {
-                    restoreDraftIfEmpty(sessionID: conversation, text: clearedDraftText, attachments: clearedAttachmentSlots)
-                    throw error
+                guard current(send) else { return }
+                if case SkiffError.persistedMessageFailure(let status, let reason, let sid, let messageID) = error,
+                   sid.isEmpty || sid == id {
+                    await recover(send, messageID: messageID)
+                    guard current(send) else { return }
+                    if newChatDraft(for: id) != nil { promoteNewChat(previous, admittedMessage: true) }
+                    if let index = conversations.firstIndex(where: { $0.id == id }),
+                       !conversations[index].messages.contains(where: { $0.id == messageID }) {
+                        var failed = send.message
+                        failed.id = messageID
+                        failed.status = "failed"
+                        failed.error = preferences.message(SkiffError.http(status, reason))
+                        conversations[index].messages.append(failed)
+                    }
+                    localSends.removeAll { $0.id == send.id }
+                    return
                 }
-                if let current = conversations.first(where: { $0.id == conversation }),
-                   current.messages.contains(where: { m in
-                       m.user && m.client_message_id == intent.key
-                   }) { return }
-                guard sendIntents[conversation]?.key == intent.key else { throw error }
-                uncertain = true
-                restoreDraftIfEmpty(sessionID: conversation, text: clearedDraftText, attachments: clearedAttachmentSlots)
-                // Compatibility with an older busy response: it did not admit
-                // the message. Keep the draft, refresh, and do not report a
-                // failed chat bubble or a raw session-busy error.
+                if case SkiffError.http(409, "session was reset or deleted") = error {
+                    localSends.removeAll { $0.id == send.id }
+                    try? await reload(sessionIDs: [id])
+                    return
+                }
+                let rejected: Bool
+                switch error {
+                case SkiffError.http(let status, _): rejected = (400..<500).contains(status) && ![408, 429, 499].contains(status)
+                case SkiffError.expired, SkiffError.sessionEngineUnavailable, SkiffError.invalidInput, is CloudFailure: rejected = true
+                default: rejected = false
+                }
+                if !rejected {
+                    await recover(send)
+                    guard current(send), let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
+                    localSends[index].failed = true
+                    if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
+                    accepted = false
+                    return
+                }
+                localSends.removeAll { $0.id == send.id }
+                if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
+                restoreDraftIfEmpty(sessionID: id, text: send.message.content, attachments: send.slots)
+                if case SkiffError.http(409, "SESSION_ID_CONFLICT") = error { replaceConflictingDraft(id) }
                 if case SkiffError.http(409, let reason) = error {
                     let normalized = reason.lowercased().replacingOccurrences(of: "_", with: " ")
                     if normalized.contains("session busy") || normalized.contains("session is busy") {
-                        admitted = false
+                        accepted = false
                         return
                     }
                 }
                 throw error
             }
         }
-        return succeeded && admitted
-    }
-
-    static func sendSignature(_ fields: [String], localFiles: [DeviceFileRef]) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        var data = try encoder.encode(fields)
-        data.append(try encoder.encode(localFiles))
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-    func sendFirstMessage(draft: NewChatDraft, bot: Bot, message: String, dispatch: Bool, agent: AgentChoice?,
-                                  localFiles: [DeviceFileRef]) async -> Bool {
-        let id = draft.draftSessionId, generation = draftGeneration
-        guard let signature = try? Self.sendSignature([message, String(dispatch), "false", dispatch ? agent?.node ?? "" : ""],
-                                                      localFiles: localFiles) else { return false }
-        let intent = sendIntents[id].flatMap { $0.signature == signature ? $0 : nil }
-            ?? SendIntent(key: sendIntents[id] == nil ? draft.clientMessageId : UUID().uuidString.lowercased(), signature: signature)
-        sendIntents[id] = intent
-        func consumeFiles() {
-            attachmentDrafts[id]?.removeAll { $0.deviceFile.map { localFiles.contains($0) } == true }
-            sendIntents.removeValue(forKey: id)
-        }
-        newChatDrafts[draft.storageKey]?.submitting = true
-        newChatDrafts[draft.storageKey]?.submittedText = message
-        newChatDrafts[draft.storageKey]?.text = message
-        defer {
-            if generation == draftGeneration, newChatDraft(for: id) != nil {
-                newChatDrafts[draft.storageKey]?.submitting = false
-            }
-        }
-        return await perform(chatSession: id, concurrentChat: true) {
-            do {
-                // An attachment attempt may already have created an unused
-                // server shell (including after deleting its final attachment).
-                // The lazy ID endpoint rejects collisions with such shells.
-                if draft.shell == nil && draft.shellRequested {
-                    try await ensureAttachmentShell(botID: bot.id, sessionID: id)
-                }
-                let existingShell = draft.shell != nil || draft.shellRequested ||
-                    newChatDraft(for: id)?.shell != nil || conversations.contains(where: { $0.id == id })
-                var fields: [String: Any] = ["message": message, "execute": dispatch, "delivery": "queue"]
-                fields[existingShell ? "session_id" : "new_session_id"] = id
-                fields["client_message_id"] = intent.key
-                if dispatch, let agent { fields["node_id"] = agent.node }
-                if !localFiles.isEmpty { fields["local_files"] = localFiles.map(\.fields) }
-                let result: ChatResponse = try await repository.write(path("bots", bot.id) + "/chat", "POST", fields)
-                guard generation == draftGeneration, workspace.account?.user_id == draft.accountID,
-                      !deletingBotIDs.contains(bot.id),
-                      workspace.bots.contains(where: { $0.id == bot.id && $0.deleting_at == nil }) else { return }
-                guard result.session_id == id else { throw SkiffError.invalidResponse }
-                if let row = result.session, row.id == id, row.botID == bot.id, result.message != nil {
-                    guard existingShell || result.queued == true else { throw SkiffError.invalidResponse }
-                    promoteNewChat(row, admittedMessage: true, admittedText: result.message?.content)
-                    mergeAdmission(result, sessionID: id, observedTurn: nil)
-                } else if existingShell, let shell = newChatDraft(for: id)?.shell {
-                    // The legacy synchronous response can contain only the
-                    // session ID and reply. Successful admission is confirmed,
-                    // even if the next snapshot is temporarily unavailable.
-                    var row = shell
-                    row.updated_at = nil
-                    row.last_message_at = Conversation.now()
-                    row.last_message_preview = String(message.prefix(160))
-                    row.messages = result.messages ?? []
-                    promoteNewChat(row, admittedMessage: true, admittedText: message)
-                } else if !existingShell { throw SkiffError.invalidResponse }
-                consumeFiles()
-                do { try await reload(sessionIDs: [id]) } catch {
-                    if MobileConnectionFailure.isTransient(error) {
-                        requestSync(workspace: true, transfers: false, sessionIDs: [id])
-                    } else { reportActionError(error) }
-                }
-            } catch {
-                guard generation == draftGeneration, workspace.account?.user_id == draft.accountID else { return }
-                // Lost receipts are ambiguous. A matching authoritative row or
-                // early stream wins; otherwise retain the same text and client
-                // message ID for an idempotent retry.
-                try? await reload(sessionIDs: [id])
-                if conversations.first(where: { $0.id == id })?.messages.contains(where: { $0.client_message_id == intent.key }) == true {
-                    consumeFiles()
-                    return
-                }
-                if case SkiffError.persistedMessageFailure(_, _, let sid, _) = error, sid == id { consumeFiles() }
-                throw error
-            }
-        }
+        return succeeded && accepted
     }
 
     func hasBackgroundWork(_ sessionID: String) -> Bool {
@@ -290,7 +291,9 @@ extension AppState {
         guard result.session_id == sessionID, let message = result.message,
               let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return }
         if let summary = result.session { mergeSessionSummary(summary, sessionID: sessionID, observedTurn: observedTurn) }
-        if let existing = conversations[i].messages.first(where: { $0.id == message.id }),
+        if let existing = conversations[i].messages.first(where: {
+            $0.id == message.id || ($0.user && message.user && message.client_message_id != nil && $0.client_message_id == message.client_message_id)
+        }),
            existing.status != "queued" || message.status == "queued" { return }
         conversations[i].messages.upsert(message)
     }

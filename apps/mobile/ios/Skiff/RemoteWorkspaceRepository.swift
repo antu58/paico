@@ -155,6 +155,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let result: ItemsPage<ChatMessage> = try await state.repository.get(state.sessionPath(id, suffix: "/messages"))
         guard let index = state.conversations.firstIndex(where: { $0.id == id }) else { return }
         state.conversations[index].messages = result.items
+        state.observeAdmissions([state.conversations[index]])
         state.conversations[index].draft_attachments = result.draft_attachments
         state.reconcileDrafts(sessionID: id, attachments: result.draft_attachments)
         guard state.activeConversation == id else { return }
@@ -583,13 +584,13 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         return false
     }
 
-    func send(_ state: AppState, bot: Bot, previous: Conversation, userMessage: ChatMessage, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
+    func send(_ state: AppState, bot: Bot, previous: Conversation, lazySession: Bool, userMessage: ChatMessage, agent: AgentChoice?, dispatch: Bool, interrupt: Bool) async throws -> ChatResponse? {
         let conversation = previous.id
         guard let key = userMessage.client_message_id else { throw SkiffError.invalidInput }
         let message = userMessage.content
         let localFiles = userMessage.local_files ?? []
         let attachments = userMessage.attachments ?? []
-        var fields: [String: Any] = ["message": message, "session_id": conversation, "client_message_id": key, "execute": dispatch,
+        var fields: [String: Any] = ["message": message, (lazySession ? "new_session_id" : "session_id"): conversation, "client_message_id": key, "execute": dispatch,
                                       "attachment_ids": attachments.map(\.id), "delivery": interrupt ? "interrupt" : "queue"]
         if !localFiles.isEmpty { fields["local_files"] = localFiles.map(\.fields) }
         if dispatch, let agent { fields["node_id"] = agent.node }

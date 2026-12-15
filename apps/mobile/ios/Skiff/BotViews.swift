@@ -305,7 +305,7 @@ struct BotChat: View {
     }
     var canSend: Bool {
         guard current != nil else { return false }
-        return !preparing && state.newChatDraft(for: selected)?.submitting != true &&
+        return !preparing && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } &&
         (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.isEmpty)
     }
@@ -316,7 +316,7 @@ struct BotChat: View {
     var body: some View {
         VStack(spacing: 0) {
             if let current {
-                if !current.realMessages.isEmpty || current.foregroundBusy || state.liveChatStreams.message(for: current.id) != nil {
+                if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || current.foregroundBusy || state.liveChatStreams.message(for: current.id) != nil {
                     messageList(current).id(current.id)
                 } else {
                     CenteredPanel {
@@ -459,7 +459,8 @@ struct BotChat: View {
             }
         }
         .onChange(of: current != nil) { _, exists in
-            if showsConversationToolbar, selected != nil, !exists { choose(nil) }
+            if !exists, let replacement = state.replacedDraft, replacement.old == selected { choose(replacement.new) }
+            else if showsConversationToolbar, selected != nil, !exists { choose(nil) }
         }
         .onChange(of: phase) { _, phase in
             if let selected {
@@ -543,7 +544,8 @@ struct BotChat: View {
             row.turn_id = turn
             return row
         }
-        let messages = session.messagesWithLiveReply(live ?? placeholder)
+        let outbox = state.outbox(for: session)
+        let messages = session.messagesWithLiveReply(live ?? placeholder) + outbox.map(\.message)
         let mood = state.softAvatarState(for: session)
         let jump = state.searchMessageJump
         let jumpReady = jump?.sessionID == session.id && messages.contains(where: { $0.id == jump?.messageID })
@@ -557,7 +559,7 @@ struct BotChat: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    ForEach(messages) { message in
+                    ForEach(messages, id: \.timelineKey) { message in
                         if message.system {
                             HStack(spacing: 10) {
                                 Rectangle().fill(SkiffTheme.line).frame(height: 1)
@@ -649,7 +651,9 @@ struct BotChat: View {
                                     ForEach(message.linkedWorkers(in: session, workspaceWorkers: state.workspace.workers)) { worker in
                                         SessionWorkerCard(worker: worker)
                                     }
-                                    if message.user && message.status == "failed" {
+                                    if let local = outbox.first(where: { $0.message.id == message.id }) {
+                                        LocalSendActions(send: local)
+                                    } else if message.user && message.status == "failed" {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
                                     } else if message.allowsQueuedActions {
                                         MessageActions {
@@ -709,10 +713,10 @@ struct BotChat: View {
                                         in: RoundedRectangle(cornerRadius: 8))
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("skiff-chat-message-" + message.id)
-                            .id(message.id)
+                            .id(message.timelineKey)
                         }
                     }
-                    if live == nil && placeholder == nil && !showsConversationToolbar && mood == .listening &&
+                    if outbox.isEmpty && live == nil && placeholder == nil && !showsConversationToolbar && mood == .listening &&
                         !session.needs_you && state.sendingConversationIDs.contains(session.id) {
                         HStack(alignment: .top, spacing: 10) {
                             MemberAvatar(bot: bot, size: 28)
@@ -756,7 +760,7 @@ struct BotChat: View {
                 guard state.searchMessageJump == jump, selected == session.id else { return }
                 withAnimation(.easeInOut(duration: 0.25)) {
                     searchHighlight = jump
-                    proxy.scrollTo(jump.messageID, anchor: .center)
+                    proxy.scrollTo(messages.first { $0.id == jump.messageID }?.timelineKey ?? jump.messageID, anchor: .center)
                 }
                 state.searchMessageJump = nil
             }
@@ -772,7 +776,7 @@ struct BotChat: View {
             .onChange(of: highlightedMessage) { _, id in
                 if let id {
                     bottomScroll.pause(session.id)
-                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
                 }
             }
             .task(id: highlightedMessage) {
@@ -891,7 +895,6 @@ struct BotChat: View {
                     .padding(.leading, stackActions ? 12 : 46)
                     .padding(.trailing, stackActions ? 12 : (showsInterrupt ? 138 : 46))
                     .accessibilityIdentifier("skiff-chat-composer")
-                    .disabled(state.newChatDraft(for: selected)?.submitting == true)
 
                 HStack(alignment: .bottom, spacing: 2) {
                     Menu {
@@ -1053,9 +1056,11 @@ struct BotChat: View {
         guard canSend, let id = current?.id else { return }
         let member = bot, text = draft.wrappedValue
         let attachments = drafts.compactMap { $0.attachment?.id }
+        guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
+                                         agent: nil, attachmentIDs: attachments, interrupt: interrupt) else { return }
         revealLatestReply()
         Task {
-            _ = await state.send(bot: member, conversation: id, message: text, dispatch: false, agent: nil, attachmentIDs: attachments, interrupt: interrupt)
+            await state.deliver(send)
             if interrupt && selected == id { revealLatestReply() }
         }
     }
@@ -2198,6 +2203,35 @@ struct SessionWorkerCard: View {
     }
 }
 
+private extension ChatMessage {
+    var timelineKey: String {
+        if user, let key = client_message_id, !key.isEmpty { return "intent:" + key }
+        return id
+    }
+}
+
+private struct LocalSendActions: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let send: AppState.LocalSend
+
+    var body: some View {
+        if send.failed {
+            Label(p.text("发送失败", "Send failed"), systemImage: "exclamationmark.circle")
+                .font(.caption).foregroundStyle(SkiffTheme.danger)
+            MessageActions {
+                Button(p.text("重试", "Retry")) { Task { await state.retrySend(send.id) } }
+                    .buttonStyle(MessageActionStyle(.secondary))
+                Button(p.text("删除", "Delete")) { state.discardSend(send.id) }
+                    .buttonStyle(MessageActionStyle(.destructive))
+            }
+        } else {
+            Label(p.text("发送中", "Sending"), systemImage: "clock")
+                .font(.caption).foregroundStyle(SkiffTheme.muted)
+        }
+    }
+}
+
 struct FailedMessageActions: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -2210,7 +2244,7 @@ struct FailedMessageActions: View {
                 .font(.system(size: 12))
                 .foregroundStyle(SkiffTheme.danger)
             if let error = message.error, !error.isEmpty {
-                Text(error).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                Text(p.cliHint(error) ?? error).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
             }
             if message.allowsRetry {
                 Button {

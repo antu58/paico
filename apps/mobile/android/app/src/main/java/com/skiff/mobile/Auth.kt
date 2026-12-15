@@ -191,7 +191,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
     private val toolsHttp = http.newBuilder().callTimeout(25, TimeUnit.SECONDS).build()
-    private val chatHttp = http.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
+    private val chatHttp = http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
 
     override suspend fun send(path: String, method: String, body: String?, headers: Map<String, String>): HttpReply =
         suspendCancellableCoroutine { continuation ->

@@ -573,8 +573,9 @@ private fun Chat(
         ?.takeUnless { it.ended }?.stream?.turnId ?: conversation?.activeTurnId
     val placeholder = activeTurn?.takeIf { it.isNotBlank() && live == null }
         ?.let { Message("assistant", "", "stream-$it", turnId = it) }
-    val messages = remember(conversation?.messages, live, placeholder) {
-        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder)
+    val local = conversation?.let(model::localSends).orEmpty()
+    val messages = remember(conversation?.messages, live, placeholder, local) {
+        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder) + local.map { it.bubble }
     }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
@@ -700,7 +701,10 @@ private fun Chat(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                itemsIndexed(messages, key = { index, message -> message.id.ifBlank { "local-$index" } }) { _, message ->
+                itemsIndexed(messages, key = { index, message ->
+                    message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it" }
+                        ?: message.id.ifBlank { "local-$index" }
+                }) { _, message ->
                     Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
                         if (message.role == "system") {
                             Row(
@@ -759,7 +763,9 @@ private fun Chat(
                                         if (message.text.isNotBlank()) SharedMarkdown(message.text)
                                         MessageAttachments(model, conversation.id, message.attachments)
                                         message.localFiles.forEach { DeviceFileChip(model, it) }
-                                        MessageStatusFooter(model, conversation, message, user = true)
+                                        val turn = local.firstOrNull { it.bubble.id == message.id }
+                                        if (turn != null) LocalSendFooter(model, turn)
+                                        else MessageStatusFooter(model, conversation, message, user = true)
                                     }
                                 }
                                 MessageTimestamp(message.id, message.createdAt)
@@ -889,11 +895,30 @@ private fun MessageTimestamp(id: String, value: String) {
 }
 
 @Composable
+private fun LocalSendFooter(model: AppModel, turn: LocalSend) {
+    if (!turn.failed) {
+        Text(model.t("发送中", "Sending"), Modifier.testTag("local-sending"), color = linear.secondary,
+            style = MaterialTheme.typography.labelMedium)
+    } else {
+        Text(model.t("发送失败", "Send failed"), Modifier.testTag("local-failed"), color = linear.danger,
+            style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LinearSecondaryButton({ model.retrySend(turn.key) }, Modifier.testTag("local-retry")) {
+                Text(model.t("重试", "Retry"))
+            }
+            LinearTextButton({ model.discardSend(turn.key) }, Modifier.testTag("local-delete")) {
+                Text(model.t("删除", "Delete"), color = linear.danger)
+            }
+        }
+    }
+}
+
+@Composable
 private fun MessageStatusFooter(model: AppModel, conversation: Conversation, message: Message, user: Boolean) {
     if (message.status == "failed") {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(model.t("发送失败", "Send failed"), color = linear.danger, style = MaterialTheme.typography.labelMedium)
-            if (message.error.isNotBlank()) Text(message.error, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+            if (message.error.isNotBlank()) Text(cliHint(message.error, model.display.english()) ?: message.error, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
             if (message.canRetryDelivery) {
                 LinearSecondaryButton(
                     onClick = { model.retryMessage(conversation.id, message.id) },

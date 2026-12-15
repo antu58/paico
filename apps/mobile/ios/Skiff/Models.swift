@@ -1813,7 +1813,12 @@ struct Conversation: Codable, Identifiable, Equatable {
     func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] {
         // Sort once per row, not once per comparison. Swift's sort is stable.
         var seen = Set<String>()
-        var rows = messages.filter { seen.insert($0.id).inserted && (!$0.system || $0.engine_switch == nil) }
+        var keys = Set<String>()
+        var rows = messages.filter {
+            guard seen.insert($0.id).inserted, !$0.system || $0.engine_switch == nil else { return false }
+            if $0.user, let key = $0.client_message_id, !key.isEmpty { return keys.insert(key).inserted }
+            return true
+        }
             .map { ($0, $0.timelineMicros) }.sorted { $0.1 < $1.1 }.map(\.0)
         var users: [String: Int] = [:], turns: [String: Int] = [:], nextUser: [Int: Int] = [:]
         var previous: Int?

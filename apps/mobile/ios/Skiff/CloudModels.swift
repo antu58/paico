@@ -220,6 +220,10 @@ struct CloudLoginSession: Decodable, CustomStringConvertible {
 }
 
 enum CloudFailure: String, Error {
+    case authRequired = "CLI_AUTH_REQUIRED"
+    case notFound = "CLI_NOT_FOUND"
+    case modelUnavailable = "CLI_MODEL_UNAVAILABLE"
+    case quotaExhausted = "CLI_QUOTA_EXHAUSTED"
     case setupRequired = "CLOUD_AGENT_SETUP_REQUIRED"
     case confirmLast = "LAST_CLOUD_AGENT_CONFIRM_REQUIRED"
     case platformManaged = "CLOUD_MODE_PLATFORM_MANAGED"
@@ -232,7 +236,7 @@ enum CloudFailure: String, Error {
 }
 
 @MainActor protocol CloudClient {
-    func cloudAgents() async throws -> CloudCatalog
+    func cloudAgents(engine: CloudEngine?) async throws -> CloudCatalog
     func startCloudLogin(_ engine: CloudEngine) async throws -> CloudLoginSession
     func cloudLogin(_ id: String) async throws -> CloudLoginSession
     func submitCloudCallback(_ id: String, callback: String) async throws -> CloudLoginSession
@@ -247,7 +251,9 @@ extension Repository: CloudClient {
         guard id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { throw CloudFailure.loginMissing }
         return Self.cloudPath + "/login/" + id
     }
-    func cloudAgents() async throws -> CloudCatalog { try await get(Self.cloudPath) }
+    func cloudAgents(engine: CloudEngine? = nil) async throws -> CloudCatalog {
+        try await get(Self.cloudPath + (engine.map { "?engine=" + HTTPClient.segment($0.rawValue) } ?? ""))
+    }
     func startCloudLogin(_ engine: CloudEngine) async throws -> CloudLoginSession {
         try await write(Self.cloudPath + "/" + HTTPClient.segment(engine.rawValue) + "/login/start", "POST")
     }
@@ -321,7 +327,7 @@ extension Repository: CloudClient {
             engines: agents, chat: agents.compactMap(\.recommended_chat).first, exec: agents.compactMap(\.recommended_exec).first)
     }
 
-    func cloudAgents() async throws -> CloudCatalog { catalog }
+    func cloudAgents(engine: CloudEngine? = nil) async throws -> CloudCatalog { catalog }
     func startCloudLogin(_ engine: CloudEngine) async throws -> CloudLoginSession {
         guard mode != .platform else { throw CloudFailure.platformManaged }
         guard catalog.installed.contains(where: { $0.engine == engine }) else { throw CloudFailure.agentMissing }

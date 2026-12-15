@@ -8,6 +8,7 @@ private extension Preferences {
 
     func cloudError(_ error: Error) -> String {
         switch error as? CloudFailure {
+        case .authRequired, .notFound, .modelUnavailable, .quotaExhausted: message(SkiffError.http(400, (error as? CloudFailure)?.rawValue ?? ""))
         case .invalidCallback: text("请检查回调链接或授权码，然后重试。", "Check the callback link or authorization code, then try again.")
         case .invalidSelection: text("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
         case .loginMissing: text("登录已过期，请重试。", "Sign-in expired. Try again.")
@@ -134,8 +135,8 @@ struct CloudPanel: View {
                 }
                 if !catalog.loggedIn.isEmpty && catalog.selectable.isEmpty {
                     guidance(p.text("已登录的智能体暂无可用模型。", "Signed-in agents don’t have any available models yet."))
-                    retry
                 }
+                ForEach(catalog.loggedIn) { agent in refreshButton(agent, named: true) }
             } else { loading }
             failure
         }
@@ -199,7 +200,7 @@ struct CloudPanel: View {
                     if catalog.loggedIn.isEmpty {
                         SkiffGroupedCard {
                             VStack(alignment: .leading, spacing: 10) {
-                                guidance(p.text("派派对话和云端执行暂时不可用。", "Chat and cloud execution are unavailable."))
+                                guidance(p.text("暂无已登录的智能体。", "No signed-in agents."))
                                 addAgent(catalog, prominent: true)
                             }.padding(14)
                         }
@@ -210,7 +211,9 @@ struct CloudPanel: View {
                                     Label(agent.title, systemImage: "terminal")
                                         .font(.system(size: 14, weight: .medium)).lineLimit(1)
                                     Spacer(minLength: 0)
+                                    refreshButton(agent)
                                     Menu {
+                                        Button(p.text("重新登录", "Sign in again")) { login = LoginTarget(engine: agent.engine) }
                                         Button(p.text("删除", "Remove"), role: .destructive) {
                                             if catalog.needsRemoveConfirmation(agent.engine) { confirm = agent.engine }
                                             else { mutate(remove: agent.engine) }
@@ -282,18 +285,31 @@ struct CloudPanel: View {
             if onboarding {
                 return (resetChoices ? nil : next.validated(draft)) ?? next.recommended(role, preferred: preferred) ?? next.validated(saved)
             }
-            return next.validated(saved) ?? next.recommended(role)
+            return next.validated(saved)
         }
         chat = choose(.chat, draft: chat, saved: next.setup.chat_selection)
         exec = choose(.execution, draft: exec, saved: next.setup.exec_selection)
         if step > 1 && next.loggedIn.isEmpty { step = 1 }
     }
 
-    @MainActor private func load() async {
+    private func refreshButton(_ agent: CloudAgent, named: Bool = false) -> some View {
+        let label = p.text("刷新 \(agent.title)", "Refresh \(agent.title)")
+        return Button(named ? label : p.text("刷新", "Refresh")) { Task { await load(agent.engine) } }
+            .font(.footnote.weight(.medium))
+            .buttonStyle(.plain)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("cloud-refresh-" + agent.engine.rawValue)
+            .disabled(working)
+    }
+
+    @MainActor private func load(_ engine: CloudEngine? = nil) async {
         guard !working, let account = state.workspace.account?.user_id else { return }
+        if engine != nil { working = true; mutation += 1; error = nil }
+        defer { if engine != nil { working = false } }
         let version = mutation
         do {
-            let next = try await state.cloudClient.cloudAgents()
+            let next = try await state.cloudClient.cloudAgents(engine: engine)
             guard !Task.isCancelled, account == state.workspace.account?.user_id, version == mutation else { return }
             if catalog == nil { error = nil }
             apply(next)
@@ -317,7 +333,11 @@ struct CloudPanel: View {
         let client = state.cloudClient
         let selectedChat = newChat ?? chat
         let selectedExec = newExec ?? exec
-        guard remove != nil || (catalog.validated(selectedChat) != nil && catalog.validated(selectedExec) != nil) else { return }
+        guard remove != nil || (catalog.validated(selectedChat) != nil && catalog.validated(selectedExec) != nil) else {
+            chat = selectedChat
+            exec = selectedExec
+            return
+        }
         working = true
         error = nil
         mutation += 1
@@ -666,7 +686,7 @@ private struct CloudLoginSheet: View {
             if phase == .active { await flow.poll(client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity) }
         }
         .onChange(of: phase == .active && !flow.busy && catalog.loggedIn.contains { $0.engine == flow.session?.engine }) { _, signedIn in
-            if signedIn && canUseClient() { flow.reconcile(catalog, completed: completed) }
+            if signedIn && initialEngine == nil && canUseClient() { flow.reconcile(catalog, completed: completed) }
         }
         .onDisappear { callback = ""; flow.close(client: client, usable: canUseClient) }
     }

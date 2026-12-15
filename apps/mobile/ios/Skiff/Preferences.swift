@@ -151,8 +151,23 @@ final class Preferences: ObservableObject {
             } else { value }
         }
     }
+    func cliHint(_ reason: String) -> String? {
+        switch reason.uppercased() {
+        case "CLI_AUTH_REQUIRED", "云端智能体登录已失效或未就绪，请重新登录后再试":
+            text("云端智能体登录已失效或未就绪，请重新登录后再试。", "Sign in to the cloud agent again, then retry.")
+        case "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员":
+            text("云端智能体未安装或无法启动，请切换智能体或联系管理员。", "The cloud agent can’t start. Switch agents or contact your administrator.")
+        case "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型":
+            text("当前模型不可用，请在云端模型设置中切换模型。", "This model is unavailable. Choose another in cloud model settings.")
+        case "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请检查账号额度或切换模型":
+            text("当前模型额度不足，请检查账号额度或切换模型。", "Model quota exhausted. Check your account quota or switch models.")
+        default: nil
+        }
+    }
+
     func message(_ error: Error) -> String {
         if case SkiffError.http(_, let reason) = error {
+            if let hint = cliHint(reason) { return hint }
             if reason.hasPrefix("SECRETARY_PROTECTED") {
                 return text("艾拉不可删除。", "Ella cannot be deleted.")
             }
@@ -160,6 +175,8 @@ final class Preferences: ObservableObject {
                 return text("设备名称最多 60 个字符，不能含换行或控制字符。", "Device names can have at most 60 characters and no line breaks or control characters.")
             }
             switch reason {
+            case "SESSION_ID_CONFLICT": return text("原会话已被占用，请在新会话中重新发送。", "This conversation ID is in use. Send again in the new conversation.")
+            case "INTENT_CONFLICT", "INTENT_CANCELED": return text("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
             case "device not found": return text("该设备已不存在。", "This device no longer exists.")
             case "invalid connector name": return text("请填写不超过 120 字的连接器名称。", "Enter a connector name of at most 120 characters.")
             case "invalid inbound_secret", "secret must contain 8–512 non-control characters": return text("密钥须为 8–512 个字符，首尾不能有空白。", "Use 8–512 characters without surrounding whitespace.")

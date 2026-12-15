@@ -3,6 +3,10 @@ import CryptoKit
 import Security
 import UIKit
 
+enum ChatRecovery {
+    @TaskLocal static var reading = false
+}
+
 enum SkiffError: Error, Equatable {
     case invalidGateway, invalidResponse, invalidCallback, noChallenge, expired, storage, invalidInput, invalidNodeAlias
     case workspaceActionExpired, ellaUnavailable
@@ -298,7 +302,8 @@ struct HTTPClient {
         if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
-        if path.hasSuffix("/chat") { req.timeoutInterval = 660 }
+        if path.hasSuffix("/chat") { req.timeoutInterval = 15 }
+        if ChatRecovery.reading { req.timeoutInterval = 5 }
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
@@ -324,6 +329,10 @@ struct HTTPClient {
             if url.path.hasPrefix("/api/v1/cloud/"), !cloudUpload, http.statusCode != 401 {
                 // Never pass login endpoint diagnostics or user input into a presentable error.
                 throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
+            }
+            if path.hasSuffix("/chat"), let messageID = failure?.message_id, !messageID.isEmpty {
+                throw SkiffError.persistedMessageFailure(http.statusCode, failure?.code ?? failure?.error ?? "",
+                                                        sessionID: failure?.session_id ?? "", messageID: messageID)
             }
             if failure?.code == CloudFailure.setupRequired.rawValue { throw CloudFailure.setupRequired }
             if http.statusCode == 409, failure?.status == "expired" { throw SkiffError.workspaceActionExpired }

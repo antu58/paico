@@ -273,10 +273,6 @@ extension AppState {
                 uploadErrors[sessionID] = preferences.text("已取消文件上传。", "File upload canceled.")
             }
             attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id }
-            sendIntents.removeValue(forKey: sessionID)
-            if let draft = newChatDraft(for: sessionID) {
-                newChatDrafts[draft.storageKey]?.clientMessageId = UUID().uuidString.lowercased()
-            }
             return
         }
         await perform {
