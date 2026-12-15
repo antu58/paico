@@ -337,7 +337,7 @@ final class PreviewRepository: WorkspaceRepository {
         return (open + state.workspace.projectTaskHistory.values.flatMap { $0 }).filter(filter.includes)
     }
 
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String) async throws -> ProjectTask {
+    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String) async throws -> ProjectTask {
         let project = state.workspace.projects.first { $0.id == projectID }
         if projectID != nil && project == nil {
             throw SkiffError.http(404, "project not found")
@@ -346,7 +346,7 @@ final class PreviewRepository: WorkspaceRepository {
         let now = Conversation.now()
         let task = ProjectTask(id: UUID().uuidString, project_id: projectID, project_code: project?.code,
                                project_name: project?.name, title: cleanTitle, description: cleanDescription,
-                               status: "planned", created_at: now, updated_at: now,
+                               status: status, created_at: now, updated_at: now,
                                code: String(format: "T-%03d", previewTaskSequence))
         state.applyProjectTaskMutation(task)
         return task
@@ -377,8 +377,8 @@ final class PreviewRepository: WorkspaceRepository {
         try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "doing", title: nil, summary: summary)
     }
 
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String) async throws {
-        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: nil, title: cleanTitle, summary: cleanSummary)
+    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, status: String?) async throws {
+        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: status, title: cleanTitle, summary: cleanSummary)
     }
 
     func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws {

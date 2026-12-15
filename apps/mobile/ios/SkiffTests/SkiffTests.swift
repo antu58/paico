@@ -1994,7 +1994,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(app.pendingNotifications, [notice])
         await app.dismissNotification(notice)
         XCTAssertFalse(app.hasPendingNotifications)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.me))
         XCTAssertFalse(Area.tabletAreas.contains(.search))
         XCTAssertEqual(TabletUserMenu.Destination.settings.id, "settings")
@@ -2051,7 +2051,7 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(app.workspace.activeScheduleCount, 1)
         XCTAssertNotEqual(active.creator_bot_id, active.executor_bot_id)
         XCTAssertFalse(paused.last_error.isEmpty)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertTrue(Area.tabletAreas.contains(.schedules))
         let stop = await app.setScheduleEnabled(active.id, enabled: false)
         XCTAssertTrue(stop)
@@ -3058,7 +3058,7 @@ final class SkiffTests: XCTestCase {
         await app.restore()
         XCTAssertEqual(app.pendingNotifications, [notice])
         XCTAssertTrue(app.hasPendingNotifications)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         await app.refreshNotifications()
         await app.retryNotification(notice)
         XCTAssertEqual(app.pendingNotificationActions, [notice.id])
@@ -8231,7 +8231,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let expected = RuntimeActivity(running: true, active_turn: true, running_workers: 2, active_collaborations: 1,
                                        pending_receipts: 3, queued_messages: 4)
         XCTAssertEqual(event.payload.runtime_activity, expected)
-        XCTAssertEqual(expected.label(chinese: true), "派派回复中 · 2 个设备任务运行中 · 协作处理中 · 待处理回执 · 消息排队中")
+        XCTAssertEqual(expected.label(chinese: true), "派派回复中 · 2 个设备任务运行中 · 协作处理中 · 等待结果 · 消息排队中")
         let legacy = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(["id": "s", "bot_id": "b", "status": "running"]))
         XCTAssertNil(legacy.runtime_activity)
     }
@@ -8682,7 +8682,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
 final class NavigationIconTests: XCTestCase {
     @MainActor func testAllNavigationIconsLoadAsVectorTemplatesFromMainBundle() throws {
         let expected: [Area: NavigationIcon] = [
-            .bots: .chats, .projects: .projects, .skills: .skills, .nodes: .devices,
+            .bots: .chats, .tasks: .tasks, .projects: .projects, .skills: .skills, .nodes: .devices,
             .search: .search, .schedules: .schedules, .me: .me
         ]
         XCTAssertEqual(Set(expected.keys), Set(Area.allCases))
@@ -8699,15 +8699,18 @@ final class NavigationIconTests: XCTestCase {
 
 final class GlobalSearchTests: XCTestCase {
     @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
-        XCTAssertEqual(Area.phoneTabs, [.bots, .projects, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.search))
+        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .projects, .skills, .nodes, .schedules])
+        XCTAssertEqual(ProjectTaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
+        XCTAssertTrue(ProjectTaskFilter.needsYou.includes(ProjectTask(id: "legacy", project_id: nil, title: "Legacy", status: "blocked")))
         XCTAssertEqual(Area.search.icon, .search)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         prefs.language = .zh
-        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "项目", "设备", "搜索", "我的"])
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "任务", "设备", "搜索", "我的"])
         prefs.language = .en
-        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Projects", "Devices", "Search", "Me"])
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Tasks", "Devices", "Search", "Me"])
     }
 
     func testUnicodeScalarOffsetsAndDefensiveFallback() throws {
@@ -9471,9 +9474,9 @@ final class ProjectTaskCodesTests: XCTestCase {
         let cancelNew = await app.cancelProjectTask(created.id)
         XCTAssertNil(cancelNew)
         await app.refresh()
-        let createAgain = await app.createProjectTask("preview-project", title: "Second", description: "")
+        let createAgain = await app.createProjectTask(nil, title: "Second", description: "", status: "todo")
         XCTAssertNil(createAgain)
-        XCTAssertTrue(app.workspace.tasks?.contains(where: { $0.code == "T-012" }) == true)
+        XCTAssertTrue(app.workspace.personalTasks.contains { $0.code == "T-012" && $0.status == "todo" })
         let old = try XCTUnwrap(app.workspace.projectTaskHistory["preview-independent"]?.first(where: { $0.code == "T-005" }))
         let reopenError = await app.reopenProjectTask(old.id)
         XCTAssertNil(reopenError)

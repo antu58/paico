@@ -58,16 +58,15 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
     var newProject by rememberSaveable { mutableStateOf(false) }
     var newGroup by rememberSaveable { mutableStateOf(false) }
     var createMenu by remember { mutableStateOf(false) }
-    var showingTasks by rememberSaveable { mutableStateOf(false) }
-    var creatingTask by rememberSaveable { mutableStateOf(false) }
-    if (creatingTask) NewPlanDialog(model, null) { creatingTask = false }
+    var origin by rememberSaveable { mutableStateOf<Page?>(null) }
     val selectionKey = selected
     val project = model.workspace.projects.find { "p:" + it.id == selectionKey }
     val group = model.workspace.groups.find { "g:" + it.id == selectionKey }
     val navigation = model.projectNavigation
     LaunchedEffect(navigation) {
         navigation?.let { (id, kind) ->
-            showingTasks = false
+            origin = model.projectOrigin
+            model.projectOrigin = null
             val parentId = if (kind == "project") model.workspace.projects.find { it.id == id }?.group_id else null
             backGroup = parentId?.takeIf { selected == "g:$it" }.orEmpty()
             selected = if (kind == "project_group") "g:$id" else "p:$id"
@@ -75,6 +74,13 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
         }
     }
     fun goBack() {
+        origin?.let {
+            selected = ""
+            backGroup = ""
+            origin = null
+            model.page = it
+            return
+        }
         selected = backGroup.takeIf { selected.startsWith("p:") && model.workspace.groups.any { g -> g.id == it } }
             ?.let { "g:$it" }.orEmpty()
         backGroup = ""
@@ -82,22 +88,14 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
     LaunchedEffect(selectionKey, project, group) {
         if (selected == selectionKey && selectionKey.isNotBlank() && project == null && group == null) goBack()
     }
-    ReportDetailVisibility(project != null || group != null || showingTasks)
-    BackHandler(project != null || group != null || showingTasks) {
-        if (showingTasks) showingTasks = false else goBack()
-    }
-    if (showingTasks) {
-        AllProjectTasksScreen(model) { showingTasks = false }
-    } else if (project == null && group == null) {
+    ReportDetailVisibility(project != null || group != null)
+    BackHandler(project != null || group != null) { goBack() }
+    if (project == null && group == null) {
         val tiles = model.workspace.groups.map { it.tile() }.newestFirst() +
             model.workspace.standaloneProjects.map { it.tile() }.newestFirst()
         Column(Modifier.fillMaxSize().background(linear.canvas)) {
-            PageTopBar(model, pageTitle(model, Page.Projects)) {
+            PageTopBar(model, pageTitle(model, Page.Projects), back = if (wide) null else ({ model.page = Page.Me })) {
                 if (wide) {
-                    ProjectTasksEntry(model) { showingTasks = true }
-                    LinearIconAction("+", model.t("新建个人任务", "New personal task"), enabled = !model.busy) {
-                        creatingTask = true
-                    }
                     TextButton(onClick = { newGroup = true }, enabled = !model.busy) {
                         Text(model.t("新建项目组", "New group"))
                     }
@@ -105,7 +103,6 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                         Text(model.t("新建项目", "New project"))
                     }
                 } else {
-                    ProjectTasksEntry(model) { showingTasks = true }
                     Box {
                         LinearIconAction("+", model.t("新建", "Create")) { createMenu = true }
                         LinearDropdownMenu(expanded = createMenu, onDismissRequest = { createMenu = false }) {
@@ -114,8 +111,6 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                                 enabled = !model.busy,
                                 onClick = { createMenu = false; newProject = true }
                             )
-                            LinearDropdownItem(text = model.t("新建个人任务", "New personal task"), enabled = !model.busy,
-                                onClick = { createMenu = false; creatingTask = true })
                             LinearDropdownItem(
                                 text = model.t("新建项目组", "New group"),
                                 enabled = !model.busy,
@@ -125,8 +120,7 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                     }
                 }
             }
-            val personal = model.workspace.personalTasks
-            if (tiles.isEmpty() && personal.isEmpty()) {
+            if (tiles.isEmpty()) {
                 EmptyState(model.t("暂无项目", "No projects yet"), Modifier.weight(1f).testTag("project-list-empty"))
             } else {
                 LazyVerticalGrid(
@@ -139,15 +133,6 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
                     horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp)
                 ) {
-                    if (personal.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(model.t("个人任务", "Personal tasks"), Modifier.testTag("personal-tasks"),
-                                style = MaterialTheme.typography.titleSmall, color = linear.ink)
-                        }
-                        items(personal, key = { "personal-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { task ->
-                            ProjectTaskCard(model, task, linear.navigation, model::openSourceConversation)
-                        }
-                    }
                     items(tiles, key = { it.key }, span = { tile ->
                         GridItemSpan(if (tile.group) maxLineSpan else 1)
                     }) { tile ->
@@ -168,13 +153,6 @@ fun ProjectScreen(model: AppModel, wide: Boolean, windowWidth: Dp) {
     }
     if (newProject) NewProjectDialog(model, null) { newProject = false }
     if (newGroup) NewGroupDialog(model) { newGroup = false }
-}
-
-@Composable
-private fun ProjectTasksEntry(model: AppModel, open: () -> Unit) {
-    LinearTextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp).testTag("project-all-tasks")) {
-        Text(model.t("任务", "Tasks"), maxLines = 1)
-    }
 }
 
 @Composable

@@ -204,6 +204,7 @@ class MainActivity : ComponentActivity() {
 
 fun pageTitle(model: AppModel, page: Page) = when (page) {
     Page.Bots -> model.t("对话", "Chats")
+    Page.Tasks -> model.t("任务", "Tasks")
     Page.Projects -> model.t("项目", "Projects")
     Page.Skills -> model.t("技能", "Skills")
     Page.Nodes -> model.t("设备", "Devices")
@@ -232,6 +233,11 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
                 drawPath(path, tint, style = Stroke(stroke, join = StrokeJoin.Round, cap = StrokeCap.Round))
                 line(8f, 9.5f, 16f, 9.5f)
                 line(8f, 13f, 13f, 13f)
+            }
+            Page.Tasks -> {
+                drawCircle(tint, 9.3f * s, p(12f, 12f), style = Stroke(stroke))
+                line(8f, 12f, 11f, 15f)
+                line(11f, 15f, 16f, 9f)
             }
             Page.Projects -> {
                 val path = Path().apply {
@@ -278,8 +284,8 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
     }
 }
 
-internal val primaryPages = listOf(Page.Bots, Page.Projects, Page.Nodes, Page.Search, Page.Me)
-internal val railPages = listOf(Page.Bots, Page.Projects, Page.Nodes, Page.Skills, Page.Schedules, Page.Me)
+internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
+internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Projects, Page.Skills, Page.Nodes, Page.Schedules, Page.Me)
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
 
@@ -356,6 +362,7 @@ fun AppShell(model: AppModel) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
                                         Page.Bots -> BotScreen(model, wide)
+                                        Page.Tasks -> AllProjectTasksScreen(model)
                                         Page.Projects -> ProjectScreen(model, wide, windowWidth)
                                         Page.Skills -> SkillScreen(model, wide)
                                         Page.Nodes -> NodeScreen(model, wide)
@@ -428,7 +435,7 @@ private fun SkiffWebRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            listOf(Page.Bots, Page.Projects, Page.Nodes, Page.Skills, Page.Schedules).forEach { page ->
+            railPages.filterNot { it == Page.Me }.forEach { page ->
                 val selected = current == page
                 val title = pageTitle(model, page)
                 Box(
@@ -1008,7 +1015,7 @@ private fun AppearanceChoice(model: AppModel) {
 @Composable
 private fun MeEntry(model: AppModel, title: String, page: Page) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(LinearTokens.md)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
             .testTag("me-entry-${page.name}").clickable { model.page = page }
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1244,10 +1251,21 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 }
                 Panel {
                     Heading(model.t("扩展", "Extensions"))
+                    if (!wide) {
+                        MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)
+                        HorizontalDivider(color = linear.border)
+                    }
                     MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                     if (!wide) {
                         HorizontalDivider(color = linear.border)
                         MeEntry(model, pageTitle(model, Page.Schedules), Page.Schedules)
+                        HorizontalDivider(color = linear.border)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.notificationOpen = true },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            NotificationBell(model, compact = true)
+                            Text(model.t("通知中心", "Notifications"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            LinearChevronRight(color = linear.secondary, size = 14.dp)
+                        }
                     }
                 }
                 if (!wide) Panel {

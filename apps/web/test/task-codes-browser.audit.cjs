@@ -28,7 +28,8 @@ async function audit(browser, width, height, theme, lang) {
     };
     await page.goto(url);
     await page.locator(`html[data-theme=${theme}] [data-auth-state=signed-in]`).waitFor();
-    await button(page.locator(width<768?".mobile-nav":".rail"),zh?"项目":"Projects").click();
+    if(width<768) await button(page.locator(".mobile-nav"),zh?"我的":"Me").click();
+    await button(page.locator(width<768?".profile-page":".rail"),zh?"项目":"Projects").click();
     const drawer=page.locator(".project-drawer"), global=page.locator(".workspace-tasks");
     const card=(scope,n)=>scope.locator(`[data-task-code="T-00${n}"]`);
     const start=zh?"开始执行":"Start task", cancel=zh?"取消任务":"Cancel task";
@@ -39,10 +40,10 @@ async function audit(browser, width, height, theme, lang) {
     await button(card(drawer,6),start).click();
     await drawer.locator('[data-task-code="T-006"][data-status="doing"]').waitFor();
     await button(drawer,zh?"关闭":"Close").click();
-    await page.locator(".task-view-switch").click();
+    await button(page.locator(width<768?".mobile-nav":".rail"),zh?"任务":"Tasks").click();
     await global.locator('[data-task-code="T-006"][data-status="doing"]').waitFor();
     await shot("open");
-    await button(global,zh?"计划中":"Planned").click();
+    await button(global,zh?"待规划":"Backlog").click();
     const search=global.locator("input[type=search]");
     await search.fill("t-007");
     assert.equal(await global.locator(".task-code").count(),1);
@@ -56,7 +57,7 @@ async function audit(browser, width, height, theme, lang) {
     await button(page.locator("dialog.modal[open]"),cancel).click();
     await card(global,7).waitFor({state:"hidden"});
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem("skiff.preview.v2"))?.closed_project_tasks.some(t=>t.code==="T-007"&&t.status==="canceled"));
-    await button(global,zh?"历史":"History").click();
+    await button(global,zh?"已取消":"Canceled").click();
     await card(global,7).waitFor();
     await shot("history");
     await page.keyboard.press(process.platform==="darwin"?"Meta+k":"Control+k");
@@ -64,7 +65,7 @@ async function audit(browser, width, height, theme, lang) {
     await dialog.getByRole("combobox",{name:zh?"搜索工作台":"Search workspace"}).fill("t-007");
     await dialog.locator("[data-search-hit]").filter({hasText:"T-007"}).first().click();
     await drawer.locator('[data-task-code="T-007"][data-status="canceled"]').waitFor();
-    await button(drawer,zh?"新建计划":"New plan").click();
+    await button(drawer,zh?"新建任务":"New task").click();
     const modal=page.locator("dialog.modal[open]");
     await modal.locator("input").fill(zh?"检查历史记录":"Review history");
     await button(modal,zh?"创建":"Create").click();

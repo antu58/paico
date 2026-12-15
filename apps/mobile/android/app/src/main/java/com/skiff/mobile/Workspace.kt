@@ -253,15 +253,19 @@ internal val taskCodePattern = Regex("[Tt]-[0-9]+")
 internal data class ProjectTaskJump(val projectId: String, val taskId: String, val past: Boolean, val sequence: Long)
 internal enum class TaskFilter(val wire: String, val zh: String, val en: String) {
     Open("active", "未完成", "Open"),
-    InProgress("in_progress", "进行中 / 待处理", "In progress / pending"),
-    Planned("planned", "计划中", "Planned"),
+    NeedsYou("needs-you", "待你处理", "Needs You"),
+    Doing("doing", "进行中", "In Progress"),
+    Todo("todo", "待办", "Todo"),
+    Planned("planned", "待规划", "Backlog"),
     Done("done", "已完成", "Done"),
     Canceled("canceled", "已取消", "Canceled");
     fun includes(task: ProjectTask) = when (this) {
         Open -> task.active
-        InProgress -> task.inProgress
-        Planned -> task.planned
-        Done, Canceled -> task.status == wire
+        NeedsYou -> task.status == wire || task.status == "blocked"
+        else -> task.status == wire
+    }
+    companion object {
+        val activeGroups = listOf(NeedsYou, Doing, Todo, Planned)
     }
 }
 
@@ -707,7 +711,7 @@ data class RuntimeActivity(
         if (running_workers > 0) add(if (english) "$running_workers device task${if (running_workers == 1) "" else "s"} active"
             else "$running_workers 个设备任务运行中")
         if (active_collaborations > 0) add(if (english) "Collaborating" else "协作处理中")
-        if (pending_receipts > 0) add(if (english) "Results pending" else "待处理回执")
+        if (pending_receipts > 0) add(if (english) "Results pending" else "等待结果")
         if (queued_messages > 0) add(if (english) "Messages queued" else "消息排队中")
     }.joinToString(" · ")
 }

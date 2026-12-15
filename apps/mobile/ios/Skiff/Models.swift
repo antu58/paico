@@ -949,26 +949,21 @@ struct ProjectTask: Codable, Identifiable, Equatable {
 }
 
 enum ProjectTaskFilter: String, CaseIterable, Identifiable {
-    case open = "active", inProgress = "in_progress", planned, done, canceled
+    case open = "active", needsYou = "needs-you", doing, todo, planned, done, canceled
+    static let active: [Self] = [.needsYou, .doing, .todo, .planned]
     var id: String { rawValue }
     var isHistory: Bool { self == .done || self == .canceled }
 
     func includes(_ task: ProjectTask) -> Bool {
-        switch self {
-        case .open: task.isActive
-        case .inProgress: task.isInProgress
-        case .planned: task.isPlanned
-        case .done, .canceled: task.status == rawValue
-        }
+        if self == .open { return task.isActive }
+        if task.status == "blocked" { return self == .needsYou }
+        return task.status == rawValue
     }
+
     @MainActor func label(_ p: Preferences) -> String {
-        switch self {
-        case .open: p.text("未完成", "Open")
-        case .inProgress: p.text("进行中 / 待处理", "In progress / pending")
-        case .planned: p.text("计划中", "Planned")
-        case .done, .canceled: p.taskStatus(rawValue)
-        }
+        self == .open ? p.text("未完成", "Open") : p.taskStatus(rawValue)
     }
+
 }
 
 extension Array where Element == ProjectTask {
@@ -1611,7 +1606,7 @@ struct RuntimeActivity: Codable, Equatable {
                          "\(running_workers) device task\(running_workers == 1 ? "" : "s") active")
         }
         if active_collaborations > 0 { parts.append(chinese ? "协作处理中" : "Collaborating") }
-        if pending_receipts > 0 { parts.append(chinese ? "待处理回执" : "Results pending") }
+        if pending_receipts > 0 { parts.append(chinese ? "等待结果" : "Results pending") }
         if queued_messages > 0 { parts.append(chinese ? "消息排队中" : "Messages queued") }
         return parts.joined(separator: " · ")
     }

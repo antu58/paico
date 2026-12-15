@@ -452,10 +452,10 @@ export type Action =
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
   | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"project.node.relation"; project_id:string; node_id:string; relation_description:string }
-  | { type:"task.create"; project_id:string; title:string; description:string }
+  | { type:"task.create"; project_id:string|null; status?:"todo"|"planned"; title:string; description:string }
   | { type:"task.start"|"task.complete"|"task.cancel"; task_id:string }
   | { type:"task.reopen"; task_id:string; summary?:string }
-  | { type:"task.edit"; task_id:string; patch:{title:string;summary:string} | {project_id:string|null} }
+  | { type:"task.edit"; task_id:string; patch:{title:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
   | { type: "project.delete"; project_id: string }
   | {type:"group.bootstrap";data:GroupInput}
   | Required<DecisionRef> & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}

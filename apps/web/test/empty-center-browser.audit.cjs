@@ -181,7 +181,7 @@ async function run() {
           await dialog.locator(".modal-title .icon-button").click();
           if(mobile) await closeList();
 
-          await nav(t("项目","Projects"));
+          await openLibrary("项目","Projects");
           await check("projects",".projects-scroll",".projects-empty");
           await openLibrary("定时任务","Schedules");
           await check("schedules",".schedules-scroll",".schedules-empty",true);
@@ -206,7 +206,7 @@ async function run() {
 
           // Project/group detail sections stay compact rather than expanding the drawer.
           await patch({projects:[{project_id:"empty-project",code:"P-001",name:"Empty project",description:"",bot_ids:[],node_ids:[]}],groups:[{group_id:"empty-group",code:"PG-001",name:"Empty group",description:"",project_ids:[],direct_bot_ids:[]}]});
-          await nav(t("项目","Projects"));
+          await openLibrary("项目","Projects");
           for(const [name,card] of [["project-detail","Empty project"],["group-detail","Empty group"]]) {
             await loc(".project-card").filter({hasText:card}).click();
             const drawer=loc(".project-drawer");

@@ -1,0 +1,120 @@
+// Run against an isolated preview with Playwright on NODE_PATH.
+const assert = require("node:assert/strict");
+const { mkdirSync } = require("node:fs");
+const { join, resolve } = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { chromium, _electron } = require("playwright");
+const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../desktop/test/auth-session-harness.cjs");
+const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4287/";
+assert.equal(new URL(url).hostname, "127.0.0.1");
+const out = process.env.SKIFF_QA_DIR || "/tmp/paico-tasks-tab-review";
+mkdirSync(out, {recursive:true});
+
+async function audit(page, platform, theme, app) {
+  const phone = platform === "mobile";
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const shot = async scene => {
+    const path = join(out, [platform, scene, theme].join("-")+".png");
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(350);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    if (app && process.platform === "darwin") {
+      assert.equal((await page.locator(".workspace-titlebar").innerText()).trim(),"派派协作");
+      const id = await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getMediaSourceId().split(":")[1]);
+      try {
+        assert.match(id, /^[1-9]\d*$/);
+        execFileSync("screencapture", ["-x", "-o", "-l" + id, path]);
+        return;
+      } catch { console.warn("Window capture unavailable, saving Electron content",scene); }
+    }
+    await page.screenshot({path, animations:"disabled"});
+  };
+  await page.locator("[data-auth-state=signed-in]").waitFor();
+  await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
+  await page.evaluate(theme=>{
+    localStorage.setItem("skiff.theme", theme);
+    localStorage.setItem("skiff.language","zh");
+    const state = JSON.parse(localStorage.getItem("skiff.preview.v2"));
+    const personal = {id:"personal",code:"T-011",project_id:null,title:"确认本周会议安排",description:"",summary:"",status:"needs-you",
+      created_at:new Date().toISOString(),updated_at:new Date().toISOString(),activities:[]};
+    state.tasks.unshift(personal);
+    state.closed_project_tasks.push({...personal,id:"canceled",code:"T-012",title:"整理旧版发布说明",status:"canceled",closed_at:personal.created_at});
+    state.task_code_next = 13;
+    const base = state.projects.find(p=>p.project_id==="project-notes");
+    ["设计规范","发布日志","移动端体验","新手引导","用户研究"].forEach((name,i)=>{
+      state.projects.push({...base,project_id:"sample-"+i,code:"P-00"+(4+i),name,description:["维护配色和组件规范。","记录各版本的主要变化。","跟进手机和平板的适配。","优化首次使用体验。","整理访谈记录。"][i],created_at:"2025-12-01T00:00:00Z"});
+    });
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+  },theme);
+  await page.reload();
+  await page.locator("html[data-theme="+theme+"] [data-auth-state=signed-in]").waitFor();
+  const nav = page.locator(phone?".mobile-nav":".rail");
+  const labels = phone ? await nav.locator("button").allTextContents()
+    : await nav.locator(".rail-button:not(.search-rail-button)").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label")));
+  assert.deepEqual(labels,phone?["对话","任务","设备","搜索","我的"]:["对话","任务","项目","技能","设备","定时任务"]);
+  const button = (scope,name) => scope.getByRole("button",{name,exact:true});
+  await button(nav,"任务").click();
+  const list = page.locator(".workspace-tasks");
+  await list.locator('[data-task-id="personal"]').waitFor();
+  assert.deepEqual(await list.locator(".task-group > .project-task-label").allTextContents(),["待你处理","进行中","待办","待规划"]);
+  assert.equal(await list.locator('[data-status="blocked"].structured-task').count(),1);
+  await shot("tasks");
+  await list.locator(".task-project").first().click();
+  await page.locator(".project-drawer").waitFor();
+  await page.keyboard.press("Escape");
+  await list.locator('[data-task-id="personal"] .structured-task-link').click();
+  await page.locator("dialog.modal select").waitFor();
+  await page.keyboard.press("Escape");
+  for (const [scene,label] of [["doing","进行中"],["todo","待办"],["backlog","待规划"],["done","已完成"],["canceled","已取消"]]) {
+    await button(list,label).click();
+    await list.locator(".structured-task").first().waitFor();
+    if (!app) await shot(scene);
+  }
+  await button(page.locator(".projects-top"),"新建任务").click();
+  const form = page.locator("dialog.modal");
+  await form.locator("input").fill("核对周报");
+  await form.locator("select").first().selectOption("todo");
+  await form.locator("select").last().selectOption("project-web");
+  if (!app) await shot("create");
+  await button(form,"创建").click();
+  await button(list,"待办").click();
+  await list.locator(".structured-task").filter({hasText:"核对周报"}).locator(".task-project").waitFor();
+  if(phone) {
+    await button(nav,"我的").click();
+    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["项目","技能","定时任务","通知中心"]);
+    await shot("me");
+    await button(page.locator(".profile-page"),"项目").click();
+  } else await button(nav,"项目").click();
+  await page.locator(".projects-grid").waitFor();
+  assert.equal(await page.locator(".structured-task,.task-view-switch").count(),0);
+  await page.waitForFunction(()=>!document.querySelector('[role="status"]')?.textContent?.includes("已新建任务"));
+  await shot("projects");
+  assert.deepEqual(errors,[]);
+  console.log("PASS",platform,theme);
+}
+
+(async()=>{
+  const browser = await chromium.launch({channel:"chrome"});
+  try {
+    for (const theme of ["light","dark"]) for (const [name,width,height] of [["chrome",1440,900],["mobile",390,844]]) {
+      const page=await browser.newPage({viewport:{width,height},colorScheme:theme,reducedMotion:"reduce"});
+      try { await page.goto(url); await audit(page,name,theme); } finally { await page.close(); }
+    }
+  } finally { await browser.close(); }
+  for (const theme of ["light","dark"]) {
+    const profile = resolveDesktopTestUserData();
+    let app;
+    try {
+      app = await _electron.launch({executablePath:require("../../desktop/node_modules/electron"),
+        args:[resolve(__dirname,"../../desktop"),"--user-data-dir="+profile.userData,"--disable-gpu"],
+        env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
+      await assertDesktopUserData(app,profile.userData);
+      const page = await app.firstWindow();
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1440,900));
+      await audit(page,"electron",theme,app);
+    } finally { await app?.close(); profile.cleanup(); }
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;});

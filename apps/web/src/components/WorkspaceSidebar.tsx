@@ -28,6 +28,7 @@ import { DeviceIcon } from "./NodeActions";
 
 export type Page =
   | "bots"
+  | "tasks"
   | "projects"
   | "skills"
   | "nodes"

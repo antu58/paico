@@ -512,6 +512,9 @@ extension PreviewRepository {
             }
         }
         state.workspace.tasks = independentTasks + groupedTasks
+        if ProcessInfo.processInfo.arguments.contains("--preview-task-tabs") {
+            state.workspace.tasks?.insert(ProjectTask(id: "personal", project_id: nil, title: "确认本周会议安排", status: "needs-you", code: "T-008"), at: 0)
+        }
         state.workspace.activities = [independentUnlinked, groupedUnlinked]
 
         // Running worker linked to task-preview-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)

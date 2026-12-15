@@ -923,6 +923,7 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
       const plan=project.tasks!.find(t=>t.id==="task-preview-plan")!;
       plan.status="doing"; return Response.json(plan);
     }
+    if(path==="/api/v1/tasks")return Response.json({code:"T-012",status:"todo"},{status:201});
     if(path.endsWith("/projects/project-web/tasks"))return Response.json({code:"T-011",status:"planned"},{status:201});
     if(path.endsWith("/cancel")||path.endsWith("/complete")){
       project.tasks=project.tasks!.filter(t=>t.id!==path.split("/").at(-2));
@@ -965,6 +966,8 @@ it("uses dedicated workspace configuration, device purpose and durable task endp
   expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks/task-preview-plan/start",{}]);
   await api.mutate({type:"task.create",project_id:"project-web",title:"Later",description:"Details"});
   expect(writes.at(-1)).toEqual(["POST","/api/v1/projects/project-web/tasks",{title:"Later",description:"Details",status:"planned"}]);
+  await api.mutate({type:"task.create",project_id:null,title:"Check",description:"",status:"todo"});
+  expect(writes.at(-1)).toEqual(["POST","/api/v1/tasks",{title:"Check",description:"",status:"todo"}]);
   expect(writes.map(w=>(w as unknown[])[1])).not.toContain("/api/v1/workers/worker-stage2/cancel");
   expect(fetcher.mock.calls.some(([url])=>url.includes("domains=projects"))).toBe(true);
 });

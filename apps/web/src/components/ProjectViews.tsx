@@ -1,9 +1,9 @@
-import { ProjectSummary, ProjectTasks, UnassignedTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
+import { ProjectSummary, ProjectTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
 import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Ellipsis, Trash2, Folder, FolderPlus, ListTodo, LoaderCircle, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleHelp, Clock3, Ellipsis, Trash2, Folder, FolderPlus, LoaderCircle, Plus, X } from "lucide-react";
 import type { Bot, Node, Project, ProjectActiveTask, ProjectGroup, Workspace, MemberRelation, SkiffApi } from "../api/models";
 import { memberSummary } from "../api/bootstrap";
 import type { Mutate } from "./BotView";
@@ -74,29 +74,22 @@ export function ProjectsGrid({
   state,
   lang,
   openProject,
-  openTask,
-  historyRevision,
-  listWorkspaceTasks,
+  back,
   openGroup,
   newProject,
   newGroup,
   notificationEntry,
-  mutate,
 }: {
   state: Workspace;
   lang: Lang;
   openProject: (id: string) => void;
-  openTask: OpenTaskChat;
-  historyRevision: number;
-  listWorkspaceTasks: SkiffApi["listWorkspaceTasks"];
+  back?: () => void;
   openGroup: (id: string) => void;
   newProject: () => void;
   newGroup: () => void;
   notificationEntry?: React.ReactNode;
-  mutate: Mutate;
 }) {
   const zh = lang === "zh";
-  const [showTasks,setShowTasks]=useState(false);
   const newest = (a: Project | ProjectGroup, b: Project | ProjectGroup) =>
     (b.created_at || "").localeCompare(a.created_at || "");
   const groups = [...state.groups].sort(newest);
@@ -104,25 +97,20 @@ export function ProjectsGrid({
   return (
     <div className="projects-page">
       <header className="projects-top workspace-page-header">
-        <h1 className="workspace-page-title">{showTasks?(zh?"任务":"Tasks"):(zh?"项目":"Projects")}</h1>
+        {back && <button className="icon-button" aria-label={zh?"返回":"Back"} onClick={back}><ArrowLeft size={18}/></button>}
+        <h1 className="workspace-page-title">{zh?"项目":"Projects"}</h1>
         <div className="actions">
-          <button className="secondary task-view-switch" onClick={()=>setShowTasks(!showTasks)}
-            aria-label={showTasks?(zh?"项目视图":"Project view"):(zh?"任务视图":"Task view")}>
-            {showTasks?<Folder size={15}/>:<ListTodo size={15}/>}<span>{showTasks?(zh?"项目":"Projects"):(zh?"任务":"Tasks")}</span>
-          </button>
-          {!showTasks&&<><button className="secondary new-group" onClick={newGroup} aria-label={zh ? "新建项目组" : "New Group"}>
+          <button className="secondary new-group" onClick={newGroup} aria-label={zh ? "新建项目组" : "New Group"}>
             <FolderPlus size={17} /><span>{zh ? "新建项目组" : "New Group"}</span>
           </button>
           <button className="primary" onClick={newProject}>
             <Plus size={15} />
             {zh ? "新建项目" : "New Project"}
-          </button></>}
+          </button>
           {notificationEntry}
         </div>
       </header>
-      <div className="projects-scroll" key={String(showTasks)}>
-        {showTasks?<WorkspaceTasks listWorkspaceTasks={listWorkspaceTasks} historyRevision={historyRevision} state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
-        <UnassignedTasks state={state} lang={lang} mutate={mutate} openTask={openTask}/>
+      <div className="projects-scroll">
         {groups.length > 0 && <div className="project-groups">
           {groups.map(group => (
             <article key={group.group_id} className="project-card group-card">
@@ -162,7 +150,6 @@ export function ProjectsGrid({
             {zh ? "还没有项目" : "No projects yet"}
           </p>
         )}
-        </>}
       </div>
     </div>
   );

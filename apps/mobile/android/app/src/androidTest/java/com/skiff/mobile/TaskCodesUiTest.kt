@@ -12,6 +12,57 @@ class TaskCodesUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun taskTabs() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        fun tag(id: String) = compose.onNodeWithTag(id, useUnmergedTree = true)
+        fun shot(scene: String, theme: Appearance) {
+            compose.waitForIdle()
+            captureUxScreenshot("$scene-${theme.name}")
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh) }
+        compose.startPostLoginFlow {
+            compose.runOnIdle { model.enterPreview(PreviewEndpoint(false).apply { seedApprovals() }) }
+        }
+        compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
+        val wide = compose.activity.resources.configuration.screenWidthDp >= 768
+        val tabs = if (wide) listOf("Bots", "Tasks", "Projects", "Skills", "Nodes", "Schedules")
+            else listOf("Bots", "Tasks", "Nodes", "Search", "Me")
+        val prefix = if (wide) "rail-" else "nav-"
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            val positions = tabs.map {
+                val b = tag(prefix + it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                if (wide) b.top else b.left
+            }
+            assertEquals(positions.sorted(), positions)
+            tag(prefix + "Tasks").performClick()
+            tag("structured-task-personal").assertIsDisplayed()
+            shot("tasks", theme)
+            tag("tasks-filter").performClick()
+            shot("filter", theme)
+            tag("tasks-filter-planned").performClick()
+            tag("tasks-result-task-preview-plan").assertIsDisplayed()
+            shot("backlog", theme)
+            tag("tasks-filter").performClick()
+            tag("tasks-filter-active").performClick()
+            if (wide) tag("rail-Projects").performClick() else {
+                tag("nav-Me").performClick()
+                tag("me-entry-Projects").performScrollTo().assertIsDisplayed()
+                shot("me", theme)
+                tag("me-entry-Projects").performClick()
+            }
+            tag("structured-task-personal").assertDoesNotExist()
+            tag("project-tile-p-3").assertIsDisplayed()
+            shot("projects", theme)
+            tag("project-tile-p-3").performClick()
+            tag("project-info-tab").assertIsDisplayed()
+            shot("detail", theme)
+            compose.onNodeWithContentDescription("返回").performClick()
+            if (!wide) compose.onNodeWithContentDescription("返回").performClick()
+        }
+    }
+
     @Test fun chineseLight() = verify(Language.zh, Appearance.light)
     @Test fun chineseDark() = verify(Language.zh, Appearance.dark)
     @Test fun englishLight() = verify(Language.en, Appearance.light)
@@ -52,7 +103,7 @@ class TaskCodesUiTest {
         tag(start).assertDoesNotExist()
 
         back()
-        tag("project-all-tasks").performClick()
+        compose.runOnIdle { model.page = Page.Tasks }
         tag("tasks-filter").performClick()
         tag("tasks-filter-planned").performClick()
         tag("tasks-query").performTextInput("t-007")

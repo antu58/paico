@@ -19,7 +19,8 @@ async function audit(page,platform,theme,lang,width,height){
   await page.locator("[data-auth-state=signed-in]").waitFor();
   await page.locator(`html[data-theme=${theme}]`).waitFor();
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
-  await page.locator(width<768?".mobile-nav":".rail").getByRole("button",{name:t("项目","Projects"),exact:true}).click();
+  if(width<768) await page.locator(".mobile-nav button").last().click();
+  await page.locator(width<768?".profile-page":".rail").getByRole("button",{name:t("项目","Projects"),exact:true}).click();
   const grid=page.locator(".projects-grid"),project=grid.locator(".project-card").filter({has:page.getByRole("button",{name:"PaiCo Web",exact:true})});
   const drawer=page.locator(".project-drawer"),card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
   const history=scope=>scope.getByRole("button",{name:t("历史任务","Past tasks"),exact:true});
@@ -49,8 +50,8 @@ async function audit(page,platform,theme,lang,width,height){
   await project.getByRole("button",{name:"PaiCo Web",exact:true}).click();
   await drawer.waitFor();
   await status(drawer,done,"doing");
-  // An active task must expose exactly the existing three actions.
-  actions=await menu(drawer,canceled);assert.equal(await actions.locator("button").count(),3);assert.equal(await reopen(actions).count(),0);
+  // Active tasks also support changing their project.
+  actions=await menu(drawer,canceled);assert.equal(await actions.locator("button").count(),4);assert.equal(await reopen(actions).count(),0);
   await actions.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   await page.locator("dialog.modal[open]").getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   await card(drawer,canceled).waitFor({state:"hidden"});
@@ -67,7 +68,7 @@ async function audit(page,platform,theme,lang,width,height){
   await card(drawer,canceled).scrollIntoViewIfNeeded();
   await shot("03-reopened");
   assert.equal(await card(project,canceled).count(),0);
-  assert.ok((await project.locator(".project-summary").innerText()).includes(t("进行中","In progress")));
+  assert.ok((await project.locator(".project-summary").innerText()).includes(t("进行中","In Progress")));
   assert.deepEqual(errors,[]);
   results.push({platform,theme,lang,width,height,ok:true});console.log("PASS",prefix);
 }

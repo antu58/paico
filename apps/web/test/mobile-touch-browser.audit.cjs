@@ -91,7 +91,7 @@ async function audit(page, width, lang, theme) {
   await nav(t("我的","Me"));
   const rows = loc(".profile-card button");
   await check("me",rows);
-  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["账号中心","设置","技能","定时任务","退出登录"]:["Account Center","Settings","Skills","Schedules","Sign out"]);
+  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["账号中心","设置","项目","技能","定时任务","通知中心","退出登录"]:["Account Center","Settings","Projects","Skills","Schedules","Notifications","Sign out"]);
   assert(result.targets.me.every(box => box.h===48));
   await shot("me",".profile-page,.profile-card");
   await rows.first().tap();
@@ -140,7 +140,8 @@ async function audit(page, width, lang, theme) {
   await shot("filtered",searchBounds);
   await loc(".search-input-row button").tap();
 
-  await nav(t("项目","Projects"));
+  await nav(t("我的","Me"));
+  await page.locator(".profile-link").first().tap();
   const bounds = ".projects-top,.projects-scroll,.projects-grid,.structured-tasks,.structured-task-head,.task-filters";
   await loc(".project-card").first().waitFor();
   await shot("projects",bounds);
@@ -154,7 +155,7 @@ async function audit(page, width, lang, theme) {
   assert.equal(await history.getAttribute("aria-expanded"),"true");
   await history.tap();
   await loc(".project-drawer .project-drawer-meta > button:last-child").tap();
-  await loc(".task-view-switch").tap();
+  await nav(t("任务","Tasks"));
   await loc(".workspace-tasks .task-project").first().waitFor();
   await shot("tasks",bounds);
   await check("tasks.filter",loc(".task-filters button"));

@@ -179,6 +179,7 @@ struct ProjectEditor: View {
     @State private var baseline: Project?
     @State private var relations: [MemberRelation] = []
     @State private var confirmDelete = false
+    @State private var creatingTask = false
     @State private var upgrade = false
     @State private var showPreview = false
 
@@ -222,7 +223,14 @@ struct ProjectEditor: View {
         .accessibilityIdentifier("skiff-project-detail-code-" + project.id)
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $creatingTask) { NewProjectPlanView(projectID: project.id) }
         .toolbar {
+            if !info {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(p.text("新建任务", "New task"), systemImage: "plus") { creatingTask = true }
+                        .accessibilityIdentifier("skiff-new-plan-" + project.id)
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 if info {
                     SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {

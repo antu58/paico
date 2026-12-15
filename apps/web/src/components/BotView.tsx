@@ -135,8 +135,8 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   </div>;
 }
 export const itemLabels = {
-  planned: "计划中",
-  "needs-you": "待你确认",
+  planned: "待规划",
+  "needs-you": "待你处理",
   "in-progress": "进行中",
   completed: "已完成",
   cancelled: "已取消",
@@ -231,7 +231,7 @@ export function ItemCard({
         </span>
         <div>
           <strong>{item.code&&<code className="task-code">{item.code}</code>} {item.title}</strong>
-          <small>{lang==="zh"?itemLabels[item.status]:({planned:"Planned","needs-you":"Needs you","in-progress":"In progress",completed:"Done",cancelled:"Canceled"})[item.status]}</small>
+          <small>{lang==="zh"?itemLabels[item.status]:({planned:"Backlog","needs-you":"Needs You","in-progress":"In Progress",completed:"Done",cancelled:"Canceled"})[item.status]}</small>
         </div>
       </div>
       <p>{item.description}</p>
@@ -522,7 +522,7 @@ export function BotView({
     activity.active_turn && (zh ? "派派回复中" : "Pai is replying"),
     activity.running_workers > 0 && (zh ? `${activity.running_workers} 个设备任务运行中` : `${activity.running_workers} device task${activity.running_workers === 1 ? "" : "s"} active`),
     activity.active_collaborations > 0 && (zh ? "协作处理中" : "Collaborating"),
-    activity.pending_receipts > 0 && (zh ? "待处理回执" : "Results pending"),
+    activity.pending_receipts > 0 && (zh ? "等待结果" : "Results pending"),
     activity.queued_messages > 0 && (zh ? "消息排队中" : "Messages queued"),
   ].filter(Boolean).join(" · ");
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));

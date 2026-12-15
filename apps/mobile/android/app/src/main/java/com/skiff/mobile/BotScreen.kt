@@ -1653,14 +1653,13 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
 }
 
 fun statusText(model: AppModel, status: String) = when (status) {
-    "needs-you", "waiting_user" -> model.t("待你确认", "Needs you")
-    "todo" -> model.t("待办", "To do")
-    "doing", "running" -> model.t("进行中", "In progress")
-    "blocked" -> model.t("阻塞", "Blocked")
-    "done", "succeeded", "completed" -> model.t("已完成", "Completed")
+    "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled" -> projectTaskStatusLabel(model, status)
+    "waiting_user" -> projectTaskStatusLabel(model, "needs-you")
+    "running" -> model.t("进行中", "In Progress")
+    "succeeded", "completed" -> model.t("已完成", "Completed")
     "queued" -> model.t("排队中", "Queued")
     "failed" -> model.t("失败", "Failed")
-    "cancelled", "canceled" -> model.t("已取消", "Canceled")
+    "cancelled" -> model.t("已取消", "Canceled")
     "connected" -> model.t("已连接", "Connected")
     "configured" -> model.t("已配置", "Configured")
     "disabled" -> model.t("已禁用", "Disabled")
