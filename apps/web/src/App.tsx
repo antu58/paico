@@ -47,7 +47,7 @@ import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { AccountCenter } from "./components/AccountCenter";
 import { isReadyAgent } from "./api/agentModels";
-import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
+import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
@@ -257,7 +257,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   }, [state?.account?.user_id]);
   const [settingsTab,setSettingsTab]=useState<SettingsTab>();
-  const [accountProfile,setAccountProfile]=useState<{name:string;email?:string}>();
+  const [accountProfile,setAccountProfile]=useState<{name:string;email?:string;phone?:string}>();
   const userAvatarUrl = useUserAvatar(state?.account?.user_id, state?.profile, api.readUserAvatar);
   const [documentVisible, setDocumentVisible] = useState(
     () => !document.hidden,
@@ -1751,7 +1751,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
     <ChevronRight size={16} aria-hidden="true"/>
   </button>;
-  const accountOptions = (includeLogout: boolean) => (
+  const accountOptions = (
     <>
       <div className="account-identity">
         <UserAvatar
@@ -1769,12 +1769,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <UserRound size={16} strokeWidth={1.5}/>
           {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
         </button>
-        {includeLogout && engineEntry}
+        {engineEntry}
         <button onClick={()=>openSettings()}>
           <Settings2 size={16} strokeWidth={1.5}/>
           {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
         </button>
-        {includeLogout && <><div className="menu-divider" />{logoutButton}</>}
+        <div className="menu-divider" />{logoutButton}
       </div>
     </>
   );
@@ -1815,7 +1815,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </button>
       </div>
     </>);
-  const accountDialog = accountCenterOpen && <AccountCenter mobile={mobile} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
+  const profileProps = {
+    lang, preview: api.mode === "preview", language, setLanguage, theme, setTheme,
+    account: state.account, accountName: accountProfile?.name ?? state.account.name,
+    accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
+    avatarUrl: userAvatarUrl, offline: state.offline, nodes: state.nodes,
+    uploadTarget: state.default_upload_node_id,
+    setUploadTarget: (node_id: string) => mutate({type:"account.upload-target",node_id},()=>{}),
+    close: () => setSettingsTab(undefined),
+    openAccount: () => setAccountCenterOpen(true),
+  };
+  const accountDialog = accountCenterOpen && <AccountCenter account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   if (showCloudSetup && state.cloud_setup) return <>
     {accountDialog}
     <CloudOnboarding key={cloudUser} theme={resolvedTheme} client={api} lang={lang} setup={state.cloud_setup} revision={cloudCatalogRevision} offline={state.offline}
@@ -1964,17 +1974,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         }}
         back={mobile ? () => switchPage("profile") : undefined} notificationEntry={mobileNotification} />
     ) : (
-      <div className="profile-page">
+      <div className="profile-page profile-canvas">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
-        <div className="profile-card">{accountOptions(false)}</div>
+        <ProfileHero {...profileProps}/>
         {engineEntry}
-        <h2 className="project-task-label">{lang==="zh"?"扩展":"Extensions"}</h2>
+        <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
             .filter((n) => ["projects", "skills", "schedules"].includes(n.id))
             .map((n) => (
               <button
-                className="profile-link"
+                className="profile-link profile-item"
                 key={n.id}
                 onClick={() => {
                   switchPage(n.id);
@@ -1987,10 +1997,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               </button>
             ))}
         </div>
-        <div className="profile-card account-options">{logoutButton}</div>
-        <p className="muted small">
-          {lang === "zh" ? "派派协作" : "PaiCo"}{api.mode === "preview" ? (lang === "zh" ? " · 本地预览" : " · Local preview") : ""}
-        </p>
+        <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
+        <ProfilePreferences {...profileProps}/>
+        <h2 className="profile-label">{lang==="zh"?"关于":"About"}</h2>
+        <ProfileAbout lang={lang}/>
+        {(api.mode === "preview" || desktop?.isDesktop) && <button className="profile-item profile-card" onClick={()=>openSettings("device")}>
+          <Settings2/>{lang==="zh"?"本机设备":"Local Device"}<ChevronRight size={17}/>
+        </button>}
+        <div className="profile-card profile-signout">{logoutButton}</div>
       </div>
     );
   const listSidebar = (
@@ -2078,7 +2092,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 label="用户菜单"
                 close={() => setAccountPinned(false)}
               >
-                {accountOptions(true)}
+                {accountOptions}
               </Popover>
             )}
           </div>
@@ -2199,7 +2213,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
             </Empty>}
       </Modal>}
-      {settingsTab && !engineOpen && <SettingsDialog engineEntry={mobile ? undefined : engineEntry} uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
+      {settingsTab && !engineOpen && !accountCenterOpen && <SettingsDialog {...profileProps} engineEntry={engineEntry} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </>);

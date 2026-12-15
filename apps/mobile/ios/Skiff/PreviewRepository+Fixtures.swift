@@ -52,6 +52,21 @@ extension PreviewRepository {
         var initialWorkspace = Workspace.preview(chinese: state.preferences.chinese)
         #if DEBUG
         let cloudArgs = ProcessInfo.processInfo.arguments
+        if cloudArgs.contains("--preview-profile") {
+            let sample = IdentityPerson(id: "preview", name: "林峰", email: "linfeng@example.com", email_verified: true,
+                                        phone: "138****8820", phone_verified: true)
+            previewIdentity = PreviewAccountAPI(sample: sample)
+            initialWorkspace.account?.name = sample.name
+            initialWorkspace.account?.email = sample.email
+            let bytes = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100)).pngData { context in
+                UIColor.systemIndigo.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+                ("林" as NSString).draw(at: CGPoint(x: 30, y: 21), withAttributes: [.font: UIFont.systemFont(ofSize: 40, weight: .semibold), .foregroundColor: UIColor.white])
+            }
+            let sha = UserAvatarCache.sha256Hex(bytes)
+            previewUserAvatarBytes[sha] = bytes
+            initialWorkspace.profile = UserProfile(user_id: sample.id, avatar_url: "/api/v1/users/preview/avatar/\(sha)", avatar_sha256: sha)
+        }
         if cloudArgs.contains("--preview-space-10gb"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud),
            var usage = initialWorkspace.account?.cloud_storage {
             usage.quota_bytes = 10 * 1024 * 1024 * 1024

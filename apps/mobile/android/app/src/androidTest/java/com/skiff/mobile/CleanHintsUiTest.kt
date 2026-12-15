@@ -105,22 +105,22 @@ class CleanHintsUiTest {
             compose.onNodeWithText("设备信息").assertIsDisplayed()
             capture(theme, "node-detail")
             compose.runOnIdle { model.page = Page.Me }
-            compose.onNodeWithText("语言: 简体中文").assertIsDisplayed()
-            val appearanceLabel = if (appearance == Appearance.dark) "深色" else "浅色"
-            compose.onNodeWithText("主题: $appearanceLabel").assertIsDisplayed()
+            compose.onNodeWithText("语言").assertIsDisplayed()
+            compose.onNodeWithText(if (appearance == Appearance.dark) "深色" else "浅色").assertIsDisplayed()
+            compose.onNodeWithText("外观").assertIsDisplayed()
             compose.onNodeWithText("服务器", substring = true).assertDoesNotExist()
             compose.onNodeWithText("OIDC Client ID").assertDoesNotExist()
             compose.onNodeWithText(model.gateway.transport).assertDoesNotExist()
             capture(theme, "settings")
-            compose.onNodeWithText("语言: 简体中文").performClick()
+            compose.onNodeWithText("语言").performClick()
             compose.onNodeWithText("English").performClick()
-            compose.onNodeWithText("Language: English").assertIsDisplayed()
+            compose.onNodeWithText("Language").assertIsDisplayed()
             compose.onNodeWithText("Server", substring = true).assertDoesNotExist()
-            compose.onNodeWithText("Language: English").performClick()
+            compose.onNodeWithText("Language").performClick()
             compose.onNodeWithText("简体中文").performClick()
-            compose.onNodeWithText("主题: $appearanceLabel").performClick()
+            compose.onNodeWithText("外观").performClick()
             compose.onNodeWithText("跟随系统").performClick()
-            compose.onNodeWithText("主题: 跟随系统").assertIsDisplayed()
+            compose.onNodeWithText("跟随系统").assertIsDisplayed()
             compose.runOnIdle { check(model.signedIn && model.preview) }
         }
         compose.runOnIdle { model.logout() }

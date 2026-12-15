@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import App from "../App";
-import { SettingsDialog } from "./SettingsDialog";
+import { AccountCenter } from "./AccountCenter";
 import { clearUserAvatarCache, UserAvatarError } from "../api/userAvatar";
 import type { SkiffApi, UserProfile, Workspace } from "../api/models";
 import type { WorkspaceEvent } from "../api/notifications";
@@ -95,7 +95,7 @@ function selectFile(input: HTMLInputElement, file: File) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-describe("SettingsDialog user avatar editor", () => {
+describe("AccountCenter user avatar editor", () => {
   it("supports upload, loading state, validation errors, and bilingual reset", async () => {
     const account = { user_id: "usr-1", name: "Alice", email: "alice@example.com" };
     let resolveUpload!: () => void;
@@ -118,16 +118,13 @@ describe("SettingsDialog user avatar editor", () => {
     ) => {
       await act(async () => {
         root.render(
-          <SettingsDialog
+          <AccountCenter
             lang={lang}
             preview={true}
             close={() => {}}
-            language={lang}
-            setLanguage={() => {}}
-            theme="dark"
-            setTheme={() => {}}
+            deleted={async () => {}}
             account={account}
-            profile={profile}
+            userProfile={profile}
             avatarUrl={avatarUrl}
             onUploadAvatar={onUpload}
             onDeleteAvatar={onDelete}
@@ -139,9 +136,9 @@ describe("SettingsDialog user avatar editor", () => {
     // Default state: shows initial, no reset button
     await renderDialog("en", { user_id: "usr-1", avatar_url: null, avatar_sha256: null, avatar_updated_at: null }, null);
     const dialog = document.querySelector("dialog[open]")!;
-    expect(dialog.querySelector(".settings-profile-card")?.textContent).toContain("Alice");
+    expect(dialog.querySelector(".account-name-row")?.textContent).toContain("Alice");
     expect(dialog.querySelector(".user-avatar-reset")).toBeNull();
-    expect(dialog.querySelector(".settings-profile-card img")).toBeNull();
+    expect(dialog.querySelector(".account-name-row img")).toBeNull();
 
     // Validation error on unsupported file
     const fileInput = dialog.querySelector<HTMLInputElement>("input.user-avatar-file-input")!;
@@ -155,7 +152,7 @@ describe("SettingsDialog user avatar editor", () => {
     await act(async () => {
       selectFile(fileInput, pngFile);
     });
-    expect(dialog.textContent).toContain("Uploading…");
+    expect(dialog.querySelector(".user-avatar-trigger")?.getAttribute("aria-label")).toBe("Uploading…");
     await act(async () => { resolveUpload(); });
 
     // Uploaded state (zh): displays blob image and Reset button
@@ -165,11 +162,12 @@ describe("SettingsDialog user avatar editor", () => {
       { user_id: "usr-1", avatar_url: `/api/v1/users/usr-1/avatar/${sha}`, avatar_sha256: sha, avatar_updated_at: "2026-12-10T10:00:00Z" },
       "blob:test-avatar-custom",
     );
-    const img = dialog.querySelector<HTMLImageElement>(".settings-profile-card img")!;
+    const img = dialog.querySelector<HTMLImageElement>(".account-name-row img")!;
     expect(img).toBeTruthy();
     expect(img.src).toBe("blob:test-avatar-custom");
+    await act(async () => dialog.querySelector<HTMLButtonElement>(".user-avatar-trigger")!.click());
     const resetBtn = dialog.querySelector<HTMLButtonElement>(".user-avatar-reset")!;
-    expect(resetBtn.textContent).toBe("恢复默认");
+    expect(resetBtn.textContent).toBe("恢复默认头像");
     await act(async () => resetBtn.click());
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
@@ -190,7 +188,10 @@ describe("App end-to-end user avatar synchronization", () => {
     await act(async () => settingsBtn.click());
     await flush();
 
-    const dialog = document.querySelector<HTMLDialogElement>("dialog.settings-dialog[open]")!;
+    const settings = document.querySelector<HTMLDialogElement>("dialog.settings-dialog[open]")!;
+    expect(settings.querySelector("input.user-avatar-file-input")).toBeNull();
+    await act(async () => settings.querySelector<HTMLButtonElement>(".profile-identity")!.click());
+    const dialog = document.querySelector<HTMLDialogElement>("dialog.profile-dialog[open]")!;
     const fileInput = dialog.querySelector<HTMLInputElement>("input.user-avatar-file-input")!;
     const pngFile = new File([makePngBytes(55)], "me.png", { type: "image/png" });
     await act(async () => {
@@ -198,11 +199,11 @@ describe("App end-to-end user avatar synchronization", () => {
     });
     await vi.waitFor(async () => {
       await flush();
-      expect(dialog.querySelector(".settings-profile-card img")).not.toBeNull();
+      expect(dialog.querySelector(".account-name-row img")).not.toBeNull();
     });
 
     // Custom avatar appears in Settings and rail button via blob: URL (never raw /api/v1/users/)
-    const settingsImg = dialog.querySelector<HTMLImageElement>(".settings-profile-card img");
+    const settingsImg = dialog.querySelector<HTMLImageElement>(".account-name-row img");
     const railImg = host.querySelector<HTMLImageElement>(".account-button img");
     expect(settingsImg?.src).toMatch(/^blob:/);
     expect(railImg?.src).toBe(settingsImg?.src);
@@ -211,10 +212,11 @@ describe("App end-to-end user avatar synchronization", () => {
     }
 
     // Reset to default -> returns to initial text everywhere
+    await act(async () => dialog.querySelector<HTMLButtonElement>(".user-avatar-trigger")!.click());
     const resetBtn = dialog.querySelector<HTMLButtonElement>(".user-avatar-reset")!;
     await act(async () => resetBtn.click());
     await flush();
-    expect(dialog.querySelector(".settings-profile-card img")).toBeNull();
+    expect(dialog.querySelector(".account-name-row img")).toBeNull();
     expect(host.querySelector(".account-button img")).toBeNull();
     expect(dialog.querySelector(".user-avatar-reset")).toBeNull();
   });

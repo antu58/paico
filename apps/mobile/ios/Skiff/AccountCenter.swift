@@ -182,7 +182,12 @@ enum AccountPATOperation: Equatable {
     private var change: (id: String, kind: String, action: String, target: String?, stage: String)?
     private var deletionContact: String?
 
-    init(hasPhone: Bool = true) {
+    init(hasPhone: Bool = true, sample: IdentityPerson? = nil) {
+        if let sample {
+            person = sample
+            tokens = []
+            return
+        }
         person = IdentityPerson(id: "preview", name: "Alex", email: "alex@example.com", email_verified: true,
                                 phone: hasPhone ? "+8613800000000" : nil, phone_verified: hasPhone)
     }
@@ -294,7 +299,7 @@ struct AccountCenterView: View {
                 }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .background(ProfileStyle.canvas.ignoresSafeArea())
         .task {
             guard model == nil else { return }
             let next = AccountCenterModel(request: { path, method, fields in
@@ -318,54 +323,53 @@ private struct AccountCenterForm: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 if let person = model.person {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("个人信息", "Personal information"))
-                        SkiffGroupedCard {
-                            HStack(spacing: 14) {
-                                UserAvatarView(
-                                    size: 48,
-                                    fallbackInitial: String(person.name.prefix(1)).uppercased(),
-                                    identifierPrefix: "skiff-account-avatar"
-                                )
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(p.text("头像", "Avatar"))
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(SkiffTheme.ink)
-                                    UserAvatarActionControls(identifierPrefix: "skiff-account-avatar")
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-
-                            SkiffHairlineDivider()
+                    ProfileGroup {
+                        let name = ProfileStyle.name(person.name, contact: person.email ?? person.phone ?? "")
+                        HStack(spacing: 13) {
+                            AccountAvatarMenu(initial: String(name.prefix(1)).uppercased())
                             NavigationLink {
                                 AccountNicknameView(model: model, name: person.name)
                             } label: {
-                                SkiffSurfaceRow(title: p.text("昵称", "Nickname"), chevron: true, trailing: {
-                                    Text(person.name).font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
-                                })
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(name).font(.system(size: 17, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
+                                        Text(p.text("昵称 · 点击修改", "Nickname · Tap to edit"))
+                                            .font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
+                                    }.lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+                                }
+                                .frame(minHeight: 54).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-
-                            SkiffHairlineDivider()
-                            contactRow("email", person.email, person.email_verified)
-                            SkiffHairlineDivider()
-                            contactRow("phone", person.phone, person.phone_verified)
+                            .accessibilityIdentifier("skiff-account-nickname")
+                        }
+                        .padding(.horizontal, 15).padding(.vertical, 14)
+                        if let error = state.userAvatarError, !error.isEmpty {
+                            Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
+                                .padding(.horizontal, 15).padding(.bottom, 8)
+                        }
+                        ProfileSeparator()
+                        contactRow("email", person.email, person.email_verified)
+                        ProfileSeparator()
+                        contactRow("phone", person.phone, person.phone_verified)
+                        if showsWorkspaceUsage, let cloud = state.workspace.nodes.first(where: \.isCloud) {
+                            ProfileStorage(node: cloud)
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0) {
                         SkiffSectionHeader(p.text("个人访问令牌", "Personal access tokens")) {
-                            Button(p.text("创建令牌", "Create token")) { model.sheet = .create }
+                            Button(p.text("+ 创建", "+ Create")) { model.sheet = .create }
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(SkiffTheme.accentText)
                                 .disabled(model.busy || !model.tokensLoaded)
+                                .frame(minHeight: 44)
                                 .accessibilityIdentifier("skiff-create-pat")
-                        }
-                        SkiffGroupedCard {
+                        }.padding(.horizontal, 10)
+                        ProfileGroup {
                             if !model.tokensLoaded {
                                 HStack {
                                     Spacer()
@@ -375,18 +379,21 @@ private struct AccountCenterForm: View {
                                 }
                                 .padding(14)
                             } else if model.tokens.isEmpty {
-                                EmptySectionText(p.text("暂无令牌", "No tokens"))
+                                Text(p.text("暂无访问令牌", "No access tokens"))
+                                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                                    .frame(maxWidth: .infinity, minHeight: 76)
                             } else {
                                 ForEach(Array(model.tokens.enumerated()), id: \.element.id) { index, token in
-                                    if index > 0 { SkiffHairlineDivider() }
+                                    if index > 0 { ProfileSeparator() }
                                     VStack(alignment: .leading, spacing: 6) {
                                         HStack {
                                             Text(token.name)
                                                 .font(.system(size: 14, weight: .semibold))
                                                 .foregroundStyle(SkiffTheme.ink)
                                             Spacer()
-                                            SkiffBadge(title: token.status == "expired" ? p.text("已过期", "Expired") : p.text("有效", "Active"),
-                                                       color: token.status == "expired" ? SkiffTheme.danger : SkiffTheme.success)
+                                            Text(token.status == "expired" ? p.text("已过期", "Expired") : p.text("有效", "Active"))
+                                                .font(.footnote)
+                                                .foregroundStyle(token.status == "expired" ? SkiffTheme.danger : SkiffTheme.success)
                                         }
                                         Text(token.token_prefix)
                                             .font(.system(size: 12, design: .monospaced))
@@ -416,18 +423,11 @@ private struct AccountCenterForm: View {
                         }
                     }
 
-                    if showsWorkspaceUsage,
-                       let cloud = state.workspace.nodes.first(where: \.isCloud),
-                       let usage = cloud.storageUsageLabel(p) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkiffSectionHeader(p.text("用量", "Usage"))
-                            SkiffGroupedCard { PersonalCloudStorage(node: cloud, usage: usage).padding(14) }
-                        }
-                    }
-
-                    SkiffGroupedCard {
+                    ProfileGroup {
                         NavigationLink { AccountDeletionView(model: model, person: person) } label: {
-                            SkiffSurfaceRow(title: p.text("注销账号", "Delete account"), titleColor: SkiffTheme.danger, chevron: true)
+                            Text(p.text("注销账号", "Delete account"))
+                                .font(.subheadline.weight(.medium)).foregroundStyle(ProfileStyle.danger)
+                                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("skiff-account-delete")
@@ -462,16 +462,15 @@ private struct AccountCenterForm: View {
             AccountContactView(model: model, kind: kind)
         } label: {
             SkiffSurfaceRow(title: kind == "email" ? p.text("邮箱", "Email") : p.text("手机号", "Phone"), chevron: true, trailing: {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(value ?? p.text("未绑定", "Not linked"))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(SkiffTheme.ink)
-                    if value != nil {
-                        Text(verified ? p.text("已验证", "Verified") : p.text("未验证", "Unverified"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(verified ? SkiffTheme.success : SkiffTheme.muted)
+                HStack(spacing: 6) {
+                    if verified, let value, !value.isEmpty {
+                        Circle().fill(ProfileStyle.verified).frame(width: 6, height: 6)
+                            .accessibilityLabel(p.text("已验证", "Verified"))
+                        Text(value).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text(value?.isEmpty != false ? p.text("未绑定", "Not linked") : p.text("未验证", "Unverified"))
                     }
-                }
+                }.font(.system(size: 13.5)).foregroundStyle(SkiffTheme.muted)
             })
         }
         .buttonStyle(.plain)
@@ -1221,6 +1220,7 @@ struct UserAvatarView: View {
     var fallbackInitial: String = "S"
     var identifierPrefix: String = "skiff-user-avatar"
     var fallbackIcon: NavigationIcon? = nil
+    var profileStyle = false
     @State private var image: UIImage?
 
     private var reloadKey: String {
@@ -1239,14 +1239,14 @@ struct UserAvatarView: View {
                     .foregroundStyle(SkiffTheme.ink)
             } else {
                 Text(fallbackInitial.isEmpty ? "S" : fallbackInitial)
-                    .font(.system(size: size >= 42 ? 16 : 13, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
+                    .font(.system(size: profileStyle ? 19 : size >= 42 ? 16 : 13, weight: .semibold))
+                    .foregroundStyle(profileStyle ? Color.white : SkiffTheme.ink)
             }
         }
         .frame(width: size, height: size)
-        .background(SkiffTheme.selected, in: Circle())
+        .background(profileStyle ? SkiffTheme.accent : SkiffTheme.selected, in: Circle())
         .clipShape(Circle())
-        .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
+        .overlay { if !profileStyle { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) } }
         .accessibilityIdentifier("\(identifierPrefix)-\(image != nil ? "custom" : "default")")
         .task(id: reloadKey) {
             guard let profile = state.workspace.profile, profile.hasCustomAvatar else {
@@ -1263,86 +1263,55 @@ struct UserAvatarView: View {
     }
 }
 
-struct UserAvatarActionControls: View {
+private struct AccountAvatarMenu: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    var identifierPrefix: String = "skiff-user-avatar"
+    let initial: String
+    @State private var picking = false
     @State private var pickedItem: PhotosPickerItem?
 
-    private var hasCustomAvatar: Bool {
-        state.workspace.profile?.hasCustomAvatar == true
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    changeAvatarPicker
-                    if hasCustomAvatar { resetAvatarButton }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    changeAvatarPicker
-                    if hasCustomAvatar { resetAvatarButton }
-                }
+        Menu {
+            Button(p.text("更换头像", "Change Avatar"), systemImage: "photo") { picking = true }
+                .accessibilityIdentifier("skiff-account-avatar-change")
+            if state.workspace.profile?.hasCustomAvatar == true {
+                Button(p.text("恢复默认头像", "Reset to Default"), systemImage: "arrow.counterclockwise") {
+                    Task {
+                        if await state.resetUserAvatar(preferences: p) {
+                            state.showLocalToast(zh: "已恢复默认头像", en: "Default avatar restored", resourceType: "account", resourceID: "avatar")
+                        }
+                    }
+                }.accessibilityIdentifier("skiff-account-avatar-reset")
             }
-            if let error = state.userAvatarError, !error.isEmpty {
-                Text(error)
-                    .font(.system(size: 12))
-                    .foregroundStyle(SkiffTheme.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("\(identifierPrefix)-error")
-            }
+        } label: {
+            UserAvatarView(size: 54, fallbackInitial: initial, identifierPrefix: "skiff-account-avatar", profileStyle: true)
+                .overlay(alignment: .bottomTrailing) {
+                    Group {
+                        if state.userAvatarBusy { ProgressView().controlSize(.mini) }
+                        else { Image(systemName: "camera.fill").font(.system(size: 10)).foregroundStyle(SkiffTheme.ink) }
+                    }
+                    .frame(width: 21, height: 21).background(ProfileStyle.subtle, in: Circle())
+                    .overlay { Circle().strokeBorder(ProfileStyle.card, lineWidth: 2.5) }
+                    .offset(x: 2, y: 2)
+                }
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.text("头像", "Avatar"))
+        .accessibilityIdentifier("skiff-account-avatar-menu")
+        .disabled(state.userAvatarBusy)
+        .photosPicker(isPresented: $picking, selection: $pickedItem, matching: .images)
         .onChange(of: pickedItem) { _, item in
             guard let item else { return }
             pickedItem = nil
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self) {
-                    _ = await state.uploadUserAvatar(rawData: data, preferences: p)
+                    if await state.uploadUserAvatar(rawData: data, preferences: p) {
+                        state.showLocalToast(zh: "头像已更新", en: "Avatar updated", resourceType: "account", resourceID: "avatar")
+                    }
                 } else {
                     state.userAvatarError = p.text("无法读取所选图片，请重新选择。", "Could not read the selected photo. Try again.")
                 }
             }
         }
-    }
-
-    private var changeAvatarPicker: some View {
-        let isBusy = state.userAvatarBusy
-        let title = p.text("更换头像", "Change Avatar")
-        return PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
-            HStack(spacing: 6) {
-                if isBusy {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(SkiffTheme.muted)
-                }
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .background(SkiffTheme.selected, in: RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain)
-        .disabled(isBusy)
-        .accessibilityIdentifier("\(identifierPrefix)-change")
-    }
-
-    private var resetAvatarButton: some View {
-        Button {
-            Task { _ = await state.resetUserAvatar(preferences: p) }
-        } label: {
-            Text(p.text("恢复默认头像", "Reset to Default"))
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(SkiffTheme.muted)
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .frame(height: 30)
-        }
-        .buttonStyle(.plain)
-        .disabled(state.userAvatarBusy)
-        .accessibilityIdentifier("\(identifierPrefix)-reset")
     }
 }

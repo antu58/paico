@@ -198,7 +198,7 @@ async function run() {
           assert.equal(await loc(".context-sidebar .sidebar-empty").count(),0);
           if(mobile) assert.equal(await loc(".context-sidebar:visible").count(),0);
           await mainEmpty("nodes");
-          assert.equal(await page.getByText(t("暂无设备","No devices"),{exact:true}).count(),1);
+          assert.equal(await page.getByText(t("还没有绑定的实体设备","No physical devices linked"),{exact:true}).count(),1);
           assert.equal(await loc(".main-area > .empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
           // An empty member selection with the mobile header above it must also center.
           await patch({bots:[],sessions:[]});
@@ -233,8 +233,7 @@ async function run() {
           else await loc(".rail .account-button").click();
           await page.getByRole("button",{name:t("账号中心","Account Center"),exact:true}).click();
           const account=loc(".account-center-modal[open]");
-          await account.getByRole("button",{name:t("个人访问令牌","Personal access tokens"),exact:true}).click();
-          await account.getByText(t("暂无个人访问令牌","No personal access tokens"),{exact:true}).waitFor();
+          await account.getByText(t("暂无访问令牌","No access tokens"),{exact:true}).waitFor();
           await check("account-tokens",".account-empty",".account-empty");
           assert.deepEqual(errors,[],prefix);
           console.log(prefix,"passed");

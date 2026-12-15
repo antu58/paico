@@ -219,6 +219,7 @@ class PhoneAuthUiTest {
 
             compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(Appearance.light) }
             compose.onNodeWithTag("account-edit-phone").performClick()
+            compose.onNodeWithTag("account-change-phone").performClick()
             compose.onNodeWithText("更换手机号").assertIsDisplayed()
             click("发送验证码")
             compose.onNodeWithText("六位验证码").performTextInput("123456")

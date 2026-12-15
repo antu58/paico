@@ -44,6 +44,7 @@ async function audit(browser, theme, lang, width, admin) {
     }
     if (path === "/identity-api/oauth2/token") return json({access_token:"fixture-account",refresh_token:"fixture-rotated",expires_in:300});
     if (path === "/identity-api/api/me") return json({...profile,is_admin:admin});
+    if (path === "/identity-api/api/me/personal-access-tokens") return json({personal_access_tokens:[]});
     if (path === "/api/me") return json(account);
     if (path === "/api/v1/workspace") return json(snapshot);
     if (path === "/api/v1/bot-avatars") return json([]);
@@ -68,7 +69,7 @@ async function audit(browser, theme, lang, width, admin) {
     else await page.getByRole("button",{name:"用户菜单"}).click();
     await page.getByRole("button",{name:lang==="zh"?"账号中心":"Account Center",exact:true}).click();
     const dialog = page.getByRole("dialog",{name:lang==="zh"?"账号中心":"Account Center",exact:true});
-    await dialog.getByRole("textbox",{name:lang==="zh"?"昵称":"Display name"}).waitFor();
+    await dialog.locator(".profile-nickname").waitFor();
     const link = dialog.getByRole("link",{name:lang==="zh"?"管理后台":"Operations"});
     assert.equal(await link.count(),admin?1:0);
     assert.ok(renewals >= 1);
@@ -78,17 +79,17 @@ async function audit(browser, theme, lang, width, admin) {
       const metrics = await dialog.locator(".account-center-content").evaluate(panel => {
         const button = panel.querySelector(".account-delete-row button");
         const css = getComputedStyle(button);
-        const current = panel.closest(".account-center-layout").querySelector(".account-center-nav .selected");
+        const row = panel.querySelector(".account-delete-row").getBoundingClientRect();
         return {
           overflow: panel.scrollHeight - panel.clientHeight,
           bottomGap: panel.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom,
           fill: css.backgroundColor,
-          neutralIcon: getComputedStyle(current).color===getComputedStyle(current.querySelector("svg")).color,
+          centered: Math.abs(row.x+row.width/2 - (button.getBoundingClientRect().x+button.getBoundingClientRect().width/2)) < 1 && css.textAlign==="center",
         };
       });
       console.log("Account",theme,lang,width,admin,metrics);
       assert.equal(metrics.overflow,0);
-      assert.equal(metrics.neutralIcon,true);
+      assert.equal(metrics.centered,true);
       assert.ok(metrics.bottomGap >= 8);
       assert.equal(metrics.fill,"rgba(0, 0, 0, 0)");
     }

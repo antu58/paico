@@ -84,6 +84,46 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testProfileCardsAndAvatarMenu() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        for theme in ["light", "dark"] {
+            let prefix = (phone ? "iphone-" : "ipad-") + theme + "-"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
+                                   "--preview-cloud-managed", "--preview-space-10gb", "--preview-profile"]
+            app.launch()
+            showPaiSettings(app)
+            let center = app.buttons["skiff-account-center"].firstMatch
+            XCTAssertTrue(center.exists)
+            XCTAssertFalse(app.buttons["更换头像"].exists)
+            screenshot(prefix + "me")
+            if phone {
+                app.swipeUp()
+                screenshot(prefix + "preferences")
+                app.swipeDown()
+            }
+            center.tap()
+            XCTAssertTrue(app.staticTexts["暂无访问令牌"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["skiff-account-nickname"].exists)
+            screenshot(prefix + "account")
+            app.buttons["skiff-account-avatar-menu"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["恢复默认头像"].firstMatch.waitForExistence(timeout: 4))
+            XCTAssertTrue(app.buttons["更换头像"].firstMatch.exists)
+            screenshot(prefix + "menu")
+            app.buttons["恢复默认头像"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["已恢复默认头像"].firstMatch.waitForExistence(timeout: 3))
+            XCTAssertTrue(app.staticTexts["已恢复默认头像"].firstMatch.waitForNonExistence(timeout: 6))
+            app.buttons["skiff-account-avatar-menu"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["更换头像"].firstMatch.waitForExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["恢复默认头像"].exists)
+            app.terminate()
+        }
+    }
+
     @MainActor func testPaiEngineNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()

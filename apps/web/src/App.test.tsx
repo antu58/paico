@@ -1156,8 +1156,11 @@ describe("scheduled tasks", () => {
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-card button")].map(b=>b.textContent)).toEqual(["Account Center","Settings","Projects","Skills","Schedules","Sign out"]);
-    expect(host.querySelector(".profile-card:last-of-type")?.textContent).toBe("Sign out");
+    expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Projects","Skills","Schedules"]);
+    expect(host.querySelector(".profile-identity")?.getAttribute("aria-label")).toBe("Account Center");
+    expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
+    expect(host.querySelector(".profile-storage")).toBeTruthy();
+    expect(host.querySelector(".profile-page > .profile-card:last-child")?.textContent).toBe("Sign out");
     const link = [...host.querySelectorAll<HTMLButtonElement>(".profile-link")].find(b=>b.textContent==="Schedules")!;
     await click(link);
     expect(host.querySelector(".schedules-top h1")?.textContent).toBe("Schedules");
@@ -1776,7 +1779,7 @@ describe("workspace title bar", () => {
     expect(menu.querySelector(".menu-divider")).toBeTruthy();
     expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎Codex / Agy","设置","退出登录"]);
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
-    const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="主题"]')!;
+    const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;
     await act(async()=>{themeSelect.value="light";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("light");
     await act(async()=>{themeSelect.value="dark";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});
@@ -2974,7 +2977,7 @@ it("opens the embedded account center in preview without navigating or signing o
   await click(host.querySelector<HTMLButtonElement>(".account-button")!);
   await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("账号中心"))!);
   const dialog=document.querySelector<HTMLDialogElement>(".account-center-modal")!;
-  expect(dialog.open).toBe(true);expect(dialog.textContent).toContain("个人信息");
+  expect(dialog.open).toBe(true);expect(dialog.textContent).toContain("昵称 · 点击修改");
   expect(dialog.textContent).toContain("个人访问令牌");
   await click(dialog.querySelector<HTMLButtonElement>(".modal-title .icon-button")!);
   expect(document.querySelector(".account-center-modal")).toBeNull();
@@ -3023,7 +3026,7 @@ it("uses the system for favicon and the effective app theme for branding, with n
   await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true,cancelable:true})));
   const dialog=document.querySelector<HTMLDialogElement>(".settings-dialog")!;
   const selectTheme=async(value:string)=>{
-    const select=dialog.querySelector<HTMLSelectElement>('select:is([aria-label="主题"],[aria-label="Theme"])')!;
+    const select=dialog.querySelector<HTMLSelectElement>('select:is([aria-label="外观"],[aria-label="Appearance"])')!;
     await act(async()=>{select.value=value;select.dispatchEvent(new Event("change",{bubbles:true}));});
   };
   expect(dialog.textContent).not.toContain("应用图标");

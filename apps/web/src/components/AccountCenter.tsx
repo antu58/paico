@@ -1,12 +1,12 @@
 import { useToast } from "./Toast";
 import { useEffect, useState, useRef } from "react";
-import { UserRound, KeyRound, Copy, Plus, Check, Trash2, ExternalLink, ChevronDown } from "lucide-react";
+import { Copy, Trash2, ExternalLink, ChevronRight } from "lucide-react";
 import { Modal, Field } from "./ui";
 import { DialogActions } from "./overlays";
 import { accountRequest, confirmation, needsReauthentication, previewAccount, operationsUrl, type AccountProfile, type AccountRequest, type CodeReceipt, type PersonalToken } from "../api/account";
 import { AuthRequestError } from "../api/auth";
 import type { Account, UserProfile } from "../api/models";
-import { UserAvatarEditor } from "./UserAvatar";
+import { UserAvatar, UserAvatarEditor } from "./UserAvatar";
 import { phoneIdentifier, splitPhoneInput } from "../api/phoneNumber";
 import { PhoneNumberField } from "./PhoneNumberField";
 
@@ -50,10 +50,11 @@ function CodeField({code,setCode,t,disabled=false}:{code:string;setCode:(v:strin
 }
 function ErrorLine({error}:{error:string}) {return error?<p className="danger-text small" role="alert">{error}</p>:null;}
 
-export function AccountCenter({account,mobile=false,lang,preview,close,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;mobile?:boolean;lang:Lang;preview:boolean;close:()=>void;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
+export function AccountCenter({account,lang,preview,close,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;lang:Lang;preview:boolean;close:()=>void;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
   const t:T=(zh,en)=>lang==="zh"?zh:en;
   const [request]=useState(()=>provided||(preview?previewAccount(account):accountRequest));
-  const [tab,setTab]=useState<"profile"|"tokens">("profile"),[profile,setProfile]=useState<AccountProfile>(),[tokens,setTokens]=useState<PersonalToken[]>([]);
+  const [editing,setEditing]=useState(false);
+  const [profile,setProfile]=useState<AccountProfile>(),[tokens,setTokens]=useState<PersonalToken[]>([]);
   const [name,setName]=useState("");
   const {show} = useToast();
   const setToast = (text: string) => show(text, {tone:"success"});
@@ -64,8 +65,8 @@ export function AccountCenter({account,mobile=false,lang,preview,close,deleted,r
   const {busy,error,run}=useAction(t);
   const loadProfile=async()=>{const p=await request<AccountProfile>("/api/me");setProfile(p);setName(p.name);updated?.(p);};
   const loadTokens=async()=>{const data=await request<{personal_access_tokens:PersonalToken[]}>("/api/me/personal-access-tokens");setTokens(data.personal_access_tokens||[]);};
-  useEffect(()=>{void run(loadProfile);},[]);
-  useEffect(()=>{if(tab==="tokens")void run(loadTokens);},[tab]);
+  const load = async () => { await loadProfile(); await loadTokens(); };
+  useEffect(()=>{void run(load);},[]);
   const saved=(p:AccountProfile)=>{setProfile(p);setName(p.name);updated?.(p);setToast(t("已保存","Saved"));};
   async function patOperation(operation:()=>Promise<void>) {
     try{await operation();}catch(e){
@@ -76,64 +77,79 @@ export function AccountCenter({account,mobile=false,lang,preview,close,deleted,r
   }
   const operationsHref = profile && operationsUrl(profile, preview);
   const date=(value?:string)=>value?new Date(value).toLocaleDateString(lang==="zh"?"zh-CN":"en-US"):t("—","—");
-  return <Modal className="account-center-modal" title={t("账号中心","Account Center")} close={close} closeLabel={t("关闭","Close")}>
-    <div className="account-center-layout">
-      <nav className="account-center-nav" aria-label={t("账号中心导航","Account navigation")}>
-        <button disabled={busy} className={tab==="profile"?"selected":""} aria-current={tab==="profile"?"page":undefined} onClick={()=>setTab("profile")}><UserRound size={17}/>{t("个人信息","Personal information")}</button>
-        <button disabled={busy} className={tab==="tokens"?"selected":""} aria-current={tab==="tokens"?"page":undefined} onClick={()=>setTab("tokens")}><KeyRound size={17}/>{t("个人访问令牌","Personal access tokens")}</button>
-      </nav>
-      <section className="account-center-content">
-        {tab==="profile"?<>
-          <h3>{t("个人信息","Personal information")}</h3>
-          {onUploadAvatar && onDeleteAvatar && (
-            <UserAvatarEditor
-              lang={lang}
-              name={profile?.name || account.name}
-              email={profile?.email ?? account.email}
-              profile={userProfile}
-              avatarUrl={avatarUrl}
-              offline={offline}
-              variant="row"
-              onUpload={onUploadAvatar}
-              onDelete={onDeleteAvatar}
-            />
-          )}
-          {profile?<><div className="account-detail-row account-name-row"><div><strong>{t("昵称","Display name")}</strong></div><form onSubmit={e=>{e.preventDefault();void run(async()=>{
-          try { saved(await request<AccountProfile>("/api/me","PATCH",{name:name.trim()})); }
-          catch (cause) { show(message(cause,t), {tone:"error"}); }
-        });}}><input autoComplete="nickname" aria-label={t("昵称","Display name")} value={name} required onChange={e=>setName(e.target.value)}/><button className="primary" disabled={busy||!name.trim()||name.trim()===profile.name}>{t("保存","Save")}</button></form></div>
+  const nickname = profile?.name?.trim() || profile?.email?.split("@")[0] || profile?.phone || account.email?.split("@")[0] || account.user_id;
+  return <Modal className="account-center-modal profile-canvas profile-dialog" title={t("账号中心","Account Center")} close={close} closeLabel={t("关闭","Close")}>
+    <section className="account-center-content">
+      {profile ? <>
+        <div className="profile-card">
+          <div className="account-name-row">
+            {onUploadAvatar && onDeleteAvatar ?
+              <UserAvatarEditor lang={lang} name={nickname} profile={userProfile} avatarUrl={avatarUrl}
+                offline={offline} onUpload={onUploadAvatar} onDelete={onDeleteAvatar}/> :
+              <UserAvatar avatarUrl={avatarUrl} fallback={nickname.slice(0,1)}/>}
+            <button className="profile-nickname" onClick={()=>{setName(profile.name || "");setEditing(true);}}>
+              <span className="profile-name"><strong>{nickname}</strong><small>{t("昵称 · 点击修改","Nickname · Tap to edit")}</small></span>
+              <ChevronRight size={16}/>
+            </button>
+          </div>
           {(["email","phone"] as const).map(kind=>{
-            const verified = kind === "email" ? profile.email_verified : profile.phone_verified;
+            const verified = profile[kind] && (kind === "email" ? profile.email_verified : profile.phone_verified);
             const expanded = expandedContact === kind;
             const action = !profile[kind] ? t("绑定","Link") : verified ? t("更换","Change") : t("验证","Verify");
-            const summary = <span className="account-contact-summary">
-              <strong>{contactLabel(kind,t)}</strong>
-              <span>{profile[kind] || t("未绑定","Not linked")}
-                {verified && <span className="account-verified"><Check size={12}/>{t("已验证","Verified")}</span>}
-              </span>
-            </span>;
-            return <div key={kind} className="account-detail-row account-contact">
-              {mobile ? <button type="button" className="account-contact-toggle" aria-expanded={expanded}
+            return <div key={kind} className="account-contact">
+              <button type="button" className="account-contact-toggle" aria-expanded={expanded}
                 onClick={()=>setExpandedContact(expanded ? undefined : kind)}>
-                {summary}<ChevronDown size={16} aria-hidden="true"/>
-              </button> : summary}
-              {(!mobile || expanded) && <div className="account-row-actions">
-                <button className="secondary" onClick={()=>setContact({kind,action:"bind"})}>{action}</button>
+                <span>{contactLabel(kind,t)}</span>
+                {verified && <span className="profile-verified" role="img" aria-label={t("已验证","Verified")}/>}
+                <span className="profile-contact-value">{verified ? profile[kind] : profile[kind] ? t("未验证","Unverified") : t("未绑定","Not linked")}</span>
+                <ChevronRight size={16} aria-hidden="true"/>
+              </button>
+              {expanded && <div className="account-row-actions">
+                <button onClick={()=>setContact({kind,action:"bind"})}>{action}</button>
                 {profile.email_verified && profile.phone_verified &&
                   <button className="danger-text" onClick={()=>setContact({kind,action:"unbind"})}>{t("解绑","Unlink")}</button>}
               </div>}
             </div>;
           })}
-          {operationsHref && <div className="account-detail-row"><a className="secondary account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a></div>}
-          <div className="account-detail-row account-delete-row"><button className="danger-text" onClick={()=>setDeletion(true)}>{t("注销账号","Delete account")}</button></div></>:<p className="muted">{busy?t("加载中…","Loading…"):<button className="secondary" onClick={()=>void run(loadProfile)}>{t("重试","Retry")}</button>}</p>}
-        </>:<>
-          <header className="account-content-heading"><h3>{t("个人访问令牌","Personal access tokens")}</h3><button className="primary" onClick={()=>setCreate(true)}><Plus size={15}/>{t("创建令牌","Create token")}</button></header>
-          {tokens.length? <div className="account-token-list">{tokens.map(token=><article className="account-token" key={token.id}><div className="account-token-heading"><strong>{token.name}</strong><span className="linear-pill">{token.status==="active"?t("有效","Active"):t("已过期","Expired")}</span><button className="icon-button" aria-label={t("撤销令牌","Revoke token")+" "+token.name} onClick={()=>setRevoke(token)}><Trash2 size={15}/></button></div><code>{token.token_prefix}</code><dl><div><dt>{t("权限","Permissions")}</dt><dd>{token.admin_enabled?t("管理员","Admin"):t("个人访问","Personal access")}</dd></div><div><dt>{t("有效期","Expires")}</dt><dd>{token.expires_at?date(token.expires_at):t("长期有效","Never")}</dd></div><div><dt>{t("最后使用","Last used")}</dt><dd>{token.last_used_at?date(token.last_used_at):t("从未使用","Never used")}</dd></div></dl></article>)}</div>:<p className="account-empty">{busy?t("加载中…","Loading…"):t("暂无个人访问令牌","No personal access tokens")}</p>}
-        </>}
-        <ErrorLine error={error}/>
-        {error&&tab==="tokens"&&<button className="secondary" disabled={busy} onClick={()=>void run(loadTokens)}>{t("重试","Retry")}</button>}
-      </section>
-    </div>
+        </div>
+        {operationsHref && <a className="profile-card profile-item account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a>}
+        <header className="account-content-heading"><h3>{t("个人访问令牌","Personal access tokens")}</h3>
+          <button disabled={busy} onClick={()=>setCreate(true)}>{t("+ 创建","+ Create")}</button>
+        </header>
+        <div className="profile-card">
+          {tokens.length ? <div className="account-token-list">
+            {tokens.map(token=><article className="account-token" key={token.id}>
+              <div className="account-token-heading">
+                <strong>{token.name}</strong>
+                <span className="muted small">{token.status==="active" ? t("有效","Active") : t("已过期","Expired")}</span>
+                <button className="icon-button" aria-label={t("撤销令牌","Revoke token")+" "+token.name} onClick={()=>setRevoke(token)}>
+                  <Trash2 size={15}/>
+                </button>
+              </div>
+              <code>{token.token_prefix}</code>
+              <dl>
+                <div><dt>{t("权限","Permissions")}</dt><dd>{token.admin_enabled ? t("管理员","Admin") : t("个人访问","Personal access")}</dd></div>
+                <div><dt>{t("有效期","Expires")}</dt><dd>{token.expires_at ? date(token.expires_at) : t("长期有效","Never")}</dd></div>
+                <div><dt>{t("最后使用","Last used")}</dt><dd>{token.last_used_at ? date(token.last_used_at) : t("从未使用","Never used")}</dd></div>
+              </dl>
+            </article>)}
+          </div> : !error && <p className="account-empty">{busy ? t("加载中…","Loading…") : t("暂无访问令牌","No access tokens")}</p>}
+        </div>
+        <div className="profile-card account-delete-row"><button onClick={()=>setDeletion(true)}>{t("注销账号","Delete account")}</button></div>
+      </> : busy && <p className="muted">{t("加载中…","Loading…")}</p>}
+      <ErrorLine error={error}/>
+      {error&&<button className="secondary" disabled={busy} onClick={()=>void run(profile ? loadTokens : load)}>{t("重试","Retry")}</button>}
+    </section>
+    {editing && profile && <Modal title={t("修改昵称","Edit nickname")} closeLabel={t("关闭","Close")} close={()=>setEditing(false)}
+      dismissible={!busy} onSubmit={e=>{e.preventDefault();if (!name.trim() || name.trim()===profile.name) return;
+        void run(async()=>{
+          try { saved(await request<AccountProfile>("/api/me","PATCH",{name:name.trim()}));setEditing(false); }
+          catch (cause) { show(message(cause,t), {tone:"error"}); }
+        });
+      }}>
+      <Field label={t("昵称","Display name")}><input autoComplete="nickname" value={name} required onChange={e=>setName(e.target.value)}/></Field>
+      <DialogActions><button className="primary" disabled={busy||!name.trim()||name.trim()===profile.name}>{t("保存","Save")}</button></DialogActions>
+    </Modal>}
     {contact&&profile&&<ContactDialog key={contact.kind+contact.action} profile={profile} {...contact} t={t} request={request} close={()=>setContact(undefined)} saved={p=>{saved(p);setContact(undefined);}}/>}
     {deletion&&profile&&<DeletionDialog profile={profile} t={t} request={request} close={()=>setDeletion(false)} deleted={deleted}/>}
     {create&&<CreateTokenDialog t={t} close={()=>setCreate(false)} create={(name,days)=>patOperation(async()=>{const {token,...metadata}=await request<PersonalToken>("/api/me/personal-access-tokens","POST",{name,expires_in_days:days});setCreate(false);setSecret(token||"");setTokens(current=>[...current.filter(row=>row.id!==metadata.id),metadata]);await loadTokens().catch(()=>{});})}/>}

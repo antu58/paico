@@ -345,7 +345,7 @@ export function Popover({
   className?: string;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
-  placement?: "side" | "below" | "above" | "above-center";
+  placement?: "side" | "below" | "below-start" | "above" | "above-center";
   role?: "region" | "tooltip";
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -371,7 +371,7 @@ export function Popover({
         const height = document.documentElement.clientHeight;
         const left = placement === "above-center"
           ? bounds.left + (bounds.width - element.offsetWidth) / 2
-          : bounds.right - element.offsetWidth;
+          : placement === "below-start" ? bounds.left : bounds.right - element.offsetWidth;
         position.left = Math.max(inset, Math.min(left, width - element.offsetWidth - inset));
         const below = bounds.bottom + 6;
         const above = bounds.top - element.offsetHeight - 6;
@@ -379,7 +379,8 @@ export function Popover({
         // Keep the trigger exposed when a short viewport cannot fit a
         // below-anchored menu. Clamping alone can cover the trigger and
         // turn the second click into an unintended menu action.
-        const preferred = placement === "below" ? (below > maxTop && above >= inset ? above : below) : above;
+        const preferred = placement === "below" || placement === "below-start"
+          ? (below > maxTop && above >= inset ? above : below) : above;
         position.top = Math.max(inset, Math.min(preferred, maxTop));
       }
       element.style.setProperty("--popover-left", position.left + "px");
