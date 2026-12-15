@@ -1323,7 +1323,7 @@ struct UserAvatarActionControls: View {
             }
             .padding(.horizontal, 11)
             .frame(height: 30)
-            .linearPanel(SkiffTheme.canvas, radius: 7)
+            .background(SkiffTheme.selected, in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
         .disabled(isBusy)

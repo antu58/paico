@@ -140,6 +140,75 @@ afterEach(() => {
   localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
 });
 
+it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect and foreground without parallel snapshots on %s", async platform => {
+  const hideListeners = new Set<() => void>();
+  if (platform === "electron") {
+    bridge.desktop = {
+      isDesktop: true, hostname: "Local", runnerStatus: async () => ({running:false,configured:false}),
+      onWindowHidden: (listener: () => void) => { hideListeners.add(listener); return () => hideListeners.delete(listener); },
+    } as unknown as DesktopBridge;
+  }
+  const fixture = createPreviewApi(storage);
+  bridge.apiOverride = fixture;
+  const workspace = await fixture.load();
+  let emit!: (event?: WorkspaceEvent) => void;
+  fixture.subscribe = async (_user, _signal, change) => { emit = change; };
+  let finish!: (value: Workspace) => void;
+  const sync = vi.fn(async () => workspace)
+    .mockImplementationOnce(() => new Promise<Workspace>(resolve => { finish = resolve; }));
+  fixture.sync = sync;
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  let hidden = false;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  await render();
+  await click(titleButton("设备"));
+  await advance(150);
+  expect(sync).toHaveBeenCalledOnce();
+  expect(sync).toHaveBeenCalledWith(expect.objectContaining({domains:["nodes"]}));
+  expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input")).toBeNull();
+  emit({type:"node.updated", event_id:"event", resource_type:"node", resource_id:"cloud",
+    user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
+  await advance(25_000);
+  expect(sync).toHaveBeenCalledOnce();
+  await act(async () => finish(workspace));
+  await advance(150);
+  expect(sync).toHaveBeenCalledTimes(2);
+  await act(async () => emit());
+  await advance(150);
+  expect(sync).toHaveBeenCalledTimes(3);
+  if (platform === "electron") {
+    await act(async () => { hideListeners.forEach(listener => listener()); });
+  } else {
+    hidden = true;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+  await advance(50_000);
+  expect(sync).toHaveBeenCalledTimes(3);
+  hidden = false;
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
+  expect(sync).toHaveBeenCalledTimes(4);
+  await advance(25_150);
+  expect(sync).toHaveBeenCalledTimes(5);
+  await click(titleButton("项目"));
+  await advance(50_000);
+  expect(sync).toHaveBeenCalledTimes(5);
+});
+
+it("keeps an empty device list quiet and recovers on the next automatic sync", async () => {
+  const fixture = createPreviewApi(storage);
+  const workspace = await fixture.load();
+  fixture.load = async () => ({...workspace, nodes:[]});
+  fixture.sync = vi.fn(async () => workspace).mockRejectedValueOnce(Error("offline"));
+  bridge.apiOverride = fixture;
+  await render();
+  await click(titleButton("设备"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  expect(host.textContent).toContain("暂无设备");
+  expect(host.querySelector(".main-area .empty button,[role=alert]")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(host.querySelector(".device-node-card")).not.toBeNull();
+});
+
 describe("personal Cloud Computer", () => {
   function useCloudFixture(scenario: "onboarding" | "personal" | "platform" | "empty") {
     const fixture = createPreviewApi(storage,0,scenario);
@@ -835,7 +904,8 @@ describe("desktop cold boot",()=>{
     expect(document.body.textContent).not.toContain("Error invoking remote method");
     expect(document.body.textContent).toContain("无法扫描本机智能体");
     await click(titleButton("设备"));
-    expect(host.querySelector('button[aria-label="重试启动本机设备"]')).not.toBeNull();
+    expect(host.querySelector(".context-sidebar")?.textContent).toContain("重试启动本机设备");
+    expect(host.querySelector(".sidebar-head")?.textContent).not.toContain("重试启动本机设备");
   });
 });
 
@@ -1349,6 +1419,8 @@ describe("workspace title bar", () => {
       await click(titleButton(page));
       expect(host.querySelector(".browser-shell.content-shell")).not.toBeNull();
       expect(host.querySelector(".workspace-titlebar")).toBeNull();
+      const container = ["设备", "技能"].includes(page) ? ".context-sidebar" : ".main-area";
+      expect(host.querySelector(container + " .workspace-page-title")?.textContent).toBe(page);
       expect(host.querySelector(".rail-brand")).toBe(brand);
       expect(brand.textContent).toBe("");
     }
@@ -1376,10 +1448,15 @@ describe("workspace title bar", () => {
     expect(brand.textContent).toBe("PaiCo");
     expect(Boolean(brand.querySelector(".app-icon"))).toBe(platform==="win32");
     expect(titlebar.querySelectorAll(".window-controls button")).toHaveLength(platform==="win32"?3:0);
-    for (const page of ["Projects", "Schedules"]) {
+    for (const page of ["Projects", "Skills", "Devices", "Schedules"]) {
       await click(titleButton(page));
       expect(host.querySelector(".workspace-titlebar")).toBe(titlebar);
-      expect(titlebar.querySelector(".workspace-brand")?.textContent).toBe("PaiCo");
+      expect(titlebar.querySelector(".workspace-brand")).toBe(brand);
+      expect(titlebar.querySelector(".workspace-page-header, h1, h2")).toBeNull();
+      const container = ["Devices", "Skills"].includes(page) ? ".context-sidebar" : ".main-area";
+      expect(host.querySelector(container + " .workspace-page-title")?.textContent).toBe(page);
+      expect(host.querySelectorAll(".workspace-page-header")).toHaveLength(1);
+      if (page === "Skills") expect(host.querySelector(".sidebar-head")?.contains(titleButton("Add skill"))).toBe(true);
       expect(host.querySelector(".rail-brand")).toBeNull();
     }
   });

@@ -119,9 +119,9 @@ async function run() {
           const header=page.locator(".workspace-page-header:visible").first();
           await header.waitFor();
           const result=await header.evaluate(el=>({height:el.getBoundingClientRect().height,border:getComputedStyle(el).borderBottomWidth,font:getComputedStyle(el.querySelector(".workspace-page-title")).fontSize,weight:getComputedStyle(el.querySelector(".workspace-page-title")).fontWeight,buttons:[...el.querySelectorAll("button")].map(b=>b.getBoundingClientRect().height).filter(h=>h>0)}));
-          assert.equal(result.height,48);assert.equal(result.font,"17px");assert.equal(result.weight,"600");
-          assert.equal(result.border,["projects","schedules"].includes(key)?"1px":"0px");
-          assert.ok(result.buttons.every(h=>h===32));headers.push({key,...result});
+          assert.equal(result.height,42);assert.equal(result.font,key==="skills"?"15px":"17px");assert.equal(result.weight,key==="skills"?"700":"600");
+          assert.equal(result.border,"0px");
+          assert.ok(result.buttons.every(h=>h===(key==="skills"?28:32)));headers.push({key,...result});
         }
         await nav(t("设备","Devices"));
       }else await nav(t("设备","Devices"));

@@ -589,33 +589,25 @@ struct SkiffSheetButton: View {
         case .close:
             if #available(iOS 26, *) {
                 Button(role: .close, action: action)
-                    .tint(.primary)
                     .accessibilityLabel(p.text("关闭", "Close"))
             } else {
                 Button(p.text("关闭", "Close"), systemImage: "xmark", action: action)
-                    .labelStyle(.iconOnly)
             }
         case .cancel:
             if #available(iOS 26, *) {
                 Button(role: .cancel, action: action)
-                    .tint(.primary)
                     .accessibilityLabel(p.text("取消", "Cancel"))
             } else {
                 Button(p.text("取消", "Cancel"), systemImage: "xmark", role: .cancel, action: action)
-                    .labelStyle(.iconOnly)
             }
         case .confirm(let title):
             if busy {
                 ProgressView().accessibilityLabel(p.text("提交中", "Submitting"))
             } else if #available(iOS 26, *) {
                 Button(role: .confirm, action: action)
-                    .buttonStyle(.glassProminent)
-                    .tint(SkiffTheme.accent)
                     .accessibilityLabel(title)
             } else {
                 Button(title, systemImage: "checkmark", action: action)
-                    .labelStyle(.iconOnly)
-                    .tint(SkiffTheme.accent)
             }
         }
     }

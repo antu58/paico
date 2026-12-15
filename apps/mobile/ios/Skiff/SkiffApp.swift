@@ -673,6 +673,7 @@ struct Workbench: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.scenePhase) private var deviceScenePhase
     @State private var area: Area
     init(initialArea: Area = .bots, initialTabs: SessionTabs = SessionTabs(), initialMemberInspector: Bool = false) {
         _area = State(initialValue: initialArea)
@@ -754,6 +755,15 @@ struct Workbench: View {
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .foregroundStyle(SkiffTheme.ink)
+        .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
+            guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
+            await DeviceRefresh.run {
+                state.requestSync(workspace: true, transfers: false, refreshNodes: true)
+            }
+        }
+        .onChange(of: state.workspace.visibleNodes.map(\.id)) { _, ids in
+            nodePath.removeAll { !ids.contains($0.id) }
+        }
         .onChange(of: defaultTabs, initial: true) { _, visible in
             guard let botID = currentBotID else { return }
             tabs.select(botID: botID, visible: visible, activeDraft: tabs.active.flatMap {
@@ -1024,10 +1034,7 @@ struct Workbench: View {
                         .font(.headline)
                         .foregroundStyle(SkiffTheme.ink)
                 }, trailing: {
-                    SkiffIconButton(symbol: "arrow.clockwise", label: p.text("刷新", "Refresh"), size: 15) {
-                        Task { await state.refresh() }
-                    }
-                    .disabled(state.busy)
+                    EmptyView()
                 })
                 WorkspaceList(area: .nodes,
                               selected: selected?.id,
@@ -1613,7 +1620,7 @@ struct ProfileView: View {
         .navigationTitle(p.text("我的", "Me"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 if secondaryNavigation {
                     NotificationBell()
                 } else {

@@ -975,7 +975,10 @@ struct RecommendedSkillInstallButton: View {
     var identifierPrefix = "skiff-recommended"
 
     var body: some View {
-        if item.installed {
+        if item.installed && inToolbar {
+            Label(p.text("已添加", "Added"), systemImage: "checkmark")
+                .accessibilityIdentifier(identifierPrefix + "-added-" + item.id)
+        } else if item.installed {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
                 Text(p.text("已添加", "Added")).font(.system(size: 12.5, weight: .medium))
@@ -989,13 +992,13 @@ struct RecommendedSkillInstallButton: View {
         } else if state.installingRecommendedSkillID == item.id {
             ProgressView().controlSize(.small).accessibilityLabel(p.text("正在添加", "Adding"))
         } else {
-            Button(p.text("添加", "Add")) {
+            let add = Button(p.text("添加", "Add")) {
                 Task { await state.installRecommendedSkill(item.id) }
             }
-            .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
             .disabled(state.busy)
             .accessibilityLabel(p.text("添加", "Add") + " " + item.name)
             .accessibilityIdentifier(identifierPrefix + "-install-" + item.id)
+            if inToolbar { add } else { add.buttonStyle(SkiffSecondaryButtonStyle(compact: true)) }
         }
     }
 }
@@ -1068,7 +1071,7 @@ private struct RecommendedSkillDetail: View {
         .navigationTitle(item?.name ?? p.text("技能", "Skill"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 if let item { RecommendedSkillInstallButton(item: item, inToolbar: true) }
             }
         }
@@ -1171,7 +1174,7 @@ struct SkillDetailView: View {
         .navigationTitle(p.text("技能", "Skill"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button(p.text("编辑", "Edit"), systemImage: "pencil") { presentation.edit(skill.id) }
                         .accessibilityIdentifier("skiff-skill-edit")

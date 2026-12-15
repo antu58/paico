@@ -1,4 +1,3 @@
-import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { ProjectSummary, ProjectTasks, UnassignedTasks, WorkspaceTasks, NewPlan, hasStructuredTasks } from "./ProjectTasks";
 import { ProjectDevices } from "./ProjectDevices";
 import { nodeNameForId } from "../api/nodeNames";
@@ -104,7 +103,7 @@ export function ProjectsGrid({
   const projects = state.projects.filter(p => !p.group_id).sort(newest);
   return (
     <div className="projects-page">
-      <WorkspacePageHeader className="projects-top workspace-page-header">
+      <header className="projects-top workspace-page-header">
         <h1 className="workspace-page-title">{showTasks?(zh?"任务":"Tasks"):(zh?"项目":"Projects")}</h1>
         <div className="actions">
           <button className="secondary task-view-switch" onClick={()=>setShowTasks(!showTasks)}
@@ -120,7 +119,7 @@ export function ProjectsGrid({
           </button></>}
           {notificationEntry}
         </div>
-      </WorkspacePageHeader>
+      </header>
       <div className="projects-scroll" key={String(showTasks)}>
         {showTasks?<WorkspaceTasks listWorkspaceTasks={listWorkspaceTasks} historyRevision={historyRevision} state={state} lang={lang} mutate={mutate} openTask={openTask} openProject={openProject}/>:<>
         <UnassignedTasks state={state} lang={lang} mutate={mutate} openTask={openTask}/>

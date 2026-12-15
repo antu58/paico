@@ -68,7 +68,6 @@ import { SchedulesPage } from "./components/SchedulesPage";
 import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { BootstrapDialog, GroupDialog } from "./components/QuestionCard";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
-import { PageHeaderHost } from "./components/WorkspacePageHeader";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { attentionEntries } from "./api/attention";
 import { NotificationCenter } from "./components/NotificationCenter";
@@ -112,8 +111,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const {show: showToast, clear: clearToasts} = useToast();
   const noticeSuccess = (message: string) => showToast(message, {tone: "success"});
   const noticeError = (message: string) => showToast(message, {tone: "error"});
-  const [refreshingDevices, setRefreshingDevices] = useState(false);
-  const [pageHeaderHost, setPageHeaderHost] = useState<HTMLDivElement | null>(null);
+  const requestDeviceSync = useRef<(() => void) | undefined>(undefined);
   const [state, setState] = useState<Workspace | null>(null);
   const [readyAccount,setReadyAccount]=useState<string>();
   const workspaceRef=useRef(state);
@@ -519,6 +517,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       pending = true;
       if (!timer && !refreshing) timer = setTimeout(refresh, retryDelay);
     };
+    // Use the same single-flight queue as SSE. Events received during a
+    // heartbeat sample are merged into the next snapshot.
+    requestDeviceSync.current = () => {
+      if (!isCurrent() || document.hidden) return;
+      domains.add("nodes");
+      schedule();
+    };
     const refresh = async () => {
       timer = undefined;
       if (!isCurrent()) return;
@@ -689,6 +694,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     window.addEventListener("pageshow", foreground);
     window.addEventListener("focus", foreground);
     return () => {
+      requestDeviceSync.current = undefined;
       controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
       clearTimeout(timer);
       window.removeEventListener("offline", offline);
@@ -698,22 +704,36 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("focus", foreground);
     };
   }, [state?.account?.user_id,state?.offline]);
-  async function refreshDevices() {
-    if (refreshingDevices) return;
-    const epoch = authEpoch.current;
-    const before = revision.current;
-    setRefreshingDevices(true);
-    try {
-      const next = await (api.sync?.({domains:["nodes"]}) ?? api.load());
-      if (epoch === authEpoch.current && before === revision.current && !mutationLock.current) {
-        setState(prev => prev && !prev.nodes.length ? reconcileWorkspace(prev, next) : prev);
-      }
-    } catch (cause) {
-      if (epoch === authEpoch.current) noticeError(cleanClientError(cause, lang));
-    } finally {
-      setRefreshingDevices(false);
-    }
-  }
+  useEffect(() => {
+    if (page !== "nodes" || !state?.account || state.offline || !requestDeviceSync.current) return;
+    // Timestamp-only heartbeats and the mobile online cutoff emit no event.
+    // Foreground and SSE ready already request nodes, so just rearm on resume.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => clearTimeout(timer);
+    const arm = () => {
+      stop();
+      if (document.hidden) return;
+      timer = setTimeout(() => {
+        requestDeviceSync.current?.();
+        arm();
+      }, 25_000);
+    };
+    requestDeviceSync.current();
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    window.addEventListener("focus", arm);
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("pageshow", arm);
+    const off = desktop?.onWindowHidden?.(stop);
+    return () => {
+      stop();
+      off?.();
+      document.removeEventListener("visibilitychange", arm);
+      window.removeEventListener("focus", arm);
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("pageshow", arm);
+    };
+  }, [page, state?.account?.user_id, state?.offline]);
   async function load(afterLogin = false, recover = false) {
     const epoch=authEpoch.current;
     setError("");
@@ -1740,7 +1760,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
   }} placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
-  const mergePageHeader = desktop && !mobile && page !== "bots";
   const showList = page !== "profile" && page!=="projects" && page !== "schedules";
   const mobileNotification = mobile ? notificationCenter() : undefined;
   const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || (page === "nodes" && !currentNode));
@@ -1849,10 +1868,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         />
       ) : (
         <Empty title={lang === "zh" ? "暂无设备" : "No devices"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
-          <p>{lang === "zh" ? "在电脑上打开派派协作桌面端，登录同一账号后刷新。" : "Open PaiCo on your computer, sign in with the same account, then refresh."}</p>
-          <button className="secondary" disabled={refreshingDevices} onClick={refreshDevices}>
-            {refreshingDevices ? (lang === "zh" ? "刷新中…" : "Refreshing…") : (lang === "zh" ? "刷新" : "Refresh")}
-          </button>
+          <p>{lang === "zh" ? "在电脑上打开派派协作桌面端，登录同一账号即可。" : "Open PaiCo on your computer and sign in with the same account."}</p>
         </Empty>
       )
     ) : page === "schedules" ? (
@@ -1931,7 +1947,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {/* Desktop zoom can put the renderer below the phone breakpoint.
           Keep the drag strip and system buttons above the compact header. */}
       {(mobile ? desktop?.windowChrome?.immersive : desktop || page === "bots") &&
-        <WorkspaceTitleBar pageHeaderRef={mergePageHeader ? setPageHeaderHost : undefined} lang={lang} bridge={desktop} theme={resolvedTheme}
+        <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme}
           sidebarOpen={sidebarOpen} newMember={()=>setCreation("bot")}
           toggleSidebar={!mobile && page==="bots" ? ()=>setSidebarOpen(v=>!v) : undefined}
           openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
@@ -1982,7 +1998,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           </div>
         </div>
       </nav>
-      <PageHeaderHost.Provider value={mergePageHeader ? pageHeaderHost : undefined}>
       {showList &&
         (mobile
           ? drawer && (page !== "nodes" || currentNode) && (
@@ -1999,7 +2014,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         {state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>}
         {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{detail}
       </main>
-      </PageHeaderHost.Provider>
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} asyncAccepted={Boolean(api.deleteBotAsync)} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
         const ok = await submitMemberDeletion(pendingDeleteMember.id, onError);
         if (ok && !api.deleteBotAsync) setPanel(false);

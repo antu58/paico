@@ -60,8 +60,13 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   };
 
   await nav();
+  await showList();
+  assert.equal(await list().getByRole("button",{name:/筛选|搜索|刷新|Filter|Search|Refresh/}).count(),0);
+  assert.equal(await list().locator("input").count(),0);
+  if(mobile) await capture("devices-list");
   const cloud=t("云电脑","Cloud Computer"),alias=t("云端构建机","Cloud build machine");
   await choose(cloud);await exact(heading,cloud);
+  await capture("devices");
   const cloudButton=await more.boundingBox();
   await openMenu();
   assert.deepEqual(await menu.locator("button").allTextContents(),[t("修改设备名称","Rename device")]);
@@ -85,7 +90,20 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   assert.equal(await page.locator(".device-original-name").count(),0);
   await capture("cleared");
 
-  await choose("MacBook Pro");
+  // Another preview window changes the selected device. The subscription
+  // must update both the heading and the selected list row without a click.
+  for (const next of [alias, ""]) {
+    await page.evaluate(value => {
+      const key = "skiff.preview.v2";
+      const state = JSON.parse(localStorage.getItem(key));
+      state.nodes.find(n => n.type === "cloud").alias = value;
+      localStorage.setItem(key, JSON.stringify(state));
+      window.dispatchEvent(new StorageEvent("storage", {key}));
+    }, next);
+    await checkName(next || cloud);
+  }
+
+  await choose(t("研发 Mac","Dev Mac"));
   const desktopButton=await more.boundingBox();
   assert.ok(cloudButton&&desktopButton);
   assert.equal(cloudButton.width,desktopButton.width);

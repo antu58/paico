@@ -260,6 +260,15 @@ internal class WorkspaceNotifications(
     }
 }
 
+// Timestamp-only heartbeats and mobile presence expiry emit no event.
+// The device screen owns this coroutine and cancels it on pause or exit.
+internal suspend fun observeDeviceMetrics(intervalMillis: Long = 25_000, request: () -> Unit) {
+    while (currentCoroutineContext().isActive) {
+        request()
+        delay(intervalMillis)
+    }
+}
+
 /** Coalesce bursts, but retain an invalidation that arrives while sync is suspended. */
 internal class SnapshotInvalidations {
     private val pending = Channel<Unit>(Channel.CONFLATED)

@@ -199,7 +199,7 @@ async function run() {
           if(mobile) assert.equal(await loc(".context-sidebar:visible").count(),0);
           await mainEmpty("nodes");
           assert.equal(await page.getByText(t("暂无设备","No devices"),{exact:true}).count(),1);
-          await loc(".main-area > .empty").getByRole("button",{name:t("刷新","Refresh")}).click();
+          assert.equal(await loc(".main-area > .empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
           // An empty member selection with the mobile header above it must also center.
           await patch({bots:[],sessions:[]});
           await mainEmpty("no-members");

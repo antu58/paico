@@ -4207,9 +4207,6 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .workspace-page-header { box-sizing: border-box; display: flex; align-items: center; flex: none; height: var(--titlebar-height); gap: 10px; padding: 0 12px 0 16px; box-shadow:inset 0 -1px var(--line); background: var(--bg); }
 .sidebar-head.workspace-page-header { box-shadow:none; }
 .workspace-page-header .sidebar-brand { display:none; }
-.workspace-page-heading { flex:1; min-width:0; }
-.workspace-page-heading .workspace-page-header { background:transparent; box-shadow:none; padding:0; }
-.workspace-page-heading .sidebar-head { justify-content:flex-start; }
 .workspace-page-header .workspace-page-title { font-size: 17px; font-weight: 600; line-height: 22px; letter-spacing: -.35px; margin: 0; white-space: nowrap; }
 .workspace-page-header :is(.primary,.secondary,.icon-button) { height: 32px; min-height: 32px; font-size: 13px; }
 .workspace-page-header :is(.primary,.secondary) { padding: 0 10px; display: inline-flex; align-items: center; gap: 5px; }
@@ -4889,11 +4886,24 @@ button.structured-task-link:hover { background:var(--hover); }
 /* Width determines typography in both shells. Pointer capability only
    changes hit areas and whether actions wait for hover. */
 @media (min-width: 768px) {
-  .chat-sidebar,
+  .context-sidebar,
   .chat-shell .workspace-titlebar-leading {
     --sidebar-action-size: 28px;
     --sidebar-hdr-btn-size: 28px;
     --sidebar-row-end: 6px;
+  }
+  .sidebar-head.workspace-page-header {
+    padding-inline: 16px;
+  }
+  .sidebar-head .workspace-page-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0;
+  }
+  .sidebar-head.workspace-page-header .icon-button {
+    width: var(--sidebar-hdr-btn-size);
+    height: var(--sidebar-hdr-btn-size);
+    min-height: var(--sidebar-hdr-btn-size);
   }
   .chat-sidebar {
     --sidebar-avatar-size: 19px;

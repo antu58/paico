@@ -103,7 +103,7 @@ async function audit(page,width,height,lang,theme) {
   await loc(".main-area > .empty").waitFor();
   assert.equal(await page.getByText(t("暂无设备","No devices"),{exact:true}).count(),1);
   await shot("no-devices");
-  await button(loc(".main-area > .empty"),t("刷新","Refresh")).click();
+  assert.equal(await loc(".main-area > .empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
   assert.deepEqual(errors,[]);
   results.push({prefix,initial,end,toasts,errors});
   console.log("PASS",prefix);

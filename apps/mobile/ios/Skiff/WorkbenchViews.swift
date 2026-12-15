@@ -230,7 +230,7 @@ struct WorkspaceList: View {
     var tabletRoot = false
 
     private var searchBinding: Binding<String> { externalSearch ?? $localSearch }
-    private var search: String { searchBinding.wrappedValue }
+    private var search: String { area == .nodes ? "" : searchBinding.wrappedValue }
     private var w: Workspace { state.workspace }
 
     init(area: Area, selected: String? = nil, selectedSession: String? = nil,
@@ -248,7 +248,7 @@ struct WorkspaceList: View {
     var body: some View {
         VStack(spacing: 0) {
             if !embeddedSidebar {
-                if showsSearchBar {
+                if area != .nodes && showsSearchBar {
                     SkiffSearchField(placeholder: area == .bots ? p.text("筛选派派", "Filter Pais") : p.text("搜索", "Search"),
                                      text: searchBinding,
                                      clearLabel: p.text("清除搜索", "Clear search"))
@@ -267,7 +267,7 @@ struct WorkspaceList: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !embeddedSidebar {
-                ToolbarItemGroup(placement: .topBarTrailing) { workspaceActions }
+                workspaceActions
             }
         }
         .navigationDestination(for: Destination.self) { dest in
@@ -297,46 +297,40 @@ struct WorkspaceList: View {
         }
     }
 
-    @ViewBuilder private var workspaceActions: some View {
-        if area == .projects || area == .skills || (area == .nodes && !embeddedSidebar) {
-            let filterStyle = area == .projects || area == .nodes
-            Button(filterStyle ? p.text("筛选", "Filter") : p.text("搜索", "Search"),
-                   systemImage: filterStyle ? "line.3.horizontal.decrease" : "magnifyingglass") {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    showsSearchBar.toggle()
-                    if !showsSearchBar { searchBinding.wrappedValue = "" }
+    @ToolbarContentBuilder private var workspaceActions: some ToolbarContent {
+        if area == .projects || area == .skills {
+            ToolbarItem(placement: area == .projects ? .topBarLeading : .topBarTrailing) {
+                Button(area == .projects ? p.text("筛选", "Filter") : p.text("搜索", "Search"),
+                       systemImage: area == .projects ? "line.3.horizontal.decrease" : "magnifyingglass") {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showsSearchBar.toggle()
+                        if !showsSearchBar { searchBinding.wrappedValue = "" }
+                    }
                 }
             }
         }
-        switch area {
-        case .bots:
-            if isRoot && select == nil && !tabletRoot { NotificationBell() }
-            add(.member, title: p.text("新建派派", "New Pai"))
-        case .projects:
-            Button(p.text("任务", "Tasks"), systemImage: "checklist") {
-                showsProjectTasks = true
+        if area == .projects {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(p.text("任务", "Tasks"), systemImage: "checklist") { showsProjectTasks = true }
+                    .accessibilityIdentifier("skiff-project-all-tasks")
             }
-            .accessibilityIdentifier("skiff-project-all-tasks")
-            Menu {
-                Button(p.text("新建项目", "New project"), systemImage: "folder.badge.plus") { newRecord = .project }
-                Button(p.text("新建项目组", "New group"), systemImage: "rectangle.3.group") { newRecord = .group }
-                Button(p.text("新建个人任务", "New personal task"), systemImage: "checklist") { creatingPersonalTask = true }
-            } label: {
-                Image(systemName: "plus")
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu(p.text("新建", "Create"), systemImage: "plus") {
+                    Button(p.text("新建项目", "New project"), systemImage: "folder.badge.plus") { newRecord = .project }
+                    Button(p.text("新建项目组", "New group"), systemImage: "rectangle.3.group") { newRecord = .group }
+                    Button(p.text("新建个人任务", "New personal task"), systemImage: "checklist") { creatingPersonalTask = true }
+                }
+                .disabled(state.busy)
             }
-            .disabled(state.busy)
-            .accessibilityLabel(p.text("新建", "Create"))
-        case .skills:
-            add(.skill, title: p.text("添加技能", "Add skill"))
-        case .nodes:
-            Button(p.text("刷新", "Refresh"), systemImage: "arrow.clockwise") {
-                Task { await state.refresh() }
-            }
-            .disabled(state.busy)
-        case .me, .search, .schedules: EmptyView()
         }
-        if area != .bots && isRoot && select == nil && !tabletRoot {
-            NotificationBell()
+        if isRoot && select == nil && !tabletRoot {
+            ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
+        }
+        if area == .bots {
+            ToolbarItem(placement: .topBarTrailing) { add(.member, title: p.text("新建派派", "New Pai")) }
+        }
+        if area == .skills {
+            ToolbarItem(placement: .topBarTrailing) { add(.skill, title: p.text("添加技能", "Add skill")) }
         }
     }
 
@@ -380,7 +374,7 @@ struct WorkspaceList: View {
                             subtitle: search,
                             symbol: "magnifyingglass")
         } else {
-            ScrollView {
+            let rows = ScrollView {
                 LazyVStack(alignment: .leading, spacing: area == .bots ? 12 : 2) {
                     switch area {
                     case .bots:
@@ -397,7 +391,7 @@ struct WorkspaceList: View {
                             .accessibilityIdentifier("skiff-personal-skill-" + skill.id)
                         }
                     case .nodes:
-                        ForEach(w.nodesByName(p).filter { includes($0.localizedDisplayName(chinese: p.chinese) + " " + $0.name + " " + $0.node_id) }) { node in
+                        ForEach(w.nodesByName(p)) { node in
                             nodeTarget(node)
                         }
                     case .projects, .me, .search, .schedules: EmptyView()
@@ -407,7 +401,7 @@ struct WorkspaceList: View {
                 .padding(.trailing, embeddedSidebar ? 8 : (area == .bots ? 16 : 12))
                 .padding(.vertical, 8)
             }
-            .refreshable { await state.refresh() }
+            if area == .nodes { rows } else { rows.refreshable { await state.refresh() } }
         }
     }
 
@@ -514,7 +508,6 @@ struct WorkspaceList: View {
     private var hasSearchResults: Bool {
         switch area {
         case .bots: w.orderedMembers.contains { includes($0.displayName(chinese: p.chinese) + " " + ($0.summary ?? "")) }
-        case .nodes: w.visibleNodes.contains { includes($0.localizedDisplayName(chinese: p.chinese) + " " + $0.name + " " + $0.node_id) }
         case .skills: w.skills.contains { $0.matches(search) }
         default: true
         }

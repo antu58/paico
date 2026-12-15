@@ -458,21 +458,20 @@ struct NotificationBell: View {
 
     var body: some View {
         Button { state.showsNotificationCenter = true } label: {
-            NavigationIcon.notifications.image(size: railStyle ? 20 : 19)
-                .foregroundStyle(SkiffTheme.muted)
-                .overlay(alignment: .topTrailing) {
-                    if state.hasPendingNotifications {
-                        Circle()
-                            .fill(SkiffTheme.unread)
-                            .frame(width: 7, height: 7)
-                            .overlay { Circle().strokeBorder(railStyle ? SkiffTheme.sidebar : SkiffTheme.canvas, lineWidth: 1) }
-                            .offset(x: 2, y: -2)
+            if railStyle {
+                NavigationIcon.notifications.image(size: 20)
+                    .foregroundStyle(SkiffTheme.muted)
+                    .overlay(alignment: .topTrailing) {
+                        if state.hasPendingNotifications {
+                            Circle().fill(SkiffTheme.unread).frame(width: 7, height: 7)
+                        }
                     }
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                Image(systemName: state.hasPendingNotifications ? "bell.badge" : "bell")
+            }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(p.text("通知中心", "Notifications"))
         .accessibilityValue(state.hasPendingNotifications ? p.text("有待处理通知", "Pending notifications") : "")
         .accessibilityIdentifier("skiff-notification-bell")

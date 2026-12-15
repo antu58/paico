@@ -105,10 +105,19 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
           await titleButton(zh ? "收起左侧栏" : "Collapse sidebar").click();
           await assertTitlebarAxis(`${name} ${theme} ${lang} folded`);
           await titleButton(zh ? "展开左侧栏" : "Expand sidebar").click();
+          const brand = await titlebar.locator(".workspace-brand").boundingBox();
           for (const route of zh ? ["项目", "技能", "设备", "定时任务"] : ["Projects", "Skills", "Devices", "Schedules"]) {
             await navButton(route).click();
             await page.locator(".content-shell").waitFor();
             await assertTitlebarAxis(`${name} ${theme} ${lang} ${route}`);
+            assert.deepEqual(await titlebar.locator(".workspace-brand").boundingBox(), brand);
+            assert.equal(await titlebar.locator(".workspace-page-header, h1, h2").count(), 0);
+            const sidebar = ["技能", "设备", "Skills", "Devices"].includes(route);
+            const heading = page.locator((sidebar ? ".context-sidebar" : ".main-area") + " .workspace-page-title");
+            assert.equal(await heading.innerText(), route);
+            assert.ok((await heading.boundingBox()).y >= chrome.titleBarHeight);
+            assert.equal(await titlebar.evaluate(el => getComputedStyle(el).webkitAppRegion), "drag");
+            if (screenshots) await page.screenshot({path:join(screenshots, `electron-${name}-${theme}-${lang}-${route}.png`), animations:"disabled"});
           }
           await navButton(zh ? "对话" : "Chats").click();
         }

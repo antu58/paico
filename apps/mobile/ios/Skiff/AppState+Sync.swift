@@ -2,6 +2,17 @@ import SwiftUI
 import NetworkBasePush
 import CryptoKit
 
+// Heartbeat timestamps and mobile presence expiry emit no event. The parent
+// view cancels this task on tab exit or suspension, including on detail pages.
+enum DeviceRefresh {
+    @MainActor static func run(interval: Duration = .seconds(25), request: () -> Void) async {
+        while !Task.isCancelled {
+            request()
+            do { try await Task.sleep(for: interval) } catch { return }
+        }
+    }
+}
+
 extension AppState {
     func refresh(automatic: Bool = false) async {
         await perform(automatic: automatic) { try await reload(refreshNodes: true, refreshProjects: true) }

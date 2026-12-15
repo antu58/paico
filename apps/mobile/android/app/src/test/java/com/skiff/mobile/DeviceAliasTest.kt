@@ -27,8 +27,8 @@ class DeviceAliasTest {
         assertEquals("Use at most 60 characters for the device name.", nodeAliasErrorText(length, true))
         assertEquals("设备名称不能包含控制字符或换行。", nodeAliasErrorText(controls, false))
         assertEquals("The device name cannot contain control characters or line breaks.", nodeAliasErrorText(controls, true))
-        assertEquals("该设备已不存在，请刷新设备列表。", nodeAliasErrorText(missing, false))
-        assertEquals("This device no longer exists. Refresh the device list.", nodeAliasErrorText(missing, true))
+        assertEquals("该设备已不存在。", nodeAliasErrorText(missing, false))
+        assertEquals("This device no longer exists.", nodeAliasErrorText(missing, true))
         assertNull(nodeAliasErrorText(ApiFailure(400, json("error" to "invalid default execution agent")), true))
     }
 

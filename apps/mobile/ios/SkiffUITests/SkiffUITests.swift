@@ -2,6 +2,66 @@ import XCTest
 import UIKit
 
 final class SkiffUITests: XCTestCase {
+    @MainActor func testNativeDeviceToolbar() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let previous = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = previous } }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+            app.launch()
+            let nodes = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
+            XCTAssertTrue(nodes.waitForExistence(timeout: 10))
+            if phone { screenshot("iphone-chats-" + theme) }
+            nodes.tap()
+            XCTAssertTrue(app.buttons["skiff-node-row-cloud"].firstMatch.waitForExistence(timeout: 6))
+            for label in ["筛选", "搜索", "刷新", "Filter", "Search", "Refresh"] {
+                XCTAssertFalse(app.navigationBars.buttons[label].exists)
+                if !phone && !["搜索", "Search"].contains(label) {
+                    XCTAssertFalse(app.buttons[label].exists)
+                }
+            }
+            if phone {
+                let bar = app.navigationBars.firstMatch
+                let title = bar.staticTexts["设备"].firstMatch
+                let bell = bar.buttons["skiff-notification-bell"].firstMatch
+                XCTAssertTrue(bell.isHittable)
+                XCTAssertEqual(bar.buttons.count, 1)
+                XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 1)
+                XCTAssertGreaterThan(title.frame.width, 30)
+                XCTAssertLessThan(title.frame.maxX, bell.frame.minX)
+                // XCTest reports the glyph hit region. Compare to the native Me button below.
+                XCTAssertLessThanOrEqual(bell.frame.width, 44)
+                func bellAppearance() throws -> Data {
+                    let image = XCUIScreen.main.screenshot().image
+                    let frame = bell.frame
+                    let bounds = CGRect(x: frame.midX - 26, y: frame.midY - 26, width: 52, height: 52)
+                    let pixels = bounds.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
+                    let crop = try XCTUnwrap(image.cgImage?.cropping(to: pixels))
+                    return try XCTUnwrap(UIImage(cgImage: crop).pngData())
+                }
+                let size = bell.frame.size
+                let appearance = try bellAppearance()
+                screenshot("iphone-devices-" + theme)
+                app.buttons["skiff-phone-tab-projects"].firstMatch.tap()
+                XCTAssertTrue(app.buttons["skiff-project-all-tasks"].waitForExistence(timeout: 5))
+                screenshot("iphone-projects-" + theme)
+                app.buttons["skiff-phone-tab-me"].firstMatch.tap()
+                XCTAssertTrue(app.navigationBars.staticTexts["我的"].firstMatch.waitForExistence(timeout: 5))
+                XCTAssertEqual(bell.frame.size, size)
+                if #available(iOS 26, *) {
+                    XCTAssertEqual(try bellAppearance(), appearance, "Device and Me must share the native glass circle")
+                }
+                screenshot("iphone-me-" + theme)
+            } else {
+                screenshot("ipad-devices-" + theme)
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor func testTimelineRuntimeAndMemory() {
         continueAfterFailure = false
         let app = XCUIApplication()

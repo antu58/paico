@@ -6823,6 +6823,24 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(normal.displayName(chinese: false), normal.name)
     }
 
+    @MainActor func testDeviceEntryAndCancellation() async throws {
+        var requests = 0
+        for _ in 0..<2 {
+            let before = requests
+            let task = Task {
+                await DeviceRefresh.run(interval: .milliseconds(10)) { requests += 1 }
+            }
+            let deadline = Date.now.addingTimeInterval(1)
+            while requests < before + 2 && Date.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            task.cancel()
+            await task.value
+            let stopped = requests
+            XCTAssertGreaterThanOrEqual(stopped, before + 2)
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(requests, stopped)
+        }
+    }
+
     @MainActor func testForegroundAndNetworkRecoveryRestartStreamAndSnapshotWithinOneSecond() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let preferences = Preferences(defaults: storage.defaults)
@@ -8613,6 +8631,8 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             "event_id": "1", "type": "node.updated", "resource_type": "node", "resource_id": nodeID,
             "user_id": "account", "occurred_at": Conversation.now(), "payload": [:]
         ]))
+        // Page entry and heartbeat requests in the same burst as SSE share one delta.
+        for _ in 0..<5 { app.requestSync(workspace: true, transfers: false, refreshNodes: true) }
         await app.receiveWorkspaceEvent(node)
         for _ in 0..<60 where app.workspace.cursor != "c2" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(app.workspace.cursor, "c2")

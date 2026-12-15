@@ -519,7 +519,7 @@ struct NodeDetail: View {
         .navigationTitle(node.localizedDisplayName(chinese: p.chinese))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 if !node.isBrowser {
                     NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
                                    importFile: { importing = true }, openTerminal: { terminal = true },
@@ -837,10 +837,6 @@ private struct NodeDetailMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
         }
         .accessibilityLabel(p.text("更多", "More"))
         .accessibilityIdentifier("skiff-node-more")
@@ -1569,7 +1565,7 @@ struct RemoteDesktopView: View {
         .navigationTitle(node.localizedDisplayName(chinese: p.chinese) + " · " + p.text("远程桌面", "Remote desktop"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button(p.text("断开", "Disconnect")) { controller.disconnect(); dismiss() }
             }
         }

@@ -3,10 +3,45 @@ package com.skiff.mobile
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
 class SyncDeltaTest {
+    @Test fun devicesResumeAndCoalesceWithRealtimeEvents() = runBlocking {
+        assertTrue((null as WorkspaceEvent?).refreshesNodes())
+        for (type in listOf("node.updated", "node.deleted", "cloud_storage.updated")) {
+            assertTrue(WorkspaceEvent("1", type, "n", json(), "").refreshesNodes())
+        }
+        val changes = SnapshotInvalidations()
+        var requests = 0
+        var snapshots = 0
+        var running = false
+        val worker = launch {
+            changes.run(100, { throw it }) {
+                assertFalse(running)
+                running = true
+                delay(30)
+                snapshots++
+                running = false
+            }
+        }
+        repeat(2) { round ->
+            val before = requests
+            val visible = launch { observeDeviceMetrics(10) { requests++; changes.request() } }
+            withTimeout(1000) { while (requests < before + 2) delay(2) }
+            visible.cancelAndJoin()
+            val stopped = requests
+            withTimeout(1000) { while (snapshots == round) delay(5) }
+            assertEquals(round + 1, snapshots)
+            assertEquals(stopped, requests)
+        }
+        worker.cancelAndJoin()
+    }
+
     private fun session(id: String, messages: List<JsonObject> = emptyList(), engine: String? = null) =
         json("id" to id, "bot_id" to "b", "messages" to messages, "chat_engine" to engine)
 

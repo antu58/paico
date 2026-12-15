@@ -105,7 +105,7 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
     assert(await selectedFill(rail) === palette.rail &&
       await rail.evaluate(el => getComputedStyle(el).color) === palette.railInk,
     name+": rail must use its own subtle fill and brand icon");
-    for (const target of [row(p,"项目计划"), p.locator(".chat-sidebar .sidebar-member-row:not(.selected)").first()]) {
+    for (const target of [row(p,"项目计划"), p.locator(".chat-sidebar .sidebar-member-row.sidebar-empty").first()]) {
       await target.hover();
       await target.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
       assert(await selectedFill(target) === hover.fill, name+": sidebar hover must use the tab hover gray");
@@ -160,7 +160,8 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
       const get=s=>document.querySelector(s);
       const all=[...document.querySelectorAll(".workspace-titlebar button")];
       const center=el=>{const r=el.getBoundingClientRect();return r.x+r.width/2;};
-      const add=get(".sidebar-new-pai"), toggleEl=get(".workspace-titlebar-leading .icon-button:not(.sidebar-new-pai)"), slots=[...document.querySelectorAll(".chat-sidebar .sidebar-compose,.chat-sidebar .sidebar-status-slot")];
+      const add=get(".sidebar-new-pai"), toggleEl=get(".workspace-titlebar-leading .icon-button:not(.sidebar-new-pai)"), slots=[...document.querySelectorAll(".chat-sidebar .sidebar-member-row:not(.sidebar-empty) .sidebar-compose,.chat-sidebar .sidebar-status-slot")];
+      const hints=[...document.querySelectorAll(".chat-sidebar .sidebar-empty .sidebar-compose")];
       const aligned=get(".browser-shell.chat-shell:not(.sidebar-folded) .workspace-titlebar-leading > .icon-button:last-child")||add;
       const attach=get(".composer-attach"),send=get(".send-button");
       const histRow=get(".bot-panel .all-session-row"), histRing=histRow?.querySelector(".session-status-ring"), histText=histRow?.querySelector(".all-session-text");
@@ -168,6 +169,7 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
       return {w:innerWidth,header:rect(get(".workspace-titlebar")),leading:rect(get(".workspace-titlebar-leading")),center:rect(get(".workspace-titlebar-center")),
         sidebar:rect(get(".chat-sidebar")),brand:rect(get(".workspace-brand")),toggle:rect(toggleEl),
         add:rect(add),delta:aligned&&Math.max(0,...slots.map(slot=>Math.abs(center(slot)-center(aligned)))),
+        hintEdge:aligned&&Math.max(0,...hints.map(hint=>Math.abs(rect(hint).right-rect(aligned).right))),
         sharedTabs:[...document.querySelectorAll(".session-tab .session-status-ring:not(.complete-read)")].every(e=>getComputedStyle(e).width==="15px"&&getComputedStyle(e).height==="15px"),
         tabs:[...document.querySelectorAll(".session-tab")].map(rect),
         chatActions:[...document.querySelectorAll(".workspace-titlebar-actions > button")].map(rect),
@@ -183,6 +185,7 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
     if(left){
       assert(g.sidebar&&near(g.leading.right,g.sidebar.right)&&g.leading.br==="1px",name+": sidebar divider mismatch");
       assert(g.delta<=1,name+": trailing header / shortcut alignment "+g.delta);
+      assert(g.hintEdge<=1,name+": labeled new chat actions must align to the header edge "+g.hintEdge);
       assert(side!=="none"||g.add.right<=g.toggle.x,name+": collapse sidebar must be the rightmost browser leading action");
     }else{
       assert(!g.sidebar&&!g.add,name+": sidebar still visible");
@@ -304,6 +307,10 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
           await button(p.locator(".rail"),route).click();
           await p.locator(".content-shell").waitFor();
           await checkAxis(p,prefix+"-"+route);
+          const owner=["技能","设备"].includes(route)?".context-sidebar":".main-area";
+          const heading=p.locator(owner+" .workspace-page-title");
+          assert(await heading.innerText()===route && (await heading.boundingBox()).y>=42,"Wrong page heading placement: "+route);
+          assert(!await header(p).locator(".workspace-page-header, h1, h2").count(),"Page title leaked into window controls");
         }
         await button(p.locator(".rail"),"对话").click();
       }

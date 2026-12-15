@@ -1,4 +1,3 @@
-import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { nodeDisplayName } from "../api/nodeNames";
 import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
@@ -9,7 +8,6 @@ import {
   Folder,
   FolderPlus,
   Plus,
-  RefreshCw,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -240,7 +238,7 @@ export function WorkspaceSidebar({
           : null;
   return (
     <aside className={"context-sidebar" + (page === "bots" ? " chat-sidebar" : "")} aria-label={sidebarTitle + "列表"}>
-      {!mergedHeader&&<WorkspacePageHeader className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
+      {!mergedHeader&&<header className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
         <div>
           <div className="sidebar-brand">
             {lang === "zh" ? "派派协作" : "PaiCo"}
@@ -252,7 +250,6 @@ export function WorkspaceSidebar({
             <FolderPlus size={18} />
           </IconButton>
         )}
-        {page==="nodes"&&retryRunner&&<button className="icon-button" disabled={retryingRunner} aria-label={lang==="zh"?"重试启动本机设备":"Retry local device startup"} title={lang==="zh"?"重试启动本机设备":"Retry local device startup"} onClick={retryRunner}><RefreshCw size={16}/></button>}
         {page === "bots" && <button
           className="mobile-close icon-button"
           aria-label={lang === "zh" ? "关闭列表" : "Close list"}
@@ -280,7 +277,7 @@ export function WorkspaceSidebar({
         >
           <X size={19} />
         </button>}
-      </WorkspacePageHeader>}
+      </header>}
       <div className="sidebar-scroll">
         {page === "bots" && (
           <>
@@ -367,6 +364,11 @@ export function WorkspaceSidebar({
           </>
         )}
       </div>
+      {page === "nodes" && retryRunner && (
+        <button className="secondary" disabled={retryingRunner} onClick={retryRunner}>
+          {lang === "zh" ? "重试启动本机设备" : "Retry local device startup"}
+        </button>
+      )}
       {api.mode === "preview" && <footer className="sidebar-foot">{lang==="zh"?"本地预览":"Local preview"}</footer>}
     </aside>
   );

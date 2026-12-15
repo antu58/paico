@@ -57,7 +57,7 @@ internal fun nodeAliasErrorText(e: Throwable, english: Boolean): String? {
             else -> t("请输入有效的设备名称。", "Enter a valid device name.")
         }
         e.status == 404 && message == "device not found" ->
-            t("该设备已不存在，请刷新设备列表。", "This device no longer exists. Refresh the device list.")
+            t("该设备已不存在。", "This device no longer exists.")
         else -> null
     }
 }
@@ -1185,6 +1185,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 })
         }
     }
+    internal suspend fun observeDevices() = observeDeviceMetrics {
+        if (foreground && signedIn && !preview) requestWorkspaceSync(refreshNodes = true)
+    }
+
     private fun requestWorkspaceSync(refreshNodes: Boolean = false, refreshProjects: Boolean = false,
                                      refreshProfile: Boolean = false,
                                      recoverStreams: Boolean = false, refreshIdentity: Boolean = false,

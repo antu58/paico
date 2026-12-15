@@ -19,6 +19,30 @@ class NodeScreenUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun deviceListHasOnlyNotifications() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle {
+                model.changeLanguage(Language.zh)
+                model.changeAppearance(theme)
+                model.page = Page.Nodes
+            }
+            compose.onNodeWithTag("node-row-cloud").assertIsDisplayed()
+            compose.onNodeWithTag("notification-bell").assertIsDisplayed()
+            compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            for (name in listOf("筛选", "过滤", "搜索", "刷新", "Filter", "Search", "Refresh")) {
+                compose.onAllNodes((hasContentDescription(name) or hasText(name)) and hasClickAction()).fetchSemanticsNodes().let { buttons ->
+                    // The separate Search tab is part of the bottom navigation.
+                    assertTrue(buttons.all { it.boundsInRoot.top > compose.activity.resources.displayMetrics.heightPixels / 2 })
+                }
+            }
+            captureUxScreenshot("devices-" + theme.name)
+        }
+    }
+
     @Test fun desktopWithoutCLIAndAuthenticationFailure() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"

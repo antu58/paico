@@ -367,19 +367,11 @@ struct BotChat: View {
                         }
                         .accessibilityIdentifier("skiff-close-connector-session")
                     }
-                    Button(action: createConversation) {
-                        Label(p.text("新建会话", "New conversation"), systemImage: "square.and.pencil")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(state.busy || preparing)
-                    .accessibilityIdentifier("skiff-chat-new-conversation")
-                    Button { detailsSheet = true } label: {
-                        Label(p.text("派派详情", "Pai Details"), systemImage: "info.circle")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("skiff-chat-member-details")
+                    Button(p.text("新建会话", "New conversation"), systemImage: "square.and.pencil", action: createConversation)
+                        .disabled(state.busy || preparing)
+                        .accessibilityIdentifier("skiff-chat-new-conversation")
+                    Button(p.text("派派详情", "Pai Details"), systemImage: "info.circle") { detailsSheet = true }
+                        .accessibilityIdentifier("skiff-chat-member-details")
                 }
             }
         }
@@ -2791,12 +2783,7 @@ struct MemberInformation: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(p.text("派派更多操作", "More Pai actions"))
         .accessibilityIdentifier("skiff-member-more")
         .disabled(state.busy)

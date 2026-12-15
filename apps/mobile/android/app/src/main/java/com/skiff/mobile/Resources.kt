@@ -430,6 +430,9 @@ internal fun NodeListCard(model: AppModel, node: Node, selected: Boolean, open: 
 
 @Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
+    if (model.foreground && !model.preview) {
+        LaunchedEffect(model) { model.observeDevices() }
+    }
     var selected by rememberSaveable { mutableStateOf("") }
     var operation by remember { mutableStateOf<NodeAction?>(null) }
     var manageAgents by remember { mutableStateOf(false) }

@@ -45,10 +45,10 @@ async function audit(page,platform,theme,lang,width,height) {
       return {top:box.y,height:box.height,centers,merged:!!el.closest(".workspace-titlebar"),overflow:el.scrollWidth-el.clientWidth};
     });
     result.headers[name]=data;
-    assert.equal(data.top,0);
+    assert.equal(data.top,platform==="chrome" ? 0 : 43); // 42px window bar + 1px content border
     assert.equal(data.height,42);
-    assert.ok(data.centers.length && data.centers.every(y=>y===21),JSON.stringify(data));
-    assert.equal(data.merged,platform!=="chrome");
+    assert.ok(data.centers.length && data.centers.every(y=>y===data.top+21),JSON.stringify(data));
+    assert.equal(data.merged,false);
     assert.equal(data.overflow,0);
     assert.equal(await loc(".workspace-titlebar").count(),Number(platform!=="chrome"));
   };

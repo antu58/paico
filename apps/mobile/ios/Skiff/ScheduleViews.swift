@@ -173,14 +173,9 @@ struct SchedulesView: View {
         .navigationTitle(Area.schedules.label(p))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Text("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
-
                     .monospacedDigit()
-
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .linearPanel(SkiffTheme.card, radius: 6)
                     .accessibilityLabel(p.text("活跃定时任务", "Active scheduled tasks"))
                     .accessibilityValue("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
                     .accessibilityIdentifier("skiff-schedule-count")
