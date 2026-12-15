@@ -373,7 +373,9 @@ data class WorkItem(val id: String, val title: String, val description: String =
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
                   val engine: String, val log_summary: String = "", val model: String? = null, val thinking: String? = null,
-                  val session_id: String? = null, val task_id: String? = null)
+                  val session_id: String? = null, val task_id: String? = null) {
+    val active get() = status == "queued" || status == "running" || status == "waiting_user"
+}
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,
                      val configured: Boolean, val status: String, val config: JsonObject,
                      val last_tested_at: String?, val last_test_ok: Boolean?, val last_test_error: String?,

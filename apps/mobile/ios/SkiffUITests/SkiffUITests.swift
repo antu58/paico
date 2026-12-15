@@ -124,6 +124,58 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testDeviceCardMenus() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for theme in ["light", "dark"] {
+            func shot(_ name: String) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+                let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                image.name = (phone ? "iphone-" : "ipad-") + theme + "-" + name
+                image.lifetime = .keepAlways
+                add(image)
+            }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-active-workers", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)"]
+            app.launch()
+            let nav = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
+            XCTAssertTrue(nav.waitForExistence(timeout: 12))
+            nav.tap()
+            let mac = app.buttons["skiff-node-quick-preview-mac"].firstMatch
+            let linux = app.buttons["skiff-node-quick-preview-server"].firstMatch
+            XCTAssertTrue(mac.waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["skiff-node-row-preview-mac"].firstMatch.label.contains("正在执行"))
+            XCTAssertTrue(app.buttons["skiff-node-row-preview-server"].firstMatch.label.contains("离线"))
+            XCTAssertTrue(app.buttons["skiff-node-row-preview-ios"].firstMatch.label.contains("待命"))
+            shot("list")
+            linux.tap()
+            XCTAssertTrue(app.buttons["移除设备"].firstMatch.waitForExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["发文件"].exists || app.buttons["打开 SSH"].exists)
+            shot("offline")
+            app.buttons["重命名"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["取消"].firstMatch.waitForExistence(timeout: 5))
+            app.buttons["取消"].firstMatch.tap()
+            XCTAssertTrue(mac.waitForExistence(timeout: 5))
+            mac.tap()
+            XCTAssertTrue(app.buttons["打开 SSH"].firstMatch.waitForExistence(timeout: 4))
+            XCTAssertTrue(app.buttons["发文件"].firstMatch.exists)
+            shot("online")
+            app.buttons["打开 SSH"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["断开"].firstMatch.waitForExistence(timeout: 5))
+            shot("terminal")
+            app.buttons["断开"].firstMatch.tap()
+            mac.tap()
+            app.buttons["发文件"].firstMatch.tap()
+            let files = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["最近项目", "Recents", "浏览", "Browse"])).firstMatch
+            XCTAssertTrue(files.waitForExistence(timeout: 6))
+            shot("file")
+            app.terminate()
+        }
+    }
+
     @MainActor func testPaiEngineNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2890,7 +2942,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertTrue(android.exists)
             XCTAssertFalse(mac.label.contains("CPU"))
             XCTAssertEqual(android.frame.height, mac.frame.height, accuracy: 3, "Long device names must occupy one row")
-            XCTAssertLessThan(mac.frame.height, 65)
+            XCTAssertLessThan(mac.frame.height, phone ? 78 : 65)
             mac.tap()
             let version = app.staticTexts["skiff-node-os-version"]
             XCTAssertTrue(version.waitForExistence(timeout: 8))

@@ -29,7 +29,7 @@ import {desktop} from "../desktop";
 import { currentLanguage, type Lang } from "../preferences";
 const formatSize=(size:number)=>size<1024?size+" B":size<1024**2?(size/1024).toFixed(1)+" KiB":(size/1024**2).toFixed(1)+" MiB";
 import { Section } from "./ui";
-import { Popover } from "./overlays";
+import { Modal, Popover } from "./overlays";
 
 const icons = {
   cloud: Cloud,
@@ -49,9 +49,9 @@ export function DeviceIcon({ node, size = 21 }: { node: Node; size?: number }) {
 
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 type TransferCard = {fileName:string;id?:string;phase:"validating"|"connecting"|"transferring"|"completed"|"failed";bytes:number;total:number;error?:string};
-function FileTransfers({node,picker,busyChanged,lang,activeTransfers}:{node:Node;picker:React.RefObject<HTMLInputElement|null>;busyChanged:(busy:boolean)=>void;lang:"zh"|"en";activeTransfers:Transfer[]}) {
+function FileTransfers({node,picker,busyChanged,lang,activeTransfers,quick}:{quick?:boolean;node:Node;picker:React.RefObject<HTMLInputElement|null>;busyChanged:(busy:boolean)=>void;lang:"zh"|"en";activeTransfers:Transfer[]}) {
  const [localCard,setCard]=useState<TransferCard>();
- const latest=nodeApi.latestSentFor?.(node.node_id);
+ const latest=quick ? undefined : nodeApi.latestSentFor?.(node.node_id);
  const card=localCard||(latest?{fileName:latest.file_name,id:latest.id,phase:latest.status,bytes:latest.bytes_transferred??0,total:latest.file_size,error:latest.error_message}:undefined);
  const control=useRef<AbortController|null>(null);
  const cardRef=useRef<HTMLElement>(null);
@@ -161,10 +161,11 @@ function terminalTheme(): ITheme {
   };
 }
 
-function TerminalSession({ node, close }: { node: Node; close: () => void }) {
+function TerminalSession({ node, close, lang }: { node: Node; close: () => void; lang: Lang }) {
+  const t = (zh:string, en:string) => lang === "zh" ? zh : en;
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
-  const [status, setStatus] = useState("连接中…");
+  const [status, setStatus] = useState(t("连接中…", "Connecting…"));
   useEffect(() => {
     let live = true;
     let socket: WebSocket | undefined, observer: ResizeObserver | undefined;
@@ -219,7 +220,7 @@ function TerminalSession({ node, close }: { node: Node; close: () => void }) {
         term.focus();
         if (api.mode === "preview") {
           subscription = previewTerminal(term);
-          setStatus("演示已连接");
+          setStatus(t("演示已连接", "Preview connected"));
           return;
         }
         socket = await nodeApi.socket(node.node_id, "terminal");
@@ -229,7 +230,7 @@ function TerminalSession({ node, close }: { node: Node; close: () => void }) {
         }
         socket.onopen = () => {
           if (live) {
-            setStatus("已连接");
+            setStatus(t("已连接", "Connected"));
             resize();
             term.focus();
           }
@@ -247,10 +248,10 @@ function TerminalSession({ node, close }: { node: Node; close: () => void }) {
             setStatus(frame.error);
         };
         socket.onclose = (event) => {
-          if (live) setStatus(event.reason || "终端已断开");
+          if (live) setStatus(event.reason || t("终端已断开", "Terminal disconnected"));
         };
         socket.onerror = () => {
-          if (live) setStatus("终端连接失败，请确认设备在线");
+          if (live) setStatus(t("终端连接失败，请确认设备在线", "Could not connect. Check that the device is online."));
         };
         subscription = term.onData((data) => {
           if (socket?.readyState === WebSocket.OPEN) {
@@ -282,10 +283,10 @@ function TerminalSession({ node, close }: { node: Node; close: () => void }) {
   }, [node.node_id]);
   return (
     <Section
-      title="远程终端"
+      title={t("远程终端", "Remote terminal")}
       action={
         <button className="secondary ghost" onClick={close}>
-          关闭终端
+          {t("关闭终端", "Close terminal")}
         </button>
       }
     >
@@ -294,10 +295,10 @@ function TerminalSession({ node, close }: { node: Node; close: () => void }) {
           {status}
         </span>
         <button className="secondary" onClick={() => instance.current?.clear()}>
-          清屏
+          {t("清屏", "Clear")}
         </button>
       </div>
-      <div className="remote-terminal" ref={host} aria-label="远程终端" />
+      <div className="remote-terminal" ref={host} aria-label={t("远程终端", "Remote terminal")} />
     </Section>
   );
 }
@@ -473,6 +474,8 @@ function DesktopSession({ node, close, lang }: { node: Node; close: () => void; 
 export function NodeActions({
   node,
   lang="zh",
+  quick = false,
+  protectedNode = false,
   onDelete,
   onRename,
   children,
@@ -480,6 +483,8 @@ export function NodeActions({
   node: Node;
   lang?:"zh"|"en";
   transferRevision?: number;
+  quick?: boolean;
+  protectedNode?: boolean;
   onDelete?:()=>void;
   onRename?:()=>void;
   children?:(menu:ReactNode)=>ReactNode;
@@ -506,9 +511,9 @@ export function NodeActions({
   const [uploading, setUploading] = useState(false);
   const allowed = node.owned !== false;
   const online = allowed && node.type!=="cloud" && node.online;
-  const canSend = online && node.supports_file_transfer;
+  const canSend = online && node.supports_file_transfer && !(quick && node.local);
   const canTerminal = online && node.supports_terminal;
-  const canDesktop = online && node.supports_remote_desktop;
+  const canDesktop = !quick && online && node.supports_remote_desktop;
   const canDelete = allowed && node.type!=="cloud" && !node.ephemeral && deviceType(node)!=="browser" && !!onDelete;
   const canRename = allowed && node.type!=="cloud" && !node.ephemeral && deviceType(node)!=="browser" && !!onRename;
   const hasCapabilities = canSend || canTerminal || canDesktop || canRename;
@@ -517,23 +522,28 @@ export function NodeActions({
     closeMenu();sessionOpened.current=true;setSession(value);
   }
   const menu=(hasCapabilities||canDelete)?<>
-    <button type="button" ref={anchor} className="icon-button node-more" aria-label={t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={()=>setMenuOpen(v=>!v)}><Ellipsis size={18}/></button>
+    <button type="button" ref={anchor} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();setMenuOpen(v=>!v);}}><Ellipsis size={18}/></button>
     {menuOpen&&<Popover anchor={anchor} label={t("设备操作","Device actions")} close={closeMenu} className="agent-menu node-menu" placement="below">
-      {canSend&&<button type="button" disabled={uploading} onClick={()=>{closeMenu();anchor.current?.focus();picker.current?.click();}}><FileUp size={16}/>{t("发送文件","Send file")}</button>}
-      {canTerminal&&<button type="button" onClick={()=>openSession("terminal")}><TerminalSquare size={16}/>{t("开启终端","Open terminal")}</button>}
+      {canSend&&<button type="button" disabled={uploading} onClick={()=>{closeMenu();anchor.current?.focus();picker.current?.click();}}><FileUp size={16}/>{quick?t("发文件","Send file"):t("发送文件","Send file")}</button>}
+      {canTerminal&&<button type="button" onClick={()=>openSession("terminal")}><TerminalSquare size={16}/>{quick?t("打开 SSH","Open SSH"):t("开启终端","Open terminal")}</button>}
       {canDesktop&&<button type="button" onClick={()=>openSession("desktop")}><Monitor size={16}/>{t("远程桌面","Remote desktop")}</button>}
-      {canRename&&<button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onRename?.();}}><Pencil size={16}/>{t("修改设备名称","Rename device")}</button>}
-      {canDelete&&<>{hasCapabilities&&<div className="node-menu-divider"/>}<button type="button" className="danger device-delete" onClick={()=>{closeMenu();anchor.current?.focus();onDelete?.();}}><Trash2 size={16}/>{t("删除设备","Delete device")}</button></>}
+      {quick&&(canSend||canTerminal)&&(canRename||canDelete)&&<div className="node-menu-divider"/>}
+      {canRename&&<button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onRename?.();}}><Pencil size={16}/>{quick?t("重命名","Rename"):t("修改设备名称","Rename device")}</button>}
+      {canDelete&&<>{!quick&&hasCapabilities&&<div className="node-menu-divider"/>}<button type="button" disabled={protectedNode} className="danger device-delete" onClick={()=>{closeMenu();anchor.current?.focus();onDelete?.();}}><Trash2 size={16}/>{quick?t("移除设备","Remove device"):t("删除设备","Delete device")}</button></>}
     </Popover>}
   </>:null;
   return (
     <>
       {children?children(menu):menu}
-      {allowed&&(node.supports_file_transfer||uploading||activeTransfers.length>0||nodeApi.latestSentFor?.(node.node_id))&&<FileTransfers node={node} picker={picker} busyChanged={setUploading} lang={lang} activeTransfers={activeTransfers}/>}
-      {session && (
+      {allowed&&(node.supports_file_transfer||uploading||activeTransfers.length>0||nodeApi.latestSentFor?.(node.node_id))&&<FileTransfers node={node} picker={picker} busyChanged={setUploading} lang={lang} quick={quick} activeTransfers={quick?[]:activeTransfers}/>}
+      {quick && session === "terminal" && <Modal title={nodeDisplayName(node,lang)+" · "+t("终端","Terminal")}
+        className="device-terminal-dialog" closeLabel={t("关闭","Close")} close={()=>setSession(null)}>
+        <TerminalSession node={node} lang={lang} close={()=>setSession(null)}/>
+      </Modal>}
+      {!quick && session && (
         <div className="node-session" ref={sessionHost}>
           {session === "terminal" ? (
-            <TerminalSession node={node} close={() => setSession(null)} />
+            <TerminalSession node={node} lang={lang} close={() => setSession(null)} />
           ) : (
             <DesktopSession node={node} close={() => setSession(null)} lang={lang} />
           )}

@@ -34,7 +34,7 @@ async function run() {
       const nav=async(label)=> (mobile?page.locator(".mobile-nav"):rail).getByRole("button",{name:label,exact:true}).click();
       const validateList=async()=>{
         const sidebar=list();
-        const header=sidebar.locator(".sidebar-head.workspace-page-header");
+        const header=mobile?page.locator(".device-list-page .mobile-empty-header"):sidebar.locator(".sidebar-head.workspace-page-header");
         await header.waitFor();
         assert.equal(await header.evaluate(el=>getComputedStyle(el).borderBottomWidth),"0px");
         assert.equal(await sidebar.locator(".device-node-card .linear-pill,.device-node-card .node-metrics-line").count(),0);
@@ -47,7 +47,7 @@ async function run() {
         assert.ok(rows.every(row=>!["派派引擎","Pai Engine","Safari · iPad"].includes(row.text)));
         for(const r of rows){
           assert.equal(r.whiteSpace,"nowrap");assert.equal(r.overflow,"hidden");assert.equal(r.textOverflow,"ellipsis");
-          assert.ok(r.dotWidth>0&&r.dotGap>=5&&r.dotGap<=15&&r.center<2&&r.iconCenter<2,JSON.stringify(r));
+          assert.ok(r.dotWidth===7&&r.dotGap>30&&r.center>10&&r.iconCenter>4,JSON.stringify(r));
         }
         return rows;
       };

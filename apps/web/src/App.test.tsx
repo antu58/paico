@@ -165,7 +165,7 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await advance(150);
   expect(sync).toHaveBeenCalledOnce();
   expect(sync).toHaveBeenCalledWith(expect.objectContaining({domains:["nodes"]}));
-  expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input")).toBeNull();
+  expect(host.querySelector(".context-sidebar .sidebar-head button:not(.mobile-close),.context-sidebar input:not([type=file])")).toBeNull();
   emit({type:"node.updated", event_id:"event", resource_type:"node", resource_id:"cloud",
     user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
   await advance(25_000);
@@ -192,6 +192,48 @@ it.each(["web", "electron"])("syncs visible devices on entry, events, reconnect 
   await click(titleButton("项目"));
   await advance(50_000);
   expect(sync).toHaveBeenCalledTimes(5);
+});
+
+it("updates device status on worker events and keeps quick actions separate from selection", async () => {
+  const fixture = createPreviewApi(storage);
+  const workspace = await fixture.load();
+  const run = {worker_id:"first",node_id:"node-mac",bot_id:"pai",title:"Private task",agent_id:"a",status:"running" as const,progress:0,detail:""};
+  let workers: Workspace["workers"] = [];
+  let emit!: (event?: WorkspaceEvent) => void;
+  fixture.subscribe = async (_user, _signal, change) => { emit = change; };
+  fixture.sync = async () => ({...workspace, workers});
+  bridge.apiOverride = fixture;
+  await render();
+  await click(titleButton("设备"));
+  const advance = () => act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  await advance();
+  const row = (name:string) => [...host.querySelectorAll(".device-row")].find(el=>el.textContent?.includes(name))!;
+  const mac = row("MacBook Pro"), linux = row("Linux Server");
+  const change = async (next: Workspace["workers"]) => {
+    workers = next;
+    emit({type:"worker.updated", event_id:String(Date.now()), resource_type:"worker", resource_id:"first",
+      user_id:workspace.account!.user_id, payload:{}, occurred_at:new Date().toISOString()});
+    await advance();
+  };
+  expect(mac.textContent).toContain("待命");
+  const second = {...run,worker_id:"second"};
+  await change([run,second,{...run,worker_id:"third",node_id:"node-linux"}]);
+  expect(mac.textContent).toContain("正在执行");
+  expect(mac.textContent).not.toContain(run.title);
+  expect(linux.textContent).toContain("离线");
+  await change([{...run,status:"completed"},second]);
+  expect(mac.textContent).toContain("正在执行");
+  await change([{...second,status:"failed"}]);
+  expect(mac.textContent).toContain("待命");
+  const selected = host.querySelector(".device-row.selected");
+  for (const target of [mac,linux]) {
+    const button = target.querySelector<HTMLButtonElement>(".node-quick")!;
+    await click(button);
+    expect(host.querySelector(".device-row.selected")).toBe(selected);
+    expect([...document.querySelectorAll(".node-menu button")].map(b=>b.textContent)).toEqual(
+      target===mac?["发文件","打开 SSH","重命名","移除设备"]:["重命名","移除设备"]);
+    await click(button);
+  }
 });
 
 it("keeps an empty device list quiet and recovers on the next automatic sync", async () => {
@@ -3074,7 +3116,8 @@ it("removes work directory management and duplicate detail headers without losin
   expect(usage.textContent).toMatch(/派派 .*任务 .*闲置 .*共 /);
   for(const row of devices){
     expect(row.querySelector(".linear-pill,.node-metrics-line")).toBeNull();
-    expect([...row.querySelector(".node-card-heading")!.children].map(el=>el.tagName.toLowerCase())).toEqual(["svg","strong","span"]);
+    expect(row.querySelector(".node-card-heading strong")).not.toBeNull();
+    expect(row.querySelector(".device-status")!.textContent).toMatch(/^(正在执行|待命|离线)$/);
     expect(row.querySelector(".status-dot")).not.toBeNull();
   }
   const css=readFileSync(stylesPath,"utf8");

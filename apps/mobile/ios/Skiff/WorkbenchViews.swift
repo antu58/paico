@@ -259,7 +259,7 @@ struct WorkspaceList: View {
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background((embeddedSidebar ? SkiffTheme.sidebar : SkiffTheme.canvas).ignoresSafeArea())
+        .background((embeddedSidebar ? SkiffTheme.sidebar : area == .nodes ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         .navigationTitle(embeddedSidebar ? "" : area.label(p))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -354,7 +354,7 @@ struct WorkspaceList: View {
                             symbol: "magnifyingglass")
         } else {
             let rows = ScrollView {
-                LazyVStack(alignment: .leading, spacing: area == .bots ? 12 : 2) {
+                LazyVStack(alignment: .leading, spacing: area == .bots ? 12 : area == .nodes && !embeddedSidebar ? 10 : 2) {
                     switch area {
                     case .bots:
                         ForEach(w.orderedMembers.filter { includes($0.displayName(chinese: p.chinese) + " " + ($0.summary ?? "")) }) { bot in
@@ -500,18 +500,9 @@ struct WorkspaceList: View {
         .accessibilityIdentifier("skiff-add-" + type.rawValue)
     }
     private func nodeTarget(_ node: Node) -> some View {
-        let isSelected = selected == node.id
-        return Button { open(Destination(id: node.id, conversation: nil)) } label: {
-            NodeListRow(node: node, compact: embeddedSidebar)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        NodeListRow(node: node, compact: embeddedSidebar, selected: selected == node.id) {
+            open(Destination(id: node.id, conversation: nil))
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("skiff-node-row-" + node.id)
     }
     @ViewBuilder private func target<Label: View>(_ id: String, conversation: String? = nil, @ViewBuilder label: () -> Label) -> some View {
         if let select {

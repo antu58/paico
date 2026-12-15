@@ -1842,7 +1842,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const sidebarTitle = pageName(page, lang);
   const showList = page !== "profile" && page!=="projects" && page!=="tasks" && page !== "schedules";
   const mobileNotification = mobile ? notificationCenter() : undefined;
-  const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || (page === "nodes" && !currentNode));
+  const compactDevices = mobile && page === "nodes" && (drawer || !currentNode);
+  const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || compactDevices);
   const detail =
     page === "bots" ? (
       bot ? (
@@ -2009,6 +2010,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     );
   const listSidebar = (
     <WorkspaceSidebar
+      mutate={mutate}
       state={state}
       page={page}
       lang={lang}
@@ -2027,7 +2029,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       newSession={newSession}
       setCreation={setCreation}
       closeList={() => setDrawer(false)}
-      mergedHeader={!desktop&&!mobile&&page==="bots"}
+      mergedHeader={compactDevices || (!desktop&&!mobile&&page==="bots")}
       retryRunner={runnerFailed&&api.retryLocalRunner?retryRunner:undefined}
       retryingRunner={retryingRunner}
     />
@@ -2100,7 +2102,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </nav>
       {showList &&
         (mobile
-          ? drawer && (page !== "nodes" || currentNode) && (
+          ? drawer && page !== "nodes" && (
               <Drawer
                 label={sidebarTitle + "列表"}
                 side="left"
@@ -2110,9 +2112,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               </Drawer>
             )
           : (page!=="bots"||sidebarOpen)&&listSidebar)}
-      <main className={"main-area"+(state.offline?" offline-main":"")}>
+      <main className={"main-area"+(compactDevices?" device-list-page":"")+(state.offline?" offline-main":"")}>
         {state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>}
-        {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{detail}
+        {mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong>{mobileNotification}</header>}{compactDevices && currentNode ? listSidebar : detail}
       </main>
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} asyncAccepted={Boolean(api.deleteBotAsync)} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
         const ok = await submitMemberDeletion(pendingDeleteMember.id, onError);
@@ -2154,11 +2156,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                   return;
                 }
                 setSearchOpen(false);
-                if (n.id === "nodes" && !currentNode) {
-                  switchPage("nodes");
-                  setDrawer(false);
-                  return;
-                }
                 if (n.id === page && n.id !== "profile" && n.id !== "tasks") setDrawer(true);
                 else {
                   switchPage(n.id);

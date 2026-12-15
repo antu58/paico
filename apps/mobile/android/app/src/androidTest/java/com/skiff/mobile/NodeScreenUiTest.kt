@@ -78,6 +78,54 @@ class NodeScreenUiTest {
         }
     }
 
+    @Test fun deviceCardMenus() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        fun quick(id: String) = compose.onNodeWithTag("node-quick-demo-" + id).performClick()
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle {
+                model.changeLanguage(Language.zh)
+                model.changeAppearance(theme)
+                model.page = Page.Nodes
+            }
+            fun shot(scene: String) {
+                compose.waitForIdle()
+                captureUxScreenshot("android-" + theme.name + "-" + scene)
+            }
+            compose.onNodeWithText("正在执行").assertIsDisplayed()
+            compose.onAllNodesWithText("待命").onFirst().assertIsDisplayed()
+            compose.onNodeWithText("离线").assertIsDisplayed()
+            shot("list")
+            quick("linux")
+            compose.onNodeWithText("发文件").assertDoesNotExist()
+            compose.onNodeWithText("打开 SSH").assertDoesNotExist()
+            compose.onNodeWithText("重命名").assertIsDisplayed()
+            compose.onNodeWithText("移除设备").assertIsDisplayed()
+            shot("offline")
+            androidx.test.espresso.Espresso.pressBack()
+            quick("mac")
+            compose.onNodeWithText("发文件").assertIsEnabled()
+            compose.onNodeWithText("打开 SSH").assertIsDisplayed()
+            compose.onNodeWithTag("node-more-menu").assertDoesNotExist()
+            shot("online")
+            compose.onNodeWithText("打开 SSH").performClick()
+            compose.onNodeWithText("断开").assertIsDisplayed()
+            shot("terminal")
+            compose.onNodeWithText("断开").performClick()
+            quick("mac")
+            compose.onNodeWithText("发文件").performClick()
+            val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+            compose.waitUntil(5_000) { ui.rootInActiveWindow?.packageName?.toString()?.endsWith("documentsui") == true }
+            ui.waitForIdle(350, 3000)
+            captureUxScreenshot("android-" + theme.name + "-file")
+            ui.executeShellCommand("input keyevent BACK").close()
+            compose.waitUntil(5_000) { compose.activity.hasWindowFocus() }
+            compose.onNodeWithTag("node-row-demo-mac").assertIsDisplayed()
+        }
+    }
+
     @Test fun deviceListHasOnlyNotifications() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -205,7 +253,7 @@ class NodeScreenUiTest {
         compose.onNodeWithText("My Devices").assertDoesNotExist()
         compose.onNodeWithText("Safari · iPad").assertDoesNotExist()
         compose.onNodeWithText("Online").assertDoesNotExist()
-        compose.onNodeWithText("Offline").assertDoesNotExist()
+        compose.onNodeWithText("Offline").assertIsDisplayed()
         compose.runOnIdle { model.page = Page.Me }
         compose.onNodeWithTag("pai-engine").performClick()
         compose.onNode(hasTestTag("storage-breakdown") and
@@ -291,8 +339,8 @@ class NodeScreenUiTest {
             tag("node-name-demo-ios").performScrollTo()
             line(tag("node-name-demo-ios"), true)
             tag("node-status-demo-ios").assertIsDisplayed()
-            assertTrue(tag("node-status-demo-ios").fetchSemanticsNode().boundsInRoot.left >=
-                tag("node-name-demo-ios").fetchSemanticsNode().boundsInRoot.right)
+            assertTrue(tag("node-status-demo-ios").fetchSemanticsNode().boundsInRoot.top >=
+                tag("node-name-demo-ios").fetchSemanticsNode().boundsInRoot.bottom)
             shot("list")
 
             select("demo-mac")
@@ -320,9 +368,11 @@ class NodeScreenUiTest {
             androidx.test.espresso.Espresso.pressBack()
             tag("agent-name-agy").performScrollTo()
             line(tag("agent-name-agy"), if (wide) null else true)
-            text(t("未登录", "Not signed in")).assertIsDisplayed()
+            val badge = compose.onNode(hasText(t("未登录", "Not signed in")) and
+                hasAnyAncestor(hasTestTag("agent-card-agy")), useUnmergedTree = true)
+            badge.assertIsDisplayed()
             tag("agent-menu-agy").assertIsDisplayed()
-            assertTrue(text(t("未登录", "Not signed in")).fetchSemanticsNode().boundsInRoot.right <
+            assertTrue(badge.fetchSemanticsNode().boundsInRoot.right <
                 tag("agent-menu-agy").fetchSemanticsNode().boundsInRoot.left)
             shot("long-agent")
             text(t("设备能力", "Capabilities")).assertDoesNotExist()

@@ -119,6 +119,9 @@ extension PreviewRepository {
         }
         #endif
         state.localNodeID = "preview-ios"
+        if let index = state.workspace.nodes.firstIndex(where: { $0.id == state.localNodeID }) {
+            state.workspace.nodes[index].name = UIDevice.current.userInterfaceIdiom == .pad ? "iPad Pro" : "iPhone"
+        }
         state.transfers.configure(api: nil, nodeID: state.localNodeID, preview: true)
         if let bot = state.workspace.bots.first {
             var c = Conversation(botID: bot.id, title: state.preferences.text("产品计划", "Product roadmap"), needsYou: true)

@@ -81,9 +81,6 @@ export function NodeView({
   const [agentDelete, setAgentDelete] = useState<Agent | null>(null);
   const [resetAgent,setResetAgent]=useState<Agent|null>(null);
   const [resetQuota,setResetQuota]=useState<{agentId:string;quota:AgentQuota;agents:Agent[]}|null>(null);
-  const [nodeDelete, setNodeDelete] = useState(false);
-  const [renaming,setRenaming]=useState(false);
-
   const [defaultSaving, setDefaultSaving] = useState(false);
   const t = (zh: string, en: string) => lang === "en" ? en : zh;
   const visibleAgents=node.agents.filter(agent=>(node.type==="cloud"?isReadyAgent(agent):agent.enabled));
@@ -127,7 +124,7 @@ export function NodeView({
       {mobile&&<DetailHeader title={t("设备","Devices")} openList={openList} notificationEntry={notificationEntry}/>}
       <div className="detail-scroll node-detail-scroll">
         <div className="detail-inner">
-          <NodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}>
+          <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate}>
             {menu=><div className="node-detail-main">
               {!titledDialog && <div className="detail-title-row node-title-row">
                 <h1>{nodeDisplayName(node,lang)}</h1>
@@ -161,7 +158,7 @@ export function NodeView({
               {!node.ephemeral && node.owned!==false && ["cloud","server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={state.offline}/>}
             </div>}
-          </NodeActions>
+          </ManagedNodeActions>
           {manageable && probeOpen && <ProbeAgentsDialog key={"probe-"+node.node_id} node={node} lang={lang} readOnly={state.offline} localScan={localScan} close={()=>setProbeOpen(false)} scan={localScan?options=>desktop!.probeLocalAgents!(options):()=>api.probeNodeAgents(node.node_id)} save={(engine,enabled)=>mutate({type:"node.agent.enable",node_id:node.node_id,engine,enabled})}/>}
           {!modernCloud && agentDraft && (
             <AgentConfigDialog
@@ -202,40 +199,52 @@ export function NodeView({
               </DialogActions>
             </Modal>
           )}
-          {renaming&&<RenameDeviceDialog node={node} lang={lang} close={()=>setRenaming(false)} save={(alias,onError)=>mutate({type:"node.rename",node_id:node.node_id,alias},onError)}/>}
-          {nodeDelete && (
-            <Modal title={t("删除设备","Delete device")} closeLabel={t("关闭","Close")} close={() => setNodeDelete(false)}>
-              <p>
-                {t(`确认删除 ${nodeDisplayName(node,lang)}？设备本地文件不受影响，再次登录将作为新设备加入。`,`Delete ${nodeDisplayName(node,lang)}? Local files will not be affected. The device will join as a new device when it signs in again.`)}
-              </p>
-              <DialogActions>
-                <button
-                  className="secondary ghost"
-                  onClick={() => setNodeDelete(false)}
-                >
-                  {t("取消","Cancel")}
-                </button>
-                <button
-                  className="danger"
-                  onClick={async () => {
-                    if (
-                      await mutate({
-                        type: "node.delete",
-                        node_id: node.node_id,
-                      })
-                    )
-                      setNodeDelete(false);
-                  }}
-                >
-                  {t("确认删除设备","Confirm deletion")}
-                </button>
-              </DialogActions>
-            </Modal>
-          )}
+
         </div>
       </div>
     </div>
   );
+}
+
+export function ManagedNodeActions({mutate, ...props}: React.ComponentProps<typeof NodeActions> & {mutate: Mutate}) {
+  const {node,lang="zh"}=props;
+  const t=(zh:string,en:string)=>lang==="zh"?zh:en;
+  const [nodeDelete, setNodeDelete] = useState(false);
+  const [renaming,setRenaming]=useState(false);
+
+  return <>
+    <NodeActions {...props} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}/>
+    {renaming&&<RenameDeviceDialog node={node} lang={lang} close={()=>setRenaming(false)} save={(alias,onError)=>mutate({type:"node.rename",node_id:node.node_id,alias},onError)}/>}
+    {nodeDelete && (
+      <Modal title={t("删除设备","Delete device")} closeLabel={t("关闭","Close")} close={() => setNodeDelete(false)}>
+        <p>
+          {t(`确认删除 ${nodeDisplayName(node,lang)}？设备本地文件不受影响，再次登录将作为新设备加入。`,`Delete ${nodeDisplayName(node,lang)}? Local files will not be affected. The device will join as a new device when it signs in again.`)}
+        </p>
+        <DialogActions>
+          <button
+            className="secondary ghost"
+            onClick={() => setNodeDelete(false)}
+          >
+            {t("取消","Cancel")}
+          </button>
+          <button
+            className="danger"
+            onClick={async () => {
+              if (
+                await mutate({
+                  type: "node.delete",
+                  node_id: node.node_id,
+                })
+              )
+                setNodeDelete(false);
+            }}
+          >
+            {t("确认删除设备","Confirm deletion")}
+          </button>
+        </DialogActions>
+      </Modal>
+    )}
+  </>;
 }
 
 function RenameDeviceDialog({node,lang,close,save}:{

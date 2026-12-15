@@ -6,6 +6,21 @@ import org.junit.Test
 import java.nio.file.Files
 
 class DeviceCapabilitiesTest {
+    @Test fun deviceActivityTracksEveryWorkerAndOfflineWins() {
+        val desk = Node("desk", "Mac Studio", true, emptyList())
+        val run = Worker("1", "bot", "", "running", "desk", "codex")
+        val done = run.copy(status = "succeeded")
+        assertEquals(DeviceActivity.Standby, desk.deviceActivity(listOf(run.copy(node_id = "other"))))
+        assertEquals(DeviceActivity.Running, desk.deviceActivity(listOf(done, run.copy(id = "2"))))
+        assertEquals(DeviceActivity.Offline, desk.copy(online = false).deviceActivity(listOf(run)))
+        assertEquals(DeviceActivity.Standby, desk.deviceActivity(listOf(done, run.copy(id = "2", status = "failed"))))
+        var workspace = Workspace(nodes = listOf(desk))
+        for ((worker, expected) in listOf(run to DeviceActivity.Running, done to DeviceActivity.Standby)) {
+            workspace = mergeWorkspace(workspace, json("workers" to listOf(worker)))
+            assertEquals(expected, workspace.nodes.single().deviceActivity(workspace.workers))
+        }
+    }
+
     @Test fun registrationRefreshAndCapabilityGatingInPreview() = runBlocking {
         val device = AndroidDevice("install", "Phone", "gateway", "Android 16")
         assertEquals(device.id("owner"), device.id("owner"))
