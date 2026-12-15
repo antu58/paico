@@ -62,7 +62,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await nav();
   await showList();
   assert.equal(await list().getByRole("button",{name:/筛选|搜索|刷新|Filter|Search|Refresh/}).count(),0);
-  assert.equal(await list().locator("input").count(),0);
+  assert.equal(await list().locator("input:not([type=file])").count(),0);
   if(mobile) await capture("devices-list");
   assert.equal(await row(t("派派引擎","Pai Engine")).count(),0);
   const server="Linux Server",alias=t("构建机","Build machine");

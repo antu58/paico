@@ -3239,12 +3239,42 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .probe-config input,.probe-config select {min-width:0;width:100%}
 
 /* Compact device rows and independently framed agent cards. */
-.device-node-card { min-height:44px; }
-.device-node-card .node-card-heading { flex:1; }
+.device-row { display:flex; align-items:center; border-radius:8px; padding-right:4px; margin:2px 0; }
+.device-row:hover { background:var(--hover); }
+.device-row.selected { background:var(--selection-bg); }
+.device-row .list-row.device-node-card { flex:1; min-width:0; padding:9px 0 9px 9px; gap:10px; margin:0; background:transparent; }
+.device-icon { display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:8px; background:color-mix(in srgb,var(--muted) 10%,transparent); }
+.device-copy { display:grid; min-width:0; gap:4px; }
 .node-card-heading { display:flex; align-items:center; gap:6px; min-width:0; }
-.node-card-heading > svg { flex-shrink:0; }
-.node-card-heading strong { color:var(--text); font-size:13px; font-weight:550; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.node-card-heading .status-dot { margin-left:auto; flex-shrink:0; }
+.node-card-heading strong { color:var(--text); font-size:13px; line-height:17px; font-weight:600; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.device-local { flex:none; padding:2px 5px; font-size:10px; line-height:13px; border-radius:5px; color:var(--rail-active-fg); background:color-mix(in srgb,var(--rail-active-fg) 10%,transparent); }
+.device-row .device-status { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:400; line-height:15px; color:var(--muted); }
+.device-row .device-status .status-dot { width:7px; height:7px; border-radius:50%; background:light-dark(#16a34a,#4ade80); }
+.device-row[data-status="running"] { --device-amber:light-dark(#d97706,#f59e0b); }
+.device-row[data-status="running"] .device-icon { color:var(--device-amber); background:color-mix(in srgb,var(--device-amber) 12%,transparent); }
+.device-row[data-status="running"] .status-dot { background:var(--device-amber); box-shadow:0 0 6px color-mix(in srgb,var(--device-amber) 45%,transparent); }
+.device-row[data-status="offline"] .device-node-card { opacity:.62; }
+.device-row[data-status="offline"] .status-dot { background:var(--muted); }
+.device-row .node-quick { flex:none; width:30px; height:32px; color:var(--muted); }
+.device-row .node-quick[aria-expanded="true"] { background:var(--hover); color:var(--text); }
+dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
+@media (max-width:767px), (pointer:coarse) {
+  .device-row .node-quick { width:44px; height:44px; }
+}
+@media (max-width:767px) {
+  .device-list-page, .device-list-page .mobile-empty-header { background:var(--profile-bg); }
+  .device-list-page .mobile-empty-header { padding-inline:18px 10px; border:0; box-shadow:none; }
+  .device-list-page .mobile-empty-header > strong { font-size:17px; }
+  .device-list-page .device-sidebar { background:transparent; flex:1; min-height:0; border:0; }
+  .device-list-page .sidebar-foot { display:none; }
+  .device-sidebar .sidebar-scroll { padding:8px 14px 16px; }
+  .device-sidebar .device-row { background:var(--profile-card); margin:0 0 10px; border-radius:16px; padding-right:6px; }
+  .device-row .list-row.device-node-card { padding:14px 0 14px 14px; gap:12px; }
+  .device-row .node-card-heading strong { font-size:16px; line-height:20px; }
+  .device-icon { width:36px; height:36px; border-radius:10px; }
+  .device-icon svg { width:20px; height:20px; }
+}
+
 .linear-pill { display:inline-flex; align-items:center; padding:1px 5px; background: var(--subtle-fill); border-radius:5px; color:var(--muted); font-size:10px; line-height:15px; font-weight:400; white-space:nowrap; flex-shrink:0; }
 .device-original-name { display:flex; gap:8px; font-size:13px; margin:6px 0 12px; overflow-wrap:anywhere; }
 .device-original-name > span:first-child { flex:none; }
@@ -4946,16 +4976,16 @@ button.structured-task-link:hover { background:var(--hover); }
 .pai-engine-dialog > .modal-footer:empty { display: none; }
 .pai-engine-dialog .node-detail-scroll { padding: 0 clamp(16px, 3vw, 28px) 24px; }
 
-/* Inset groups, confined to Me, personal settings and Account Center. */
-.profile-canvas {
+/* Shared inset surfaces for profile pages and the compact device list. */
+.profile-canvas, .device-sidebar, .device-list-page {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);
   --profile-separator: light-dark(rgb(15 23 42 / 6.5%), rgb(255 255 255 / 6.5%));
   --profile-danger: light-dark(#c84b4b, #e06c6c);
   --profile-weak: light-dark(#828998, #929bad);
-  background: var(--profile-bg);
 }
+.profile-canvas { background: var(--profile-bg); }
 .profile-page.profile-canvas {
   max-width: none;
   padding: 6px max(15px, (100% - 520px) / 2) 24px;

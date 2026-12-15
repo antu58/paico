@@ -9,6 +9,35 @@ final class DeviceToolsTests: XCTestCase {
               expires_at: deadline, auth_url: url, user_code: code, tools: tools)
     }
 
+    func testDeviceActivityOnWorkerOnlyDeltas() throws {
+        var workspace = Workspace()
+        let node = Node(node_id: "desk", name: "Mac Studio", online: true, engines: [])
+        workspace.nodes = [node]
+        for (status, expected) in [("running", DeviceActivity.running), ("succeeded", .standby)] {
+            let run = Worker(id: "1", bot_id: "pai", task: "", status: status, node_id: "desk", engine: "codex", log_summary: "")
+            let data = try JSONEncoder().encode(["workers": [run]])
+            workspace = try JSONDecoder().decode(Repository.Snapshot.self, from: data).applying(to: workspace)
+            XCTAssertEqual(workspace.nodes.first?.deviceActivity(workers: workspace.workers), expected)
+        }
+    }
+
+    func testDeviceActivityFollowsLastWorkerAndAvailability() {
+        var node = Node(node_id: "desk", name: "Mac Studio", online: true, engines: [])
+        var run = Worker(id: "1", bot_id: "a", task: "", status: "running", node_id: "other", engine: "", log_summary: "")
+        XCTAssertEqual(node.deviceActivity(workers: [run]), .standby)
+        run.node_id = node.id
+        var other = run
+        other.id = "2"
+        XCTAssertEqual(node.deviceActivity(workers: [run, other]), .running)
+        run.status = "succeeded"
+        XCTAssertEqual(node.deviceActivity(workers: [run, other]), .running)
+        node.online = false
+        XCTAssertEqual(node.deviceActivity(workers: [other]), .offline)
+        other.status = "failed"
+        node.online = true
+        XCTAssertEqual(node.deviceActivity(workers: [run, other]), .standby)
+    }
+
     func testNodeProjectionAndUnknownStates() throws {
         let json = #"{"node_id":"desktop","name":"Computer","device_type":"desktop","owned":true,"online":true,"engines":[],"supports_agents":false}"#
         let decoder = JSONDecoder()

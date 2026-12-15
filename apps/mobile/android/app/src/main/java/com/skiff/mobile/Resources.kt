@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,7 +24,6 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,11 +69,12 @@ private fun Split(
             }
         }
     } else {
-        Column(Modifier.fillMaxSize().background(linear.canvas)) {
+        val background = if (!selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas
+        Column(Modifier.fillMaxSize().background(background)) {
             PageTopBar(
                 model, if (fullDetail) detailTitle else pageTitle(model, page),
                 back = when { fullDetail -> clear; extension -> ({ model.page = Page.Me }); else -> null },
-                bell = !fullDetail && !extension,
+                bell = !fullDetail && !extension, containerColor = background,
                 actions = actions
             )
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -393,38 +396,67 @@ internal fun SkillEditor(model: AppModel, initial: Skill, close: () -> Unit) {
     }
 }
 
-/** Skiff Web style single-line device sidebar row: icon + ellipsis name + status dot. */
+internal enum class DeviceActivity { Running, Standby, Offline }
+
+internal fun Node.deviceActivity(workers: List<Worker>) = when {
+    !online -> DeviceActivity.Offline
+    workers.any { it.node_id == node_id && it.active } -> DeviceActivity.Running
+    else -> DeviceActivity.Standby
+}
+
 @Composable
-internal fun NodeListCard(model: AppModel, node: Node, selected: Boolean, open: () -> Unit) {
-    val status = if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
+internal fun NodeListCard(
+    model: AppModel, node: Node, selected: Boolean, wide: Boolean,
+    onAction: (NodeDetailAction) -> Unit, open: () -> Unit
+) {
+    val activity = node.deviceActivity(model.workspace.workers)
+    val running = activity == DeviceActivity.Running
+    val amber = if (linear.dark) Color(0xFFF59E0B) else Color(0xFFD97706)
+    val (status, dot) = when (activity) {
+        DeviceActivity.Running -> model.t("正在执行", "Running") to amber
+        DeviceActivity.Standby -> model.t("待命", "Standby") to ProfileStyle.verified
+        DeviceActivity.Offline -> model.t("离线", "Offline") to linear.weak
+    }
     Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .clip(LinearTokens.md)
-            .background(if (selected) linear.selected else Color.Transparent)
-            .testTag("node-row-${node.node_id}")
-            .clickable(onClick = open)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        Modifier.fillMaxWidth().clip(if (wide) LinearTokens.md else RoundedCornerShape(16.dp))
+            .background(if (!wide) ProfileStyle.card else if (selected) linear.selectionBg else Color.Transparent),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NodeTypeIcon(node, Modifier.size(21.dp))
-        Text(
-            model.nodeDisplayName(node),
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-            color = linear.ink,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).testTag("node-name-${node.node_id}")
-        )
-        Box(
-            Modifier.size(7.dp)
-                .clip(CircleShape)
-                .background(if (node.online) linear.success else linear.weak)
-                .testTag("node-status-${node.node_id}")
-                .semantics { stateDescription = status }
-        )
+        Row(
+            Modifier.weight(1f).testTag("node-row-" + node.node_id).clickable(onClick = open)
+                .alpha(if (node.online) 1f else .62f)
+                .padding(start = if (wide) 10.dp else 14.dp, top = if (wide) 8.dp else 12.dp, bottom = if (wide) 8.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (wide) 9.dp else 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(if (wide) 28.dp else 36.dp)
+                .background(if (running) amber.copy(alpha = .12f) else linear.secondary.copy(alpha = .1f),
+                    RoundedCornerShape(if (wide) 8.dp else 10.dp)), contentAlignment = Alignment.Center) {
+                NodeTypeIcon(node, Modifier.size(if (wide) 17.dp else 21.dp), if (running) amber else linear.secondary)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(model.nodeDisplayName(node), fontWeight = FontWeight.SemiBold,
+                        style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                        color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).testTag("node-name-" + node.node_id))
+                    if (model.nodeOperations?.localNode == node.node_id) {
+                        Text(model.t("本机", "This device"), color = linear.railActiveFg,
+                            style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                            modifier = Modifier.background(linear.railActiveFg.copy(alpha = .1f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(7.dp).drawBehind {
+                        if (running) drawCircle(dot.copy(alpha = .12f), size.width * .86f)
+                    }.background(dot, CircleShape).testTag("node-status-" + node.node_id))
+                    Text(status, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        NodeMoreMenu(model, node, model.nodeOperations, Modifier.padding(end = if (wide) 0.dp else 4.dp),
+            quick = true, onAction = onAction)
     }
 }
 
@@ -450,7 +482,9 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
         LaunchedEffect(model) { model.observeDevices() }
     }
     var selected by rememberSaveable { mutableStateOf("") }
-    var operation by remember { mutableStateOf<NodeAction?>(null) }
+    var operation by remember { mutableStateOf<Pair<Node, NodeAction>?>(null) }
+    var fileTarget by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    fun current(target: Node) = model.workspace.nodes.find { it.node_id == target.node_id && it.created_at == target.created_at }
     var manageAgents by remember { mutableStateOf(false) }
     var agentEditor by remember { mutableStateOf<NodeAgent?>(null) }
     var resetCardsAgent by remember { mutableStateOf<NodeAgent?>(null) }
@@ -470,9 +504,11 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
         return
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val target = node
+        val target = model.workspace.nodes.find { (it.node_id to it.created_at) == fileTarget }
+        fileTarget = null
         if (uri != null && target != null && ops != null) {
-            if (target.canTransfer) ops.send(target.node_id, uri)
+            if (ops.demo) model.showOperationToast("预览模式不会发送文件", "Files are not sent in preview")
+            else if (target.canTransfer) ops.send(target.node_id, uri)
             else ops.targetUnavailable(target.node_id)
         }
     }
@@ -484,12 +520,15 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
     }
     fun selectAction(target: Node, action: NodeDetailAction) {
         when (action) {
-            NodeDetailAction.SendFile -> filePicker.launch(arrayOf("*/*"))
+            NodeDetailAction.SendFile -> {
+                fileTarget = target.node_id to target.created_at
+                filePicker.launch(arrayOf("*/*"))
+            }
             NodeDetailAction.ReceiveFolder -> treePicker.launch(ops?.tree?.let(android.net.Uri::parse))
             NodeDetailAction.ResetReceiveFolder -> chooseTree(null)
             NodeDetailAction.ConnectionSettings -> stunDialog = true
-            NodeDetailAction.Terminal -> operation = NodeAction.Terminal
-            NodeDetailAction.Desktop -> operation = NodeAction.Desktop
+            NodeDetailAction.Terminal -> operation = target to NodeAction.Terminal
+            NodeDetailAction.Desktop -> operation = target to NodeAction.Desktop
             NodeDetailAction.Rename -> renameNode = target
             NodeDetailAction.Delete -> removeNode = target
         }
@@ -499,10 +538,11 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
         operation = null; manageAgents = false; agentEditor = null; resetCardsAgent = null; removeAgent = null; removeNode = null; renameNode = null; stunDialog = false
     }
     val action = operation
-    if (action != null && node != null && ops != null) {
+    val actionTarget = action?.first?.let(::current)
+    if (action != null && actionTarget != null && ops != null) {
         ReportDetailVisibility(true)
         BackHandler { operation = null }
-        NodeActionScreen(model, ops, node, action, wide) { operation = null }
+        NodeActionScreen(model, ops, actionTarget, action.second, wide) { operation = null }
         return
     }
     Split(model, wide, node != null, closeEngine ?: { selected = "" }, {
@@ -516,10 +556,12 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
             if (!wide) PhysicalDevicesEmptyState(model)
         }
         else Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
         ) {
-            nodes.forEach { n -> NodeListCard(model, n, selected == n.node_id) { selected = n.node_id } }
+            nodes.forEach { n -> key(n.node_id, n.created_at) {
+                NodeListCard(model, n, selected == n.node_id, wide, { selectAction(n, it) }) { selected = n.node_id }
+            } }
         }
     }, {
         node?.let { n ->
@@ -541,7 +583,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
                                 style = MaterialTheme.typography.headlineMedium, color = linear.ink,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
-                            NodeMoreMenu(model, n, ops, Modifier.padding(end = 6.dp)) { selectAction(n, it) }
+                            NodeMoreMenu(model, n, ops, Modifier.padding(end = 12.dp)) { selectAction(n, it) }
                         }
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
@@ -736,7 +778,7 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
             }
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
-        if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 6.dp)) { selectAction(node, it) }
+        if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 24.dp)) { selectAction(node, it) }
     }, listWidth = 264.dp, emptyDetail = {
         if (model.workspace.nodes.none { it.isPhysical }) PhysicalDevicesEmptyState(model)
         else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
@@ -753,15 +795,15 @@ fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null
         }
     }
     renameNode?.let { pending ->
-        if (node?.node_id == pending.node_id && node.created_at == pending.created_at && node.canRename) {
+        if (current(pending)?.canRename == true) {
             RenameNodeDialog(model, pending) { renameNode = null }
         } else LaunchedEffect(pending) { renameNode = null }
     }
     removeNode?.let { pending ->
-        if (node?.node_id == pending.node_id && node.created_at == pending.created_at && model.workspace.canDeleteNode(node)) {
+        if (current(pending)?.let(model.workspace::canDeleteNode) == true) {
             Confirm(
                 model, model.t("删除此设备？", "Delete this device?"),
-                model.nodeDisplayName(node) + "\n" + model.t(
+                model.nodeDisplayName(pending) + "\n" + model.t(
                     "将移除智能体；本机文件不受影响。设备下次登录时可重新注册。",
                     "Agents will be removed. Local files are unaffected. The device can register again at its next sign-in."
                 ),

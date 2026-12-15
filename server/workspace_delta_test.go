@@ -277,3 +277,30 @@ func TestWorkspaceChangePruningPreservesLateCommits(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkspaceDeviceWorkersBeyondHistory(t *testing.T) {
+	f := newCollaborationFixture(t)
+	active := f.worker(f.origin, f.bots[0], "desk", "running")
+	exec(f.ctx, f.a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status)
+		SELECT $1,md5(n::text),$2,$3,'desk','codex','fixture','succeeded'
+		FROM generate_series(1,501) AS n`, f.p.UserID, f.bots[0], f.p.Subject)
+	check := func(want int, visible bool) {
+		t.Helper()
+		selection := newWorkspaceSelection()
+		selection.add("workers")
+		snapshot := map[string]any{}
+		tx(f.ctx, f.a.db, func(q *sql.Tx) { f.a.readWorkspaceDomains(f.ctx, q, f.p, selection, snapshot) })
+		var workers []struct{ ID string }
+		must(json.Unmarshal(mustJSON(snapshot["workers"]), &workers))
+		found := false
+		for _, w := range workers {
+			found = found || w.ID == active
+		}
+		if len(workers) != want || found != visible {
+			t.Fatalf("got %d workers, oldest visible=%v", len(workers), found)
+		}
+	}
+	check(501, true)
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", active)
+	check(500, false)
+}

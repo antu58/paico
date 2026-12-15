@@ -150,7 +150,13 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 		snapshot["items"] = many(ctx, t, "SELECT * FROM items WHERE user_id=$1", p.UserID)
 	}
 	if selection.domains["workers"] {
-		snapshot["workers"] = many(ctx, t, `SELECT x.*,COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1 ORDER BY created_at DESC LIMIT 500`, p.UserID)
+		// History is bounded, but a long-running worker must remain visible
+		// on its device even after newer work fills the history window.
+		snapshot["workers"] = many(ctx, t, `SELECT x.*,COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1 AND (
+            x.status IN `+collaborationActive+` OR x.id IN (
+                SELECT id FROM workers WHERE user_id=$1 ORDER BY created_at DESC,id DESC LIMIT 500
+            )
+        ) ORDER BY x.created_at DESC,x.id DESC`, p.UserID)
 	}
 	if selection.domains["collaborations"] {
 		snapshot["collaborations"] = many(ctx, t, `SELECT id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,task_id,depends_on_id,root_id,parent_id,depth,status,title,progress_note,result_summary,error_message,created_at,started_at,updated_at,completed_at,expect_reply FROM bot_collaborations WHERE user_id=$1 ORDER BY created_at DESC,id`, p.UserID)

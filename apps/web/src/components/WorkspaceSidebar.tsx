@@ -21,9 +21,11 @@ import type {
   Workspace,
 } from "../api/models";
 import type { Creation } from "./WorkspaceDialogs";
-import { Avatar, Dot, IconButton } from "./ui";
+import { Avatar, IconButton } from "./ui";
 import { DraftPreview } from "./SessionList";
 import { SessionSource } from "./CollaborationCard";
+import { ManagedNodeActions } from "./NodeView";
+import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
 
 export type Page =
@@ -105,6 +107,7 @@ function SidebarStatus({status, lang}: {
 
 export function WorkspaceSidebar({
   state,
+  mutate,
   page,
   lang,
   sidebarTitle,
@@ -127,6 +130,7 @@ export function WorkspaceSidebar({
   retryingRunner=false,
 }: {
   state: Workspace;
+  mutate: Mutate;
   page: Page;
   lang: "zh" | "en";
   sidebarTitle: string;
@@ -238,7 +242,7 @@ export function WorkspaceSidebar({
           ? "skill"
           : null;
   return (
-    <aside className={"context-sidebar" + (page === "bots" ? " chat-sidebar" : "")} aria-label={sidebarTitle + "列表"}>
+    <aside className={"context-sidebar" + (page === "bots" ? " chat-sidebar" : page === "nodes" ? " device-sidebar" : "")} aria-label={sidebarTitle + "列表"}>
       {!mergedHeader&&<header className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
         <div>
           <div className="sidebar-brand">
@@ -357,11 +361,26 @@ export function WorkspaceSidebar({
         )}
         {page === "nodes" && (
           <>
-            {nodes.map(n=>(
-              <button key={n.node_id} className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
-                <span className="node-card-heading"><DeviceIcon node={n} size={18}/><strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong><Dot online={n.online}/></span>
-              </button>
-            ))}
+            {nodes.map(n=>{
+              const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
+              const status = !n.online ? "offline" : active ? "running" : "standby";
+              const labels = {running: ["正在执行","Running"], standby: ["待命","Standby"], offline: ["离线","Offline"]};
+              return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
+                {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={status}>
+                  <button type="button" className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
+                    <span className="device-icon"><DeviceIcon node={n} size={17}/></span>
+                    <span className="device-copy">
+                      <span className="node-card-heading">
+                        <strong title={nodeListName(n,lang)}>{nodeListName(n,lang)}</strong>
+                        {n.local&&<span className="device-local">{lang==="zh"?"本机":"This device"}</span>}
+                      </span>
+                      <span className="device-status"><span className="status-dot"/>{labels[status][lang==="zh"?0:1]}</span>
+                    </span>
+                  </button>
+                  {menu}
+                </div>}
+              </ManagedNodeActions>;
+            })}
           </>
         )}
       </div>

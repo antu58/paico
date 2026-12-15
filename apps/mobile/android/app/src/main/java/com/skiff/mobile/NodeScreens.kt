@@ -93,9 +93,12 @@ internal fun nodeDetailActions(
 @Composable
 internal fun NodeMoreMenu(
     model: AppModel, node: Node, ops: NodeOperations?, modifier: Modifier = Modifier,
-    onAction: (NodeDetailAction) -> Unit
+    quick: Boolean = false, onAction: (NodeDetailAction) -> Unit
 ) {
-    val actions = nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null)
+    val actions = nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null).filter {
+        !quick || it == NodeDetailAction.SendFile || it == NodeDetailAction.Terminal ||
+            it == NodeDetailAction.Rename || it == NodeDetailAction.Delete
+    }
     if (actions.isEmpty()) return
     var expanded by remember(node.node_id) { mutableStateOf(false) }
     Box(modifier) {
@@ -103,28 +106,29 @@ internal fun NodeMoreMenu(
             glyph = "⋯",
             description = model.t("更多操作", "More actions"),
             onClick = { expanded = true },
-            modifier = Modifier.testTag("node-more-menu")
+            modifier = Modifier.testTag(if (quick) "node-quick-" + node.node_id else "node-more-menu")
         )
         LinearDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             actions.forEachIndexed { index, action ->
-                if (action == NodeDetailAction.Delete && index > 0) {
+                if (index > 0 && action == (if (quick) NodeDetailAction.Rename else NodeDetailAction.Delete)) {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
                 }
                 val label = when (action) {
-                    NodeDetailAction.SendFile -> model.t("发送文件", "Send file")
+                    NodeDetailAction.SendFile -> if (quick) model.t("发文件", "Send file") else model.t("发送文件", "Send file")
                     NodeDetailAction.ReceiveFolder -> model.t("选择接收目录", "Receive folder")
                     NodeDetailAction.ResetReceiveFolder -> model.t("恢复默认接收目录", "Reset receive folder")
                     NodeDetailAction.ConnectionSettings -> model.t("连接设置", "Connection settings")
-                    NodeDetailAction.Terminal -> model.t("开启终端", "Open terminal")
+                    NodeDetailAction.Terminal -> if (quick) model.t("打开 SSH", "Open SSH") else model.t("开启终端", "Open terminal")
                     NodeDetailAction.Desktop -> model.t("远程桌面", "Remote desktop")
-                    NodeDetailAction.Rename -> model.t("修改设备名称", "Rename device")
-                    NodeDetailAction.Delete -> model.t("删除设备", "Delete device")
+                    NodeDetailAction.Rename -> if (quick) model.t("重命名", "Rename") else model.t("修改设备名称", "Rename device")
+                    NodeDetailAction.Delete -> if (quick) model.t("移除设备", "Remove device") else model.t("删除设备", "Delete device")
                 }
                 val enabled = when (action) {
-                    NodeDetailAction.SendFile -> ops != null && ops.connected && !ops.uploading
+                    NodeDetailAction.SendFile -> ops != null && (ops.connected || (quick && ops.demo)) && !ops.uploading
                     NodeDetailAction.ConnectionSettings -> ops != null && !ops.demo && ops.records.isEmpty() && !ops.uploading
                     NodeDetailAction.Rename -> !model.busy
-                    NodeDetailAction.Delete -> !model.busy && model.workspace.canDeleteNode(node)
+                    NodeDetailAction.Delete -> !model.busy && model.workspace.canDeleteNode(node) &&
+                        (!quick || model.workspace.workers.none { it.node_id == node.node_id && it.active })
                     else -> true
                 }
                 val subtitle = if (action == NodeDetailAction.ReceiveFolder) {
@@ -147,7 +151,7 @@ internal fun NodeMoreMenu(
 internal fun ManageAgentsAction(english: Boolean, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier.padding(end = 6.dp).size(36.dp)
+        modifier = Modifier.padding(end = 12.dp).size(48.dp)
             .testTag("manage-agents")
             .semantics { contentDescription = if (english) "Manage agents" else "管理智能体" }
     ) {
@@ -168,8 +172,7 @@ internal fun ManageAgentsAction(english: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun NodeTypeIcon(node: Node, modifier: Modifier = Modifier.size(22.dp)) {
-    val color = linear.secondary
+internal fun NodeTypeIcon(node: Node, modifier: Modifier = Modifier.size(22.dp), color: Color = linear.secondary) {
     Canvas(modifier) {
         val s = size.width / 24
         fun point(x: Float, y: Float) = Offset(x * s, y * s)

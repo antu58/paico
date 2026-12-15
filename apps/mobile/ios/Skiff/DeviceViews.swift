@@ -118,36 +118,89 @@ struct StorageBreakdown: View {
     }
 }
 
+enum DeviceActivity { case running, standby, offline }
+
+extension Node {
+    func deviceActivity(workers: [Worker]) -> DeviceActivity {
+        guard online else { return .offline }
+        return workers.contains { $0.node_id == id && $0.active } ? .running : .standby
+    }
+}
+
 struct NodeListRow: View {
     @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
     let node: Node
-    var compact = false
+    let compact: Bool
+    let selected: Bool
+    let open: () -> Void
+
     var body: some View {
-        if node.visible {
-            HStack(spacing: 12) {
-                Image(systemName: node.symbol)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .frame(width: 24, height: 28)
-                    .fixedSize()
-                    .accessibilityHidden(true)
-                Text(node.localizedDisplayName(chinese: p.chinese))
-                    .font((compact ? Font.subheadline : .callout).weight(.medium))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(compact ? 1 : 2)
-                    .multilineTextAlignment(.leading)
-                    .truncationMode(.tail)
-                Spacer(minLength: 8)
-                Circle()
-                    .fill(node.online ? SkiffTheme.success : SkiffTheme.weak)
-                    .frame(width: 7, height: 7)
-                    .fixedSize()
-                    .layoutPriority(1)
-                    .accessibilityLabel(node.online ? p.text("在线", "Online") : p.text("离线", "Offline"))
+        let running = node.deviceActivity(workers: state.workspace.workers) == .running
+        let amber = SkiffTheme.adaptive(dark: 0xF59E0B, light: 0xD97706)
+        let dot = running ? amber : node.online ? ProfileStyle.verified : SkiffTheme.weak
+        let status = running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
+        let size: CGFloat = compact ? 28 : 36
+        return HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: compact ? 9 : 12) {
+                    Image(systemName: node.symbol)
+                        .font(.system(size: compact ? 15 : 18, weight: .medium))
+                        .foregroundStyle(running ? amber : SkiffTheme.muted)
+                        .frame(width: size, height: size)
+                        .background(running ? amber.opacity(0.12) : SkiffTheme.muted.opacity(0.10),
+                                    in: RoundedRectangle(cornerRadius: size / 3.5))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(node.localizedDisplayName(chinese: p.chinese))
+                                .font(.system(size: compact ? 14 : 16, weight: .semibold))
+                                .foregroundStyle(SkiffTheme.ink).lineLimit(1)
+                            if node.id == state.localNodeID {
+                                Text(p.text("本机", "This device"))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(SkiffTheme.railActiveFg)
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(SkiffTheme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
+                                    .fixedSize()
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            Circle().fill(dot).frame(width: 7, height: 7)
+                                .shadow(color: dot.opacity(running ? 0.4 : 0), radius: 3)
+                            Text(status).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, compact ? 10 : 14)
+                .padding(.vertical, compact ? 9 : 14)
+                .opacity(node.online ? 1 : 0.62)
+                .contentShape(Rectangle())
             }
-            .frame(minHeight: 24)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("skiff-node-row-" + node.id)
+            NodeRowMenu(node: node).padding(.trailing, compact ? 0 : 6)
         }
+        .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
+                    in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))
+    }
+}
+
+private struct NodeRowMenu: View {
+    @EnvironmentObject private var state: AppState
+    let node: Node
+    @State private var importing = false
+    @State private var terminal = false
+    @State private var renaming = false
+    @State private var confirmDeletion = false
+
+    var body: some View {
+        NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
+                       importFile: { importing = true }, openTerminal: { terminal = true },
+                       openDesktop: nil, rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })
+            .modifier(NodeManagement(node: node, importing: $importing, renaming: $renaming, confirmDeletion: $confirmDeletion))
+            .sheet(isPresented: $terminal) { NavigationStack { TerminalView(node: node) } }
     }
 }
 
@@ -528,18 +581,8 @@ struct NodeDetail: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .fileImporter(isPresented: $importing, allowedContentTypes: node.id == state.localNodeID ? [.folder] : [.item]) { result in
-            do {
-                let url = try result.get()
-                if node.id == state.localNodeID { state.transfers.chooseFolder(url) }
-                else { state.transfers.send(url, target: node.id, targetName: node.localizedDisplayName(chinese: p.chinese)) }
-            } catch { state.error = error }
-        }
+        .modifier(NodeManagement(node: node, importing: $importing, renaming: $renaming, confirmDeletion: $confirmDeletion, deleted: { dismiss() }))
         .navigationDestination(isPresented: $terminal) { TerminalView(node: node) }
-        .sheet(isPresented: $renaming) {
-            NodeRenameSheet(node: node)
-                .presentationDetents([.height(240)])
-        }
         .sheet(item: $editingAgent) { agent in NodeAgentEditor(nodeID: node.id, agent: agent) }
         .sheet(item: $resetCardsAgent) { agent in
             CodexResetCardsView(nodeID: node.id, agentID: agent.id)
@@ -547,12 +590,6 @@ struct NodeDetail: View {
         }
         .sheet(isPresented: $managingAgents) { ManageAgentsView(nodeID: node.id).presentationDetents([.large]) }
         .navigationDestination(isPresented: $desktop) { RemoteDesktopView(node: node) }
-        .confirmationDialog(p.text("删除设备？", "Delete this device?"), isPresented: $confirmDeletion, titleVisibility: .visible) {
-            Button(p.text("确认删除", "Delete"), role: .destructive) { Task { if await state.deleteNode(node) { dismiss() } } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: {
-            Text(p.text("将删除设备「\(node.localizedDisplayName(chinese: p.chinese))」及其智能体，不影响设备上的本地文件。", "This removes \(node.localizedDisplayName(chinese: p.chinese)) and its agents, without deleting local files."))
-        }
         .confirmationDialog(p.text("删除智能体？", "Delete agent?"), isPresented: Binding(get: { deletingAgent != nil }, set: { if !$0 { deletingAgent = nil } }), titleVisibility: .visible) {
             if let agent = deletingAgent {
                 Button(p.text("删除", "Delete"), role: .destructive) { Task { _ = await state.deleteAgent(nodeID: node.id, agent: agent) } }
@@ -791,6 +828,37 @@ private struct NodeRenameSheet: View {
     }
 }
 
+private struct NodeManagement: ViewModifier {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let node: Node
+    @Binding var importing: Bool
+    @Binding var renaming: Bool
+    @Binding var confirmDeletion: Bool
+    var deleted: () -> Void = {}
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $importing, allowedContentTypes: node.id == state.localNodeID ? [.folder] : [.item]) { result in
+                do {
+                    let url = try result.get()
+                    if node.id == state.localNodeID { state.transfers.chooseFolder(url) }
+                    else { state.transfers.send(url, target: node.id, targetName: node.localizedDisplayName(chinese: p.chinese)) }
+                } catch { state.error = error }
+            }
+            .sheet(isPresented: $renaming) {
+                NodeRenameSheet(node: node)
+                    .presentationDetents([.height(240)])
+            }
+            .confirmationDialog(p.text("删除设备？", "Delete this device?"), isPresented: $confirmDeletion, titleVisibility: .visible) {
+                Button(p.text("确认删除", "Delete"), role: .destructive) { Task { if await state.deleteNode(node) { deleted() } } }
+                Button(p.text("取消", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(p.text("将删除设备「\(node.localizedDisplayName(chinese: p.chinese))」及其智能体，不影响设备上的本地文件。", "This removes \(node.localizedDisplayName(chinese: p.chinese)) and its agents, without deleting local files."))
+            }
+    }
+}
+
 private struct NodeDetailMenu: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -799,13 +867,14 @@ private struct NodeDetailMenu: View {
     let localID: String
     let importFile: () -> Void
     let openTerminal: () -> Void
-    let openDesktop: () -> Void
+    let openDesktop: (() -> Void)?
+    private var quick: Bool { openDesktop == nil }
     let rename: () -> Void
     let confirmDeletion: () -> Void
 
     var body: some View {
         Menu {
-            if node.canTransfer {
+            if node.canTransfer && (!quick || node.id != localID) {
                 if node.id == localID {
                     Menu {
                         Button(p.text("选择文件夹", "Choose folder"), action: importFile)
@@ -816,32 +885,36 @@ private struct NodeDetailMenu: View {
                         Label(p.text("接收文件夹", "Receive folder"), systemImage: "folder")
                     }
                 } else {
-                    Button(action: importFile) { Label(p.text("发送文件", "Send file"), systemImage: "arrow.up.doc") }
+                    Button(action: importFile) { Label(quick ? p.text("发文件", "Send file") : p.text("发送文件", "Send file"), systemImage: "arrow.up.doc") }
                         .disabled((!controller.connected && !state.preview) || controller.working)
                 }
             }
             if node.canTerminal {
-                Button(action: openTerminal) { Label(p.text("开启终端", "Open terminal"), systemImage: "terminal") }
+                Button(action: openTerminal) { Label(quick ? p.text("打开 SSH", "Open SSH") : p.text("开启终端", "Open terminal"), systemImage: "terminal") }
             }
-            if node.canDesktop {
+            if node.canDesktop, let openDesktop {
                 Button(action: openDesktop) { Label(p.text("远程桌面", "Remote desktop"), systemImage: "display") }
             }
-            Button(action: rename) { Label(p.text("修改设备名称", "Rename device"), systemImage: "pencil") }
+            if quick && (node.canTerminal || (node.canTransfer && node.id != localID)) { Divider() }
+            Button(action: rename) { Label(quick ? p.text("重命名", "Rename") : p.text("修改设备名称", "Rename device"), systemImage: "pencil") }
                 .accessibilityIdentifier("skiff-node-rename")
             if !node.isCloud && !node.isBrowser {
-                Divider()
+                if !quick { Divider() }
                 Button(role: .destructive, action: confirmDeletion) {
-                    Label(p.text("删除设备", "Delete device"), systemImage: "trash")
+                    Label(quick ? p.text("移除设备", "Remove device") : p.text("删除设备", "Delete device"), systemImage: "trash")
                 }
                 .disabled(state.busy || state.nodeDeletionProtection(node.id) != nil)
             }
         } label: {
-            Image(systemName: "ellipsis")
+            if quick {
+                Image(systemName: "ellipsis").foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            } else { Image(systemName: "ellipsis") }
         }
         .accessibilityLabel(p.text("更多", "More"))
-        .accessibilityIdentifier("skiff-node-more")
+        .accessibilityIdentifier(quick ? "skiff-node-quick-" + node.id : "skiff-node-more")
         .onChange(of: controller.issue != nil) { _, changed in
-            if changed { state.error = controller.issue; controller.issue = nil }
+            if changed, let issue = controller.issue { state.error = issue; controller.issue = nil }
         }
     }
 }
