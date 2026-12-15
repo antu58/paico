@@ -259,7 +259,7 @@ struct ProjectEditor: View {
                 let liveProject = state.workspace.projects.first(where: { $0.id == project.id }) ?? project
                 VStack(alignment: .leading, spacing: 20) {
                     if !info {
-                        SkiffCard {
+                        VStack(alignment: .leading, spacing: 8) {
                             if !state.workspace.hasStructuredTasks(for: liveProject) {
                                 ForEach(liveProject.active_tasks ?? []) { task in ProjectActiveTaskRow(task: task) }
                             }
@@ -672,7 +672,7 @@ struct GroupEditor: View {
                             .accessibilityLabel(p.text("新建项目", "New project"))
                         }
                         let projects = state.workspace.projects.filter { $0.group_id == group.id }
-                        SkiffGroupedCard {
+                        VStack(alignment: .leading, spacing: 0) {
                             if projects.isEmpty {
                                 EmptySectionText(p.text("暂无子项目", "No projects in this group"))
                             } else {
