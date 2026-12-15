@@ -954,7 +954,10 @@ final class DeviceTransferController: ObservableObject {
                     peers[id]?.fail(TransferError.connectionFailed)
                 }
                 for id in Array(peers.keys) where peers[id]?.outgoing == true { await signalAvailable(id) }
-            } catch SkiffError.expired { onExpired?(); return }
+            } catch SkiffError.expired {
+                if generation == epoch, !Task.isCancelled { onExpired?() }
+                return
+            }
             catch { return }
         } while refreshPending
     }

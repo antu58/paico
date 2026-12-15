@@ -40,6 +40,14 @@ final class AppState: ObservableObject {
     @Published var error: Error?
     @Published var localNodeID = ""
     let transfers: DeviceTransferController
+    // /api/me can bind account-scoped transports before the full projection.
+    // Never expose this as a loaded workspace or a device-deletion signal.
+    @Published var initialAccount: Account?
+    var transportAccount: Account? { workspace.account ?? initialAccount }
+    var isHydratingWorkspace: Bool { !preview && workspace.account == nil && (loading || session != nil) }
+    var firstHandshake = true
+    var initialTransferRefresh: Task<Void, Never>?
+    var initialCloudSnapshotAt: ContinuousClock.Instant?
     var authRefreshTask: Task<Void, Never>?
     var deviceRemoved = false
     var explicitLogin = false
@@ -101,6 +109,7 @@ final class AppState: ObservableObject {
     // The SDK is scoped to the current authenticated origin and installation.
     var pushClient: PushClient?
     var pushRegistration: Task<Void, Never>?
+    var pushRegistrationToken: Data?
     var pushScope: String?
     var pushSigningOut = false
     @Published var newChatDrafts: [String: NewChatDraft] = [:]
@@ -185,6 +194,7 @@ final class AppState: ObservableObject {
         }
     }
     deinit {
+        initialTransferRefresh?.cancel()
         networkMonitor.cancel(); notificationTask?.cancel(); syncTask?.cancel(); authRefreshTask?.cancel(); toastTask?.cancel(); pushRetryTask?.cancel()
         for task in memorySaveHintTasks.values { task.cancel() }
         for task in avatarPulseTasks.values { task.cancel() }

@@ -329,7 +329,7 @@ async function agyModels(executable,location,files,rescan,clean,env) {
   return value;
 }
 const hasEnv = (engine,env)=>engineKeys[engine].some(key=>!!env[key]?.trim());
-export async function probe(engine,location,rescan,configuration,allSecrets,env) {
+export async function probe(engine,location,rescan,configuration,allSecrets,env,cachedModels) {
   const p={engine,interactive_approval:engine==="codex",found:false,runnable:false,available:false,status:"not_installed",version:"",default_model:"",default_thinking:"",models:[]};
   const executable=await resolveAgent(engine,location);
   if(!executable)return {p};
@@ -345,8 +345,20 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
     if(result.timedOut)issue="probe_timeout";
     return result;
   };
-  const version=run(["--version"]);
+  const version=run(["--version"]).then(v=>{
+    const number=v.output.match(/\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b/)?.[0]||"";
+    if(number.length<=64&&clean(number)===number)p.version=number;
+    return v;
+  });
   let ready=hasEnv(engine,env);
+  // Model metadata is not evidence of authorization. Only consult it after
+  // the engine's independent login check and a successful version check.
+  async function reuseModels(){
+    if(!location.personal||!ready||!cachedModels||!(await version).ok||cachedModels.version!==p.version)return;
+    const {models,default_model,default_thinking,rawAgyFamilies}=cachedModels;
+    Object.assign(p,{available:true,runnable:true,status:"available",models,default_model,default_thinking});
+    return {p,executable,clean,rawAgyFamilies,fromStatus,reusedModels:true};
+  }
   if(engine==="codex"){
     ready||=location.personal?hasAuth(cfg(".codex/auth.json")):Object.keys(cfg(".codex/auth.json")).length>0;
     const c=toml(files.get(".codex/config.toml"));
@@ -354,6 +366,8 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
     d.rows(cfg(".codex/models_cache.json").models);
     // A fresh device login need not have warmed the CLI's model cache yet.
     if(location.personal&&ready&&!d.models.size){
+      const hit=await reuseModels();
+      if(hit)return hit;
       const requests=[
         {method:"initialize",id:1,params:{clientInfo:{name:"paico",version:"1"}}},
         {method:"initialized"},{method:"model/list",id:2,params:{limit:40}}
@@ -371,6 +385,8 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
       // Query the authenticated SDK control channel without a user prompt.
       // "default" is an alias for the account default, not a model ID.
       if(ready&&!d.models.size){
+        const hit=await reuseModels();
+        if(hit)return hit;
         const init=JSON.stringify({type:"control_request",request_id:"catalog",request:{subtype:"initialize"}})+"\n";
         const result=await run(["--print","--verbose","--input-format","stream-json","--output-format","stream-json"],init);
         const response=result.output.split("\n").map(json).find(r=>r?.type==="control_response"&&r.response?.request_id==="catalog")?.response?.response;
@@ -388,6 +404,8 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
     const list=cfg(".gemini/models.json");
     d.rows(list.models??list);
     if(ready&&!d.models.size){
+      const hit=await reuseModels();
+      if(hit)return hit;
       const result=await run(["models","list","--output-format","json"]);
       const data=json(result.output);
       d.rows(data?.models??data);
@@ -400,6 +418,13 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
     if(location.personal&&!ready){
       fromStatus=true;
       ready=(await run(["login","--status"])).ok;
+    }
+    // Without a file fingerprint the status command above runs on EVERY
+    // access. For known files a stale short-lived login must also be checked
+    // before reusing models; older CLIs may only support the live models call.
+    if(location.personal&&ready&&cachedModels&&(fromStatus||(await run(["login","--status"])).ok)){
+      const hit=await reuseModels();
+      if(hit)return hit;
     }
     const result=location.personal?(ready?await run(["models"]):{output:""}):await agyModels(executable.file,location,files,rescan,clean,env);
     if(result.login){ready=false;issue="login_required"}
@@ -437,11 +462,14 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
       if(engine==="kimi")for(const id of Object.keys(object(c.models)))d.add(id);
     }
     if(ready&&engine==="copilot"&&!d.models.size){
+      const hit=await reuseModels();
+      if(hit)return hit;
       // Some releases publish their accepted IDs as Commander choices.
       const help=await run(["--help"]);
       const choices=help.output.match(/--model\s+<[^>]+>[^()]{0,256}\(choices:\s*([^)]+)\)/i);
       if(choices)for(const item of choices[1].matchAll(/"([\w.+-]+)"/g))d.add(item[1]);
     }
+    // Cursor uses this command for login validation as well as discovery.
     if(ready&&engine==="cursor"){
       const list=await run(["--list-models"]);
       if(list.login)ready=false;
@@ -467,8 +495,6 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env)
     if(location.personal&&ready&&!d.models.size)d.rows(cfg(".paico-models.json").models);
   }
   const v=await version;
-  const number=v.output.match(/\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b/)?.[0]||"";
-  if(number.length<=64&&clean(number)===number)p.version=number;
   if(ready&&v.ok){p.available=p.runnable=true;p.status="available"}
   let model=validModel(d.defaultModel)&&clean(d.defaultModel)===d.defaultModel?d.defaultModel:"";
   if(location.personal&&!d.models.has(model)&&!rawAgyFamilies?.has(agyVariant(model)[0]))model="";

@@ -83,10 +83,11 @@ extension AppState {
     func refreshNotifications() async {
         guard !preview, signedIn else { return }
         let identity = session
+        let loadedAccount = workspace.account?.user_id
         let version = notificationRevision
         do {
             let page = try await repository.pendingNotifications()
-            guard session == identity, notificationRevision == version else { return }
+            guard !Task.isCancelled, session == identity, workspace.account?.user_id == loadedAccount, notificationRevision == version else { return }
             workspace.notifications = page.notifications
         } catch SkiffError.expired {
             if let identity { await expireSession(identity) }

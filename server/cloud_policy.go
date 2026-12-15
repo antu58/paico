@@ -55,7 +55,7 @@ func (a *app) loadCloudPolicy(ctx context.Context) {
 			putSetting(ctx, t, "cloud_policy_initialized", "true")
 		}
 	})
-	a.cloudPolicy.Store(&p)
+	a.setCloudPolicy(&p)
 }
 func validPlatformTarget(d platformChatDefaults, s cloudAgentSnapshot, execution bool) bool {
 	target, problem := d.resolve(s)
@@ -106,7 +106,7 @@ func (a *app) adminModelPolicy(w http.ResponseWriter, r *http.Request, i input) 
 		putSetting(ctx, t, "cloud_policy_initialized", "true")
 		notifyCLI(ctx, t, "")
 	})
-	a.cloudPolicy.Store(&next)
+	a.setCloudPolicy(&next)
 	a.cloudAgentList(w)
 }
 func (a *app) platformView() cloudAgentsView {

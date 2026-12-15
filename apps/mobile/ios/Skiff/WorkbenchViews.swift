@@ -419,6 +419,16 @@ struct WorkspaceList: View {
             }
         } else if area == .nodes && w.visibleNodes.isEmpty {
             SkiffEmptyState(title: p.text("暂无设备", "No devices"), symbol: Area.nodes.emptyStateSymbol)
+        } else if area == .bots && state.isHydratingWorkspace {
+            if state.busy || state.loading {
+                chatSkeleton
+            } else {
+                ContentUnavailableView {
+                    Label(p.text("无法加载对话", "Couldn't load chats"), systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button(p.text("重试", "Retry")) { Task { await state.refresh() } }
+                }
+            }
         } else if area == .bots && w.orderedMembers.isEmpty {
             SkiffEmptyState(title: p.text("暂无派派", "No Pais"), symbol: "person.crop.circle")
         } else if !search.isEmpty && !hasSearchResults {
@@ -455,6 +465,28 @@ struct WorkspaceList: View {
             }
             .refreshable { await state.refresh() }
         }
+    }
+
+    private var chatSkeleton: some View {
+        let size = SidebarGeometry.avatarSize(compact: embeddedSidebar)
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach([92, 126, 76, 108], id: \.self) { width in
+                HStack(spacing: SidebarGeometry.gap) {
+                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                        .frame(width: size, height: size)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .frame(width: CGFloat(width), height: 12)
+                }
+                .frame(minHeight: 48)
+            }
+        }
+        .foregroundStyle(SkiffTheme.line)
+        .padding(.leading, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(p.text("正在加载对话", "Loading chats"))
+        .accessibilityIdentifier("skiff-chat-skeleton")
     }
 
     private func memberSection(_ bot: Bot) -> some View {
