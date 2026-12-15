@@ -20,7 +20,7 @@ private extension WebhookPermission {
     @MainActor func title(_ p: Preferences) -> String {
         switch self {
         case .analyzeOnly: p.text("仅分析", "Analyze only")
-        case .autoDispatch: p.text("自动派单", "Auto dispatch")
+        case .autoDispatch: p.text("标为待处理", "Flag for review")
         }
     }
 }

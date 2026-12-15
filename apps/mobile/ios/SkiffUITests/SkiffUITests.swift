@@ -1462,6 +1462,12 @@ final class SkiffUITests: XCTestCase {
                 if kind == "webhook" {
                     let inbound = app.switches["skiff-connector-inbound"]
                     let outbound = app.switches["skiff-connector-outbound"]
+                    let permission = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", zh ? "仅分析" : "Analyze only")).firstMatch
+                    XCTAssertTrue(permission.waitForExistence(timeout: 4))
+                    permission.tap()
+                    let flag = app.buttons[zh ? "标为待处理" : "Flag for review"].firstMatch
+                    XCTAssertTrue(flag.waitForExistence(timeout: 4))
+                    flag.tap()
                     screenshot("Webhook receive " + suffix)
                     setSwitch(inbound, enabled: inbound.value as? String != "1")
                     XCTAssertFalse(save.isEnabled)

@@ -115,7 +115,7 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
             <Field label={t("来源适配器", "Source adapter")}><select aria-label={t("来源适配器", "Source adapter")} value={adapter} onChange={e => setAdapter(e.target.value as WebhookAdapter)}>
               {Object.entries(adapters).map(([id, label]) => <option key={id} value={id}>{id === "standard" ? t("通用", "Generic") : label}</option>)}</select></Field>
             <Field label={t("权限", "Permission")}><select aria-label={t("权限", "Permission")} value={permission} onChange={e => setPermission(e.target.value as typeof permission)}>
-              <option value="analyze_only">{t("仅分析", "Analyze only")}</option><option value="auto_dispatch">{t("自动派单", "Auto dispatch")}</option></select></Field>
+              <option value="analyze_only">{t("仅分析", "Analyze only")}</option><option value="auto_dispatch">{t("标为待处理", "Flag for review")}</option></select></Field>
             <Field label={t("会话模式", "Conversation mode")}><select aria-label={t("会话模式", "Conversation mode")} value={sessionMode} onChange={e => setSessionMode(e.target.value as typeof sessionMode)}>
               <option value="reuse">{t("复用会话", "Reuse chat")}</option><option value="new_each">{t("每次新建", "New each time")}</option></select></Field>
             <Field label={t("每小时调用上限", "Calls per hour")}><input type="number" min={1} max={300} step={1} required value={rate} onChange={e => setRate(e.target.value)}/></Field>

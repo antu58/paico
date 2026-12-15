@@ -320,7 +320,7 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
                 }, { adapter = it })
                 Choice(
                     model.t("权限", "Permission"), permission,
-                    listOf("analyze_only" to model.t("仅分析", "Analyze only"), "auto_dispatch" to model.t("自动派单", "Auto-dispatch")),
+                    listOf("analyze_only" to model.t("仅分析", "Analyze only"), "auto_dispatch" to model.t("标为待处理", "Flag for review")),
                     { permission = it }
                 )
                 Choice(

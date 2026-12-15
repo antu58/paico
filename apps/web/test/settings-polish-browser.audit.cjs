@@ -107,6 +107,7 @@ async function run() {
         await page.locator(".bot-panel").getByRole("button", { name: t("添加连接器", "Add connector") }).click();
         await page.getByRole("menuitem",{name:t("自定义 Webhook","Custom Webhook")}).click();
         await modal.getByLabel(t("权限", "Permission")).selectOption("auto_dispatch");
+        assert.equal(await modal.locator("option[value=auto_dispatch]").textContent(), t("标为待处理","Flag for review"));
         await shot("member-webhook", modal);
         assert.deepEqual(errors, [], key);
       } finally {
