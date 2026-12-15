@@ -419,7 +419,7 @@ export function ProjectDrawer({
           : (zh ? `删除「${data.name}」后同步相关派派记忆，组内项目恢复独立，派派及会话保留。`
             : `Delete ${data.name} and sync Pai memory. Projects become independent. Pais and conversations are retained.`)}</p>
         <DialogActions>
-          <button className="secondary" disabled={deleting} onClick={cancelDelete}>{zh ? "取消" : "Cancel"}</button>
+          <button className="secondary ghost" disabled={deleting} onClick={cancelDelete}>{zh ? "取消" : "Cancel"}</button>
           <button className="danger" disabled={deleting} onClick={remove}>{zh ? "删除" : "Delete"}</button>
         </DialogActions>
       </Modal>}
@@ -624,5 +624,5 @@ function MemberPicker({state,ids,relations=[],lang,close,save}:{state:Workspace;
  const zh=lang==="zh",[selected,setSelected]=useState(ids),[descriptions,setDescriptions]=useState<Record<string,string>>(Object.fromEntries(relations.map(m=>[m.bot_id,m.relation_description]))),[busy,setBusy]=useState(false);
  return <Modal title={zh?"关联已有派派":"Link existing Pais"} close={close} dismissible={!busy} onSubmit={async e=>{e.preventDefault();setBusy(true);try{if(await save(selected,selected.map(bot_id=>({bot_id,relation_description:descriptions[bot_id]||""}))))close();}finally{setBusy(false);}}}>
  <div className="group-project-picker">{state.bots.map(b=><div className="member-relation-option" key={b.bot_id}><label className="question-option"><input type="checkbox" checked={selected.includes(b.bot_id)} onChange={e=>setSelected(old=>e.target.checked?[...old,b.bot_id]:old.filter(id=>id!==b.bot_id))}/><Avatar bot={b} size={24}/><span>{memberDisplayName(b,lang)}<small className="question-option-detail">{b.summary}</small></span></label>{selected.includes(b.bot_id)&&<textarea rows={2} maxLength={1000} aria-label={(zh?"关系描述：":"Relationship: ")+memberDisplayName(b,lang)} placeholder={zh?"关系描述（可选）":"Relationship (optional)"} value={descriptions[b.bot_id]||""} onChange={e=>setDescriptions(d=>({...d,[b.bot_id]:e.target.value}))}/>}</div>)}</div>
- <DialogActions><button type="button" className="secondary" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy}>{zh?"保存":"Save"}</button></DialogActions></Modal>;
+ <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy}>{zh?"保存":"Save"}</button></DialogActions></Modal>;
 }

@@ -114,13 +114,13 @@ function TaskCard({task,state,lang,openTask,mutate,openProject,summarize}:TaskVi
         <option value="">{zh?"无项目":"No project"}</option>
         {state.projects.map(p=><option key={p.project_id} value={p.project_id}>{[p.code,p.name].filter(Boolean).join(" · ")}</option>)}
       </select></Field>
-      <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||project===(task.project_id??"")}>{zh?"保存":"Save"}</button></DialogActions>
+      <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||project===(task.project_id??"")}>{zh?"保存":"Save"}</button></DialogActions>
     </Modal>}
     {dialog==="edit"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"编辑任务":"Edit task"}
       onSubmit={e=>{e.preventDefault();if(title.trim())void submit({type:"task.edit",task_id:task.id,patch:{title:title.trim(),summary:summary.trim()}});}}>
       <Field label={zh?"标题":"Title"}><input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={120}/></Field>
       <Field label={zh?"进展摘要":"Progress summary"}><textarea rows={3} value={summary} onChange={e=>setSummary(e.target.value)} maxLength={4000}/></Field>
-      <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!title.trim()}>{zh?"保存":"Save"}</button></DialogActions>
+      <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={()=>setDialog(null)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!title.trim()}>{zh?"保存":"Save"}</button></DialogActions>
     </Modal>}
     {dialog==="cancel"&&<Modal close={()=>setDialog(null)} dismissible={!busy} title={zh?"取消任务？":"Cancel task?"} closeLabel={zh?"关闭":"Close"}>
       <p>{zh?"任务将移入历史。仍在设备上运行的执行任务不会停止。":"The task will move to history. Existing device runs will not stop."}</p>
@@ -145,7 +145,7 @@ export function NewPlan({project,lang,mutate}:{project:Project;lang:Lang;mutate:
     }}>
       <Field label={zh?"标题":"Title"}><input autoFocus required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></Field>
       <Field label={zh?"描述":"Description"}><textarea rows={3} maxLength={8000} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
-      <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setOpen(false)}>{zh?"取消":"Cancel"}</button>
+      <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={()=>setOpen(false)}>{zh?"取消":"Cancel"}</button>
         <button className="primary" disabled={busy||!title.trim()}>{zh?"创建":"Create"}</button></DialogActions>
     </Modal>}
   </>;

@@ -56,7 +56,7 @@ async function checkPills(page, count) {
       return { radius: parseFloat(s.borderBottomLeftRadius), edge: parseFloat(s.borderBottomWidth), shadow: s.boxShadow };
     });
     assert.ok(style.radius >= bounds.at(-1).height / 2, "Rounded lower corners");
-    assert.ok(style.edge >= 1 && style.shadow === "none", "Flat status button with a thin border");
+    assert.ok(style.edge === 0 && style.shadow === "none", "Pills use a semantic fill without a border or shadow");
   }
   const first = bounds[0], last = bounds.at(-1);
   assert.ok(Math.abs((first.x + last.right) - (composer.x + composer.right)) <= 3, "Pills centered over the composer");
@@ -142,7 +142,7 @@ async function flow(page, platform, lang, theme, width) {
     const running = page.locator(".running-bookmark");
     const pillColors = () => running.evaluate(el => {
       const style = getComputedStyle(el);
-      return [style.backgroundColor, style.borderBottomColor, style.color];
+      return [style.backgroundColor, style.color];
     });
     const unfocused = await pillColors();
     await page.locator(".composer textarea").focus();

@@ -221,7 +221,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
         {session.instructions?.[lang] ? <p className="cloud-help">{session.instructions[lang]}</p> :
           session.flow === "device_code" && <p className="cloud-help">{code ? t("打开授权页，输入设备码。","Open the authorization page and enter the device code.") : t("在授权页登录后返回。","Sign in on the authorization page, then return.")}</p>}
         {code && <div className="cloud-device-code"><code>{code}</code>
-          <button type="button" className="secondary" onClick={async () => {
+          <button type="button" className="secondary ghost" onClick={async () => {
             const current = operation.current;
             try { await navigator.clipboard.writeText(code); if (current === operation.current) setCopied(true); }
             catch { if (current === operation.current) setError(t("无法自动复制，请选中设备码复制。","Could not copy automatically. Select and copy the code.")); }
@@ -241,7 +241,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
       {error && <p className="cloud-error" role="alert">{error}</p>}
       <div className="cloud-login-actions">
         {onboarding && status}
-        <button type="button" className="secondary" onClick={closeLogin}>{terminal?t("返回列表","Back to agents"):t("取消登录","Cancel sign-in")}</button>
+        <button type="button" className="secondary ghost" onClick={closeLogin}>{terminal?t("返回列表","Back to agents"):t("取消登录","Cancel sign-in")}</button>
         {terminal && <button type="button" className="primary" disabled={disabled} onClick={()=>void start(engine)}>{t("重试","Retry")}</button>}
       </div>
     </section>;

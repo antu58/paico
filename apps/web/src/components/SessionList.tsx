@@ -150,7 +150,7 @@ export function AllSessions({
           {labels.length > 0 && <p className="muted">{labels.join(zh ? "、" : ", ")}</p>}
           <DialogActions>
             <button
-              className="secondary"
+              className="secondary ghost"
               disabled={busy}
               onClick={() => setPendingId(undefined)}
             >

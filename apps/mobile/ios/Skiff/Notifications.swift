@@ -505,14 +505,20 @@ struct NotificationCenterSheet: View {
                                         .foregroundStyle(SkiffTheme.weak)
                                     HStack(spacing: 8) {
                                         if notice.canRetry {
-                                            SkiffPrimaryButton(title: p.text("重试", "Retry"),
-                                                               busy: state.pendingNotificationActions.contains(notice.id),
-                                                               compact: true) {
+                                            Button {
                                                 Task { await state.retryNotification(notice) }
+                                            } label: {
+                                                HStack(spacing: 8) {
+                                                    if state.pendingNotificationActions.contains(notice.id) {
+                                                        ProgressView().controlSize(.small)
+                                                    }
+                                                    Text(p.text("重试", "Retry"))
+                                                }
                                             }
+                                            .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
                                             .accessibilityIdentifier("skiff-notification-retry-" + notice.id)
                                         }
-                                        SkiffSecondaryButton(title: p.text("忽略", "Dismiss"), compact: true, fill: SkiffTheme.canvas) {
+                                        SkiffSecondaryButton(title: p.text("忽略", "Dismiss"), compact: true, ghost: true) {
                                             Task { await state.dismissNotification(notice) }
                                         }
                                         .accessibilityIdentifier("skiff-notification-dismiss-" + notice.id)

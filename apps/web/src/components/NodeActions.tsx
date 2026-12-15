@@ -284,7 +284,7 @@ function TerminalSession({ node, close }: { node: Node; close: () => void }) {
     <Section
       title="远程终端"
       action={
-        <button className="secondary" onClick={close}>
+        <button className="secondary ghost" onClick={close}>
           关闭终端
         </button>
       }
@@ -410,7 +410,7 @@ function DesktopSession({ node, close, lang }: { node: Node; close: () => void; 
     <Section
       title="远程桌面"
       action={
-        <button className="secondary" onClick={close}>
+        <button className="secondary ghost" onClick={close}>
           断开桌面
         </button>
       }

@@ -48,7 +48,7 @@ export function DeleteMemberDialog({ name, lang, close, remove, asyncAccepted = 
   const requestClose = () => { if (phase === "done") setClosing(true); else if (phase === "confirm") close(); };
   return <Modal className={`member-delete-modal${closing ? " member-delete-closing" : ""}`} title={zh ? `删除派派「${name}」` : `Delete Pai "${name}"`} close={requestClose} closeLabel={zh ? "关闭" : "Close"} dismissible={phase !== "deleting" && !closing}
     footer={phase === "confirm" ? <>
-      <button type="button" className="secondary" onClick={close}>{zh ? "取消" : "Cancel"}</button>
+      <button type="button" className="secondary ghost" onClick={close}>{zh ? "取消" : "Cancel"}</button>
       <button type="button" className="danger" disabled={input.trim() !== phrase} onClick={() => void submit()}>{zh ? "删除" : "Delete"}</button>
     </> : phase === "done" ? <button type="button" className="secondary" onClick={() => setClosing(true)} disabled={closing}>{zh ? "完成" : "Done"}</button> : <span /> }>
     {phase === "confirm" ? <>

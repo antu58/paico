@@ -735,7 +735,7 @@ private struct AccountResendButton: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let seconds = max(0, Int(ceil(retryAt.timeIntervalSince(context.date))))
             Button(seconds > 0 ? p.text("\(seconds) 秒后重新发送", "Resend in \(seconds)s") : p.text("重新发送", "Resend"), action: action)
-                .buttonStyle(SkiffSecondaryButtonStyle(compact: false, fill: SkiffTheme.canvas))
+                .buttonStyle(SkiffSecondaryButtonStyle(compact: false))
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(busy || seconds > 0)
         }
@@ -959,7 +959,7 @@ private struct AccountContactView: View {
                                         stage == .confirm ? p.text("重新发送", "Resend") : p.text("发送验证码", "Send code"))
                                     .lineLimit(1)
                             }
-                            .buttonStyle(SkiffSecondaryButtonStyle(compact: false, fill: SkiffTheme.canvas))
+                            .buttonStyle(SkiffSecondaryButtonStyle(compact: false))
                             .fixedSize(horizontal: true, vertical: false)
                             .disabled(busy || target.isEmpty || seconds > 0)
                             .accessibilityIdentifier("skiff-account-send-phone-code")

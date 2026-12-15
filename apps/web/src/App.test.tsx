@@ -2812,7 +2812,14 @@ describe("composer activity bookmark", () => {
     expect(host.querySelector(".send-button")).not.toBeNull();
     const css = readFileSync(stylesPath,"utf8");
     expect(css).toMatch(/\.send-button\s*\{[^}]*width: 30px;[^}]*height: 30px;[^}]*border-radius: 9999px;/);
-    expect(css).toMatch(/\.running-bookmark\s*\{[^}]*border: 1px solid[^}]*border-radius: 999px;/);
+    const pill = css.match(/\.attention-bookmark,\s*\.running-bookmark\s*\{([^}]*)\}/)?.[1];
+    expect(pill).toContain("border-radius: 999px;");
+    expect(pill).toContain("background: var(--running-bookmark-bg);");
+    expect(pill).not.toMatch(/\bborder:|box-shadow:/);
+    const runtime = css.match(/\.session-runtime\s+\.running-bookmark\s*\{([^}]*)\}/)?.[1];
+    expect(runtime).toContain("border: 0;");
+    expect(runtime).toContain("background: none;");
+    expect(runtime).not.toContain("box-shadow:");
   });
 });
 

@@ -252,7 +252,7 @@ struct SchedulesView: View {
                     Button { Task { await state.runSchedule(task.id) } } label: {
                         Label(p.text("立即执行", "Run now"), systemImage: "play")
                     }
-                    .buttonStyle(SkiffSecondaryButtonStyle(compact: true, fill: SkiffTheme.canvas))
+                    .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
                     .disabled(state.busy || task.running)
                     .accessibilityIdentifier("skiff-schedule-run-" + task.id)
 
@@ -260,7 +260,7 @@ struct SchedulesView: View {
                         Button { state.openScheduleConversation(task.id) } label: {
                             Label(p.text("查看会话", "Chat"), systemImage: "bubble.left")
                         }
-                        .buttonStyle(SkiffSecondaryButtonStyle(compact: true, fill: SkiffTheme.canvas))
+                        .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
                         .accessibilityIdentifier("skiff-schedule-chat-" + task.id)
                     }
 

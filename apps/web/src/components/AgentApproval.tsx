@@ -39,7 +39,7 @@ export function AgentApproval({message,sessionId,state,lang,mutate,notifications
     <p>{summary}</p>
     {(!status||status==="expired")&&<div className="worker-decision-actions">
       <button className="primary" disabled={disabled} onClick={()=>void submit("allow")}>{zh?"允许":"Allow"}</button>
-      <button className="secondary" disabled={disabled} onClick={()=>void submit("deny")}>{zh?"拒绝":"Deny"}</button>
+      <button className="secondary ghost" disabled={disabled} onClick={()=>void submit("deny")}>{zh?"拒绝":"Deny"}</button>
     </div>}
     {status&&<small className="card-status" role="status">{status==="allowed"?(zh?"已允许":"Allowed"):status==="denied"?(zh?"已拒绝":"Denied"):(zh?"已超时失效，请重新发起。":"Expired. Please request again.")}</small>}
   </section>;

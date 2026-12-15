@@ -169,7 +169,7 @@ internal fun CloudAgentTiles(model: AppModel, agents: List<CloudAgent>, layout: 
                             fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (signed) {
                             val pill = if (linear.dark) success.copy(alpha = 0.11f) else linear.successSurface
-                            Row(Modifier.background(pill, LinearTokens.pill).border(1.dp, border, LinearTokens.pill)
+                            Row(Modifier.background(pill, LinearTokens.pill)
                                 .padding(start = 7.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 LineIcon("M20 6L9 17L4 12", 13.dp, success, 2.4f)
@@ -209,8 +209,8 @@ private fun CloudAgentMark(engine: CloudEngine) {
     val mark = cloudMarks[engine]
     val tint = (if (linear.dark) mark?.dark else mark?.light) ?: linear.secondary
     val shape = RoundedCornerShape(7.dp)
-    Box(Modifier.size(28.dp).background(tint.copy(alpha = 0.11f).compositeOver(linear.panel), shape)
-        .border(1.dp, tint.copy(alpha = 0.18f), shape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(28.dp).background(tint.copy(alpha = 0.11f).compositeOver(linear.panel), shape),
+        contentAlignment = Alignment.Center) {
         LineIcon(mark?.path ?: "M4 5L10 11L4 17M12 19H20", 15.dp, tint, mark?.stroke ?: 1.9f, engine)
     }
 }

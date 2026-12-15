@@ -841,7 +841,7 @@ struct BotChat: View {
                     }
                     .padding(7)
                     .frame(maxWidth: slot.deviceFile == nil ? 166 : 188)
-                    .linearPanel(SkiffTheme.canvas, radius: 8)
+                    .background(SkiffTheme.raised, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
             .padding(.horizontal, 16)
@@ -955,7 +955,6 @@ struct BotChat: View {
                                     .foregroundStyle(SkiffTheme.ink)
                                     .frame(width: 32, height: 32)
                                     .background(SkiffTheme.hover, in: Circle())
-                                    .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
@@ -1101,11 +1100,6 @@ struct BotChat: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 5)
         .background(saved ? SkiffTheme.successBg : SkiffTheme.card, in: shape)
-        .overlay {
-            shape.strokeBorder(saved ? SkiffTheme.success.opacity(0.28) : SkiffTheme.line,
-                               lineWidth: SkiffTheme.hairline)
-                .allowsHitTesting(false)
-        }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
@@ -1130,7 +1124,6 @@ struct BotChat: View {
             .padding(.vertical, 6)
             .foregroundStyle(SkiffTheme.danger)
             .background(SkiffTheme.dangerBg, in: Capsule())
-            .overlay { Capsule().strokeBorder(SkiffTheme.danger.opacity(0.28), lineWidth: 1) }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -1223,7 +1216,6 @@ struct BotChat: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(SkiffTheme.runningBookmarkSurface, in: shape)
-            .overlay { shape.strokeBorder(SkiffTheme.runningBookmarkBorder, lineWidth: 1).allowsHitTesting(false) }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -1501,7 +1493,7 @@ private struct MessageActions<Content: View>: View {
 }
 
 private struct MessageActionStyle: ButtonStyle {
-    enum Kind { case primary, secondary, accent, destructive }
+    enum Kind { case primary, secondary, ghost, accent, destructive }
     @Environment(\.isEnabled) private var enabled
     let kind: Kind
 
@@ -1510,7 +1502,7 @@ private struct MessageActionStyle: ButtonStyle {
     private var foreground: Color {
         switch kind {
         case .primary: SkiffTheme.onAccent
-        case .secondary: SkiffTheme.inkMuted
+        case .secondary, .ghost: SkiffTheme.inkMuted
         case .accent: SkiffTheme.accentText
         case .destructive: SkiffTheme.danger
         }
@@ -1519,9 +1511,17 @@ private struct MessageActionStyle: ButtonStyle {
     private var background: Color {
         switch kind {
         case .primary: SkiffTheme.accent
-        case .secondary: SkiffTheme.canvas
+        case .secondary: SkiffTheme.selected
+        case .ghost, .destructive: Color.clear
         case .accent: SkiffTheme.accent.opacity(0.11)
+        }
+    }
+
+    private var pressedBackground: Color {
+        switch kind {
+        case .secondary, .ghost: SkiffTheme.selectionBg
         case .destructive: SkiffTheme.dangerBg
+        default: background
         }
     }
 
@@ -1534,7 +1534,8 @@ private struct MessageActionStyle: ButtonStyle {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .frame(minWidth: 52, minHeight: 32)
-            .linearPanel(background, radius: 9, border: kind == .secondary ? SkiffTheme.line : .clear)
+            .background(configuration.isPressed ? pressedBackground : background,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.50)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -1579,7 +1580,7 @@ struct SessionQuestionView: View {
                     Button(p.text("取消", "Cancel")) {
                         Task { _ = await state.answerRelation(sessionID: sessionID, proposal: relation, choice: "skip", messageID: messageID) }
                     }
-                    .buttonStyle(MessageActionStyle(.secondary))
+                    .buttonStyle(MessageActionStyle(.ghost))
                     .disabled(disabled || state.busy)
                 }
             }
@@ -1644,7 +1645,7 @@ struct ApprovalCard: View {
                     .buttonStyle(MessageActionStyle(.primary))
                     .accessibilityIdentifier("approval-allow-" + message.id)
                 Button(p.text("拒绝", "Deny")) { submit("deny") }
-                    .buttonStyle(MessageActionStyle(.secondary))
+                    .buttonStyle(MessageActionStyle(.ghost))
                     .accessibilityIdentifier("approval-deny-" + message.id)
             }
             .disabled(phase != .pending)
@@ -1798,7 +1799,7 @@ struct WorkspaceActionCard: View {
                             Text(p.text("取消", "Cancel"))
                         }
                     }
-                    .buttonStyle(MessageActionStyle(.secondary))
+                    .buttonStyle(MessageActionStyle(.ghost))
                     .disabled(disabled || inFlight)
                     .accessibilityIdentifier("skiff-workspace-action-cancel-" + action.proposal_id)
                 }
@@ -1908,7 +1909,7 @@ struct WorkerDecisionCard: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .linearPanel(SkiffTheme.amberBg, radius: 8, border: SkiffTheme.amberLine)
+        .background(SkiffTheme.amberBg, in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder private var options: some View {
@@ -1965,7 +1966,7 @@ struct GroupQuestionView: View {
                 Button(p.text("取消", "Cancel")) {
                     Task { _ = await state.answerGroupQuestion(sessionID: sessionID, confirm: false, messageID: messageID) }
                 }
-                .buttonStyle(MessageActionStyle(.secondary))
+                .buttonStyle(MessageActionStyle(.ghost))
                 .disabled(disabled || state.busy)
             }
         }
@@ -2033,7 +2034,7 @@ struct ExecutionRouteView: View {
                 Button(p.text("取消", "Cancel")) {
                     Task { _ = await state.confirmExecution(sessionID: sessionID, confirm: false, messageID: messageID) }
                 }
-                .buttonStyle(MessageActionStyle(.secondary))
+                .buttonStyle(MessageActionStyle(.ghost))
                 .disabled(disabled || state.busy)
             }
         }
@@ -2616,9 +2617,8 @@ struct MemberSkillPicker: View {
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 11)
-                                .linearPanel(chosen ? SkiffTheme.selected : SkiffTheme.card,
-                                             radius: 10,
-                                             border: chosen ? SkiffTheme.accent.opacity(0.45) : SkiffTheme.line)
+                                .background(chosen ? SkiffTheme.selectionBg : SkiffTheme.card,
+                                            in: RoundedRectangle(cornerRadius: 10))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

@@ -81,14 +81,13 @@ internal data class LinearPalette(
     val ink: Color, val muted: Color, val secondary: Color, val weak: Color,
     val danger: Color, val dangerSurface: Color, val success: Color, val link: Color,
     val warning: Color, val running: Color, val completedRead: Color,
-    val runningBookmarkSurface: Color, val runningBookmarkBorder: Color, val runningBookmarkInk: Color,
+    val runningBookmarkSurface: Color, val runningBookmarkInk: Color,
     val floating: Color = panel,
     val hairline: Color = border,
     val floatingDivider: Color = border,
     val dangerStrong: Color = Color(0xFFB84043),
     val successSurface: Color = raised,
     val warningSurface: Color = raised,
-    val warningBorder: Color = border,
     val unreadDot: Color = danger,
     val surfaceHoverSoft: Color,
     val selectionBg: Color,
@@ -116,10 +115,10 @@ internal val LinearDark = LinearPalette(
     ink = Color(0xFFF7F8F8), muted = Color(0xFFD0D6E0), secondary = Color(0xFF8A8F98), weak = Color(0xFF7E838D),
     danger = Color(0xFFEC777C), dangerSurface = Color(0xFF352124), success = Color(0xFF52BF78),
     link = Color(0xFFA4AAFF), warning = Color(0xFFD5AF76), running = Color(0xFFE8A25C), completedRead = Color(0xFF8B8D92),
-    runningBookmarkSurface = Color(0xFF221D15), runningBookmarkBorder = Color(0xFF423624), runningBookmarkInk = Color(0xFFE5C693),
+    runningBookmarkSurface = Color(0xFF221D15), runningBookmarkInk = Color(0xFFE5C693),
     floating = Color(0xFF1B1C1E), hairline = Color(0x14FFFFFF), floatingDivider = Color(0x12FFFFFF),
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFF17271C),
-    warningSurface = Color(0xFF221E18), warningBorder = Color(0xFF3D3325),
+    warningSurface = Color(0xFF221E18),
     unreadDot = Color(0xFFE06364),
     surfaceHoverSoft = Color(0xFF181A1D), selectionBg = Color(0xFF242630),
     railActiveBg = Color(0xFF22242D), railActiveFg = Color(0xFFA4AAFF),
@@ -137,10 +136,10 @@ internal val LinearLight = LinearPalette(
     ink = Color(0xFF111318), muted = Color(0xFF363B45), secondary = Color(0xFF5E6470), weak = Color(0xFF686E79),
     danger = Color(0xFFD44750), dangerSurface = Color(0xFFFBEDEE), success = Color(0xFF268B49),
     link = Color(0xFF515DC4), warning = Color(0xFF916326), running = Color(0xFFC46B1E), completedRead = Color(0xFF6E7176),
-    runningBookmarkSurface = Color(0xFFFAF4E8), runningBookmarkBorder = Color(0xFFE5D5B7), runningBookmarkInk = Color(0xFF6E4D1F),
+    runningBookmarkSurface = Color(0xFFFAF4E8), runningBookmarkInk = Color(0xFF6E4D1F),
     floating = Color.White, hairline = Color(0x14111318), floatingDivider = Color(0x0F0F172A),
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFFEDF7EF),
-    warningSurface = Color(0xFFFCF8EE), warningBorder = Color(0xFFE9DCC1),
+    warningSurface = Color(0xFFFCF8EE),
     unreadDot = Color(0xFFC44249),
     surfaceHoverSoft = Color(0xFFEEF0F3), selectionBg = Color(0xFFDFE3EC),
     railActiveBg = Color(0xFFE2E5EE), railActiveFg = Color(0xFF5E6AD2),
@@ -274,27 +273,37 @@ internal fun LinearPrimaryButton(
     }
 }
 
+internal enum class SecondaryStyle { Subtle, Ghost, Selector }
+
 @Composable
 internal fun LinearSecondaryButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    contentPadding: PaddingValues = linearButtonPadding, content: @Composable RowScope.() -> Unit
+    contentPadding: PaddingValues = linearButtonPadding, style: SecondaryStyle = SecondaryStyle.Subtle,
+    content: @Composable RowScope.() -> Unit
 ) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val hovered by interactions.collectIsHoveredAsState()
     val focused by interactions.collectIsFocusedAsState()
     val container = when {
-        pressed || hovered -> linear.surfaceHoverSoft
-        linear.dark -> linear.navigation
-        else -> linear.canvas
+        pressed || hovered -> linear.selectionBg
+        style == SecondaryStyle.Ghost -> Color.Transparent
+        style == SecondaryStyle.Selector -> linear.canvas
+        else -> linear.selected
     }
-    OutlinedButton(
-        onClick, modifier.heightIn(min = 42.dp), enabled, shape = LinearTokens.md,
-        colors = ButtonDefaults.outlinedButtonColors(
+    val outline = when {
+        style == SecondaryStyle.Selector -> BorderStroke(1.dp, if (focused) linear.strongBorder else linear.border)
+        focused -> BorderStroke(1.5.dp, LinearTokens.accentPressed.copy(alpha = 0.6f))
+        else -> null
+    }
+    Button(
+        onClick, modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), enabled, shape = LinearTokens.md,
+        colors = ButtonDefaults.buttonColors(
             containerColor = container, contentColor = linear.ink,
-            disabledContainerColor = linear.navigation, disabledContentColor = linear.weak
+            disabledContainerColor = if (style == SecondaryStyle.Ghost) Color.Transparent else linear.raised,
+            disabledContentColor = linear.weak
         ),
-        border = if (focused) BorderStroke(1.5.dp, LinearTokens.accentPressed.copy(alpha = 0.6f)) else linearBorder,
+        elevation = null, border = outline,
         contentPadding = contentPadding, interactionSource = interactions
     ) {
         ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current)) { content() }
@@ -495,7 +504,7 @@ internal fun LinearDropdownItem(
 
 @Composable
 internal fun LinearStatus(label: String, color: Color = linear.muted, dot: Boolean = false) {
-    Surface(color = linear.raised, shape = LinearTokens.sm, border = linearBorder, tonalElevation = 0.dp) {
+    Surface(color = if (dot) Color.Transparent else linear.selected, shape = LinearTokens.sm, tonalElevation = 0.dp) {
         Row(
             Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),

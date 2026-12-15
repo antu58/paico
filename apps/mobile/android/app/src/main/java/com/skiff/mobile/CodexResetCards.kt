@@ -125,7 +125,7 @@ internal fun CodexResetCardsDialog(model: AppModel, nodeId: String, agentId: Str
                     } else {
                         Text(model.t("${value.available_count} 张可用", "${value.available_count} available"), style = MaterialTheme.typography.labelMedium, color = linear.secondary)
                         available.forEach { card ->
-                            Surface(shape = LinearTokens.md, color = linear.panel, border = linearBorder, tonalElevation = 0.dp) {
+                            Surface(shape = LinearTokens.md, color = linear.panel, tonalElevation = 0.dp) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,

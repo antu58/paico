@@ -77,7 +77,6 @@ enum LinearStyle {
     static let amberBg = adaptive(dark: 0x221E18, light: 0xFCF8EE)
     static let amberLine = adaptive(dark: 0x3D3325, light: 0xE9DCC1)
     static let runningBookmarkSurface = adaptive(dark: 0x221D15, light: 0xFAF4E8)
-    static let runningBookmarkBorder = adaptive(dark: 0x423624, light: 0xE5D5B7)
     static let runningBookmarkInk = adaptive(dark: 0xE5C693, light: 0x6E4D1F)
     static let success = adaptive(dark: 0x47BA69, light: 0x25833D)
     static let successBg = adaptive(dark: 0x17271C, light: 0xEDF7EF)
@@ -421,7 +420,7 @@ struct SkiffSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var fullWidth: Bool = false
     var compact: Bool = false
-    var fill: Color = SkiffTheme.sidebar
+    var ghost: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -431,16 +430,12 @@ struct SkiffSecondaryButtonStyle: ButtonStyle {
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(minHeight: compact ? 36 : 44)
             .background(
-                (configuration.isPressed ? SkiffTheme.hover : fill),
+                configuration.isPressed ? SkiffTheme.selectionBg : (ghost ? Color.clear : SkiffTheme.selected),
                 in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
-                    .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
             .opacity(isEnabled ? 1.0 : 0.60)
-            .contentShape(RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -461,15 +456,9 @@ struct SkiffDangerButtonStyle: ButtonStyle {
                 solid ? SkiffTheme.dangerStrong : (configuration.isPressed ? SkiffTheme.dangerBg : Color.clear),
                 in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
             )
-            .overlay {
-                if !solid {
-                    RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
-                        .strokeBorder(SkiffTheme.danger.opacity(0.32), lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
-            }
             .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1.0) : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -495,14 +484,14 @@ struct SkiffSecondaryButton: View {
     let title: String
     var fullWidth: Bool = false
     var compact: Bool = false
-    var fill: Color = SkiffTheme.sidebar
+    var ghost: Bool = false
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
         }
-        .buttonStyle(SkiffSecondaryButtonStyle(fullWidth: fullWidth, compact: compact, fill: fill))
+        .buttonStyle(SkiffSecondaryButtonStyle(fullWidth: fullWidth, compact: compact, ghost: ghost))
     }
 }
 
@@ -734,7 +723,7 @@ struct LinearBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2.5)
-            .linearPanel(color.opacity(0.10), radius: 5, border: color.opacity(0.24), width: 1)
+            .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
             .fixedSize()
     }
 }

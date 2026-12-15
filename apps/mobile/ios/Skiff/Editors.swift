@@ -259,7 +259,7 @@ struct ProjectEditor: View {
                 let liveProject = state.workspace.projects.first(where: { $0.id == project.id }) ?? project
                 VStack(alignment: .leading, spacing: 20) {
                     if !info {
-                        SkiffCard {
+                        VStack(alignment: .leading, spacing: 8) {
                             if !state.workspace.hasStructuredTasks(for: liveProject) {
                                 ForEach(liveProject.active_tasks ?? []) { task in ProjectActiveTaskRow(task: task) }
                             }
@@ -672,7 +672,7 @@ struct GroupEditor: View {
                             .accessibilityLabel(p.text("新建项目", "New project"))
                         }
                         let projects = state.workspace.projects.filter { $0.group_id == group.id }
-                        SkiffGroupedCard {
+                        VStack(alignment: .leading, spacing: 0) {
                             if projects.isEmpty {
                                 EmptySectionText(p.text("暂无子项目", "No projects in this group"))
                             } else {
@@ -983,7 +983,7 @@ struct RecommendedSkillInstallButton: View {
             .foregroundStyle(SkiffTheme.muted)
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .linearPanel(SkiffTheme.canvas, radius: 7)
+            .background(SkiffTheme.raised, in: RoundedRectangle(cornerRadius: 7))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(identifierPrefix + "-added-" + item.id)
         } else if state.installingRecommendedSkillID == item.id {
@@ -992,7 +992,7 @@ struct RecommendedSkillInstallButton: View {
             Button(p.text("添加", "Add")) {
                 Task { await state.installRecommendedSkill(item.id) }
             }
-            .buttonStyle(SkiffSecondaryButtonStyle(compact: true, fill: SkiffTheme.canvas))
+            .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
             .disabled(state.busy)
             .accessibilityLabel(p.text("添加", "Add") + " " + item.name)
             .accessibilityIdentifier(identifierPrefix + "-install-" + item.id)
@@ -1144,7 +1144,6 @@ private struct SkillTagPill: View {
             .lineLimit(1)
             .padding(.horizontal, 9).padding(.vertical, 4)
             .background(tone.opacity(0.10), in: Capsule())
-            .overlay { Capsule().strokeBorder(tone.opacity(0.24), lineWidth: 1).allowsHitTesting(false) }
     }
 }
 
@@ -1532,7 +1531,7 @@ struct SkillEditor: View {
                                 Button { importing = true } label: {
                                     Label(p.text("导入 Markdown 文件", "Import Markdown file"), systemImage: "square.and.arrow.down")
                                 }
-                                .buttonStyle(SkiffSecondaryButtonStyle(compact: true, fill: SkiffTheme.canvas))
+                                .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
                             }
                         }
                     }

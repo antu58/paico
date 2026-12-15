@@ -2006,7 +2006,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         return ok;
       }} />}
       {pendingClose && <Modal title={lang === "zh" ? "确认关闭会话" : "Close chat?"} close={() => setPendingCloseId(undefined)} footer={<>
-        <button className="secondary" onClick={() => setPendingCloseId(undefined)}>{lang === "zh" ? "取消" : "Cancel"}</button>
+        <button className="secondary ghost" onClick={() => setPendingCloseId(undefined)}>{lang === "zh" ? "取消" : "Cancel"}</button>
         <button className="primary" onClick={() => closeSessionTab(pendingClose.session_id, true)}>{lang === "zh" ? "确认关闭" : "Close chat"}</button>
       </>}>
         <p>{lang === "zh" ? `「${pendingClose.title}」${sessionAttentionLabels(pendingClose, lang).join("、")}。关闭后将从左侧列表收起，仍可在右侧会话历史中找回。` : `“${pendingClose.title}” ${sessionAttentionLabels(pendingClose, lang).join(", ")}. Closing hides this chat from the sidebar. You can reopen it from Pai history.`}</p>

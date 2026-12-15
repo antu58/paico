@@ -173,7 +173,6 @@ struct CloudAgentTiles: View {
                     .foregroundStyle(success)
                     .padding(.leading, 7).padding(.trailing, 10).padding(.vertical, 4)
                     .background(Capsule().fill(SkiffTheme.adaptive(dark: 0x47BA69, light: 0xEDF7EF, darkAlpha: 0.11)))
-                    .overlay(Capsule().strokeBorder(successLine, lineWidth: 1))
                     .fixedSize()
                 } else {
                     HStack(spacing: 2) {
@@ -269,7 +268,6 @@ private struct CloudAgentMark: View {
         .frame(width: 15, height: 15)
         .frame(width: 28, height: 28)
         .background(shape.fill(tint.opacity(0.11))).background(shape.fill(SkiffTheme.card))
-        .overlay(shape.strokeBorder(tint.opacity(0.18), lineWidth: 1))
         .accessibilityHidden(true)
     }
 }

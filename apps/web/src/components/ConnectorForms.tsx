@@ -95,7 +95,7 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
   }
   return <Modal className="connector-config-modal" title={title} closeLabel={t("关闭", "Close")} close={close} dismissible={!busy}
     onSubmit={e => {e.preventDefault(); submit();}}
-    footer={<><button type="button" className="secondary" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>
+    footer={<><button type="button" className="secondary ghost" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>
       <button className="primary" type="submit" disabled={busy || invalidDirection || !name.trim()}>
         {base ? t("保存", "Save") : t("创建", "Create")}</button></>}>
     <fieldset disabled={busy} className="member-connector-fields">

@@ -85,7 +85,7 @@ function DeleteScheduleDialog({task, lang, mutate, close}: {
   return <Modal title={zh ? "删除定时任务？" : "Delete scheduled task?"} close={close} closeLabel={zh ? "关闭" : "Close"} dismissible={!busy}
     className="schedule-delete-modal"
     footer={<>
-      <button type="button" className="secondary" disabled={busy} onClick={close}>{zh ? "取消" : "Cancel"}</button>
+      <button type="button" className="secondary ghost" disabled={busy} onClick={close}>{zh ? "取消" : "Cancel"}</button>
       <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>{busy && <LoaderCircle size={14} className="schedule-spinner" />}{zh ? "删除" : "Delete"}</button>
     </>}>
     <p className="schedule-delete-content">{task.content}</p>

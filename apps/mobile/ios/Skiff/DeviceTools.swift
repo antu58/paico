@@ -504,7 +504,7 @@ struct DeviceToolsSection: View {
                 Button(tool.canDisconnect ? p.text("断开", "Disconnect") : p.text("远程登录", "Remote sign in")) {
                     controller.begin(presentation, tool)
                 }
-                .buttonStyle(SkiffSecondaryButtonStyle())
+                .buttonStyle(SkiffSecondaryButtonStyle(ghost: tool.canDisconnect))
                 .accessibilityIdentifier(tool.canDisconnect ? "device-tool-disconnect" : "device-tool-sign-in")
             }
         }
@@ -566,7 +566,7 @@ struct DeviceToolsSection: View {
     }
     private var copyButton: some View {
         Button(controller.copied ? p.text("已复制", "Copied") : p.text("复制设备码", "Copy code")) { controller.copyCode(presentation) }
-            .buttonStyle(SkiffSecondaryButtonStyle()).accessibilityIdentifier("device-tool-copy")
+            .buttonStyle(SkiffSecondaryButtonStyle(ghost: true)).accessibilityIdentifier("device-tool-copy")
     }
     private func errorLabel(_ error: DeviceToolFailure) -> some View {
         Text(error.message(p)).foregroundStyle(SkiffTheme.danger)

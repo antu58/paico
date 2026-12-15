@@ -110,7 +110,7 @@ internal fun PhoneNumberField(
             verticalAlignment = Alignment.CenterVertically
         ) {
             LinearSecondaryButton(
-                onClick = { pickerOpen = true },
+                onClick = { pickerOpen = true }, style = SecondaryStyle.Selector,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("phone-region-code")
                     .semantics { contentDescription = "$pickerTitle: ${current.name(locale)} ${current.prefix}" },
                 enabled = enabled,

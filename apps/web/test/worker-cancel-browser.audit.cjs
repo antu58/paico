@@ -86,6 +86,15 @@ async function run() {
         await checkBounds(queue);
         await checkBounds(cancel(queue));
         await checkBounds(running);
+        await page.mouse.move(1,1);
+        for (const card of [queue, running]) {
+          const style = await cancel(card).evaluate(el => {
+            const css = getComputedStyle(el);
+            return [css.borderTopWidth, css.backgroundColor, css.boxShadow];
+          });
+          assert.deepEqual(style, ["0px", "rgba(0, 0, 0, 0)", "none"], "Cancel is a ghost action");
+          if (mobile) assert.ok((await cancel(card).boundingBox()).height >= 44);
+        }
         await screenshot("cards");
         await page.locator(".running-bookmark").click();
         const popover=page.locator(".running-sessions-popover");

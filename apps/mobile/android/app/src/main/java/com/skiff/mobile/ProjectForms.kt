@@ -385,7 +385,7 @@ private fun ProjectDetail(
                     .padding(horizontal = if (wide) 28.dp else 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (project != null && !info) Panel {
+                if (project != null && !info) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!project.hasStructuredTasks(model.workspace)) {
                         tile.tasks.forEach { task -> key(task.worker_id) { ActiveTaskRow(model, task) } }
                     }
@@ -442,7 +442,7 @@ private fun ProjectDetail(
                         }
                     }
                     if (project != null) ProjectDevicesSection(model, project)
-                    if (group != null) Panel {
+                    if (group != null) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Heading(model.t("子项目", "Projects"))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             LinearSecondaryButton(onClick = { addChild = true }, enabled = !model.busy) { Text(model.t("新建子项目", "New project")) }
@@ -455,7 +455,7 @@ private fun ProjectDetail(
                         children.forEach { child ->
                             Surface(
                                 onClick = { openChild(child.id) }, modifier = Modifier.fillMaxWidth(),
-                                shape = LinearTokens.md, border = linearBorder, color = linear.canvas, tonalElevation = 0.dp
+                                shape = LinearTokens.md, color = linear.panel, tonalElevation = 0.dp
                             ) {
                                 Column {
                                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

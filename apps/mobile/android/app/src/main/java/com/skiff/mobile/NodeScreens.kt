@@ -369,7 +369,6 @@ private fun AgentBadge(label: String, highlighted: Boolean = false) {
     Surface(
         shape = LinearTokens.xs,
         color = if (highlighted) LinearTokens.accent.copy(alpha = 0.12f) else linear.raised,
-        border = BorderStroke(1.dp, if (highlighted) LinearTokens.accent.copy(alpha = 0.30f) else linear.strongBorder),
         tonalElevation = 0.dp
     ) {
         Text(
