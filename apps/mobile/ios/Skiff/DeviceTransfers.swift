@@ -345,6 +345,7 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
     private var remoteSet = false
     private(set) var started = false
     private var endSent = false
+    private var transportEnded = false
     private var sent: Int64 = 0
     private var lastReported: Int64 = 0
     private var lastProgress = Date.distantPast
@@ -383,7 +384,9 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
         }
     }
     func offer() async throws {
+        guard !closed else { return }
         let description = try await peer.offer(for: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
+        guard !closed else { return }
         try await peer.setLocalDescription(description)
         sendDescription(.init(type: "offer", sdp: description.sdp))
     }
@@ -393,11 +396,13 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
         case "offer", "answer":
             guard !remoteSet, let sdp = signal.sdp, signal.type == (outgoing ? "answer" : "offer") else { throw TransferError.invalidFile }
             try await peer.setRemoteDescription(RTCSessionDescription(type: outgoing ? .answer : .offer, sdp: sdp))
+            guard !closed else { return }
             remoteSet = true
-            for candidate in candidates { await add(candidate) }
+            for candidate in candidates where !closed { await add(candidate) }
             candidates = []
-            if !outgoing {
+            if !closed, !outgoing {
                 let description = try await peer.answer(for: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
+                guard !closed else { return }
                 try await peer.setLocalDescription(description)
                 sendDescription(.init(type: "answer", sdp: description.sdp))
             }
@@ -458,7 +463,7 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
         }
     }
     private func reportSent() {
-        guard outgoing, let channel, !closed, started else { return }
+        guard outgoing, let channel, !closed, !transportEnded, started else { return }
         // bufferedAmount includes control frames. Clamp conservatively to file bytes.
         let count = max(0, sent - Int64(clamping: channel.bufferedAmount))
         guard count > lastReported else { return }
@@ -491,11 +496,10 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
                     // Acknowledge the direct sender and report the same
                     // authoritative terminal status via the node connection.
                     try send(.init(type: "completed", saved_path: saved.acknowledgedPath))
-                    succeed(saved.acknowledgedPath)
+                    terminate(path: saved.acknowledgedPath)
                 case "completed":
                     guard outgoing, endSent, let path = message.saved_path, !path.isEmpty else { throw TransferError.invalidFile }
-                    progress?(record.file_size)
-                    succeed(path)
+                    terminate(path: path)
                 case "failed", "error":
                     if message.error == TransferError.cancelled.localizedDescription {
                         fail(TransferError.remoteCancelled)
@@ -505,33 +509,51 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
             }
         } catch { fail(error) }
     }
-    private func succeed(_ path: String) {
+    func fail(_ error: Error) { terminate(error: error) }
+    func shutdown() { terminate() }
+
+    // ACK, snapshot, cancellation and timeout all take the same one-shot exit.
+    // A silent shutdown (no path or error) leaves notification to the controller.
+    private func terminate(path: String? = nil, error: Error? = nil) {
         guard !closed else { return }
-        closed = true; timeout?.cancel(); finished?(path, nil)
-        // Let the reliable acknowledgement drain before closing the receiver.
-        Task { [self] in
-            try? await Task.sleep(for: .seconds(1)); shutdown()
-        }
-    }
-    func fail(_ error: Error) {
-        guard !closed else { return }
-        closed = true; timeout?.cancel()
-        if !outgoing, case TransferError.remoteCancelled = error {
-            // The sender already cancelled; do not echo a failed control message.
-            finished?(nil, error); shutdown()
-        } else if !outgoing {
-            try? send(.init(type: "failed", error: error.localizedDescription))
-            finished?(nil, error)
-            // Let the failure reason drain, just like the successful acknowledgement.
-            Task { [self] in
-                try? await Task.sleep(for: .seconds(1)); shutdown()
+        closed = true
+        timeout?.cancel(); timeout = nil
+        var drain = !outgoing && path != nil
+        if !outgoing, let error {
+            switch error {
+            case TransferError.remoteCancelled: break // Don't echo the sender's cancellation.
+            default: drain = (try? send(.init(type: "failed", error: error.localizedDescription))) != nil
             }
-        } else { finished?(nil, error); shutdown() }
-    }
-    func shutdown() {
-        closed = true; timeout?.cancel(); timeout = nil
-        channel?.delegate = nil; channel?.close(); peer.delegate = nil; peer.close()
+        }
+        let channel = self.channel
+        self.channel = nil
+        channel?.delegate = nil
+        peer.delegate = nil
         try? handle?.close(); handle = nil
+        // Keep both native objects alive until the callback stack has unwound.
+        // Only a receiver with a final control frame needs time to drain it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (drain ? 1 : 0)) { [peer] in
+            channel?.close()
+            peer.close()
+        }
+        let completion = finished
+        let report = progress
+        finished = nil; progress = nil; publishSignal = nil
+        if outgoing, path != nil { report?(record.file_size) }
+        if path != nil || error != nil { completion?(path, error) }
+    }
+
+    func transportClosed() {
+        guard !closed, !transportEnded else { return }
+        transportEnded = true
+        guard outgoing, endSent else { fail(TransferError.connectionFailed); return }
+        // ICE/DTLS closure may overtake an already queued ACK or the receiver's
+        // authoritative completion snapshot. Never treat close alone as success.
+        timeout?.cancel()
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self?.fail(TransferError.connectionFailed)
+        }
     }
 
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
@@ -539,7 +561,7 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
     nonisolated func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
-        if newState == .failed || newState == .closed { DispatchQueue.main.async { [weak self] in self?.fail(TransferError.connectionFailed) } }
+        if newState == .failed || newState == .closed { DispatchQueue.main.async { [weak self] in self?.transportClosed() } }
     }
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
@@ -549,23 +571,34 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
         dataChannel.delegate = self
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.outgoing, dataChannel.label == "skiff-file", dataChannel.isOrdered, self.channel == nil else { dataChannel.close(); return }
+            guard let self, !self.closed, !self.outgoing, self.channel == nil,
+                  dataChannel.label == "skiff-file", dataChannel.isOrdered else {
+                dataChannel.delegate = nil; dataChannel.close(); return
+            }
             self.channel = dataChannel; self.opened()
         }
     }
     nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
         DispatchQueue.main.async { [weak self] in
-            if dataChannel.readyState == .open { self?.opened() }
-            else if dataChannel.readyState == .closed { self?.fail(TransferError.connectionFailed) }
+            guard let self, self.channel === dataChannel else { return }
+            switch dataChannel.readyState {
+            case .open: self.opened()
+            case .closed: self.transportClosed()
+            default: break
+            }
         }
     }
     nonisolated func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        DispatchQueue.main.async { [weak self] in self?.received(buffer) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.channel === dataChannel else { return }
+            self.received(buffer)
+        }
     }
     nonisolated func dataChannel(_ dataChannel: RTCDataChannel, didChangeBufferedAmount amount: UInt64) {
         DispatchQueue.main.async { [weak self] in
-            self?.reportSent()
-            do { try self?.pump() } catch { self?.fail(error) }
+            guard let self, self.channel === dataChannel, !self.transportEnded else { return }
+            self.reportSent()
+            do { try self.pump() } catch { self.fail(error) }
         }
     }
 }
@@ -780,7 +813,7 @@ final class DeviceTransferController: ObservableObject {
         let data = try JSONSerialization.data(withJSONObject: fields)
         try await ws.send(.string(String(decoding: data, as: UTF8.self)))
     }
-    private func handleSocket(_ data: Data) -> Bool {
+    func handleSocket(_ data: Data) -> Bool {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let type = body["type"] as? String else { return false }
         if type == "registered", let id = body["connection_id"] as? String, !id.isEmpty,
            body["node_id"] as? String == nodeID, body["user_id"] as? String == userID {
@@ -822,6 +855,7 @@ final class DeviceTransferController: ObservableObject {
     }
     private func addPeer(_ record: FileTransfer, disk: TransferDisk, source: URL?) throws {
         let id = record.id
+        guard !terminalIDs.contains(id), peers[id] == nil else { throw TransferError.invalidFile }
         let peer = try TransferPeer(record: record, disk: disk, source: source, folder: folder, stun: DirectICE.servers(defaults.stringArray(forKey: "transfer.stun")))
         peers[id] = peer
         if let source { outgoingFiles[id] = source }
@@ -959,7 +993,7 @@ final class DeviceTransferController: ObservableObject {
         } while refreshPending
     }
     private func update(_ row: FileTransfer) {
-        guard row.active, records.first(where: { $0.id == row.id }) != row else { return }
+        guard row.active, !terminalIDs.contains(row.id), records.first(where: { $0.id == row.id }) != row else { return }
         snapshotRevision += 1
         records.upsert(row)
     }
@@ -1016,8 +1050,8 @@ final class DeviceTransferController: ObservableObject {
         }
     }
     private func finish(_ id: String, error: Error? = nil, silent: Bool = false) {
+        guard terminalIDs.insert(id).inserted else { return }
         let row = records.first { $0.id == id }
-        terminalIDs.insert(id)
         records.removeAll { $0.id == id }
         snapshotRevision += 1
         peers.removeValue(forKey: id)
@@ -1067,7 +1101,8 @@ final class DeviceTransferController: ObservableObject {
         guard connected, let api, let disk, target.id != nodeID else { throw TransferError.connectionFailed }
         let epoch = generation, sourceID = nodeID
         let (file, size, hash) = try await Task.detached { try Self.stagedSource(url, disk: disk) }.value
-        defer { try? FileManager.default.removeItem(at: file) }
+        var adopted = false
+        defer { if !adopted { try? FileManager.default.removeItem(at: file) } }
         try Task.checkCancellation()
         guard size > 0, epoch == generation else { throw TransferError.invalidFile }
         // Do not cancel admission in mid-flight: we need the ID to cancel the
@@ -1078,17 +1113,19 @@ final class DeviceTransferController: ObservableObject {
             try Task.checkCancellation()
             guard epoch == generation else { throw CancellationError() }
             try addPeer(record, disk: disk, source: file)
+            adopted = true
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
                     chatCompletions[id] = completion
                     Task {
-                        guard let peer = peers[id] else { finish(id, error: TransferError.connectionFailed); return }
+                        guard generation == epoch, let peer = peers[id] else { return }
                         do { try await peer.offer(); await signalAvailable(id) }
                         catch { peer.fail(error) }
                     }
                 }
             } onCancel: {
                 Task { @MainActor in
+                    guard self.generation == epoch, self.chatCompletions[id] != nil else { return }
                     self.peers[id]?.shutdown()
                     self.finish(id, error: CancellationError(), silent: true)
                 }
@@ -1152,6 +1189,7 @@ final class DeviceTransferController: ObservableObject {
                     try await peer.offer()
                     await self.signalAvailable(record.id)
                 } catch {
+                    guard self.generation == epoch, !self.terminalIDs.contains(record.id) else { return }
                     if let peer = self.peers[record.id] { peer.fail(error) }
                     else {
                         self.terminalIDs.insert(record.id)

@@ -94,8 +94,9 @@ struct OperationToast: Codable, Hashable {
     var kind: String
     var title: String
     var title_en: String
-    var message: String
-    var message_en: String
+    // Transfer completions carry just the localized titles.
+    var message: String?
+    var message_en: String?
     var resource_type: String
     var resource_id: String
     var resource_name: String
@@ -600,7 +601,7 @@ private struct ToastLayer: View {
                     .id(toast)
                     .transition(transition)
             } else if let transfer = transfers.toast {
-                TransferToastView(controller: transfers)
+                TransferToastView(toast: transfer)
                     .id(transfer.id)
                     .transition(transition)
             }

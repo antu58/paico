@@ -941,27 +941,25 @@ struct TransferFailureRow: View {
 
 struct TransferToastView: View {
     @EnvironmentObject private var p: Preferences
-    @ObservedObject var controller: DeviceTransferController
+    let toast: DeviceTransferController.TransferToast
     var body: some View {
-        if let toast = controller.toast {
-            HStack(spacing: 9) {
-                Image(systemName: toast.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(toast.success ? SkiffTheme.success : SkiffTheme.danger)
-                if toast.outgoing, let peer = toast.peerName, !peer.isEmpty {
-                    Text(p.text("已发送「\(toast.name)」到 \(peer)", "Sent \(toast.name) to \(peer)"))
-                        .font(.system(size: 13.5, weight: .medium))
-                } else {
-                    Text(toast.outgoing ? p.text("已发送「\(toast.name)」", "Sent \(toast.name)") : p.text("已接收「\(toast.name)」", "Received \(toast.name)"))
-                        .font(.system(size: 13.5, weight: .medium))
-                }
+        HStack(spacing: 9) {
+            Image(systemName: toast.success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(toast.success ? SkiffTheme.success : SkiffTheme.danger)
+            if toast.outgoing, let peer = toast.peerName, !peer.isEmpty {
+                Text(p.text("已发送「\(toast.name)」到 \(peer)", "Sent \(toast.name) to \(peer)"))
+                    .font(.system(size: 13.5, weight: .medium))
+            } else {
+                Text(toast.outgoing ? p.text("已发送「\(toast.name)」", "Sent \(toast.name)") : p.text("已接收「\(toast.name)」", "Received \(toast.name)"))
+                    .font(.system(size: 13.5, weight: .medium))
             }
-            .foregroundStyle(SkiffTheme.ink)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .skiffFloating(radius: 10)
-            .allowsHitTesting(false)
-            .accessibilityIdentifier("skiff-transfer-toast")
         }
+        .foregroundStyle(SkiffTheme.ink)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .skiffFloating(radius: 10)
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("skiff-transfer-toast")
     }
 }
 

@@ -43,6 +43,58 @@ final class ChatDeviceFilesTests: XCTestCase {
         XCTAssertTrue(AppState.cloudUploadMessage(SkiffError.http(507, ""), chinese: false).contains("full"))
     }
 
+    @MainActor func testChatTransferTerminalSnapshotResumesOnceAndRemovesOnlyStagedFile() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let controller = DeviceTransferController(storage: storage)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "test@example.test", expiresAt: .distantFuture, origin: Gateway.local)
+        let auth = AuthService(gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                               store: store, transport: MockProtocol.session())
+        _ = try await auth.restore()
+        let target = try XCTUnwrap(Workspace.preview(chinese: false).nodes.first(where: \.isUploadComputer))
+        let file = storage.temporaryDirectory.appendingPathComponent("send.txt")
+        let disk = TransferDisk(scope: "phone", documents: storage.documentsDirectory, cache: storage.temporaryDirectory)
+        controller.configure(api: DeviceAPI(repository: Repository(auth: auth)), nodeID: "phone", preview: false)
+        controller.defaults.set(["stun:localhost"], forKey: "transfer.stun")
+        defer {
+            controller.reset()
+            controller.defaults.removeObject(forKey: "transfer.stun")
+            try? FileManager.default.removeItem(at: file)
+            MockProtocol.respond = nil
+        }
+        try disk.prepare()
+        try Data("data".utf8).write(to: file)
+        let row = FileTransfer(id: "upload", source_node_id: "phone", target_node_id: target.id,
+                               file_name: "send.txt", file_size: 4, sha256: try TransferDisk.metadata(file).1)
+        var receipt = row
+        receipt.status = "completed"
+        receipt.saved_path = "/Downloads/send.txt"
+        MockProtocol.respond = { request in
+            switch (request.httpMethod, request.url?.path) {
+            case ("POST", "/api/v1/transfers"): return (201, try JSONEncoder().encode(row))
+            case ("GET", "/api/v1/transfers"): return (200, try JSONEncoder().encode([receipt, receipt]))
+            case ("GET", "/api/v1/transfers/upload"): return (200, try JSONEncoder().encode(receipt))
+            case (_, "/api/v1/transfers/upload/signals"): return (200, MockProtocol.json([]))
+            default: XCTFail("Unexpected transfer request"); return (500, Data())
+            }
+        }
+        XCTAssertTrue(controller.handleSocket(MockProtocol.json(["type": "registered", "connection_id": "fixture",
+                                                                  "node_id": "phone", "user_id": ""])))
+        let send = Task { try await controller.sendChatFile(file, filename: row.file_name, target: target) }
+        defer { send.cancel() }
+        for _ in 0..<100 where controller.records.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(controller.records.first?.id, row.id)
+        await controller.refresh()
+        controller.cancel(row.id)
+        await controller.refresh()
+        let result = try await send.value
+        XCTAssertEqual(result.path, receipt.saved_path)
+        XCTAssertTrue(controller.records.isEmpty && controller.failures.isEmpty)
+        XCTAssertNil(controller.toast)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: disk.root.path).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: file), Data("data".utf8))
+    }
+
     func testGatewayUploadTargetAndMultipartStatus() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
         let store = MemoryStore()
@@ -1628,10 +1680,15 @@ final class SkiffTests: XCTestCase {
         await app.startPreview()
         let controller = app.transfers
         let file = storage.temporaryDirectory.appendingPathComponent("report.pdf")
-        func event(_ id: String) throws -> WorkspaceEvent {
-            let payload: [String: Any] = ["kind": "transfer.completed", "transfer_id": id,
-                "title": "发送完成", "title_en": "Sent report.pdf", "message": "", "message_en": "",
-                "resource_type": "transfer", "resource_id": "different-resource", "resource_name": "report.pdf"]
+        func event(_ id: String, explicitID: Bool = false) throws -> WorkspaceEvent {
+            // server/transfers.go emits resource_id and omits both message fields.
+            var payload: [String: Any] = ["kind": "transfer.completed",
+                "title": "发送完成", "title_en": "Sent report.pdf",
+                "resource_type": "transfer", "resource_id": id, "resource_name": "report.pdf"]
+            if explicitID {
+                payload["resource_id"] = "different-resource"
+                payload["transfer_id"] = id
+            }
             return try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
                 "event_id": UUID().uuidString, "type": "toast", "user_id": "preview",
                 "resource_type": "transfer", "resource_id": id, "occurred_at": Conversation.now(), "payload": payload]))
@@ -1654,7 +1711,9 @@ final class SkiffTests: XCTestCase {
         let first = try XCTUnwrap(controller.records.first)
         for _ in 0..<30 where controller.working { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(controller.toast?.peerName, "Mac Studio")
-        app.applyNotificationEvent(try event(first.id))
+        let duplicate = try event(first.id, explicitID: true)
+        XCTAssertEqual(duplicate.payload.toast?.completedTransferID, first.id)
+        app.applyNotificationEvent(duplicate)
         XCTAssertTrue(app.operationToasts.isEmpty, "Local acknowledgement already displayed this transfer")
         let priorToast = controller.toast?.id
 
@@ -1677,6 +1736,59 @@ final class SkiffTests: XCTestCase {
         disconnected.dismissFailure(failure.id)
         XCTAssertTrue(disconnected.failures.isEmpty)
         await app.signOut()
+    }
+
+    @MainActor func testTransferCompletionToastWindowSwitchAndCleanup() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let preferences = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: preferences, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let existing = scene.windows
+        window.rootViewController = UIHostingController(rootView: Color.clear.background {
+            ToastWindowHost(state: app, preferences: preferences)
+        })
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(150))
+        let overlay = try XCTUnwrap(scene.windows.first { !existing.contains($0) && $0.windowLevel == .normal + 1 && !$0.isHidden })
+        func capture(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(window.isKeyWindow)
+            XCTAssertFalse(overlay.isHidden)
+            let image = UIGraphicsImageRenderer(bounds: overlay.bounds).image { _ in
+                overlay.drawHierarchy(in: overlay.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let file = storage.temporaryDirectory.appendingPathComponent("report.pdf")
+        for dark in [false, true] {
+            preferences.appearance = dark ? .dark : .light
+            preferences.language = dark ? .zh : .en
+            app.transfers.send(file, target: "preview-mac", targetName: "Mac Studio")
+            for _ in 0..<60 where app.transfers.working { try await Task.sleep(for: .milliseconds(25)) }
+            let transfer = try XCTUnwrap(app.transfers.toast)
+            try await capture("Transfer-\(preferences.appearance)")
+            app.showLocalToast(zh: "已保存", en: "Saved", resourceType: "account", resourceID: "fixture")
+            try await capture("Operation-\(preferences.appearance)")
+            app.dismissOperationToast()
+            XCTAssertEqual(app.transfers.toast?.id, transfer.id)
+            try await Task.sleep(for: .milliseconds(40))
+            app.showLocalToast(zh: "已保存", en: "Saved", resourceType: "account", resourceID: "fixture")
+            try await Task.sleep(for: .milliseconds(40))
+            app.dismissOperationToast()
+        }
+        await app.signOut()
+        XCTAssertNil(app.transfers.toast)
+        XCTAssertNil(app.currentOperationToast)
+        window.rootViewController = nil
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(overlay.isHidden)
     }
 
     @MainActor func testTransferRowsNativeScreensBothAppearances() async throws {
@@ -4616,6 +4728,52 @@ final class SkiffTests: XCTestCase {
         catch { XCTAssertEqual(error as? SkiffError, .expired) }
         XCTAssertNil(try store.read())
     }
+    @MainActor func testNativeTransferPeerTeardownAfterCompletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = TransferDisk(scope: "teardown", documents: root, cache: root)
+        try disk.prepare()
+        let file = disk.root.appendingPathComponent("send.txt")
+        try Data(repeating: 42, count: 65_537).write(to: file)
+        let meta = try TransferDisk.metadata(file)
+        weak var lastSender: TransferPeer?
+        weak var lastReceiver: TransferPeer?
+        for i in 0..<20 {
+            let row = FileTransfer(id: "direct-\(i)", source_node_id: "phone", target_node_id: "desktop",
+                                   file_name: "\(i).txt", file_size: meta.0, sha256: meta.1)
+            let sender = try TransferPeer(record: row, disk: disk, source: file, folder: nil, stun: ["stun:localhost"])
+            let receiver = try TransferPeer(record: row, disk: disk, source: nil, folder: nil, stun: ["stun:localhost"])
+            lastSender = sender; lastReceiver = receiver
+            var toSender: Task<Void, Never>?
+            var toReceiver: Task<Void, Never>?
+            sender.publishSignal = { [weak receiver] signal in
+                let previous = toReceiver
+                toReceiver = Task { await previous?.value; try? await receiver?.apply(signal) }
+            }
+            receiver.publishSignal = { [weak sender] signal in
+                let previous = toSender
+                toSender = Task { await previous?.value; try? await sender?.apply(signal) }
+            }
+            let completed = expectation(description: "Peer ACK \(i)")
+            sender.finished = { path, error in
+                XCTAssertNil(error); XCTAssertNotNil(path)
+                completed.fulfill()
+            }
+            receiver.finished = { path, error in XCTAssertNil(error); XCTAssertNotNil(path) }
+            try await sender.offer()
+            await fulfillment(of: [completed], timeout: 5)
+            sender.fail(TransferError.stalled)
+            if i.isMultiple(of: 2) { sender.shutdown(); sender.shutdown() }
+            receiver.shutdown()
+            XCTAssertNil(sender.finished)
+            XCTAssertNil(sender.publishSignal)
+            XCTAssertNil(receiver.finished)
+        }
+        for _ in 0..<100 where lastSender != nil || lastReceiver != nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertNil(lastSender)
+        XCTAssertNil(lastReceiver)
+    }
+
     @MainActor func testNativeDataChannelDirectTransfer() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -4641,8 +4799,16 @@ final class SkiffTests: XCTestCase {
         }
         let completed = expectation(description: "Both direct peers finish")
         completed.expectedFulfillmentCount = 2
+        completed.assertForOverFulfill = true
         sender.finished = { path, error in XCTAssertNil(error); XCTAssertNotNil(path); completed.fulfill() }
-        receiver.finished = { path, error in XCTAssertNil(error); XCTAssertNotNil(path); completed.fulfill() }
+        receiver.finished = { path, error in
+            XCTAssertNil(error); XCTAssertNotNil(path)
+            // ACK is on the wire, but its delegate callback cannot run on the main actor
+            // until we return. Deliver both ICE and channel termination first.
+            sender.transportClosed()
+            sender.transportClosed()
+            completed.fulfill()
+        }
         var progress: [Int64] = []
         sender.progress = { progress.append($0) }
         // Both a gathering-complete sentinel and a malformed candidate may arrive before an answer.
@@ -4650,6 +4816,8 @@ final class SkiffTests: XCTestCase {
         try await sender.apply(.init(type: "ice_candidate", candidate: .init(candidate: "invalid", sdpMid: "0", sdpMLineIndex: 0)))
         try await sender.offer()
         await fulfillment(of: [completed], timeout: 20)
+        sender.transportClosed()
+        sender.fail(TransferError.stalled)
         XCTAssertEqual(progress.first, 0)
         XCTAssertEqual(progress.last, meta.0)
         XCTAssertTrue(zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
