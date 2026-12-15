@@ -198,6 +198,22 @@ it("requires deletion confirmation for drafts discovered on a different client",
 });
 
 
+it("keeps dispatch cards, final summary and the later receipt chronological across refreshes", () => {
+  const row = (message_id:string, time:string) => ({message_id, created_at:"2026-06-01T"+time+"Z", role:"assistant" as const, content:message_id});
+  const user = {...row("owner","16:16:00"),role:"user" as const, turn_id:"first"};
+  const one = {...row("one","16:17:00"),worker_ids:["w1"]};
+  const two = {...row("two","16:19:00"),worker_ids:["w2"]};
+  const summary = {...row("summary","16:22:00"),reply_to_message_id:"owner"};
+  const receipt = {...row("receipt","16:22:49"),turn_id:"receipt-turn"};
+  const queued = {...row("queued","16:18:00"),role:"user" as const};
+  const rows = [summary,user,two,one,receipt];
+  expect(chatMessages(rows).map(m=>m.message_id)).toEqual(["owner","one","two","summary","receipt"]);
+  expect(chatMessages([...rows,queued]).map(m=>m.message_id)).toEqual(["owner","one","two","summary","queued","receipt"]);
+  const live = {...summary,message_id:"live"};
+  expect(chatMessages([queued,user,one,two],live).map(m=>m.message_id)).toEqual(["owner","one","two","live","queued"]);
+  expect(chatMessages([queued,user,one,{...two,activity_turn_id:"first"}]).map(m=>m.message_id)).toEqual(["owner","one","two","queued"]);
+});
+
 it("groups a stopped or completed reply beside its original user row rather than a later queued message",()=>{
  const stamp=new Date().toISOString();
  const messages=[{message_id:"first",role:"user" as const,content:"One",created_at:stamp},

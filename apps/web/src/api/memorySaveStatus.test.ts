@@ -137,6 +137,20 @@ describe("memory.save.status transient store", () => {
     expect(store.snapshot().size).toBe(0);
   });
 
+  it("counts successive direct saves and surfaces noop or rejected outcomes briefly", () => {
+    vi.useFakeTimers();
+    const store = createMemorySaveStatusStore();
+    for (let index=0;index<14;index++)
+      store.applyEvent(memoryEvent({session_id:"s-1",status:"saved",changed:true,count:1,summary:"已保存长期记忆"}));
+    expect(store.get("s-1")?.count).toBe(14);
+    for (const status of ["noop","rejected"]) {
+      store.applyEvent(memoryEvent({session_id:"s-1",status,changed:false,count:0,summary:"未写入"}));
+      expect(store.get("s-1")).toMatchObject({status,summary:"未写入"});
+      vi.advanceTimersByTime(3300);
+      expect(store.get("s-1")).toBeUndefined();
+    }
+  });
+
   it("never enters notifications or push reminders", () => {
     const workspace = previewSeed();
     const saving = memoryEvent({ bot_id: "bot-secretary", session_id: "s-1", status: "saving", changed: false });

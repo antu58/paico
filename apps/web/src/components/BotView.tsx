@@ -515,7 +515,16 @@ export function BotView({
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
   const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
   const activeCollaborations = session ? activeOutgoingCollaborations(session.session_id, state.collaborations) : [];
+  const activity = !composerDraft?.temporary ? session?.runtime_activity : undefined;
   const hasBackgroundWork = !composerDraft?.temporary && (activeWorkers.length > 0 || activeCollaborations.length > 0);
+  const zh = lang === "zh";
+  const runtimeLabel = activity?.running && [
+    activity.active_turn && (zh ? "派派回复中" : "Pai is replying"),
+    activity.running_workers > 0 && (zh ? `${activity.running_workers} 个设备任务运行中` : `${activity.running_workers} device task${activity.running_workers === 1 ? "" : "s"} active`),
+    activity.active_collaborations > 0 && (zh ? "协作处理中" : "Collaborating"),
+    activity.pending_receipts > 0 && (zh ? "待处理回执" : "Results pending"),
+    activity.queued_messages > 0 && (zh ? "消息排队中" : "Messages queued"),
+  ].filter(Boolean).join(" · ");
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
   const cardWorkerIds = new Set(session?.messages.filter(m => m.role === "assistant").flatMap(m =>
     [...(m.worker_ids || []), ...(m.workers || []).map(w => w.id)]) || []);
@@ -540,7 +549,13 @@ export function BotView({
     return () => clearTimeout(timer);
   }, [avatarMood.until]);
   const hasTranscript = Boolean(session && (session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
-  const finalAssistant = session && chatMessages(session.messages).filter(m=>m.role==="assistant").at(-1);
+  const activeTurn = running?.turn_id;
+  const liveRow = useMemo<Message | undefined>(() => {
+    const parent = activeTurn && session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
+    return parent ? {message_id:"live:"+activeTurn,role:"assistant",reply_to_message_id:parent.message_id,content:"",created_at:""} : undefined;
+  }, [session?.messages, activeTurn]);
+  const timeline = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
+  const finalAssistant = timeline.filter(m=>m !== liveRow && m.role==="assistant").at(-1);
   // Narrow screens have one animated identity in the header, not duplicates
   // in every streaming bubble. An empty chat uses the larger welcome avatar.
   const currentAssistant = avatarMood.state === 5
@@ -719,7 +734,6 @@ export function BotView({
       : await send(content, selectedAgent, false, undefined, attachments, delivery);}
     finally {settle?.(ok);settleFiles?.(ok);}
   }
-  const liveParent=session?.messages.find(m=>m.role==="user"&&running?.turn_id&&m.turn_id===running.turn_id)?.message_id;
   const liveBubble=running&&(
     <>
       {running.user!==undefined&&<div className="user-message">
@@ -843,7 +857,8 @@ export function BotView({
                 </Empty>
               )
             )}
-            {session&&chatMessages(session.messages).map((m) => {
+            {session&&timeline.map((m) => {
+              if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               const text = executionCardContent(m,state.nodes,lang);
               const ref = decisionRef(m);
               const workerOnly = m.role === "assistant" && !text.trim() && !m.thinking?.trim() &&
@@ -981,7 +996,7 @@ export function BotView({
                     <MessageTimestamp value={m.created_at} lang={lang}/>
                   </div>
                 </div>
-              )}{m.message_id===liveParent&&liveBubble}</Fragment>;
+              )}</Fragment>;
             })}
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
@@ -994,15 +1009,26 @@ export function BotView({
                 </div>
               </div>;
             })}
-            {!liveParent&&liveBubble}
+            {!liveRow&&liveBubble}
             {waitingAvatar && <div className="assistant-message" aria-hidden="true"><Avatar bot={bot} size={30}/></div>}
           </div>
         </div>
         {session && <div className="composer-wrap">
-          {(attention.length > 0 || hasBackgroundWork || memorySave) && <div className="activity-bookmarks">
+          {runtimeLabel && <div className="session-runtime">
+            {hasBackgroundWork
+              ? <RunningSessionsBookmark key={session.session_id} bots={state.bots} summary={runtimeLabel}
+                  activeWorkers={activeWorkers} workers={state.workers} tasks={state.tasks} collaborations={activeCollaborations}
+                  lang={lang} select={selectSession} cancellation={cancellation} />
+              : <span role="status">{runtimeLabel}</span>}
+            <button type="button" className="runtime-stop" disabled={composerDisabled || chatPending.has(session.session_id)}
+              onClick={()=>void runChatAction(session.session_id,{type:"session.stop",session_id:session.session_id,scope:"all"})}>
+              <Square size={9} fill="currentColor" aria-hidden />{zh ? "全部停止" : "Stop all"}
+            </button>
+          </div>}
+          {(attention.length > 0 || (!activity && hasBackgroundWork) || memorySave) && <div className="activity-bookmarks">
             {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
-            {hasBackgroundWork && <RunningSessionsBookmark key={session.session_id} bots={state.bots}
+            {!activity && hasBackgroundWork && <RunningSessionsBookmark key={session.session_id} bots={state.bots}
               activeWorkers={activeWorkers} workers={state.workers} tasks={state.tasks} collaborations={activeCollaborations}
               lang={lang} select={selectSession} cancellation={cancellation} />}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}

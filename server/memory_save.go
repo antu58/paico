@@ -15,13 +15,13 @@ import (
 )
 
 type memorySavePoint struct {
-	SaveID, SourceMessageID, Status        string
-	Attempts                               int
-	SessionID, TurnID, Action, Note, Topic string
-	OwnerExcerpt, AssistantExcerpt         string
-	WorkerReceipt, RequiresSuccess         bool
-	WorkerStatus                           string
-	DispatchOwnerExcerpt, DeviceExcerpt    string
+	SaveID, SourceMessageID, Status, Previous, Summary string
+	Attempts                                           int
+	SessionID, TurnID, Action, Note, Topic             string
+	OwnerExcerpt, AssistantExcerpt                     string
+	WorkerReceipt, RequiresSuccess                     bool
+	WorkerStatus                                       string
+	DispatchOwnerExcerpt, DeviceExcerpt                string
 }
 
 type memorySaveEvidence struct {
@@ -45,25 +45,36 @@ func (p memorySavePoint) receiptAllowed() bool {
 	return !p.RequiresSuccess && (p.WorkerStatus == "failed" || p.WorkerStatus == "canceled")
 }
 
+// Retry-only dispatches inherit the last substantive owner instruction,
+// never an intervening forwarded message or an untrusted device summary.
+const retryOnlyDispatch = `(?i)^[[:space:]]*(请)?(重新试试|再试试|再试一次|重新尝试|重试|再来一次|try again|retry)[[:space:]。！!.]*$`
+
 // Admission and authorization share the account lock and commit. A replay
-// returns the original outcome without replacing its evidence or resetting it.
-func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memorySavePoint) {
+// preserves the original evidence and never applies the same edit twice.
+func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memorySavePoint) bool {
+	request := id()
 	evidence := memorySaveEvidence{
 		Owner: p.OwnerExcerpt, Assistant: p.AssistantExcerpt, DispatchOwner: p.DispatchOwnerExcerpt,
 		Device: p.DeviceExcerpt, WorkerReceipt: p.WorkerReceipt, WorkerStatus: p.WorkerStatus, RequiresSuccess: p.RequiresSuccess,
 	}
-	status, summary := "queued", ""
+	// No pending state: the edit and its final disposition share this transaction.
+	status, summary := "noop", ""
 	if !p.receiptAllowed() {
 		status, summary = "insufficient_evidence", "设备任务未满足主人指定的保存条件"
 	}
 	note := strings.TrimRight(strings.Join(strings.Fields(p.Note), " "), " 。.！!；;")
-	key := digest(string(mustJSON([]string{note, p.Topic})))
+	identity := []string{note, p.Topic}
+	if p.Previous != "" {
+		identity = append(identity, p.Previous)
+	}
+	key := digest(string(mustJSON(identity)))
 	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_save_requests
 		(id,user_id,bot_id,session_id,turn_id,source_message_id,action,note,topic,dedupe_key,evidence_json,status,result_summary)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT (user_id,bot_id,source_message_id,action,dedupe_key)
-		DO UPDATE SET dedupe_key=excluded.dedupe_key RETURNING id,status`,
-		id(), user, bot, p.SessionID, p.TurnID, p.SourceMessageID, p.Action, p.Note, p.Topic, key, string(mustJSON(evidence)), status, summary).Scan(&p.SaveID, &p.Status))
+		DO UPDATE SET dedupe_key=excluded.dedupe_key RETURNING id,status,result_summary`,
+		request, user, bot, p.SessionID, p.TurnID, p.SourceMessageID, p.Action, p.Note, p.Topic, key, string(mustJSON(evidence)), status, summary).Scan(&p.SaveID, &p.Status, &p.Summary))
+	return p.SaveID == request
 }
 
 type memorySaveResult struct {
@@ -231,10 +242,8 @@ func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, se
 		return
 	}
 	payload := map[string]any{"bot_id": key.bot, "session_id": session, "status": status, "changed": status == "saved"}
-	if count > 0 {
-		payload["count"] = count
-		payload["summary"] = summary
-	}
+	payload["count"] = count
+	payload["summary"] = summary
 	raw, _ := json.Marshal(payload)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

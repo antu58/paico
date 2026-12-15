@@ -92,10 +92,23 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 		if worker != "" {
 			require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", user, call.Bot, safeID(worker)), 403, "task access denied")
 		}
-		jsonOut(w, 200, map[string]any{"live_note": "Use device_tasks(action=inspect, worker_id) to read the device's current progress without interrupting it.", "items": many(ctx, a.db, `SELECT w.id AS worker_id,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.status,left(w.task,240) AS task_summary,
+		items := many(ctx, a.db, `SELECT w.id AS worker_id,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN left(w.log_summary,1200) END AS log_summary,
 			greatest(0, floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint AS elapsed_seconds,
 			w.status='waiting_user' AS needs_you,w.pending_question_id FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-			WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR w.session_id=$3) AND ($4='' OR w.id=$4) AND (NOT $5 OR w.status IN ('queued','running','waiting_user')) ORDER BY w.created_at DESC,w.id`, user, call.Bot, session, worker, i.yes("active_only"))})
+			WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR w.session_id=$3) AND ($4='' OR w.id=$4) AND (NOT $5 OR w.status IN ('queued','running','waiting_user')) ORDER BY w.created_at DESC,w.id`, user, call.Bot, session, worker, i.yes("active_only"), call.Session)
+		var observed []map[string]any
+		must(json.Unmarshal(items, &observed))
+		var terminal []string
+		for _, row := range observed {
+			if row["session_id"] == call.Session && (row["status"] == "succeeded" || row["status"] == "failed" || row["status"] == "canceled") {
+				terminal = append(terminal, row["worker_id"].(string))
+				if s, ok := row["log_summary"].(string); ok {
+					row["log_summary"] = a.receiptSafeText(s)
+				}
+			}
+		}
+		a.consumeObservedWorkers(ctx, call, terminal)
+		jsonOut(w, 200, map[string]any{"live_note": handoffInstruction, "items": observed})
 	case "list_collaborations":
 		jsonOut(w, 200, map[string]any{"items": collaborationList(ctx, a.db, user, call.Bot, i.str("direction"), i.str("project_code"), i.str("collaboration_id"), i.yes("active_only"))})
 	case "cancel_collaboration":
@@ -301,7 +314,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				task = a.insertTask(ctx, t, user, project, call.Bot, call.Session, "doing", input{"title": mustJSON(textPreview(title, 120))})
 			}
 			message := id()
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'assistant','',clock_timestamp())`, message, call.Session)
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text),clock_timestamp())`, message, call.Session, call.Turn)
 			exec(ctx, t, `INSERT INTO bot_collaborations(id,user_id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,project_id,depends_on_id,root_id,parent_id,depth,status,title,request_body,root_origin,task_id,expect_reply)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11,nullif($12,''),$13,'queued',$14,$15,$16,nullif($17,''),coalesce($18,true))`, key, user, kind, call.Bot, call.Session, message, to, target, project, depends, root, parent, depth, title, body, origin, task, expectReply)
 			syncCollaboration(ctx, t, user, key, orderNew)
@@ -314,7 +327,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		receipt.save(ctx, t, key)
 	})
 	a.collaborationDispatcher().signal()
-	return map[string]any{"collaboration": result, "in_flight": inFlight}
+	return map[string]any{"collaboration": result, "in_flight": inFlight, "next_step": handoffInstruction}
 }
 
 func validateCollaborationParents(ctx context.Context, t *sql.Tx, user, session, turn, to string) (root, parent string, depth int) {

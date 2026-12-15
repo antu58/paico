@@ -1,4 +1,4 @@
-import { Check, Loader2 } from "lucide-react";
+import { Check, Info, Loader2 } from "lucide-react";
 import type { MemorySaveStatus } from "../api/memorySaveStatus";
 import type { Lang } from "../preferences";
 
@@ -10,11 +10,16 @@ export function MemorySaveHint({
   lang: Lang;
 }) {
   const saving = status.status === "saving";
-  const label = saving
-    ? (lang === "zh" ? "正在保存记忆…" : "Saving memory…")
-    : (lang === "zh" ? "已保存记忆" : "Memory saved");
-  const summary = !saving ? status.summary : undefined;
-  const ariaLabel = summary
+  const zh = lang === "zh";
+  const count = status.count ?? 1;
+  const summary = !zh && status.summary && /[\u4e00-\u9fff]/.test(status.summary) ? undefined : status.summary;
+  const saved = zh ? `已保存 ${count} 条长期记忆` : `${count} long-term ${count === 1 ? "memory" : "memories"} saved`;
+  const label = saving ? (zh ? "正在保存记忆…" : "Saving memory…")
+    : status.status === "noop" ? (zh ? summary || "长期记忆未变化" : "No memory changes")
+    : status.status === "rejected" ? (zh ? "长期记忆未写入" + (summary ? "：" + summary : "") : "Memory not saved. Check the save conditions.")
+    : status.summary === "已移除长期记忆" ? (zh ? "已移除长期记忆" : "Memory removed")
+    : status.summary === "已更新长期记忆" ? (zh ? "已更新长期记忆" : "Memory updated") : saved;
+  const ariaLabel = summary && status.status==="saved" && !label.includes(summary)
     ? (lang === "zh" ? `${label}：${summary}` : `${label}: ${summary}`)
     : label;
 
@@ -30,7 +35,7 @@ export function MemorySaveHint({
     >
       {saving
         ? <Loader2 size={12} strokeWidth={2} className="memory-save-spinner" aria-hidden="true" />
-        : <Check size={12} strokeWidth={2.2} className="memory-save-check" aria-hidden="true" />}
+        : status.status !== "saved" ? <Info size={12} aria-hidden="true" /> : <Check size={12} strokeWidth={2.2} className="memory-save-check" aria-hidden="true" />}
       <span>{label}</span>
     </span>
   );

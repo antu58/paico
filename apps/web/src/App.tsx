@@ -1540,6 +1540,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(epoch!==authEpoch.current)return false;
       localTurns.observe(next.sessions);
       setState(prev=>reconcileWorkspace(prev,next));updateLiveChats(settleLiveChats(liveChatsRef.current,before,next));
+      if(action.type==="session.stop" && action.scope==="all" && !next.sessions.find(s=>s.session_id===action.session_id)?.runtime_activity?.running)
+        noticeSuccess(lang==="zh"?"已停止本会话的运行":"Chat activity stopped");
       return true;
     } catch(error) {
       if(epoch!==authEpoch.current)return false;
@@ -1551,7 +1553,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         } catch { /* SSE will refresh again */ }
         return false;
       }
-      noticeError(action.type==="session.queue.cancel"&&error instanceof RemoteRequestError&&error.status===503?
+      noticeError(action.type==="session.stop" ? (lang==="zh"?"未能停止，请重试。":"Couldn't stop. Try again.") :
+        action.type==="session.queue.cancel"&&error instanceof RemoteRequestError&&error.status===503?
         (lang==="zh"?"附件暂时无法清理，请重试取消。":"Couldn't remove attachments. Try canceling again."):(lang==="zh"?"无法更新待发送消息，请重试。":"Could not update the queued message. Try again."));
       return false;
     }

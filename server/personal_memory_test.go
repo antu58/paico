@@ -240,14 +240,11 @@ func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	}
 }
 
-func TestSaveMemoryValidationAndQueueBoundary(t *testing.T) {
+func TestSaveMemoryValidationAndDirectWriteBoundary(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	a, ctx := f.a, f.ctx
-	// A real in-progress upkeep lease holds consumption. The tool callback
-	// must still return without waiting for the model or writing any files.
+	// A nightly lease must not delay a direct save.
 	token := personalUpkeepToken(f, "")
-	stop := a.startMemorySaves(ctx)
-	defer stop()
 	before := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
 	for _, args := range []map[string]any{
 		{}, {"note": 123}, {"note": nil}, {"note": ""}, {"note": " \t\n"},
@@ -279,12 +276,12 @@ func TestSaveMemoryValidationAndQueueBoundary(t *testing.T) {
 		{"note": "忘记旧偏好", "action": "forget"},
 		{"note": `跨工程 /Users/alice/work ~/demo D:\Projects\demo /api/v1/tasks api_key=环境变量 token 有效期 12 小时`},
 	} {
-		if got := f.tool(f.sender, "save_memory", args, 200); got["queued"] != true || got["async"] != true {
+		if got := f.tool(f.sender, "save_memory", args, 200); got["queued"] != false || got["async"] != false || got["summary"] == "" {
 			t.Fatal(got)
 		}
 	}
-	if memoryContents(t, filepath.Join(dir, "MEMORY.md")) != before || exists(ctx, a.db, "SELECT 1 FROM bot_memory_events WHERE bot_id=$1", f.bots[0]) {
-		t.Fatal("foreground tool synchronously mutated memory")
+	if memoryContents(t, filepath.Join(dir, "MEMORY.md")) == before || !exists(ctx, a.db, "SELECT 1 FROM bot_memory_events WHERE bot_id=$1", f.bots[0]) {
+		t.Fatal("foreground save did not commit")
 	}
 }
 

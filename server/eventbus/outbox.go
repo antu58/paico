@@ -15,7 +15,11 @@ func DispatchBatch(ctx context.Context, db *sql.DB, bus Bus) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT event_id::text,type,user_id,resource_type,resource_id,occurred_at,payload
+	rows, err := tx.QueryContext(ctx, `SELECT event_id::text,type,user_id,resource_type,resource_id,occurred_at,
+		CASE WHEN type='session.updated' THEN payload || coalesce((
+			SELECT jsonb_build_object('runtime_activity',`+SessionActivitySQL+`)
+			FROM bot_sessions WHERE user_id=event_outbox.user_id AND id=event_outbox.resource_id
+		),'{}'::jsonb) ELSE payload END
 		FROM event_outbox ORDER BY event_id LIMIT 100 FOR UPDATE SKIP LOCKED`)
 	if err != nil {
 		return 0, err

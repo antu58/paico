@@ -4,7 +4,7 @@ export const MEMORY_SAVE_TIMEOUT_MS = 90_000;
 export const MEMORY_SAVED_DISPLAY_MS = 3_000;
 export const MEMORY_SAVED_FADE_MS = 240;
 
-export type MemorySavePhase = "saving" | "saved";
+export type MemorySavePhase = "saving" | "saved" | "noop" | "rejected";
 
 export type MemorySaveStatus = {
   session_id: string;
@@ -20,7 +20,7 @@ export type MemorySaveStatuses = ReadonlyMap<string, MemorySaveStatus>;
 export type ParsedMemorySaveEvent = {
   session_id: string;
   bot_id?: string;
-  status: "saving" | "saved" | "idle";
+  status: MemorySavePhase | "idle";
   changed: boolean;
   count?: number;
   summary?: string;
@@ -35,7 +35,7 @@ export function parseMemorySaveStatusEvent(event: WorkspaceEvent): ParsedMemoryS
   if (!sessionId) return;
   if (event.resource_id && event.resource_id.trim() !== sessionId) return;
   const status = payload.status;
-  if (status !== "saving" && status !== "saved" && status !== "idle") return;
+  if (status !== "saving" && status !== "saved" && status !== "noop" && status !== "rejected" && status !== "idle") return;
   const changed = payload.changed === true;
   const botId = typeof payload.bot_id === "string" && payload.bot_id.trim() ? payload.bot_id.trim() : undefined;
   const count = typeof payload.count === "number" && Number.isInteger(payload.count) && payload.count > 0
@@ -126,12 +126,15 @@ export function createMemorySaveStatusStore(
       emit();
       return true;
     }
-    entries.set(session_id, { session_id, bot_id, status: "saved", count, summary, exiting: false });
+    const last = entries.get(session_id);
+    const total = status === "saved" && last?.status === "saved" && !last.exiting && count && last.count && last.summary === summary
+      ? count + last.count : count;
+    entries.set(session_id, { session_id, bot_id, status, count:total, summary, exiting: false });
     const sessionTimers: SessionTimers = {};
     if (savedFadeMs > 0 && savedDisplayMs > savedFadeMs) {
       sessionTimers.fade = setTimeout(() => {
         const existing = entries.get(session_id);
-        if (!existing || existing.status !== "saved" || existing.exiting) return;
+        if (!existing || existing.status === "saving" || existing.exiting) return;
         entries.set(session_id, { ...existing, exiting: true });
         emit();
       }, savedDisplayMs - savedFadeMs);

@@ -830,6 +830,11 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
     }
     if(path.endsWith("/stop")){
       session.active_turn_id="";
+      if(body.scope==="all") {
+        const runtime_activity={running:false,active_turn:false,running_workers:0,active_collaborations:0,pending_receipts:0,queued_messages:0};
+        Object.assign(session,{runtime_activity});
+        return Response.json({session,stopped_turn_id:"",canceled_workers:1,canceled_queued:0});
+      }
       session.messages.push({id:"partial",role:"assistant",turn_id:"new-turn",reply_to_message_id:"interrupt-id",interrupted:true,content:"Partial"});
       return Response.json({session,stopped_turn_id:body.turn_id,interrupted_message_id:"partial",canceled_queued:0});
     }
@@ -848,12 +853,15 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   await api.send({...req,content:"Interrupt",delivery:"interrupt"},delta);
   const stopped=await api.mutate({type:"session.stop",session_id:"session",turn_id:"new-turn"});
   expect(stopped.sessions[0].messages.find(m=>m.message_id==="partial")).toMatchObject({interrupted:true,reply_to_message_id:"interrupt-id"});
+  const all=await api.mutate({type:"session.stop",session_id:"session",scope:"all"});
+  expect(all.sessions[0].runtime_activity).toMatchObject({running:false,running_workers:0});
   await api.mutate({type:"session.queue.interrupt",session_id:"session",message_id:"server-id"});
   await api.mutate({type:"session.queue.cancel",session_id:"session",message_id:"server-id"});
   expect(calls).toEqual([
     ["/api/v1/bots/bot/chat","POST",{message:"Queue",client_message_id:expect.any(String),session_id:"session",execute:false}],
     ["/api/v1/bots/bot/chat","POST",{message:"Interrupt",client_message_id:expect.any(String),session_id:"session",execute:false,delivery:"interrupt"}],
     ["/api/v1/sessions/session/stop","POST",{turn_id:"new-turn"}],
+    ["/api/v1/sessions/session/stop","POST",{scope:"all"}],
     ["/api/v1/sessions/session/queue/server-id/interrupt","POST",undefined],
     ["/api/v1/sessions/session/queue/server-id","DELETE",undefined],
   ]);

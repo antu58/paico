@@ -29,6 +29,10 @@ func connectorTestDB(t *testing.T) *sql.DB {
 	must(err)
 	t.Cleanup(func() {
 		db.Close()
+		// An interrupted turn can still hold a transaction while it checks
+		// the old lease. Close blocks new checkouts but does not drain those
+		// transactions; dropping the fixture now can deadlock their last read.
+		queueEventually(t, func() bool { return db.Stats().InUse == 0 })
 		_, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE")
 		if err != nil {
 			t.Error(err)

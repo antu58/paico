@@ -155,10 +155,15 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 
 func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session := who(r), r.Context(), safeID(r.PathValue("id"))
-	cancelQueued := false
+	cancelQueued, all := false, false
 	var expectedTurn string
 	if r.ContentLength != 0 {
 		i := readInput(w, r)
+		if raw, ok := i["scope"]; ok {
+			var scope string
+			require(json.Unmarshal(raw, &scope) == nil && (scope == "turn" || scope == "all"), 400, "invalid scope")
+			all = scope == "all"
+		}
 		if raw, ok := i["cancel_queued"]; ok {
 			require(json.Unmarshal(raw, &cancelQueued) == nil, 400, "invalid cancel_queued")
 		}
@@ -170,10 +175,17 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 	defer a.foregroundDispatcher().signal()
 	defer a.imDispatcher().signal()
 	defer a.collaborationDispatcher().signal()
+	var canceledWorkers int
+	// Skill cleanup takes the same advisory lock on another connection.
+	defer func() {
+		if canceledWorkers > 0 {
+			a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
+		}
+	}()
 	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
 	defer release()
 	var stopped stoppedChatTurn
-	var ids []string
+	var ids, nodes []string
 	tx(ctx, conn, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.requireWritableChat(ctx, t, p, session)
@@ -182,8 +194,12 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 		if expectedTurn != "" && !exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id=$3`, p.UserID, session, expectedTurn) {
 			return
 		}
+		if all {
+			require(a.owner(ctx, t, p), 403, "owner required")
+			nodes, canceledWorkers = stopSessionWork(ctx, t, p, session)
+		}
 		stopped = a.stopChatTurnTx(ctx, t, p, session)
-		if cancelQueued {
+		if all || cancelQueued {
 			rows, err := t.QueryContext(ctx, `SELECT id FROM session_messages m WHERE session_id=$1 AND role='user' AND status='queued' AND `+foregroundOwned+` ORDER BY created_at,id FOR UPDATE`, session)
 			must(err)
 			for rows.Next() {
@@ -200,13 +216,16 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	a.finishStoppedChat(p, session, stopped)
+	for _, node := range nodes {
+		a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, node)
+	}
 	a.abortChatTurn(p, session, stopped.turn, stopped.generation)
 	for _, key := range ids {
 		a.removeQueuedMessage(ctx, conn, p, session, key)
 	}
 	jsonOut(w, 200, map[string]any{
 		"session":         a.chatPreferenceRow(one(ctx, conn, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, p.UserID, session)),
-		"stopped_turn_id": stopped.turn, "interrupted_message_id": stopped.replyID, "canceled_queued": len(ids),
+		"stopped_turn_id": stopped.turn, "interrupted_message_id": stopped.replyID, "canceled_queued": len(ids), "canceled_workers": canceledWorkers,
 	})
 }
 

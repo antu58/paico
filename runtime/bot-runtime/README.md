@@ -18,13 +18,15 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 主人接受上手引导时，派派用 `skills.list_library` 查找个人库中的 `user-onboarding`，按需挂载。所有可挂载技能都在 `skills.mount` 成功时返回最新正文，当轮即可使用；下一轮读取原生挂载。完成引导或主人跳过时用 `skills.unmount` 移除，不影响个人技能库，也不改变工具授权。
 
+派发后用一两句交代对象与任务即结束本轮，不轮询等待。原会话活跃轮次通过 `device_tasks.list` 或 `inspect` 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。
+
 ### 个人记忆
 
-主人个人工作台和记忆整理轮次从 `bot-workspace/MEMORY.md` 读取热索引（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，系统受管区完整加载。退役原文按月自动分卷；历史 `memory/archive.md` 仍可读取。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 异步提交长期记忆要点（`note` 1–400 Unicode 码点，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），返回 `save_id` 和逐项状态。`queued` 表示已持久受理，只有 `saved` 表示已写入。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。
+主人个人工作台和记忆整理轮次从 `bot-workspace/MEMORY.md` 读取热索引（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，系统受管区完整加载。退役原文按月自动分卷；历史 `memory/archive.md` 仍可读取。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 同步保存长期记忆要点（`note` 1–400 Unicode 码点，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），同步返回 `saved`、`noop` 或 `rejected` 以及说明，`async` 和 `queued` 均为 false。更正时用 `previous` 指定完整旧事实或以 `topic`、`note` 提交完整主题新版；遗忘需给出完整旧事实。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。
 
 Core 传入 `memory_audience`，运行时结合来源、渠道和权限限制读取范围。外部 IM、Webhook、项目受限会话、跨派派协作、外部来源设备回执和普通定时任务的私人记忆快照为空，无法列出或读取私人主题及归档。主人直发派工且仅回到主人个人工作台的回执沿用该受众。外部轮次只接续 Core 标记为同一受众的记录。同一会话按渠道和 `audience_key` 隔离工作区、原生历史和回复缓存，不带入主人的跨引擎历史。
 
-Core 核实主人的直发消息。其个人会话内的设备回执须能追溯到发起派工的主人原话，才额外开放 `memory.save`；该批次只可补充核实后的事实，不开放配置或搜索权限。飞书、企业微信、Webhook、转达与普通定时任务隐藏全部记忆写动作。按需保存时，模型给每个变更带上对应的 `save_id`。按需保存与定期复盘均由内部 `POST /memory-upkeep` 启动独立的临时轮次，开放 `memory.list_topics`、`memory.read_topic`、`memory.remember`、`memory.demote`、`memory.forget`（设备资料核实批次仅允许读和追加），Core 提供 `session_title_write=true` 时额外开放 `update_session_title(session_id,title)`；模型优先跟随本轮最新来源会话实际配置，退出后丢弃临时会话。后台外部 CLI 的临时 HOME 只复制该引擎的登录凭据，工具配置由本轮生成。后续工作台对话中的变更提醒由 Core 按会话游标生成；后台只整理可核实的主人直发资料，不把记忆要点及对话摘录当作当前指令。[Core 记忆契约](../../server/README.md#派派个人记忆)
+Core 核实主人的直发消息。其个人会话内的设备回执须能追溯到发起派工的主人原话，才额外开放 `memory.save`；该回执只可追加核实后的事实，不开放配置或搜索权限。飞书、企业微信、Webhook、转达与普通定时任务隐藏全部记忆写动作。按需保存不再启动复核模型；定期复盘由内部 `POST /memory-upkeep` 启动独立的临时轮次，开放 `memory.list_topics`、`memory.read_topic`、`memory.remember`、`memory.demote`、`memory.forget`（设备资料核实批次仅允许读和追加），Core 提供 `session_title_write=true` 时额外开放 `update_session_title(session_id,title)`；模型优先跟随本轮最新来源会话实际配置，退出后丢弃临时会话。后台外部 CLI 的临时 HOME 只复制该引擎的登录凭据，工具配置由本轮生成。后续工作台对话中的变更提醒由 Core 按会话游标生成；后台只整理可核实的主人直发资料，不把记忆要点及对话摘录当作当前指令。[Core 记忆契约](../../server/README.md#派派个人记忆)
 
 普通会话通过派派协作内部 MCP Server（`skiff-mcp.mjs`）统一开放按当前用户与会话权限裁剪后的系统工具。Core 随可信请求传入 `root_origin`（`owner_workbench/external_im/external_webhook/schedule/memory_upkeep/business_event`）、`workspace_write_mode` 与数据库认定的 `is_secretary`。缺少来源、来源非主人或受限项目的轮次隐藏全部工作台写工具；主人直发 `direct` 开放受控配置工具；同一主人源头的跨派派协作 `self_skills` 仅开放自身 `skills.mount/unmount`。飞书/企微获准来信、自动派工 Webhook 可以在已有权限内派工或向其他派派转达，派生链继承外部根源，不能获得配置权限。仅分析 Webhook 不派工或委托。非主人共享项目只读会话只查获准项目及派派。
 

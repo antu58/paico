@@ -907,6 +907,26 @@ export function createPreviewApi(
     const state=load(),session=state.sessions.find(s=>s.session_id===action.session_id);
     if(!session)throw Error("Chat not found");
     if(action.type==="session.stop") {
+      if(action.scope==="all") {
+        const stopped=stopTurn(state,session);
+        const current=stopped.sessions.find(s=>s.session_id===session.session_id)!;
+        const active=new Set(sessionWorkers(current,stopped.workers).filter(w=>isActiveWorker(w.status)||w.status==="waiting_user").map(w=>w.id));
+        const cancel=(w:WorkerSummary):WorkerSummary=>active.has(w.id)?{...w,status:"canceled"}:w;
+        const queued=current.messages.filter(m=>m.status==="queued");
+        for (const message of queued) {
+          queueInputs.delete(message.message_id);
+          await Promise.all((message.attachments??[]).map(a=>blobs.delete(a.id)));
+        }
+        const freed=queued.flatMap(m=>m.attachments??[]).reduce((sum,a)=>sum+a.size_bytes,0);
+        const updated:Session={...current,status:"idle",updated_at:now(),runtime_activity:undefined,
+          workers:current.workers?.map(cancel),
+          messages:current.messages.filter(m=>m.status!=="queued").map(m=>({...m,workers:m.workers?.map(cancel)}))};
+        return publishSession({...adjustPreviewStorage(stopped,-freed),
+          workers:stopped.workers.map(w=>active.has(w.worker_id)?{...w,status:"canceled",progress_known:false,detail:""}:w),
+          collaborations:stopped.collaborations?.map(c=>!["queued","running","waiting_user"].includes(c.status)?c:
+            c.target_session_id===current.session_id?{...c,status:"canceled"}:c.origin_session_id===current.session_id?{...c,expect_reply:false}:c)
+        },updated);
+      }
       if(session.active_turn_id!==action.turn_id)return state;
       stopTurn(state,session);return drain(session.session_id);
     }

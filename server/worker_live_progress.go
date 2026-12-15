@@ -141,6 +141,7 @@ func (a *app) workerProgressRow(ctx context.Context, call callContext, worker st
 	require(!errors.Is(err, sql.ErrNoRows), 403, "task access denied")
 	must(err)
 	row.LiveSource = "database"
+	row.LogSummary = a.receiptSafeText(row.LogSummary)
 	return row
 }
 
@@ -151,6 +152,7 @@ func (r workerProgressRow) active() bool {
 func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, call callContext, worker string) {
 	row := a.workerProgressRow(ctx, call, worker)
 	if !row.active() {
+		a.consumeObservedWorkers(ctx, call, []string{worker})
 		jsonOut(w, 200, row)
 		return
 	}
@@ -181,6 +183,8 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 		} else {
 			row.LiveNote = "设备连接已变更，以下为最近记录"
 		}
+	} else {
+		a.consumeObservedWorkers(ctx, call, []string{worker})
 	}
 	jsonOut(w, 200, row)
 }

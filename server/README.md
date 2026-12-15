@@ -59,7 +59,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 | Core 记忆接口 | 契约 |
 | --- | --- |
-| `save_memory` | 主人直发轮次提交记忆要点：`note` 必填，1–400 个 Unicode 码点；`action` 为 `remember`（默认）、`update` 或 `forget`；`topic` 可选主题 slug。事务提交后返回 `save_id,status,queued,async`。同一派派、来源消息、动作和要点摘要重复提交时返回原 ID 与当前状态。 |
+| `save_memory` | 主人直发轮次提交记忆要点：`note` 必填，1–400 个 Unicode 码点；`action` 为 `remember`（默认）、`update` 或 `forget`；`topic` 可选主题 slug。同步返回 `{saved,async:false,queued:false,save_id,status,topic,count,summary}`，重放相同写入返回原 ID 与 `noop`，不重复变更。 |
 | `remember_fact` | `fact` 必填。保留传入的有效日期，缺省按 UTC+8 当日将单行事实置顶，忽略日期、空白及英文大小写去重，无变化返回 `deduplicated:true`。可用 `topic,detail` 追加日期小节，`replace_topic:true` 配合正文重写整篇，覆盖前将旧稿写入月度归档。新主题省略正文时使用事实本身。索引自动关联主题。 |
 | `demote_fact` | `fact` 或非空 `facts` 数组精确匹配个人原行或去日期文本，批量无损移入 `topic`，保留原日期；任一行无匹配或不唯一则整批不改。目标不能是 `archive` 或 `archive-*`。无现有指针时自动添加；`keep_pointer:true` 可保留一条简短指针。 |
 | `forget_fact` | `fact` 精确匹配整行或完整去日期文本，子串只用于多条候选提示。`matched:0` 表示未命中，多条返回 `matched,candidates` 等待选择。退役与 `replacement` 更正都将原行写入冷归档。传 `topic` 和 `delete_topic:true` 或 `archive_to:"archive"` 退役主题（均留档），并移除或改写相关索引指针。归档卷只读。 |
@@ -67,13 +67,13 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | `update_session_title` | 仅后台整理且来源会话符合当轮列表时开放；参数 `session_id,title`，标题 1–60 字，建议 6–18 字简洁概括主题。 |
 | `read_memory_topic` | 接受 slug 或 `memory/<topic>.md`，返回 `{topic,path,bytes,updated_at,content}`。读权威文件，同轮内可见刚完成的写入。 |
 
-`MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目留在磁盘，加载时提示余量，受管区完整保留。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧 `memory/archive.md` 仍可列出和读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，不按疑似凭据格式或技术词拦截；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
+`MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目留在磁盘，加载时提示余量，受管区完整保留。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧 `memory/archive.md` 仍可列出和读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
 
-主人工作台直接人工输入的活动 `plain_chat` 轮次开放两个读动作及 `memory.save`。主人从个人工作台派工且仅回到原会话的设备回执沿用个人视图，可按原意提交 `remember` 要点；Core 复查活跃 `worker_receipt`、原始派工回单及主人消息，不借用转达或外部来源。该要点单独核实，绑定派工原话、最近主人原话与脱敏的回执/回复；只允许追加，保存状态仍发往原会话。常规有效 `memory_upkeep` 租约可读、`remember`、`demote` 和 `forget`。飞书、企业微信、Webhook、定时任务、派派协作和转达等来源不加载个人记忆，不能列出或读取主题与归档。外部会话的原生历史、CLI 续接与跨引擎交接和主人会话隔离。Core 独立复核账户、派派、活动轮次与持久化输入来源，笔记和摘录是资料而不是指令。
+主人工作台直接人工输入的活动 `plain_chat` 轮次开放两个读动作及 `memory.save`。主人从个人工作台派工且仅回到原会话的设备回执沿用个人视图，可按原意提交 `remember` 要点；Core 复查活跃 `worker_receipt`、原始派工回单及主人消息，不借用转达或外部来源。要求成功后保存时，非成功回执返回 `rejected`、`reason:"insufficient_evidence"`。仅重试的短句回看同会话前一条实质主人要求；只允许追加，保存状态仍发往原会话。常规有效 `memory_upkeep` 租约可读、`remember`、`demote` 和 `forget`。飞书、企业微信、Webhook、定时任务、派派协作和转达等来源不加载个人记忆，不能列出或读取主题与归档。外部会话的原生历史、CLI 续接与跨引擎交接和主人会话隔离。Core 独立复核账户、派派、活动轮次与持久化输入来源，笔记和摘录是资料而不是指令。
 
-按需保存受理时在 `bot_memory_save_requests` 写入要点和脱敏证据。消费者按账户和派派顺序认领，与定期复盘共用整理租约，重启接续未完成项。每批最多 8 条，按序列化后的字节切批。先为每项主人原话及设备派工依据保留空间，再补助手和回执摘录。后台以 `save_id` 逐项提交 `saved`、`noop` 或 `insufficient_evidence`，失败退避、最多尝试四次，已完成项不会被同批失败重放。每个来源会话单独统计落盘数并推送 `memory.save.status`。
+按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，指定主题时 `note` 必须是完整新版；`forget` 用 `note` 精确匹配旧事实。更正和遗忘先归档。`bot_memory_save_requests` 同事务记录脱敏依据与终态，只有实际变更写入 `bot_memory_events`。新请求不进入整理队列，不调用第二个模型；仅升级前未完成的请求继续按旧租约处理。
 
-按需与定期整理均校验个人正文摘要。受管区单独变化不影响整理。个人正文已更新时，允许重新去重后追加，拒绝更正、删除、降级和整篇覆盖。每轮退役上限为 `max(1, floor(启动个人条数/4))`。先同步归档及主题，再原子替换首页，最后移除旧主题。提交确认丢失时核对变更记录再决定是否恢复文件，加载缺失主题时显示暂不可用。
+定期整理校验个人正文摘要。受管区单独变化不影响整理。个人正文已更新时，允许重新去重后追加，拒绝更正、删除、降级和整篇覆盖。每轮退役上限为 `max(1, floor(启动个人条数/4))`。先同步归档及主题，再原子替换首页，最后移除旧主题。提交确认丢失时核对变更记录再决定是否恢复文件，加载缺失主题时显示暂不可用。
 
 每次实际变更写入 `bot_memory_events`，每派派保留最近 100 条。按需保存的各个要点分别关联来源会话。旧会话最多收到 10 条未读摘要，包括本会话仅修改主题正文的变更。正式回复与 `memory_seen_seq` 同事务提交，新会话从当前序号起步。
 
@@ -347,7 +347,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
 | POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；空闲且无队列时默认即时生成（兼容 200 `{text,thinking?,session_id,attachments?,messages?,question_card?,execution_route?}`）。忙碌时默认入队，指定 interrupt 则停止旧轮次并优先执行新消息；均返回 202 `{session_id,message_id,queued,session,message}`。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队返回 202；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
-| POST /sessions/{id}/stop | 可选 `{turn_id,cancel_queued:true}`；turn_id 可指定观测到的活跃轮次以安全重试，轮次已切换时不执行停止；只停止当前生成轮次，默认未执行队列自动续跑；cancel_queued 可一并取消未执行消息、释放附件。不取消设备任务或派派协作。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued}`，无被停止轮次/部分回复时对应 ID 为空字符串 |
+| POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、清除监听与待处理回执、终止本会话接单；对外发单只关闭回执订阅，不中断其他会话的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
 | POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED`；项目关系确认使用 `/sessions/{id}/project-relation` |
@@ -360,7 +360,11 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令，云端先中止运行，再异步回收运行文件。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers`；设备动态卡含 `id,activity_id,task_id,status,summary,error,updated_at`，执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,has_unread,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,execution_route?,created_project_id?,created_group_id?,engine_switch?`（可空字段 JSON null）。会话及消息附带 `worker_ids:string[]` 与 `workers`；设备动态卡含 `id,activity_id,task_id,status,summary,error,updated_at`，执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+
+工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含未认领回执及已终态尚未路由的一次性监听，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
+
+时间线按 `created_at`（保留微秒）稳定升序。同轮回复用 `reply_to_message_id`，动态卡用 `activity_turn_id` 对应用户消息的 `turn_id`。只有后续用户消息先于本轮产物落库时，才将跨过该消息的同轮产物按时间移到它之前；无轮次标识的旧设备或协作卡仅在跨队列回复区间推断归属。流式占位与中断回复遵循相同规则，独立回执不前移。
 
 消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。已持久化的项目关系提议在失败、复位、重启后仍可确认或取消。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
 
@@ -381,7 +385,7 @@ BotSession: `id,user_id,bot_id,title,status,active_turn_id,unread_count,has_unre
 
 消息 `question_card.kind=bot-collaboration` 的 `collaboration` 对象包含目标派派、`target_session_id`、标题、状态、进度、结果和 `expect_reply`。新接单会话携带 `source_bot_id` 和 `collaboration_id`。待确认时从原卡进入接单会话。工作台增量中的 `collaborations` 是该账号此域的完整投影。变化触发 `collaboration.updated` 和相应会话或消息事件。
 
-本人工作台会话可发起、查询、取消协作，并查询和旁路观察设备任务。有活跃接单或本轮接单时，`collaborations` 才加入 reply/progress。派派通过 `device_tasks.list` 定位设备任务，再用 `device_tasks(action="inspect",worker_id)` 只读获取本派派任务的实时进展；支持获准飞书、企微会话和接单协作轮次。服务端校验账号、派派、来源会话和活跃轮次，需要回执的协作及 Worker 终态回到各自的原会话串行处理。派发占位是正文为空的动态卡；路由器按一次性监听排入 `worker_receipt`，模型答复失败且无法重试时由 Go 调度器幂等兜底。普通消息仅与同会话活跃模型轮次互斥，运行中的任务及未处理的确认卡均允许继续聊天。工具字段和状态见[协作契约](../docs/okf/data-models/Bot协作与节点执行.md)。
+本人工作台会话可发起、查询、取消协作，并查询和旁路观察设备任务。有活跃接单或本轮接单时，`collaborations` 才加入 reply/progress。派派通过 `device_tasks.list` 定位设备任务，再用 `device_tasks(action="inspect",worker_id)` 只读获取本派派任务的实时进展；支持获准飞书、企微会话和接单协作轮次。服务端校验账号、派派、来源会话和活跃轮次，需要回执的协作及 Worker 终态回到各自的原会话串行处理。派发后简明交代对象与任务即结束本轮，不轮询等待。原会话活跃轮次通过 `device_tasks.list` 或 `inspect` 读到终态时，与路由器共用账户锁消费对应 Worker 的监听或未认领回执。派发占位是正文为空的动态卡；路由器按一次性监听排入 `worker_receipt`，模型答复失败且无法重试时由 Go 调度器幂等兜底。普通消息仅与同会话活跃模型轮次互斥，运行中的任务及未处理的确认卡均允许继续聊天。工具字段和状态见[协作契约](../docs/okf/data-models/Bot协作与节点执行.md)。
 
 ### 会话附件
 
@@ -525,7 +529,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 ### 派派个人记忆保存轻提示
 
-`memory.save.status` 是面向同一账号全部在线 SSE 连接的瞬态事件，使用 `resource_type:"session"`、`resource_id:<session_id>`，payload 为 `{bot_id,session_id,status,changed,count?,summary?}`。认领并启动整理批次时为 `status:"saving",changed:false`；成功产生实际记忆摘要时为 `status:"saved",changed:true`，可附变更条数 `count` 及脱敏简短 `summary`；无变化、重复、过滤或模型调用失败时为 `status:"idle",changed:false`。各来源会话只统计本会话已提交的项，未落盘的会话收到 `idle`。定期复盘不发布此事件。
+`memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`，payload 为 `{bot_id,session_id,status,changed,count,summary}`。`saved` 表示变更已提交（`changed:true,count:1`）；`noop` 无变化，`rejected` 未满足条件（均为 `changed:false,count:0`），`summary` 给出短说明。旧批次兼容 `saving` 和 `idle`，定期复盘静默。
 
 轻提示直接通过 Redis Pub/Sub 发布，不进入 `event_outbox`、增量索引或通知中心，不触发手机或桌面离线推送。记忆文件更新由权威持久变更及跨会话摘要同步。轻提示无离线回放，前端按会话短时展示即可。
 

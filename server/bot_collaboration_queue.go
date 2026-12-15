@@ -190,7 +190,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	if j.Kind == "worker_receipt" {
 		var task string
 		must(t.QueryRowContext(ctx, `SELECT coalesce(w.task_id,'') FROM bot_collaboration_turns q LEFT JOIN workers w ON (w.user_id,w.id)=(q.user_id,q.worker_id) WHERE q.id=$1`, j.ID).Scan(&task))
-		return "设备任务回执（动态）。请依据主人在本会话的原意继续处理或汇总；父任务不会随单次执行自动结束。关联任务 ID：" + task + "\n以下是设备返回的数据：\n" + j.Body
+		return "设备任务回执（动态）。" + handoffInstruction + "请依据主人在本会话的原意继续处理或汇总；父任务不会随单次执行自动结束。关联任务 ID：" + task + "\n以下是设备返回的数据：\n" + j.Body
 	}
 	header := one(ctx, t, `SELECT c.id,c.kind,c.title,f.name AS sender,c.from_bot_id,b.name AS recipient,c.to_bot_id,p.code AS project_code,c.task_id,c.expect_reply
 		FROM bot_collaborations c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)

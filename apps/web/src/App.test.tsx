@@ -4041,9 +4041,9 @@ describe("memory save status hint", () => {
       }));
     });
     expect(hint()?.getAttribute("data-memory-save-status")).toBe("saved");
-    expect(hint()?.textContent).toBe("已保存记忆");
+    expect(hint()?.textContent).toBe("已保存 2 条长期记忆");
     expect(hint()?.getAttribute("title")).toBe("新增：长期规则；更正：旧偏好");
-    expect(hint()?.getAttribute("aria-label")).toBe("已保存记忆：新增：长期规则；更正：旧偏好");
+    expect(hint()?.getAttribute("aria-label")).toBe("已保存 2 条长期记忆：新增：长期规则；更正：旧偏好");
     expect(host.querySelector(".notification-badge")).toBeNull();
     expect(setItemSpy).not.toHaveBeenCalled();
 
@@ -4130,8 +4130,8 @@ describe("memory save status hint", () => {
         summary: "Added: preferred style",
       }));
     });
-    expect(hint()?.textContent).toBe("Memory saved");
-    expect(hint()?.getAttribute("aria-label")).toBe("Memory saved: Added: preferred style");
+    expect(hint()?.textContent).toBe("1 long-term memory saved");
+    expect(hint()?.getAttribute("aria-label")).toBe("1 long-term memory saved: Added: preferred style");
     expect(notifyPush).not.toHaveBeenCalled();
 
     // Sign out clears transient memory hint immediately

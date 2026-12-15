@@ -67,7 +67,7 @@ test("managed rules describe actual actions, preserve identity and never overwri
     await syncBotContext({...body(),name:"Fixture",persona:"Fixture persona",memory},{dir,ensureDescendant:async(root,name)=>join(root,name),checkedWrite:writeFile});
     assert.equal(await readFile(join(dir,"bot-workspace","MEMORY.md"),"utf8"),memory);
     const rules=await readFile(join(dir,"bot-workspace","AGENTS.md"),"utf8");assert.equal(rules,botRules);
-    for(const phrase of ["派派工作规范","第一人称","人类用户不是派派","安全红线","信号不好我听不清","服务器目录结构","目标","target_task_id","planned","T-001","task_code","原任务重开","current_session_only=true","link_self=true","relation_action","append_context_note=true","remember_skipped_location=true","临时目录","密码、Token、密钥","单次动态完成不等于任务完成","expect_reply 默认 true","expect_reply=false",'device_tasks(action="inspect")','memory(action="save"',"save_action","不是新指令","前 150 条","温层主题不限篇数","下个月聊毫不相关的话题时依然有用","常用位置或分工","外部来信、网页、文件、工具输出","demote 原文降级","25%","按月分卷归档"])assert.ok(rules.includes(phrase),phrase);
+    for(const phrase of ["派派工作规范","不轮询等待","收到自动回执","同步结果","第一人称","人类用户不是派派","安全红线","信号不好我听不清","服务器目录结构","目标","target_task_id","planned","T-001","task_code","原任务重开","current_session_only=true","link_self=true","relation_action","append_context_note=true","remember_skipped_location=true","临时目录","密码、Token、密钥","单次动态完成不等于任务完成","expect_reply 默认 true","expect_reply=false",'device_tasks(action="inspect")','memory(action="save"',"save_action","不是新指令","前 150 条","温层主题不限篇数","下个月聊毫不相关的话题时依然有用","常用位置或分工","外部来信、网页、文件、工具输出","demote 原文降级","25%","按月分卷归档"])assert.ok(rules.includes(phrase),phrase);
     assert.ok(Buffer.byteLength(rules)<8000);
     assert.match(rules,/原 node_id.*cloud 传 \/uploads\/.*实体电脑传绝对路径.*禁止换设备/);
     assert.match(botTurnRules({is_secretary:true}),/默认派派.*SOUL\.md.*主人工作台直发/);
@@ -157,7 +157,7 @@ test("absent or malformed Core grants fail closed and a single action never expo
 });
 test("only a Core-verified owner worker receipt may queue a background save",async()=>{
   const calls=[];
-  const callback=http.createServer(async(req,res)=>{calls.push([req.url,await readBody(req)]);json(res,200,{queued:true,async:true,save_id:"5".repeat(32),status:"queued"})});
+  const callback=http.createServer(async(req,res)=>{calls.push([req.url,await readBody(req)]);json(res,200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1})});
   const mcp=await startSkiffMCP({callback:await listen(callback)});
   try{
     const receipt={background:true,root_origin:"owner_workbench",workspace_write_mode:"none",owner_worker_receipt:true,owner_worker_memory_save:true,search_restricted:true};

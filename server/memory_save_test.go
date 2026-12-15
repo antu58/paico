@@ -28,7 +28,88 @@ func savePromptNotes(t *testing.T, prompt string) []memorySaveNote {
 	return notes
 }
 
-func TestAsyncMemorySaveBatchesLeaseAndStatus(t *testing.T) {
+// Seed rows that an older Core accepted before an upgrade. Only this
+// compatibility path uses the leased batch consumer.
+func seedLegacySave(f *collaborationFixture, token, note, action string) string {
+	f.a.callsMu.Lock()
+	call := f.a.calls[token]
+	f.a.callsMu.Unlock()
+	var point memorySavePoint
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		userLock(f.ctx, t, f.p.UserID)
+		var ok bool
+		point, ok = ownerMemoryEvidence(f.ctx, t, call)
+		if !ok {
+			f.t.Fatal("invalid fixture")
+		}
+		point.SessionID, point.TurnID, point.Action, point.Note = call.Session, call.Turn, action, note
+		point.OwnerExcerpt = f.a.memoryRuntimeText(point.OwnerExcerpt, token)
+		if persistMemorySave(f.ctx, t, f.p.UserID, call.Bot, &point) {
+			exec(f.ctx, t, "UPDATE bot_memory_save_requests SET status='queued' WHERE id=$1", point.SaveID)
+		}
+	})
+	return point.SaveID
+}
+
+func TestSynchronousMemorySave(t *testing.T) {
+	f, dir, _ := personalFixture(t)
+	bus := &eventbus.Memory{}
+	f.a.liveBus = bus
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	events, err := bus.Subscribe(ctx)
+	must(err)
+	save := func(args map[string]any, want string) {
+		t.Helper()
+		got := f.tool(f.sender, "save_memory", args, 200)
+		if got["async"] != false || got["queued"] != false || got["saved"] != (want == "saved") || got["status"] != want || got["summary"] == "" {
+			t.Fatal(got)
+		}
+		select {
+		case ev := <-events:
+			var payload map[string]any
+			must(json.Unmarshal(ev.Payload, &payload))
+			if ev.ResourceID != f.origin || ev.Type != "memory.save.status" || payload["status"] != want || payload["summary"] != got["summary"] || payload["count"] != got["count"] {
+				t.Fatal(ev, payload)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing memory status")
+		}
+	}
+	for n := range 14 {
+		p := map[string]any{"topic": "preferences", "note": fmt.Sprintf("偏好 %d", n)}
+		save(p, "saved")
+		save(p, "noop")
+	}
+	save(map[string]any{"note": "优先总结 token=" + strings.Repeat("x", 12)}, "saved")
+	body := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
+	if strings.Contains(body, strings.Repeat("x", 12)) || !strings.Contains(body, "[已脱敏]") || strings.Count(memoryContents(t, filepath.Join(dir, "memory/preferences.md")), "偏好 ") != 14 {
+		t.Fatal("incorrect durable notes")
+	}
+	save(map[string]any{"note": "适用中文"}, "saved")
+	save(map[string]any{"action": "update", "previous": "适用中文", "note": "使用中文"}, "saved")
+	save(map[string]any{"action": "forget", "note": "使用中文"}, "saved")
+	save(map[string]any{"action": "update", "note": "无法确定旧事实"}, "rejected")
+	f.fact("SELECT 1 FROM bot_memory_events WHERE bot_id=$1 HAVING count(*)=18", f.bots[0])
+	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_memory_save_requests WHERE status IN ('queued','processing') OR attempts>0)")
+}
+
+func TestDirectTopicDistinctDetailsAndCrossTurnDuplicates(t *testing.T) {
+	f, dir, _ := personalFixture(t)
+	prefix := strings.Repeat("主", 100)
+	for _, end := range []string{"甲", "乙", "甲"} {
+		session, turn := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "更正"), id()
+		exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
+		exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user','记录新偏好','{"owner_workbench":true}')`, id(), session, turn)
+		f.tool(f.cap(f.p, f.bots[0], session, turn), "save_memory", map[string]any{"note": prefix + end, "topic": "preferences"}, 200)
+	}
+	body := memoryContents(t, filepath.Join(dir, "memory/preferences.md"))
+	if strings.Count(body, prefix) != 2 || !strings.Contains(body, prefix+"乙") || strings.Count(memoryContents(t, filepath.Join(dir, "MEMORY.md")), topicPath("preferences")) != 1 {
+		t.Fatal("incorrect topic index or duplicate detail")
+	}
+}
+
+func TestLegacyMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 	f, dir, firstMessage := personalFixture(t)
 	a, ctx, user, bot := f.a, f.ctx, f.p.UserID, f.bots[0]
 	var bus eventbus.Bus = &eventbus.Memory{}
@@ -143,11 +224,7 @@ func TestAsyncMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 	}
 	save := func(token, note, action string) string {
 		t.Helper()
-		got := f.tool(token, "save_memory", map[string]any{"note": note, "action": action}, 200)
-		if got["queued"] != true || got["async"] != true || !validID.MatchString(fmt.Sprint(got["save_id"])) {
-			t.Fatal(got)
-		}
-		return got["save_id"].(string)
+		return seedLegacySave(f, token, note, action)
 	}
 	firstID := save(f.sender, "第一条长期偏好", "remember")
 	if repeated := save(f.sender, "第一条长期偏好", "remember"); repeated != firstID {
@@ -289,7 +366,7 @@ func TestAsyncMemorySaveShutdownClearsAnnouncedSession(t *testing.T) {
 	a.runtimeURL = model.URL
 	stop := a.startMemorySaves(f.ctx)
 	defer stop()
-	f.tool(f.sender, "save_memory", map[string]any{"note": "等待整理的偏好"}, 200)
+	seedLegacySave(f, f.sender, "等待整理的偏好", "remember")
 	read := func(status string) {
 		t.Helper()
 		select {
@@ -341,8 +418,8 @@ func TestMemorySaveRecoveryAndPartialCommit(t *testing.T) {
 		VALUES($1,$2,$3,'user','写报告时列出参考资料','{"owner_workbench":true}')`, id(), second, turn)
 	const firstFact = "用简体中文"
 	input := map[string]any{"note": firstFact}
-	firstID := f.tool(f.sender, "save_memory", input, 200)["save_id"].(string)
-	secondID := f.tool(f.cap(f.p, bot, second, turn), "save_memory", map[string]any{"note": "写报告时列出参考资料"}, 200)["save_id"].(string)
+	firstID := seedLegacySave(f, f.sender, firstFact, "remember")
+	secondID := seedLegacySave(f, f.cap(f.p, bot, second, turn), "写报告时列出参考资料", "remember")
 
 	// Simulate a process dying after it owns both leases but before writing.
 	claims := make(chan []memorySavePoint, 4)
@@ -434,7 +511,7 @@ func TestMemorySaveRecoveryAndPartialCommit(t *testing.T) {
 		t.Fatal(final)
 	}
 	replay := f.tool(f.sender, "save_memory", input, 200)
-	if replay["save_id"] != firstID || replay["queued"] != false || replay["status"] != "saved" {
+	if replay["save_id"] != firstID || replay["queued"] != false || replay["status"] != "noop" {
 		t.Fatal(replay)
 	}
 	f.fact("SELECT 1 FROM bot_memory_save_requests WHERE id=$1 AND status='queued' AND attempts=2 AND next_retry_at>now()", secondID)
@@ -454,13 +531,13 @@ func TestMemorySaveRecoveryAndPartialCommit(t *testing.T) {
 func TestMemorySaveExpiryEvidenceAndRetryLimit(t *testing.T) {
 	f, _, _ := personalFixture(t)
 	a, ctx := f.a, f.ctx
-	invalid := f.tool(f.sender, "save_memory", map[string]any{"note": "证据缺失"}, 200)["save_id"]
+	invalid := seedLegacySave(f, f.sender, "证据缺失", "remember")
 	exec(ctx, a.db, "UPDATE bot_memory_save_requests SET evidence_json='{}' WHERE id=$1", invalid)
 	if !a.runMemorySaveBatch(ctx) {
 		t.Fatal("did not handle missing evidence")
 	}
 	f.fact("SELECT 1 FROM bot_memory_save_requests WHERE id=$1 AND status='insufficient_evidence' AND attempts=0", invalid)
-	save := f.tool(f.sender, "save_memory", map[string]any{"note": "需核实"}, 200)["save_id"]
+	save := seedLegacySave(f, f.sender, "需核实", "remember")
 	if _, points := a.claimMemorySaves(ctx); len(points) != 1 {
 		t.Fatal("missing first claim")
 	}

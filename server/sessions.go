@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/antu58/paico/server/eventbus"
 )
 
 // Sessions belong exclusively to the authenticated human and retain confirmed
@@ -23,7 +25,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
       SELECT 1 FROM bot_collaborations c WHERE c.user_id=bot_sessions.user_id AND
         ((c.origin_session_id=bot_sessions.id AND c.expect_reply) OR c.target_session_id=bot_sessions.id) AND c.status IN ('queued','running','waiting_user'))
     THEN 'running' ELSE status END AS status,chat_engine,chat_model,chat_thinking,active_turn_id,deleting_at,unread_count,has_unread,needs_you,last_read_at,last_message_at,
-    last_message_preview,created_at,updated_at,
+    last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
     COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
         CROSS JOIN LATERAL jsonb_array_elements(m.worker_ids) WITH ORDINALITY w WHERE m.session_id=bot_sessions.id),'[]') AS worker_ids,
     COALESCE((SELECT jsonb_agg(w.value ORDER BY m.created_at,m.id,w.ordinality) FROM session_messages m
@@ -32,7 +34,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,title_customized,source_bot_
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     m.thinking,m.question_card,m.execution_route,m.created_project_id,m.created_group_id,m.created_at,
     m.item_id,m.worker_ids,m.workers,m.card_status,m.status,m.error,m.turn_id,m.attachment_count,
-    m.queue_input->>'client_message_id' AS client_message_id,m.reply_to_message_id,m.webhook_origin,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
+    m.queue_input->>'client_message_id' AS client_message_id,m.reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.webhook_origin,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 
 func sessionTitle(s string) string {

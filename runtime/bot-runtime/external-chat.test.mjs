@@ -153,7 +153,7 @@ const emit=text=>{
         assert.equal((await mcp("tools/call",{name:"memory",arguments:{action,fact:"forbidden"}})).isError,true);
       }
       const saving=await mcp("tools/call",{name:"memory",arguments:{action:"save",note:"fixture durable preference"}});
-      assert.deepEqual(JSON.parse(saving.content[0].text.slice("HTTP 200: ".length)),{queued:true,async:true,save_id:"5".repeat(32),status:"queued"});
+      assert.deepEqual(JSON.parse(saving.content[0].text.slice("HTTP 200: ".length)),{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1});
       const result=await mcp("tools/call",{name:"memory",arguments:{action:"read_topic",topic:"fixture"}});
       assert.match(result.content[0].text,/memory fixture detail/);
     }else{
@@ -495,7 +495,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       if(name==="schedule_turn_valid")return json(200,{});
       if(name==="collaboration_turn_valid"){collaborationChecks++;return json(200,{})}
       if(name==="read_memory_topic" && data.topic==="fixture")return json(200,{content:"memory fixture detail"});
-      if(name==="save_memory"){assert.deepEqual(data,{note:"fixture durable preference"});return json(200,{queued:true,async:true,save_id:"5".repeat(32),status:"queued"})}
+      if(name==="save_memory"){assert.deepEqual(data,{note:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1})}
       if(name==="lookup_nodes"&&data.online_only===false){
         const marker="fixture-"+crypto.randomUUID();markers.push(marker);return json(200,{marker});
       }

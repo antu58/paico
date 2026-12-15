@@ -851,7 +851,11 @@ func main() {
 	go a.webhookDispatcher().run(upkeepCtx)
 	go a.scheduler().run(upkeepCtx)
 
-	stopMemorySaves := a.startMemorySaves(upkeepCtx)
+	// Drain only requests accepted by a pre-upgrade Core. New calls never queue.
+	stopMemorySaves := func() {}
+	if exists(upkeepCtx, a.db, "SELECT 1 FROM bot_memory_save_requests WHERE status IN ('queued','processing')") {
+		stopMemorySaves = a.startMemorySaves(upkeepCtx)
+	}
 	upkeepDone := make(chan struct{})
 	go func() { defer close(upkeepDone); a.runMemoryUpkeep(upkeepCtx) }()
 	go a.imManager().Run(upkeepCtx)

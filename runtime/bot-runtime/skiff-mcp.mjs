@@ -19,9 +19,9 @@ const scheduleTiming={cron_expr:text(0,256),interval_seconds:{type:"integer",min
 const scope=choice("bot","worker","both");
 const events={event_type:choice("device.joined","device.offline","device.online"),filters:object({device_types:{type:"array",items:choice("desktop","server","ios","android","cloud")},node_ids:{type:"array",items:S}}),instruction:text(0,4000),enabled:B};
 const domains={
-  memory:["save returns save_id and status. queued means pending review. Only saved confirms a write.",{
+  memory:["save writes immediately: saved, noop or rejected. Use previous for exact fact updates; topic updates replace the whole topic.",{
     list_topics:op("list_memory_topics"),read_topic:op("read_memory_topic","topic",{},["topic"]),
-    save:op("save_memory","",{save_action:{...choice("remember","update","forget"),default:"remember"},note:text(1,400),topic:{type:"string",pattern:"^[a-z0-9][a-z0-9_-]{0,47}$"}},["note"]),
+    save:op("save_memory","",{save_action:{...choice("remember","update","forget"),default:"remember"},note:text(1,400),previous:text(1,400),topic:{type:"string",pattern:"^[a-z0-9][a-z0-9_-]{0,47}$"}},["note"]),
     remember:op("remember_fact","fact topic detail save_id",{replace_topic:B},["fact"]),
     demote:op("demote_fact","fact topic save_id",{facts:{type:"array",items:S,minItems:1},keep_pointer:B},["topic"]),
     forget:op("forget_fact","fact replacement topic save_id",{delete_topic:B,archive_to:choice("archive")}),
@@ -31,7 +31,7 @@ const domains={
     rename:op("rename_device","node_id alias",{},["node_id","alias"]),set_defaults:op("set_device_defaults","node_id default_worker_engine engine model thinking",{},["node_id"]),
     disable_agent:op("disable_device_agent","node_id engine",{},["node_id","engine"]),
   }],
-  device_tasks:["Dispatch with task_id or task_code; inspect live progress.",{
+  device_tasks:["Dispatch with task_id or task_code, then name the device and work in 1–2 sentences and end this turn. Never poll; completion is delivered automatically.",{
     dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id task_code node_id local_path",{},["task"]),
     list:op("list_workers","session_id worker_id",{active_only:B}),inspect:op("inspect_worker_progress","worker_id",{},["worker_id"]),cancel:op("cancel_worker","worker_id",{},["worker_id"]),
   }],
@@ -53,7 +53,7 @@ const domains={
     update_self:op("update_self_profile","persona avatar",{name:text(1,60),summary:text(0,120)}),
     create:op("create_pai","persona avatar role_type project_id",{name:text(1,60),summary:text(1,120)},["name","summary","persona"]),
   }],
-  collaborations:["Ask or delegate (task_id or task_code), forward or track.",{
+  collaborations:["Ask or delegate (task_id or task_code), then name the Pai and work in 1–2 sentences and end this turn. Never poll; requested replies arrive automatically.",{
     send:op("send_to_bot","to_bot_id title body project_code depends_on_id collaboration_id task_id task_code "+target,{kind:choice("ask","delegate"),expect_reply:B},["kind","title","body"]),
     forward:op("forward_to_session",target+" project_code message summary"),
     list:op("list_collaborations","project_code collaboration_id",{direction:choice("sent","received","all"),active_only:B}),

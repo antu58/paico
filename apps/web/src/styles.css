@@ -3643,6 +3643,51 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 }
 
 
+.session-runtime {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: var(--reading-width);
+  margin: 0 auto 5px;
+  padding-left: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+.session-runtime::before {
+  content: "";
+  flex: 0 0 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-running);
+}
+.session-runtime .running-bookmark {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  height: auto;
+  white-space: normal;
+}
+.session-runtime .running-bookmark:hover { text-decoration: underline; background: none; color: var(--text); }
+.runtime-stop {
+  margin-left: auto;
+  padding: 0 9px;
+  min-height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.runtime-stop:hover { background: var(--hover); color: var(--text); }
+@media (max-width: 768px), (pointer: coarse) {
+  .session-runtime .running-bookmark, .runtime-stop { min-height: 44px; }
+}
 .activity-bookmarks {
   display: flex;
   flex-wrap: wrap;
@@ -3671,6 +3716,16 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   animation: memory-save-hint-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
   transition: opacity 240ms ease, transform 240ms ease, border-color 180ms ease, background-color 180ms ease, color 180ms ease;
 }
+.memory-save-hint-rejected, .memory-save-hint-noop {
+  height: auto;
+  min-height: 27px;
+  padding-block: 5px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.memory-save-hint-rejected { color: var(--amber); }
 .memory-save-hint-saved {
   border-color: color-mix(in srgb, var(--success) 28%, var(--line));
   background: color-mix(in srgb, var(--success-bg) 52%, var(--surface));

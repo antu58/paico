@@ -109,7 +109,16 @@ export type Collaboration = DecisionRef & {
   result_summary?: string | null;
   error_message?: string | null;
 };
+export type RuntimeActivity = {
+  running: boolean;
+  active_turn: boolean;
+  running_workers: number;
+  active_collaborations: number;
+  pending_receipts: number;
+  queued_messages: number;
+};
 export type Session = ChatDefaults & {
+  runtime_activity?: RuntimeActivity;
   connector_id?: string | null;
   connector_kind?: ConnectorKind | null;
   external_chat_id?: string | null;
@@ -155,6 +164,7 @@ export type Message = {
   } | null;
   turn_id?: string | null;
   reply_to_message_id?: string | null;
+  activity_turn_id?: string | null;
   interrupted?: boolean;
   content: string;
   attachments?: Attachment[];
@@ -467,7 +477,8 @@ export type Action =
   | { type: "schedule.run"; schedule_id: string }
   | { type: "schedule.delete"; schedule_id: string }
   | { type: "session.retry"; session_id:string; message_id:string }
-  | { type: "session.stop"; session_id:string; turn_id:string }
+  | { type: "session.stop"; session_id:string; turn_id:string; scope?:"turn" }
+  | { type: "session.stop"; session_id:string; scope:"all" }
   | { type: "session.queue.cancel" | "session.queue.interrupt"; session_id:string; message_id:string }
   | { type: "account.login" | "account.logout" };
 export type SendMessage = ({

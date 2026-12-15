@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/antu58/paico/server/eventbus"
+)
+
+func TestObservedTerminalWorkerSuppressesOnlyItsOwnWake(t *testing.T) {
+	for _, tool := range []string{"handoff", "list_workers", "inspect_worker_progress"} {
+		t.Run(tool, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			worker := f.worker(f.origin, f.bots[0], "desk", "running")
+			args := map[string]any{"worker_id": worker}
+			f.tool(f.sender, "inspect_worker_progress", args, 200)
+			exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',log_summary='完成' WHERE id=$1", worker)
+			if tool == "inspect_worker_progress" {
+				drainDomainEvents(f.ctx, f.a)
+			}
+			if tool != "handoff" {
+				f.tool(f.sender, tool, args, 200)
+			}
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
+			drainDomainEvents(f.ctx, f.a)
+			drainDomainEvents(f.ctx, f.a)
+			if tool == "handoff" {
+				job, _ := f.claim()
+				if job.Kind != "worker_receipt" || job.WorkerID != worker {
+					t.Fatal(job)
+				}
+				f.fact("SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1 HAVING count(*)=1", worker)
+			} else {
+				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
+				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_completion_listeners WHERE worker_id=$1)", worker)
+			}
+		})
+	}
+}
+
+func TestStopAllDoesNotRequeueActiveCollaboration(t *testing.T) {
+	f := newCollaborationFixture(t)
+	key := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)["id"]
+	job, _ := f.claim()
+	api := foregroundTestAPI{t, f.a, f.p, job.Bot, job.Session}
+	api.call(f.a.stopChatSession, "POST", job.Session, `{"scope":"all"}`, "", 200)
+	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'", key)
+	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE session_id=$1)", job.Session)
+	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, f.turn)
+}
+
+func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	other := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
+	foreign := f.worker(other, f.bots[0], "desk", "running")
+	active := f.worker(f.origin, f.bots[0], "desk", "running")
+	queued := f.worker(f.origin, f.bots[0], "desk", "queued")
+	finished := f.worker(f.origin, f.bots[0], "desk", "succeeded")
+	drainDomainEvents(f.ctx, f.a)
+	otherTurn := id()
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", other, otherTurn)
+	f.tool(f.cap(f.p, f.bots[0], other, otherTurn), "inspect_worker_progress", map[string]any{"worker_id": finished}, 200)
+	f.fact("SELECT 1 FROM bot_collaboration_turns WHERE worker_id=$1", finished)
+	api.queued("cancel me", nil)
+	order := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
+	var activity map[string]any
+	must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+eventbus.SessionActivitySQL+" AS runtime_activity FROM bot_sessions WHERE id=$1", f.origin), &activity))
+	a := activity["runtime_activity"].(map[string]any)
+	if a["running"] != true || a["active_turn"] != true || a["running_workers"] != float64(2) || a["queued_messages"] != float64(1) || a["pending_receipts"] != float64(1) || a["active_collaborations"] != float64(1) {
+		t.Fatal(activity)
+	}
+	// The committed SSE projection has the same shape as full and delta rows.
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	bus := &eventbus.Memory{}
+	events, err := bus.Subscribe(ctx)
+	must(err)
+	_, err = eventbus.DispatchBatch(ctx, f.a.db, bus)
+	must(err)
+	found := false
+	for len(events) > 0 {
+		ev := <-events
+		if ev.Type == "session.updated" && ev.ResourceID == f.origin {
+			var payload map[string]any
+			must(json.Unmarshal(ev.Payload, &payload))
+			if string(mustJSON(payload["runtime_activity"])) != string(mustJSON(a)) {
+				t.Fatal(payload)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing session update")
+	}
+	api.call(f.a.stopChatSession, "POST", f.origin, `{"scope":"bad"}`, "", 400)
+	for _, n := range []float64{2, 0} {
+		result := api.call(f.a.stopChatSession, "POST", f.origin, `{"scope":"all"}`, "", 200)
+		if result["canceled_workers"] != n || result["session"].(map[string]any)["runtime_activity"].(map[string]any)["running"] != false {
+			t.Fatal(result)
+		}
+		drainDomainEvents(f.ctx, f.a)
+	}
+	f.fact("SELECT 1 FROM workers WHERE id IN ($1,$2) AND status='canceled' HAVING count(*)=2", active, queued)
+	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='running'", foreign)
+	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", finished)
+	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND NOT expect_reply", order["id"])
+	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE session_id=$1)", f.origin)
+}

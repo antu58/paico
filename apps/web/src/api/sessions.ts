@@ -165,16 +165,55 @@ export function activeOutgoingCollaborations(sessionId: string, collaborations: 
 }
 
 
-// Replies are associated by original message identity, not insertion time:
-// queued follow-ups may already be durable before the current reply finishes.
-export function chatMessages(messages: readonly Message[]): Message[] {
-  messages=messages.filter(m=>m.role!=="system" || !m.engine_switch);
-  const users=new Set(messages.filter(m=>m.role==="user").map(m=>m.message_id));
-  const replies=new Map<string,Message[]>();
-  for(const message of messages)if(message.role==="assistant"&&message.reply_to_message_id&&users.has(message.reply_to_message_id)) {
-    const list=replies.get(message.reply_to_message_id)??[];
-    list.push(message);replies.set(message.reply_to_message_id,list);
+// PostgreSQL timestamps can differ below millisecond precision. Stable sort
+// preserves the server order for ties (and interrupted replies in old caches).
+function messageTime(message: Message) {
+  const ms = Date.parse(message.created_at);
+  const fraction = message.created_at?.match(/\.(\d+)/)?.[1] ?? "";
+  return Number.isFinite(ms) ? ms * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6)) : 0;
+}
+
+export function chatMessages(messages: readonly Message[], liveReply?: Message): Message[] {
+  const rows = messages.filter(m => m.role !== "system" || !m.engine_switch)
+    .sort((a, b) => messageTime(a) - messageTime(b));
+  if (liveReply) rows.push(liveReply);
+
+  // Keep chronology unless another user was admitted before this turn
+  // finished. Move the turn's products to just before that next user, not
+  // to just after the original user. Receipts are independent turns.
+  const users = new Map<string, number>();
+  const turns = new Map<string, number>();
+  const nextUser = new Map<number, number>();
+  let previous: number | undefined;
+  rows.forEach((row, index) => {
+    if (row.role !== "user") return;
+    users.set(row.message_id, index);
+    if (row.turn_id) turns.set(row.turn_id, index);
+    if (previous !== undefined) nextUser.set(previous, index);
+    previous = index;
+  });
+  const before = new Map<number, Message[]>();
+  const moved = new Set<Message>();
+  let legacyOwner: number | undefined;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row.role !== "assistant") continue;
+    const turn = row.activity_turn_id || row.turn_id;
+    let owner = row.reply_to_message_id ? users.get(row.reply_to_message_id) : turn ? turns.get(turn) : undefined;
+    if (row.reply_to_message_id) legacyOwner = owner;
+    // Pre-upgrade activity cards have no turn identity. Only infer ownership
+    // inside a crossed reply boundary, never for plain background receipts.
+    if (!turn && !row.reply_to_message_id &&
+        (row.worker_ids?.length || row.workers?.length || row.question_card?.kind === "bot-collaboration")) {
+      owner = legacyOwner;
+    }
+    const boundary = owner === undefined ? undefined : nextUser.get(owner);
+    if (boundary === undefined || index < boundary) continue;
+    const group = before.get(boundary) ?? [];
+    group.push(row);
+    before.set(boundary, group);
+    moved.add(row);
   }
-  return messages.flatMap(message=>message.role==="assistant"&&message.reply_to_message_id&&users.has(message.reply_to_message_id)?[]:
-    [message,...(replies.get(message.message_id)??[])]);
+  if (!moved.size) return rows;
+  return rows.flatMap((row, index) => moved.has(row) ? [] : [...(before.get(index)?.reverse() ?? []), row]);
 }

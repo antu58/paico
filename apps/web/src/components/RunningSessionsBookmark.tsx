@@ -7,8 +7,9 @@ import { Avatar } from "./ui";
 import { WorkerCancelButton, type WorkerCancelAction } from "./WorkerCancelButton";
 import { Popover } from "./overlays";
 
-export function RunningSessionsBookmark({bots, activeWorkers, workers, tasks, collaborations, lang, select, cancellation}: {
+export function RunningSessionsBookmark({bots, summary, activeWorkers, workers, tasks, collaborations, lang, select, cancellation}: {
   bots: readonly Bot[];
+  summary?: string;
   activeWorkers: readonly WorkerSummary[];
   workers: readonly Worker[];
   tasks?: readonly ProjectTask[];
@@ -24,7 +25,7 @@ export function RunningSessionsBookmark({bots, activeWorkers, workers, tasks, co
     return code?<code className="task-code">{code}</code>:null;
   };
   const count = activeWorkers.length + collaborations.length;
-  const label = lang === "zh" ? `${count} 项进行中` : `${count} running`;
+  const label = summary ?? (lang === "zh" ? `${count} 项进行中` : `${count} running`);
   const statusLabel = (queued: boolean) => queued ? (lang === "zh" ? "排队中" : "Queued") : (lang === "zh" ? "进行中" : "Running");
   return <>
     <button type="button" ref={anchor} className="running-bookmark" aria-expanded={open} aria-label={label} onClick={() => setOpen(v => !v)}>
