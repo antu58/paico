@@ -251,9 +251,6 @@ extension AppState {
             let accepted = streams.event(event)
             if accepted {
                 liveChatStreams = streams
-                if newChatDraft(for: id) != nil, event.type == "chat.stream.start" {
-                    requestSync(workspace: true, transfers: false, sessionIDs: [id])
-                }
                 if let turn = event.payload.turn_id {
                     if event.type == "chat.stream.end" {
                         if event.payload.status == "completed" {

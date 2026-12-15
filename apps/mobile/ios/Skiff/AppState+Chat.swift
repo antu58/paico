@@ -24,7 +24,7 @@ extension AppState {
         }
         if !attachments.isEmpty {
             var current = attachmentDrafts[sessionID] ?? []
-            for slot in attachments where !current.contains(where: { $0.id == slot.id || ($0.attachment != nil && $0.attachment?.id == slot.attachment?.id) }) {
+            for slot in attachments where !current.contains(where: { $0.id == slot.id || ($0.attachment != nil && $0.attachment?.id == slot.attachment?.id) || ($0.deviceFile != nil && $0.deviceFile == slot.deviceFile) }) {
                 current.append(slot)
             }
             attachmentDrafts[sessionID] = current
@@ -135,7 +135,10 @@ extension AppState {
         newChatDrafts.removeValue(forKey: old.storageKey)
         newChatDrafts[draft.storageKey] = draft
         attachmentDrafts[next] = attachmentDrafts.removeValue(forKey: id)
-        if activeConversation == id { activeConversation = next }
+        if activeConversation == id {
+            activeConversation = next
+            navigationRequest = Destination(id: old.botID, conversation: next)
+        }
         replacedDraft = (id, next)
     }
 
@@ -170,7 +173,8 @@ extension AppState {
                     return
                 }
                 guard current(send) else { return }
-                guard result.session_id == id, result.session.map({ $0.id == id && $0.botID == send.bot.id }) != false,
+                guard result.message != nil || result.messages?.isEmpty == false || result.text != nil,
+                      result.session_id == id, result.session.map({ $0.id == id && $0.botID == send.bot.id }) != false,
                       result.message.map({ $0.user && !$0.id.isEmpty && ($0.client_message_id ?? send.id) == send.id &&
                           (result.message_id ?? $0.id) == $0.id }) != false else { throw SkiffError.invalidResponse }
                 if let draft = newChatDraft(for: id) {
@@ -227,7 +231,9 @@ extension AppState {
                 let rejected: Bool
                 switch error {
                 case SkiffError.http(let status, _): rejected = (400..<500).contains(status) && ![408, 429, 499].contains(status)
-                case SkiffError.expired, SkiffError.sessionEngineUnavailable, SkiffError.invalidInput, is CloudFailure: rejected = true
+                case SkiffError.expired, SkiffError.sessionEngineUnavailable, SkiffError.invalidInput,
+                     SkiffError.executionRoute, SkiffError.workspaceActionExpired, SkiffError.skillReferenced, is CloudFailure:
+                    rejected = true
                 default: rejected = false
                 }
                 if !rejected {
@@ -291,11 +297,14 @@ extension AppState {
         guard result.session_id == sessionID, let message = result.message,
               let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return }
         if let summary = result.session { mergeSessionSummary(summary, sessionID: sessionID, observedTurn: observedTurn) }
-        if let existing = conversations[i].messages.first(where: {
-            $0.id == message.id || ($0.user && message.user && message.client_message_id != nil && $0.client_message_id == message.client_message_id)
-        }),
-           existing.status != "queued" || message.status == "queued" { return }
-        conversations[i].messages.upsert(message)
+        if let index = conversations[i].messages.firstIndex(where: {
+            $0.id == message.id || ($0.user && message.user && message.client_message_id?.isEmpty == false && $0.client_message_id == message.client_message_id)
+        }) {
+            guard conversations[i].messages[index].status == "queued", message.status != "queued" else { return }
+            conversations[i].messages[index] = message
+        } else {
+            conversations[i].messages.append(message)
+        }
     }
 
     func cancelQueuedMessage(sessionID: String, messageID: String) async {

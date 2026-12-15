@@ -173,13 +173,13 @@ internal class CloudLoginSession(
 internal val cloudSessionId = Regex("[a-f0-9]{32}")
 internal fun cliHint(reason: String, english: Boolean): String? = when (reason.uppercase()) {
     "CLI_AUTH_REQUIRED", "云端智能体登录已失效或未就绪，请重新登录后再试" ->
-        if (english) "Sign in to the cloud agent again, then retry." else "云端智能体登录已失效或未就绪，请重新登录后再试。"
+        if (english) "Sign in to your cloud agent again, then retry." else "云端智能体登录已失效或未就绪，请重新登录后再试。"
     "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员" ->
-        if (english) "The cloud agent can’t start. Switch agents or contact your administrator." else "云端智能体未安装或无法启动，请切换智能体或联系管理员。"
+        if (english) "This cloud agent cannot start. Switch agents or contact your administrator." else "云端智能体未安装或无法启动，请切换智能体或联系管理员。"
     "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型" ->
-        if (english) "This model is unavailable. Choose another in cloud model settings." else "当前模型不可用，请在云端模型设置中切换模型。"
+        if (english) "This model is unavailable. Choose another cloud model." else "当前模型不可用，请在云端模型设置中切换模型。"
     "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请检查账号额度或切换模型" ->
-        if (english) "Model quota exhausted. Check your account quota or switch models." else "当前模型额度不足，请检查账号额度或切换模型。"
+        if (english) "Check your model quota or switch models." else "当前模型额度不足，请检查账号额度或切换模型。"
     else -> null
 }
 

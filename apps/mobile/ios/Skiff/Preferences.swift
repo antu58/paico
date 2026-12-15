@@ -151,13 +151,13 @@ final class Preferences: ObservableObject {
     func cliHint(_ reason: String) -> String? {
         switch reason.uppercased() {
         case "CLI_AUTH_REQUIRED", "云端智能体登录已失效或未就绪，请重新登录后再试":
-            text("云端智能体登录已失效或未就绪，请重新登录后再试。", "Sign in to the cloud agent again, then retry.")
+            text("云端智能体登录已失效或未就绪，请重新登录后再试。", "Sign in to your cloud agent again, then retry.")
         case "CLI_NOT_FOUND", "云端智能体未安装或无法启动，请切换智能体或联系管理员":
-            text("云端智能体未安装或无法启动，请切换智能体或联系管理员。", "The cloud agent can’t start. Switch agents or contact your administrator.")
+            text("云端智能体未安装或无法启动，请切换智能体或联系管理员。", "This cloud agent cannot start. Switch agents or contact your administrator.")
         case "CLI_MODEL_UNAVAILABLE", "当前模型不可用，请在云端模型设置中切换模型":
-            text("当前模型不可用，请在云端模型设置中切换模型。", "This model is unavailable. Choose another in cloud model settings.")
+            text("当前模型不可用，请在云端模型设置中切换模型。", "This model is unavailable. Choose another cloud model.")
         case "CLI_QUOTA_EXHAUSTED", "当前模型额度不足，请检查账号额度或切换模型":
-            text("当前模型额度不足，请检查账号额度或切换模型。", "Model quota exhausted. Check your account quota or switch models.")
+            text("当前模型额度不足，请检查账号额度或切换模型。", "Check your model quota or switch models.")
         default: nil
         }
     }

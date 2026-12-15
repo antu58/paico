@@ -87,7 +87,7 @@ private class CloudDraft {
     var mutation = 0
     var target by mutableStateOf<CloudEngine?>(null)
 
-    class LoginTarget(val engine: CloudEngine? = null)
+    class LoginTarget(val engine: CloudEngine? = null, val reauthorizing: Boolean = false)
 
     fun apply(next: CloudCatalog, onboarding: Boolean, resetChoices: Boolean = false) {
         catalog = next
@@ -187,7 +187,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     draft.login?.let { target ->
         val catalog = draft.catalog ?: return@let
         key(target) {
-            CloudLoginDialog(model, repo, catalog, target.engine,
+            CloudLoginDialog(model, repo, catalog, target.engine, target.reauthorizing,
                 dismiss = { draft.login = null }, modeChanged = {
                     draft.login = null
                     model.refreshCloudWorkspace()
@@ -311,7 +311,7 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
                                     LinearDropdownMenu(expanded, { expanded = false }) {
                                         LinearDropdownItem(model.t("重新登录", "Sign in again"), {
                                             expanded = false
-                                            draft.login = CloudDraft.LoginTarget(agent.engine)
+                                            draft.login = CloudDraft.LoginTarget(agent.engine, reauthorizing = true)
                                         })
                                         LinearDropdownItem(model.t("删除", "Remove"), { expanded = false; remove(agent.engine) },
                                             Modifier.testTag("cloud-remove-${agent.engine.wire}"), danger = true)
@@ -552,7 +552,7 @@ internal class CloudLoginState(private val repo: Repository, private val scope: 
 }
 
 @Composable
-private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCatalog, initialEngine: CloudEngine?,
+private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCatalog, initialEngine: CloudEngine?, reauthorizing: Boolean,
                              dismiss: () -> Unit, modeChanged: () -> Unit, completed: (CloudEngine, CloudCatalog?) -> Unit) {
     val agents = catalog.installed.filterNot { it.loggedIn }
     val state = remember(repo) { CloudLoginState(repo, model.cloudScope) { model.cloudRepository === repo } }
@@ -583,7 +583,7 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
         if (model.foreground) state.poll(::accept, modeChanged, expired)
     }
     LaunchedEffect(catalog, state.session?.pendingId, state.busy, model.foreground) {
-        if (model.foreground && initialEngine == null) state.reconcile(catalog, completed)
+        if (model.foreground && !reauthorizing) state.reconcile(catalog, completed)
     }
     LaunchedEffect(copied) { if (copied) { delay(60_000); clearClip() } }
     fun cancel() { state.close(); dismiss() }

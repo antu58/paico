@@ -108,9 +108,9 @@ internal fun ChatComposer(
     val activeTurn = conversation.activeTurnId?.takeIf { it.isNotBlank() }
     val hasContent = input.isNotBlank() || drafts.any { it.attachment != null || it.deviceFile != null }
     val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
-    val submitting = draft?.submitting == true
+    val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
-    val canSend = hasContent && !submitting && (draft == null || !model.outbox.has(conversation.id)) && !preparing && model.canSendAttachments(conversation.id)
+    val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
     val stopEnabled = activeTurn != null && "stop:$activeTurn" !in model.chatControlsInFlight
     val target = Selection(conversation.botId, conversation.id)
     val focusRequester = remember(target) { FocusRequester() }

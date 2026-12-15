@@ -48,6 +48,67 @@ class UnusedSessionUiTest {
         captureUxScreenshot("unused-$scene")
     }
 
+    @Test fun exactIntentRecoveryAndExplicitRejections() {
+        val preview = PreviewEndpoint(true)
+        val reject = CompletableDeferred<Unit>()
+        val released = CompletableDeferred<Unit>()
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.endsWith("/chat")) {
+                    when (body?.str("message")) {
+                        "setup" -> {
+                            reject.await()
+                            throw ApiFailure(409, json("code" to "CLOUD_AGENT_SETUP_REQUIRED"))
+                        }
+                        "conflict" -> throw ApiFailure(409, json("code" to "SESSION_ID_CONFLICT"))
+                        "lost" -> {
+                            preview.request(path, method, body)
+                            throw java.net.SocketTimeoutException()
+                        }
+                        "cancel" -> throw kotlinx.coroutines.CancellationException()
+                        "same" -> released.await()
+                    }
+                }
+                return preview.request(path, method, body)
+            }
+        }
+        val model = open(endpoint)
+        compose.runOnIdle { model.openNewConversation("secretary") }
+        ready(model) { model.activeSessionDraft != null }
+        val original = model.selection
+        fun send(input: String) {
+            model.updateComposerText(model.selection, input)
+            model.submitComposerText(model.selection, input, false)
+        }
+        compose.runOnIdle {
+            send("setup")
+            model.updateComposerText(original, "later")
+            send("later")
+            assertEquals(1, model.outbox.rows.size)
+            reject.complete(Unit)
+        }
+        ready(model) { model.outbox.rows.isEmpty() }
+        assertEquals("later", model.composerText(original))
+        compose.runOnIdle { send("conflict") }
+        ready(model) { model.selection != original }
+        val next = model.selection
+        assertEquals("conflict", model.composerText(next))
+        compose.runOnIdle { model.clearError(); send("lost") }
+        ready(model) { model.outbox.rows.isEmpty() && model.activeSessionDraft == null }
+        assertEquals(1, model.book.sessions.single { it.id == next.conversation }.messages.count { it.role == "user" })
+        compose.runOnIdle { send("cancel") }
+        ready(model) { model.outbox.rows.singleOrNull()?.failed == true }
+        compose.onNodeWithTag("local-delete").performClick()
+        compose.runOnIdle {
+            assertTrue(model.outbox.rows.isEmpty())
+            send("same")
+            send("same")
+            assertEquals(2, model.outbox.rows.map { it.key }.distinct().size)
+            released.complete(Unit)
+        }
+        ready(model) { model.outbox.rows.isEmpty() && model.book.sessions.single { it.id == next.conversation }.messages.count { it.role == "user" } == 3 }
+    }
+
     @Test fun optimisticSendFailureRetryAndTargetedRefresh() {
         val preview = PreviewEndpoint(true, cloudMode = CloudPreviewMode.Managed)
         val posts = mutableListOf<JsonObject>()

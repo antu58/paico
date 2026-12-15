@@ -574,8 +574,8 @@ private fun Chat(
     val placeholder = activeTurn?.takeIf { it.isNotBlank() && live == null }
         ?.let { Message("assistant", "", "stream-$it", turnId = it) }
     val local = conversation?.let(model::localSends).orEmpty()
-    val messages = remember(conversation?.messages, live, placeholder, local) {
-        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder) + local.map { it.bubble }
+    val messages = remember(conversation?.messages, live, placeholder) {
+        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder)
     }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
@@ -591,7 +591,7 @@ private fun Chat(
         ) linkedWorkerIds += worker.id
     }
     val unlinkedWorkers = workerRows.values.filterNot { it.id in linkedWorkerIds }
-    val bottomIndex = messages.size + unlinkedWorkers.size
+    val bottomIndex = messages.size + unlinkedWorkers.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val searchIndex = searchTarget?.let { target -> messages.indexOfFirst { it.id == target.messageId } } ?: -1
     var followBottom by remember(conversation?.id) { mutableStateOf(searchTarget == null) }
@@ -617,11 +617,11 @@ private fun Chat(
         snapshotFlow { list.canScrollForward }.collect { if (!it && model.searchMessageTarget == null) followBottom = true }
     }
     val latestBottomIndex by rememberUpdatedState(bottomIndex)
-    val latestStreamText by rememberUpdatedState(live?.text)
+    val latestContent by rememberUpdatedState(live?.text to local)
     LaunchedEffect(list, conversation?.id) {
         // A keyboard resize and a burst of stream events can land together.
         // Merge them without restarting the window on every token.
-        snapshotFlow { Triple(latestBottomIndex, latestStreamText, list.layoutInfo.viewportSize) }
+        snapshotFlow { Triple(latestBottomIndex, latestContent, list.layoutInfo.viewportSize) }
             .conflate().collect {
                 delay(100)
                 val lastIndex = latestBottomIndex
@@ -688,7 +688,7 @@ private fun Chat(
             }
             return@Column
         }
-        if (messages.isEmpty() && unlinkedWorkers.isEmpty()) {
+        if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
             EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.weight(1f).testTag("chat-history-empty"))
         } else {
             LazyColumn(
@@ -739,37 +739,8 @@ private fun Chat(
                         }
                         val messageTag = if (highlighted == message.id) "search-message-highlight-${message.id}" else "message-${message.id}"
                         if (user) {
-                            // Skiff Web user bubble: right-aligned soft surface + hairline border.
-                            Column(
-                                Modifier.fillMaxWidth().padding(start = 16.dp),
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                message.source?.label(model.display.english())?.let { src ->
-                                    Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-                                }
-                                Surface(
-                                    shape = LinearTokens.lg,
-                                    color = linear.panel,
-                                    border = if (highlighted == message.id) BorderStroke(1.5.dp, linear.link.copy(alpha = highlightPulse.value))
-                                    else BorderStroke(1.dp, linear.hairline),
-                                    tonalElevation = 0.dp,
-                                    modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(messageTag)
-                                ) {
-                                    Column(
-                                        Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (message.text.isNotBlank()) SharedMarkdown(message.text)
-                                        MessageAttachments(model, conversation.id, message.attachments)
-                                        message.localFiles.forEach { DeviceFileChip(model, it) }
-                                        val turn = local.firstOrNull { it.bubble.id == message.id }
-                                        if (turn != null) LocalSendFooter(model, turn)
-                                        else MessageStatusFooter(model, conversation, message, user = true)
-                                    }
-                                }
-                                MessageTimestamp(message.id, message.createdAt)
-                            }
+                            UserMessageBubble(model, conversation, message, wide,
+                                highlighted = highlighted == message.id, pulse = highlightPulse.value)
                         } else {
                             val workerOnly = message.isWorkerOnly
                             // Pure device activity attaches to the reading flow without a second Pai header.
@@ -852,6 +823,9 @@ private fun Chat(
                         MessageTimestamp("worker-${worker.id}", worker.updated_at)
                     }
                 }
+                items(local, key = { "intent:${it.key}" }) { turn ->
+                    UserMessageBubble(model, conversation, turn.bubble, wide, turn = turn)
+                }
                 item(key = "chat-bottom") { Spacer(Modifier.height(2.dp)) }
             }
         }
@@ -865,6 +839,7 @@ private fun Chat(
                 if (highlighted == messageId) highlighted = null
             }
         }) { interrupt ->
+            followBottom = true
             submitDraft(conversation.id, input, interrupt)
         }
     }
@@ -892,6 +867,40 @@ private fun MessageTimestamp(id: String, value: String) {
     val time = remember(value) { messageTime(value) } ?: return
     Text(time, Modifier.testTag("message-time-$id"), color = linear.weak, maxLines = 1,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
+}
+
+@Composable
+private fun UserMessageBubble(model: AppModel, conversation: Conversation, message: Message, wide: Boolean,
+                              highlighted: Boolean = false, pulse: Float = 1f, turn: LocalSend? = null) {
+    Column(
+        Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 16.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        message.source?.label(model.display.english())?.let { src ->
+            Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+        }
+        Surface(
+            shape = LinearTokens.lg,
+            color = linear.userBubble,
+            border = if (highlighted) BorderStroke(1.5.dp, linear.link.copy(alpha = pulse))
+            else BorderStroke(1.dp, linear.hairline),
+            tonalElevation = 0.dp,
+            modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
+        ) {
+            Column(
+                Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (message.text.isNotBlank()) SharedMarkdown(message.text)
+                MessageAttachments(model, conversation.id, message.attachments)
+                message.localFiles.forEach { DeviceFileChip(model, it) }
+                if (turn != null) LocalSendFooter(model, turn)
+                else MessageStatusFooter(model, conversation, message, user = true)
+            }
+        }
+        MessageTimestamp(message.id, message.createdAt)
+    }
 }
 
 @Composable

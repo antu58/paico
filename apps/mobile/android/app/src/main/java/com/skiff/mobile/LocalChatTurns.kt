@@ -34,8 +34,7 @@ internal data class LocalSend(
             interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files)
     }
 
-    fun restore(currentText: String, currentRevision: Long?) =
-        if (currentText.isEmpty() && revision == currentRevision) text else currentText
+    val submission get() = SubmittedDraft(id, text, revision)
 }
 
 internal data class LocalChatTurns(val rows: List<LocalSend> = emptyList()) {

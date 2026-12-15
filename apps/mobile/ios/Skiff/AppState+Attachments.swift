@@ -84,7 +84,7 @@ extension AppState {
     // One file selection globally, including across tabs, keeps cloud writes sequential.
     func uploadPickedFiles(_ urls: [URL], picked: UploadSelection) async {
         guard !urls.isEmpty, validUpload(picked), attachmentBatch == nil,
-              newChatDraft(for: picked.sessionID)?.submitting != true else { return }
+              !blocksFirstSend(picked.sessionID) else { return }
         let batch = UUID(), sessionID = picked.sessionID
         attachmentBatch = batch
         uploadErrors.removeValue(forKey: sessionID)
@@ -193,7 +193,7 @@ extension AppState {
             if let picked { showUploadError(preferences.message(reason), picked: picked) }
             else { reportActionError(reason) }
         }
-        guard chatConversation(sessionID)?.botID == botID, newChatDraft(for: sessionID)?.submitting != true else { fail(SkiffError.invalidInput); return }
+        guard chatConversation(sessionID)?.botID == botID, !blocksFirstSend(sessionID) else { fail(SkiffError.invalidInput); return }
         let current = drafts(for: sessionID).filter { $0.deviceFile == nil }
         guard current.count + files.count <= 5 else { fail(SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED")); return }
         guard files.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= 20 * 1024 * 1024 }) else { fail(SkiffError.http(413, "ATTACHMENT_TOO_LARGE")); return }

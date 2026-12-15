@@ -833,7 +833,7 @@ struct BotChat: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("取消附件", "Remove attachment"))
-                        .disabled(state.busy || state.newChatDraft(for: selected)?.submitting == true)
+                        .disabled(state.busy || state.blocksFirstSend(selected))
                     }
                     .padding(7)
                     .frame(maxWidth: slot.deviceFile == nil ? 166 : 188)
@@ -934,7 +934,7 @@ struct BotChat: View {
                                 .contentShape(Rectangle())
                         }
                     }
-                    .disabled(state.busy || preparing || state.pickingChatFiles || state.newChatDraft(for: selected)?.submitting == true)
+                    .disabled(state.busy || preparing || state.pickingChatFiles || state.blocksFirstSend(selected))
                     .accessibilityLabel(p.text("添加附件", "Add attachments"))
                     .accessibilityIdentifier("skiff-composer-attachments")
 
@@ -1341,7 +1341,6 @@ struct DeviceFileChip: View {
         }
         .padding(embedded ? 0 : 7)
         .background(embedded ? Color.clear : SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { if !embedded { RoundedRectangle(cornerRadius: 7).strokeBorder(SkiffTheme.line, lineWidth: 1) } }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("skiff-device-file-chip")
     }
@@ -1357,12 +1356,11 @@ struct AttachmentThumbnail: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: size, maxHeight: size)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SkiffTheme.line, lineWidth: 1) }
             } else {
                 Image(systemName: "photo")
                     .frame(width: size, height: min(size, 110))
                     .foregroundStyle(SkiffTheme.muted)
-                    .linearPanel(SkiffTheme.card, radius: 8)
+                    .background(SkiffTheme.card, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .task(id: attachment.id) {
@@ -1417,7 +1415,7 @@ struct AttachmentRow: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .linearPanel(SkiffTheme.canvas, radius: 8)
+                .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .buttonStyle(.plain)

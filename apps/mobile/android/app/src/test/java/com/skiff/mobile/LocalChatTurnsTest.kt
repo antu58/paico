@@ -105,9 +105,9 @@ class LocalChatTurnsTest {
             assertFalse(uncertainAdmission(ApiFailure(409, json("code" to code))))
         }
         val send = turn()
-        assertEquals(send.text, send.restore("", 1))
-        assertEquals("later", send.restore("later", 2))
-        assertEquals("", send.restore("", 2))
+        assertEquals(send.text, send.submission.restore(emptyMap(), 1)[send.id])
+        assertEquals("later", send.submission.restore(mapOf(send.id to "later"), 2)[send.id])
+        assertTrue(send.submission.restore(emptyMap(), 2).isEmpty())
     }
 
     @Test fun executionRetryAndTargetedCatalogUseDedicatedRoutes() = runBlocking {

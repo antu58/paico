@@ -1288,6 +1288,10 @@ final class SkiffTests: XCTestCase {
                 let attempt = lock.withLock { requests.append(fields); return requests.filter { $0["client_message_id"] as? String == key }.count }
                 if text == "conflict" { return (409, MockProtocol.json(["code": "SESSION_ID_CONFLICT"])) }
                 if text == "setup" { return (409, MockProtocol.json(["code": "CLOUD_AGENT_SETUP_REQUIRED"])) }
+                if text == "route" { return (409, MockProtocol.json(["execution_route": ["status": "offline", "message": "offline"]])) }
+                if ["INTENT_CONFLICT", "INTENT_CANCELED"].contains(text) { return (409, MockProtocol.json(["code": text])) }
+                if text == "persisted" { return (503, MockProtocol.json(["session_id": id, "message_id": text, "code": "CLI_NOT_FOUND"])) }
+                if let status = Int(text) { return (status, MockProtocol.json(["error": "unconfirmed"])) }
                 if text == "cancel" { throw URLError(.cancelled) }
                 if text == "timeout" { throw URLError(.timedOut) }
                 if attempt == 1 && text != "lost" { throw URLError(.notConnectedToInternet) }
@@ -1375,7 +1379,7 @@ final class SkiffTests: XCTestCase {
         app.discardSend(second.id)
         await app.retrySend(second.id)
         XCTAssertEqual(requests.count, count)
-        for text in ["cancel", "timeout"] {
+        for text in ["cancel", "timeout", "408", "429", "499", "503"] {
             _ = await app.send(bot: bot, conversation: id, message: text, dispatch: false, agent: nil)
             let failed = try XCTUnwrap(app.localSends.first)
             XCTAssertTrue(failed.failed)
@@ -1395,10 +1399,16 @@ final class SkiffTests: XCTestCase {
         let replacement = try XCTUnwrap(app.newChat(bot.id))
         XCTAssertNotEqual(draft, replacement)
         XCTAssertEqual(app.draftText(for: replacement), "conflict")
-        let index = try XCTUnwrap(app.conversations.firstIndex { $0.id == id })
-        var persisted = ChatMessage(id: "persisted", user: true, content: "failed")
-        persisted.status = "failed"
-        app.conversations[index].messages.append(persisted)
+        for text in ["route", "INTENT_CONFLICT", "INTENT_CANCELED"] {
+            app.setDraftText(text, sessionID: id)
+            _ = await app.send(bot: bot, conversation: id, message: text, dispatch: false, agent: nil)
+            XCTAssertEqual(app.draftText(for: id), text)
+            XCTAssertTrue(app.localSends.isEmpty)
+        }
+        _ = await app.send(bot: bot, conversation: id, message: "persisted", dispatch: false, agent: nil)
+        let persisted = try XCTUnwrap(app.chatConversation(id)?.messages.first { $0.id == "persisted" })
+        XCTAssertEqual(persisted.status, "failed")
+        XCTAssertTrue(app.localSends.isEmpty)
         let posts = requests.count
         _ = await app.retryMessage(sessionID: id, messageID: persisted.id)
         XCTAssertEqual(retryID, persisted.id)

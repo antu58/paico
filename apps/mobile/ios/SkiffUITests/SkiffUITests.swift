@@ -176,6 +176,31 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testSingleAgentRefresh() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        defer { app.terminate() }
+        for (language, theme) in [("en", "dark"), ("zh", "light")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-\(language)", "--preview-\(theme)", "--preview-cloud-managed"]
+            app.launch()
+            let nodes = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
+            XCTAssertTrue(nodes.waitForExistence(timeout: 10))
+            nodes.tap()
+            let cloud = app.buttons["skiff-node-row-cloud"].firstMatch
+            XCTAssertTrue(cloud.waitForExistence(timeout: 8))
+            cloud.tap()
+            let target = app.buttons["cloud-refresh-codex"].firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 8))
+            if !target.isHittable { app.swipeUp() }
+            target.tap()
+            XCTAssertTrue(app.buttons["cloud-refresh-claude"].firstMatch.exists)
+            XCTAssertTrue(target.isHittable)
+            screenshot("SingleAgent-" + theme)
+            app.terminate()
+        }
+    }
+
     @MainActor func testCloudOnboardingAndManagementMatrix() {
         continueAfterFailure = false
         let app = XCUIApplication()

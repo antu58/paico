@@ -152,8 +152,16 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
     }
 
     func loadMessages(_ state: AppState, id: String) async throws {
+        let generation = state.draftGeneration
+        let previous = state.conversations.first { $0.id == id }?.messages
         let result: ItemsPage<ChatMessage> = try await state.repository.get(state.sessionPath(id, suffix: "/messages"))
-        guard let index = state.conversations.firstIndex(where: { $0.id == id }) else { return }
+        guard generation == state.draftGeneration, let index = state.conversations.firstIndex(where: { $0.id == id }) else { return }
+        // A history request started before an admission must not erase its receipt.
+        guard previous == state.conversations[index].messages else {
+            state.requestSync(workspace: true, transfers: false, sessionIDs: [id])
+            if state.activeConversation == id { await state.markConversationRead(id) }
+            return
+        }
         state.conversations[index].messages = result.items
         state.observeAdmissions([state.conversations[index]])
         state.conversations[index].draft_attachments = result.draft_attachments

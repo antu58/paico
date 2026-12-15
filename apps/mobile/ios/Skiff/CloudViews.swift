@@ -50,6 +50,7 @@ struct CloudPanel: View {
     @State private var chat: CloudSelection?
     @State private var exec: CloudSelection?
     @State private var working = false
+    @State private var refreshing: CloudEngine?
     @State private var error: String?
     @State private var login: LoginTarget?
     @State private var confirm: CloudEngine?
@@ -59,6 +60,7 @@ struct CloudPanel: View {
     private struct LoginTarget: Identifiable {
         let id = UUID()
         var engine: CloudEngine?
+        var reauthorizing = false
     }
 
     var body: some View {
@@ -77,7 +79,7 @@ struct CloudPanel: View {
         .sheet(item: $login) { target in
             if let catalog, let account = state.workspace.account?.user_id {
                 CloudLoginSheet(client: state.cloudClient, catalog: catalog,
-                    initialEngine: target.engine, preview: state.preview,
+                    initialEngine: target.engine, reauthorizing: target.reauthorizing, preview: state.preview,
                     canUseClient: { state.workspace.account?.user_id == account },
                     expiredIdentity: { state.cloudSessionExpired() },
                     completed: { engine, next in
@@ -213,7 +215,7 @@ struct CloudPanel: View {
                                     Spacer(minLength: 0)
                                     refreshButton(agent)
                                     Menu {
-                                        Button(p.text("重新登录", "Sign in again")) { login = LoginTarget(engine: agent.engine) }
+                                        Button(p.text("重新登录", "Sign in again")) { login = LoginTarget(engine: agent.engine, reauthorizing: true) }
                                         Button(p.text("删除", "Remove"), role: .destructive) {
                                             if catalog.needsRemoveConfirmation(agent.engine) { confirm = agent.engine }
                                             else { mutate(remove: agent.engine) }
@@ -294,10 +296,16 @@ struct CloudPanel: View {
 
     private func refreshButton(_ agent: CloudAgent, named: Bool = false) -> some View {
         let label = p.text("刷新 \(agent.title)", "Refresh \(agent.title)")
-        return Button(named ? label : p.text("刷新", "Refresh")) { Task { await load(agent.engine) } }
+        return Button { Task { await load(agent.engine) } } label: {
+            Group {
+                if refreshing == agent.engine { ProgressView().controlSize(.small) }
+                else { Text(named ? label : p.text("刷新", "Refresh")) }
+            }
             .font(.footnote.weight(.medium))
-            .buttonStyle(.plain)
             .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+            .buttonStyle(.plain)
             .accessibilityLabel(label)
             .accessibilityIdentifier("cloud-refresh-" + agent.engine.rawValue)
             .disabled(working)
@@ -305,8 +313,8 @@ struct CloudPanel: View {
 
     @MainActor private func load(_ engine: CloudEngine? = nil) async {
         guard !working, let account = state.workspace.account?.user_id else { return }
-        if engine != nil { working = true; mutation += 1; error = nil }
-        defer { if engine != nil { working = false } }
+        if engine != nil { refreshing = engine; working = true; mutation += 1; error = nil }
+        defer { if engine != nil { working = false; refreshing = nil } }
         let version = mutation
         do {
             let next = try await state.cloudClient.cloudAgents(engine: engine)
@@ -605,6 +613,7 @@ private struct CloudLoginSheet: View {
     let client: any CloudClient
     let catalog: CloudCatalog
     let initialEngine: CloudEngine?
+    let reauthorizing: Bool
     let preview: Bool
     let canUseClient: () -> Bool
     let expiredIdentity: () -> Void
@@ -686,7 +695,7 @@ private struct CloudLoginSheet: View {
             if phase == .active { await flow.poll(client: client, usable: canUseClient, accept: accept, modeChanged: modeChanged, expiredIdentity: expiredIdentity) }
         }
         .onChange(of: phase == .active && !flow.busy && catalog.loggedIn.contains { $0.engine == flow.session?.engine }) { _, signedIn in
-            if signedIn && initialEngine == nil && canUseClient() { flow.reconcile(catalog, completed: completed) }
+            if signedIn && !reauthorizing && canUseClient() { flow.reconcile(catalog, completed: completed) }
         }
         .onDisappear { callback = ""; flow.close(client: client, usable: canUseClient) }
     }

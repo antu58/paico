@@ -399,15 +399,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun composerText(target: Selection) = sessionDraft(target)?.text ?: realTextDrafts[target.conversation].orEmpty()
     // Preserve the existing Android saved-state behavior for *real* conversations
     // only. Draft IDs and their text never cross this boundary.
-    internal fun exportRealComposerText(): List<String> = listOf(draftAccountScope, "v2") +
+    internal fun exportRealComposerText(): List<String> = listOf(draftAccountScope, "v3") +
         realTextDrafts.filter { (id, text) -> text.isNotBlank() && book.sessions.any { it.id == id } }.flatMap { (id, text) ->
-            listOf(id, text, "", "")
+            listOf(id, text)
         }
     internal fun importRealComposerText(saved: List<String>) {
         if (saved.firstOrNull() != draftAccountScope) return
-        val keyed = saved.getOrNull(1) == "v2"
-        val width = if (keyed) 4 else 2
-        val restored = saved.drop(if (keyed) 2 else 1).chunked(width).filter { row ->
+        // Legacy v2 rows also carried a single intent key and content signature. Ignore both.
+        val version = saved.getOrNull(1)
+        val width = if (version == "v2") 4 else 2
+        val restored = saved.drop(if (version == "v2" || version == "v3") 2 else 1).chunked(width).filter { row ->
             row.size == width && row[1].isNotBlank() && row[0] !in textRevisions && book.sessions.any { it.id == row[0] }
         }.associate { row ->
             row[0] to row[1]
@@ -1305,7 +1306,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 .sortedWith(compareByDescending<Conversation> { it.latest }.thenBy { it.id })
         } ?: next.sessions
         val projectedSessions = incoming.filterNot { row ->
-            outbox.rows.any { it.first != null && it.id == row.id && !it.matches(row) }
+            workspace.account?.user_id == next.account?.user_id && workspace.account?.subject == next.account?.subject &&
+                outbox.rows.any { it.first != null && it.id == row.id && !it.matches(row) }
         }
         val removedSessions = book.sessions.map { it.id }.toSet() - projectedSessions.map { it.id }.toSet()
         // Removing the last unbound attachment hides an otherwise unused shell.
@@ -2309,7 +2311,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             (sessionDraft(target) != null || book.sessions.any { it.id == session && it.botId == target.bot && it.closedAt.isEmpty() })
         fun fail(message: String) { if (current()) uploadErrors = uploadErrors + (session to message) }
         try {
-            if (uris.isEmpty() || !current() || sessionDraft(target)?.submitting == true) return@launchAction
+            if (uris.isEmpty() || !current() || sessionDraft(target) != null && outbox.has(target.conversation)) return@launchAction
             uploadingSessions = uploadingSessions + session
             uploadErrors = uploadErrors - session
             var shell: Conversation? = null
@@ -2492,6 +2494,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private fun attachmentSession(attachment: Attachment): String? =
         book.sessions.firstOrNull { session -> session.messages.any { message -> message.attachments.any { it.id == attachment.id } } }?.id
+            ?: outbox.rows.firstOrNull { turn -> turn.attachments.any { it.id == attachment.id } }?.id
             ?: attachmentDrafts.entries.firstOrNull { (_, entries) -> entries.any { it.attachment?.id == attachment.id } }?.key
     suspend fun attachmentBytes(attachment: Attachment): ByteArray? {
         if (attachment.deleting) return null
@@ -2602,7 +2605,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (first != null) {
             newSessionDrafts = newSessionDrafts.put(first.copy(submitting = true, clientMessageId = newDraftSessionId(),
                 text = first.text.takeUnless { it == input }.orEmpty()))
-        } else if (realTextDrafts[id] == input) realTextDrafts = realTextDrafts - id
+        } else if (realTextDrafts[id] == input) realTextDrafts = turn.submission.clear(realTextDrafts)
         setDrafts(id, emptyList())
         deliver(turn)
     }
@@ -2622,7 +2625,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun rejectSend(turn: LocalSend, conflict: Boolean) {
         outbox = outbox.finish(turn)
         val draft = sessionDraft(turn.target)
-        val text = turn.restore(composerText(turn.target), textRevisions[turn.id])
+        val text = draft?.text?.ifEmpty { turn.text }.orEmpty()
         val slots = (drafts(turn.id) + turn.slots).distinctBy { it.attachment?.id ?: it.deviceFile?.key ?: it.localId }
         if (draft != null && conflict) {
             val key = draft.key
@@ -2633,7 +2636,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (selection == turn.target) updateSelection(replacement.selection)
         } else {
             if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = text, submitting = false))
-            else if (text.isNotEmpty()) realTextDrafts = realTextDrafts + (turn.id to text)
+            else realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
             setDrafts(turn.id, slots)
         }
     }
@@ -2651,13 +2654,25 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val failure = e as? ApiFailure
             val code = failure?.body?.let { it.str("code").ifBlank { it.str("error") } }
             val stopped = failure?.status == 409 && code == "session was reset or deleted"
-            val saved = failure?.body?.str("message_id").orEmpty()
+            val saved = failure?.body?.takeIf { it.str("session_id").ifBlank { id } == id }?.str("message_id").orEmpty()
             if (uncertainAdmission(e) || saved.isNotBlank() || stopped) {
                 try {
                     kotlinx.coroutines.withTimeout(5_000) { syncWorkspace(repo, requestedSessions = setOf(id), background = true) }
                 } catch (_: Exception) { currentCoroutineContext().ensureActive() }
                 if (repository !== repo || !outbox.owns(turn)) return@launchChat
                 if (saved.isNotBlank() || stopped) {
+                    if (saved.isNotBlank() && !stopped) {
+                        // A persisted failure owns a real message ID even when the read is offline.
+                        // It must use /retry, never replay the original /chat.
+                        val base = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot } ?: sessionDraft(turn.target)?.render()
+                        if (base != null && base.messages.none { it.id == saved }) {
+                            val reason = code?.takeIf { cliHint(it, true) != null } ?: errorText(e)
+                            val failed = turn.bubble.copy(id = saved, status = "failed", error = reason)
+                            val used = base.copy(messages = base.messages + failed)
+                            book = book.copy(sessions = book.sessions.filterNot { it.id == id } + used)
+                            promoteDraft(used)
+                        }
+                    }
                     outbox = outbox.finish(turn)
                     requestWorkspaceSync(sessionIds = setOf(id))
                 } else outbox = outbox.fail(turn)
@@ -2665,7 +2680,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 return@launchChat
             }
             rejectSend(turn, code == "SESSION_ID_CONFLICT")
-            if (CloudCode.from(e) == CloudCode.SetupRequired) { refreshCloudWorkspace(); return@launchChat }
+            if (code == CloudCode.SetupRequired.wire) { refreshCloudWorkspace(); return@launchChat }
             if (failure?.status == 409 && code in setOf("session busy", "session is busy")) return@launchChat
             throw e
         }

@@ -292,7 +292,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
         attachments.forEach { attachment ->
             if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
                 Surface(
-                    shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp,
+                    shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
                     modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth().height(152.dp)
                         .clickable { selected = attachment }
                         .semantics { contentDescription = model.t("预览图片 ", "Preview image ") + attachment.filename }
@@ -302,7 +302,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
             } else {
                 var downloading by remember(attachment.id) { mutableStateOf(false) }
                 Surface(
-                    shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp,
+                    shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
                     modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().clickable(enabled = !downloading) {
                         coroutine.launch {
                             downloading = true
