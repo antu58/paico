@@ -65,6 +65,9 @@ func (a *app) cancelCollaborationHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func collaborationCapability(ctx context.Context, q querier, call callContext) {
+	if call.workspaceMode() == "continuation" {
+		require(liveContinuation(ctx, q, call), 403, "continuation expired")
+	}
 	require(call.Permission == "plain_chat" && (!call.External || call.IM || call.Webhook.ID != "") && call.Project == "" && call.Session != "" && call.Turn != "", 403, "active owner conversation required")
 	if call.Webhook.ID != "" {
 		require(webhookTurnValid(ctx, q, call.Webhook, call.Actor, call.Bot, call.Session, call.Turn, true), 403, "writable webhook turn required")
@@ -108,7 +111,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 			}
 		}
 		a.consumeObservedWorkers(ctx, call, terminal)
-		jsonOut(w, 200, map[string]any{"live_note": handoffInstruction, "items": observed})
+		jsonOut(w, 200, map[string]any{"items": observed})
 	case "list_collaborations":
 		jsonOut(w, 200, map[string]any{"items": collaborationList(ctx, a.db, user, call.Bot, i.str("direction"), i.str("project_code"), i.str("collaboration_id"), i.yes("active_only"))})
 	case "cancel_collaboration":
@@ -170,6 +173,7 @@ func storeTargetedRequest(ctx context.Context, t *sql.Tx, queueID, worker, previ
 }
 
 func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) map[string]any {
+	require(taskWriteAllowed(call), 403, "owner task turn required")
 	require(i["root_origin"] == nil, 403, "协作来源由平台维护")
 	user, to, key := call.Actor.UserID, i.str("to_bot_id"), i.str("collaboration_id")
 	title, body, kind := i.str("title"), i.str("body"), i.str("kind")
@@ -256,7 +260,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				WHERE user_id=$1 AND id=$2 AND from_bot_id=$3 AND origin_session_id=$4 AND to_bot_id=$5 FOR UPDATE`, user, safeID(key), call.Bot, call.Session, to).Scan(&target, &priorProject, &priorDepends, &priorKind, &priorStatus, &priorOrigin, &priorTask)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
-			require(priorOrigin == call.origin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
+			require(priorOrigin == call.downstreamOrigin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
 			require((!directed || target == selected) && kind == priorKind && (project == "" || project == priorProject) && (depends == "" || depends == priorDepends), 409, "follow-up must keep original collaboration route")
 			project = priorProject
 			require(task == "" || task == priorTask, 409, "follow-up must keep original task")
@@ -283,7 +287,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		} else {
 			key = id()
 			root, parent, depth := validateCollaborationParents(ctx, t, user, call.Session, call.Turn, to)
-			origin := call.origin()
+			origin := call.downstreamOrigin()
 			if root == "" {
 				root = key
 			} else {
@@ -327,7 +331,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		receipt.save(ctx, t, key)
 	})
 	a.collaborationDispatcher().signal()
-	return map[string]any{"collaboration": result, "in_flight": inFlight, "next_step": handoffInstruction}
+	return map[string]any{"collaboration": result, "in_flight": inFlight}
 }
 
 func validateCollaborationParents(ctx context.Context, t *sql.Tx, user, session, turn, to string) (root, parent string, depth int) {

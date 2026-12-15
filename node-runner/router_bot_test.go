@@ -57,22 +57,20 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"职责与汇报", "安全与目录洁净", "两层设备记忆", "项目目录与会话整洁", "优先续用原会话", "确认后再纳入", "项目线索带回", "遇阻出确认卡", "对外称设备与任务", "设备名称: \"我的电脑\"", "实际目录路径", "临时目录", "严禁保存任何密钥、令牌或凭据", "设备记忆目录:", "YYYY-MM-DD", "memory/<topic>.md"} {
+	for _, rule := range []string{"设备名称: \"我的电脑\"", "设备记忆目录:", "不读取或泄露凭据", "高危", "device_question", "memory/<topic>.md"} {
 		if !strings.Contains(context, rule) {
 			t.Fatalf("missing Worker rule %q", rule)
 		}
 	}
-	if !strings.Contains(context, "派派协作（PaiCo）的设备后台任务执行器") || !strings.Contains(context, "不是派派（Pai）") || !strings.Contains(context, "派派交办的任务") {
-		t.Fatal("device executor identity is not aligned with PaiCo")
+	if strings.Contains(context, "worker_question") || strings.Contains(context, "不是派派") {
+		t.Fatal("internal role leaked")
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil || string(b) != routerRules {
+		if err != nil || len(b) != 0 {
 			t.Fatalf("%s: %q %v", name, b, err)
 		}
-		if count := strings.Count(string(b), "\n- "); count != 6 {
-			t.Fatalf("%s has %d rules, want six", name, count)
-		}
+
 	}
 	if b, err := os.ReadFile(memory); err != nil || string(b) != saved {
 		t.Fatalf("memory overwritten: %q %v", b, err)
@@ -88,8 +86,8 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		j := protocol.Job{Engine: kind, Task: context + "\n测试任务"}
 		args := arguments(j, engine{}, nil)
-		if !strings.Contains(args[len(args)-1], "PaiCo device background task executor, not a Pai") {
-			t.Fatalf("%s lost PaiCo device executor identity", kind)
+		if strings.Contains(args[len(args)-1], "background task executor") {
+			t.Fatal("duplicate identity")
 		}
 		if !strings.Contains(args[len(args)-1], saved) {
 			t.Fatalf("%s lost shared memory", kind)

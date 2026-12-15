@@ -93,6 +93,7 @@ type callContext struct {
 	Bot, Permission, Project       string
 	Session, Turn, SourceMessageID string
 	TaskID                         string
+	SourceTaskID                   string // Immutable task attached to a trusted continuation.
 	Until                          time.Time
 	Scheduled                      bool
 	Collaboration                  bool

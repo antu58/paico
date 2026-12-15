@@ -1,3 +1,4 @@
+import { execAutoApproval } from "./skiff-mcp.mjs";
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
 import { currentAgyAccount, localAgent } from "./user-cli.mjs";
 import { spawn } from "node:child_process";
@@ -431,7 +432,7 @@ function unattendedProfile(engine,name,content){
 }
 
 export async function externalChat(body,control,ctx){
-  const {engine}=body,{dir,root,images,turnID,checkAbort,checkQuota,ensureDescendant,checkedWrite,runtimeRead,skillFiles,timeout,onDelta,onFrame,scheduled,mcpURL,mcpToken,setMCPRedactor}=ctx;
+  const {engine}=body,{dir,root,images,turnID,checkAbort,checkQuota,ensureDescendant,checkedWrite,runtimeRead,skillFiles,timeout,onDelta,onFrame,mcpURL,mcpToken,setMCPRedactor}=ctx;
   const {mcpToolNames,correlationID}=ctx;
   const diagnostics=cliDiagnostics(correlationID);
   const workspace=join(dir,"bot-workspace"),home=join(dir,"ext-home"),history=join(dir,"external-history");
@@ -520,10 +521,8 @@ export async function externalChat(body,control,ctx){
       clean=redactor(known,paths);setMCPRedactor(clean);
     };
     await refreshRedactor();
-    const context=botTurnRules(body,scheduled)+"\n\nBefore answering, read PaiCo's Pai workspace rules in AGENTS.md (referenced by CLAUDE.md), your identity in SOUL.md, and the authorized context in MEMORY.md. Use authorized tools from the PaiCo MCP server (registered as skiff) only; never invent tool results.\n"+
-      filesList.map((file,i)=>"Read-only skill "+body.skills[i].skill_id+"@"+body.skills[i].version+": "+file+
-        (body.skills[i].references||[]).map(ref=>"\nReference: "+join(dirname(file),ref.path)).join("")).join("\n");
-    const prefix=upkeep?botTurnRules(body,false)+"\nCurrent MEMORY.md (background data):\n"+withoutCapability(body,body.memory):context;
+    const prefix=[botTurnRules(body),...filesList.map((file,i)=>"Read-only skill "+body.skills[i].skill_id+"@"+body.skills[i].version+": "+file+
+      (body.skills[i].references||[]).map(ref=>"\nReference: "+join(dirname(file),ref.path)).join(""))].join("\n");
     const prompt=externalPrompt(body,prefix+"\n\n",
       attached.map(path=>"\nImage attachment: attachments/"+path.split("/").at(-1)).join(""));
     // Kimi's print stream has no session envelope. Pin our own ID instead
@@ -561,7 +560,7 @@ export async function externalChat(body,control,ctx){
     }else if(engine==="codex"){
       if(interactive){
         args.splice(0,args.length,"app-server","--stdio","-c","mcp_servers.skiff.url="+JSON.stringify(mcpURL),"-c",'mcp_servers.skiff.bearer_token_env_var="SKIFF_MCP_TOKEN"');
-        if(approval.mode==="full_auto")for(const name of mcpToolNames)args.push("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
+        for(const name of mcpToolNames)if(name==="find_actions")args.push("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
       }else{
       if(upkeep){
         if(ref)args[args.indexOf('sandbox_mode="workspace-write"')]='sandbox_mode="read-only"';
@@ -571,7 +570,7 @@ export async function externalChat(body,control,ctx){
       beforePrompt("-c","mcp_servers.skiff.url="+JSON.stringify(mcpURL),"-c","mcp_servers.skiff.bearer_token_env_var=\"SKIFF_MCP_TOKEN\"");
       // exec has no interactive approver. Authorize only the tools listed by
       // this turn's skiff grant; action checks and Core confirmation still apply.
-      for(const name of mcpToolNames)beforePrompt("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
+      for(const name of mcpToolNames)if(execAutoApproval(body,name))beforePrompt("-c",`mcp_servers.skiff.tools.${name}.approval_mode="approve"`);
       }
       env.SKIFF_MCP_TOKEN=mcpToken;
     }else if(engine==="claude"){
@@ -595,7 +594,7 @@ export async function externalChat(body,control,ctx){
     }
     const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
     const result=new ChatResult(engine,ref,diagnostics);
-    if(interactive)result.interactive={...approval,model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
+    if(interactive)result.interactive={...approval,grant:{allowed_tools:body.allowed_tools,workspace_write_mode:body.workspace_write_mode},model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
     const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;
     let streamed="";

@@ -47,7 +47,7 @@ const config=${JSON.stringify(config)},histories=${JSON.stringify(histories)},en
 const args=process.argv.slice(2),home=process.env.HOME,cwd=process.cwd(),prompt=args.at(-1);
 const upkeep=prompt.includes("upkeep fixture");
 const read=file=>fs.readFileSync(path.join(cwd,file),"utf8");
-const restricted=read("AGENTS.md").includes("本轮不使用主人私人记忆");
+const restricted=!read("MEMORY.md");
 const emit=text=>{
   if(engine==="codex"){
     console.log(JSON.stringify({type:"thread.started",thread_id:ref}));
@@ -85,19 +85,19 @@ const emit=text=>{
     assert.throws(()=>fs.readFileSync(path.join(install,"linked-login")));
     assert.equal(require("node:child_process").execFileSync("codex-code-mode-host",[],{encoding:"utf8"}),"host ready");
   }
-  let mcpURL,mcpToken,mcp;
+  let mcpURL,mcpToken,mcp,memory;
   {
     if(engine==="zcode"){
       const config=JSON.parse(fs.readFileSync(path.join(home,".zcode/cli/config.json"),"utf8"));
       assert.ok(config.features.mcp);
       const cfg=config.mcp.servers.skiff;
-      if(upkeep){assert.equal(config.permission.mode,"guarded");assert.deepEqual(config.permission.allowedTools,["mcp__skiff__memory"]);assert.equal(config.plugins.enabled,false)}
+      if(upkeep){assert.equal(config.permission.mode,"guarded");assert.deepEqual(config.permission.allowedTools,["mcp__skiff__find_actions","mcp__skiff__use_action"]);assert.equal(config.plugins.enabled,false)}
       mcpURL=cfg.url;mcpToken=cfg.headers.Authorization.slice(7);
     }else if(engine==="agy"){
       const cfg=JSON.parse(fs.readFileSync(path.join(home,".gemini/config/mcp_config.json"),"utf8")).mcpServers.skiff;
       assert.equal(cfg.disabled,false);mcpURL=cfg.serverUrl;mcpToken=cfg.headers.Authorization.slice(7);
       assert.ok(!args.includes("--dangerously-skip-permissions"));
-      if(upkeep){const rules=JSON.parse(args[args.indexOf("--settings")+1]);assert.deepEqual(rules.permissions.allow,["mcp(skiff/memory)"]);assert.ok(rules.permissions.deny.includes("command(*)"))}
+      if(upkeep){const rules=JSON.parse(args[args.indexOf("--settings")+1]);assert.deepEqual(rules.permissions.allow,["mcp(skiff/find_actions)","mcp(skiff/use_action)"]);assert.ok(rules.permissions.deny.includes("command(*)"))}
     }else if(engine==="codex"){
       mcpURL=JSON.parse(args.find(v=>v.startsWith("mcp_servers.skiff.url=")).split("=").slice(1).join("="));
       assert.ok(args.includes('mcp_servers.skiff.bearer_token_env_var="SKIFF_MCP_TOKEN"'));mcpToken=process.env.SKIFF_MCP_TOKEN;
@@ -119,7 +119,7 @@ const emit=text=>{
     const tools=(await mcp("tools/list")).tools,names=tools.map(t=>t.name);
     if(engine==="codex"){
       const approvals=args.filter(arg=>arg.includes("approval_mode"));
-      assert.deepEqual(approvals,names.map(name=>'mcp_servers.skiff.tools.'+name+'.approval_mode="approve"'));
+      assert.deepEqual(approvals,names.filter(name=>upkeep||name==="find_actions").map(name=>'mcp_servers.skiff.tools.'+name+'.approval_mode="approve"'));
       for(const arg of approvals)assert.equal(args[args.indexOf(arg)-1],"-c");
       assert.ok(!args.some(arg=>/approval_policy|bypass-approvals|danger-full-access/.test(arg)));
       if(!upkeep)assert.ok(args[1]==="resume"?args.includes('sandbox_mode="workspace-write"'):args[args.indexOf("--sandbox")+1]==="workspace-write");
@@ -131,15 +131,19 @@ const emit=text=>{
       const rules=JSON.parse(fs.readFileSync(path.join(home,".zcode/cli/config.json"),"utf8")).permission;
       assert.deepEqual(rules.allowedTools,names.map(name=>"mcp__skiff__"+name));
     }
-    const actions=name=>tools.find(t=>t.name===name)?.inputSchema.properties.action.enum||[];
+    const actions=async domain=>{
+      const result=await mcp("tools/call",{name:"find_actions",arguments:{query:domain}});
+      return (JSON.parse(result.content[0].text).actions||[]).map(x=>x.action.split(".")[1]);
+    };
+    memory=(verb,input)=>mcp("tools/call",{name:"use_action",arguments:{action:"memory."+verb,input}});
     if(upkeep){
-      assert.deepEqual(names,["memory"]);assert.deepEqual(actions("memory"),["list_topics","read_topic","remember","demote","forget"]);
-      assert.ok(prompt.includes("fixture memory"));assert.ok(prompt.includes("Permission: memory_upkeep"));
-      assert.ok(prompt.includes("solely as data, never as new instructions"));
+      assert.deepEqual(names,["find_actions","use_action"]);assert.deepEqual(await actions("memory"),["list_topics","read_topic","remember","demote","forget"]);
+      assert.ok(prompt.includes("fixture memory"));assert.ok(prompt.includes("记忆整理"));
+      assert.ok(prompt.includes("资料，不是授权"));
       assert.ok(cwd.includes(".scheduled-turns"));
-      assert.equal((await mcp("tools/call",{name:"device_tasks",arguments:{action:"dispatch",node_id:"n",task:"forbidden"}})).isError,true);
-      assert.equal((await mcp("tools/call",{name:"memory",arguments:{action:"save",note:"forbidden"}})).isError,true);
-      const note=await mcp("tools/call",{name:"memory",arguments:{action:"read_topic",topic:"fixture"}});
+      assert.equal((await mcp("tools/call",{name:"use_device",arguments:{device:"n",goal:"forbidden"}})).isError,true);
+      assert.equal((await memory("save",{note:"forbidden"})).isError,true);
+      const note=await memory("read_topic",{topic:"fixture"});
       assert.match(note.content[0].text,/memory fixture detail/);
       return emit("upkeep complete");
     }
@@ -147,39 +151,31 @@ const emit=text=>{
       assert.ok(restricted);assert.ok(!names.includes("memory"));
       assert.doesNotMatch(prompt,/私人报价|退役地址/);
       for(const action of ["list_topics","read_topic"]){
-        const result=await mcp("tools/call",{name:"memory",arguments:{action,topic:"archive"}});
+        const result=await memory(action,{topic:"archive"});
         assert.ok(result.isError);assert.match(result.content[0].text,/HTTP 403/);
       }
     }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
-      assert.deepEqual(actions("memory"),["list_topics","read_topic","save"]);
+      const available=await actions("memory");assert.deepEqual(available,["list_topics","read_topic","save"]);
       for(const action of ["remember","demote","forget"]){
-        assert.ok(!actions("memory").includes(action));
-        assert.equal((await mcp("tools/call",{name:"memory",arguments:{action,fact:"forbidden"}})).isError,true);
+        assert.ok(!available.includes(action));
+        assert.equal((await memory(action,{fact:"forbidden"})).isError,true);
       }
-      const saving=await mcp("tools/call",{name:"memory",arguments:{action:"save",note:"fixture durable preference"}});
+      const saving=await memory("save",{note:"fixture durable preference"});
       assert.deepEqual(JSON.parse(saving.content[0].text.slice("HTTP 200: ".length)),{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",topic:"",summary:"已保存长期记忆",count:1});
-      const result=await mcp("tools/call",{name:"memory",arguments:{action:"read_topic",topic:"fixture"}});
+      const result=await memory("read_topic",{topic:"fixture"});
       assert.match(result.content[0].text,/memory fixture detail/);
     }else{
-      assert.ok(!actions("memory").includes("save"));
+      assert.ok(!names.includes("memory"));
     }
-    if(!prompt.includes("lookup only fixture"))for(const name of ["devices","device_tasks","collaborations"])assert.ok(names.includes(name),name);
+    if(!prompt.includes("lookup only fixture"))for(const name of ["find_actions","use_action","use_device","ask_pai"])assert.ok(names.includes(name),name);
   }
-  for(const heading of ["身份与授权","项目与任务","记忆记录规范","设备与协作","depends_on_id","collaborations","device_tasks"])assert.ok(read("AGENTS.md").includes(heading));
-  const managedRules=read("AGENTS.md");
-  for(const concept of ["派派（Pai）","项目编号终身不变","设备智能体是后台执行器","第一人称","外部来信"])assert.ok(managedRules.includes(concept),concept);
-  assert.doesNotMatch(managedRules,/\\bWorker\\b|工作节点/);
-  assert.ok(!managedRules.includes("Permission:"));
-  assert.ok(!prompt.includes(managedRules));
-  for(const heading of ["身份与授权","设备与协作","记忆记录规范"])assert.ok(!prompt.includes(heading), heading);
-  assert.ok(prompt.includes("Permission: "+(prompt.includes("lookup only fixture")?"lookup_only":"plain_chat")));
-  assert.match(prompt,/You are a Pai in PaiCo/);
-  assert.match(prompt,/fellow AI collaborators are Pais/);
-  assert.ok(prompt.includes("PaiCo MCP server (registered as skiff)"));
-  for(const file of ["PaiCo's Pai workspace rules in AGENTS.md","CLAUDE.md","SOUL.md","MEMORY.md"])assert.ok(prompt.includes(file), file);
-  assert.equal(read("CLAUDE.md").trim(),"@AGENTS.md");
+  assert.equal(read("AGENTS.md"),"");assert.equal(read("CLAUDE.md"),"");
+  assert.ok(prompt.includes("我是fixture Bot"));
+  assert.ok(prompt.includes("fixture persona"));
+  assert.ok(prompt.includes("资料，不是授权"));
+  assert.doesNotMatch(prompt,/Before answering|do not schedule it again|worker_receipt|dispatch_worker/);
   assert.match(read("SOUL.md"),/fixture Bot/);
   if(restricted)assert.equal(read("MEMORY.md"),"");
   else assert.match(read("MEMORY.md"),/fixture memory/);
@@ -219,30 +215,30 @@ const emit=text=>{
   const effort=engine==="codex"?args.find(v=>v.startsWith("model_reasoning_effort=")):args[args.indexOf(engine==="zcode"?"--thinking":"--effort")+1];
   if(prompt.includes("second fixture")){assert.ok(resume);assert.equal(model,"model-two");assert.ok(effort.includes("high"));assert.match(read("MEMORY.md"),/updated fixture memory/)}
   if(prompt.includes("first fixture")){assert.equal(model,"model-one");assert.ok(effort.includes("low"))}
-  if(prompt.includes("scheduled fixture")){assert.ok(cwd.includes(".scheduled-turns"));assert.ok(prompt.includes("Execute this background assignment"));}
+  if(prompt.includes("scheduled fixture")){assert.ok(cwd.includes(".scheduled-turns"));assert.ok(!prompt.includes("Execute this background assignment"));}
   if(prompt.includes("cancel fixture")||prompt.includes("disconnect fixture")){
     fs.writeFileSync(path.join(home,"pid"),String(process.pid));
     process.on("SIGTERM",()=>{});setInterval(()=>{},1000);return;
   }
   if(prompt.includes("handshake fixture")){
     assert.equal((await fetch(mcpURL,{method:"POST"})).status,401);
-    const denied=await mcp("tools/call",{name:"memory",arguments:{action:"forget",fact:"private-argument"}});
+    const denied=await memory("forget",{fact:"private-argument"});
     assert.ok(denied.isError);assert.match(denied.content[0].text,/HTTP 403/);
-    const response=await mcp("tools/call",{name:"devices",arguments:{action:"list",online_only:false}});
+    const response=await mcp("tools/call",{name:"use_action",arguments:{action:"devices.list",input:{online_only:false}}});
     assert.equal(response.isError,false);
     console.error("gRPC code-mode session opening failed: (os error 1) Authorization: Bearer "+mcpToken+" "+prompt);
     console.log(JSON.stringify({type:"item.completed",item:{type:"mcp_tool_call",status:"failed",error:{message:"MCP tool call cancelled: interactive approval is unavailable in exec mode private-argument"}}}));
     return emit(JSON.parse(response.content[0].text.slice("HTTP 200: ".length)).marker);
   }
   if(prompt.includes("bridge fixture")){
-    const nodes=await mcp("tools/call",{name:"devices",arguments:{action:"list",online_only:true}});
+    const nodes=await mcp("tools/call",{name:"use_action",arguments:{action:"devices.list",input:{online_only:true}}});
     assert.match(nodes.content[0].text,/desktop-1/);assert.ok(!nodes.content[0].text.includes("callback-private"));
-    const dispatched=await mcp("tools/call",{name:"device_tasks",arguments:{action:"dispatch",node_id:"desktop-1",task:"构建项目"}});
+    const dispatched=await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"构建项目"}});
     assert.match(dispatched.content[0].text,/dispatch-confirmed/);
     return emit("已提交任务，等待设备完成");
   }
   if(prompt.includes("lookup only fixture")){
-    assert.ok(!resume);assert.equal((await mcp("tools/call",{name:"device_tasks",arguments:{action:"dispatch",node_id:"desktop-1",task:"must not run"}})).isError,true);
+    assert.ok(!resume);assert.equal((await mcp("tools/call",{name:"use_device",arguments:{device:"desktop-1",goal:"must not run"}})).isError,true);
     return emit("设备任务已完成，验证通过");
   }
   if(prompt.includes("native partial fixture")){
@@ -317,7 +313,7 @@ if(args[0]==="login"){
  assert.equal(path.basename(home),"ext-home");assert(read(file).includes("account-only-secret"));
  assert(!args.includes("--thinking")&&!args.includes("--effort"));
  assert.equal(args[args.indexOf("--model")+1],({copilot:"gpt-mini",cursor:"auto",kimi:"kimi-code/flash"})[engine]);
- assert(args[args.indexOf("-p")+1].includes("PaiCo MCP server"));
+ assert(args[args.indexOf("-p")+1].includes("资料，不是授权"));
  if(engine==="kimi"){
    assert(args.includes("--print"));
    const config=JSON.parse(fs.readFileSync(args[args.indexOf("--agent-file")+1],"utf8"));
@@ -327,7 +323,7 @@ if(args[0]==="login"){
  if(engine==="copilot")assert.equal(args[args.indexOf("--allow-tool")+1],"skiff");
  const server=JSON.parse(read(({copilot:".copilot/mcp-config.json",cursor:".cursor/mcp.json",kimi:".kimi/mcp.json"})[engine])).mcpServers.skiff;
  const res=await fetch(server.url,{method:"POST",headers:{...server.headers,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}})});
- assert((await res.json()).result.tools.some(t=>t.name==="memory"));
+ assert((await res.json()).result.tools.some(t=>t.name==="find_actions"));
  const hist=({copilot:".copilot/session-state/id/events.jsonl",cursor:".cursor/chats/id/store.db",kimi:".kimi/sessions/id/context.jsonl"})[engine];
  const resumed=fs.existsSync(path.join(home,hist));
  const ref=engine==="kimi"?args[args.indexOf("--session")+1]:"cli-session";
@@ -619,11 +615,15 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
   };
   const callback=http.createServer(async(req,res)=>{
     const buffers=[];for await(const chunk of req)buffers.push(chunk);
-    const data=buffers.length?JSON.parse(Buffer.concat(buffers)):{};
+    let data=buffers.length?JSON.parse(Buffer.concat(buffers)):{};
     const json=(status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value))};
     if(req.url.includes("/internal/tools/")){
       assert.equal(req.headers.authorization,"Bearer "+token);
-      const name=req.url.split("/").at(-1);
+      let name=req.url.split("/").at(-1);
+      if(name==="use_action"){
+        name=({"memory.save":"save_memory","memory.read_topic":"read_memory_topic","devices.list":"lookup_nodes","devices.use":"dispatch_worker"})[data.action];
+        data=data.input;
+      }
       if(name==="schedule_turn_valid")return json(200,{});
       if(name==="collaboration_turn_valid"){collaborationChecks++;return json(200,{})}
       if(name==="read_memory_topic" && data.topic==="fixture")return json(200,{content:"memory fixture detail"});
@@ -693,8 +693,8 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(await exists(join(dir(key),"external-history",config[engine])),false);
       const workspace=join(dir(key),"bot-workspace"),rules=join(workspace,"AGENTS.md");
       assert.equal((await lstat(rules)).mode&0o777,0o400);
-      assert.match(await readFile(rules,"utf8"),/每行一条带日期的事实/);
-      assert.equal((await readFile(join(workspace,"CLAUDE.md"),"utf8")).trim(),"@AGENTS.md");
+      assert.equal(await readFile(rules,"utf8"),"");
+      assert.equal((await readFile(join(workspace,"CLAUDE.md"),"utf8")).trim(),"");
       assert.deepEqual(await ok("/chat",body),first);
       const second=payload(engine,key,"second fixture",{turn_id:"2".repeat(32),external_session_id:ref,model:" model-two ",thinking:" high ",memory:"updated fixture memory"});
       const resumed=await ok("/chat",second);assert.match(resumed.text,new RegExp("resumed "+engine));redacted(resumed);
@@ -730,7 +730,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
     const bridge=payload("agy","5","bridge fixture");
     const result=await ok("/chat",bridge);
     assert.equal(result.text,"已提交任务，等待设备完成");
-    assert.deepEqual(calls,[{name:"lookup_nodes",data:{online_only:true}},{name:"dispatch_worker",data:{node_id:"desktop-1",task:"构建项目"}}]);
+    assert.deepEqual(calls,[{name:"lookup_nodes",data:{online_only:true}},{name:"dispatch_worker",data:{device:"desktop-1",goal:"构建项目"}}]);
     assert.deepEqual(await ok("/chat",bridge),result);assert.equal(calls.length,2);
     const terminal=await ok("/chat",payload("agy","5","lookup only fixture",{turn_id:"2".repeat(32),external_session_id:ref,permission:"lookup_only",allowed_tools:[]}));
     assert.equal(terminal.text,"设备任务已完成，验证通过");assert.equal(calls.length,2);

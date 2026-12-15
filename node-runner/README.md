@@ -2,7 +2,7 @@
 
 可执行设备的后台任务（内部 Worker） 使用本机配置好的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`）承接派派派发的任务。支持 macOS、Linux 和 Windows 基础适配。
 
-- 自动维护 `state_dir/router-bot/`（每轮原子刷新六条执行规则 `AGENTS.md` 与 `CLAUDE.md`，持久保留两层设备记忆，切换引擎共用）；
+- 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
 - 直接依赖操作系统原生目录权限执行任务（不要求手工配置目录白名单；保护根目录 `/`、节点 `state_dir` 和凭据）；显式目标先经安全校验，本机 Codex/Agy 自动对齐已有原生项目主目录；
 - 逐个校验 Skill 版本和哈希。外部 CLI 从当轮提示读取只读缓存路径。用户工作目录中不创建技能链接。执行器在当前授权范围内完成任务并汇总结果；
 - 遇真实的操作系统权限不足（`Operation not permitted` / `EACCES` / `Permission denied` / `Read-only file system`）或需人工决策时，通过固定结构化 `worker_question` 挂起并直通原会话弹卡片，收到 `worker_resume`/`worker_cancel` 后直接续跑或取消；内置文件护栏拒绝不视为系统权限不足，不触发权限卡片；
@@ -46,7 +46,7 @@ SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config 
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
 
-云电脑在独立目录暂存作业，发布时才获取账户写入租约并按实际净增量复核配额。终态文本或代码块中的有效 `worker_question` 转为待确认；明确缺少命令执行能力时报告失败。权限提示只显示可确认的工作区相对位置，未知位置不推断为根目录。
+云电脑在独立目录暂存作业，发布时才获取账户写入租约并按实际净增量复核配额。终态文本或代码块中的有效 `device_question`（兼容 `worker_question`）转为待确认；明确缺少命令执行能力时报告失败。权限提示只显示可确认的工作区相对位置，未知位置不推断为根目录。
 
 ## 本机 Codex/Agy 原生项目归属
 

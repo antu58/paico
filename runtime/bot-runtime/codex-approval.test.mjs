@@ -8,8 +8,50 @@ import { realpath, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { approvalConfig } from "./codex-approval.mjs";
+import { approvalConfig, codexSession } from "./codex-approval.mjs";
+import { execAutoApproval } from "./skiff-mcp.mjs";
+import { PassThrough } from "node:stream";
 import { externalChat } from "./external-chat.mjs";
+
+test("Codex never preapproves an unknown or ungranted write, even in full_auto",async t=>{
+  const grant={allowed_tools:["delete_skill","list_project_tasks"]};
+  assert.equal(execAutoApproval(grant,"use_action"),false);
+  assert.equal(execAutoApproval({allowed_tools:["unknown"]},"use_action"),false);
+  assert.equal(execAutoApproval({allowed_tools:["read_memory_index"]},"use_action"),true);
+  const calls=[];
+  const server=createServer(async(req,res)=>{
+    let body="";
+    for await(const chunk of req)body+=chunk;
+    calls.push(JSON.parse(body));
+    res.end('{"status":"denied"}');
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  t.after(()=>{server.close();server.closeAllConnections()});
+  for(const mode of ["prompt","full_auto"]){
+    const child={stdin:new PassThrough()},messages=[];
+    child.stdin.on("data",b=>messages.push(JSON.parse(b)));
+    const session=codexSession({mode,seconds:2,grant,callback:"http://127.0.0.1:"+server.address().port},{reference(){}},child,()=>assert.fail());
+    const send=session.onMessage;
+    send({id:1,result:{}});send({id:2,result:{thread:{id:"t"}}});send({id:3,result:{turn:{id:"r"}}});
+    const scope={threadId:"t",turnId:"r"};
+    const start=(action,input)=>send({method:"item/started",params:{...scope,item:{type:"mcpToolCall",id:"x",server:"skiff",tool:"use_action",arguments:{action,input}}}});
+    const request=(id,itemId="x")=>send({method:"mcpServer/elicitation/request",id,params:{...scope,itemId,mode:"form",serverName:"skiff",requestedSchema:{type:"object",properties:{}}}});
+    for(const [action,input] of [["unknown",{}],["skills.delete",{skill_id:"id",extra:true}],["skills.mount",{skill_id:"id"}]]){
+      start(action,input);request(40);assert.equal(messages.at(-1).error.code,-32602);
+    }
+    start("skills.delete",{skill_id:"id"});request(41,"unbound");assert.ok(messages.at(-1).error);
+    request(42);
+    for(let i=0;i<100&&!messages.some(m=>m.id===42);i++)await delay(10);
+    assert.equal(messages.at(-1).result.action,mode==="prompt"?"decline":"accept");
+    request(43);assert.ok(messages.at(-1).error);
+    if(mode==="full_auto"){
+      send({method:"mcpServer/elicitation/request",id:44,params:{...scope,mode:"form",serverName:"other",requestedSchema:{type:"object",properties:{}}}});
+      assert.equal(messages.at(-1).error.code,-32602);
+    }
+    session.close();
+  }
+  assert.deepEqual(calls,[{operation:"tool",target:"skiff",action:"skills.delete",timeout_seconds:2}]);
+});
 
 // The real app-server 0.177.4 v2 request/response envelopes, with no login or model.
 function fixture(scenario){return `#!/usr/bin/env node

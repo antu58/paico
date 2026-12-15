@@ -653,6 +653,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	// worker admission checks once more immediately before sending.
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		recheckWorkspaceTurn(ctx, t)
 		if im, ok := ctx.Value(imDispatchContextKey{}).(callContext); ok {
 			collaborationCapability(ctx, t, im)
 		}

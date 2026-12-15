@@ -22,13 +22,22 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	require(taskWriteAllowed(call), 403, "owner turn required")
 	ctx := r.Context()
 	i := readInputLimit(w, r, 2048)
-	scheduleFields(i, "operation", "target", "timeout_seconds")
+	scheduleFields(i, "operation", "target", "timeout_seconds", "action")
 	op := i.str("operation")
 	label := map[string]string{"command": "执行命令", "file": "修改文件", "permissions": "扩大访问权限", "tool": "调用外部工具"}[op]
 	require(label != "", 400, "invalid operation")
 	target := i.str("target")
 	targetLabel := map[string]string{"workspace": "当前工作区", "network": "网络资源", "external": "外部服务", "skiff": "派派协作工具"}[target]
 	require(targetLabel != "", 400, "invalid target")
+	if target == "skiff" {
+		action := i.raw("action")
+		spec, known := actionCatalog[action]
+		require(op == "tool" && known, 400, "specific action required")
+		a.authorizeTool(ctx, call, spec.Backend)
+		targetLabel += " · " + spec.Label
+	} else {
+		require(i["action"] == nil, 400, "invalid action target")
+	}
 	seconds := 150
 	if _, found := i["timeout_seconds"]; found {
 		require(json.Unmarshal(i["timeout_seconds"], &seconds) == nil && seconds >= 1 && seconds <= 180, 400, "invalid timeout")
@@ -45,6 +54,12 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	engine := firstConfigured(externalAgentNames[call.ChatEngine], "智能体")
 	summary := engine + " 请求" + label + " · " + targetLabel
 	card := map[string]any{"kind": "agent-approval", "title": "权限申请", "description": summary, "engine_name": engine, "approval_id": approval, "operation": op, "target": target, "expires_at": deadline.UTC(), "options": []string{"allow", "deny"}}
+	if target == "skiff" {
+		action := i.raw("action")
+		card["action_key"] = action
+		card["action_label"] = actionCatalog[action].Label
+		card["action_label_en"] = actionCatalog[action].LabelEN
+	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)

@@ -567,43 +567,61 @@ func (m *memoryEdit) forget(fact, replacement, topic, archive string, del bool) 
 
 func isMemoryTool(tool string) bool {
 	switch tool {
-	case "save_memory", "remember_fact", "forget_fact", "demote_fact", "list_memory_topics", "read_memory_topic":
+	case "save_memory", "remember_fact", "forget_fact", "demote_fact", "list_memory_topics", "read_memory_topic", "read_memory_index":
 		return true
 	}
 	return false
 }
 
-// Worker receipts are background continuations, not direct workspace writes.
-// Bind the receipt to its claimed turn and the exact owner input that issued
-// dispatch_worker. Owner-root forwarded/collaborative work in a mixed
-// session cannot borrow an unrelated owner message as proof.
+// The active, same-account queue entry is the authorization. Optional dispatch
+// evidence refines success conditions; it isn't a second capability.
 func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (point memorySavePoint, ok bool) {
-	if call.Permission != "plain_chat" || call.origin() != originOwner || call.External || call.IM || call.Project != "" || call.Webhook.ID != "" || call.Webhook.Permission != "" {
+	if call.Permission != "plain_chat" || call.workspaceMode() == "none" {
 		return
 	}
 	var err error
-	if call.Collaboration && call.Scheduled && call.AllowOwnerWorkerMemorySave {
-		err = q.QueryRowContext(ctx, `SELECT q.id,CASE WHEN src.content ~ $5 THEN coalesce((
-				SELECT prior.content FROM session_messages prior WHERE prior.session_id=s.id AND prior.role='user'
-				AND prior.status='sent' AND (prior.created_at,prior.id)<(src.created_at,src.id)
-				AND prior.queue_input @> '{"owner_workbench":true}' AND NOT (prior.queue_input ? 'source') AND NOT prior.webhook_origin
-				AND prior.content !~ $5 ORDER BY prior.created_at DESC,prior.id DESC LIMIT 1
-			),src.content) ELSE src.content END,latest.content,q.body,w.status
-			FROM bot_sessions s JOIN bot_collaboration_turns q ON (q.user_id,q.session_id,q.turn_id)=(s.user_id,s.id,s.active_turn_id)
-			JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(s.user_id,s.bot_id,s.id,q.worker_id)
-			JOIN session_intent_receipts r ON (r.user_id,r.bot_id,r.session_id,r.result_id)=(w.user_id,w.bot_id,w.session_id,w.id)
-			JOIN session_messages src ON src.session_id=s.id AND r.scope='tool:'||src.id
-			JOIN LATERAL (SELECT m.content FROM session_messages m WHERE m.session_id=s.id AND m.role='user' AND m.status='sent'
-			AND m.queue_input @> '{"owner_workbench":true}' AND NOT (m.queue_input ? 'source') AND NOT m.webhook_origin
-			ORDER BY m.created_at DESC,m.id DESC LIMIT 1) latest ON true
-			WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.status='running' AND s.deleting_at IS NULL
-			AND s.source_bot_id IS NULL AND s.collaboration_id IS NULL AND s.connector_kind IS NULL AND q.kind='worker_receipt' AND q.collaboration_id IS NULL
-			AND w.collaboration_id IS NULL AND w.root_origin='owner_workbench' AND src.role='user' AND src.status='sent'
-			AND src.queue_input @> '{"owner_workbench":true}' AND NOT (src.queue_input ? 'source') AND NOT src.webhook_origin`,
-			call.Actor.UserID, call.Bot, call.Session, call.Turn, retryOnlyDispatch).Scan(&point.SourceMessageID, &point.DispatchOwnerExcerpt, &point.OwnerExcerpt, &point.DeviceExcerpt, &point.WorkerStatus)
+	if liveContinuation(ctx, q, call) {
+		point.SourceMessageID = call.SourceMessageID
+		if !call.AllowOwnerWorkerMemorySave {
+			if call.Scheduled && !call.Collaboration {
+				err = q.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE session_id=$1 AND id=$2 AND turn_id=$3 AND role='user'`, call.Session, call.SourceMessageID, call.Turn).Scan(&point.OwnerExcerpt)
+			}
+			return point, point.SourceMessageID != "" && err == nil
+		}
+		var deviceID, dispatchTurn string
+		err = q.QueryRowContext(ctx, `SELECT j.id,w.id,j.body,w.status,coalesce((
+			SELECT m.queue_input->>'activity_turn_id' FROM session_messages m WHERE m.id=w.message_id AND m.session_id=w.session_id
+		),'') FROM bot_collaboration_turns j
+   JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(j.user_id,$2,j.session_id,j.worker_id)
+   WHERE j.user_id=$1 AND j.session_id=$3 AND j.turn_id=$4 AND j.kind='worker_receipt' AND w.root_origin='owner_workbench'`,
+			call.Actor.UserID, call.Bot, call.Session, call.Turn).Scan(&point.SourceMessageID, &deviceID, &point.DeviceExcerpt, &point.WorkerStatus, &dispatchTurn)
+		if err == sql.ErrNoRows {
+			return point, false
+		}
+		must(err)
+		// Keep the exact initiating input when available (including retry-only
+		// dispatches), never require an unrelated later owner message to exist.
+		var denied bool
+		must(q.QueryRowContext(ctx, `SELECT coalesce((SELECT content FROM session_messages WHERE session_id=$1 AND role='user'
+     AND status='sent' AND queue_input @> '{"owner_workbench":true}' AND NOT (queue_input ? 'source') AND NOT webhook_origin
+     ORDER BY created_at DESC,id DESC LIMIT 1),''),coalesce((
+    SELECT CASE WHEN m.content ~ $3 THEN coalesce((SELECT prev.content FROM session_messages prev
+     WHERE prev.session_id=$1 AND prev.role='user' AND prev.status='sent' AND (prev.created_at,prev.id)<(m.created_at,m.id)
+     AND prev.queue_input @> '{"owner_workbench":true}' AND NOT(prev.queue_input ? 'source') AND NOT prev.webhook_origin
+     AND prev.content !~ $3 ORDER BY prev.created_at DESC,prev.id DESC LIMIT 1),m.content) ELSE m.content END
+    FROM session_messages m
+    WHERE m.session_id=$1 AND m.role='user' AND NOT m.webhook_origin
+      AND (m.turn_id=nullif($4,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
+      AND (m.queue_input @> '{"owner_workbench":true}' OR m.queue_input->'source'->>'kind'='schedule') LIMIT 1),''),
+    EXISTS(SELECT FROM session_messages m WHERE m.session_id=$1 AND m.role='user'
+      AND (m.turn_id=nullif($4,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
+      AND (m.webhook_origin OR m.queue_input ? 'source' AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')))`,
+			call.Session, deviceID, retryOnlyDispatch, dispatchTurn).Scan(&point.OwnerExcerpt, &point.DispatchOwnerExcerpt, &denied))
+		if denied {
+			return point, false
+		}
 		point.WorkerReceipt = true
-		// Evaluate the full trusted dispatch, before redaction and excerpt limits.
-		point.RequiresSuccess = receiptSuccessCondition.MatchString(point.DispatchOwnerExcerpt)
+		point.RequiresSuccess = receiptSuccessCondition.MatchString(firstConfigured(point.DispatchOwnerExcerpt, point.OwnerExcerpt))
 	} else if call.workspaceMode() == "direct" && searchOwnerTurn(ctx, q, call) {
 		err = q.QueryRowContext(ctx, `SELECT m.id,m.content,coalesce((SELECT reply.content FROM session_messages reply
 			WHERE reply.session_id=m.session_id AND reply.reply_to_message_id=m.id AND reply.turn_id=m.turn_id AND reply.role='assistant'
@@ -636,7 +654,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		userLock(ctx, t, user)
 		var ok bool
 		point, ok = ownerMemoryEvidence(ctx, t, call)
-		require(ok && a.owner(ctx, t, call.Actor), 403, "仅主人工作台直接对话或其设备回执可提交个人记忆")
+		require(ok && a.owner(ctx, t, call.Actor), 403, "仅主人可信工作流可提交个人记忆")
 		point.SessionID, point.TurnID, point.Action = call.Session, call.Turn, "remember"
 		require(memoryUpkeepConfig().enabled && exists(ctx, t, `SELECT 1 FROM users WHERE id=$1 AND memory_upkeep_enabled`, user), 403, "个人记忆后台整理已关闭")
 		scheduleFields(i, "note", "action", "topic", "previous")
@@ -661,8 +679,8 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			_, volume := archiveOrder(point.Topic)
 			require(volume == 0, 400, "归档卷只读")
 		}
-		if point.WorkerReceipt {
-			require(point.Action == "remember", 403, "设备回执仅可追加记忆")
+		if call.workspaceMode() == "continuation" {
+			require(point.Action == "remember", 403, "延续轮仅可追加记忆")
 			require(a.receiptSafeText(point.Note) == point.Note, 400, "设备资料含凭据，请仅提交事实")
 			point.DeviceExcerpt = clipMemoryBytes(a.memoryRuntimeText(a.receiptSafeText(point.DeviceExcerpt), token), 2048)
 			point.DispatchOwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.DispatchOwnerExcerpt, token)), 2048)
@@ -856,6 +874,12 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 			require(a.safeMemoryText(topic, token) == topic, 400, "主题名不能包含凭据")
 		}
 		switch tool {
+		case "read_memory_index":
+			scheduleFields(i)
+			core := loadMemoryFile(root, "MEMORY.md", 0)
+			require(core.exists, 409, "核心记忆文件缺失")
+			result = map[string]any{"path": "MEMORY.md", "content": projectHotMemory(root, parsePersonalIndex(core.body)), "topics": memoryTopics(topics)}
+			return
 		case "list_memory_topics":
 			scheduleFields(i)
 			result = memoryTopics(topics)

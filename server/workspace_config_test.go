@@ -178,6 +178,12 @@ func TestWorkspaceRootOriginMultiHop(t *testing.T) {
 			skill := id()
 			f.a.createSkill(f.ctx, f.p, skill, input{"name": jsonString("fixture"), "content": jsonString("rules")})
 			workspaceCapability(f, f.sender, origin, "direct", false)
+			if origin != originOwner {
+				f.send(f.sender, f.bots[1], nil, 403)
+				f.tool(f.sender, "forward_to_session", map[string]any{"message": "no"}, 403)
+				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM items WHERE user_id=$1)", f.p.UserID)
+				return
+			}
 			root := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
 			if root["root_origin"] != origin {
 				t.Fatal(root)
@@ -196,7 +202,7 @@ func TestWorkspaceRootOriginMultiHop(t *testing.T) {
 				wantMode := "none"
 				mountStatus := 403
 				if origin == originOwner {
-					wantMode, mountStatus = "self_skills", 200
+					wantMode, mountStatus = "continuation", 200
 				}
 				if call.workspaceMode() != wantMode {
 					t.Fatal(call)
@@ -206,7 +212,7 @@ func TestWorkspaceRootOriginMultiHop(t *testing.T) {
 				f.a.callsMu.Unlock()
 				f.tool(token, "mount_skill", map[string]any{"skill_id": skill}, mountStatus)
 				f.tool(token, "mount_skill", map[string]any{"skill_id": skill, "bot_id": f.bots[0]}, 403)
-				for _, tool := range []string{"update_self_profile", "delete_skill", "update_skill", "create_project_group", "update_project", "install_recommended_skill", "rename_device", "set_device_defaults", "disable_device_agent", "rename_session", "close_session", "create_schedule", "update_project_node_relation"} {
+				for _, tool := range []string{"update_self_profile", "delete_skill", "update_skill", "create_project_group", "install_recommended_skill", "rename_device", "set_device_defaults", "disable_device_agent", "rename_session", "close_session", "create_schedule", "update_project_node_relation"} {
 					f.tool(token, tool, map[string]any{}, 403)
 				}
 				if origin == originOwner {

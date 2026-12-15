@@ -28,6 +28,25 @@ func profileSoul(name, summary, old string) string {
 		"\n若下方的工作方式与这里的名称或自我介绍冲突，以这里的最新名称和自我介绍为准。\n" + profileEnd + old
 }
 
+// Compact only exact product defaults. Custom Markdown (even if the
+// structured profile changed) remains byte-for-byte in the model view.
+func profileNotes(name, summary, soul string) string {
+	body := strings.TrimPrefix(soul, profileSoul(name, summary, ""))
+	for _, zh := range []bool{true, false} {
+		seed := newAccountProfile(zh)
+		if summary == seed.summary {
+			summary = ""
+		}
+		if body == "\n"+seed.persona+"\n" {
+			body = ""
+		}
+	}
+	if summary != "" {
+		return memoryQuoted(summary) + "\n" + body
+	}
+	return body
+}
+
 // Caller holds userLock. Projected context is a transactional companion to
 // the row; atomic replacement and rollback preserve user-authored content.
 func (a *app) syncSoulProfile(ctx context.Context, t *sql.Tx, user, bot string, replacePersona bool) (string, string, string, int64) {

@@ -301,7 +301,7 @@ func TestIMAdmissionScope(t *testing.T) {
 	}
 }
 
-func TestIMCrossSessionWorkerTools(t *testing.T) {
+func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 	for _, kind := range []string{"feishu", "wechat"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newIMFixture(t)
@@ -325,16 +325,16 @@ func TestIMCrossSessionWorkerTools(t *testing.T) {
 				if in["external"] != true || in["im_connector"] != true || r.URL.Path != "/scheduled-chat" {
 					t.Errorf("missing external turn flags or route: %v %s", in, r.URL.Path)
 				}
-				for _, tool := range []string{"list_workers", "inspect_worker_progress", "cancel_worker"} {
+				for _, tool := range []string{"list_workers", "inspect_worker_progress", "cancel_worker", "dispatch_worker", "send_to_bot", "read_memory_index", "save_memory", "mount_skill"} {
 					req := httptest.NewRequest("POST", "/internal/tools/"+tool, strings.NewReader(string(mustJSON(map[string]string{"worker_id": worker, "session_id": manual}))))
 					req.Header.Set("Authorization", "Bearer "+token)
 					result := httptest.NewRecorder()
 					f.a.handler().ServeHTTP(result, req)
-					if result.Code != 200 || !strings.Contains(result.Body.String(), worker) {
+					if result.Code != 403 {
 						t.Errorf("%s: %d %s", tool, result.Code, result.Body)
 					}
 				}
-				jsonOut(out, 200, map[string]string{"text": "已查到并取消工作台任务。"})
+				jsonOut(out, 200, map[string]string{"text": "请在工作台确认。"})
 			}))
 			defer server.Close()
 			f.a.runtimeURL = server.URL
@@ -345,8 +345,8 @@ func TestIMCrossSessionWorkerTools(t *testing.T) {
 			if !strings.Contains(prompt, worker) || !strings.Contains(prompt, collab) {
 				t.Fatal("model did not receive this member’s in-flight work", prompt)
 			}
-			if !exists(f.ctx, f.a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='canceled'", worker, manual) {
-				t.Fatal("workbench task still running")
+			if !exists(f.ctx, f.a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running'", worker, manual) {
+				t.Fatal("external request affected workbench task")
 			}
 			req := httptest.NewRequest("POST", "/internal/tools/list_workers", strings.NewReader("{}"))
 			req.Header.Set("Authorization", "Bearer "+token)

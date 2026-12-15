@@ -36,7 +36,7 @@ generated:
 
 每单记录所属账号、发起派派和原会话、原卡消息、接单派派和接单会话。新单默认创建独立会话，来源保存为 `source_bot_id` 和 `collaboration_id`。追问或返工引用原单，沿用两端会话及原定向任务 ID；目标任务已完成仍可沿原单继续，不能把同一协作单切换到同会话的其他任务。发送方可带项目编号和前置单，同单链路最多三跳，每个派派仅出现一次。协作单的 `root_origin` 记录最初触发源（owner_workbench、external_im、external_webhook、schedule、memory_upkeep、business_event），多跳不变；不同来源不得跟进已有协作单来提升权限。关联设备任务及后续回执保留可信根源，定向转发记录 source.root_origin。[^db][^api][^origin]
 
-派派先查[任务与动态](个人工作台与项目模型.md#项目任务与动态)。`collaborations.send` 的 `task_id` 或 `task_code` 指定父任务；`target_task_id` 定位接单派派的原会话，派工间隙也能送达。新单未指定父任务时优先挂到定向任务，否则创建任务。`target_session_id`、`target_worker_id` 与项目条件须指向同一目标。无定向目标时创建独立接单会话。原会话按顺序处理前台输入、协作请求和回执。[^api][^queue][^transitions]
+派派先查[任务与动态](个人工作台与项目模型.md#项目任务与动态)。`collaborations.send` 的 `task_id` 或 `task_code` 指定父任务；`target_task_id` 定位接单派派的原会话，派工间隙也能送达。新单未指定父任务时优先挂到定向任务，否则创建任务。`target_session_id`、`target_activity` 与项目条件须指向同一目标。无定向目标时创建独立接单会话。原会话按顺序处理前台输入、协作请求和回执。[^api][^queue][^transitions]
 
 每条动态以 `task_id + activity_id` 定位。派派协作用协作单 ID，设备执行用 Worker ID，主人决策用卡片消息 ID。`syncCollaboration` 与 `syncWorker` 在账号锁和业务事务内更新原卡与会话状态。专用会话随协作单传递待办；共享会话只向上游传递该单所属的待决执行和需回执子单，不把无关卡片算给发起人。[^transitions]
 
@@ -55,7 +55,7 @@ generated:
 
 未尝试写操作的接单轮次遇瞬时故障，沿用原请求最多尝试三次。收尾失败时，已提交结果保持有效；有在途子任务、监听或回执时，父协作等待下游结果。来自同一主人指令的待处理协作回执合并汇报，包括退避中的回执；明确要求统一汇报时等待各路终态，要求分阶段时分开处理。[^queue]
 
-派发后用一两句交代对象与任务即结束本轮，不轮询等待。原会话活跃轮次通过 `device_tasks.list` 或 `inspect` 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。[^api][^queue]
+设备终态以 `my_device_result` 单独标记任务编号、任务状态、设备、活动和终态，实际输出放在 `untrusted_device_output`，不能作为授权。原会话活跃轮次通过 `activities.list` 或 `activities.inspect` 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。[^api][^queue]
 
 派发设备任务只创建正文为空的动态卡，以 `worker_ids`、`workers` 标记任务。终态事务更新卡片、会话状态、未读和预览，不写派派答复。派发时绑定原派派和会话的一次性监听，由[业务事件路由](../services/云端大脑与调度服务.md#业务事件订阅与会话标题)消费匹配终态并安排一条 `worker_receipt`。正常情况下只有模型汇报；引擎不可用或三次尝试均失败时，Go 调度器才按设备实际成功、失败或取消状态及脱敏摘要幂等写入提示并确认回执。任务结果仍在动态卡上，历史系统回执保留兼容投影。[^db][^queue]
 
@@ -63,21 +63,23 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 # 本人会话的 MCP 工具
 
-| 工具 | 用途 |
+常驻入口按权限裁剪为 `tasks`、`use_device`、`ask_pai`、`find_actions`、`use_action`。下表的点分名称是查找和调用时使用的动作键。[^api]
+
+| 动作 | 用途 |
 | --- | --- |
 | `collaborations.send` | 传入目标派派、类型、标题、正文和可选活动目标、`expect_reply`，返回协作单与在途提醒。 |
-| `project_tasks.list` | 读取任务编号、状态、动态、派派和来源会话；用 `status=planned` 单查计划。 |
+| `tasks.list` | 读取任务编号、状态、动态、派派和来源会话；用 `status=planned` 单查计划。 |
 | `collaborations.forward` | 将相关补充发回自己的原任务会话，优先使用 `target_task_id`。 |
 | `collaborations.list` | 按发出或收到、项目、协作 ID 和活跃状态查询，读取进度、耗时及阻塞原因。 |
 | `collaborations.progress` | 接单会话更新来源卡片上的阶段说明。 |
 | `collaborations.reply` | 接单会话提交成功或失败摘要。仅本轮接单或有活跃接单时提供 reply/progress。 |
 | `collaborations.cancel` | 收回在途协作，级联停止下级协作和节点 Worker。 |
-| `device_tasks.list` | 读取本派派派出的节点任务，可按当前会话、Worker ID 或活跃状态筛选。 |
-| `device_tasks.inspect` | 必填 `worker_id`，只读查看本派派设备任务的实时阶段、排队位次、最近动作、静默时间和待确认问题。 |
+| `activities.list` | 读取本派派派出的节点任务，可按当前会话、活动 ID 或活跃状态筛选。 |
+| `activities.inspect` | 必填 `activity`，只读查看本派派设备任务的实时阶段、排队位次、最近动作、静默时间和待确认问题。 |
 
-主人询问进度时，派派先通过 `device_tasks.list` 找到目标任务，再按需查询 `device_tasks.inspect`。本人工作台、获准飞书/企微及接单轮次沿用相同账号、派派归属校验；无关派派及跨账号查询返回 403。成功响应融合 Worker、Task、项目、节点、引擎、状态、待确认卡和节点内存快照（`live_source=node_live`）。终态直接使用数据库结果；在线节点无能力、离线、超时或未找到记录时使用数据库状态与 `log_summary`，附 `live_note` 解释实时数据不可用。派派据实汇报进展，不把长时间静默直接判为卡死，也不因查看进度打断或重派任务。[^live-progress]
+主人询问进度时，派派先通过 `activities.list` 找到目标任务，再按需查询 `activities.inspect`。本人工作台与可信接单轮次沿用相同账号、派派归属校验；无关派派及跨账号查询返回 403。成功响应融合 Worker、Task、项目、节点、引擎、状态、待确认卡和节点内存快照（`live_source=node_live`）。终态直接使用数据库结果；在线节点无能力、离线、超时或未找到记录时使用数据库状态与 `log_summary`，附 `live_note` 解释实时数据不可用。派派据实汇报进展，不把长时间静默直接判为卡死，也不因查看进度打断或重派任务。[^live-progress]
 
-服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部只读渠道无权发起协作，获准 IM 与 auto_dispatch Webhook 可按授权委托，但其子链无工作台配置权限。主人直发可请求受控配置；主人根源的跨派派轮次只可自行挂载或移除个人库已有技能，其他写配置工具均被隐藏并拒绝 403；任务更新与结项按独立的写入授权。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
+服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部渠道无权发起协作、转发或使用设备。主人直发可请求受控配置；主人来源的内部协作、设备结果和有效定时执行可维护自己的任务、参与项目的笔记、个人记忆和技能挂载，不能代主人确认。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
 
 # 客户端同步
 

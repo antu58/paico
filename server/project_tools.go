@@ -56,7 +56,7 @@ func (a *app) createProjectTool(ctx context.Context, p actor, bot string, i inpu
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		recheckWorkspaceTurn(ctx, t)
-		require(!exists(ctx, t, "SELECT 1 FROM projects WHERE user_id=$1 AND lower(trim(name))=lower(trim($2))", p.UserID, data.Name), 409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 已有同名项目，请先查询项目编号并用 projects(action=propose_relation) 让用户确认")
+		require(!exists(ctx, t, "SELECT 1 FROM projects WHERE user_id=$1 AND lower(trim(name))=lower(trim($2))", p.UserID, data.Name), 409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 已有同名项目，请先查询项目编号并用 projects.propose_relation 让用户确认")
 		if code := i.str("group_code"); code != "" {
 			must(t.QueryRowContext(ctx, "SELECT id FROM project_groups WHERE user_id=$1 AND code=$2", p.UserID, strings.ToUpper(code)).Scan(&data.GroupID))
 		}
@@ -83,7 +83,7 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 	// chat must use the persisted confirmation card, and external connectors
 	// cannot confirm on behalf of the owner.
 	if i.yes("link_self") || len(idList(i, "link_bot_ids")) > 0 || len(idList(i, "unlink_bot_ids")) > 0 {
-		fail(409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 请用 projects(action=propose_relation)，由用户在会话卡片确认加入或离开项目；外部连接器请前往个人工作台确认。")
+		fail(409, "PROJECT_RELATION_CONFIRMATION_REQUIRED: 请用 projects.propose_relation，由用户在会话卡片确认加入或离开项目；外部连接器请前往个人工作台确认。")
 	}
 
 	tx(ctx, a.db, func(t *sql.Tx) {

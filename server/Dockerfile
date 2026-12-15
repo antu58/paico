@@ -6,6 +6,7 @@ ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=$GOPROXY
 RUN go mod download
 COPY server/ server/
+COPY runtime/bot-runtime/actions/ runtime/bot-runtime/actions/
 COPY packages/ packages/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/skiff-server ./server
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/skiff-notification ./server/cmd/skiff-notification

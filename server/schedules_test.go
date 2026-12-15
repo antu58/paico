@@ -198,6 +198,18 @@ func TestSchedulesPostgres(t *testing.T) {
 		if s.Content == "fail" && failTurns.Load() {
 			return chatModelReply{}, errors.New("fixture model unavailable")
 		}
+		if !taskCodePattern.MatchString(s.taskCode) || !exists(ctx, db, `SELECT FROM items i JOIN session_messages m ON m.id=$6
+   WHERE i.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND i.source_turn_id=$4 AND i.code=$5 AND i.status='doing'
+   AND m.queue_input->'source'->>'task_id'=i.id AND m.queue_input->'source'->>'schedule_id'=$7`, s.UserID, s.ExecutorBotID, session, turn, s.taskCode, msg, s.ID) {
+			t.Error("schedule did not bind the executor task")
+		}
+		call := callContext{Actor: actor, Permission: "plain_chat", Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Scheduled: true}
+		tx(ctx, db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &call) })
+		if !taskWriteAllowed(call) || call.TaskID == "" {
+			t.Error("untrusted schedule")
+			return chatModelReply{}, errors.New("no task")
+		}
+		a.updateTaskTool(ctx, call, input{"task_code": mustJSON(s.taskCode), "status": mustJSON("done")})
 		return chatModelReply{Text: "执行成功：" + s.Content}, nil
 	}
 	checkCode(tool(token, "create_schedule", map[string]any{"schedule_kind": "interval", "interval_seconds": 43199, "content": "short"}, 400), "SCHEDULE_INTERVAL_TOO_SHORT")
@@ -477,6 +489,19 @@ func TestSchedulesPostgres(t *testing.T) {
 	call("DELETE", "/api/v1/schedules/"+failure.ID, "deleteSchedule", p, "", nil, 204)
 	if exists(ctx, db, `SELECT 1 FROM user_notifications WHERE user_id=$1 AND resource_id=$2 AND status='pending'`, p.UserID, failure.ID) {
 		t.Fatal("deletion left pending notification")
+	}
+	// A failed run remains actionable even after its rule is deleted.
+	call("DELETE", "/api/v1/bots/"+creator, "delete_bots", p, "", nil, 409)
+	var pending []struct{ ID, Status string }
+	must(json.Unmarshal(many(ctx, db, "SELECT id,status FROM items WHERE user_id=$1 AND status IN "+taskActive, p.UserID), &pending))
+	if len(pending) < 6 {
+		t.Fatal("missing failed scheduled tasks", pending)
+	}
+	for _, task := range pending {
+		if task.Status != "needs-you" {
+			t.Fatal("stranded scheduled task", task)
+		}
+		call("POST", "/api/v1/tasks/"+task.ID+"/cancel", "cancelTask", p, "", map[string]any{}, 200)
 	}
 	exec(ctx, db, `UPDATE bots SET name='小秘书新名' WHERE user_id=$1 AND id=$2`, p.UserID, creator)
 	exec(ctx, db, `UPDATE bots SET name='经理新名' WHERE user_id=$1 AND id=$2`, p.UserID, executor)

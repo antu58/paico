@@ -47,6 +47,7 @@ func loadScheduleConfig() scheduleConfig {
 }
 
 type scheduledTask struct {
+	taskCode            string     // execution-only; never persisted on the recurring rule
 	UserID              string     `json:"user_id"`
 	ID                  string     `json:"id"`
 	CreatorBotID        *string    `json:"creator_bot_id"`
@@ -396,6 +397,17 @@ type scheduleJob struct {
 	retry bool
 }
 
+func scheduleTurn(s scheduledTask) string {
+	return digest(s.UserID + ":" + s.ID + ":" + s.RunningAt.UTC().Format(time.RFC3339Nano))[:32]
+}
+
+// Only touch the task recorded for this occurrence, not other work in the same session.
+func interruptedSchedule(ctx context.Context, t *sql.Tx, user, turn string) {
+	exec(ctx, t, `UPDATE items i SET status='needs-you' FROM session_messages m
+	WHERE i.user_id=$1 AND i.status='doing' AND i.session_id=m.session_id AND m.turn_id=$2 AND m.role='user'
+	AND m.queue_input->'source'->>'kind'='schedule' AND i.id=m.queue_input->'source'->>'task_id'`, user, turn)
+}
+
 func (a *app) recoverRunningSchedules(ctx context.Context) {
 	d := a.scheduler()
 	var candidates []scheduleCandidate
@@ -407,6 +419,7 @@ func (a *app) recoverRunningSchedules(ctx context.Context) {
 			if s.RunningAt == nil {
 				return
 			}
+			interruptedSchedule(ctx, t, s.UserID, scheduleTurn(s))
 			next := s.NextRunAt
 			if s.Enabled && next == nil {
 				if s.Kind == "once" {
@@ -599,9 +612,17 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 	var name, persona, messageID string
 	var target cloudChatTarget
 	var externalID string
+	var targetErr error
 	d.app.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, s.UserID)
-		require(exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, s.UserID, s.ID, s.RunningAt), 404, "schedule removed")
+		// The account lock and stable message key fence both concurrent and late replays.
+		claimTurn := scheduleTurn(s)
+		messageID = digest("schedule:" + claimTurn)[:32]
+		if !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, s.UserID, s.ID, s.RunningAt) ||
+			exists(ctx, t, "SELECT FROM session_messages WHERE id=$1", messageID) {
+			onTransactionCommit(t, func() { deferred = true })
+			return
+		}
 		must(t.QueryRowContext(ctx, `SELECT subject FROM users WHERE id=$1`, s.UserID).Scan(&p.Subject))
 		p.UserID, p.Expires = s.UserID, time.Now().Add(11*time.Minute)
 		must(t.QueryRowContext(ctx, `SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, s.UserID, s.ExecutorBotID).Scan(&name, &persona))
@@ -627,20 +648,43 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		}
 		state := lockCloudChatSession(ctx, t, p, session)
 		require(state.Status == "idle", 409, "Session busy or awaiting confirmation")
-		var err error
-		target, err = d.app.resolveCloudChatTarget(ctx, t, p.UserID, session, true)
-		must(err)
+		// Even engine admission failures need a visible task and a retryable result.
+		target, targetErr = d.app.resolveCloudChatTarget(ctx, t, p.UserID, session, true)
 		externalID = target.ExternalSessionID
-		turn, messageID = id(), id()
+		turn = claimTurn
 		res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET status='running',chat_engine=COALESCE(chat_engine,$4),active_turn_id=$2,last_message_at=now(),last_message_preview=$3,updated_at=now()
 			WHERE id=$1 AND status='idle' AND deleting_at IS NULL AND NOT skiff_session_pending(id)`, session, turn, textPreview(s.Content, 160), target.Engine)
 		must(err)
 		n, err := res.RowsAffected()
 		must(err)
 		require(n == 1, 409, "Session busy or awaiting confirmation")
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input,created_at) VALUES($1,$2,'user',$3,'sending',$4,'{"source":{"kind":"schedule","root_origin":"schedule"}}'::jsonb,clock_timestamp())`, messageID, session, s.Content, turn)
+		var task string
+		// A bounded retry of a failed one-off is still the same occurrence.
+		if s.Kind == "once" && s.LastRunStatus == "failed" {
+			err := t.QueryRowContext(ctx, `SELECT i.id FROM items i JOIN session_messages m ON i.session_id=m.session_id
+			AND i.id=m.queue_input->'source'->>'task_id' WHERE i.user_id=$1 AND i.session_id=$2 AND i.bot_id=$3
+			AND m.queue_input->'source'->>'schedule_id'=$4 AND i.status='needs-you' AND m.content=$5
+			ORDER BY m.created_at DESC LIMIT 1 FOR UPDATE OF i`, s.UserID, session, s.ExecutorBotID, s.ID, s.Content).Scan(&task)
+			mustUnlessNoRows(err)
+		}
+		if task != "" {
+			changed(ctx, t, "UPDATE items SET status='doing',source_turn_id=$2 WHERE id=$1", task, turn)
+		} else {
+			task = d.app.insertTask(ctx, t, s.UserID, "", s.ExecutorBotID, session, "doing", input{
+				"title": mustJSON("定时 · " + textPreview(s.Content, 100)), "description": mustJSON(s.Content),
+			})
+		}
+		must(t.QueryRowContext(ctx, "SELECT code FROM items WHERE user_id=$1 AND id=$2", s.UserID, task).Scan(&s.taskCode))
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input,created_at)
+   VALUES($1,$2,'user',$3,'sending',$4,jsonb_build_object('source',jsonb_build_object('kind','schedule','root_origin','schedule',
+   'schedule_id',$5::text,'task_id',$6::text,'claim',$7::timestamptz::text)),clock_timestamp())`, messageID, session, s.Content, turn, s.ID, task, s.RunningAt)
 	})
 	if deferred {
+		return
+	}
+	if targetErr != nil {
+		category = failureClass(targetErr)
+		reason = chatFailureReason(targetErr, truncate(targetErr.Error(), 500))
 		return
 	}
 	var err error
@@ -678,6 +722,7 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 		userLock(ctx, t, j.task.UserID)
 		notificationLock(ctx, t, j.task.UserID)
 		if session != "" && turn != "" {
+
 			stored := finishPlainChatMessageTx(ctx, t, p, session, turn, replyID, reply, success, chatFailureReason(category, ""))
 			if stored {
 				streamStatus = "completed"
@@ -687,6 +732,9 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 			if success && !stored {
 				success = false
 				reason = "Session was deleted or reset"
+			}
+			if !success {
+				interruptedSchedule(ctx, t, p.UserID, turn)
 			}
 		}
 		if !exists(ctx, t, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND running_at=$3`, j.task.UserID, j.task.ID, j.task.RunningAt) {
@@ -699,7 +747,16 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 		next := s.NextRunAt
 		failures := s.ConsecutiveFailures
 		lastStatus := "failed"
-		if success {
+		stopped := exists(ctx, t, `SELECT FROM session_messages m JOIN items i ON i.user_id=$1 AND i.id=m.queue_input->'source'->>'task_id'
+    WHERE m.session_id=$2 AND m.turn_id=$3 AND m.role='user' AND i.status='canceled'`, s.UserID, session, turn)
+		if stopped {
+			reason = "本次定时任务已取消"
+			if s.Kind == "once" {
+				status = "paused"
+				enabled = false
+				next = nil
+			}
+		} else if success {
 			failures = 0
 			reason = ""
 			lastStatus = "succeeded"
@@ -744,5 +801,5 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 
 func (a *app) executeScheduledModel(ctx context.Context, s scheduledTask, p actor, session, turn, messageID, name, persona string, target cloudChatTarget, externalID string) (chatModelReply, error) {
 	a.checkQuota(ctx, a.db, s.UserID, int64(len(s.Content)))
-	return a.invokePlainChatModel(ctx, p, s.ExecutorBotID, session, turn, messageID, name, persona, s.Content, target, externalID, nil, true)
+	return a.invokePlainChatModel(ctx, p, s.ExecutorBotID, session, turn, messageID, name, persona, string(mustJSON(map[string]string{"event": "scheduled_task", "task": s.taskCode, "status": "doing"}))+"\n"+s.Content, target, externalID, nil, true)
 }

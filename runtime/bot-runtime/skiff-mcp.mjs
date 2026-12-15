@@ -4,157 +4,176 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { redactor } from "./cloud-agents.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
 
-// Each action names one fixed Core endpoint and only the fields it accepts.
-// Core independently validates inputs and authorizes the operation in its transaction.
+import catalog from "./actions/catalog.json" with {type:"json"};
+
 const S={type:"string"}, B={type:"boolean"};
-const text=(minLength,maxLength)=>({type:"string",...(minLength?{minLength}:{}),...(maxLength?{maxLength}:{})});
 const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
-const fields=(strings="",extra={})=>({...Object.fromEntries(strings.split(" ").filter(Boolean).map(k=>[k,S])),...extra});
-const op=(backend,strings="",extra={},required=[])=>({backend,properties:fields(strings,extra),required});
-const target="target_session_id target_worker_id target_task_id";
-const memoryRead=["list_memory_topics","read_memory_topic"];
+const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
-const scheduleTiming={cron_expr:text(0,256),interval_seconds:{type:"integer",minimum:1},run_at:S,timezone:S,schedule_kind:choice("cron","interval","once"),content:text(1,4000)};
-const scope=choice("bot","worker","both");
-const events={event_type:choice("device.joined","device.offline","device.online"),filters:object({device_types:{type:"array",items:choice("desktop","server","ios","android","cloud")},node_ids:{type:"array",items:S}}),instruction:text(0,4000),enabled:B};
-const domains={
-  memory:["save writes immediately: saved, noop or rejected. Use previous for exact fact updates; topic updates replace the whole topic.",{
-    list_topics:op("list_memory_topics"),read_topic:op("read_memory_topic","topic",{},["topic"]),
-    save:op("save_memory","",{save_action:{...choice("remember","update","forget"),default:"remember"},note:text(1,400),previous:text(1,400),topic:{type:"string",pattern:"^[a-z0-9][a-z0-9_-]{0,47}$"}},["note"]),
-    remember:op("remember_fact","fact topic detail save_id",{replace_topic:B},["fact"]),
-    demote:op("demote_fact","fact topic save_id",{facts:{type:"array",items:S,minItems:1},keep_pointer:B},["topic"]),
-    forget:op("forget_fact","fact replacement topic save_id",{delete_topic:B,archive_to:choice("archive")}),
-  }],
-  devices:["Find devices and their engines; identify devices by name or alias.",{
-    list:op("lookup_nodes","project_id",{online_only:B}),list_agents:op("list_agents"),
-    rename:op("rename_device","node_id alias",{},["node_id","alias"]),set_defaults:op("set_device_defaults","node_id default_worker_engine engine model thinking",{},["node_id"]),
-    disable_agent:op("disable_device_agent","node_id engine",{},["node_id","engine"]),
-  }],
-  device_tasks:["Dispatch with task_id or task_code, then name the device and work in 1–2 sentences and end this turn. Never poll; completion is delivered automatically.",{
-    dispatch:op("dispatch_worker","task project_code project_id task_title task_description task_id task_code node_id local_path",{},["task"]),
-    list:op("list_workers","session_id worker_id",{active_only:B}),inspect:op("inspect_worker_progress","worker_id",{},["worker_id"]),cancel:op("cancel_worker","worker_id",{},["worker_id"]),
-  }],
-  projects:["Find shared projects, propose joining or leaving for owner confirmation, or append new locations with append_context_note.",{
-    list:op("lookup_projects","query code"),list_nodes:op("list_project_node_relations","project_code",{},["project_code"]),
-    create:op("create_project","name description context_note group_code relation_description",{link_self:B},["name"]),
-    update:op("update_project","code project_id name description context_note relation_description",{append_context_note:B}),
-    propose_relation:op("propose_project_relation","code name description context_note relation_description",{relation_action:choice("link_existing","create_and_link","unlink"),remember_skipped_location:B},["relation_action"]),
-    create_group:op("create_project_group","name description context_note",{},["name"]),move_to_group:op("move_project_to_group","project_code group_code",{},["project_code"]),
-    set_node_note:op("update_project_node_relation","project_code node_id relation_description",{},["project_code","node_id","relation_description"]),
-  }],
-  project_tasks:["Permanent code T-001. Create planned to queue or doing (default) to work. Update by task_code or task_id. List active by default; all includes history.",{
-    list:op("list_project_tasks","project_code project_id bot_id session_id task_id task_code",{status:{...choice("","active","planned","in_progress","all","done","canceled"),default:"active"},current_session_only:B}),
-    create:op("create_project_task","project_code title description summary",{status:choice("planned","doing")},["title"]),
-    update:op("update_project_task","task_id task_code title description summary project_code",{unlink_project:B,status:choice("planned","todo","doing","needs-you","blocked","done","canceled")}),
-  }],
-  pais:["Find Pais by role or project, or manage your profile. Only Ella can create a Pai.",{
-    list:op("lookup_bots","query role",{scope:choice("project","project_group","global")}),
-    update_self:op("update_self_profile","persona avatar",{name:text(1,60),summary:text(0,120)}),
-    create:op("create_pai","persona avatar role_type project_id",{name:text(1,60),summary:text(1,120)},["name","summary","persona"]),
-  }],
-  collaborations:["Ask or delegate (task_id or task_code), then name the Pai and work in 1–2 sentences and end this turn. Never poll; requested replies arrive automatically.",{
-    send:op("send_to_bot","to_bot_id title body project_code depends_on_id collaboration_id task_id task_code "+target,{kind:choice("ask","delegate"),expect_reply:B},["kind","title","body"]),
-    forward:op("forward_to_session",target+" project_code message summary"),
-    list:op("list_collaborations","project_code collaboration_id",{direction:choice("sent","received","all"),active_only:B}),
-    cancel:op("cancel_collaboration","collaboration_id",{},["collaboration_id"]),reply:op("reply_collaboration","collaboration_id summary",{status:choice("completed","failed")},["collaboration_id","status","summary"]),
-    progress:op("update_collaboration_progress","collaboration_id",{progress_note:text(1,240)},["collaboration_id","progress_note"]),
-  }],
-  schedules:["List reminders and scheduled work; run_at is a future RFC3339 timestamp.",{
-    list:op("list_schedules","executor_bot_id",{include_completed:B}),create:op("create_schedule","executor_bot_id executor_bot_name",scheduleTiming,["schedule_kind","content"]),
-    update:op("update_schedule","schedule_id",{...scheduleTiming,enabled:B},["schedule_id"]),delete:op("delete_schedule","schedule_id",{},["schedule_id"]),
-  }],
-  event_subscriptions:["Manage subscriptions to device events.",{
-    list:op("list_event_subscriptions"),create:op("create_event_subscription","",events,["event_type"]),update:op("update_event_subscription","subscription_id",events,["subscription_id"]),delete:op("delete_event_subscription","subscription_id",{},["subscription_id"]),
-  }],
-  skills:["Find, mount or manage skills in the owner's library.",{
-    list_mounted:op("list_skills"),list_recommended:op("list_recommended_skills","query"),list_library:op("list_skill_library","query"),
-    mount:op("mount_skill","skill_id",{},["skill_id"]),unmount:op("unmount_skill","skill_id",{},["skill_id"]),
-    install_recommended:op("install_recommended_skill","recommended_skill_id slug name",{scope,mount_self:B}),
-    create:op("create_skill","name description content",{scope},["name","content"]),update:op("update_skill","skill_id name description content",{scope},["skill_id"]),delete:op("delete_skill","skill_id",{},["skill_id"]),
-  }],
-  sessions:["Rename or close your conversation.",{rename:op("rename_session","session_id title",{},["title"]),close:op("close_session","session_id")}],
-  connectors:["List enabled destinations or send an owner-requested message.",{list:op("list_connectors"),send:op("send_connector_message","connector_id session_id",{text:text(1,8000)},["connector_id","text"])}],
-};
-const singles={
-  search_workspace:["Search redacted workspace messages, conversations and projects.",op("search_workspace","bot_id",{query:text(1,200),scope:choice("all","messages","sessions","projects"),limit:{type:"integer",minimum:1,maximum:10}},["query"])],
-  webhook_needs_attention:["Flag this webhook conversation for owner review.",op("webhook_needs_attention")],
-  update_session_title:["Refine the title of an eligible source conversation.",op("update_session_title","session_id",{title:text(1,60)},["session_id","title"])],
-  update_item:["Update an authorized item.",op("update_item","item_id decision",{status:choice("todo","doing","needs-you","done","blocked")},["item_id","status"])],
-};
+const taskStatus=catalog["tasks.list"].properties.status;
+const taskActions=["list","create","update"];
 
-// Only Core issues grants. Missing/malformed lists expose no operation.
+// Only Core issues grants. Neither user text nor discovery confers authority.
 function grantedNames({allowed_tools}){
   return new Set(Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
 }
-
-// Different actions may accept different values for a shared field (status,
-// topic, summary). Advertise their union; Core validates the selected action.
-function mergeField(old,field){
-  if(!old||JSON.stringify(old)===JSON.stringify(field))return field;
-  if(old.enum&&field.enum)return choice(...new Set([...old.enum,...field.enum]));
-  return {type:field.type};
-}
 export function allowedTools(grant){
   const names=grantedNames(grant),tools=[];
-  for(const [name,[description,routes]] of Object.entries(domains)){
-    const actions=Object.entries(routes).filter(([,op])=>names.has(op.backend));
-    if(!actions.length)continue;
-    const properties={action:choice(...actions.map(([a])=>a))};
-    for(const [,op] of actions)for(const [key,field] of Object.entries(op.properties))properties[key]=mergeField(properties[key],field);
-    if(properties.task_code)properties.task_code={type:"string",pattern:"^[Tt]-[0-9]+$"};
-    if(name==="memory"&&grant.memoryAppendOnly)delete properties.replace_topic;
-    const shared=actions[0][1].required.filter(key=>actions.every(([,op])=>op.required.includes(key)));
-    // Make required arguments discoverable even when other actions don't use them.
-    const calls=actions.filter(([,op])=>op.required.some(key=>!shared.includes(key)))
-      .map(([action,op])=>action+"("+op.required.join(",")+")");
-    const help=name!=="memory"?description:grant.permission==="memory_upkeep"?
-      "Verify owner evidence. Include the matching save_id on each requested change.":names.has("save_memory")?description:"Read private notes.";
-    tools.push({name,description:calls.length?help+" Required: "+calls.join("; ")+".":help,inputSchema:object(properties,["action",...shared])});
+  const add=(name,description,properties,required)=>tools.push({name,description,inputSchema:object(properties,required)});
+  const actions=taskActions.filter(a=>names.has(catalog["tasks."+a].backend));
+  if(actions.length)add("tasks","T-code; project optional.",{action:choice(...actions),task:S,...(actions.some(a=>a!=="list")?{title:S}:{}),status:taskStatus,project:S},["action"]);
+  if(names.has("dispatch_worker"))add("use_device","Use a device; results automatic.",{device:S,goal:S,task:S,local_path:S},["device","goal"]);
+  if(names.has("send_to_bot"))add("ask_pai","Ask or notify a Pai.",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
+  if(Object.values(catalog).some(op=>names.has(op.backend))){
+    add("find_actions","Find actions and schemas.",{query:S},["query"]);
+    add("use_action","Run a found action.",{action:S,input:{type:"object"}},["action","input"]);
   }
-  for(const [name,[description,op]] of Object.entries(singles))if(names.has(name))tools.push({name,description,inputSchema:object(op.properties,op.required)});
   return tools;
 }
+
+const domains={
+  memory:"记忆 笔记 长期 偏好 memory facts notes",
+  activities:"活动 进度 执行 设备 activity progress run",
+  tasks:"任务 计划 task plan",devices:"设备 电脑 引擎 device agent engine",
+  projects:"项目 项目组 project group",pais:"派派 成员 资料 pai profile",
+  collaborations:"协作 委托 回复 转交 collaboration reply handoff",
+  schedules:"定时 日程 提醒 schedule timer reminder cron",
+  event_subscriptions:"订阅 事件 上线 下线 event subscription",
+  sessions:"会话 聊天 session chat",connectors:"连接器 渠道 飞书 企微 connector channel",
+  skills:"技能 skill",search:"搜索 检索 历史 search history",webhook:"回调 审核 主人 webhook review",items:"事项 item",
+};
+const aliases={
+  index:"索引 热层 核实 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",save:"保存 记住 更正 遗忘 remember update forget",
+  list:"列表 查找 查看 查找 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
+  cancel:"取消 停止 stop",inspect:"查看 进度",use:"使用 执行",disable_agent:"关闭 停用 禁用",set_defaults:"默认 配置 设置 模型",
+  read:"读取 详情",list_library:"库 目录 查找",mount:"挂载 启用",unmount:"卸载",install_recommended:"安装 推荐",
+  list_recommended:"推荐",list_mounted:"已挂载",rename:"改名 重命名",send:"发送 委托 通知",reply:"答复 回复",forward:"转发 转达",
+  propose_relation:"关联 加入 退出",move_to_group:"移入 分组",close:"关闭",update_self:"改名 简介 人设",
+};
+function schema(grant,op){
+  const properties={...op.properties};
+  if(grant.memoryAppendOnly)delete properties.replace_topic;
+  if(grant.continuation&&op.backend==="save_memory"){
+    properties.save_action=choice("remember");delete properties.previous;
+  }
+  if(grant.continuation&&op.backend==="update_project"){
+    delete properties.name;delete properties.description;
+  }
+  const schema=object(properties,op.required);
+  for(const group of ["anyOf","oneOf"])if(op[group])schema[group]=op[group].map(required=>({required}));
+  if(op.timing)schema.oneOf=Object.entries({once:"run_at",cron:"cron_expr",interval:"interval_seconds"})
+    .map(([kind,field])=>({properties:{schedule_kind:{const:kind}},required:[field]}));
+  return schema;
+}
+export function findActions(grant,query){
+  const names=grantedNames(grant),q=query.trim().toLowerCase();
+  const hits=[],available=new Set();
+  const match=words=>words.split(" ").some(word=>word&&q.includes(word.toLowerCase()));
+  for(const [action,op] of Object.entries(catalog)){
+    if(!names.has(op.backend))continue;
+    const [domain,verb]=action.split(".");
+    available.add(domain);
+    const score=action===q?100:q===op.label||q===op.label_en.toLowerCase()?8:
+      (match(domain+" "+domains[domain])?4:0)+(match(verb+" "+(aliases[verb]??""))?2:0);
+    if(score)hits.push({score,action,inputSchema:schema(grant,op)});
+  }
+  if(!hits.length)return {domains:[...available]};
+  hits.sort((a,b)=>b.score-a.score);
+  return {actions:hits.filter(h=>h.score===hits[0].score).map(({action,inputSchema})=>({action,inputSchema}))};
+}
+
+const record=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
+function invalid(s,v){
+  if(s.type==="object"){
+    if(!record(v))return "Expected object";
+    if(!s.properties)return;
+    const keys=Object.keys(s.properties);
+    if(Object.keys(v).some(k=>!Object.hasOwn(s.properties,k)))return "Unexpected parameter. Allowed: "+keys.join(", ");
+    for(const key of s.required)if(!Object.hasOwn(v,key))return "Missing "+key;
+    for(const [k,value] of Object.entries(v))if(invalid(s.properties[k],value))return "Invalid "+k;
+    const matches=branch=>branch.required.every(k=>Object.hasOwn(v,k))&&
+      (!branch.properties||v.schedule_kind===branch.properties.schedule_kind.const);
+    if(s.oneOf&&s.oneOf.filter(matches).length!==1||s.anyOf&&!s.anyOf.some(matches))return "Invalid parameter combination";
+    return;
+  }
+  if(s.type==="array")return !Array.isArray(v)||v.length<s.minItems||v.some(x=>invalid(s.items,x));
+  if(s.type==="integer")return !Number.isSafeInteger(v)||v<s.minimum||v>s.maximum;
+  return typeof v!==s.type||s.enum&&!s.enum.includes(v)||s.type==="string"&&
+    ([...v].length<s.minLength||[...v].length>s.maxLength||s.pattern&&!new RegExp(s.pattern).test(v));
+}
 function resolveCall(grant,name,args){
-  if(typeof name!=="string"||!args||typeof args!=="object"||Array.isArray(args))return {error:400,message:"HTTP 400: Invalid tool arguments"};
-  const names=grantedNames(grant);
-  const grouped=Object.hasOwn(domains,name);
-  if(grouped){
-    const routes=domains[name][1];
-    const allowedActions=Object.entries(routes).filter(([,route])=>names.has(route.backend)).map(([a])=>a);
-    if(!allowedActions.length)return {error:403,message:"HTTP 403: Tool not permitted in this conversation"};
-    if(typeof args.action!=="string"||!args.action)
-      return {error:400,message:`HTTP 400: Missing required parameter "action" for "${name}". Allowed actions: ${allowedActions.join(", ")}`};
-    const op=Object.hasOwn(routes,args.action)&&routes[args.action];
-    if(!op)
-      return {error:400,message:`HTTP 400: Unknown action "${args.action}" for "${name}". Allowed actions: ${allowedActions.join(", ")}`};
-    if(!names.has(op.backend))
-      return {error:403,message:"HTTP 403: Tool not permitted in this conversation"};
-    const data={};
-    for(const [key,value] of Object.entries(args)){
-      if(key==="action")continue;
-      if(grant.memoryAppendOnly&&key==="replace_topic")return {error:403,message:"HTTP 403: Device evidence may only append facts"};
-      if(!Object.hasOwn(op.properties,key)){
-        const allowedKeys=Object.keys(op.properties);
-        return {error:400,message:`HTTP 400: Unexpected parameter "${key}" for "${name}" (action="${args.action}").${allowedKeys.length?" Allowed parameters: "+allowedKeys.join(", "):" This action takes no extra parameters."}`};
-      }
-      data[key==="relation_action"||key==="save_action"?"action":key]=value;
-    }
-    return {name:op.backend,args:data};
+  const deny={error:403,message:"HTTP 403: Action unavailable"};
+  const bad=msg=>({error:400,message:"HTTP 400: "+msg});
+  const tool=allowedTools(grant).find(t=>t.name===name);
+  if(!tool)return deny;
+  const error=invalid(tool.inputSchema,args);
+  if(error)return bad(error);
+  if(name==="find_actions")return {discovery:findActions(grant,args.query)};
+  let {action,input}=args;
+  const task=args.task?{[/^T-/i.test(args.task)?"task_code":"task_id"]:args.task}:{};
+  switch(name){
+    case "tasks":
+      action="tasks."+action;
+      input={...task};
+      if(args.project!==undefined)input.project_code=args.project;
+      for(const k of ["title","status"])if(k in args)input[k]=args[k];
+      break;
+    case "use_device":
+      action="devices.use";input={...task,device:args.device,goal:args.goal};
+      if(args.local_path!==undefined)input.local_path=args.local_path;
+      break;
+    case "ask_pai":
+      action="collaborations.send";input={...task,pai:args.pai,kind:args.kind??"ask",body:args.message,title:[...args.message].slice(0,120).join(""),expect_reply:args.expect_reply??true};
+      break;
   }
-  const op=Object.hasOwn(singles,name)&&singles[name][1];
-  if(!op||!names.has(op.backend))return {error:403,message:"HTTP 403: Tool not permitted in this conversation"};
-  const data={};
-  for(const [key,value] of Object.entries(args)){
-    if(!Object.hasOwn(op.properties,key)){
-      const allowedKeys=Object.keys(op.properties);
-      return {error:400,message:`HTTP 400: Unexpected parameter "${key}" for "${name}".${allowedKeys.length?" Allowed parameters: "+allowedKeys.join(", "):""}`};
-    }
-    data[key]=value;
-  }
-  return {name:op.backend,args:data};
+  if(!Object.hasOwn(catalog,action))return deny;
+  const op=catalog[action];
+  if(!grantedNames(grant).has(op.backend))return deny;
+  const problem=invalid(schema(grant,op),input);
+  if(problem)return bad(problem);
+  return {name:op.backend,action,args:input};
 }
 export function authorizeTool(grant,name,args){return !resolveCall(grant,name,args).error}
+
+// Bind an app-server approval to the exact same validated public call as MCP.
+// Never forward raw tool arguments to the card or derive a grant from them.
+export function approvalAction(body,tool,args){
+  const grant={allowed_tools:body.allowed_tools,continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true};
+  return resolveCall(grant,tool,args).action;
+}
+
+// exec has no interactive approval bridge. A mixed write-capable grant must
+// not inherit a blanket approval for the generic action dispatcher.
+const execSafe=new Set(["lookup_bots","lookup_projects","list_skills","list_project_tasks","list_recommended_skills",
+  "lookup_nodes","list_projects","list_schedules","list_agents","read_memory_index","read_memory_topic","list_memory_topics","webhook_needs_attention"]);
+const maintenance=new Set(["remember_fact","forget_fact","demote_fact","update_session_title"]);
+export function execAutoApproval(body,tool){
+  const names=grantedNames(body);
+  if(tool==="find_actions")return true;
+  if(tool==="tasks")return names.has("list_project_tasks")&&!names.has("create_project_task")&&!names.has("update_project_task");
+  return tool==="use_action"&&names.size>0&&[...names].every(n=>execSafe.has(n)||body.permission==="memory_upkeep"&&maintenance.has(n));
+}
+
+// Preserve user documents. Translate protocol keys, enum values and errors
+// only at the model boundary; client HTTP and persisted records stay intact.
+const vocabulary={worker_id:"activity",worker_ids:"activity_ids",target_worker_id:"target_activity",default_worker_engine:"default_engine",
+  worker_receipt:"my_device_result",dispatch_worker:"use_device",worker_status:"device_status",workers:"activities",worker:"device",
+  node_id:"device",node_ids:"device_ids",bot_id:"pai_id",bot:"pai",project_tasks:"tasks"};
+function modelTerm(value){
+  return value.replace(/\b(?:target_worker_id|default_worker_engine|dispatch_worker|worker_receipt|worker_status|worker_ids?|workers?|project_tasks)\b/gi,k=>vocabulary[k.toLowerCase()])
+    .replace(/worker/gi,"device");
+}
+function project(value){
+  if(Array.isArray(value))return value.map(project);
+  if(!record(value))return value;
+  return Object.fromEntries(Object.entries(value).map(([key,v])=>{
+    const field=Object.hasOwn(vocabulary,key)?vocabulary[key]:modelTerm(key).replace(/(^|_)bot_/g,"$1pai_").replace(/(^|_)node_/g,"$1device_");
+    if(typeof v==="string"&&/^(?:scope|type|kind|action|event|activity_type|status|error|message|reason|code)$/.test(key))
+      v=Object.hasOwn(vocabulary,v)?vocabulary[v]:modelTerm(v);
+    return [field,project(v)];
+  }));
+}
 const json=(res,status,value)=>{
   res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
   res.end(JSON.stringify(value));
@@ -189,10 +208,10 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
     if(searchResponse)for(const [group,field] of [["messages","snippet"],["sessions","title"],["projects","snippet"]]){
       for(const item of parsed?.[group]??[])if(typeof item[field]==="string"&&clean(item[field],{preserveProjectPaths:true})!==item[field])item.highlights=[];
     }
-    content=JSON.stringify(parsed,(key,value)=>
+    content=JSON.stringify(project(parsed),(key,value)=>
       /^(?:authorization|password|secret|token|(?:access|refresh|id)[_-]?token|api[_-]?key)$/i.test(key)?"[redacted]":
         typeof value==="string"?clean(value,{preserveProjectPaths:searchResponse||preserveTaskPaths||preserveProjectPaths&&key==="context_note",preserveEngineeringText}):value);
-  }catch{content=clean(content)}
+  }catch{content=modelTerm(clean(content))}
   return "HTTP "+response.status+": "+content+(truncated?"\n[result truncated]":"");
 }
 
@@ -216,7 +235,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     const grant={
       userID:body.user_id,botID:body.bot_id,sessionKey:body.session_key,
       ...conversationScope(body),allowed_tools:[...grantedNames(body)],
-      memoryAppendOnly:body.memory_append_only===true,session,revoked:false,activeTurn:null,
+      continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true,session,revoked:false,activeTurn:null,
     };
     grants.set(token,grant);
     return token;
@@ -284,9 +303,10 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     const call=resolveCall(grant,tool,input);
     if(call.error)return rejectTool(call.error,call.message);
     try{
-      const {name,args}=call;
+      const {name,args,action}=call;
       if(authorize!==authorizeTool&&!await authorize({...grant,turnID:turn.turnID,serverCallbackToken:turn.serverCallbackToken,expiresAt:turn.expiresAt},tool,input))return rejectTool(403,"HTTP 403: Tool not permitted in this conversation");
       if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
+      if(call.discovery)return respond(toolResult(JSON.stringify(call.discovery)));
       const clean=redactor([token,turn.serverCallbackToken,callback,...Object.entries(process.env)
         .filter(([key])=>/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|^FILE_)/i.test(key)).map(([,value])=>value)],paths);
       const redact=(value,options)=>clean(turn.clean?turn.clean(value,options):value,options);
@@ -299,9 +319,9 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
         headers["X-Skiff-Tool-Operation"]=createHash("sha256").update(JSON.stringify(id)).digest("hex");
       }
-      const response=await fetch(callback+"/internal/tools/"+name,{
+      const response=await fetch(callback+"/internal/tools/use_action",{
         method:"POST",redirect:"error",headers,
-        body:JSON.stringify(args),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(30000)])
+        body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(30000)])
       });
       callbackStatus=response.status;
       const preserveProjectPaths=response.ok&&grant.permission==="plain_chat"&&!grant.external&&!grant.project&&!grant.webhookPermission&&

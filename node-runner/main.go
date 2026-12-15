@@ -504,7 +504,7 @@ func arguments(j protocol.Job, e engine, skills []string, discovery ...modelDisc
 func cloudSkillBinding(index int) string { return "SKIFF_TASK_SKILL_" + strconv.Itoa(index+1) }
 
 func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudPathBoundary, discovery ...modelDiscovery) []string {
-	preamble := "You are a PaiCo device background task executor, not a Pai. Carry out tasks delegated by Pais and follow the supplied device rules.\n"
+	preamble := ""
 	for i, f := range skills {
 		s := j.Skills[i]
 		if paths == nil {
@@ -696,7 +696,7 @@ func (c *connection) heartbeat(m protocol.Message) error {
 }
 func taskDirectoryContext(c config, routerDir, approved, projectDir string) string {
 	if c.shared != nil {
-		return "\n本次任务在云电脑专属工作目录中执行，当前目录即根目录 /。汇报文件位置时，在实际读写的相对路径前只加一个 /，不要添加目录名或重复前缀（如 src/app.py 写作 /src/app.py）。严禁输出容器或宿主机绝对路径。"
+		return ""
 	}
 	if approved == routerDir {
 		return ""
@@ -771,7 +771,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 		// Preflight is advisory. The CLI only sees private copies; admit the
 		// measured changes under the writer lease immediately before publish.
-		incoming := int64(len(j.Task) + 2*len(cloudRouterRules) + len(routerMemory))
+		incoming := int64(len(j.Task) + len(routerMemory))
 		for _, s := range j.Skills {
 			for _, ref := range s.References {
 				incoming += ref.Size

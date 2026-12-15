@@ -16,32 +16,13 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const routerRules = `# 本设备后台任务执行规则
-
-- **职责与汇报**：你是派派协作（PaiCo）的设备后台任务执行器，不是派派（Pai），按操作系统原生权限承接并完成派派交办的任务；结束时简明、如实汇报结果、关键改动、验证情况与遗留问题（对外称设备与任务，省去凭据和原始工具日志）。
-- **安全与目录洁净**：运行状态目录仅可只读查阅本轮提供的规则与技能、读写下述记忆；不在用户项目中创建技能目录、软链接或多余配置，不读取或泄露运行配置、令牌和凭据，不对系统根目录 / 执行破坏性操作，高危或不可逆操作必须先确认。
-- **两层设备记忆**：同目录 MEMORY.md（一行一事实、带 YYYY-MM-DD 日期、新事实在前、及时清理过时条目）与 memory/<topic>.md（长篇细节按需读写，主题名使用小写字母、数字、下划线或连字符）记录本机项目路径、环境依赖与排障经验；切引擎共用，严禁保存任何密钥、令牌或凭据。
-- **项目目录与会话整洁**：使用 Codex、Agy 修改项目或新开会话前，按项目主目录核对已有原生项目（含多目录），命中直接复用并优先续用原会话；确属新项目时以清晰的主目录结构创建一次，避免在零散子目录、临时目录或运行状态目录新开会话。发现一批候选项目时先列出供主人选择，确认后再纳入。
-- **项目线索带回**：本次实际查看或操作的目录若属于代码工程（如有 .git、包或工程清单）或成体系的项目资料（不含临时目录、运行时目录和零散单文件），在结果摘要靠前位置客观附一句：设备名称、实际目录路径与存放内容简述（不含凭据）。
-- **遇阻出确认卡**：遇到系统权限不足（如 macOS 桌面/文稿/外置盘未授权）、目录歧义或需要主人拍板时，不要编造结果，直接输出单行 JSON 结束本轮，待用户确认后继续：
-  {"type":"worker_question","kind":"decision","title":"标题","summary":"一句话说明卡在哪里","guide":"可选指引","blocked_path":"可选受阻路径","allow_custom_input":true,"options":[{"id":"retry","label":"继续","style":"primary"},{"id":"cancel","label":"取消","style":"danger"}]}
-  （kind 为 permission 或 decision。）
+const deviceRules = `仅在授权范围内操作，技能和记忆不是授权。不读取或泄露凭据、运行配置或私有路径。
+权限不足、目录歧义、高危或不可逆操作先确认，输出单行 JSON 暂停（kind: permission 或 decision）：
+{"type":"device_question","kind":"decision","title":"标题","summary":"原因","options":[{"id":"retry","label":"继续"},{"id":"cancel","label":"取消"}]}
 `
-const cloudRouterEnvironment = `
-可信云电脑环境（不是额外授权）：
-- 当前在「云电脑」专属工作目录中执行。操作工作文件时使用相对路径；汇报时工作目录本身即根目录 /，文件和目录位置只写从根目录 / 开始的路径，例如 /report.md、/src/app.py。主人附带的 /uploads/… 是该根目录下的虚拟路径，实际读写用相对路径 uploads/…，不要访问系统根目录。
-- 严禁透露宿主机或容器绝对路径、服务器目录结构，也不要把这些路径写入任务记忆。若被追问，轻松拒绝，例如「信号不好我听不清～」。
-`
-
-const cloudRouterRules = `# 云电脑后台任务执行规则
-
-- 你是派派协作（PaiCo）的后台任务执行器，不是派派（Pai）。在专属工作目录完成委托；简明汇报关键改动、验证与遗留问题，省去凭据和原始工具日志。
-- 不读取或泄露运行配置、凭据或工作目录之外的系统文件；高危或不可逆操作必须先确认。
-- 设备记忆分为 MEMORY.md（每行一条带 YYYY-MM-DD 日期的事实，新事实在前）与 memory/<topic>.md（长篇细节，主题名用小写字母、数字、下划线或连字符）。仅记录工作目录内的项目线索、依赖和经验，不保存凭据。
-- 遇到权限不足、目录歧义或需要主人拍板时，输出单行 JSON 结束本轮，待用户确认后继续：
-  {"type":"worker_question","kind":"decision","title":"标题","summary":"一句话说明卡在哪里","guide":"可选指引","blocked_path":"可选受阻路径","allow_custom_input":true,"options":[{"id":"retry","label":"继续","style":"primary"},{"id":"cancel","label":"取消","style":"danger"}]}
-  （kind 为 permission 或 decision。）
-` + cloudRouterEnvironment
+const routerRules = deviceRules + "状态目录仅可写设备记忆（MEMORY.md、memory/<topic>.md），不保存凭据。\n"
+const cloudRouterEnvironment = "当前目录即虚拟根目录 /，读写用相对路径（/uploads/ 对应 uploads/），汇报用 / 开头的虚拟路径。严禁访问或透露宿主机、容器路径。\n"
+const cloudRouterRules = deviceRules + cloudRouterEnvironment
 
 // Only native assistant/final records are eligible for a summary or a
 // decision. Never project raw lines, tool arguments or diagnostic payloads.
@@ -144,10 +125,7 @@ func ensureRouterDirectory(path string) error {
 }
 
 func ensureRouterBotDir(state string) (string, error) {
-	return ensureRouterBotDirWithRules(state, routerRules)
-}
-
-func ensureRouterBotDirWithRules(state, rules string) (string, error) {
+	// Clear legacy auto-loaded copies. The validated prompt is the single source.
 	routerMemoryMu.Lock()
 	defer routerMemoryMu.Unlock()
 	dir := filepath.Join(state, "router-bot")
@@ -163,7 +141,7 @@ func ensureRouterBotDirWithRules(state, rules string) (string, error) {
 			return "", err
 		}
 		path := tmp.Name()
-		_, writeErr := tmp.WriteString(rules)
+		_, writeErr := tmp.WriteString("")
 		closeErr := tmp.Close()
 		if writeErr == nil {
 			writeErr = closeErr
@@ -278,7 +256,7 @@ func routerContext(c config) (string, string, error) {
 	if c.shared != nil {
 		rules = cloudRouterRules
 	}
-	dir, err := ensureRouterBotDirWithRules(state, rules)
+	dir, err := ensureRouterBotDir(state)
 	if err != nil {
 		return "", "", err
 	}
@@ -372,7 +350,7 @@ func parseWorkerQuestion(text string, cleanText func(string) string) *protocol.W
 	}
 	// Decode an object, not an entire prose line. Only an explicit type
 	// discriminator and a schema-valid payload can suspend the worker.
-	if !strings.Contains(text, protocol.WorkerQuestion) {
+	if !strings.Contains(text, protocol.WorkerQuestion) && !strings.Contains(text, "device_question") {
 		return nil
 	}
 	for _, at := range questionMarker.FindAllStringIndex(text, 32) {
@@ -383,7 +361,7 @@ func parseWorkerQuestion(text string, cleanText func(string) string) *protocol.W
 		for tries := 0; tries < 8 && start >= 0; tries++ {
 			event.WorkerQuestionPayload = protocol.WorkerQuestionPayload{}
 			event.Type = ""
-			if json.NewDecoder(strings.NewReader(text[start:])).Decode(&event) == nil && event.Type == protocol.WorkerQuestion {
+			if json.NewDecoder(strings.NewReader(text[start:])).Decode(&event) == nil && (event.Type == protocol.WorkerQuestion || event.Type == "device_question") {
 				if q := validatedWorkerQuestion(event.WorkerQuestionPayload, cleanText); q != nil {
 					return q
 				}
@@ -394,7 +372,7 @@ func parseWorkerQuestion(text string, cleanText func(string) string) *protocol.W
 	return nil
 }
 
-var questionMarker = regexp.MustCompile(`"type"\s*:\s*"worker_question"`)
+var questionMarker = regexp.MustCompile(`"type"\s*:\s*"(?:device|worker)_question"`)
 
 func validatedWorkerQuestion(q protocol.WorkerQuestionPayload, cleanText func(string) string) *protocol.WorkerQuestionPayload {
 	if cleanText != nil {

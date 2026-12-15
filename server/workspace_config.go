@@ -28,6 +28,9 @@ func (p workspaceAction) card() map[string]any {
 }
 
 func workspaceSessionTurn(ctx context.Context, t *sql.Tx, call callContext) {
+	if call.workspaceMode() == "continuation" {
+		require(liveContinuation(ctx, t, call), 403, "continuation expired")
+	}
 	// Legacy stateless owner chat cannot create confirmations. For active
 	// conversations, recheck the precise lease under the account lock.
 	if call.Session != "" || call.Turn != "" {

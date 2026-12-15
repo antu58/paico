@@ -505,29 +505,15 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		if permission != "auto_dispatch" {
 			t.Errorf("missing webhook permission %q", permission)
 		}
-		c := tool("dispatch_worker", []byte(`{"task":"Summarize the fixture event","node_id":"cloud"}`))
-		if c.Code != 202 {
-			t.Errorf("auto dispatch got %d: %s", c.Code, c.Body.String())
-			w.WriteHeader(503)
-			return
-		}
-		var job protocol.Job
-		must(json.Unmarshal(c.Body.Bytes(), &job))
-		frame := readSharedDispatch(t, cloud)
-		if frame.Job == nil || frame.Job.ID != job.ID {
-			t.Errorf("unexpected worker %v", frame.Job)
-			w.WriteHeader(500)
-			return
-		}
-		must(cloud.WriteJSON(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: job.ID, Question: &reauditQuestion}))
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if exists(r.Context(), db, "SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'", job.ID) {
-				break
+		for _, name := range []string{"dispatch_worker", "send_to_bot", "forward_to_session", "save_memory", "read_memory_index", "set_device_defaults"} {
+			if c := tool(name, []byte("{}")); c.Code != 403 {
+				t.Errorf("untrusted action %s: %d", name, c.Code)
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
-		jsonOut(w, 200, map[string]string{"text": "已派发摘要任务，等待用户选择格式。"})
+		if c := tool("webhook_needs_attention", []byte("{}")); c.Code != 204 {
+			t.Error("missing owner escalation")
+		}
+		jsonOut(w, 200, map[string]string{"text": "等待主人决定"})
 	}))
 	defer runtime.Close()
 	a.runtimeURL = runtime.URL
@@ -591,10 +577,9 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	if replay := parseAccepted(inbound(analyze, body, sign(analyze, body, "async"))); replay.TaskID != analysis.TaskID {
 		t.Fatal("duplicate delivery after retry")
 	}
-	waitFor("auto dispatch decision", "SELECT 1 FROM workers w JOIN bot_webhook_deliveries d ON d.session_id=w.session_id WHERE d.id=$1 AND w.status='waiting_user'", automatic.TaskID)
 	waitFor("auto delivery terminal", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='needs_you'", automatic.TaskID)
 	waitFor("failure notification", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='failed'", failure.TaskID)
-	if exists(ctx, db, "SELECT 1 FROM workers WHERE session_id=$1", analysis.SessionID) {
+	if exists(ctx, db, "SELECT 1 FROM workers WHERE session_id IN ($1,$2)", analysis.SessionID, automatic.SessionID) {
 		t.Fatal("analyze_only created a worker")
 	}
 	for _, r := range []protocol.BotWebhookAccepted{analysis, automatic, failure} {

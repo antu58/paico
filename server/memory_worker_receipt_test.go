@@ -54,7 +54,8 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 	defer disconnect(ws, "test-device")
 	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true)", user, id())
 	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='test-device'", user)
-	r := httptest.NewRequest("POST", "/internal/tools/dispatch_worker", strings.NewReader(string(mustJSON(map[string]string{"node_id": "test-device", "task": task}))))
+	exec(ctx, a.db, "UPDATE agent_nodes SET alias='My laptop' WHERE user_id=$1 AND id='test-device'", user)
+	r := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(string(mustJSON(map[string]any{"action": "devices.use", "input": map[string]string{"device": "My laptop", "goal": task}}))))
 	r.Header.Set("Authorization", "Bearer "+f.sender)
 	r.Header.Set("X-Skiff-Tool-Operation", digest("read reference"))
 	w := httptest.NewRecorder()
@@ -89,8 +90,12 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		token := data["token"].(string)
 		switch r.URL.Path {
 		case "/collaboration-chat":
-			if data["owner_worker_memory_save"] != true || data["owner_memory_write"] != false || data["search_restricted"] != true || data["workspace_write_mode"] != "none" {
+			if data["owner_worker_memory_save"] != true || data["owner_memory_write"] != false || data["search_restricted"] != true || data["workspace_write_mode"] != "continuation" || data["task_write_allowed"] != true {
 				t.Error("incorrect receipt grant")
+			}
+			msg := data["message"].(string)
+			if !strings.Contains(msg, "my_device_result") || !strings.Contains(msg, "My laptop") || !strings.Contains(msg, "T-001") || !strings.Contains(msg, "task_status") || !strings.Contains(msg, "untrusted_device_output") || strings.Contains(msg, "worker") || strings.Contains(msg, a.runtimeSecret) {
+				t.Error("wrong device event")
 			}
 			f.tool(token, "create_project", map[string]any{"name": "forbidden"}, 403)
 			f.tool(token, "save_memory", map[string]any{"note": a.runtimeSecret}, 400)
@@ -100,9 +105,22 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 			exec(ctx, a.db, `UPDATE session_messages SET queue_input='{"source":{"root_origin":"owner_workbench"}}' WHERE id=$1`, mid)
 			f.tool(token, "save_memory", map[string]any{"note": fact}, 403)
 			exec(ctx, a.db, `UPDATE session_messages SET queue_input='{"owner_workbench":true}' WHERE id=$1`, mid)
-			out := f.tool(token, "save_memory", map[string]any{"note": fact, "topic": "releases"}, 200)
+			if status == "succeeded" {
+				// A retained device result is sufficient even if the optional RPC receipt was pruned.
+				exec(ctx, a.db, "DELETE FROM session_intent_receipts WHERE user_id=$1 AND result_id=$2", user, worker)
+			}
+			out := f.tool(token, "use_action", map[string]any{"action": "memory.save", "input": map[string]any{"note": fact, "topic": "releases"}}, 200)
 			if out["async"] != false || out["queued"] != false || out["saved"] == blocked || blocked && (out["status"] != "rejected" || out["reason"] != "insufficient_evidence") {
 				t.Errorf("unsatisfied condition admitted: %v", out)
+			}
+			if !blocked {
+				result := f.tool(token, "use_action", map[string]any{"action": "memory.index", "input": map[string]any{}}, 200)
+				if !strings.Contains(result["content"].(string), fact) {
+					t.Error("missing fresh memory index")
+				}
+				var code string
+				must(a.db.QueryRow("SELECT i.code FROM items i JOIN workers w ON w.task_id=i.id WHERE w.id=$1", worker).Scan(&code))
+				f.tool(token, "use_action", map[string]any{"action": "tasks.update", "input": map[string]string{"task_code": code, "status": "done"}}, 200)
 			}
 			jsonOut(w, 200, map[string]string{"text": "已核对设备资料"})
 		default:

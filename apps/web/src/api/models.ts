@@ -231,7 +231,7 @@ export type WorkerDecisionCard = {
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
-export type QuestionCard = DecisionRef & { approval_id?:string; expires_at?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
+export type QuestionCard = DecisionRef & { approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; name?: string; description?: string; fields?: QuestionField[]; relation?:RelationProposal; worker_decision?:WorkerDecisionCard };
 export type MemberRelation={bot_id:string;relation_description:string;name?:string;summary?:string;updated_at?:string|null;direct?:boolean};
 export type ProjectRelation={entity_id:string;kind:"project"|"project_group";project_id?:string|null;group_id?:string|null;code:string;name:string;relation_description:string;updated_at?:string};
 export type ProjectInput = {name:string;description:string;context_note?:string;group_id?:string;bot_ids?:string[];member_relations?:MemberRelation[]};

@@ -197,7 +197,7 @@ func TestSkillTagsPersonalSearchAndSave(t *testing.T) {
 		}
 		assertResults(platformArray(t, w))
 	}
-	if got := platformArray(t, call("GET", "/skills", "list_skills", "", 200)); len(got) != 4 {
+	if got := platformArray(t, call("GET", "/skills", "list_skills", "", 200)); len(got) != 5 {
 		t.Fatal(got)
 	}
 }

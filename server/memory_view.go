@@ -8,21 +8,12 @@ import (
 
 const externalMemoryAudience = "external"
 
-// A trusted origin can authorize a particular action (e.g. a receipt save)
-// without granting that turn access to the owner's private context.
 func (a *app) memoryAudience(ctx context.Context, q querier, c callContext) string {
 	if c.External || c.IM || c.Project != "" || c.Webhook.ID != "" || c.Webhook.Permission != "" {
 		return externalMemoryAudience
 	}
 	if c.Collaboration || c.Scheduled {
-		// A device reporting back to the same owner's private session is
-		// distinct from a message from another Pai, even on the shared queue.
-		if c.Collaboration && c.Scheduled && c.origin() == originOwner && c.AllowOwnerWorkerMemorySave &&
-			exists(ctx, q, `SELECT 1 FROM bot_sessions s JOIN bot_collaboration_turns j ON (j.user_id,j.session_id,j.turn_id)=(s.user_id,s.id,s.active_turn_id)
-            JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(s.user_id,s.bot_id,s.id,j.worker_id)
-            WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.source_bot_id IS NULL
-            AND s.connector_kind IS NULL AND s.collaboration_id IS NULL AND j.kind='worker_receipt' AND j.collaboration_id IS NULL
-            AND w.collaboration_id IS NULL AND w.root_origin='owner_workbench'`, c.Actor.UserID, c.Session, c.Bot, c.Turn) {
+		if liveContinuation(ctx, q, c) && a.owner(ctx, q, c.Actor) {
 			return originOwner
 		}
 		return externalMemoryAudience

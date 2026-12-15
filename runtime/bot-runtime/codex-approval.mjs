@@ -1,5 +1,7 @@
 // Codex 0.177.4 app-server v2, stdio. RPC IDs are local to one child.
 // Never forward raw commands, arguments, filesystem paths or elicitation text.
+import { approvalAction } from "./skiff-mcp.mjs";
+
 export function approvalConfig(env=process.env){
   const mode=env.CLOUD_CLI_APPROVAL_MODE||"prompt";
   const seconds=Number(env.CLOUD_CLI_APPROVAL_SECONDS||150);
@@ -8,7 +10,7 @@ export function approvalConfig(env=process.env){
   return {mode,seconds};
 }
 
-function request(method,p){
+function request(method,p,items){
   switch(method){
     case "item/commandExecution/requestApproval":
       return ["command",p.networkApprovalContext?"network":"workspace",allow=>({decision:allow?"accept":"decline"})];
@@ -18,13 +20,20 @@ function request(method,p){
       return ["permissions",p.permissions?.network?"network":"workspace",allow=>({permissions:allow?p.permissions:{},scope:"turn"})];
     case "mcpServer/elicitation/request":
       // Only empty confirmation forms can be answered by a binary decision.
-      if(p.mode!=="form"||Object.keys(p.requestedSchema?.properties??{}).length)return;
-      return ["tool",p.serverName==="skiff"?"skiff":"external",allow=>({action:allow?"accept":"decline",content:allow?{}:null,_meta:null})];
+      if(p.mode!=="form"||p.requestedSchema?.type!=="object"||Object.keys(p.requestedSchema.properties??{}).length||p.requestedSchema.required?.length)return;
+      {
+        const local=p.serverName==="skiff";
+        const action=local?items.get(p.itemId):undefined;
+        // Never infer the operation from an untrusted free-text form.
+        if(local&&!action)return;
+        if(local)items.delete(p.itemId);
+        return ["tool",local?"skiff":"external",allow=>({action:allow?"accept":"decline",content:allow?{}:null,_meta:null}),action];
+      }
   }
 }
 
-export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callback,correlationID},result,child,stop){
-  const controller=new AbortController(),pending=new Set();
+export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callback,correlationID,grant},result,child,stop){
+  const controller=new AbortController(),pending=new Set(),items=new Map();
   const auto=mode==="full_auto";
   const write=message=>{
     if(!controller.signal.aborted&&child.stdin.writable)child.stdin.write(JSON.stringify(message)+"\n");
@@ -33,7 +42,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
   child.stdin.on("error",()=>{if(!result.terminal)fail()});
   let turn,thread,step=1,item;
   const log=(event,fields)=>console.error(JSON.stringify({event,correlation_id:correlationID,...fields}));
-  async function decide(id,[operation,target,reply]){
+  async function decide(id,[operation,target,reply,action]){
     const started=Date.now();
     let status=auto?"allowed":"failed";
     if(!auto){
@@ -41,7 +50,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
       try{
         const response=await fetch(callback+"/internal/v1/approvals",{
           method:"POST",redirect:"error",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
-          body:JSON.stringify({operation,target,timeout_seconds:seconds}),
+          body:JSON.stringify({operation,target,action,timeout_seconds:seconds}),
           signal:AbortSignal.any([controller.signal,AbortSignal.timeout(seconds*1000+1500)])
         });
         const data=await response.json();
@@ -80,13 +89,21 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
       return;
     }
     if(id!=null){
-      const action=request(method,p);
-      if(!action||!turn||p.threadId!==thread||p.turnId!==turn||pending.has(id)||pending.size>=8){
+      const action=request(method,p,items);
+      if(!action||!turn||p.threadId!==thread||p.turnId!==turn||pending.has(id)||pending.size>=8||
+          (auto&&action[0]==="tool"&&!action[3])){
         write({id,error:{code:-32602,message:"Unsupported approval request"}});return;
       }
       pending.add(id);void decide(id,action).catch(fail);return;
     }
     if(!turn||p.threadId!==thread||(p.turnId??p.turn?.id)!==turn)return;
+    if(method==="item/started"&&p.item?.type==="mcpToolCall"&&p.item.server==="skiff"&&p.item.id){
+      const {tool,arguments:args}=p.item;
+      items.delete(p.item.id);
+      const action=approvalAction(grant??{},tool,args);
+      if(action)items.set(p.item.id,action);
+    }
+    if(method==="item/completed")items.delete(p.item?.id);
     if(method==="item/agentMessage/delta"&&typeof p.delta==="string"){
       result.answer((item===p.itemId?result.text:"")+p.delta);item=p.itemId;
     }

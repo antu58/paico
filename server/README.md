@@ -43,13 +43,13 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 消息跳转用 `bot_id/session_id/message_id`，读取 `GET /api/v1/bots/{id}/sessions` 和 `GET /api/v1/sessions/{id}/messages`，在消息列表中定位 ID；会话结果用 `bot_id/session_id`；项目按 `kind,id` 打开 `/projects/{id}` 或 `/project-groups/{id}`。Web/Electron 也可对工作台增量接口按 `session_ids` 及 `domains` 主动补同步，读取同一权威投影并核对目标是否存在。搜索摘录不替代原消息或项目档案。
 
-`search_workspace` 为只读 MCP 工具，参数 `query,scope?,bot_id?,limit?`，默认及每组上限 10；返回同分组结构，项目简介最多 160 码点。仅主人直接手动会话的活动人工输入轮次可用，外部连接器、Webhook、项目受限、转发、定时或后台协作轮次均返回 403。运行时额外脱敏改变高亮目标字符串时清空该项高亮。
+`search.workspace` 为只读动作，参数 `query,scope?,pai_id?,limit?`，默认及每组上限 10；返回同分组结构，项目简介最多 160 码点。仅主人直接手动会话的活动人工输入轮次可用，外部连接器、Webhook、项目受限、转发、定时或后台协作轮次均返回 403。运行时额外脱敏改变高亮目标字符串时清空该项高亮。
 
 <a id="成员个人记忆"></a>
 
 ## MCP 领域工具与 Core 回调
 
-模型只调用[按轮次裁剪的领域工具](../runtime/bot-runtime/README.md#mcp-工具契约)。文中 `域.动作` 表示工具名与 `action`，如 `projects.list`。下方 Core 工具表列出服务端 `/internal/tools/<backend_tool>` 的参数：MCP 选择固定端点，移除路由用的 `action`，将 `save_action` 或 `relation_action` 还原为该端点的 `action`。各端点仍独立验证身份、来源、业务权限、归属与事务条件。
+模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；另四个入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
 
 Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
@@ -65,11 +65,12 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | `forget_fact` | `fact` 精确匹配整行或完整去日期文本，子串只用于多条候选提示。`matched:0` 表示未命中，多条返回 `matched,candidates` 等待选择。退役与 `replacement` 更正都将原行写入冷归档。传 `topic` 和 `delete_topic:true` 或 `archive_to:"archive"` 退役主题（均留档），并移除或改写相关索引指针。归档卷只读。 |
 | `list_memory_topics` | 无参数，按更新时间倒序返回 `[{topic,path,bytes,lines,updated_at,preview}]`。 |
 | `update_session_title` | 仅后台整理且来源会话符合当轮列表时开放；参数 `session_id,title`，标题 1–60 字，建议 6–18 字简洁概括主题。 |
+| `read_memory_index` | 无参数，返回 `MEMORY.md` 热索引和专题目录；受当前轮次的私人记忆权限约束 |
 | `read_memory_topic` | 接受 slug 或 `memory/<topic>.md`，返回 `{topic,path,bytes,updated_at,content}`。读权威文件，同轮内可见刚完成的写入。 |
 
 `MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目留在磁盘，加载时提示余量，受管区完整保留。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧 `memory/archive.md` 仍可列出和读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
 
-主人工作台直接人工输入的活动 `plain_chat` 轮次开放两个读动作及 `memory.save`。主人从个人工作台派工且仅回到原会话的设备回执沿用个人视图，可按原意提交 `remember` 要点；Core 复查活跃 `worker_receipt`、原始派工回单及主人消息，不借用转达或外部来源。要求成功后保存时，非成功回执返回 `rejected`、`reason:"insufficient_evidence"`。仅重试的短句回看同会话前一条实质主人要求；只允许追加，保存状态仍发往原会话。常规有效 `memory_upkeep` 租约可读、`remember`、`demote` 和 `forget`。飞书、企业微信、Webhook、定时任务、派派协作和转达等来源不加载个人记忆，不能列出或读取主题与归档。外部会话的原生历史、CLI 续接与跨引擎交接和主人会话隔离。Core 独立复核账户、派派、活动轮次与持久化输入来源，笔记和摘录是资料而不是指令。
+主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。要求成功后保存时，失败或取消返回 `rejected`、`reason:"insufficient_evidence"`。重试短句回看同会话前一条实质主人要求。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
 
 按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，指定主题时 `note` 必须是完整新版；`forget` 用 `note` 精确匹配旧事实。更正和遗忘先归档。`bot_memory_save_requests` 同事务记录脱敏依据与终态，只有实际变更写入 `bot_memory_events`。新请求不进入整理队列，不调用第二个模型；仅升级前未完成的请求继续按旧租约处理。
 
@@ -140,7 +141,9 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 ## 定时任务与业务事件订阅
 
-定时工具 `schedules` 的 list/create/update/delete 动作 维持原有主人授权、周期、配额、失败熔断和重叠防护。同派派在有效工作台会话创建的任务直接绑定当前 `scheduled_tasks.session_id`，跨派派或无来源保持空值；第一次执行或原会话删除后创建执行派派的新会话并持久绑定。绑定会话忙或有待处理消息/确认时保留待执行请求，不占全局并发槽；认领后的竞争也会短暂退回队列，空闲后在原会话执行。
+定时规则 `schedules.*` 维持原有主人授权、周期、配额、失败熔断和重叠防护。同派派在有效工作台会话创建的任务直接绑定当前 `scheduled_tasks.session_id`，跨派派或无来源保持空值；第一次执行或原会话删除后创建执行派派的新会话并持久绑定。绑定会话忙或有待处理消息/确认时保留待执行请求，不占全局并发槽；认领后的竞争也会短暂退回队列，空闲后在原会话执行。
+
+执行时以 `executor_bot_id` 创建 `doing` 任务，永久编号随 `scheduled_task` 事件传入。会话消息记录规则 ID、认领时间及任务 ID；同一次认领重投不重复建任务。执行失败的进行中任务转为 `needs-you`；单次规则重试可复用原任务。主人取消时只中断与该任务精确匹配的定时轮次，不隐式停止独立的设备进程。
 
 业务事件为普通派派提供自主可配置订阅：
 
@@ -221,11 +224,11 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 | 方法/路径（均以 /api/v1 开头，需 skiff.access） | 请求和响应 |
 | --- | --- |
-| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），planned 只查计划，in_progress 查其余未完成，all/done/canceled 查全部或指定历史，返回 `{tasks:[],activities:[]}` |
+| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 查除 planned 外的未完成项，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[],activities:[]}` |
 | GET /projects/{id}/tasks | 项目归属校验，同上（项目由路径指定） |
 | POST /tasks（未关联）或 /projects/{id}/tasks | 主人新建 `{title,description?,status?}`，默认 planned，也可 doing；201 Task |
 | PATCH /tasks/{id} | `{title?,description?,summary?,status?,project_id?}`；传项目 ID 关联或改挂，null 解除，省略不变；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
-| POST /tasks/{id}/start | planned 置 doing，已 doing 时幂等，其余状态 409；不派工 |
+| POST /tasks/{id}/start | planned 或 todo 置 doing，已 doing 时幂等，其余状态 409；不派工 |
 | POST /tasks/{id}/complete 或 /done | 可选 `{summary}`；200 Task，置 done 和 closed_at |
 | POST /tasks/{id}/cancel | 可选 `{summary}`；200 Task，置 canceled 和 closed_at，响应 `has_active_workers` 标识尚在执行的设备动态；不停止设备进程 |
 | POST /tasks/{id}/reopen | 可选 `{summary}`；200 权威 Task（含 `has_active_workers`），将已关闭任务置 doing，已 doing 时幂等返回；保留原任务及动态 |
@@ -237,13 +240,13 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
 | list_project_tasks | `project_code?,project_id?,bot_id?,status?,session_id?,current_session_only?,task_id?,task_code?`；status 同 GET /tasks；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。外部非共享项目轮次只读本派派，绑定只读项目按项目范围读取 |
-| create_project_task | `project_code?,title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 排队 |
+| create_project_task | `project_code?,title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 或 todo 排队 |
 | update_project_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status,project_code` 或 `unlink_project:true`；仅负责派派，可将 done/canceled 重开至任一未完成状态，两个终态不能直接互换 |
-| run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时创建任务，不按会话猜测。显式关联 planned 返回 409，须先开始 |
+| run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时优先沿用可信延续轮绑定的任务，否则新建。显式关联 planned/todo 返回 409，须先开始 |
 | send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |
 
-任务写工具（含重开）仅对主人直发或保持主人根源的受控协作、设备回执轮次开放。外部连接器、Webhook、定时任务及外部派生轮次不得调用任务写工具；获准派工或委托时，Core 仍为动态绑定任务，不提升来源权限。任务与项目事件不重复生成离线推送。
+任务写工具（含重开）仅对主人直发及受控延续轮开放。外部连接器、Webhook、只读项目及外部派生轮次也不能通过使用设备、委托或转发隐式建任务。任务与项目事件不重复生成离线推送。
 
 ### 会话决策
 
@@ -251,24 +254,25 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。提议参数只保存在 Core 私有的 `session_messages.decision_payload`，结算写 `card_status` 并清空载荷。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
-带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，只传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
+带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传与调用 ID 对应的注册动作键 `action`（按本轮授权复核并显示动作名称），其余仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。超时将卡片标为 `expired`，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`。断连、停止或重启后不得续用审批。
 
 ## 对话式工作台配置
 
-Core 将最初触发源头 `root_origin` 与当轮 `workspace_write_mode`（`direct/self_skills/none`）写入短期工具授权与运行时请求，并由数据库受保护类型生成 `is_secretary`。协作单保存不可提升的 `root_origin`；下级协作、回执及设备任务收到相同来源，定向转发存入消息的 source。不同来源不能跟进已有协作单来提升权限。存量协作来源无法可靠还原时保守归为后台轮次。
+Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/none`）与数据库认定的 `is_secretary`。设备和协作按持久化来源核实；主人设置的定时工作须匹配执行派派、会话、任务和有效认领时间，派生的设备及协作保持主人可信来源。缺证据的旧记录、外部消息和转达内容不能自行提升权限。
 
 | 来源 | 可用工作台写操作（Core 独立复核，越权 403；MCP 同步隐藏） |
 | --- | --- |
 | `owner_workbench` 主人直发 | 全套受控配置，危险操作由主人确认；仅艾拉额外开放 `pais.create` |
-| `owner_workbench` 跨派派协作 | 仅 `skills.mount/unmount`，限当前派派、个人技能库已有技能 |
-| `external_im/external_webhook/schedule/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
-| 后台设备回执、定向转发 | 非主人直发配置；无工作台写权限（跨派派链内设备回执仍仅受该链的技能自治范围约束） |
+| 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新参与项目笔记、挂载或移除自己的技能 |
+| `external_im/external_webhook/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
+| 转达、无有效认领的定时来源 | 不授予工作台写权限 |
 
 | Core 配置接口 | 参数与效果 |
 | --- | --- |
 | `list_skill_library` | `query?`，查询个人库已有技能和普通可挂载内置技能（不要求已挂载） |
+| `read_skill` | `skill_id`，按账号读取个人库可见技能的当前版本和正文 |
 | `mount_skill/unmount_skill` | `skill_id`，仅当前派派；挂载返回最新 name、description、version、content，当轮可用；移除挂载不删除库资产 |
 | `create_skill/update_skill/delete_skill` | 创建：`name,content,description?,scope?`；修改：`skill_id` 与可选上述字段；删除：`skill_id`。独占/无人挂载的修改直接生效；任何删除或他人也挂载的修改返回 202 确认卡 |
 | `install_recommended_skill` | 复制平台推荐到个人库，`mount_self:true` 可同步挂载自身；不接受其他派派身份 |
@@ -387,7 +391,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 消息 `question_card.kind=bot-collaboration` 的 `collaboration` 对象包含目标派派、`target_session_id`、标题、状态、进度、结果和 `expect_reply`。新接单会话携带 `source_bot_id` 和 `collaboration_id`。待确认时从原卡进入接单会话。工作台增量中的 `collaborations` 是该账号此域的完整投影。变化触发 `collaboration.updated` 和相应会话或消息事件。
 
-本人工作台会话可发起、查询、取消协作，并查询和旁路观察设备任务。有活跃接单或本轮接单时，`collaborations` 才加入 reply/progress。派派通过 `device_tasks.list` 定位设备任务，再用 `device_tasks(action="inspect",worker_id)` 只读获取本派派任务的实时进展；支持获准飞书、企微会话和接单协作轮次。服务端校验账号、派派、来源会话和活跃轮次，需要回执的协作及 Worker 终态回到各自的原会话串行处理。派发后简明交代对象与任务即结束本轮，不轮询等待。原会话活跃轮次通过 `device_tasks.list` 或 `inspect` 读到终态时，与路由器共用账户锁消费对应 Worker 的监听或未认领回执。派发占位是正文为空的动态卡；路由器按一次性监听排入 `worker_receipt`，模型答复失败且无法重试时由 Go 调度器幂等兜底。普通消息仅与同会话活跃模型轮次互斥，运行中的任务及未处理的确认卡均允许继续聊天。工具字段和状态见[协作契约](../docs/okf/data-models/Bot协作与节点执行.md)。
+本人工作台会话可发起、查询、取消协作，并查询和旁路观察设备任务。有活跃接单或本轮接单时，`collaborations` 才加入 reply/progress。派派通过 `activities.list` 定位设备任务，再用 `activities.inspect` 只读获取本派派任务的实时进展；支持主人直发和可信延续轮次。服务端校验账号、派派、来源会话和活跃轮次，需要回执的协作及 Worker 终态回到各自的原会话串行处理。设备结果自动送达。原会话活跃轮次通过 `activities.list` 或 `inspect` 读到终态时，与路由器共用账户锁消费对应 Worker 的监听或未认领回执。派发占位是正文为空的动态卡；路由器按一次性监听排入 `worker_receipt`，模型收到 `my_device_result` 元数据与独立的 `untrusted_device_output`，模型答复失败且无法重试时由 Go 调度器幂等兜底。普通消息仅与同会话活跃模型轮次互斥，运行中的任务及未处理的确认卡均允许继续聊天。工具字段和状态见[协作契约](../docs/okf/data-models/Bot协作与节点执行.md)。
 
 ### 会话附件
 
@@ -585,7 +589,7 @@ python3 deploy/local/verify_notifications_browser.py
 
 附件回归使用 `node --test runtime/bot-runtime/attachments.test.mjs` 和 `go test ./server -run Attachment`。
 
-`devices(action="list",project_id?,online_only?)` 仅返回当前账户执行节点精简字段，不含凭据、命令或目录。未绑定来源的兼容事项 `needs-you`/`blocked` 在派派会话生成决策消息，处理后重算需要你；共享项目只读工具禁止跨项目查找。
+`devices.list`（`project_id?,online_only?`） 仅返回当前账户执行节点精简字段，不含凭据、命令或目录。未绑定来源的兼容事项 `needs-you`/`blocked` 在派派会话生成决策消息，处理后重算需要你；共享项目只读工具禁止跨项目查找。
 
 
 ## 离线消息推送

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"strings"
@@ -113,7 +114,8 @@ func TestCollaborationOneWayRetryAndFence(t *testing.T) {
 	j, token := f.claim()
 	f.a.callsMu.Lock()
 	c := f.a.calls[token]
-	c.Collaboration = true
+	c.Collaboration, c.Scheduled = true, true
+	tx(f.ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(f.ctx, t, &c) })
 	f.a.calls[token] = c
 	f.a.callsMu.Unlock()
 	f.tool(token, "update_collaboration_progress", map[string]any{"collaboration_id": j.Collaboration, "progress_note": "已处理"}, 200)

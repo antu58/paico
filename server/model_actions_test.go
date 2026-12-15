@@ -1,0 +1,191 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestModelProfileKeepsAuthoredNotes(t *testing.T) {
+	for _, zh := range []bool{true, false} {
+		seed := newAccountProfile(zh)
+		soul := botFiles(seed.name, seed.persona, "", seed.summary)["SOUL.md"]
+		if profileNotes(seed.name, seed.summary, soul) != "" {
+			t.Fatal("duplicated default persona")
+		}
+		const authored = "\n# My notes\n" + "只核对已确认的要求。\n\n"
+		custom := profileSoul("Ada", "自定义简介", authored)
+		if got := profileNotes("Ada", "自定义简介", custom); !strings.HasSuffix(got, authored) || !strings.Contains(got, "自定义简介") || strings.Contains(got, profileStart) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	session, turn := a.createChatSession(ctx, a.db, p, bot, "Plan"), id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
+	f := collaborationFixture{t: t, a: a, p: p, ctx: ctx}
+	token := f.cap(p, bot, session, turn)
+	use := func(action string, args map[string]any, status int) map[string]any {
+		t.Helper()
+		return f.tool(token, "use_action", map[string]any{"action": action, "input": args}, status)
+	}
+	for _, s := range []string{"planned", "todo"} {
+		row := use("tasks.create", map[string]any{"title": s, "status": s}, 201)
+		if row["status"] != s || row["project_id"] != nil || len(row["activities"].([]any)) > 0 {
+			t.Fatal(row)
+		}
+	}
+	for _, s := range []string{"planned", "todo", "doing", "needs-you", "done", "doing", "canceled"} {
+		row := use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 200)
+		if row["code"] != "T-001" || row["status"] != s {
+			t.Fatal(row)
+		}
+		for _, list := range []map[string]any{
+			platformObject(t, callPlatform(t, a, "GET", "/api/v1/tasks?status="+s+"&task_code=T-001", "listTasks", "", false, 200)),
+			use("tasks.list", map[string]any{"task_code": "T-001", "status": s}, 200),
+		} {
+			rows := list["tasks"].([]any)
+			if len(rows) != 1 || rows[0].(map[string]any)["status"] != s {
+				t.Fatal(list)
+			}
+		}
+	}
+	// Existing blocked rows remain individually filterable but are not a new planning state.
+	callPlatform(t, a, "PATCH", "/api/v1/tasks/T-002", "updateTask", `{"status":"blocked"}`, false, 200)
+	for _, list := range []map[string]any{
+		platformObject(t, callPlatform(t, a, "GET", "/api/v1/tasks?status=blocked", "listTasks", "", false, 200)),
+		use("tasks.list", map[string]any{"status": "blocked"}, 200),
+	} {
+		rows := list["tasks"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["code"] != "T-002" {
+			t.Fatal(list)
+		}
+	}
+	callPlatform(t, a, "GET", "/api/v1/tasks?status=invalid", "listTasks", "", false, 400)
+	use("tasks.list", map[string]any{"status": "invalid"}, 400)
+	for _, key := range []string{"dispatch_worker", "https://invalid.invalid", "../internal/tools/list_projects", "__proto__", "command"} {
+		use(key, map[string]any{}, 403)
+	}
+	for _, data := range []map[string]any{{"status": "done", "title": "invalid"}, {"title": "bad", "extra": 1}, {"title": false}, {"title": nil}} {
+		use("tasks.create", data, 400)
+	}
+	use("event_subscriptions.create", map[string]any{"event_type": "device.online", "filters": map[string]any{"url": "invalid"}}, 400)
+	use("skills.install_recommended", map[string]any{"slug": "x", "recommended_skill_id": id()}, 400)
+	use("activities.cancel", map[string]any{"worker_id": id()}, 400)
+	use("tasks.update", map[string]any{"status": "done"}, 400)
+	f.tool(token, "use_action", map[string]any{"action": "tasks.list", "input": map[string]any{}, "url": "x"}, 400)
+	f.fact("SELECT FROM items WHERE user_id=$1 GROUP BY user_id HAVING count(*)=2", p.UserID)
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", session)
+	use("tasks.create", map[string]any{"title": "stale"}, 403)
+}
+
+func TestModelActionUntrustedAndIdempotent(t *testing.T) {
+	f := newCollaborationFixture(t)
+	call := f.a.calls[f.sender]
+	call.SourceMessageID = id()
+	f.a.calls[f.sender] = call
+	request := func(title string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(string(mustJSON(map[string]any{"action": "tasks.create", "input": map[string]string{"title": title}}))))
+		r.Header.Set("Authorization", "Bearer "+f.sender)
+		if title != "no-operation" {
+			r.Header.Set("X-Skiff-Tool-Operation", digest("model-action"))
+		}
+		w := httptest.NewRecorder()
+		f.a.handler().ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("got %d want %d: %s", w.Code, status, w.Body)
+		}
+		var row struct{ ID string }
+		must(json.Unmarshal(w.Body.Bytes(), &row))
+		return row.ID
+	}
+	request("no-operation", 400)
+	key := request("one", 201)
+	if key == "" || request("one", 201) != key {
+		t.Fatal("action replay created duplicate task")
+	}
+	request("two", 409)
+	for _, origin := range []string{originIM, originWebhook, originSchedule, originBusinessEvent} {
+		call.RootOrigin = origin
+		call.WorkspaceWriteMode = "direct"
+		call.Tools = &toolFacts{private: true, save: true, secretary: true}
+		f.a.calls[f.sender] = call
+		for action, data := range map[string]map[string]any{
+			"memory.index": {}, "memory.save": {"note": "untrusted"}, "devices.use": {"goal": "no"},
+			"collaborations.send": {"kind": "ask", "pai": "B", "title": "no", "body": "no"}, "collaborations.forward": {"target_task_id": key},
+			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
+		} {
+			f.tool(f.sender, "use_action", map[string]any{"action": action, "input": data}, 403)
+		}
+	}
+	f.fact("SELECT FROM items WHERE user_id=$1 GROUP BY user_id HAVING count(*)=1", f.p.UserID)
+}
+
+func TestModelActionNamesAndConfirmation(t *testing.T) {
+	f := newCollaborationFixture(t)
+	workspaceCapability(f, f.sender, originOwner, "direct", false)
+	use := func(action string, data map[string]any, code int) map[string]any {
+		t.Helper()
+		return f.tool(f.sender, "use_action", map[string]any{"action": action, "input": data}, code)
+	}
+	use("devices.rename", map[string]any{"device": "Desk", "alias": "QA"}, 200)
+	f.fact("SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND alias='QA'", f.p.UserID)
+	use("collaborations.send", map[string]any{"pai": "B", "kind": "ask", "title": "Check", "body": "Verify this"}, 202)
+	f.fact("SELECT FROM bot_collaborations WHERE user_id=$1 AND to_bot_id=$2", f.p.UserID, f.bots[1])
+	exec(f.ctx, f.a.db, "UPDATE bots SET name='B' WHERE id=$1", f.bots[2])
+	use("collaborations.send", map[string]any{"pai": "B", "kind": "ask", "title": "Check", "body": "Verify this"}, 409)
+	key := use("skills.create", map[string]any{"name": "Custom", "content": "fixture", "scope": "pai"}, 201)["id"]
+	proposal := use("skills.delete", map[string]any{"skill_id": key}, 202)
+	f.fact("SELECT FROM skills WHERE id=$1 AND deleted_at IS NULL", key)
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND decision_payload->>'proposal_id'=$2 AND card_status IS NULL", f.origin, proposal["proposal_id"])
+}
+
+func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
+	f := newCollaborationFixture(t)
+	d := f.a.scheduler()
+	exec(f.ctx, f.a.db, "INSERT INTO project_bots(user_id,project_id,bot_id) VALUES($1,$2,$3)", f.p.UserID, f.project, f.bots[1])
+	s := f.a.createSchedule(f.ctx, f.p, f.bots[0], input{"schedule_kind": mustJSON("once"), "run_at": mustJSON(time.Now().Add(time.Hour)), "content": mustJSON("check"), "executor_bot_id": mustJSON(f.bots[1])})
+	tx(f.ctx, f.a.db, func(t *sql.Tx) { f.a.requestScheduleRun(f.ctx, t, f.p.UserID, s.ID, false) })
+	j := d.claim(f.ctx, scheduleCandidate{UserID: f.p.UserID, ID: s.ID}, true)
+	if j == nil {
+		t.Fatal("claim lost")
+	}
+	d.execute = func(ctx context.Context, s scheduledTask, p actor, session, turn, msg, name, persona string, target cloudChatTarget, ext string) (chatModelReply, error) {
+		c := callContext{Actor: p, Bot: s.ExecutorBotID, Session: session, Turn: turn, SourceMessageID: msg, Permission: "plain_chat", Scheduled: true}
+		tx(ctx, f.a.db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &c) })
+		if c.Bot != f.bots[1] || c.TaskID == "" || !liveContinuation(ctx, f.a.db, c) {
+			t.Error("missing scheduled executor authority")
+		}
+		token := f.cap(p, c.Bot, session, turn)
+		c.Until = p.Expires
+		f.a.callsMu.Lock()
+		f.a.calls[token] = c
+		f.a.callsMu.Unlock()
+		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "context_note": "verified", "append_context_note": true}}, 200)
+		f.fact("SELECT FROM projects WHERE id=$1 AND context_note='verified'", f.project)
+		f.tool(token, "use_action", map[string]any{"action": "projects.update", "input": map[string]any{"code": f.code, "name": "forbidden"}}, 400)
+		f.tool(token, "use_action", map[string]any{"action": "memory.index", "input": map[string]any{}}, 200)
+		r := httptest.NewRequest("POST", "/api/v1/tasks/"+c.TaskID+"/cancel", nil)
+		r.SetPathValue("id", c.TaskID)
+		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))
+		f.a.taskHTTP(httptest.NewRecorder(), r, "canceled")
+		if liveContinuation(ctx, f.a.db, c) {
+			t.Error("canceled schedule retained authority")
+		}
+		return chatModelReply{Text: "late reply"}, nil
+	}
+	d.runJob(f.ctx, *j)
+	d.runJob(f.ctx, *j) // Replaying a completed claim must not restart the generation.
+	f.fact("SELECT FROM items WHERE user_id=$1 AND bot_id=$2 HAVING count(*)=1", f.p.UserID, f.bots[1])
+	f.fact("SELECT FROM items WHERE user_id=$1 AND bot_id=$2 AND status='canceled' AND closed_at IS NOT NULL", f.p.UserID, f.bots[1])
+	f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND running_at IS NULL AND NOT enabled AND next_run_at IS NULL", s.ID)
+}

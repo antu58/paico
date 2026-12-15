@@ -19,7 +19,7 @@ type builtinSpec struct {
 
 var builtinSkills = []builtinSpec{
 	{"device-onboarding", "新设备发现与接入引导", []string{"secretary"}, true, true},
-	{"project-bootstrap", "按不变编号维护共享项目", []string{"secretary", "project_manager", "group_manager"}, false, true},
+	{"project-bootstrap", "按不变编号维护共享项目", []string{"secretary", "project_manager", "group_manager"}, true, false},
 	{"project-management", "项目目标、计划与进度管理", []string{"project_manager"}, false, true},
 	{"group-management", "项目组协调与记忆汇总", []string{"group_manager"}, false, true},
 	{"development", "研发需求、设计与验证", []string{"developer"}, false, true},
@@ -139,7 +139,6 @@ func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
 			exec(ctx, t, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND (role_type=ANY($3) OR (kind='secretary' AND 'secretary'=ANY($3))) AND deleted_at IS NULL ON CONFLICT DO NOTHING", user, key, pq.Array(spec.roles))
 		}
 	}
-	exec(ctx, t, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND kind='secretary' ON CONFLICT DO NOTHING", user, digest(user + ":project-bootstrap")[:32])
 }
 
 // Publish changed packaged skills as immutable new versions for existing users.

@@ -40,7 +40,10 @@ func TestCloudRouterPathContext(t *testing.T) {
 	}
 	approved := "/tmp/skiff-worker-turns/user/task"
 	hint := taskDirectoryContext(c, dir, approved, approved)
-	for _, value := range []string{rules, hint} {
+	if hint != "" {
+		t.Fatal("duplicate cloud rules")
+	}
+	for _, value := range []string{rules} {
 		for _, hidden := range []string{c.shared.root, c.StateDir, home, "Desktop", "HOME:", "/Volumes", "/tmp/skiff-worker-turns", "设备记忆目录:"} {
 			if strings.Contains(value, hidden) {
 				t.Fatalf("cloud context exposes %q: %s", hidden, value)
@@ -50,12 +53,12 @@ func TestCloudRouterPathContext(t *testing.T) {
 			t.Fatalf("missing cloud boundary: %q", value)
 		}
 	}
-	if !strings.Contains(rules, "信号不好我听不清～") || !strings.Contains(rules, "/src/app.py") || !strings.Contains(rules, "/report.md") || !strings.Contains(rules, "旧记忆："+redactedCloudPath) {
+	if strings.Contains(rules, "信号不好") || !strings.Contains(rules, "/uploads/") || !strings.Contains(rules, "旧记忆："+redactedCloudPath) {
 		t.Fatal(rules)
 	}
 	for _, filename := range []string{"AGENTS.md", "CLAUDE.md"} {
 		body, err := os.ReadFile(filepath.Join(dir, filename))
-		if err != nil || string(body) != cloudRouterRules {
+		if err != nil || len(body) != 0 {
 			t.Fatalf("wrong cloud rule file %s: %q %v", filename, body, err)
 		}
 	}

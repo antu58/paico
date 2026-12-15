@@ -186,7 +186,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 
 	skills := json.RawMessage("[]")
 	if permission == "full" && a.owner(ctx, a.db, p) {
-		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both')`, p.UserID, bot)
+		skills = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND s.scope IN ('bot','both') AND NOT(s.builtin AND s.name IN ('project-bootstrap','device-onboarding'))`, p.UserID, bot)
 	}
 	payload := map[string]any{"user_id": p.UserID, "bot_id": bot, "name": name, "persona": persona, "engine": target.Engine, "model": target.Model, "thinking": target.Thinking, "message": message, "token": token, "permission": permission, "session_key": digest(key), "skills": skills}
 	target.apply(payload, "")
@@ -197,6 +197,7 @@ func (a *app) chatRun(ctx context.Context, p actor, bot, message, permission, pr
 		a.projectMemoryView(ctx, t, call, payload)
 		currentName, summary, soul, _ := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
 		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
+		payload["profile_notes"] = profileNotes(currentName, summary, soul)
 		payload["is_secretary"] = isSecretary(ctx, t, p.UserID, bot)
 		runtimeToolHints(ctx, t, payload, p.UserID, bot, "", "")
 	})
@@ -224,6 +225,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	}
 	i := readInput(w, r)
 	tool := r.PathValue("tool")
+	modelAction := tool == "use_action"
+	if modelAction {
+		tool, i = actionInput(i)
+		// Authorize before any lookup, including error paths for ambiguous names.
+		ctx = a.authorizeTool(ctx, call, tool)
+		resolveActionTarget(ctx, a.db, call, i)
+	}
+	if call.SourceTaskID != "" && (tool == "dispatch_worker" || tool == "send_to_bot") && i["task_id"] == nil && i["task_code"] == nil && i["collaboration_id"] == nil && i["target_task_id"] == nil {
+		i["task_id"] = mustJSON(call.SourceTaskID)
+	}
 	switch tool {
 	case "send_to_bot", "forward_to_session", "route_to_active_task_session", "dispatch_worker", "run_on_node", "create_project_task":
 		name := tool
@@ -233,12 +244,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		if name == "run_on_node" {
 			name = "dispatch_worker"
 		}
-		ctx = withToolIntent(ctx, call, name, r.Header.Get("X-Skiff-Tool-Operation"), i)
+		operation := r.Header.Get("X-Skiff-Tool-Operation")
+		require(!modelAction || operation != "", 400, "missing tool operation ID")
+		ctx = withToolIntent(ctx, call, name, operation, i)
 	}
 	if call.Webhook.ID != "" {
 		a.checkWebhookLease(ctx, call, tool)
 	}
-	ctx = a.authorizeTool(ctx, call, tool)
+	if !modelAction {
+		ctx = a.authorizeTool(ctx, call, tool)
+	}
 	if call.Permission == "memory_upkeep" {
 		if tool == "update_session_title" {
 			a.updateUpkeepSessionTitle(ctx, call, i)
@@ -332,6 +347,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		a.collaborationTool(w, ctx, tool, call, i)
 		return
 	}
+	if tool == "read_skill" {
+		jsonOut(w, 200, one(ctx, a.db, `SELECT s.id AS skill_id,s.name,v.content,v.version FROM skills s JOIN skill_versions v ON (v.user_id,v.skill_id)=(s.user_id,s.id)
+   WHERE s.user_id=$1 AND s.id=$2 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable) ORDER BY v.version DESC LIMIT 1`, p.UserID, safeID(i.str("skill_id"))))
+		return
+	}
 	if tool == "list_recommended_skills" {
 		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), call.Permission == "read_only"))
 		return
@@ -358,13 +378,16 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		tool = "dispatch_worker"
 	}
 	if tool == "schedule_turn_valid" {
+		if call.workspaceMode() == "continuation" {
+			require(liveContinuation(ctx, a.db, call), 409, "scheduled turn ended")
+		}
 		require(call.Scheduled && a.owner(ctx, a.db, p) && exists(ctx, a.db, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.status='running' AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL`, p.UserID, call.Session, bot, call.Turn), 409, "scheduled turn ended")
 		w.WriteHeader(204)
 		return
 	}
 	if call.Permission == "read_only" {
 		require(call.Project != "", 403, "read-only chat must specify shared project")
-		switch r.PathValue("tool") {
+		switch tool {
 		case "lookup_bots":
 			jsonOut(w, 200, a.lookupBoundProjectBots(ctx, a.db, p, bot, call.Project, i.str("query"), i.str("role")))
 		case "lookup_projects", "list_projects":
@@ -425,6 +448,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		case "create_project":
 			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
 		case "update_project":
+			if call.workspaceMode() == "continuation" {
+				scheduleFields(i, "code", "project_id", "context_note", "append_context_note", "relation_description")
+			}
 			jsonOut(w, 200, a.updateProjectTool(ctx, p, bot, i))
 		case "update_self_profile":
 			jsonOut(w, 200, a.updateSelfProfile(ctx, p, bot, i))
@@ -454,7 +480,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	case "dispatch_worker":
 		if call.Permission == "plain_chat" {
 			require(call.Session != "" && call.Turn != "", 403, "active owner conversation required")
-			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.origin())
+			ctx = context.WithValue(ctx, workspaceOriginContextKey{}, call.downstreamOrigin())
 			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project, dispatchOrigin{Session: call.Session, Turn: call.Turn}))
 		} else {
 			jsonOut(w, 202, a.dispatch(ctx, p, bot, i, call.Permission, call.Project))

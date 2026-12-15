@@ -7,7 +7,7 @@ export function AgentApproval({message,sessionId,state,lang,mutate,notifications
   message:Message; sessionId:string; state:Workspace; lang:"zh"|"en"; mutate:Mutate;
 }) {
   const zh=lang==="zh";
-  const {task_id,activity_id,approval_id,description,engine_name,operation,target,expires_at}=message.question_card!;
+  const {task_id,activity_id,approval_id,description,engine_name,operation,target,action_label,action_label_en,expires_at}=message.question_card!;
   const [busy,setBusy]=useState(false);
   const deadline=Date.parse(expires_at??"");
   const [expired,setExpired]=useState(()=>!(deadline>Date.now()));
@@ -32,7 +32,9 @@ export function AgentApproval({message,sessionId,state,lang,mutate,notifications
     ?{workspace:"当前工作区",network:"网络资源",external:"外部服务",skiff:"派派协作工具"}
     :{workspace:"Current workspace",network:"Network",external:"External service",skiff:"PaiCo"};
   const action=actions[operation??""],scope=targets[target??""];
-  const summary=action&&scope?[engine_name,action,scope].filter(Boolean).join(" · "):description;
+  const operationLabel=target==="skiff"&&operation==="tool"?(zh?action_label:action_label_en):undefined;
+  const summary=operationLabel?[engine_name,operationLabel].filter(Boolean).join(" · "):
+    action&&scope?[engine_name,action,scope].filter(Boolean).join(" · "):description;
   const title=zh?"权限申请":"Permission request";
   return <section className="question-card worker-decision-card agent-approval" aria-label={title} data-task-id={task_id} data-activity-id={activity_id}>
     <h3>{title}{task&&<code className="task-code" title={task.title}>{task.code}</code>}</h3>

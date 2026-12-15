@@ -71,6 +71,9 @@ func (f *collaborationFixture) tool(token, name string, i map[string]any, status
 		i = map[string]any{}
 	}
 	r := httptest.NewRequest("POST", "/internal/tools/"+name, bytes.NewReader(mustJSON(i)))
+	if name == "use_action" {
+		r.Header.Set("X-Skiff-Tool-Operation", digest(id()))
+	}
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	f.a.handler().ServeHTTP(w, r)

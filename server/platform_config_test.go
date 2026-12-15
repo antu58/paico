@@ -118,8 +118,9 @@ func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
 	users := []string{a.initUser(ctx, "existing-owner-a"), a.initUser(ctx, "existing-owner-b")}
 	for _, user := range users {
 		key := digest(user + ":project-bootstrap")[:32]
-		// Simulate a historical system assignment removed by an old client.
-		exec(ctx, a.db, "DELETE FROM bot_skills WHERE user_id=$1 AND skill_id=$2", user, key)
+		if user == users[0] {
+			exec(ctx, a.db, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND kind='secretary'", user, key)
+		}
 	}
 	// This is the same startup refresh called by main before serving turns.
 	t.Setenv("SKIFF_SKILLS_DIR", root)
@@ -131,6 +132,12 @@ func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
 		must(a.db.QueryRow("SELECT count(*) FROM skill_versions WHERE user_id=$1 AND skill_id=$2", user, key).Scan(&count))
 		if count != 2 || !exists(ctx, a.db, "SELECT 1 FROM skill_versions WHERE user_id=$1 AND skill_id=$2 AND version=1 AND content=$3 AND content_hash=$4", user, key, old, digest(old)) {
 			t.Fatal("refresh must preserve old version and publish exactly one new version")
+		}
+		if exists(ctx, a.db, "SELECT FROM bot_skills WHERE user_id=$1 AND skill_id=$2", user, key) != (user == users[0]) {
+			t.Fatal("refresh changed explicit selection")
+		}
+		if user != users[0] {
+			continue
 		}
 		// Same latest-version selection as the member runtime payload.
 		var version int
@@ -233,7 +240,8 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	p := actor{UserID: user, Subject: "platform-owner", Expires: time.Now().Add(time.Hour)}
 	bot, builtin := "", ""
 	must(a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", user).Scan(&bot))
-	must(a.db.QueryRow("SELECT id FROM skills WHERE user_id=$1 AND builtin AND name='project-bootstrap'", user).Scan(&builtin))
+	must(a.db.QueryRow("SELECT id FROM skills WHERE user_id=$1 AND builtin AND name='development'", user).Scan(&builtin))
+	exec(ctx, a.db, "INSERT INTO bot_skills VALUES($1,$2,$3)", user, bot, builtin)
 	call := func(method, path, op, body string, status int) *httptest.ResponseRecorder {
 		return callPlatform(t, a, method, path, op, body, false, status)
 	}
@@ -246,7 +254,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	for _, item := range library {
 		names[item["name"]] = true
 	}
-	if len(library) != 2 || !names["device-onboarding"] || !names["user-onboarding"] {
+	if len(library) != 3 || !names["project-bootstrap"] || !names["device-onboarding"] || !names["user-onboarding"] {
 		t.Fatal(library)
 	}
 	if got := platformArray(t, call("GET", base+"/bots/"+bot+"/skills", "listBotSkills", "", 200)); len(got) != 1 || got[0]["name"] != "device-onboarding" {
@@ -264,7 +272,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		call(check.method, base+check.path, check.op, check.body, 404)
 	}
 	snapshot := call("GET", base+"/workspace", "workspaceSnapshot", "", 200)
-	if strings.Contains(snapshot.Body.String(), builtin) || len(platformObject(t, snapshot)["skills"].([]any)) != 2 {
+	if strings.Contains(snapshot.Body.String(), builtin) || len(platformObject(t, snapshot)["skills"].([]any)) != 3 {
 		t.Fatal("builtin leaked in snapshot")
 	}
 	if exists(ctx, a.db, "SELECT 1 FROM event_outbox WHERE resource_type='skill' AND resource_id=$1", builtin) {

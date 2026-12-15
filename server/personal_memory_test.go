@@ -327,7 +327,7 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 			t.Error("invalid background path or scope")
 		}
 		msg := body["message"].(string)
-		if !strings.Contains(msg, "调用 memory(action=forget) 传 replacement 必须完整保留原条目中未被更正的其他全部信息（尤其是工程目录路径、接口路径、环境与规则约定）") {
+		if !strings.Contains(msg, "调用 memory.forget 传 replacement 必须完整保留原条目中未被更正的其他全部信息（尤其是工程目录路径、接口路径、环境与规则约定）") {
 			t.Error("nightly upkeep prompt lacks partial-correction preservation rule")
 		}
 		if !strings.Contains(msg, "用简体中文") || strings.Contains(msg, "EXCLUDED") || strings.Contains(msg, "fixture-sensitive-literal") {

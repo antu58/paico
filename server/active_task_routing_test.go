@@ -63,7 +63,7 @@ func TestRouteToActiveTaskSessionScope(t *testing.T) {
 	call(map[string]any{"target_worker_id": worker}, 403)
 }
 
-func TestConnectorRoutesProjectTask(t *testing.T) {
+func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 	for _, channel := range []string{"feishu", "wechat", "webhook"} {
 		t.Run(channel, func(t *testing.T) {
 			f := newIMFixture(t)
@@ -121,8 +121,7 @@ func TestConnectorRoutesProjectTask(t *testing.T) {
 						}
 					}
 					if strings.Contains(prompt, "修改验收范围") {
-						// Actual connector capability: forwarding is allowed but
-						// ownership of the parent task cannot be manufactured.
+						// An external message cannot mint an owner turn by forwarding.
 						for name, args := range map[string]map[string]string{
 							"create_project_task": {"project_code": "P-001", "title": "Unauthorized"},
 							"update_project_task": {"task_id": task, "status": "done"},
@@ -140,10 +139,10 @@ func TestConnectorRoutesProjectTask(t *testing.T) {
 						req.Header.Set("Authorization", "Bearer "+in["token"].(string))
 						response := httptest.NewRecorder()
 						f.a.handler().ServeHTTP(response, req)
-						if response.Code != 202 || !strings.Contains(response.Body.String(), target) {
+						if response.Code != 403 {
 							t.Errorf("forward returned %d: %s", response.Code, response.Body)
 						}
-						reply = "已同步至项目 P-001 的任务会话"
+						reply = "请主人在工作台决定"
 					}
 				}
 				jsonOut(w, 200, map[string]string{"text": reply})
@@ -154,20 +153,14 @@ func TestConnectorRoutesProjectTask(t *testing.T) {
 			if !work(f.ctx) || f.a.foregroundDispatcher().claim(f.ctx) != nil {
 				t.Fatal("busy target was not serialized")
 			}
-			cf.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 AND queue_input->'source' @> jsonb_build_object('session_id',$2::text,'channel',$3::text,'kind','forward','target_task_id',$4::text) AND status='queued' AND turn_id IS NULL`, target, source, channel, task)
-			cf.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='已同步至项目 P-001 的任务会话' AND role='assistant'", source)
+			cf.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input->'source'->>'kind'='forward')`, target)
+			cf.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='请主人在工作台决定' AND role='assistant'", source)
 			cf.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", target, busyTurn)
 			if submit("普通问候") != source || !work(f.ctx) {
 				t.Fatal("unrelated input changed the external session")
 			}
 			cf.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='在当前会话答复'", source)
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", target)
-			job := f.a.foregroundDispatcher().claim(f.ctx)
-			if job == nil || job.session != target {
-				t.Fatal("queued forward was not claimed in original session")
-			}
-			f.a.runBackgroundForeground(f.ctx, job)
-			cf.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已在原项目会话处理' AND reply_to_message_id=$2", target, job.messageID)
 			if f.a.foregroundDispatcher().claim(f.ctx) != nil {
 				t.Fatal("unrelated input queued another forward")
 			}

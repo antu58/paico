@@ -85,7 +85,7 @@ func taskStatusFilter(status string) string {
 		return ""
 	case "in_progress":
 		return " AND i.status IN " + taskInProgress
-	case "planned", "done", "canceled":
+	case "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled":
 		return " AND i.status='" + status + "'"
 	default:
 		fail(400, "invalid task status filter")
@@ -167,7 +167,7 @@ func externalTaskOrigin(call callContext) bool {
 func taskWriteAllowed(call callContext) bool {
 	// Owner-origin collaboration/worker receipts are controlled continuations.
 	// Forwarded external inputs, even into an owner session, are not grants.
-	return call.origin() == originOwner && !call.External && !call.IM && call.Webhook.ID == "" && call.Project == "" && call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" && ((!call.Scheduled && call.workspaceMode() == "direct") || call.Collaboration)
+	return call.workspaceMode() != "none" && call.Permission == "plain_chat" && call.Session != "" && call.Turn != ""
 }
 func taskWriteCapability(ctx context.Context, t *sql.Tx, call callContext) {
 	require(taskWriteAllowed(call), 403, "owner task turn required")
@@ -186,7 +186,7 @@ func taskText(a *app, i input, key string, limit int) string {
 
 func (a *app) insertTask(ctx context.Context, t *sql.Tx, user, project, bot, session, status string, i input) string {
 	scheduleString(i, "status", &status)
-	require(status == "planned" || status == "doing" || (bot == "" && status == "todo"), 400, "invalid initial task status")
+	require(status == "planned" || status == "doing" || status == "todo", 400, "invalid initial task status")
 	key := id()
 
 	exec(ctx, t, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,summary,status,source_turn_id)
@@ -308,6 +308,8 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 	}
 	var result json.RawMessage
 	var running bool
+	var scheduledSession string
+	var stopped stoppedChatTurn
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		key := ref
@@ -317,7 +319,7 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 			safeID(key)
 		}
 		if start {
-			require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND status NOT IN ('planned','doing')", p.UserID, key), 409, "task is not planned")
+			require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND status NOT IN ('planned','todo','doing')", p.UserID, key), 409, "task is not planned")
 			status = "doing"
 		}
 		if raw, ok := i["project_id"]; ok {
@@ -329,8 +331,23 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 			exec(ctx, t, "UPDATE items SET project_id=nullif($3,'') WHERE user_id=$1 AND id=$2", p.UserID, key, project)
 		}
 		result = a.changeTask(ctx, t, p.UserID, key, "", status, i)
+		// Cancel only this exact scheduled generation. The task is not a
+		// session-wide interrupt or authority to kill an independent device job.
+		if status == "canceled" {
+			err := t.QueryRowContext(ctx, `SELECT s.id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id AND m.turn_id=s.active_turn_id
+      WHERE s.user_id=$1 AND m.role='user' AND m.queue_input->'source'->>'kind'='schedule'
+      AND m.queue_input->'source'->>'task_id'=$2 FOR UPDATE OF s`, p.UserID, key).Scan(&scheduledSession)
+			mustUnlessNoRows(err)
+			if err == nil {
+				stopped = a.stopChatTurnTx(ctx, t, p, scheduledSession)
+			}
+		}
 		running = exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, p.UserID, key)
 	})
+	if stopped.turn != "" {
+		a.finishStoppedChat(p, scheduledSession, stopped)
+		a.abortChatTurn(p, scheduledSession, stopped.turn, stopped.generation)
+	}
 	var row map[string]any
 	must(json.Unmarshal(result, &row))
 	row["has_active_workers"] = running
@@ -349,7 +366,7 @@ func resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot, project st
 		require(err != sql.ErrNoRows, 403, "active task access denied")
 		must(err)
 		require(project == "" || project == resolved, 400, "task project mismatch")
-		require(status != "planned", 409, "start planned task before attaching work")
+		require(status != "planned" && status != "todo", 409, "start queued task before attaching work")
 		return key, resolved
 	}
 	return key, project

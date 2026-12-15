@@ -308,7 +308,7 @@ async function chat(body, staging, control=null, onFrame=null, staged) {
     control.correlationID=turnContext.correlationID;
     await ensureDescendant(dirname(dir),basename(dir));
     return await externalChat(body,control,{
-      dir,root,images,staged,turnID:resultID,timeout,scheduled:staging?.scheduled,
+      dir,root,images,staged,turnID:resultID,timeout,
       checkAbort:()=>checkChatAbort(control),checkQuota:bytes=>checkQuota(userID,bytes,control.signal),
       ensureDescendant,runtimeRead,
       checkedWrite:(path,content,options)=>checkedWrite(userID,path,content,{...options,signal:control.signal}),
@@ -375,7 +375,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
     const dir=join(staging,"transcript");
     if(upkeep){
       // The private transcript is discarded even when the model changes nothing.
-      return await chat(body,{dir,cacheKey:stageKey,target:dir,scheduled:false,background},control,null);
+      return await chat(body,{dir,cacheKey:stageKey,target:dir,background},control,null);
     }
     await ensureDescendant(root,...historyPath(userID,bot,key,body));
     await cp(target,dir,{recursive:true,errorOnExist:true,force:false,filter:source=>{
@@ -386,7 +386,7 @@ async function stagedChat(body,control,onFrame,{background,collaboration,staged}
       return ![".skiff-turn-capability","ext-home","external-history-next","external-history-prev","external-chat.json.tmp"].includes(file)&&!file.endsWith(".previous")&&(!file.startsWith(".skiff-turn-result-")||file===".skiff-turn-result-"+resultID+".json");
     }});
     // The staged turn uses its own read-only Bot context and native history.
-    const reply=await chat(body,{dir,cacheKey:stageKey,scheduled:background&&!collaboration,background},control,onFrame,staged);
+    const reply=await chat(body,{dir,cacheKey:stageKey,background},control,onFrame,staged);
     const stagedFiles=await fileSizes(dir);
     await leaseQuota(userID,async()=>{
       await validate();

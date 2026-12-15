@@ -178,7 +178,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 		t.Fatal(claim)
 	}
 	prompt := attempt.payload["message"].(string)
-	for _, want := range []string{"NEWEST_TAIL", "仅作去重参考", "以 MEMORY.md 为准", "主题预览", "另有 36 篇主题未列出", "个人记忆共 155 条", "细节-154", "优先用 memory(action=demote)"} {
+	for _, want := range []string{"NEWEST_TAIL", "仅作去重参考", "以 MEMORY.md 为准", "主题预览", "另有 36 篇主题未列出", "个人记忆共 155 条", "细节-154", "优先用 memory.demote"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q", want)
 		}

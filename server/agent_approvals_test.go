@@ -46,7 +46,20 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 		a.calls[token] = call
 		a.callsMu.Unlock()
 		callback, cancel := context.WithCancel(ctx)
-		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":1}`)).WithContext(callback)
+		body := `{"operation":"command","target":"workspace","timeout_seconds":1}`
+		if result == "denied" {
+			for _, action := range []string{"", "unknown", "dispatch_worker"} {
+				bad := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(string(mustJSON(map[string]string{"operation": "tool", "target": "skiff", "action": action}))))
+				bad.Header.Set("Authorization", "Bearer "+token)
+				out := httptest.NewRecorder()
+				a.handler().ServeHTTP(out, bad)
+				if out.Code != 400 {
+					t.Fatal(out.Code, out.Body)
+				}
+			}
+			body = `{"operation":"tool","target":"skiff","action":"skills.delete","timeout_seconds":1}`
+		}
+		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(body)).WithContext(callback)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		done := make(chan struct{})
@@ -65,7 +78,11 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 			t.Fatalf("missing or misrouted card: %d %s", w.Code, w.Body)
 		}
 		f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", session)
-		f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'target'='workspace' AND question_card->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
+		if result == "denied" {
+			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'action_key'='skills.delete' AND question_card->>'action_label'='删除技能'", activity)
+		} else {
+			f.fact("SELECT FROM session_messages WHERE id=$1 AND question_card->>'target'='workspace' AND question_card->>'description'='Claude Code 请求执行命令 · 当前工作区'", activity)
+		}
 		f.fact("SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'activity_id'=$1", activity)
 		path := "/api/v1/sessions/" + session + "/approvals/" + approval
 		answer := func(key, choice string, status int) {

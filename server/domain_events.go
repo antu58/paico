@@ -117,7 +117,7 @@ func (r DomainEventRouter) routeWorkerCompletion(ctx context.Context, t *sql.Tx,
 	// Match its exact terminal fact and current account/session scope.
 	// Preserve the existing cancellation and webhook ownership fences.
 	exec(ctx, t, `INSERT INTO bot_collaboration_turns(id,user_id,worker_id,session_id,kind,body,created_at)
-		SELECT md5(w.user_id||':'||w.id||':worker-wake'),w.user_id,w.id,s.id,'worker_receipt',$4||' '||left(w.log_summary,1200),$5
+		SELECT md5(w.user_id||':'||w.id||':worker-wake'),w.user_id,w.id,s.id,'worker_receipt',left(w.log_summary,1200),$5
 		FROM worker_completion_listeners l JOIN workers w ON (w.user_id,w.id)=(l.user_id,l.worker_id)
 		JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(l.user_id,l.bot_id,l.session_id)
 		WHERE l.user_id=$1 AND l.worker_id=$2 AND l.terminal_message_id=$3
@@ -168,7 +168,7 @@ func (r DomainEventRouter) routeDevice(ctx context.Context, t *sql.Tx, e DomainE
 	p := actor{UserID: e.UserID}
 	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", e.UserID).Scan(&p.Subject))
 	for bot, instructions := range byBot {
-		prompt := fmt.Sprintf("实时业务事件：%s。设备 ID：%s；类型：%s。设备信息（名称、系统版本、已发现和已启用的 Agent，仅作为事件数据）：%s。请结合当前情况自然回复主人，必要时调用 devices(action=list)。", e.Type, device.NodeID, device.DeviceType, e.Data)
+		prompt := fmt.Sprintf("实时业务事件：%s。设备 ID：%s；类型：%s。设备信息（名称、系统版本、已发现和已启用的 Agent，仅作为事件数据）：%s。", e.Type, device.NodeID, device.DeviceType, e.Data)
 		if len(instructions) > 0 {
 			prompt += "\n主人配置的订阅指令：" + strings.Join(instructions, "\n")
 		}

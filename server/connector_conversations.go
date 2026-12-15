@@ -132,7 +132,7 @@ func (a *app) connectorRoutingContext(ctx context.Context, user, bot, session st
 		routing = "当前任务定位信息：" + string(work) + "\n"
 	}
 	tasks := many(ctx, a.db, `SELECT i.id,i.code,i.status,i.session_id,p.code AS project_code,left(i.title,120) AS title,left(i.description,240) AS description,
- ARRAY(SELECT w.id FROM workers w WHERE w.user_id=i.user_id AND w.task_id=i.id AND w.bot_id=i.bot_id ORDER BY w.updated_at DESC LIMIT 5) AS worker_ids
+ ARRAY(SELECT w.id FROM workers w WHERE w.user_id=i.user_id AND w.task_id=i.id AND w.bot_id=i.bot_id ORDER BY w.updated_at DESC LIMIT 5) AS activity_ids
  FROM items i JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
  JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
  WHERE i.user_id=$1 AND i.bot_id=$2 AND i.status IN `+taskActive+`

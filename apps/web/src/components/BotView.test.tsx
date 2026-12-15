@@ -26,6 +26,9 @@ it("shows the approval scope in both languages and waits for a live notification
   expect(online.querySelectorAll("button:enabled")).toHaveLength(2);
   expect(online.body.textContent).toContain("Claude Code · Change files · Network");
   expect(render(true,false,"zh").body.textContent).toContain("Claude Code · 修改文件 · 网络资源");
+  Object.assign(message.question_card!,{operation:"tool",target:"skiff",action_label:"删除技能",action_label_en:"Delete skill"});
+  expect(render(true,false,"zh").body.textContent).toContain("Claude Code · 删除技能");
+  expect(render(true,false,"en").body.textContent).toContain("Claude Code · Delete skill");
 });
 
 it("keeps pure worker cards compact, renders mixed historical messages and retains cancellation and status", () => {

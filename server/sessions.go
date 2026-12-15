@@ -486,6 +486,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		runtimeToolHints(ctx, t, payload, p.UserID, bot, key, turn)
 		currentName, summary, soul, seq := a.syncSoulProfile(ctx, t, p.UserID, bot, false)
 		payload["name"], payload["summary"], payload["soul"] = currentName, summary, soul
+		payload["profile_notes"] = profileNotes(currentName, summary, soul)
 		// The seeded welcome is in the UI transcript, not in the model's native
 		// history. Carry it into the first successful reply (including a device
 		// event) so a short response like “yes” has the same context on both sides.
@@ -506,7 +507,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		if historyAudience != "" {
 			payload["history_audience"] = historyAudience
 		}
-		if audience == originOwner && call.Collaboration {
+		if audience == originOwner && call.AllowOwnerWorkerMemorySave {
 			payload["owner_worker_receipt"] = true
 		}
 		if seq > previous && audience == originOwner {
@@ -523,7 +524,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 		if canSave && evidence.WorkerReceipt {
 			payload["owner_worker_memory_save"] = true
 		}
-		if direct {
+		if direct && call.workspaceMode() == "direct" {
 			memoryNotice, seq := a.memoryNotice(ctx, t, call, messageID)
 			// Keep cross-engine history a contiguous, trimmable prefix. The
 			// memory notice belongs to the current turn and must survive trimming.
@@ -554,7 +555,10 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	// immediately when the original request is canceled.
 	stopRevoke := context.AfterFunc(ctx, func() { a.callsMu.Lock(); delete(a.calls, token); a.callsMu.Unlock() })
 	defer stopRevoke()
-	payload["skills"] = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL`, p.UserID, bot)
+	if call.workspaceMode() != "none" || call.origin() == originBusinessEvent {
+		payload["skills"] = many(ctx, a.db, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
+   AND NOT(s.builtin AND (s.name='project-bootstrap' OR s.name='device-onboarding' AND NOT $3))`, p.UserID, bot, call.origin() == originBusinessEvent)
+	}
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

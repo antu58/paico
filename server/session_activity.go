@@ -10,8 +10,6 @@ import (
 	"github.com/lib/pq"
 )
 
-const handoffInstruction = "派发设备任务或协作后，用一两句交代交给谁、做什么就结束本轮，不轮询等待；收到自动回执后再汇总或继续派工。"
-
 // Consume only terminal rows in the actual tool response. The router takes
 // this same account lock: exactly one of the listener or its unclaimed wake
 // can exist, regardless of whether routing raced the read.
