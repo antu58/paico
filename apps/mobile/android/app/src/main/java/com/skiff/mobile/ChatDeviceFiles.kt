@@ -9,7 +9,7 @@ data class DeviceFileRef(val node_id: String, val device_name: String, val name:
                          val size_bytes: Long, val is_directory: Boolean = false) {
     internal val key get() = node_id to path
     internal fun label(english: Boolean) = if (node_id == CLOUD_UPLOAD_TARGET) {
-        if (english) "Cloud Computer" else "云电脑"
+        if (english) "Personal Cloud Space" else "个人云空间"
     } else device_name
     internal companion object {
         fun from(row: JsonObject) = DeviceFileRef(row.str("node_id"), row.str("device_name"), row.str("name"),
@@ -53,12 +53,12 @@ internal fun cloudUploadError(error: Exception, english: Boolean): String {
     val failure = error as? ApiFailure
     return when {
         failure?.body?.str("code") == "CLOUD_STORAGE_QUOTA_EXCEEDED" || failure?.status == 507 ->
-            text("云空间不足，无法上传文件。", "Cloud storage is full. Could not upload the file.")
+            text("个人云空间不足，无法上传文件。", "Personal Cloud Space is full. Could not upload the file.")
         failure?.status == 413 -> text("单个文件不能超过 20 MB。", "Files must be 20 MB or smaller.")
-        failure?.status == 429 -> text("云电脑正忙，请稍后重试。", "Cloud Computer is busy. Try again shortly.")
-        failure?.status == 503 -> text("云电脑暂时不可用，请稍后重试。", "Cloud Computer is unavailable. Try again shortly.")
+        failure?.status == 429 -> text("个人云空间正忙，请稍后重试。", "Personal Cloud Space is busy. Try again shortly.")
+        failure?.status == 503 -> text("个人云空间暂时不可用，请稍后重试。", "Personal Cloud Space is unavailable. Try again shortly.")
         failure?.status == 400 -> text("无法上传此文件，请重新选择。", "Could not upload this file. Choose it again.")
-        else -> text("上传到云电脑失败，请稍后重试。", "Upload to Cloud Computer failed. Try again shortly.")
+        else -> text("上传到个人云空间失败，请稍后重试。", "Upload to Personal Cloud Space failed. Try again shortly.")
     }
 }
 

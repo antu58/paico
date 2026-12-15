@@ -131,7 +131,7 @@ function roleTitle(role: CloudRole, lang: Lang) {
 function ModelTitle({role,lang}: {role: CloudRole; lang: Lang}) {
   const Icon = role === "chat" ? MessageSquare : Cloud;
   const t = cloudText(lang);
-  return <legend><Icon size={15}/>{roleTitle(role,lang)}<span>{role === "chat" ? t("派派对话","Pai conversations") : t("云电脑执行","Cloud Computer tasks")}</span></legend>;
+  return <legend><Icon size={15}/>{roleTitle(role,lang)}<span>{role === "chat" ? t("派派对话","Pai conversations") : t("派派引擎执行","Pai Engine tasks")}</span></legend>;
 }
 
 export function CloudModelReadOnly({setup,lang}: Pick<CloudPanelProps,"setup"|"lang">) {
@@ -180,7 +180,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       if (!next.user_managed_models) { onModeChange(); return; }
       update(next);
       if (next.setup_required) {
-        show(t("云电脑还未就绪，请重新检查智能体和模型。","Cloud Computer isn’t ready. Check your agents and models."), {tone:"error"});
+        show(t("派派引擎还未就绪，请重新检查智能体和模型。","Pai Engine isn’t ready. Check your agents and models."), {tone:"error"});
         return;
       }
       onProjection(next,"onboarding");
@@ -199,7 +199,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       <AppIcon theme={props.theme}/>
       <h1 tabIndex={-1} ref={heading}>{step===1?t("登录你要使用的智能体","Sign in to the agent you want to use"):step===2?t("选择对话模型","Choose a chat model"):t("选择执行模型","Choose an execution model")}</h1>
       <p className="cloud-wizard-intro">{step===1?t("与派派对话或者云端执行任务时使用","Used for chatting with Pai and running cloud tasks."):step===2?
-        t("对话建议选响应快、性价比均衡的模型，后续随时可在云电脑页修改。","Choose a fast, cost-effective model for chat. You can change it anytime in Cloud Computer."):
+        t("对话建议选响应快、性价比均衡的模型，后续随时可在派派引擎页修改。","Choose a fast, cost-effective model for chat. You can change it anytime in Pai Engine."):
         t("执行工作建议选能力更强的旗舰模型，写代码与长链路任务更稳妥。","Choose a powerful flagship model for more reliable coding and multi-step tasks.")}</p>
       {step===1 ? <CloudLogin mode="onboarding" client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
         onRefresh={refresh} onModeChange={onModeChange} onActiveChange={setLoginActive}
@@ -322,7 +322,7 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
   }
   return <>
     {notReady ? <Section title={t("模型","Models")}><div className="cloud-unavailable">
-      <p>{t("对话和云电脑执行暂不可用。","Chat and Cloud Computer tasks are unavailable.")}</p>
+      <p>{t("对话和派派引擎执行暂不可用。","Chat and Pai Engine tasks are unavailable.")}</p>
       <button type="button" className="primary" disabled={offline} onClick={props.onConfigure}>{t("立即配置","Set up now")}</button>
     </div></Section> : catalog ? <div className="cloud-model-cards">
       {(["chat","exec"] as const).map(role=>{

@@ -43,10 +43,7 @@ final class DeviceToolsUITests: XCTestCase {
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             XCTAssertTrue(appears(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"], timeout: 15))
-            if phone { app.buttons["skiff-phone-tab-nodes"].tap() }
-            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
-
-            enter("cloud")
+            openPaiEngine(app)
             XCTAssertTrue(appears(status, timeout: 8)); XCTAssertEqual(status.label, "@octo-preview")
             screenshot("cloud")
             disconnect.tap()
@@ -56,8 +53,8 @@ final class DeviceToolsUITests: XCTestCase {
             XCTAssertTrue(disappears(confirm)); XCTAssertEqual(status.label, "@octo-preview")
             disconnect.tap(); confirm.tap()
             XCTAssertTrue(appears(signIn)); XCTAssertEqual(status.label, signedOut)
-            back()
-
+            closePaiSettings(app)
+            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
             enter("preview-mac")
             XCTAssertTrue(appears(signIn)); XCTAssertEqual(status.label, signedOut)
             signIn.tap()

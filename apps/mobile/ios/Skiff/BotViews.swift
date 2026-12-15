@@ -1877,6 +1877,7 @@ struct WorkerDecisionCard: View {
 
     private var nodeName: String? {
         if let node = state.workspace.nodes.first(where: { $0.id == decision.node_id }) { return node.localizedDisplayName(chinese: p.chinese) }
+        if decision.node_id == "cloud" { return p.text("派派引擎", "Pai Engine") }
         if let name = decision.node_name, !name.isEmpty { return name }
         return nil
     }

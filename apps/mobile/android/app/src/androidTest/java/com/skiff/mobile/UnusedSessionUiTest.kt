@@ -159,8 +159,8 @@ class UnusedSessionUiTest {
             assertEquals(1, model.book.sessions.single { it.id == target.conversation }.messages.count { it.role == "user" })
             shot("outbox-$theme-confirmed")
         }
-        compose.runOnIdle { model.page = Page.Nodes }
-        tag("node-row-cloud").performScrollTo().performClick()
+        compose.runOnIdle { model.page = Page.Me }
+        tag("pai-engine").performScrollTo().performClick()
         ready(model) { compose.onAllNodesWithTag("cloud-refresh-codex").fetchSemanticsNodes().isNotEmpty() }
         for (dark in listOf(true, false)) {
             compose.runOnIdle {

@@ -2,13 +2,13 @@ import type { Node } from "./models";
 
 /** A user nickname never replaces the device-reported name. */
 export function nodeDisplayName(node: Pick<Node, "alias" | "name" | "type">, lang?: "zh" | "en"): string {
+  if (node.type === "cloud") return lang === "en" ? "Pai Engine" : "派派引擎";
   const alias = node.alias?.trim();
-  if (alias) return alias;
-  // The platform's built-in cloud name is a localized product label.
-  return node.type === "cloud" && node.name === "云电脑" && lang === "en" ? "Cloud Computer" : node.name;
+  return alias || node.name;
 }
 
 export function nodeNameForId(nodes: readonly Node[], id: string | undefined, fallback: string, lang?: "zh" | "en"): string {
+  if (id === "cloud") return lang === "en" ? "Pai Engine" : "派派引擎";
   const node = nodes.find(n => n.node_id === id);
   return node ? nodeDisplayName(node, lang) : fallback;
 }

@@ -80,8 +80,9 @@ async function run() {
         assert.equal(await page.getByText(t("你好，我是艾拉。今天想一起做点什么？","Hi, I’m Ella. What would you like to work on today?"),{exact:true}).count(),1);
         await snap("5-welcome",".bot-workspace");
         async function cloudDevice() {
-          await button("设备","Devices",page.locator(mobile?".mobile-nav":".rail")).click();
-          await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("云电脑","Cloud Computer")}).click();
+          if(mobile) await page.locator(".mobile-nav").getByRole("button",{name:t("我的","Me"),exact:true}).click();
+          else await page.locator(".account-button").click();
+          await page.locator(".pai-engine-entry:visible").click();
         }
         await cloudDevice();
         const cards = page.locator(".cloud-model-card");
@@ -92,7 +93,7 @@ async function run() {
         assert.equal(await cards.nth(1).locator("select").nth(2).inputValue(),"medium");
         await snap("6-cloud-models",".cloud-model-cards");
         await button("添加智能体","Add agent").click();
-        const dialog=page.getByRole("dialog");
+        const dialog=page.locator("dialog.cloud-modal");
         await snap("7-add-agents","dialog.cloud-modal");
         await button("登录 Claude Code","Sign in to Claude Code",dialog).click();
         await dialog.locator('.cloud-callback-input').waitFor();

@@ -22,7 +22,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun resetIn(hours: Long, minutes: Long = 0) =
         Instant.now().plusSeconds(hours * 3600 + minutes * 60).toString()
     private val agents = mutableListOf(
-        Node("cloud", t("云电脑", "Cloud Computer"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
+        Node("cloud", t("派派引擎", "Pai Engine"), true, listOf("codex", "agy"), owned = true, default_worker_engine = "codex", storage_used_bytes = storageBaseline, storage_quota_bytes = gib(5),
             tools = listOf(DeviceTool.preview(DeviceTool.State.LoggedIn)),
             metrics = NodeMetrics(cpu_percent = 18.0, disk_used_bytes = gib(86), disk_total_bytes = gib(117), scope = "shared"),
             agents = listOf(NodeAgent("cloud-codex", "codex", "Codex", ready = true,
@@ -507,7 +507,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 id = "w-stage2-indep", activity_type = "device_run", status = "running",
                 summary = t("梳理移动端导航结构", "Review mobile navigation layout"),
                 project_id = "p-1", task_id = null, bot_id = "bot-1", session_id = "s-1",
-                node_id = "cloud", node_name = t("云电脑", "Cloud Computer"), updated_at = stage2At
+                node_id = "cloud", node_name = t("派派引擎", "Pai Engine"), updated_at = stage2At
             ),
             ProjectActivity(
                 id = stage2UnlinkedCollab.id, activity_type = "collaboration", status = "queued",
@@ -582,7 +582,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         cloudFiles[folder + final] = bytes.size.toLong()
         refreshStorage()
         uploadEvent("cloud_storage.updated", "workspace")
-        return gson.toJsonTree(DeviceFileRef(CLOUD_UPLOAD_TARGET, "云电脑", final, folder + final, bytes.size.toLong())).asJsonObject
+        return gson.toJsonTree(DeviceFileRef(CLOUD_UPLOAD_TARGET, "个人云空间", final, folder + final, bytes.size.toLong())).asJsonObject
     }
     private fun refreshStorage() {
         val index = agents.indexOfFirst { it.isCloud }

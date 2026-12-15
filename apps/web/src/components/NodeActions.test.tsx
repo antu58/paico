@@ -57,7 +57,8 @@ it("only exposes online supported actions and owned device removal in a compact 
   await draw({...rich,online:false});await open();expect(items()).toEqual(["Rename device","Delete device"]);expect(document.querySelector(".node-menu-divider")).not.toBeNull();
   await draw({...rich,owned:false});expect(host.querySelector(".node-more")).toBeNull();
   await draw({...rich,device_type:"browser",ephemeral:true,supports_file_transfer:false,supports_terminal:false,supports_remote_desktop:false});expect(host.querySelector(".node-more")).toBeNull();
-  await draw({...rich,type:"cloud"});await open();expect(items()).toEqual(["Rename device"]);
+  await draw({...rich,type:"cloud"});expect(host.querySelector(".node-more")).toBeNull();
+  await draw({...rich,online:false});await open();
   await act(async()=>document.querySelector<HTMLButtonElement>(".node-menu > button")!.click());
   expect(rename).toHaveBeenCalledOnce();
 });

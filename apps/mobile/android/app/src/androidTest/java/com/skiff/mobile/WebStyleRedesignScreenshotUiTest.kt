@@ -96,11 +96,13 @@ class WebStyleRedesignScreenshotUiTest {
             compose.runOnIdle { model.page = Page.Nodes }
             compose.waitForIdle()
             if (!wide) shot(theme, "08-devices-list")
-            compose.onAllNodesWithText("云电脑").onFirst().performClick()
+            compose.runOnIdle { model.page = Page.Me }
+            compose.onNodeWithTag("pai-engine").performClick()
             compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
             shot(theme, "09-device-cloud")
             if (!wide) compose.onNodeWithContentDescription("返回").performClick()
 
+            compose.runOnIdle { model.page = Page.Nodes }
             compose.onAllNodesWithText("Mac Studio").onFirst().performClick()
             compose.waitForIdle()
             shot(theme, "10-device-worknode")

@@ -354,7 +354,7 @@ struct Node: Codable, Identifiable, Equatable {
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
     func localizedDisplayName(chinese: Bool) -> String {
-        if trimmedAlias.isEmpty && isCloud && name == "云电脑" && !chinese { return "Cloud Computer" }
+        if isCloud { return chinese ? "派派引擎" : "Pai Engine" }
         return displayName
     }
     var hasDistinctAlias: Bool { !trimmedAlias.isEmpty && trimmedAlias != name }
@@ -416,7 +416,7 @@ enum NodeDeletionProtection: Equatable {
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
         case .browser: p.text("浏览器临时设备不可删除。", "Temporary browser devices cannot be deleted.")
-        case .cloud: p.text("云电脑受保护，不可删除。", "The cloud computer is protected and cannot be deleted.")
+        case .cloud: p.text("派派引擎受保护，不可删除。", "Pai Engine is protected and cannot be deleted.")
         case .busy: p.text("设备有活动任务或未完成的文件传输，完成后才能删除。", "This device has active tasks or unfinished file transfers. Wait for them to finish before deleting.")
         case .missing: p.text("该设备已不存在。", "This device no longer exists.")
         }
@@ -1462,7 +1462,7 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
          "size_bytes": size_bytes, "is_directory": is_directory]
     }
     func displayDevice(chinese: Bool) -> String {
-        node_id == Self.cloud ? (chinese ? "云电脑" : "Cloud Computer") : device_name
+        node_id == Self.cloud ? (chinese ? "个人云空间" : "Personal Cloud Space") : device_name
     }
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
@@ -2005,6 +2005,7 @@ struct Workspace: Equatable {
     }
     var projectNodes: [Node] { nodes.filter { !$0.isBrowser } }
     func isProjectNodeAllowed(_ id: String) -> Bool { !id.hasPrefix("browser-") && !nodes.contains { $0.id == id && $0.isBrowser } }
+    var physicalNodes: [Node] { nodes.filter { !$0.isCloud && $0.isOwnedPersistentDevice } }
     var visibleNodes: [Node] { nodes.filter(\.visible) }
     func hasStructuredTasks(for project: Project) -> Bool {
         project.tasks != nil || project.activities != nil || tasks != nil || activities != nil
@@ -2069,7 +2070,7 @@ struct Workspace: Equatable {
         ], updated_at: iso.string(from: now))
         var sharedAgyQuota = agyQuota
         sharedAgyQuota.scope = "shared"
-        w.nodes = [.init(node_id: "cloud", name: "云电脑", online: true, engines: ["codex", "agy"],
+        w.nodes = [.init(node_id: "cloud", name: "派派引擎", online: true, engines: ["codex", "agy"],
                          device_type: "cloud", owned: true,
                          agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
                                   .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],

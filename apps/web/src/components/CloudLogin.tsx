@@ -254,7 +254,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
     <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>
   </div>;
   if (!rows.length) return <div className="cloud-empty">
-    <p role="status">{catalogLoading ? t("正在加载智能体…","Loading agents…") : t("云电脑尚未安装智能体。","No agents are installed on Cloud Computer.")}</p>
+    <p role="status">{catalogLoading ? t("正在加载智能体…","Loading agents…") : t("派派引擎尚未安装智能体。","No agents are installed on Pai Engine.")}</p>
     {!catalogLoading && <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>}
   </div>;
 

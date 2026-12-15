@@ -100,7 +100,7 @@ final class PreviewRepository: WorkspaceRepository {
         }
         let dir = "/uploads/\(sessionID)/"
         let final = DeviceFileRef.uniqueName(name) { previewCloudFiles[dir + $0] != nil }
-        let file = DeviceFileRef(node_id: DeviceFileRef.cloud, device_name: "云电脑", name: final, path: dir + final, size_bytes: size, is_directory: false)
+        let file = DeviceFileRef(node_id: DeviceFileRef.cloud, device_name: "个人云空间", name: final, path: dir + final, size_bytes: size, is_directory: false)
         previewCloudFiles[file.path] = size
         updatePreviewStorage(state)
         return file

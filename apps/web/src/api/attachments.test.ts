@@ -48,7 +48,7 @@ describe("preview chat attachment lifecycle",()=>{
     const seed=previewSeed(),cloud=seed.nodes.find(n=>n.type==="cloud")!;
     cloud.storage_quota_bytes=cloud.storage_used_bytes!+10;
     memory.set("skiff.preview.v2",JSON.stringify(seed));
-    await expect(api.uploadAttachment(text(),context)).rejects.toThrow("云端空间不足");
+    await expect(api.uploadAttachment(text(),context)).rejects.toThrow("个人云空间不足");
     expect(used(await api.load())).toBe(cloud.storage_used_bytes);
     await expect(api.uploadAttachment(new File([new Uint8Array(maxAttachmentBytes+1)],"large.bin"),context)).rejects.toThrow("20 MB");
     const image=await api.uploadAttachment(png(),context);

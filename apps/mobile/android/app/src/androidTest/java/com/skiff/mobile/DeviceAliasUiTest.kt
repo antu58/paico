@@ -15,7 +15,7 @@ class DeviceAliasUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun cloudDesktopAndMobileRenameWithRestoreAndValidation() {
+    @Test fun serverDesktopAndMobileRenameWithRestoreAndValidation() {
         assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -49,19 +49,19 @@ class DeviceAliasUiTest {
             val english = lang == Language.en
             val suffix = "${lang.name}-${theme.name}"
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme) }
-            enter("cloud")
+            enter("demo-linux")
             tag("node-more-menu").assertIsDisplayed().performClick()
             tag("node-action-Rename").assertIsDisplayed()
-            tag("delete-device").assertDoesNotExist()
-            shot("device-alias-$suffix-cloud-menu")
+            tag("delete-device").assertIsDisplayed()
+            shot("device-alias-$suffix-server-menu")
             tag("node-action-Rename").performClick()
             compose.onNodeWithText(if (english) "Rename device" else "修改设备名称").assertIsDisplayed()
-            val name = if (english) "Cloud workspace" else "我的云电脑"
+            val name = if (english) "Linux workspace" else "我的 Linux"
             tag("device-alias-input").performTextReplacement(name)
             tag("device-alias-input").assertTextContains(name)
             compose.waitForIdle()
             shot("device-alias-$suffix-dialog")
-            save(english, "cloud", name)
+            save(english, "demo-linux", name)
             tag("node-original-name").assertIsDisplayed()
             compose.onAllNodesWithText(name).onFirst().assertIsDisplayed()
             shot("device-alias-$suffix-saved")
@@ -70,12 +70,12 @@ class DeviceAliasUiTest {
             tag("device-alias-input").performTextReplacement("🚀".repeat(61))
             compose.onNodeWithText(if (english) "Save" else "保存").assertIsNotEnabled()
             tag("device-alias-input").performTextReplacement("")
-            save(english, "cloud", "")
+            save(english, "demo-linux", "")
             tag("node-original-name").assertDoesNotExist()
-            assertEquals(node("cloud").name, node("cloud").displayName)
+            assertEquals(node("demo-linux").name, node("demo-linux").displayName)
             shot("device-alias-$suffix-restored")
             back(english)
-            tag("node-name-cloud").assertTextEquals(model.nodeDisplayName(node("cloud")))
+            tag("node-name-demo-linux").assertTextEquals(model.nodeDisplayName(node("demo-linux")))
         }
         enter("demo-mac")
         openRename()
@@ -101,10 +101,9 @@ class DeviceAliasUiTest {
         save(true, local.node_id, "Android test phone")
         back(true)
         tag("node-name-${local.node_id}").assertTextEquals("Android test phone")
-        enter("browser-preview")
-        tag("node-more-menu").assertDoesNotExist()
-        compose.runOnIdle { model.page = Page.Projects }
-        compose.onAllNodesWithText("Studio Desk", substring = true).onFirst().assertIsDisplayed()
+        tag("node-row-browser-preview").assertDoesNotExist()
+        compose.runOnIdle { model.openProject("p-1", "project") }
+        compose.onAllNodesWithText("Studio Desk", substring = true).onFirst().performScrollTo().assertIsDisplayed()
         shot("device-alias-en-dark-project")
     }
 }

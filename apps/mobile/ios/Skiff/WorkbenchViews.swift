@@ -334,8 +334,8 @@ struct WorkspaceList: View {
                     RecommendedSkillsHome(query: search)
                 }
             }
-        } else if area == .nodes && w.visibleNodes.isEmpty {
-            SkiffEmptyState(title: p.text("暂无设备", "No devices"), symbol: Area.nodes.emptyStateSymbol)
+        } else if area == .nodes && w.physicalNodes.isEmpty {
+            if embeddedSidebar { Color.clear } else { PhysicalDevicesEmptyState() }
         } else if area == .bots && state.isHydratingWorkspace {
             if state.busy || state.loading {
                 chatSkeleton
@@ -772,6 +772,7 @@ struct ProjectActivityListView: View {
                let node = state.workspace.nodes.first(where: { $0.id == nodeID }) {
                 return node.localizedDisplayName(chinese: p.chinese)
             }
+            if activity.node_id == "cloud" { return p.text("派派引擎", "Pai Engine") }
             if let alias = activity.node_alias, !alias.isEmpty { return alias }
             if let name = activity.node_name, !name.isEmpty { return name }
             return p.text("设备执行", "Device run")

@@ -5087,3 +5087,29 @@ button.structured-task-link:hover { background:var(--hover); }
   .macro-row .task-project::before { position:absolute; inset:12px 0; border-radius:5px; content:""; z-index:-1; background:var(--subtle-fill); }
   .macro-row .project-task-meta { padding-top:0; min-height:44px; }
 }
+
+.device-empty-guide { text-wrap: balance; }
+.pai-engine-entry {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+  padding: 12px 0;
+  color: var(--text);
+}
+.pai-engine-entry > span { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.pai-engine-entry small { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pai-engine-entry small, .pai-engine-entry svg { color: var(--muted); }
+.profile-page > .pai-engine-entry {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 20px;
+  margin-bottom: 20px;
+}
+.settings-content > .pai-engine-entry { border-bottom: 1px solid var(--line); }
+.pai-engine-entry:hover { background: var(--hover); }
+.pai-engine-dialog { --dialog-width: 760px; height: min(860px, calc(100dvh - 24px)); }
+.pai-engine-dialog > .modal-body { padding: 0; flex: 1; min-height: 0; }
+.pai-engine-dialog > .modal-footer:empty { display: none; }
+.pai-engine-dialog .node-detail-scroll { padding: 0 clamp(16px, 3vw, 28px) 24px; }

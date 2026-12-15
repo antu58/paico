@@ -237,7 +237,7 @@ export function SkiffCloudAgentsPanel({ client, notify, onError }: PanelProps) {
     try {
       const result = await client.request<CloudAgentsResponse>(resourcePath(ADMIN_CLOUD_AGENTS, agent.engine), { method: "PATCH", body: JSON.stringify({ enabled }) });
       setData(result);
-      notify(enabled ? t("已开放云电脑智能体", "Agent enabled") : t("已关闭云电脑智能体", "Agent disabled"));
+      notify(enabled ? t("已开放派派引擎智能体", "Agent enabled") : t("已关闭派派引擎智能体", "Agent disabled"));
     } catch (error) {
       if (error instanceof AccountError && error.payload?.code === "PLATFORM_MODEL_REQUIRED") onError(t("请先选择替代模型，或切回用户自行配置", "Select a replacement model or switch to personal configuration."));
       else onError(safeError(error, enabled ? t("开放智能体失败，请稍后重试", "Could not enable agent") : t("关闭智能体失败，请稍后重试", "Could not disable agent")));

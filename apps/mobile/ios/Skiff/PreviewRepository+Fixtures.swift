@@ -52,6 +52,13 @@ extension PreviewRepository {
         var initialWorkspace = Workspace.preview(chinese: state.preferences.chinese)
         #if DEBUG
         let cloudArgs = ProcessInfo.processInfo.arguments
+        if cloudArgs.contains("--preview-space-10gb"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud),
+           var usage = initialWorkspace.account?.cloud_storage {
+            usage.quota_bytes = 10 * 1024 * 1024 * 1024
+            usage.free_bytes = usage.quota_bytes - usage.used_bytes
+            initialWorkspace.account?.cloud_storage = usage
+            initialWorkspace.nodes[index].storage_quota_bytes = usage.quota_bytes
+        }
         if cloudArgs.contains("--preview-upload-quota-full"), let index = initialWorkspace.nodes.firstIndex(where: \.isCloud) {
             initialWorkspace.nodes[index].storage_quota_bytes = initialWorkspace.nodes[index].storage_used_bytes
             if var usage = initialWorkspace.account?.cloud_storage {
@@ -64,6 +71,9 @@ extension PreviewRepository {
         else if cloudArgs.contains("--preview-cloud-managed") { previewCloud = PreviewCloudClient(.managed) }
         else if cloudArgs.contains("--preview-cloud-platform") { previewCloud = PreviewCloudClient(.platform) }
         initialWorkspace.cloudSetup = previewCloud?.catalog.setup
+        if cloudArgs.contains("--preview-no-devices") {
+            initialWorkspace.nodes.removeAll { !$0.isCloud }
+        }
         #endif
         state.recommendedSkills = RecommendedSkill.preview(chinese: state.preferences.chinese)
         state.recommendedSkillsLoaded = true
@@ -457,7 +467,7 @@ extension PreviewRepository {
             summary: t("梳理前端工作台结构", "Review the workspace layout"),
             project_id: "preview-independent", task_id: nil,
             bot_id: botID, session_id: sharedSessionID,
-            node_id: "cloud", node_name: t("云电脑", "Cloud Computer"), updated_at: at
+            node_id: "cloud", node_name: t("派派引擎", "Pai Engine"), updated_at: at
         )
         let groupedUnlinked = ProjectActivity(
             id: "activity-stage2-unlinked", activity_type: "collaboration", status: "queued",

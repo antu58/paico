@@ -103,7 +103,7 @@ function staticHeading(name: string) {
 }
 function heading() { return host.querySelector(".bot-workspace")?.getAttribute("aria-label"); }
 function selected() { return host.querySelector(".bot-workspace")?.getAttribute("data-session-id"); }
-function titleButton(label: string) { return host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!; }
+function titleButton(label: string) { return document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!; }
 async function openDetails(lang: "zh" | "en" = "zh") {
   await click(titleButton(lang === "zh" ? "展开派派详情" : "Expand Pai Details"));
   return document.querySelector<HTMLElement>(".bot-panel")!;
@@ -203,13 +203,13 @@ it("keeps an empty device list quiet and recovers on the next automatic sync", a
   await render();
   await click(titleButton("设备"));
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-  expect(host.textContent).toContain("暂无设备");
+  expect(host.textContent).toContain("还没有绑定的实体设备");
   expect(host.querySelector(".main-area .empty button,[role=alert]")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(host.querySelector(".device-node-card")).not.toBeNull();
 });
 
-describe("personal Cloud Computer", () => {
+describe("personal Pai Engine", () => {
   function useCloudFixture(scenario: "onboarding" | "personal" | "platform" | "empty") {
     const fixture = createPreviewApi(storage,0,scenario);
     bridge.apiOverride = fixture;
@@ -225,8 +225,8 @@ describe("personal Cloud Computer", () => {
     return act(async()=>{ select.value=value;select.dispatchEvent(new Event("change",{bubbles:true})); });
   }
   async function cloudDevice() {
-    await click(host.querySelector<HTMLButtonElement>('.rail [aria-label="Devices"]')!);
-    await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(el=>el.textContent?.includes("Cloud Computer"))!);
+    await click(titleButton("用户菜单"));
+    await click(document.querySelector<HTMLButtonElement>(".pai-engine-entry")!);
   }
   function advance(ms: number) { return act(async()=>{ await vi.advanceTimersByTimeAsync(ms); }); }
   beforeEach(()=>{ localStorage.clear();localStorage.setItem("skiff.language","en"); });
@@ -282,7 +282,7 @@ describe("personal Cloud Computer", () => {
     expect(wizard.querySelector("button.cloud-agent-tile[aria-label='登录 Codex'] strong")?.textContent).toBe("Codex");
     expect(wizard.querySelector("h1")?.textContent).toBe("登录你要使用的智能体");
     expect(wizard.querySelector(".cloud-wizard-intro")?.textContent).toBe("与派派对话或者云端执行任务时使用");
-    expect(wizard.textContent).not.toMatch(/云电脑设置|[123]\/3/);
+    expect(wizard.textContent).not.toMatch(/派派引擎设置|[123]\/3/);
     expect(wizardActions()).toEqual(["退出登录","下一步"]);
     expect(button("退出登录").disabled).toBe(false);
     expect(button("下一步").disabled).toBe(true);
@@ -419,7 +419,7 @@ describe("personal Cloud Computer", () => {
     await advance(1);
     expect(read.mock.calls[0][1]?.aborted).toBe(true);
     expect(document.querySelector(".cloud-modal")).toBeNull();
-    expect(host.querySelector(".cloud-signed-in-list")?.textContent).toContain("Cursor CLI");
+    expect(document.querySelector(".cloud-signed-in-list")?.textContent).toContain("Cursor CLI");
     expect(cancel).not.toHaveBeenCalled();
   });
 
@@ -503,7 +503,7 @@ describe("personal Cloud Computer", () => {
   it("saves chat and execution independently, adds another agent, and defers the gate after a confirmed last removal",async()=>{
     const fixture=useCloudFixture("personal"), save=vi.spyOn(fixture,"updateCloudPreferences"), remove=vi.spyOn(fixture,"deleteCloudAgent");
     await render();await cloudDevice();
-    const cards=()=>[...host.querySelectorAll("fieldset.cloud-model-card")];
+    const cards=()=>[...document.querySelectorAll("fieldset.cloud-model-card")];
     await change(cards()[0].querySelectorAll("select")[1],"codex-fast");
     expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"codex",model:"codex-max",thinking:"high"}});
     await click(button("Add agent"));
@@ -511,19 +511,19 @@ describe("personal Cloud Computer", () => {
     expect(document.querySelector(".cloud-agent-tiles")).toBeNull();
     await signIn("Claude Code");
     await typeText(document.querySelector("dialog input")!,"preview-code");await click(button("Submit"));await advance(650);
-    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.querySelector(".cloud-modal")).toBeNull();
     await change(cards()[1].querySelector("select")!,"claude");
     expect(save).toHaveBeenLastCalledWith({chat:{engine:"codex",model:"codex-fast",thinking:""},exec:{engine:"claude",model:"claude-opus",thinking:"high"}});
     await click(titleButton("Remove Codex"));await click(button("Remove agent"));
     expect(remove).toHaveBeenLastCalledWith("codex",undefined);
     expect(cards()[0].querySelector("select")?.value).toBe("claude");
     await click(titleButton("Remove Claude Code"));
-    expect(document.querySelector("dialog")?.textContent).toContain("until you sign in to an agent again");
+    expect(document.body.textContent).toContain("until you sign in to an agent again");
     expect(button("Remove agent").disabled).toBe(true);expect(remove).toHaveBeenCalledOnce();
     await typeText(document.querySelector("dialog input")!,"Remove Claude Code");
     await click(button("Remove agent"));
     expect(remove).toHaveBeenLastCalledWith("claude",true);
-    expect(host.textContent).toContain("Chat and Cloud Computer tasks are unavailable");
+    expect(document.body.textContent).toContain("Chat and Pai Engine tasks are unavailable");
     await click(button("Set up now"));
     expect(host.querySelector(".cloud-wizard h1")?.textContent).toBe("Sign in to the agent you want to use");
   });
@@ -545,9 +545,11 @@ describe("personal Cloud Computer", () => {
   it("does not request a personal catalog or expose edits in platform mode",async()=>{
     const fixture=useCloudFixture("platform"), list=vi.spyOn(fixture,"listCloudAgents");
     await render();await cloudDevice();
-    expect(host.textContent).toContain("Managed by the platform");
-    expect(host.querySelector(".cloud-model-fields,.cloud-add,.cloud-signed-in-list")).toBeNull();
+    expect(document.body.textContent).toContain("Managed by the platform");
+    expect(document.querySelector(".cloud-model-fields,.cloud-add,.cloud-signed-in-list")).toBeNull();
     expect(list).not.toHaveBeenCalled();
+    await click(document.querySelector<HTMLButtonElement>(".pai-engine-dialog .modal-title button")!);
+    await click(titleButton("Devices"));
     await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(el=>el.textContent?.includes("Dev Mac"))!);
     expect(host.querySelector(".node-add-agent")).not.toBeNull();
   });
@@ -564,7 +566,7 @@ describe("personal Cloud Computer", () => {
     await typeText(host.querySelector(".composer textarea")!,"Keep this unsent draft");
     await click(host.querySelector<HTMLButtonElement>(".send-button")!);
     expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
-    expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Cloud Computer models, then try again.");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Pai Engine models, then try again.");
     await click(button("Next"));await click(button("Next"));
     needsSetup=false;
     await click(button("Get Started"));
@@ -577,7 +579,7 @@ describe("personal Cloud Computer", () => {
     const workspace=await fixture.load();
     const ella=workspace.sessions.find(s=>s.session_id==="session-preview-welcome")!;
     ella.needs_you=true;
-    ella.messages.push({message_id:"dispatch-proposal",role:"assistant",content:"Run on Cloud Computer?",created_at:new Date().toISOString(),
+    ella.messages.push({message_id:"dispatch-proposal",role:"assistant",content:"Run on Pai Engine?",created_at:new Date().toISOString(),
       execution_route:{task_id:"cloud-task",activity_id:"dispatch-proposal",status:"ready",node_id:"node-cloud",message:"Confirm cloud dispatch"}});
     fixture.load=vi.fn(async()=>workspace);
     fixture.sync=vi.fn(async()=>({...workspace,cloud_setup:{...workspace.cloud_setup!,setup_required:true}}));
@@ -585,7 +587,7 @@ describe("personal Cloud Computer", () => {
     await render();await click(button("Confirm task"));
     expect(mutate).toHaveBeenCalledExactlyOnceWith({type:"execution.confirm",task_id:"cloud-task",activity_id:"dispatch-proposal",session_id:ella.session_id,node_id:"node-cloud",local_path:undefined});
     expect(fixture.sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
-    expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Cloud Computer models, then try again.");
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toBe("Set up your Pai Engine models, then try again.");
   });
 
   it("closes the personal modal and fetches the workspace when a request reports platform management",async()=>{
@@ -596,8 +598,8 @@ describe("personal Cloud Computer", () => {
     await render();await cloudDevice();await click(button("Add agent"));await signIn("Claude Code");
     expect(start).toHaveBeenCalledExactlyOnceWith("claude");
     expect(sync).toHaveBeenCalledWith({domains:["cloud_setup"]});
-    expect(document.querySelector("dialog")).toBeNull();
-    expect(host.textContent).toContain("Managed by the platform");
+    expect(document.querySelector(".cloud-modal")).toBeNull();
+    expect(document.body.textContent).toContain("Managed by the platform");
   });
 
   it("cancels an open login when SSE reports platform management",async()=>{
@@ -610,10 +612,10 @@ describe("personal Cloud Computer", () => {
     fixture.sync=vi.fn(async()=>({...workspace,cloud_setup:platform}));
     await act(async()=>emit({event_id:"mode-change",type:"node.updated",resource_type:"node",resource_id:"cloud",user_id:workspace.account!.user_id,payload:{},occurred_at:new Date().toISOString()}));
     await advance(150);
-    expect(document.querySelector("dialog")).toBeNull();
+    expect(document.querySelector(".cloud-modal")).toBeNull();
     expect(cancel).toHaveBeenCalledOnce();
     expect(fixture.sync).toHaveBeenCalledWith(expect.objectContaining({domains:expect.arrayContaining(["cloud_setup"])}));
-    expect(host.textContent).toContain("Managed by the platform");
+    expect(document.body.textContent).toContain("Managed by the platform");
   });
 });
 
@@ -1772,7 +1774,7 @@ describe("workspace title bar", () => {
     expect(menu.querySelector(".account-identity strong")?.textContent).toBe("开发派派");
     expect(menu.querySelector(".account-identity small")?.textContent).toBe("preview@skiff.local");
     expect(menu.querySelector(".menu-divider")).toBeTruthy();
-    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","设置","退出登录"]);
+    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","派派引擎Codex / Agy","设置","退出登录"]);
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
     const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="主题"]')!;
     await act(async()=>{themeSelect.value="light";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});
@@ -3042,14 +3044,15 @@ it("uses the system for favicon and the effective app theme for branding, with n
   expect(localStorage.getItem("skiff.appIconVariant")).toBe("dark");
 });
 
-it("sorts the cloud node by its display name alongside personal devices", async () => {
+it("keeps Pai Engine and temporary browsers out of the physical device list", async () => {
   localStorage.setItem("skiff.language","en");
   await render();
   await click(titleButton("Devices"));
   const rows = [...host.querySelectorAll(".context-sidebar .device-node-card")];
   const names = rows.map(row => row.querySelector("strong")!.textContent!);
   expect(names.indexOf("Android")).toBeGreaterThanOrEqual(0);
-  expect(names.indexOf("Cloud Computer")).toBeGreaterThan(names.indexOf("Android"));
+  expect(names).not.toContain("Pai Engine");
+  expect(names).not.toContain("Safari · iPad");
   expect(rows[0].classList.contains("selected")).toBe(true);
 });
 
@@ -3059,9 +3062,11 @@ it("removes work directory management and duplicate detail headers without losin
   const devices=[...host.querySelectorAll(".device-node-card")];
   const labels = devices.map(row => row.querySelector("strong")!.textContent!);
   expect(labels).toEqual([...labels].sort((a,b) => a.localeCompare(b,"zh",{numeric:true})));
-  const cloudRow = devices.find(row => row.textContent?.includes("云电脑"))!;
-  await click(cloudRow as HTMLElement);
-  const usage = host.querySelector(".cloud-storage")!;
+  expect(labels).not.toContain("派派引擎");
+  await click(titleButton("用户菜单"));
+  await click(document.querySelector<HTMLButtonElement>(".pai-engine-entry")!);
+  const usage = document.querySelector(".pai-engine-dialog .cloud-storage")!;
+  await click(document.querySelector<HTMLButtonElement>(".pai-engine-dialog .modal-title button")!);
   expect(usage.querySelectorAll(".cloud-storage-track > span")).toHaveLength(3);
   expect(usage.textContent).toMatch(/派派 .*任务 .*闲置 .*共 /);
   for(const row of devices){
@@ -3617,10 +3622,10 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
   expect(stored().messages.filter(m=>m.status==="failed")).toHaveLength(0);
 });
 
-it("renames cloud and personal devices, uses the live display name on task cards, and clears back to the original",async()=>{
+it("renames personal devices, uses the live display name on task cards, and clears back to the original",async()=>{
   const fixture=previewProjectTasks("zh","dual");
   const task=fixture.projects.flatMap(p=>p.active_tasks||[]).find(t=>t.worker_id==="worker-web")!;
-  task.node_id="node-cloud";task.node_name="云电脑";
+  task.node_id="node-mac";task.node_name="MacBook Pro";
   localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
   await render();
   await click(titleButton("设备"));
@@ -3632,43 +3637,42 @@ it("renames cloud and personal devices, uses the live display name on task cards
     return document.querySelector("dialog")!;
   };
   const submit=(dialog:HTMLDialogElement)=>act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
-  await click(device("云电脑"));
+  await click(device("MacBook Pro"));
   let dialog=await rename();
   let input=dialog.querySelector("input")!;
-  expect(input.value).toBe("");expect(input.placeholder).toBe("云电脑");
+  expect(input.value).toBe("");expect(input.placeholder).toBe("MacBook Pro");
   await typeText(input,"🧭".repeat(61));await submit(dialog);
   expect(dialog.querySelector("[role=alert]")?.textContent).toContain("60");
-  await typeText(input,"  云编译机  ");await submit(dialog);
+  await typeText(input,"  工作电脑  ");await submit(dialog);
   expect(document.querySelector("dialog")).toBeNull();
-  expect(detailTitle()).toBe("云编译机");expect(device("云编译机")).toBeTruthy();
+  expect(detailTitle()).toBe("工作电脑");expect(device("工作电脑")).toBeTruthy();
   expect(document.querySelectorAll(".toast")).toHaveLength(1);
   expect(document.querySelector(".toast")!.textContent).toContain("设备名称已更新");
-  expect(host.querySelector(".device-original-name")?.textContent).toBe("原名称云电脑");
+  expect(host.querySelector(".device-original-name")?.textContent).toBe("原名称MacBook Pro");
   await click(titleButton("项目"));
   await click(host.querySelector<HTMLButtonElement>(".projects-grid .project-card-open")!);
-  expect(document.querySelector("[data-worker-id=worker-web] .project-task-meta")?.textContent).toContain("云编译机");
+  expect(document.querySelector("[data-worker-id=worker-web] .project-task-meta")?.textContent).toContain("工作电脑");
   await click(document.querySelector<HTMLButtonElement>(".project-drawer-meta > button:last-child")!);
-  await click(titleButton("设备"));await click(device("云编译机"));
+  await click(titleButton("设备"));await click(device("工作电脑"));
   dialog=await rename();input=dialog.querySelector("input")!;
-  expect(input.value).toBe("云编译机");
+  expect(input.value).toBe("工作电脑");
   await typeText(input,"");
   // Failed writes leave the name unchanged and keep the dialog available for retry.
   const mocked=vi.spyOn(api,"mutate").mockRejectedValueOnce(Error("保存失败，请重试"));
   await submit(dialog);
   expect(dialog.querySelector(".toast [role=alert]")?.textContent).toContain("保存失败");
-  expect(detailTitle()).toBe("云编译机");
+  expect(detailTitle()).toBe("工作电脑");
   mocked.mockRestore();
   await submit(dialog);
-  expect(detailTitle()).toBe("云电脑");expect(host.querySelector(".device-original-name")).toBeNull();
-  expect(device("云电脑")).toBeTruthy();
+  expect(detailTitle()).toBe("MacBook Pro");expect(host.querySelector(".device-original-name")).toBeNull();
+  expect(device("MacBook Pro")).toBeTruthy();
   const ios=fixture.nodes.find(n=>n.node_id==="node-ios")!;
   await click(device(ios.alias!));
   dialog=await rename();input=dialog.querySelector("input")!;
   expect(input.value).toBe(ios.alias);expect(input.placeholder).toBe("iPhone");
   await typeText(input,"");await submit(dialog);
   expect(detailTitle()).toBe("iPhone");expect(device("iPhone")).toBeTruthy();
-  await click(device("Safari · iPad"));
-  expect(host.querySelector(".node-more")).toBeNull();
+  expect(device("Safari · iPad")).toBeUndefined();
 });
 
 it("updates pending worker and execution confirmation cards using current device aliases, not stale card snapshots",async()=>{
@@ -4919,7 +4923,7 @@ describe("desktop local file references", () => {
     await click(titleButton("发送消息"));
     expect(send.mock.calls[0][0]).toMatchObject({local_files:[archive,{...folder,node_id:"node-mac"}],attachment_ids:[expect.any(String),expect.any(String),expect.any(String)]});
   });
-  it("shows historical references as read-only in Web and routes ordinary Web drops to cloud device references", async () => {
+  it("shows historical references as read-only in Web and routes ordinary Web drops to personal cloud storage", async () => {
     const state=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
     state.sessions[0].messages=[{message_id:"local-history",role:"user",content:"",created_at:new Date().toISOString(),local_files:[archive]}];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -4933,7 +4937,7 @@ describe("desktop local file references", () => {
     const text=new File(["notes"],"notes.txt",{type:"text/plain"});
     await transfer(host.querySelector(".composer")!,"drop",[text]);
     expect(upload).not.toHaveBeenCalled();
-    expect(host.querySelector(".draft-local-file")?.textContent).toContain("云电脑");
+    expect(host.querySelector(".draft-local-file")?.textContent).toContain("个人云空间");
     expect(host.querySelector(".draft-local-file")?.getAttribute("title")).toContain("/uploads/");
   });
   it("protects an otherwise empty history row during and after a document upload", async () => {

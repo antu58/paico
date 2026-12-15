@@ -99,7 +99,7 @@ class CleanHintsUiTest {
             compose.onNodeWithText("使用派派").performScrollTo().assertIsDisplayed()
             capture(theme, "skill-detail")
             compose.runOnIdle { model.page = Page.Nodes }
-            compose.onNodeWithText("云电脑").assertIsDisplayed()
+            compose.onNodeWithText("派派引擎").assertDoesNotExist()
             capture(theme, "nodes")
             compose.onNodeWithText("Mac Studio").performClick()
             compose.onNodeWithText("设备信息").assertIsDisplayed()

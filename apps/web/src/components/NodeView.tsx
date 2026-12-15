@@ -38,6 +38,7 @@ export function NodeView({
   onCloudModeChange = () => {},
   onCloudConfigure = () => {},
   mobile = false,
+  titledDialog = false,
 }: {
   node: Node;
   state: Workspace;
@@ -52,6 +53,7 @@ export function NodeView({
   onCloudModeChange?: () => void;
   onCloudConfigure?: () => void;
   mobile?: boolean;
+  titledDialog?: boolean;
 }) {
   const {show} = useToast();
   const [probeOpen,setProbeOpen]=useState(false);
@@ -127,19 +129,19 @@ export function NodeView({
         <div className="detail-inner">
           <NodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}>
             {menu=><div className="node-detail-main">
-              <div className="detail-title-row node-title-row">
+              {!titledDialog && <div className="detail-title-row node-title-row">
                 <h1>{nodeDisplayName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
                   {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={busy||state.offline} onChange={value=>void runner(value)}/></div>}
                   {menu}
                 </div>}
-              </div>
-              <Section title={t("设备信息", "Device Info")}>
-                {node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
-                {node.type==="cloud" ? <><CloudStorage node={node} lang={lang}/>{node.os_version&&<p className="device-runtime">{node.os_version}</p>}</> : <DeviceRuntime node={node} lang={lang}/>}
+              </div>}
+              <Section title={node.type==="cloud" ? t("个人云空间","Personal Cloud Space") : t("设备信息", "Device Info")}>
+                {node.type!=="cloud"&&node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
+                {node.type==="cloud" ? <CloudStorage node={node} lang={lang}/> : <DeviceRuntime node={node} lang={lang}/>}
               </Section>
               {cloudSuppressed && modernCloud && <Section title={t("模型","Models")}>
-                <button type="button" className="secondary" disabled={state.offline} onClick={onCloudModeChange}>{t("刷新云电脑设置","Refresh Cloud Computer settings")}</button>
+                <button type="button" className="secondary" disabled={state.offline} onClick={onCloudModeChange}>{t("刷新派派引擎设置","Refresh Pai Engine settings")}</button>
               </Section>}
               {modernCloud && !cloudSuppressed && cloudSetup && (cloudSetup.user_managed_models
                 ? <CloudModelSettings key={state.account?.user_id} client={api} setup={cloudSetup} lang={lang} revision={cloudRevision} offline={state.offline}

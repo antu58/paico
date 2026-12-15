@@ -327,9 +327,9 @@ it("offers ready alternative devices directly on an offline card and supports ca
   const submit=vi.fn(async()=>true),cancel=vi.fn(async()=>true);
   const {previewSeed}=await import("../api/seed");
   const renamed={...previewSeed().nodes.find(n=>n.type==="cloud")!,node_id:"cloud",alias:"构建机"};
-  await act(async()=>root.render(<ExecutionQuestion nodes={[renamed]} route={{status:"node_offline",node_id:"offline",node_name:"Offline",message:"离线",options:[{id:"cloud",name:"云电脑",online:true,engines:["codex"]}]}} disabled={false} openNode={()=>{}} submit={submit} cancel={cancel}/>));
-  expect(host.textContent).toContain("构建机");
-  expect(host.textContent).not.toContain("云电脑");
+  await act(async()=>root.render(<ExecutionQuestion nodes={[renamed]} route={{status:"node_offline",node_id:"offline",node_name:"Offline",message:"离线",options:[{id:"cloud",name:"派派引擎",online:true,engines:["codex"]}]}} disabled={false} openNode={()=>{}} submit={submit} cancel={cancel}/>));
+  expect(host.textContent).not.toContain("构建机");
+  expect(host.textContent).toContain("派派引擎");
   act(()=>host.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
   await act(async()=>host.querySelector<HTMLButtonElement>("button.primary")!.click());expect(submit).toHaveBeenCalledWith("cloud",undefined);
   await act(async()=>Array.from(host.querySelectorAll("button")).find(b=>b.textContent==="取消")!.click());expect(cancel).toHaveBeenCalledOnce();

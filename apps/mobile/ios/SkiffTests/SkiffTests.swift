@@ -22,8 +22,10 @@ final class ChatDeviceFilesTests: XCTestCase {
 
     @MainActor func testStrictReceiptsWindowsAndLocalizedErrors() throws {
         let sid = "0123456789abcdef0123456789abcdef"
-        let file = DeviceFileRef(node_id: "cloud", device_name: "云电脑", name: "Notes (1).txt",
+        let file = DeviceFileRef(node_id: "cloud", device_name: "个人云空间", name: "Notes (1).txt",
                                  path: "/uploads/\(sid)/Notes (1).txt", size_bytes: 12, is_directory: false)
+        XCTAssertEqual(file.displayDevice(chinese: true), "个人云空间")
+        XCTAssertEqual(file.displayDevice(chinese: false), "Personal Cloud Space")
         XCTAssertEqual(try file.validatedCloud(sessionID: sid, size: 12), file)
         XCTAssertThrowsError(try file.validatedCloud(sessionID: sid, size: 13))
         var invalid = file; invalid.name = "../x"
@@ -116,7 +118,7 @@ final class ChatDeviceFilesTests: XCTestCase {
                     XCTAssertTrue(multipart.contains(part))
                 }
                 if status != 201 { return (status, MockProtocol.json(["code": "CLOUD_STORAGE_QUOTA_EXCEEDED"])) }
-                return (201, MockProtocol.json(DeviceFileRef(node_id: "cloud", device_name: "云电脑", name: "Brief.txt",
+                return (201, MockProtocol.json(DeviceFileRef(node_id: "cloud", device_name: "个人云空间", name: "Brief.txt",
                     path: "/uploads/\(sid)/Brief.txt", size_bytes: Int64(bytes.count), is_directory: false).fields))
             default: XCTFail("Unexpected request"); return (500, Data())
             }
@@ -359,7 +361,7 @@ final class CloudPreferencesTests: XCTestCase {
     func testCloudNodeDecodesLegacyExecutionSelection() throws {
         let data = Data("""
         {
-          "node_id":"cloud", "name":"云电脑", "online":true, "engines":["codex"],
+          "node_id":"cloud", "name":"派派引擎", "online":true, "engines":["codex"],
           "default_worker_engine":"codex", "agent_probes":[],
           "agents":[{"id":"0123456789abcdef0123456789abcdef", "engine":"codex", "name":"Codex",
                      "model":"flagship", "thinking":"high", "ready":true, "enabled":true}]
@@ -639,7 +641,9 @@ private final class MockProtocol: URLProtocol {
     }
     private func deliver() {
         do {
-            let (status, data) = try Self.respond!(request)
+            // A background request may arrive after the fixture has been torn down.
+            guard let respond = Self.respond else { throw URLError(.cancelled) }
+            let (status, data) = try respond(request)
             let type = request.url?.path == "/notifications/stream" ? "text/event-stream; charset=utf-8" : "application/json"
             let headers = ["Content-Type": type].merging(Self.responseHeaders) { _, value in value }
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
@@ -6201,12 +6205,12 @@ final class SkiffTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Node.self, from: MockProtocol.json(fields))
         XCTAssertEqual(decoded.displayName, "Desk")
         XCTAssertTrue(decoded.hasDistinctAlias)
-        var cloud = Node(node_id: "cloud", name: "云电脑", online: true, engines: [])
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Cloud Computer")
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "云电脑")
+        var cloud = Node(node_id: "cloud", name: "派派引擎", online: true, engines: [])
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Pai Engine")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "派派引擎")
         cloud.alias = "My Cloud"
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "My Cloud")
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "My Cloud")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Pai Engine")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "派派引擎")
         XCTAssertEqual(try Node.normalizedAlias("  " + String(repeating: "舟", count: 60) + " "), String(repeating: "舟", count: 60))
         XCTAssertThrowsError(try Node.normalizedAlias(String(repeating: "舟", count: 61)))
         XCTAssertThrowsError(try Node.normalizedAlias("new\nline"))

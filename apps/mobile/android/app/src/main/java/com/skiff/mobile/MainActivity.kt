@@ -1142,8 +1142,13 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 @Composable
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
+    var engineOpen by rememberSaveable { mutableStateOf(false) }
     val privacy = page == TabletSettingsPage.Privacy
-    fun back() { val previous = page.back(); if (previous == null) close() else page = previous }
+    fun back() {
+        if (engineOpen) { engineOpen = false; return }
+        val previous = page.back()
+        if (previous == null) close() else page = previous
+    }
     KeyboardDismissDialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             Modifier.widthIn(max = 608.dp).fillMaxWidth(0.92f).heightIn(max = 600.dp)
@@ -1154,7 +1159,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             tonalElevation = 0.dp
         ) {
-            Column(Modifier.fillMaxWidth()) {
+            if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
+            else Column(Modifier.fillMaxWidth()) {
                 LinearTopBar(
                     title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
                     containerColor = linear.floating,
@@ -1169,6 +1175,10 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                 ) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
+                        Text(model.workspace.account?.email.orEmpty().ifBlank { model.t("账号", "Account") },
+                            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        PaiEngineEntry(model) { engineOpen = true }
+                        HorizontalDivider(color = linear.floatingDivider)
                         Text(model.t("通用", "General"), color = linear.ink, style = MaterialTheme.typography.titleSmall)
                         DisplayControls(model)
                         UploadTargetSetting(model)
@@ -1206,12 +1216,12 @@ internal fun UploadTargetSetting(model: AppModel) {
     var expanded by remember { mutableStateOf(false) }
     val id = model.workspace.defaultUploadNodeId
     val nodes = model.workspace.nodes.filter { it.isUploadComputer }.distinctBy { it.node_id }
-    val cloud = model.t("云电脑", "Cloud Computer")
+    val cloud = model.t("个人云空间", "Personal Cloud Space")
     fun label(node: Node) = "${node.displayName} · " + if (node.online) model.t("在线", "Online") else model.t("离线", "Offline")
     val selected = if (id == CLOUD_UPLOAD_TARGET) cloud else nodes.find { it.node_id == id }?.let(::label)
         ?: model.t("设备不可用", "Device unavailable")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(model.t("文件上传默认接收设备", "Default file receiving device"), color = linear.ink,
+        Text(model.t("文件默认保存位置", "Default Save Location"), color = linear.ink,
             style = MaterialTheme.typography.bodyMedium)
         Box {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
@@ -1236,8 +1246,44 @@ internal fun UploadTargetSetting(model: AppModel) {
 }
 
 @Composable
+private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
+    val setup = model.workspace.cloudSetup
+    val active = (setup?.chat ?: setup?.exec)?.engine?.let { CloudEngine.from(it)?.title }
+    val count = setup?.loggedInCount ?: 0
+    val signedIn = if (count > 0) model.t("已登录 ${count} 个", "$count signed in") else null
+    val summary = if (setup != null) listOfNotNull(active, signedIn).joinToString(" · ")
+        else model.workspace.nodes.firstOrNull { it.isCloud }?.engines.orEmpty()
+            .joinToString(" / ") { CloudEngine.from(it)?.title ?: it }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pai-engine").clickable(onClick = open),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val tint = linear.secondary
+        Canvas(Modifier.size(20.dp)) {
+            val u = size.width / 20
+            drawRoundRect(tint, Offset(4*u,4*u), Size(12*u,12*u), CornerRadius(2*u), style = Stroke(1.5f*u))
+            drawRect(tint, Offset(8*u,8*u), Size(4*u,4*u), style = Stroke(1.5f*u))
+            for (i in listOf(7, 13)) for (edge in listOf(4, 16)) {
+                val end = if (edge == 4) 1 else 19
+                drawLine(tint, Offset(i*u,edge*u), Offset(i*u,end*u), 1.5f*u)
+                drawLine(tint, Offset(edge*u,i*u), Offset(end*u,i*u), 1.5f*u)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(model.t("派派引擎", "Pai Engine"), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+            Text(summary.ifBlank { model.t("点击配置引擎", "Set up Pai Engine") }, color = linear.secondary,
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        LinearChevronRight(color = linear.secondary, size = 14.dp)
+    }
+}
+
+@Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
     var accountOpen by rememberSaveable { mutableStateOf(false) }
+    var engineOpen by rememberSaveable { mutableStateOf(false) }
+    if (engineOpen) {
+        NodeScreen(model, wide = false) { engineOpen = false }
+        return
+    }
     ReportDetailVisibility(accountOpen && !wide)
     if (accountOpen && !wide) {
         BackHandler { accountOpen = false }
@@ -1283,6 +1329,7 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     if (cloudNode != null) HorizontalDivider(color = linear.border)
                     cloudNode?.let { CloudStorageUsage(model, it) }
                 }
+                Panel { PaiEngineEntry(model) { engineOpen = true } }
                 Panel {
                     Heading(model.t("扩展", "Extensions"))
                     if (!wide) {

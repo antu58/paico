@@ -79,9 +79,9 @@ async (page) => {
       await page.keyboard.press("Escape");
       await page.locator("dialog.drawer[open]").waitFor({state:"detached"});
     }
-    const nav=page.locator(".rail:visible,.mobile-nav:visible");
-    if(width<768){await button("我的",nav).click();await button("设备",page.locator(".profile-page")).click();}else await button("设备",nav).click();
-    await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:"云电脑"}).click();
+    if(width<768) await page.locator(".mobile-nav").getByRole("button",{name:"我的",exact:true}).click();
+    else await page.locator(".account-button").click();
+    await page.locator(".pai-engine-entry:visible").click();
     const card=page.locator(".cloud-storage").first();await card.waitFor();
     const cloud=(await snapshot()).nodes.find(n=>n.type==="cloud").cloud_storage;
     const format=bytes=>bytes>=1024**3?(bytes/1024**3).toFixed(1)+" GB":bytes>=1024**2?(bytes/1024**2).toFixed(1)+" MB":bytes>=1024?(bytes/1024).toFixed(1)+" KB":bytes.toFixed(0)+" B";
@@ -91,7 +91,7 @@ async (page) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow");
     assert(await page.locator("html").getAttribute("data-theme")===theme,"theme mismatch");
     assert(errors.length===0,`console errors: ${errors.join(" | ")}`);
-    results.push(`PASS ${theme} ${width}×${height}: + multiple real PNG/text, draft cancellation, drop, cloud device path, image preview (Escape/backdrop/close), reload, session deletion and released cloud usage`);
+    results.push(`PASS ${theme} ${width}×${height}: + multiple real PNG/text, draft cancellation, drop, cloud storage path, image preview (Escape/backdrop/close), reload, session deletion and released cloud usage`);
   }
   return results.join("\n");
 }

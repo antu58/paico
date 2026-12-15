@@ -49,8 +49,8 @@ private fun AppModel.cloudError(code: CloudCode?) = code?.let { cliHint(it.wire,
     CloudCode.InvalidSelection -> t("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
     CloudCode.LoginMissing -> t("登录已过期，请重试。", "Sign-in expired. Try again.")
     CloudCode.AgentMissing -> t("此智能体已退出登录。", "This agent is already signed out.")
-    CloudCode.SetupRequired -> t("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
-    else -> t("暂时无法连接云电脑，请重试。", "Cloud Computer isn’t reachable right now. Try again.")
+    CloudCode.SetupRequired -> t("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+    else -> t("暂时无法连接派派引擎，请重试。", "Pai Engine isn’t reachable right now. Try again.")
 }
 
 @Composable

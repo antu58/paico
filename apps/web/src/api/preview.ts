@@ -150,7 +150,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
   ];
   const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
   const ownerWorker={worker_id:run.id,node_id:node.node_id,bot_id,title:webTasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
-  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("云电脑","Cloud Computer")});
+  const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:"node-cloud",node_name:t("派派引擎","Pai Engine")});
   webTasks[2].activities.push(layoutWorker);
   return {...s,task_code_next:11,workers:[...s.workers,ownerWorker],sessions:[...s.sessions,session,cancelSession,...collaborationSessions],collaborations,tasks:[...webTasks,...serverTasks],activities:[],
     closed_project_tasks:[task(5,"task-preview-history","project-web",t("完成任务接口接入","Connect task endpoints"),t("接口和数据契约已验证。","API and data contracts verified."),"done")],
@@ -499,7 +499,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     case "node.agent.enable": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if(!node||node.supports_agents===false)throw Error("该设备不支持 Agent");
-      if(node.type==="cloud")throw Error("云电脑智能体由平台管理");
+      if(node.type==="cloud")throw Error("派派引擎智能体由平台管理");
       const existing=node.agents.find(agent=>agent.kind===a.engine);
       const agents=existing?node.agents.map(agent=>agent===existing?{...agent,enabled:a.enabled}:agent):a.enabled?[...node.agents,{agent_id:uid("agent"),kind:a.engine,enabled:true}]:node.agents;
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
@@ -510,7 +510,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const previous=node.agents.find(agent=>agent.agent_id===a.agent.agent_id);
       if (!thinkingLevels.includes(a.agent.thinking||"")) throw Error("思考强度无效");
       const preferencesOnly=node.type==="cloud";
-      if (node.type==="cloud"&&!previous) throw Error("云电脑智能体由平台管理");
+      if (node.type==="cloud"&&!previous) throw Error("派派引擎智能体由平台管理");
       if (preferencesOnly && previous && (
         previous.name!==a.agent.name || previous.kind!==a.agent.kind || previous.command!==a.agent.command || previous.enabled!==a.agent.enabled
       )) throw Error("仅允许设置模型与思考强度");
@@ -526,7 +526,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "node.agent.delete": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
-      if(node?.type==="cloud")throw Error("云电脑智能体由平台管理");
+      if(node?.type==="cloud")throw Error("派派引擎智能体由平台管理");
       const agents=node?.agents.filter(x=>x.agent_id!==a.agent_id)||[];
       return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
     }
@@ -1244,7 +1244,7 @@ export function createPreviewApi(
       const user=s.account!.user_id;
       const event:WorkspaceEvent={event_id:uid("event"),type:"cloud_storage.updated",user_id:user,resource_type:"workspace",resource_id:user,occurred_at:now(),payload:{}};
       listeners.forEach(listener=>listener(event));
-      return {node_id:"cloud",device_name:"云电脑",path,name,size_bytes:file.size,is_directory:false};
+      return {node_id:"cloud",device_name:"个人云空间",path,name,size_bytes:file.size,is_directory:false};
     },
     async uploadAttachment(file, context = {}) {
       const existing=context.client_upload_id&&load().attachment_drafts?.find(d=>d.session_id===context.session_id&&d.client_upload_id===context.client_upload_id);if(existing)return existing.attachment;

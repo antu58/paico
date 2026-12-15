@@ -33,9 +33,9 @@ class CloudPreferencesUiTest {
     }
     private fun openCloud() {
         val state = model
-        compose.runOnIdle { state.page = Page.Nodes }
-        waitForTag("node-row-cloud")
-        compose.onNodeWithTag("node-row-cloud").performScrollTo().performClick()
+        compose.runOnIdle { state.page = Page.Me }
+        waitForTag("pai-engine")
+        compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
     }
 
     private fun assertActions(step: Int, row: String, zh: Boolean) {

@@ -73,7 +73,7 @@ struct CloudWizardFrame<Content: View, Actions: View>: View {
         let wrap = wide ? "" : "\n"
         let subtitle = switch step {
         case 1: p.text("与派派对话或者云端执行任务时使用", "Used for chatting with Pai and running cloud tasks.")
-        case 2: p.text("对话建议选响应快、性价比均衡的模型，\(wrap)后续随时可在云电脑页修改。", "Choose a fast, balanced model. Change it anytime in Cloud Computer.")
+        case 2: p.text("对话建议选响应快、性价比均衡的模型，\(wrap)后续随时可在派派引擎页修改。", "Choose a fast, balanced model. Change it anytime in Pai Engine.")
         default: p.text("执行工作建议选能力更强的旗舰模型，\(wrap)写代码与长链路任务更稳妥。", "Choose a powerful model for coding and multi-step tasks.")
         }
         let shape = RoundedRectangle(cornerRadius: 11)

@@ -55,8 +55,9 @@ async function check(page, surface, theme, lang) {
     };
   });
   const release = ok => page.evaluate(ok=>window.releaseWrite(ok),ok);
-  await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:zh?"设备":"Devices",exact:true}).click();
-  await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:zh?"云电脑":"Cloud Computer"}).click();
+  if (mobile) await page.locator(".mobile-nav").getByRole("button",{name:zh?"我的":"Me",exact:true}).click();
+  else await page.locator(".account-button").click();
+  await page.locator(".pai-engine-entry:visible").click();
   const cards = page.locator(".cloud-model-card");
   const chat = cards.first().locator("select"), exec = cards.last().locator("select");
   await exec.nth(2).waitFor();

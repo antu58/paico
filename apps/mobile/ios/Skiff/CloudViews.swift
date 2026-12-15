@@ -13,8 +13,8 @@ private extension Preferences {
         case .invalidSelection: text("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
         case .loginMissing: text("登录已过期，请重试。", "Sign-in expired. Try again.")
         case .agentMissing: text("此智能体已退出登录。", "This agent is already signed out.")
-        case .setupRequired: text("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
-        default: text("暂时无法连接云电脑，请重试。", "Cloud Computer isn’t reachable right now. Try again.")
+        case .setupRequired: text("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+        default: text("暂时无法连接派派引擎，请重试。", "Pai Engine isn’t reachable right now. Try again.")
         }
     }
 }

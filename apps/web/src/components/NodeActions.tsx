@@ -39,7 +39,7 @@ const icons = {
   android: TabletSmartphone,
   browser: Globe,
 };
-const names = {cloud:["云电脑","Cloud Computer"],desktop:["桌面","Desktop"],server:["服务器","Server"],ios:["iOS","iOS"],android:["Android","Android"],browser:["浏览器","Browser"]};
+const names = {cloud:["派派引擎","Pai Engine"],desktop:["桌面","Desktop"],server:["服务器","Server"],ios:["iOS","iOS"],android:["Android","Android"],browser:["浏览器","Browser"]};
 export const deviceType = (node: Node) => node.device_type || (node.type === "cloud" ? "cloud" : "desktop");
 export const deviceName = (node: Node,lang:"zh"|"en"="zh") => names[deviceType(node)][lang==="zh"?0:1];
 export function DeviceIcon({ node, size = 21 }: { node: Node; size?: number }) {
@@ -510,7 +510,7 @@ export function NodeActions({
   const canTerminal = online && node.supports_terminal;
   const canDesktop = online && node.supports_remote_desktop;
   const canDelete = allowed && node.type!=="cloud" && !node.ephemeral && deviceType(node)!=="browser" && !!onDelete;
-  const canRename = allowed && !node.ephemeral && deviceType(node)!=="browser" && !!onRename;
+  const canRename = allowed && node.type!=="cloud" && !node.ephemeral && deviceType(node)!=="browser" && !!onRename;
   const hasCapabilities = canSend || canTerminal || canDesktop || canRename;
   const closeMenu=()=>setMenuOpen(false);
   function openSession(value:"terminal"|"desktop") {

@@ -50,24 +50,24 @@ extension AppState {
             if generation == draftGeneration, let session { await expireSession(session) }
         } catch {
             guard generation == draftGeneration else { return }
-            uploadPreferenceError = preferences.text("无法更改接收设备，请重试。", "Could not change the receiving device. Try again.")
+            uploadPreferenceError = preferences.text("无法更新保存位置，请重试。", "Could not update the save location. Try again.")
         }
     }
     static func cloudUploadMessage(_ error: Error, chinese: Bool) -> String {
         func text(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         if case SkiffError.http(let status, let raw) = error {
             if raw.hasPrefix("CLOUD_STORAGE_QUOTA_EXCEEDED") || status == 507 {
-                return text("云空间不足，无法上传文件。", "Cloud storage is full. Could not upload the file.")
+                return text("个人云空间不足，无法上传文件。", "Personal Cloud Space is full. Could not upload the file.")
             }
             switch status {
             case 413: return text("单个文件不能超过 20 MB。", "Files must be 20 MB or smaller.")
-            case 429: return text("云电脑正忙，请稍后重试。", "Cloud Computer is busy. Try again shortly.")
-            case 503: return text("云电脑暂时不可用，请稍后重试。", "Cloud Computer is unavailable. Try again shortly.")
+            case 429: return text("个人云空间正忙，请稍后重试。", "Personal Cloud Space is busy. Try again shortly.")
+            case 503: return text("个人云空间暂时不可用，请稍后重试。", "Personal Cloud Space is unavailable. Try again shortly.")
             case 400: return text("无法上传此文件，请重新选择。", "Could not upload this file. Choose it again.")
             default: break
             }
         }
-        return text("上传到云电脑失败，请稍后重试。", "Upload to Cloud Computer failed. Try again shortly.")
+        return text("上传到个人云空间失败，请稍后重试。", "Upload to Personal Cloud Space failed. Try again shortly.")
     }
     nonisolated private static func accessFile<T>(_ url: URL, _ work: (URL) throws -> T) throws -> T {
         let granted = url.startAccessingSecurityScopedResource()

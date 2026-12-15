@@ -38,8 +38,9 @@ async function run() {
         const screenshot=suffix=>page.screenshot({path:join(out,`${name}-${suffix}.png`),animations:"disabled"});
         await page.goto(url);
         await page.locator('[data-auth-state="signed-in"]').waitFor();
-        await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
-        await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("云电脑","Cloud Computer")}).click();
+        if(mobile) await page.locator(".mobile-nav").getByRole("button",{name:t("我的","Me"),exact:true}).click();
+        else await page.locator(".account-button").click();
+        await page.locator(".pai-engine-entry:visible").click();
         const legend=page.locator(".storage-legend");
         await legend.waitFor();
         const labels=await legend.locator("span").allTextContents();

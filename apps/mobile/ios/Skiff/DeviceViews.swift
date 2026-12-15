@@ -6,7 +6,7 @@ import OSLog
 extension Workspace {
     @MainActor func nodesByName(_ p: Preferences) -> [Node] {
         func label(_ node: Node) -> String { node.localizedDisplayName(chinese: p.chinese) }
-        return visibleNodes.sorted {
+        return physicalNodes.sorted {
             let order = label($0).compare(label($1), options: [.caseInsensitive, .numeric], locale: p.locale)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
@@ -44,9 +44,9 @@ struct PersonalCloudStorage: View {
     private var label: String {
         if compact, let used = node.storage_used_bytes, let quota = node.storage_quota_bytes {
             let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
-            return p.text("个人空间", "Personal space") + " · " + used.formatted(format) + " / " + quota.formatted(format)
+            return p.text("个人云空间", "Personal Cloud Space") + " · " + used.formatted(format) + " / " + quota.formatted(format)
         }
-        return p.text("个人空间", "Personal space") + " · " + usage
+        return p.text("个人云空间", "Personal Cloud Space") + " · " + usage
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -66,7 +66,7 @@ struct PersonalCloudStorage: View {
                     }
                 }
                 .frame(height: 5)
-                .accessibilityLabel(p.text("个人云空间", "Personal cloud storage"))
+                .accessibilityLabel(p.text("个人云空间", "Personal Cloud Space"))
             }
         }
     }
@@ -395,7 +395,7 @@ struct NodeDetail: View {
                 VStack(alignment: .leading, spacing: 20) {
                     // Device information section
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("设备信息", "Device information"))
+                        SkiffSectionHeader(node.isCloud ? p.text("个人云空间", "Personal Cloud Space") : p.text("设备信息", "Device information"))
                         SkiffGroupedCard {
                             if node.isCloud {
                                 if let usage = state.workspace.account?.cloud_storage {
@@ -437,7 +437,7 @@ struct NodeDetail: View {
                                 }
                                 .padding(14)
                             }
-                            if node.hasDistinctAlias {
+                            if !node.isCloud && node.hasDistinctAlias {
                                 SkiffHairlineDivider()
                                 SkiffLabeledValueRow(label: p.text("原名称", "Original name"), value: node.name)
                                     .accessibilityIdentifier("skiff-node-original-name")
@@ -520,7 +520,7 @@ struct NodeDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if !node.isBrowser {
+                if !node.isCloud && !node.isBrowser {
                     NodeDetailMenu(controller: state.transfers, node: node, localID: state.localNodeID,
                                    importFile: { importing = true }, openTerminal: { terminal = true },
                                    openDesktop: { desktop = true }, rename: { renaming = true }, confirmDeletion: { confirmDeletion = true })

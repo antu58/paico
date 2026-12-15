@@ -766,7 +766,7 @@ struct Workbench: View {
                 state.requestSync(workspace: true, transfers: false, refreshNodes: true)
             }
         }
-        .onChange(of: state.workspace.visibleNodes.map(\.id)) { _, ids in
+        .onChange(of: state.workspace.physicalNodes.map(\.id)) { _, ids in
             nodePath.removeAll { !ids.contains($0.id) }
         }
         .onChange(of: defaultTabs, initial: true) { _, visible in
@@ -1038,7 +1038,7 @@ struct Workbench: View {
 
     private var tabletNodesArea: some View {
         let selected = nodePath.last.flatMap { destination in
-            state.workspace.visibleNodes.first { $0.id == destination.id }
+            state.workspace.physicalNodes.first { $0.id == destination.id }
         } ?? state.workspace.nodesByName(p).first
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -1064,7 +1064,7 @@ struct Workbench: View {
                     if let selected {
                         NodeDetail(node: selected, showsBackButton: false)
                     } else {
-                        SkiffEmptyState(title: p.text("暂无设备", "No devices"), symbol: Area.nodes.emptyStateSymbol)
+                        PhysicalDevicesEmptyState()
                             .background(SkiffTheme.canvas)
                     }
                 }
@@ -1564,6 +1564,8 @@ struct ProfileView: View {
                         }
                     }
 
+                    PaiEngineCard()
+
                     // Extensions section
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions"))
@@ -1864,7 +1866,7 @@ private struct UploadTargetSetting: View {
     @State private var saving = false
 
     private var computers: [Node] { state.workspace.nodes.filter(\.isUploadComputer) }
-    private var cloud: String { p.text("云电脑", "Cloud Computer") }
+    private var cloud: String { p.text("个人云空间", "Personal Cloud Space") }
     private func title(_ node: Node) -> String {
         node.displayName + " · " + (node.online ? p.text("在线", "Online") : p.text("离线", "Offline"))
     }
@@ -1883,7 +1885,7 @@ private struct UploadTargetSetting: View {
                         .foregroundStyle(SkiffTheme.muted)
                         .frame(width: 22)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(p.text("文件上传默认接收设备", "Default file receiving device"))
+                        Text(p.text("文件默认保存位置", "Default Save Location"))
                             .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                         Text(selected == DeviceFileRef.cloud ? cloud : current.map(title) ?? p.text("设备不可用", "Device unavailable"))
                             .font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
@@ -1923,7 +1925,63 @@ private struct UploadTargetSetting: View {
 @available(iOS 18, *)
 private struct SettingsPresentation: PresentationSizing {
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        ProposedViewSize(width: 520, height: 432)
+        ProposedViewSize(width: 560, height: 680)
+    }
+}
+
+struct PhysicalDevicesEmptyState: View {
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        SkiffEmptyState(title: p.text("还没有绑定的实体设备", "No physical devices linked"),
+                        subtitle: p.text("安装派派协作桌面端并登录，即可让派派直接使用你的电脑",
+                                         "Install PaiCo on your computer and sign in so Pai can use it directly."),
+                        symbol: Area.nodes.emptyStateSymbol)
+            .multilineTextAlignment(.center)
+    }
+}
+
+private struct PaiEngineCard: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    private var node: Node? { state.workspace.nodes.first(where: \.isCloud) }
+    private var summary: String {
+        let setup = state.workspace.cloudSetup
+        let engines = [setup?.chat_selection?.engine, setup?.exec_selection?.engine].compactMap { $0 }.filter { !$0.isEmpty }
+        if let engine = engines.first {
+            let title = CloudEngine(rawValue: engine).title
+            if let count = setup?.logged_in_count, count > 0 {
+                return title + p.text(" · 已登录 \(count) 个", " · \(count) signed in")
+            }
+            return title
+        }
+        if let count = setup?.logged_in_count, count > 0 { return p.text("已登录 \(count) 个", "\(count) signed in") }
+        if setup == nil, let node, !node.engines.isEmpty {
+            return node.engines.map { CloudEngine(rawValue: $0).title }.joined(separator: " / ")
+        }
+        return p.text("点击配置引擎", "Set up Pai Engine")
+    }
+
+    var body: some View {
+        SkiffGroupedCard {
+            NavigationLink {
+                if let node {
+                    NodeDetail(node: node)
+                } else {
+                    ContentUnavailableView {
+                        Label(p.text("派派引擎暂时不可用", "Pai Engine unavailable"), systemImage: "cpu")
+                    } actions: {
+                        Button(p.text("重试", "Retry")) { state.requestSync(workspace: true, transfers: false, refreshNodes: true) }
+                    }
+                }
+            } label: {
+                SkiffSurfaceRow(title: p.text("派派引擎", "Pai Engine"), subtitle: summary, chevron: true, leading: {
+                    Image(systemName: "cpu").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                })
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("skiff-pai-engine")
+        }
     }
 }
 
@@ -1936,6 +1994,18 @@ struct TabletSettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    SkiffGroupedCard {
+                        NavigationLink {
+                            AccountCenterView()
+                        } label: {
+                            SkiffSurfaceRow(title: state.identityProfile?.name ?? state.workspace.account?.name ?? p.text("账号", "Account"),
+                                            subtitle: state.workspace.nodes.first(where: \.isCloud)?.storageUsageLabel(p),
+                                            chevron: true, leading: {
+                                Image(systemName: "person.crop.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                            })
+                        }.buttonStyle(.plain)
+                    }
+                    PaiEngineCard()
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("通用", "General"))
                         PreferenceRows()

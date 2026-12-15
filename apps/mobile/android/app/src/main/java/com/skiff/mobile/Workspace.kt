@@ -127,7 +127,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
-    val isCloud get() = kind == "cloud" || device_type == "cloud"
+    val isCloud get() = kind == "cloud" || device_type == "cloud" || node_id == "cloud"
+    val isPhysical get() = !isCloud && !isTemporary && !node_id.startsWith("browser-") && owned != false
     val isTemporary get() = ephemeral || device_type == "browser"
     val visible get() = !isTemporary || online
     val canTransfer get() = !isTemporary && !isCloud && owned == true && online && supports_file_transfer

@@ -54,9 +54,9 @@ export async function uploadDeviceFile(file: File, upload: Upload): Promise<Loca
     } catch(error) {
       const {code,status}=(error??{}) as {code?:string;status?:number};
       if(code===quotaExceededCode || status===507)
-        throw Error(zh?"云端空间不足，无法上传文件。":"Cloud storage is full. Could not upload the file.");
-      if(status===429)throw Error(zh?"云电脑正忙，请稍后重试。":"Cloud Computer is busy. Try again shortly.");
-      throw Error(zh?"上传到云电脑失败，请稍后重试。":"Upload to Cloud Computer failed. Try again shortly.");
+        throw Error(zh?"个人云空间不足，无法上传文件。":"Personal Cloud Space is full. Could not upload the file.");
+      if(status===429)throw Error(zh?"个人云空间正忙，请稍后重试。":"Personal Cloud Space is busy. Try again shortly.");
+      throw Error(zh?"上传到个人云空间失败，请稍后重试。":"Upload to Personal Cloud Space failed. Try again shortly.");
     }
   }
   const node=state.nodes.find(n=>n.node_id===target&&isUploadComputer(n));

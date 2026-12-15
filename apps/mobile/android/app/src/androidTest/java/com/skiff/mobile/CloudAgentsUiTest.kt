@@ -50,8 +50,8 @@ class CloudAgentsUiTest {
             model.enterPreview(preview)
         }
         compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.page = Page.Nodes }
-        compose.onNodeWithTag("node-row-cloud").performScrollTo().performClick()
+        compose.runOnIdle { model.page = Page.Me }
+        compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
         compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-chat-model").fetchSemanticsNodes().isNotEmpty() }
         tag("exec-thinking").performScrollTo()
         val fields = listOf("chat-engine", "chat-model", "chat-thinking")
@@ -96,8 +96,8 @@ class CloudAgentsUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         val chat = model.workspace.cloudSetup?.chat
         val worker = model.workspace.nodes.single { it.isCloud }.default_worker_engine
-        compose.runOnIdle { model.page = Page.Nodes }
-        tag("node-row-cloud").performScrollTo().performClick()
+        compose.runOnIdle { model.page = Page.Me }
+        tag("pai-engine").performScrollTo().performClick()
         compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-add-agent").fetchSemanticsNodes().isNotEmpty() }
         tag("cloud-add-agent").performScrollTo().performClick()
         tag("cloud-engine-copilot").performScrollTo().performClick()
@@ -122,7 +122,7 @@ class CloudAgentsUiTest {
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.enterPreviewIfSignedOut(model)
         compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.page = Page.Nodes }
+        compose.runOnIdle { model.page = Page.Me }
         fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
         fun text(value: String) = compose.onNodeWithText(value)
         fun option(value: String) = compose.onNode(hasText(value) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
@@ -142,9 +142,8 @@ class CloudAgentsUiTest {
         val quota = "agent-quota-cloud-agy"
         val popup = "quota-details-cloud-agy"
         val groups = listOf("Gemini Models", "Claude and GPT models")
-        tag("node-row-cloud").performScrollTo().performClick()
-        val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
-        if (wide) tag("node-row-cloud").assertIsDisplayed() else tag("node-row-cloud").assertDoesNotExist()
+        tag("pai-engine").performScrollTo().performClick()
+        tag("pai-engine").assertDoesNotExist()
 
         for (lang in listOf(Language.zh, Language.en)) for (theme in listOf(Appearance.light, Appearance.dark)) {
             val english = lang == Language.en
@@ -158,7 +157,7 @@ class CloudAgentsUiTest {
             tag(card).performScrollTo().assertIsDisplayed()
             tag("agent-card-cloud-codex").assertIsDisplayed()
             tag("manage-agents").assertDoesNotExist()
-            tag("node-more-menu").assertIsDisplayed()
+            tag("node-more-menu").assertDoesNotExist()
             singleLine(tag("agent-name-cloud-agy"))
             val defaultWorker = t("默认执行", "Default")
             val shared = t("共享额度", "Shared quota")
@@ -248,7 +247,7 @@ class CloudAgentsUiTest {
             option("gemini-3").assertDoesNotExist()
             option("claude-sonnet-4.6").assertDoesNotExist()
             option("codex/standard").performClick()
-            text(t("取消", "Cancel")).performClick()
+            compose.onNodeWithContentDescription(t("取消", "Cancel")).performClick()
             openMenu("cloud-codex")
             text(setDefault).performClick()
             compose.waitUntil(10_000) { !model.busy && cloud().default_worker_engine == "codex" }
