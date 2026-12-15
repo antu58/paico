@@ -1992,11 +1992,34 @@ final class SkiffTests: XCTestCase {
         XCTAssertFalse(session.executingWorkers)
     }
 
+    func testTransferICEAndLegacyNotifications() throws {
+        let urls = ["turns:turn.example.com:5349?transport=tcp", "turn:turn.example.com:3478?transport=udp"]
+        let data = MockProtocol.json(["id": "test", "target_node_id": "device", "file_name": "f", "file_size": 1,
+                                      "sha256": "fixture", "status": "connecting",
+                                      "ice_servers": [["urls": ["stun:example.com"]], ["urls": urls, "username": "user", "credential": "fixture"]]])
+        let record = try JSONDecoder().decode(FileTransfer.self, from: data)
+        let servers = DirectICE.servers(record.ice_servers, fallback: [])
+        XCTAssertEqual(servers.count, 2)
+        XCTAssertEqual(servers.first?.urlStrings, ["stun:example.com"])
+        XCTAssertEqual(servers.last?.urlStrings, urls)
+        XCTAssertEqual(servers.last?.username, "user")
+        XCTAssertEqual(servers.last?.credential, "fixture")
+        XCTAssertTrue(DirectICE.servers([], fallback: DirectICE.defaults).isEmpty)
+        var notice = UserNotification.preview()
+        notice.kind = "transfer.failed"
+        notice.message_en = "File transfer failed."
+        for reason in ["connection_failed", TransferError.connectionFailed.localizedDescription] {
+            notice.message = reason
+            XCTAssertEqual(notice.displayMessage(chinese: true), "点对点连接失败，请检查双方网络后重试。")
+            XCTAssertEqual(notice.displayMessage(chinese: false), notice.message_en)
+        }
+    }
+
     @MainActor func testTransferFailureAPIPayloadAndCandidateTolerance() async throws {
         XCTAssertEqual(DirectICE.defaults, ["stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"])
         XCTAssertFalse(TransferPeer.accepts(""))
         XCTAssertFalse(TransferPeer.accepts("   "))
-        XCTAssertFalse(TransferPeer.accepts("candidate:1 typ relay"))
+        XCTAssertTrue(TransferPeer.accepts("candidate:1 typ relay"))
         let malformed = try JSONDecoder().decode(TransferSignal.self, from: MockProtocol.json(["type": "ice_candidate", "candidate": ["candidate": 1]]))
         XCTAssertNil(malformed.candidate)
         let store = MemoryStore()
@@ -2147,7 +2170,7 @@ final class SkiffTests: XCTestCase {
         window.frame = scene.coordinateSpace.bounds
         let connecting = FileTransfer(id: "connecting", target_node_id: "Mac", file_name: "report.pdf", file_size: 12_000_000)
         let transferring = FileTransfer(id: "transferring", target_node_id: "Mac", file_name: "slides.key", file_size: 12_000_000, status: "transferring", bytes_transferred: 6_000_000)
-        let failure = TransferFailure(record: .init(id: "failed", target_node_id: "Mac", file_name: "archive.zip"), error: TransferError.handshakeTimeout)
+        let failure = TransferFailure(record: .init(id: "failed", target_node_id: "Mac", file_name: "archive.zip"), error: TransferError.remoteFailure(TransferError.connectionFailed.localizedDescription))
         for language in [Language.en, .zh] {
             p.language = language
             for style in [UIUserInterfaceStyle.light, .dark] {
@@ -4789,8 +4812,8 @@ final class SkiffTests: XCTestCase {
         let bundle = Bundle.main
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
-        XCTAssertEqual(DirectICE.servers(["turn:relay.invalid", "stun:fixture.invalid:3478"]), ["stun:fixture.invalid:3478"])
-        XCTAssertEqual(DirectICE.servers(["turn:relay.invalid"]), DirectICE.defaults)
+        XCTAssertEqual(DirectICE.fallback(["stun:fixture.invalid:3478"]), ["stun:fixture.invalid:3478"])
+        XCTAssertEqual(DirectICE.servers(nil, fallback: []).first?.urlStrings, DirectICE.defaults)
     }
     func testStage3AccountRefreshSharesLatestRotationWithoutReplacingBusinessBearer() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)

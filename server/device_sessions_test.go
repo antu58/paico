@@ -77,7 +77,7 @@ func TestTransferSignalsAndFailureReasons(t *testing.T) {
 		{`{"candidate":"   "}`, true, true},
 		{`{"candidate":"candidate:broken"}`, true, false},
 		{`{"candidate":"candidate:1 1 udp 1 fixture.local 5000 typ host"}`, true, false},
-		{`{"candidate":"candidate:1 1 udp 1 127.0.0.1 5000 typ relay"}`, false, false},
+		{`{"candidate":"candidate:1 1 udp 1 127.0.0.1 5000 typ relay"}`, true, false},
 		{`{"candidate":null}`, false, false},
 		{`{"other":"x"}`, false, false},
 	} {

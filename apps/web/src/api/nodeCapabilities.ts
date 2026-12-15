@@ -20,12 +20,13 @@ export type Transfer = {
   created_at: string;
   updated_at?: string;
   bytes_transferred?: number;
+  ice_servers?: RTCIceServer[];
 };
 type Signal = {type:"offer"|"answer"|"ice_candidate";sdp?:string;candidate?:RTCIceCandidateInit};
 type SignalRecord = {seq:number;signal:Signal};
 type CreateTransfer = Pick<Transfer,"target_node_id"|"file_name"|"file_size"|"sha256"> & {source_node_id?:string};
 export type SessionKind = "terminal" | "desktop";
-export const p2pFailure = "点对点直连失败，请检查双方网络环境后重试";
+export const p2pFailure = "点对点连接失败，请检查双方网络后重试。";
 const chunkSize = 64 << 10;
 const defaultStun = ["stun:stun.miwifi.com:3478","stun:stun.cloudflare.com:3478"];
 export class CanceledTransferError extends Error {
@@ -121,7 +122,7 @@ export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
     wakeups.set(record.id,wake);
     const nextEvent=async(deadline:number)=>{if(pendingWake){pendingWake=false;return;}await new Promise<void>(resolve=>{let timer:ReturnType<typeof setTimeout>;const done=()=>{clearTimeout(timer);abort.removeEventListener("abort",done);resolveWake=undefined;resolve();};resolveWake=done;timer=setTimeout(done,Math.min(300,Math.max(0,deadline-Date.now())));abort.addEventListener("abort",done,{once:true});if(abort.aborted)done();});pendingWake=false;};
     try {
-      pc=new RTCPeerConnection({iceServers:stunUrls().map(url=>({urls:url})),iceTransportPolicy:"all"});
+      pc=new RTCPeerConnection({iceServers:record.ice_servers??stunUrls().map(url=>({urls:url})),iceTransportPolicy:"all"});
       channel=pc.createDataChannel("skiff-file",{ordered:true});
       channel.binaryType="arraybuffer";
       channel.bufferedAmountLowThreshold=256<<10;
@@ -134,7 +135,7 @@ export function createNodeCapabilitiesApi(mode:"preview"|"remote",base:string) {
         wake();
       };
       const candidates:RTCIceCandidateInit[]=[];
-      pc.onicecandidate=e=>{if(e.candidate&&e.candidate.type!=="relay"){const candidate=normalizeCandidate(e.candidate);if(candidate){candidates.push(candidate);wake();}}};
+      pc.onicecandidate=e=>{if(e.candidate){const candidate=normalizeCandidate(e.candidate);if(candidate){candidates.push(candidate);wake();}}};
       pc.onconnectionstatechange=wake;
       pc.oniceconnectionstatechange=wake;
       const check=()=>{

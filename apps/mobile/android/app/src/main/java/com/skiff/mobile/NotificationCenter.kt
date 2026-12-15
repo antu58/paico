@@ -60,7 +60,10 @@ data class UserNotification(
 ) {
     val canRetry get() = retryAction.isNotBlank()
     fun title(english: Boolean) = if (english) titleEn.ifBlank { title } else title.ifBlank { titleEn }
-    fun message(english: Boolean) = if (english) messageEn.ifBlank { message } else message.ifBlank { messageEn }
+    fun message(english: Boolean): String {
+        val text = if (english) messageEn.ifBlank { message } else message.ifBlank { messageEn }
+        return if (kind == "transfer.failed") transferFailureMessage(text, english) else text
+    }
     companion object {
         fun from(row: JsonObject) = UserNotification(
             row.str("id"), row.str("kind"), row.str("title"), row.str("title_en"),

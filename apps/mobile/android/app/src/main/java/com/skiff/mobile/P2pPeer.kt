@@ -30,11 +30,17 @@ internal fun remoteIceCandidate(signal: JsonObject): IceCandidate? {
     val candidate = signal.obj("candidate") ?: throw IllegalArgumentException("Missing ICE candidate")
     val sdp = candidate.str("candidate")
     if (sdp.isBlank()) return null
-    require(sdp.startsWith("candidate:") && !sdp.contains(" typ relay") && sdp.length <= 4096)
+    require(sdp.startsWith("candidate:") && sdp.length <= 4096)
     val index = candidate.str("sdpMLineIndex").toInt()
     require(index in 0..65535)
     return IceCandidate(candidate.str("sdpMid"), index, sdp)
 }
+
+internal fun TransferRecord.iceServers(fallback: List<String>) =
+    (ice_servers ?: fallback.map { TransferIceServer(listOf(it)) }).map { server ->
+        PeerConnection.IceServer.builder(server.urls)
+            .setUsername(server.username.orEmpty()).setPassword(server.credential.orEmpty()).createIceServer()
+    }
 
 internal class RtcFactory(context: Context, private val servers: List<String>) : AutoCloseable {
     private val factory: PeerConnectionFactory
@@ -43,8 +49,8 @@ internal class RtcFactory(context: Context, private val servers: List<String>) :
             .createInitializationOptions())
         factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
     }
-    fun peer(observer: PeerConnection.Observer): PeerConnection {
-        val config = PeerConnection.RTCConfiguration(servers.map { PeerConnection.IceServer.builder(it).createIceServer() })
+    fun peer(record: TransferRecord, observer: PeerConnection.Observer): PeerConnection {
+        val config = PeerConnection.RTCConfiguration(record.iceServers(servers))
         config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         config.iceTransportsType = PeerConnection.IceTransportsType.ALL
         return requireNotNull(factory.createPeerConnection(config, observer))
@@ -115,7 +121,7 @@ internal class P2pPeer(
         yield()
         try { block() } catch (e: TimeoutCancellationException) { failed(TransferException(if (channelOpen) TransferProblem.Timeout else TransferProblem.HandshakeTimeout, e)) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e) }
     }
-    private val peer = factory.peer(object : PeerConnection.Observer {
+    private val peer = factory.peer(record, object : PeerConnection.Observer {
         override fun onSignalingChange(state: PeerConnection.SignalingState) {}
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
             if (terminalIceState(state)) scope.launch { failed(TransferException(TransferProblem.Disconnected)) }
@@ -123,7 +129,7 @@ internal class P2pPeer(
         override fun onIceConnectionReceivingChange(receiving: Boolean) {}
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
         override fun onIceCandidate(candidate: IceCandidate) {
-            if (candidate.sdp.isBlank() || candidate.sdp.contains(" typ relay")) return
+            if (candidate.sdp.isBlank()) return
             scope.launch {
                 if (closed || terminal) return@launch
                 val message = json("type" to "ice_candidate", "candidate" to json("candidate" to candidate.sdp,
@@ -161,7 +167,6 @@ internal class P2pPeer(
     fun accept(signal: JsonObject) { if (!closed && !terminal) remoteSignals.trySend(signal) }
     private suspend fun description(offer: Boolean) {
         val desc = peer.describe(offer)
-        require(!desc.description.contains(" typ relay"))
         peer.setDescription(desc, true)
         localSignals.send(json("type" to if (offer) "offer" else "answer", "sdp" to desc.description))
         localSet = true
@@ -174,7 +179,7 @@ internal class P2pPeer(
                 val offer = signal.str("type") == "offer"
                 require(offer == (source == null))
                 val sdp = signal.str("sdp")
-                require(sdp.startsWith("v=0") && sdp.length <= 32 * 1024 && !sdp.contains(" typ relay"))
+                require(sdp.startsWith("v=0") && sdp.length <= 32 * 1024)
                 if (remoteSet) return
                 peer.setDescription(SessionDescription(if (offer) SessionDescription.Type.OFFER else SessionDescription.Type.ANSWER, sdp), false)
                 remoteSet = true

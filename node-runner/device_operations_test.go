@@ -159,8 +159,8 @@ func TestRemoteICECandidateTolerance(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(webrtc.ICECandidateInit{Candidate: "candidate:3 1 udp 1 127.0.0.1 50002 typ relay"})
-	if err := addRemoteICECandidate(pc, "fixture", raw); err == nil {
-		t.Fatal("relay accepted")
+	if err := addRemoteICECandidate(pc, "fixture", raw); err != nil {
+		t.Fatal("relay rejected")
 	}
 }
 

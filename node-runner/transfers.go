@@ -131,6 +131,17 @@ func (r *fileReceiver) finish() (string, error) {
 	return "", &fileReceiveError{reason: protocol.TransferFilenameFailure}
 }
 
+func transferICEServers(servers []protocol.ICEServer) []webrtc.ICEServer {
+	if servers == nil {
+		return stunServers()
+	}
+	config := make([]webrtc.ICEServer, 0, len(servers))
+	for _, s := range servers {
+		config = append(config, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential, CredentialType: webrtc.ICECredentialTypePassword})
+	}
+	return config
+}
+
 func stunServers() []webrtc.ICEServer {
 	urls := protocol.DefaultSTUN
 	if v, ok := os.LookupEnv("SKIFF_STUN_URLS"); ok {
@@ -171,14 +182,14 @@ func addRemoteICECandidate(pc *webrtc.PeerConnection, transferID string, raw jso
 	if strings.TrimSpace(c.Candidate) == "" {
 		return nil
 	}
-	if strings.Contains(c.Candidate, " typ relay") {
-		return errors.New("relay ICE candidate prohibited")
-	}
 	if err := pc.AddICECandidate(c); err != nil {
 		log.Printf("ignore remote ICE candidate for transfer %s: %v", transferID, err)
 	}
 	return nil
 }
+
+// The integration test overrides this in a dedicated receiver test process.
+var transferICEPolicy = webrtc.ICETransportPolicyAll
 
 // receiveP2P owns one offer/answer exchange and a single ordered reliable data channel.
 func receiveP2P(ctx context.Context, dir string, t protocol.Transfer, offer protocol.Signal, signals <-chan protocol.Signal, send func(protocol.Message) error) error {
@@ -187,7 +198,7 @@ func receiveP2P(ctx context.Context, dir string, t protocol.Transfer, offer prot
 	settings := webrtc.SettingEngine{}
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
-	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: stunServers()})
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: transferICEServers(t.ICEServers), ICETransportPolicy: transferICEPolicy})
 	if err != nil {
 		return err
 	}
@@ -217,9 +228,6 @@ func receiveP2P(ctx context.Context, dir string, t protocol.Transfer, offer prot
 	})
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c == nil || ctx.Err() != nil {
-			return
-		}
-		if c.Typ == webrtc.ICECandidateTypeRelay {
 			return
 		}
 		raw, e := json.Marshal(c.ToJSON())

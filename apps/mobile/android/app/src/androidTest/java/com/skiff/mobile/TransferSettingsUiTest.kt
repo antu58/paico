@@ -96,6 +96,31 @@ class TransferSettingsUiTest {
         captureUxScreenshot("p2p-notification-failure")
     }
 
+    @Test fun legacyTransferNotificationUsesViewerLanguage() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        var dark by mutableStateOf(false)
+        val legacy = "Direct connection failed. Check both networks and retry."
+        val zh = "点对点连接失败，请检查双方网络后重试。"
+        compose.runOnIdle {
+            model.changeLanguage(Language.zh)
+            model.receiveNotification(WorkspaceEvent("failure-event", "notification.created", "transfer",
+                json("id" to "failure", "kind" to "transfer.failed", "status" to "pending",
+                    "title" to "发送「report.bin」到 Mac 失败", "title_en" to "Failed to send report.bin to Mac",
+                    "message" to legacy, "message_en" to legacy, "updated_at" to "2026-12-15T10:00:00Z")))
+            compose.activity.setContent { LinearTheme(dark) { NotificationSheet(model) } }
+        }
+        for (night in listOf(false, true)) {
+            compose.runOnIdle { dark = night }
+            compose.onNodeWithText(zh).assertIsDisplayed()
+            compose.onNodeWithText(legacy).assertDoesNotExist()
+            captureUxScreenshot("transfer-zh-${if (night) "dark" else "light"}")
+        }
+        compose.runOnIdle { model.changeLanguage(Language.en) }
+        compose.onNodeWithText(legacy).assertIsDisplayed()
+        compose.onNodeWithText(zh).assertDoesNotExist()
+    }
+
     @Test fun directTransferProgressCancelAndDismissFailureUI() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }

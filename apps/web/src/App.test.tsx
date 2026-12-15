@@ -3118,7 +3118,7 @@ it("routes desktop receive success and failure into the unified toast queue",asy
   expect(toast()?.textContent).toContain("已接收「report.txt」");expect(toast()?.textContent).toContain("/tmp/report.txt");
   await click(toast()!.querySelector("button")!);
   await act(async()=>receive({message:"failed",record:{...record,id:"receive-2",status:"failed",saved_path:"",error_message:"直连失败"}}));
-  expect(toast()?.getAttribute("data-tone")).toBe("error");expect(toast()?.textContent).toContain("直连失败");
+  expect(toast()?.getAttribute("data-tone")).toBe("error");expect(toast()?.textContent).toContain("点对点连接失败，请检查双方网络后重试。");
 });
 
 it("does not expose native local-device permissions in a regular Web settings dialog",async()=>{

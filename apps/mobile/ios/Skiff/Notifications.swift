@@ -78,7 +78,12 @@ struct UserNotification: Codable, Equatable, Identifiable {
     var pending: Bool { status == "pending" }
     var canRetry: Bool { !retry_action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     func displayTitle(chinese: Bool) -> String { chinese ? title : title_en }
-    func displayMessage(chinese: Bool) -> String { chinese ? message : message_en }
+    func displayMessage(chinese: Bool) -> String {
+        if kind == "transfer.failed" {
+            return transferFailureMessage(chinese || message_en.isEmpty ? message : message_en, chinese: chinese)
+        }
+        return chinese ? message : message_en
+    }
 
     static func preview(resourceID: String = "preview-member", name: String = "Developer") -> Self {
         .init(id: "preview-failure", kind: "bot.delete", title: "删除派派「\(name)」失败",

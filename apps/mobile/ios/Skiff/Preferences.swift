@@ -3,6 +3,29 @@ import SwiftUI
 import CryptoKit
 import Network
 
+// Old notifications may contain the sender's English error in the Chinese field.
+func transferFailureMessage(_ reason: String, chinese: Bool) -> String {
+    switch reason {
+    case "connection_failed", "点对点直连失败，请检查双方网络环境后重试", "点对点连接失败，请检查双方网络后重试。",
+         "Direct connection failed. Check both networks and retry.", "Direct connection failed. Check both network connections and try again.":
+        return chinese ? "点对点连接失败，请检查双方网络后重试。" : "Direct connection failed. Check both networks and retry."
+    case "Direct connection timed out.", "Direct connection timed out. Check both networks and try again.":
+        return chinese ? "建立连接超时，请检查双方网络后重试。" : reason
+    case "File SHA-256 verification failed.":
+        return chinese ? "文件校验失败，请重新发送。" : reason
+    case "The file is invalid or has changed.":
+        return chinese ? "文件无效或已被更改。" : reason
+    case "The receive folder is unavailable.":
+        return chinese ? "无法访问接收文件夹，请重新选择。" : reason
+    case "File transfer timed out while waiting for data or acknowledgement.":
+        return chinese ? "文件传输超时，请检查连接后重试。" : reason
+    default:
+        let hasChinese = reason.range(of: "[一-鿿]", options: .regularExpression) != nil
+        if !reason.isEmpty && chinese == hasChinese { return reason }
+        return chinese ? "文件传输失败，请检查目标设备和网络后重试。" : "File transfer failed. Check the target device and network and try again."
+    }
+}
+
 enum Language: String, CaseIterable { case system, zh, en }
 enum Appearance: String, CaseIterable { case system, light, dark
     var scheme: ColorScheme? { self == .system ? nil : (self == .light ? .light : .dark) }
@@ -193,10 +216,10 @@ final class Preferences: ObservableObject {
         }
         return switch error {
         case TransferError.checksum: text("文件校验失败，请重新发送。", "File verification failed. Send the file again.")
-        case TransferError.connectionFailed: text("点对点直连失败，请检查双方网络环境后重试。", "Direct connection failed. Check both networks and retry.")
+        case TransferError.connectionFailed: transferFailureMessage("connection_failed", chinese: chinese)
         case TransferError.handshakeTimeout: text("建立直连超时，请检查双方网络后重试。", "Direct connection timed out. Check both networks and retry.")
         case TransferError.stalled: text("文件传输超时，请检查连接后重试。", "Transfer timed out. Check the connection and try again.")
-        case TransferError.remoteFailure(let reason): reason
+        case TransferError.remoteFailure(let reason): transferFailureMessage(reason, chinese: chinese)
         case TransferError.cancelled, TransferError.remoteCancelled: text("文件传输已取消。", "File transfer cancelled.")
         case TransferError.invalidFile: text("文件无效或已被更改。", "The file is invalid or has changed.")
         case TransferError.folderUnavailable: text("无法访问接收文件夹，请重新选择。", "The receive folder is unavailable. Select it again.")

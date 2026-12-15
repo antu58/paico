@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -30,7 +31,22 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set SKIFF_TEST_DATABASE_URL")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	mode := os.Getenv("SKIFF_TEST_TURN_MODE")
+	relay := mode == "relay"
+	withTURN := relay || mode == "all"
+	t.Setenv("SKIFF_STUN_URLS", "")
+	if !withTURN {
+		t.Setenv("SKIFF_TURN_URLS", "")
+	} else if path := os.Getenv("SKIFF_TEST_TURN_CA"); path != "" {
+		// Run the opt-in TLS test in isolation with GODEBUG=x509usefallbackroots=1.
+		data, err := os.ReadFile(path)
+		roots := x509.NewCertPool()
+		if err != nil || !roots.AppendCertsFromPEM(data) {
+			t.Fatal("invalid test CA")
+		}
+		x509.SetFallbackRoots(roots)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	admin, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -172,9 +188,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		}
 		defer res.Body.Close()
 		if res.StatusCode != want {
-			var v any
-			json.NewDecoder(res.Body).Decode(&v)
-			t.Fatalf("%s %s = %d want %d: %v", method, path, res.StatusCode, want, v)
+			t.Fatalf("%s %s = %d want %d", method, path, res.StatusCode, want)
 		}
 		if result != nil {
 			if err = json.NewDecoder(res.Body).Decode(result); err != nil {
@@ -196,6 +210,9 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	tmp := t.TempDir()
 	binary := filepath.Join(tmp, "node-runner")
 	build := osexec.CommandContext(ctx, "go", "build", "-race", "-o", binary, "../node-runner")
+	if relay {
+		build = osexec.CommandContext(ctx, "go", "test", "-c", "-race", "-o", binary, "../node-runner")
+	}
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build runner: %v %s", err, output)
 	}
@@ -219,6 +236,10 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		}
 	}
 	cmd.Env = []string{"HOME=" + fakeHome, "PATH=" + fakeBin + ":/usr/bin:/bin", "SKIFF_TOKEN=test-p2p-token", "SKIFF_STUN_URLS=", "SKIFF_RECEIVED_DIR=" + received}
+	if relay {
+		cmd.Args = []string{binary, "-test.run=^TestRelayReceiverProcess$"}
+		cmd.Env = append(cmd.Env, "SKIFF_TEST_RECEIVER_CONFIG="+configPath, "SKIFF_TEST_TURN_CA="+os.Getenv("SKIFF_TEST_TURN_CA"), "GODEBUG=x509usefallbackroots=1")
+	}
 	logFile, err := os.Create(filepath.Join(tmp, "runner.log"))
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +291,24 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		if useMDNS {
 			settings.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryAndGather)
 		}
-		pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+		config := webrtc.Configuration{}
+		if relay {
+			config.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+		}
+		if withTURN {
+			if len(transfer.ICEServers) == 0 {
+				t.Fatal("missing TURN credentials")
+			}
+			for _, s := range transfer.ICEServers {
+				config.ICEServers = append(config.ICEServers, webrtc.ICEServer{URLs: s.URLs, Username: s.Username, Credential: s.Credential})
+			}
+			var active []protocol.Transfer
+			call("GET", "", nil, 200, &active)
+			if len(active) == 0 || len(active[0].ICEServers) == 0 || active[0].ICEServers[0].Username == transfer.ICEServers[0].Username {
+				t.Fatal("active list did not refresh credentials")
+			}
+		}
+		pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(config)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,7 +339,6 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		// with unsupported extensions. Neither should kill the transfer.
 		call("POST", path+"/signals", protocol.Signal{Type: "ice_candidate", Candidate: json.RawMessage(`{"candidate":""}`)}, 204, nil)
 		call("POST", path+"/signals", protocol.Signal{Type: "ice_candidate", Candidate: json.RawMessage(`{"candidate":"candidate:broken"}`)}, 204, nil)
-		call("POST", path+"/signals", protocol.Signal{Type: "ice_candidate", Candidate: json.RawMessage(`{"candidate":"candidate:1 1 udp 1 127.0.0.1 9999 typ relay"}`)}, 400, nil)
 		after := int64(0)
 		pending := []webrtc.ICECandidateInit{}
 		deadline := time.Now().Add(30 * time.Second)
@@ -351,6 +388,17 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		if ch.ReadyState() != webrtc.DataChannelStateOpen {
 			t.Fatal("real ICE handshake timed out")
 		}
+		pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+		if err != nil || pair == nil {
+			t.Fatal("missing nominated pair")
+		}
+		if relay && (pair.Local.Typ != webrtc.ICECandidateTypeRelay || pair.Remote.Typ != webrtc.ICECandidateTypeRelay) {
+			t.Fatal("relay-only test selected a direct candidate")
+		}
+		if withTURN && !relay && (pair.Local.Typ != webrtc.ICECandidateTypeHost || pair.Remote.Typ != webrtc.ICECandidateTypeHost) {
+			t.Fatal("local peers with TURN configured did not prefer host candidates")
+		}
+		t.Logf("selected ICE %s ↔ %s", pair.Local.Typ, pair.Remote.Typ)
 		meta, _ := json.Marshal(map[string]any{"type": "metadata", "file_name": transfer.FileName, "file_size": transfer.FileSize, "sha256": transfer.SHA256})
 		if err = ch.SendText(string(meta)); err != nil {
 			t.Fatal(err)
@@ -378,6 +426,9 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 				progress, complete := false, false
 				awaitEvents(transfer.ID, func(e eventbus.Event, p map[string]any) bool {
 					if e.Type == "transfer.updated" {
+						if _, ok := p["ice_servers"]; ok {
+							t.Fatal("credentials in SSE event")
+						}
 						for _, field := range []string{"id", "source_node_id", "target_node_id", "source_name", "target_name", "file_name", "file_size", "status", "bytes_transferred", "saved_path", "error_message", "created_at", "updated_at"} {
 							if _, ok := p[field]; !ok {
 								t.Fatalf("transfer payload missing %s", field)
@@ -402,7 +453,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 				return transfer
 			}
 			if transfer.Status == "failed" {
-				t.Fatalf("receiver failed: %+v", transfer)
+				t.Fatal("receiver failed")
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
@@ -410,13 +461,13 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		return transfer
 	}
 	first := send(false)
-	second := send(true)
+	second := send(!withTURN)
 	if first.SavedPath != filepath.Join(received, "fixture.bin") || second.SavedPath != filepath.Join(received, "fixture (1).bin") {
 		t.Fatalf("collision: %s %s", first.SavedPath, second.SavedPath)
 	}
 	for _, path := range []string{first.SavedPath, second.SavedPath} {
 		got, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(got, payload) {
+		if err != nil || !bytes.Equal(got, payload) || digest(string(got)) != first.SHA256 {
 			t.Fatalf("contents differ: %s %v", path, err)
 		}
 	}
@@ -426,6 +477,10 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("server files: %v %v", entries, err)
+	}
+	t.Logf("verified two %d-byte files; SHA-256 %s; cloud +0, server root empty", len(payload), first.SHA256)
+	if withTURN {
+		return
 	}
 	var failure protocol.Transfer
 	call("POST", "", metadata, 201, &failure)
@@ -490,6 +545,9 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	call("POST", "", metadata, 201, &clientFailure)
 	call("POST", "/"+clientFailure.ID+"/fail", map[string]any{"reason": protocol.TransferPermissionFailure}, 200, nil)
 	assertFailure(clientFailure, protocol.TransferPermissionFailure)
+	call("POST", "", metadata, 201, &clientFailure)
+	call("POST", "/"+clientFailure.ID+"/fail", map[string]any{"reason": "Direct connection failed. Check both networks and retry."}, 200, nil)
+	assertFailure(clientFailure, protocol.TransferFailure)
 	call("POST", "", metadata, 201, &emptyBodyFailure)
 	call("POST", "/"+emptyBodyFailure.ID+"/fail", nil, 200, nil)
 	assertFailure(emptyBodyFailure, protocol.TransferFailure)

@@ -16,7 +16,7 @@ class MockPeer {
   ended=false;
   channel={readyState:"connecting",bufferedAmount:0,binaryType:"",bufferedAmountLowThreshold:0,onopen:()=>{},onclose:()=>{},send:(value:string|ArrayBuffer)=>{if(typeof value==="string"&&JSON.parse(value).type==="end")this.ended=true;},close:()=>{}};
   added:RTCIceCandidateInit[]=[];
-  constructor(){MockPeer.instance=this;}
+  constructor(readonly config:RTCConfiguration){MockPeer.instance=this;}
   createDataChannel(){return this.channel;}
   async createOffer(){return {type:"offer",sdp:"fixture offer"};}
   async setLocalDescription(){
@@ -34,9 +34,9 @@ class MockPeer {
 const file = {name:"sample.bin",size:100_000,slice(start=0,end=100_000){return {arrayBuffer:async()=>new ArrayBuffer(Math.min(100_000,end)-start)};}} as File;
 const record:Transfer={id:"transfer-1",source_node_id:null,target_node_id:"target",file_name:file.name,file_size:file.size,sha256:"fixture",status:"connecting",saved_path:"",error_message:"",created_at:"2026-12-07T00:00:00Z"};
 let polls:number[],posts:unknown[],failures:unknown[];
-function setup(answerAfter=3){
+function setup(answerAfter=3,ice_servers?:RTCIceServer[]){
   fetcher.mockImplementation(async (path:string,init:RequestInit)=>{
-    if(path==="/api/v1/transfers")return Response.json(record);
+    if(path==="/api/v1/transfers")return Response.json({...record,ice_servers});
     if(path.endsWith("/fail")){failures.push(JSON.parse(String(init.body)));return Response.json({...record,status:"failed",error_message:p2pFailure});}
     if(path.endsWith("/signals")){posts.push(JSON.parse(String(init.body)));return new Response(null,{status:204});}
     if(path.includes("/signals?")){
@@ -58,6 +58,16 @@ beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(0);vi.stubGlobal("RTCPeerCon
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 
 describe("direct file transfer",()=>{
+  it("uses authenticated TURN and STUN from the active record, including host-only []",async()=>{
+    for(const supplied of [[{urls:["stun:example.com"]},{urls:["turns:turn.example.com:5349?transport=tcp","turn:turn.example.com:3478?transport=udp"],username:"user",credential:"fixture"}],[]]){
+      polls=[];
+      const api=setup(1,supplied);
+      const done=api.send(file,"target",undefined,new AbortController().signal,()=>{});
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(MockPeer.instance.config).toEqual({iceServers:supplied,iceTransportPolicy:"all"});
+    }
+  });
   it("polls signaling every 300ms without SSE, tolerates Safari ICE candidates and reports each chunk",async()=>{
     expect(stunUrls()).toEqual(["stun:stun.miwifi.com:3478","stun:stun.cloudflare.com:3478"]);
     const api=setup(),progress:(string|number)[][]=[];
@@ -67,7 +77,8 @@ describe("direct file transfer",()=>{
     await vi.advanceTimersByTimeAsync(1);
     expect((await done).status).toBe("completed");
     expect(polls).toEqual([0,0,300]);
-    expect(posts).toEqual([{type:"offer",sdp:"fixture offer"},{type:"ice_candidate",candidate:{candidate:"local",sdpMid:"0",sdpMLineIndex:0}}]);
+    expect(MockPeer.instance.config.iceServers).toEqual(stunUrls().map(url=>({urls:url})));
+    expect(posts).toEqual([{type:"offer",sdp:"fixture offer"},{type:"ice_candidate",candidate:{candidate:"relay"}},{type:"ice_candidate",candidate:{candidate:"local",sdpMid:"0",sdpMLineIndex:0}}]);
     expect(MockPeer.instance.added).toEqual([{candidate:"bad",sdpMid:"0",sdpMLineIndex:0},{candidate:"good",sdpMid:"0",sdpMLineIndex:0}]);
     expect(progress).toEqual([["connecting",0],["transferring",0],["transferring",65536],["transferring",100000],["completed",100000]]);
     expect(failures).toEqual([]);
