@@ -575,6 +575,9 @@ final class PreviewRepository: WorkspaceRepository {
         #if DEBUG
         if bot.avatar != baseline.avatar && failNextPreviewAvatarSave {
             failNextPreviewAvatarSave = false
+            if ProcessInfo.processInfo.arguments.contains("--preview-avatar-saving") {
+                try await Task.sleep(for: .seconds(3))
+            }
             throw SkiffError.invalidInput
         }
         #endif

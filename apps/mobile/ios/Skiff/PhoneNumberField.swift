@@ -241,13 +241,12 @@ private struct PhoneRegionPicker: View {
         .navigationTitle(p.text("选择国家或地区", "Country or region"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("关闭", "Close"), systemImage: "xmark") { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
                     .accessibilityIdentifier("skiff-phone-region-close")
             }
         }
-        .background(SkiffTheme.floatingBg.ignoresSafeArea())
-        .skiffSheetNavigation()
+        .skiffSheetNavigation(background: SkiffTheme.floatingBg)
     }
 
     private struct RegionRow {

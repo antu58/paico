@@ -506,11 +506,11 @@ struct NotificationCenterSheet: View {
         .navigationTitle(p.text("通知中心", "Notifications"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
+                    .accessibilityIdentifier("skiff-notification-close")
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .task { await state.refreshNotifications() }
         .alert(p.text("提示", "Notice"), isPresented: Binding(

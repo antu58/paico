@@ -552,13 +552,12 @@ struct DeviceToolsSection: View {
         .navigationTitle(p.text("登录 GitHub", "Sign in to GitHub"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("关闭", "Close"), systemImage: "xmark") { controller.close(presentation) }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { controller.close(presentation) }
                     .disabled(controller.disconnecting).accessibilityIdentifier("device-tool-close")
             }
         }
-        .background(SkiffTheme.floatingBg.ignoresSafeArea())
-        .skiffSheetNavigation()
+        .skiffSheetNavigation(background: SkiffTheme.floatingBg)
         .onDisappear { controller.close(presentation) }
     }
     private func codeLabel(_ code: String) -> some View {

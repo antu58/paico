@@ -300,12 +300,11 @@ private struct ConnectorCredential: View {
         .navigationTitle(p.text("一次性凭据", "One-time credentials"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
                     .accessibilityIdentifier("skiff-credential-done")
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
     }
 }
@@ -407,11 +406,11 @@ struct MemberConnectorEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(p.text("取消", "Cancel")) { dismiss() }
+                    SkiffSheetButton(.cancel) { dismiss() }
                         .accessibilityIdentifier("skiff-connector-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("保存", "Save")) {
+                    SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
                         Task {
                             do {
                                 let result = try await state.saveMemberConnector(botID, draft: draft, baseline: source)
@@ -425,11 +424,8 @@ struct MemberConnectorEditor: View {
                     }
                     .disabled(!canSave)
                     .accessibilityIdentifier("skiff-connector-save")
-                    .buttonStyle(.borderedProminent)
-                    .tint(SkiffTheme.accent)
                 }
             }
-            .background(SkiffTheme.canvas.ignoresSafeArea())
             .skiffSheetNavigation()
         }
     }
@@ -624,6 +620,7 @@ private struct ConnectorSecretRotation: View {
     @Environment(\.dismiss) private var dismiss
     let row: Connector
     @State private var value = ""
+    @State private var confirmingRotation = false
     @State private var credential: ConnectorWriteResponse?
     private var valid: Bool {
         return value.isEmpty || ((8...512).contains(value.count) && value == value.trimmingCharacters(in: .whitespacesAndNewlines) &&
@@ -636,9 +633,6 @@ private struct ConnectorSecretRotation: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(p.text("旧签名密钥将立即失效。", "The previous signing secret will stop working immediately."))
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(SkiffTheme.inkMuted)
                         SkiffSecureField(placeholder: p.text("平台签发的密钥（留空自动生成）", "Platform secret (leave blank to generate)"), text: $value)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -650,27 +644,31 @@ private struct ConnectorSecretRotation: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(p.text("取消", "Cancel")) { dismiss() }
+                    SkiffSheetButton(.cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(role: .destructive) {
-                        Task {
-                            do {
-                                credential = try await state.rotateConnectorSecret(row, proposed: value)
-                                state.showLocalToast(zh: "密钥已轮换", en: "Secret rotated", resourceType: "connector", resourceID: row.id)
-                            } catch {
-                                state.showLocalToast(zh: "操作失败，请重试。", en: "Operation failed. Try again.",
-                                                     resourceType: "connector", resourceID: row.id, error: true)
-                            }
-                        }
-                    } label: {
-                        Text(p.text("轮换密钥", "Rotate secret"))
+                    SkiffSheetButton(.confirm(p.text("轮换密钥", "Rotate secret")), busy: state.busy) {
+                        confirmingRotation = true
                     }
-                    .tint(SkiffTheme.danger)
                     .disabled(state.busy || !valid)
                 }
             }
-            .background(SkiffTheme.canvas.ignoresSafeArea())
+            .alert(p.text("轮换密钥？", "Rotate secret?"), isPresented: $confirmingRotation) {
+                Button(p.text("取消", "Cancel"), role: .cancel) {}
+                Button(p.text("轮换密钥", "Rotate secret"), role: .destructive) {
+                    Task {
+                        do {
+                            credential = try await state.rotateConnectorSecret(row, proposed: value)
+                            state.showLocalToast(zh: "密钥已轮换", en: "Secret rotated", resourceType: "connector", resourceID: row.id)
+                        } catch {
+                            state.showLocalToast(zh: "操作失败，请重试。", en: "Operation failed. Try again.",
+                                                 resourceType: "connector", resourceID: row.id, error: true)
+                        }
+                    }
+                }
+            } message: {
+                Text(p.text("旧签名密钥将立即失效。", "The previous signing secret will stop working immediately."))
+            }
             .skiffSheetNavigation()
         }
     }
@@ -725,11 +723,10 @@ private struct ConnectorDeliveries: View {
         .navigationTitle(p.text("最近投递", "Recent deliveries"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
     }
 }

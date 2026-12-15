@@ -218,6 +218,13 @@ extension PreviewRepository {
             if ProcessInfo.processInfo.arguments.contains("--preview-session-switch"),
                let index = state.conversations.firstIndex(where: { $0.id == "preview-recent" }) {
                 state.conversations[index].messages = [.init(user: true, content: state.preferences.text("请整理项目进度。", "Summarize the project progress."))]
+                if ProcessInfo.processInfo.arguments.contains("--preview-attachment") {
+                    let data = Data("Release notes".utf8)
+                    let file = Attachment(id: "preview-file", filename: "Release notes.txt", mime_type: "text/plain",
+                                          size_bytes: Int64(data.count), kind: "file", content_url: "")
+                    previewAttachmentBytes[file.id] = data
+                    state.conversations[index].messages[0].attachments = [file]
+                }
                 var historical = ChatMessage(id: "preview-old-switch", user: false, content: "Historical engine switch")
                 historical.role = "system"
                 historical.engine_switch = .init(from_engine: "codex", to_engine: "agy", to_model: "legacy")

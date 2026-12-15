@@ -647,11 +647,12 @@ private struct CloudLoginSheet: View {
             }
             .scrollDismissesKeyboard(.never)
         }
+        .foregroundStyle(SkiffTheme.ink)
         .navigationTitle(flow.engine?.title ?? p.text("添加可用 Agent", "Add an agent"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("取消", "Cancel"), systemImage: "xmark") {
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) {
                     flow.close(client: client, usable: canUseClient)
                     dismiss()
                 }
@@ -659,8 +660,6 @@ private struct CloudLoginSheet: View {
             }
         }
         .skiffSheetNavigation()
-        .foregroundStyle(SkiffTheme.ink)
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .overlay { if phase != .active { SkiffTheme.canvas.ignoresSafeArea() } }
         .task { if let initialEngine, flow.engine == nil { start(initialEngine) } }
         .task(id: phase == .active ? flow.session?.pendingID : nil) {

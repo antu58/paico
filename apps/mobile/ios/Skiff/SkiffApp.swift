@@ -1633,7 +1633,7 @@ struct ProfileView: View {
             }
         }
         .sheet(isPresented: $accountSheet) {
-            NavigationStack { AccountCenterView(sheet: true) }
+            AccountCenterView(sheet: true).skiffSheetNavigation()
                 .presentationDetents([.large])
         }
         .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
@@ -1728,14 +1728,14 @@ struct TabletUserMenu: View {
         .sheet(item: $destination) { selected in
             switch selected {
             case .account:
-                NavigationStack { AccountCenterView(sheet: true, showsWorkspaceUsage: true) }
+                AccountCenterView(sheet: true, showsWorkspaceUsage: true).skiffSheetNavigation()
                     .presentationDetents([.large])
             case .settings:
                 if #available(iOS 18, *) {
-                    NavigationStack { TabletSettingsView() }
+                    TabletSettingsView().skiffSheetNavigation()
                         .presentationSizing(SettingsPresentation())
                 } else {
-                    NavigationStack { TabletSettingsView() }
+                    TabletSettingsView().skiffSheetNavigation()
                 }
             }
         }
@@ -1940,11 +1940,10 @@ struct TabletSettingsView: View {
         .navigationTitle(p.text("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .accessibilityIdentifier("skiff-tablet-settings-form")
     }
 }

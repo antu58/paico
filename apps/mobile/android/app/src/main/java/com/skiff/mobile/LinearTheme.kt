@@ -511,6 +511,16 @@ internal fun LinearStatus(label: String, color: Color = linear.muted, dot: Boole
 internal val navigationBarHeight = TopAppBarDefaults.TopAppBarExpandedHeight
 
 @Composable
+internal fun LinearSheetTopBar(model: AppModel, title: String, tag: String, close: () -> Unit) {
+    LinearTopBar(
+        title = { Text(title) },
+        tag = tag,
+        containerColor = linear.floating,
+        navigationIcon = { LinearIconAction("×", model.t("关闭", "Close"), onClick = close) }
+    )
+}
+
+@Composable
 internal fun LinearTopBar(
     title: @Composable () -> Unit, navigationIcon: @Composable () -> Unit = {},
     windowInsets: WindowInsets = WindowInsets(0, 0, 0, 0),

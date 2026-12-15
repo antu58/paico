@@ -96,10 +96,11 @@ Web 与 Electron 共享 [CSS 主题](apps/web/src/styles.css)。原生入口为 
 | 范围 | iOS / iPadOS | Android |
 | --- | --- | --- |
 | 导航与操作 | 每个独立页面栈和 Sheet 根视图使用 SwiftUI `NavigationStack`。子页复用所在栈，使用 `.navigationTitle`、行内标题和 `.toolbar`。保留系统返回键与左缘右滑，右侧操作放在 `.topBarTrailing`。由系统处理 iOS 26 起的液态玻璃、间距和滚动过渡。 | 使用 Material 3 `TopAppBar`，保留标准高度、左对齐标题、`navigationIcon` 和 `actions`。返回、关闭与操作用 `IconButton` 或 `TextButton`。通过 `TopAppBarDefaults.topAppBarColors` 接入主题。 |
-| 表单与弹层 | 使用系统 `.sheet`。查看页右侧放完成或关闭，表单左侧 `.cancellationAction`，右侧 `.confirmationAction` 使用品牌色，无效时禁用。 | 独立表单页沿用顶栏。选择列表、底部操作使用 `ModalBottomSheet`，保留系统拖柄、圆角、滚动与关闭手势。 |
+| 表单与弹层 | 使用系统 `.sheet`，标题行内居中。查看页右上角放圆形关闭 ✕，表单左上角放圆形取消 ✕，右上角放品牌色圆形确认 ✓。 | 独立表单页沿用顶栏。选择列表、底部操作使用 `ModalBottomSheet`，保留系统拖柄、圆角、滚动与关闭手势。 |
 | 菜单与确认 | 更多、切换、排序、筛选使用 `Menu` 和 SF Symbols。危险操作使用 `.destructive` 与系统 `.alert` 或 `.confirmationDialog`。 | 使用 `DropdownMenu`、`DropdownMenuItem` 和 `AlertDialog`。保留系统返回、水波纹与无障碍语义。 |
 
 - **独立页面只有一条导航栏**。禁止隐藏系统栏后用固定高度的横排、手绘返回键和硬分隔线替代。宽屏常驻侧栏、会话标签带和页内检查器可保留紧凑布局，进入独立详情页后仍用系统导航。触控热区至少为 44×44 pt 或 48×48 dp。
+- **iOS Sheet 按钮**。iOS 26 起用 SwiftUI 原生角色生成液态玻璃按钮。查看页用 `.topBarTrailing` 和 `.close`，表单用 `.cancellationAction` 和 `.cancel`、`.confirmationAction` 和 `.confirm`。旧系统回退到 `xmark` 和 `checkmark`。无效时禁用确认，提交中显示进度，读屏保留「关闭」「取消」「创建」「保存」「验证」等具体动作。禁止用纯文字胶囊或自绘圆底替代系统图标按钮。画布背景放在导航栈内的内容层，保留系统滚动边缘过渡，避免不透明的 `.toolbarBackground`。
 - **主体延续品牌**。保留极微冷灰画布、卡片和纯概览项目卡、随可用宽度变化的一至三列、对话流与沉底时间戳、24 款扁平派派头像、无边框冷灰分段及中性输入焦点。跨端复用语义颜色，深浅外观同步检查。
 - **顶部 Toast 独立定位**。按下文固定位置规则，以应用窗口的安全区和导航栏为基准。切换页面、弹出 Sheet 或键盘时不改锚点，不遮挡返回和确认按钮。验收时在同一视口量取提示框上沿，偏差须为 0 px。
 

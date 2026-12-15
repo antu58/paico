@@ -310,11 +310,11 @@ internal fun ChatComposer(
             dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
         ) {
             ToastDialogHost()
+            LinearSheetTopBar(model, model.t("待处理项", "Needs your attention"), "attention-top-bar") { showAttention = false }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(model.t("待处理项", "Needs your attention"), style = MaterialTheme.typography.titleLarge)
                 LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = 400.dp).testTag("attention-sheet"),
                     contentPadding = PaddingValues(bottom = 16.dp),
@@ -365,11 +365,11 @@ internal fun ChatComposer(
             dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
         ) {
             ToastDialogHost()
+            LinearSheetTopBar(model, model.t("正在运行中", "Running"), "running-top-bar") { showRunning = false }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("running-sessions-sheet"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(model.t("正在运行中", "Running"), style = MaterialTheme.typography.titleLarge)
                 LazyColumn(
                     Modifier.heightIn(max = 420.dp),
                     contentPadding = PaddingValues(bottom = 16.dp),

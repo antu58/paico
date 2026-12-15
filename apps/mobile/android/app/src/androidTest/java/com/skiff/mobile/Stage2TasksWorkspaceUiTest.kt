@@ -114,6 +114,8 @@ class Stage2TasksWorkspaceUiTest {
 
             compose.onNodeWithTag("project-add-device-purpose").performScrollTo().performClick()
             compose.onNodeWithTag("project-device-purpose-dialog").assertIsDisplayed()
+            compose.onNodeWithContentDescription("取消").assertIsDisplayed()
+            compose.waitUntil(8_000) { model.notificationCenter.toasts.isEmpty() }
             shot(theme, "07-device-purpose-dialog")
             compose.onNodeWithTag("device-purpose-input").performTextInput("移动端构建验证")
             compose.onNodeWithTag("device-purpose-save").performClick()
@@ -138,6 +140,9 @@ class Stage2TasksWorkspaceUiTest {
             compose.onNodeWithTag("task-more-task-preview-docs").performScrollTo().performClick()
             compose.onNodeWithTag("task-action-edit-task-preview-docs").performClick()
             compose.onNodeWithTag("task-edit-dialog").assertIsDisplayed()
+            compose.onNodeWithContentDescription("取消").assertIsDisplayed()
+            compose.waitUntil(8_000) { model.notificationCenter.toasts.isEmpty() }
+            shot(theme, "edit-task")
             compose.onNodeWithTag("task-edit-title").performTextReplacement("整理上线核对单")
             compose.onNodeWithTag("task-edit-save").performClick()
             compose.waitUntil(10_000) {

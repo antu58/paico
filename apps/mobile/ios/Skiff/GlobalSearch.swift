@@ -443,14 +443,13 @@ private struct GlobalSearchContent: View {
             if embedded {
                 ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
             } else {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("关闭", "Close")) { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { dismiss() }
                         .keyboardShortcut("k", modifiers: .command)
                         .accessibilityIdentifier("skiff-search-close")
                 }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .alert(p.text("无法打开", "Couldn't open"), isPresented: Binding(
             get: { openError != nil }, set: { if !$0 { openError = nil } }

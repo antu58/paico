@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -172,12 +174,9 @@ internal fun NotificationSheet(model: AppModel) {
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         ToastDialogHost()
-        LinearTopBar(
-            tag = "notification-top-bar",
-            title = { Text(model.t("通知", "Notifications")) },
-            containerColor = linear.floating,
-            navigationIcon = { LinearIconAction("×", model.t("关闭", "Close")) { model.notificationOpen = false } }
-        )
+        LinearSheetTopBar(model, model.t("通知", "Notifications"), "notification-top-bar") {
+            model.notificationOpen = false
+        }
         Column(
             Modifier.fillMaxWidth().heightIn(max = 540.dp).padding(horizontal = 16.dp)
                 .testTag("notification-center"),
@@ -225,6 +224,8 @@ internal fun NotificationSheet(model: AppModel) {
 }
 
 private val toastShadowPadding = 12.dp
+// Only controls that need to stay clear of the floating toast observe its measured height.
+internal val LocalToastHeight = staticCompositionLocalOf<State<Dp>> { mutableStateOf(0.dp) }
 
 // Dialogs and bottom sheets create new Android windows. Reattach a visible
 // toast above a newly opened window, without restarting its lifetime.
@@ -240,7 +241,8 @@ internal fun ToastDialogHost() {
 internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel, content: @Composable () -> Unit) {
     var generation by remember { mutableIntStateOf(0) }
     val opened = remember { { generation += 1 } }
-    CompositionLocalProvider(LocalDialogOpened provides opened, content = content)
+    val height = remember { mutableStateOf(0.dp) }
+    CompositionLocalProvider(LocalDialogOpened provides opened, LocalToastHeight provides height, content = content)
     val parent = rememberCompositionContext()
     // The shadow extends outside the card. Only the card edge counts toward the 12dp gap.
     val top = with(LocalDensity.current) {
@@ -258,7 +260,7 @@ internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel,
             setViewTreeLifecycleOwner(activity)
             setViewTreeSavedStateRegistryOwner(activity)
             setParentCompositionContext(parent)
-            setContent { NotificationToast(model, transition) }
+            setContent { NotificationToast(model, transition) { height.value = it } }
         }
         val params = LayoutParams(
             LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, LayoutParams.TYPE_APPLICATION,
@@ -269,12 +271,16 @@ internal fun NotificationToastHost(activity: ComponentActivity, model: AppModel,
             y = top
         }
         activity.windowManager.addView(view, params)
-        onDispose { activity.windowManager.removeViewImmediate(view) }
+        onDispose {
+            activity.windowManager.removeViewImmediate(view)
+            height.value = 0.dp
+        }
     }
 }
 
 @Composable
-private fun NotificationToast(model: AppModel, state: MutableTransitionState<ToastNotice?>) {
+private fun NotificationToast(model: AppModel, state: MutableTransitionState<ToastNotice?>, onHeight: (Dp) -> Unit) {
+    val density = LocalDensity.current
     rememberTransition(state, label = "Notification toast").AnimatedContent(
         contentAlignment = Alignment.TopCenter,
         transitionSpec = {
@@ -283,6 +289,7 @@ private fun NotificationToast(model: AppModel, state: MutableTransitionState<Toa
     ) { notice ->
         if (notice != null) Surface(
             Modifier.padding(horizontal = 16.dp, vertical = toastShadowPadding).widthIn(max = 420.dp)
+                .onSizeChanged { onHeight(with(density) { it.height.toDp() }) }
                 .semantics { liveRegion = if (notice.isError) LiveRegionMode.Assertive else LiveRegionMode.Polite }
                 .testTag("notification-toast"),
             shape = LinearTokens.floating,

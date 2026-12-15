@@ -88,6 +88,10 @@ class TaskCodesUiTest {
         tag("task-action-reopen-task-preview-history").performClick()
         compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-005" && it.status == "doing" } }
         tag("new-plan-p-1").performScrollTo().performClick()
+        tag("new-plan-save").assertIsNotEnabled()
+        compose.onNodeWithContentDescription(if (en) "Cancel" else "取消").assertIsDisplayed()
+        compose.waitUntil(8_000) { model.notificationCenter.toasts.isEmpty() }
+        shot("new-plan")
         tag("new-plan-title").performTextInput(if (en) "Review new delivery" else "复核交付计划")
         tag("new-plan-save").performClick()
         compose.waitUntil(10_000) { model.workspace.tasks.orEmpty().any { it.code == "T-011" } }

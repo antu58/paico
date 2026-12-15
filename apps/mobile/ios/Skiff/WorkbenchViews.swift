@@ -1028,11 +1028,11 @@ struct ProjectTaskEditSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }
+                SkiffSheetButton(.cancel) { dismiss() }
                     .disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("保存", "Save")) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving) {
                     guard canSave else { return }
                     saving = true
                     errorText = ""
@@ -1044,11 +1044,8 @@ struct ProjectTaskEditSheet: View {
                 }
                 .disabled(!canSave)
                 .accessibilityIdentifier("skiff-task-edit-save")
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .presentationDetents([.medium])
     }
@@ -1452,12 +1449,12 @@ private struct NewProjectPlanView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }
+                SkiffSheetButton(.cancel) { dismiss() }
 
                     .disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("新建", "Create")) {
+                SkiffSheetButton(.confirm(p.text("新建", "Create")), busy: saving) {
                     guard canSave else { return }
                     saving = true
                     Task {
@@ -1468,11 +1465,8 @@ private struct NewProjectPlanView: View {
                 }
                 .disabled(!canSave)
                 .accessibilityIdentifier("skiff-new-plan-save")
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(saving)
@@ -1555,10 +1549,10 @@ private struct AllProjectTasksView: View {
         .navigationTitle(p.text("任务", "Tasks"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("关闭", "Close")) { dismiss() }
-            }
             ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
+            }
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     ForEach(ProjectTaskFilter.allCases) { selection in
                         Button {
@@ -1569,12 +1563,11 @@ private struct AllProjectTasksView: View {
                         }
                     }
                 } label: {
-                    Label(filter.label(p), systemImage: "chevron.down")
+                    Label(filter.label(p), systemImage: "line.3.horizontal.decrease")
                 }
                 .accessibilityIdentifier("skiff-project-task-filter")
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .task(id: "\(filter.rawValue):\(state.projectHistoryRevision):\(retry)") {
             guard filter.isHistory else { return }

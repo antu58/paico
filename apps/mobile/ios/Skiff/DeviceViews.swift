@@ -679,12 +679,11 @@ struct CodexResetCardsView: View {
         .navigationTitle(p.text("重置卡", "Reset cards"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("关闭", "Close")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
                     .disabled(using != nil)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .interactiveDismissDisabled(using != nil)
         .task(id: revision) { await load() }
@@ -732,6 +731,8 @@ private struct NodeRenameSheet: View {
         _alias = State(initialValue: node.alias ?? "")
     }
 
+    private var valid: Bool { (try? Node.normalizedAlias(alias)) != nil }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
@@ -746,7 +747,7 @@ private struct NodeRenameSheet: View {
                         .focused($focused)
                         .accessibilityIdentifier("skiff-node-alias-input")
                 }
-                if let issue {
+                if let issue = valid ? issue : p.message(SkiffError.invalidNodeAlias) {
                     Text(issue)
                         .font(.system(size: 12.5))
                         .foregroundStyle(SkiffTheme.danger)
@@ -760,22 +761,20 @@ private struct NodeRenameSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }
+                SkiffSheetButton(.cancel) { dismiss() }
                     .disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("保存", "Save")) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving) {
                     Task { await save() }
                 }
-                .disabled(saving || state.busy)
+                .disabled(saving || state.busy || !valid)
                 .accessibilityIdentifier("skiff-node-alias-save")
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .interactiveDismissDisabled(saving)
+        .onChange(of: alias) { _, _ in issue = nil }
         .onAppear { focused = true }
     }
 
@@ -1033,19 +1032,17 @@ struct ManageAgentsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button(scanning ? p.text("扫描中…", "Scanning…") : p.text("重新扫描", "Rescan")) {
+                Button(scanning ? p.text("扫描中…", "Scanning…") : p.text("重新扫描", "Rescan"), systemImage: "arrow.clockwise") {
                     update(scan: true) { await state.probeAgents(nodeID: nodeID) }
                 }
                     .disabled(state.busy || working || node?.online != true || node?.canManageExternalAgents != true)
                     .accessibilityIdentifier("skiff-rescan-agents")
             }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
                     .disabled(state.busy || working)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .interactiveDismissDisabled(state.busy || working)
     }
@@ -1163,18 +1160,15 @@ struct NodeAgentEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }
+                SkiffSheetButton(.cancel) { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("保存", "Save")) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
                     Task { if await state.saveAgent(nodeID: nodeID, agent: agent) { dismiss() } }
                 }
                 .disabled(state.busy || selected == nil)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .task { loadCatalog() }
     }

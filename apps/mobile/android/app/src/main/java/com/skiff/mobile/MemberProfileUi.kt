@@ -161,7 +161,10 @@ private fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit) 
         save = { model.saveBot(baseline.copy(avatar = avatar), baseline) },
         toastFeedback = true
     ) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            modifier = Modifier.padding(top = LocalToastHeight.current.value),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             choices.forEach { asset ->
                 val selected = avatar == asset.id
                 val name = model.softAvatarCatalog.name(asset.id)

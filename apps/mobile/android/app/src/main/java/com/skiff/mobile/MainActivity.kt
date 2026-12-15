@@ -895,11 +895,9 @@ fun FormDialog(
     }
     val submitting = submitted != null
     LinearFormPage(
+        model = model, dismissEnabled = !submitting,
         onDismissRequest = { if (!submitting) close() },
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        dismissButton = {
-            LinearIconAction("×", model.t("取消", "Cancel"), enabled = !submitting, onClick = close)
-        },
         confirmButton = {
             TextButton(
                 enabled = valid && !model.busy && !submitting,
@@ -923,10 +921,10 @@ fun FormDialog(
 
 @Composable
 internal fun LinearFormPage(
+    model: AppModel, dismissEnabled: Boolean,
     onDismissRequest: () -> Unit,
     title: @Composable () -> Unit,
     text: @Composable ColumnScope.() -> Unit,
-    dismissButton: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit
 ) {
     KeyboardDismissDialog(
@@ -938,7 +936,9 @@ internal fun LinearFormPage(
                 LinearTopBar(
                     tag = "form-top-bar",
                     title = title,
-                    navigationIcon = dismissButton,
+                    navigationIcon = {
+                        LinearIconAction("×", model.t("取消", "Cancel"), enabled = dismissEnabled, onClick = onDismissRequest)
+                    },
                     actions = { confirmButton() }
                 )
                 Column(

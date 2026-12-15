@@ -545,27 +545,14 @@ struct SkiffSegmentedControl<Option: Hashable>: View {
                         .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 32)
-                        .background(active ? SkiffTheme.canvas : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay {
-                            if active {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+                        .background(active ? SkiffTheme.selectionBg : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
-        }
-        .padding(3)
-        .background(SkiffTheme.sidebar, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                .allowsHitTesting(false)
         }
     }
 }
@@ -590,10 +577,65 @@ struct TabletSidebarHeader<Leading: View, Trailing: View>: View {
     }
 }
 
+/// Leave toolbar geometry and glass rendering to SwiftUI. The spoken action
+/// stays specific (Create, Save, Verify…) even when the symbol is identical.
+struct SkiffSheetButton: View {
+    enum Kind { case close, cancel, confirm(String) }
+
+    @EnvironmentObject private var p: Preferences
+    private let kind: Kind
+    private let busy: Bool
+    private let action: () -> Void
+
+    init(_ kind: Kind, busy: Bool = false, action: @escaping () -> Void) {
+        self.kind = kind
+        self.busy = busy
+        self.action = action
+    }
+
+    var body: some View {
+        switch kind {
+        case .close:
+            if #available(iOS 26, *) {
+                Button(role: .close, action: action)
+                    .tint(.primary)
+                    .accessibilityLabel(p.text("关闭", "Close"))
+            } else {
+                Button(p.text("关闭", "Close"), systemImage: "xmark", action: action)
+                    .labelStyle(.iconOnly)
+            }
+        case .cancel:
+            if #available(iOS 26, *) {
+                Button(role: .cancel, action: action)
+                    .tint(.primary)
+                    .accessibilityLabel(p.text("取消", "Cancel"))
+            } else {
+                Button(p.text("取消", "Cancel"), systemImage: "xmark", role: .cancel, action: action)
+                    .labelStyle(.iconOnly)
+            }
+        case .confirm(let title):
+            if busy {
+                ProgressView().accessibilityLabel(p.text("提交中", "Submitting"))
+            } else if #available(iOS 26, *) {
+                Button(role: .confirm, action: action)
+                    .buttonStyle(.glassProminent)
+                    .tint(SkiffTheme.accent)
+                    .accessibilityLabel(title)
+            } else {
+                Button(title, systemImage: "checkmark", action: action)
+                    .labelStyle(.iconOnly)
+                    .tint(SkiffTheme.accent)
+            }
+        }
+    }
+}
+
 extension View {
     /// Only sheet roots own a stack. Pushed pages inherit their parent's back button and edge gesture.
-    func skiffSheetNavigation() -> some View {
-        NavigationStack { self }
+    func skiffSheetNavigation(background: Color = SkiffTheme.canvas) -> some View {
+        NavigationStack {
+            self.background(background.ignoresSafeArea())
+        }
     }
 }
 

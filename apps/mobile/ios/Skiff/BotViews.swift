@@ -60,19 +60,16 @@ struct MemberCreateView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel"), action: onSaved)
+                SkiffSheetButton(.cancel, action: onSaved)
                     .disabled(state.busy)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("创建", "Create")) {
+                SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: state.busy) {
                     submit()
                 }
                 .disabled(!canCreate)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .onAppear { focused = true }
     }
@@ -1164,11 +1161,10 @@ struct BotChat: View {
             .navigationTitle(p.text("待处理", "Awaiting action"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("完成", "Done")) { showingAttention = false }
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { showingAttention = false }
                 }
             }
-            .background(SkiffTheme.canvas)
             .skiffSheetNavigation()
             .frame(idealWidth: 320, idealHeight: min(360, 74 + 54 * CGFloat(count)))
             .presentationDetents([.medium, .large])
@@ -1252,11 +1248,10 @@ private struct RunningWorkList: View {
         .navigationTitle(p.text("正在运行", "Running"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
             }
         }
-        .background(SkiffTheme.canvas)
         .skiffSheetNavigation()
         .frame(idealWidth: 320, idealHeight: min(340, 75 + 56 * CGFloat(work.count)))
     }
@@ -1420,11 +1415,10 @@ struct AttachmentRow: View {
             .navigationTitle(attachment.filename)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("完成", "Done")) { preview = false }
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { preview = false }
                 }
             }
-            .background(SkiffTheme.canvas)
             .skiffSheetNavigation()
         }
         .onDisappear { clear() }
@@ -2593,20 +2587,17 @@ struct MemberSkillPicker: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }
+                SkiffSheetButton(.cancel) { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("保存", "Save")) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
                     Task {
                         if await state.setBotSkills(botID: bot.id, adding: selection.additions, removing: selection.removals) { dismiss() }
                     }
                 }
-                .disabled(state.busy)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
+                .disabled(state.busy || selection.selected == selection.original)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .onChange(of: state.workspace.skills.map(\.id)) { _, _ in
             selection.reconcile(skills: state.workspace.skills, mounted: state.workspace.botDetails[bot.id]?.skills ?? [])
@@ -2901,54 +2892,102 @@ struct MemberInformation: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $avatarSheet) {
-            VStack(spacing: 0) {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 10) {
-                        ForEach(Array(SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool).enumerated()), id: \.element.id) { index, asset in
-                            let isCurrent = bot.softAvatarID == asset.id
-                            Button {
-                                var changed = bot
-                                changed.avatar = asset.id; changed.avatar_file_id = asset.file_id; changed.avatar_filename = asset.filename
-                                Task { if await state.saveBotProfile(changed, baseline: bot) { avatarSheet = false } }
-                            } label: {
-                                BotAvatar(avatarID: asset.id, size: 76, selected: isCurrent)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        if isCurrent {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 10, weight: .semibold))
-                                                .foregroundStyle(.white)
-                                                .frame(width: 18, height: 18)
-                                                .background(SkiffTheme.accent, in: Circle())
-                                                .padding(3)
-                                                .accessibilityHidden(true)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(state.busy)
-                            .accessibilityLabel(p.text("头像", "Avatar") + " \(index + 1), " +
-                                (p.chinese ? SoftAvatarCatalog.shared.name(asset.id) : asset.id.dropFirst(7).replacingOccurrences(of: "-", with: " ").capitalized))
-                            .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                            .accessibilityIdentifier("skiff-avatar-option-" + asset.id)
-                        }
-                    }
-                    .padding(18)
-                }
-            }
-            .navigationTitle(p.text("选择头像", "Choose avatar"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("取消", "Cancel")) { avatarSheet = false }
-                }
-            }
-            .background(SkiffTheme.canvas.ignoresSafeArea())
-            .skiffSheetNavigation()
-            .task { await state.loadAvatars() }
+            MemberAvatarPicker(bot: bot)
         }
         .sheet(isPresented: $addSkill) {
             MemberSkillPicker(bot: bot, skills: state.workspace.skills, mounted: mounts)
         }
+    }
+}
+
+private struct MemberAvatarPicker: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var savingID: String?
+    let bot: Bot
+
+    var body: some View {
+        GeometryReader { geometry in
+            let gap: CGFloat = 12
+            let width = max(0, geometry.size.width - 36)
+            let count = max(1, Int((width + gap) / (72 + gap)))
+            let size = max(0, (width + gap) / CGFloat(count) - gap)
+            let columns = Array(repeating: GridItem(.fixed(size), spacing: gap), count: count)
+            let assets = SoftAvatarCatalog.shared.choices(ella: bot.protected, pool: state.avatarPool)
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: gap) {
+                    ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
+                        option(asset, index: index, size: size)
+                    }
+                }
+                .padding(18)
+                .disabled(state.busy || savingID != nil)
+            }
+            .accessibilityIdentifier("skiff-avatar-grid")
+        }
+        .navigationTitle(p.text("选择头像", "Choose avatar"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
+                    .disabled(savingID != nil)
+                    .accessibilityIdentifier("skiff-avatar-close")
+            }
+        }
+        .skiffSheetNavigation()
+        // Keep the picker below the window's fixed toast even on a failed save.
+        .presentationDetents([.fraction(0.83)])
+        .interactiveDismissDisabled(savingID != nil)
+        .task { await state.loadAvatars() }
+    }
+
+    private func option(_ asset: AvatarAsset, index: Int, size: CGFloat) -> some View {
+        let isCurrent = bot.softAvatarID == asset.id
+        let saving = savingID == asset.id
+        return Button {
+            guard savingID == nil, !state.busy else { return }
+            guard !isCurrent else { dismiss(); return }
+            savingID = asset.id
+            Task {
+                defer { savingID = nil }
+                var changed = bot
+                changed.avatar = asset.id
+                changed.avatar_file_id = asset.file_id
+                changed.avatar_filename = asset.filename
+                if await state.saveBotProfile(changed, baseline: bot) { dismiss() }
+            }
+        } label: {
+            BotAvatar(avatarID: asset.id, size: size, selected: isCurrent)
+                .overlay(alignment: .bottomTrailing) {
+                    if isCurrent {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 18, height: 18)
+                            .background(SkiffTheme.accent, in: Circle())
+                            .padding(2)
+                            .background(SkiffTheme.canvas, in: Circle())
+                            .offset(x: 4, y: 4)
+                            .accessibilityHidden(true)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .overlay {
+            if saving {
+                ProgressView().tint(.white)
+                    .frame(width: 32, height: 32)
+                    .background(.black.opacity(0.64), in: Circle())
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel(p.text("头像", "Avatar") + " \(index + 1), " +
+            (p.chinese ? SoftAvatarCatalog.shared.name(asset.id) : asset.id.dropFirst(7).replacingOccurrences(of: "-", with: " ").capitalized))
+        .accessibilityValue(saving ? p.text("保存中", "Saving") : "")
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .accessibilityIdentifier("skiff-avatar-option-" + asset.id)
     }
 }
 
@@ -3009,12 +3048,10 @@ private struct MemberProfileDialog: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }.disabled(saving)
+                SkiffSheetButton(.cancel) { dismiss() }.disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("保存", "Save"), action: save)
-                    .buttonStyle(.borderedProminent)
-                    .tint(SkiffTheme.accent)
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving, action: save)
                     .disabled(saving || state.busy || !valid)
             }
         }

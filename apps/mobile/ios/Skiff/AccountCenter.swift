@@ -289,8 +289,8 @@ struct AccountCenterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if sheet {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(p.text("完成", "Done")) { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { dismiss() }
                 }
             }
         }
@@ -522,12 +522,11 @@ private struct AccountNicknameView: View {
         .navigationTitle(p.text("修改昵称", "Edit nickname"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(p.text("保存", "Save")) {
+            ToolbarItem(placement: .confirmationAction) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: model.busy) {
                     Task { if await model.rename(name.trimmingCharacters(in: .whitespacesAndNewlines)) { dismiss() } }
                 }
-                .tint(SkiffTheme.accent)
-                    .disabled(!canSave)
+                .disabled(!canSave)
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
@@ -590,19 +589,16 @@ private struct AccountPATCreateView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { model.closeSheet() }
+                SkiffSheetButton(.cancel) { model.closeSheet() }
                     .disabled(model.busy)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("创建", "Create")) {
+                SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: model.busy) {
                     Task { await model.beginPAT(.create(name: name.trimmingCharacters(in: .whitespacesAndNewlines), days: days)) }
                 }
                 .disabled(!canCreate)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
     }
 }
@@ -644,17 +640,14 @@ private struct AccountReauthView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { model.closeSheet() }
+                SkiffSheetButton(.cancel) { model.closeSheet() }
                     .disabled(model.busy)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("验证", "Verify")) { Task { await model.verifyAndReplay(code) } }
+                SkiffSheetButton(.confirm(p.text("验证", "Verify")), busy: model.busy) { Task { await model.verifyAndReplay(code) } }
                     .disabled(model.busy || code.count != 6)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
     }
 }
@@ -696,11 +689,10 @@ private struct AccountRevealView: View {
         .navigationTitle(p.text("令牌已创建", "Token created"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { model.closeSheet() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { model.closeSheet() }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
     }
 }

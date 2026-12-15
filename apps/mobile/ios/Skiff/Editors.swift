@@ -79,18 +79,15 @@ struct ProjectBootstrapEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel"), action: onSaved)
+                SkiffSheetButton(.cancel, action: onSaved)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("创建", "Create")) {
+                SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: state.busy) {
                     Task { if await state.createProject(name: name, description: description, groupID: groupID, relations: relations) { onSaved() } }
                 }
                 .disabled(!canCreate)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
     }
 }
@@ -159,18 +156,15 @@ struct GroupBootstrapEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel"), action: onSaved)
+                SkiffSheetButton(.cancel, action: onSaved)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("创建", "Create")) {
+                SkiffSheetButton(.confirm(p.text("创建", "Create")), busy: state.busy) {
                     Task { if await state.createGroup(name: name, description: description, projects: projects.sorted()) { onSaved() } }
                 }
                 .disabled(!canCreate)
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .onAppear { projects = Set(initialProjects) }
     }
@@ -229,9 +223,9 @@ struct ProjectEditor: View {
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .confirmationAction) {
                 if info {
-                    Button(p.text("保存", "Save")) {
+                    SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
                         project.members = relations
                         Task {
                             if await state.saveProject(project, baseline: baseline), let latest = state.workspace.projects.first(where: { $0.id == project.id }) {
@@ -239,8 +233,7 @@ struct ProjectEditor: View {
                             }
                         }
                     }
-                    .tint(SkiffTheme.accent)
-                .disabled(!canSave)
+                    .disabled(!canSave)
                 }
             }
         }
@@ -570,18 +563,15 @@ struct ProjectDevicePurposeSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(p.text("取消", "Cancel")) { dismiss() }
+                SkiffSheetButton(.cancel) { dismiss() }
                     .disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("保存", "Save")) { submit(purpose) }
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving) { submit(purpose) }
                     .disabled(!canSave)
                     .accessibilityIdentifier("skiff-device-purpose-save")
-                .buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
         .presentationDetents([.medium])
     }
@@ -735,8 +725,8 @@ struct GroupEditor: View {
         .navigationTitle(titleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(p.text("保存", "Save")) {
+            ToolbarItem(placement: .confirmationAction) {
+                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
                     group.members = relations
                     Task {
                         if await state.saveGroup(group, baseline: baseline), let latest = state.workspace.groups.first(where: { $0.id == group.id }) {
@@ -744,7 +734,6 @@ struct GroupEditor: View {
                         }
                     }
                 }
-                .tint(SkiffTheme.accent)
                 .disabled(!canSave)
             }
         }
@@ -805,20 +794,19 @@ struct AddSkillSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if mode == .custom {
-                    Button(p.text("取消", "Cancel"), action: onClose)
+                    SkiffSheetButton(.cancel, action: onClose)
                         .accessibilityIdentifier("skiff-add-skill-done")
                         .disabled(state.busy)
                 }
             }
-            ToolbarItem(placement: .confirmationAction) {
+            ToolbarItem(placement: .topBarTrailing) {
                 if mode == .recommended {
-                    Button(p.text("完成", "Done"), action: onClose)
+                    SkiffSheetButton(.close, action: onClose)
                         .accessibilityIdentifier("skiff-add-skill-done")
                         .disabled(state.busy)
                 }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .navigationDestination(for: String.self) { id in
             RecommendedSkillDetail(id: id)
         }
@@ -1356,17 +1344,16 @@ private struct SkillReferenceReader: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .foregroundStyle(SkiffTheme.ink)
         .navigationTitle((file.path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(p.text("完成", "Done")) { dismiss() }
+            ToolbarItem(placement: .topBarTrailing) {
+                SkiffSheetButton(.close) { dismiss() }
                     .accessibilityIdentifier("skiff-skill-reference-done")
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
         .skiffSheetNavigation()
-        .foregroundStyle(SkiffTheme.ink)
         .task(id: attempt) {
             loading = true
             defer { loading = false }
@@ -1430,14 +1417,13 @@ struct SkillEditor: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if !embedded, let onCancel {
-                    Button(p.text("取消", "Cancel"), action: onCancel)
+                    SkiffSheetButton(.cancel, action: onCancel)
                         .disabled(state.busy)
                         .accessibilityIdentifier("skiff-skill-cancel")
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                saveHeaderButton.buttonStyle(.borderedProminent)
-                .tint(SkiffTheme.accent)
+                saveHeaderButton
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
@@ -1561,7 +1547,7 @@ struct SkillEditor: View {
     }
 
     private var saveHeaderButton: some View {
-        Button(p.text("保存", "Save"), action: performSave)
+        SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy, action: performSave)
             .disabled(state.busy || !valid)
             .accessibilityIdentifier("skiff-skill-save")
     }

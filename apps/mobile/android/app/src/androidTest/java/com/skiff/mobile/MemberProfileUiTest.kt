@@ -209,6 +209,9 @@ class MemberProfileUiTest {
             ready(model) { model.notificationCenter.toasts.any { it.isError } }
             assertFalse(throwOnce)
             checkToast("avatar-save-error-$name")
+            val toast = compose.onNodeWithTag("notification-toast").fetchSemanticsNode()
+            val first = compose.onNodeWithTag("avatar-option-mascot:cloudlet").fetchSemanticsNode()
+            assertTrue(first.positionOnScreen.y >= toast.positionOnScreen.y + toast.size.height)
             compose.onNodeWithText(if (english) "Could not save the avatar. Try again." else "头像保存失败，请重试。").assertIsDisplayed()
             dismiss.performClick()
             save.performClick()
