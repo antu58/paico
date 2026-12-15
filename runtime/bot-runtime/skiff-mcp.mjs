@@ -161,6 +161,15 @@ function resolveCall(grant,name,args){
 }
 export function authorizeTool(grant,name,args){return !resolveCall(grant,name,args).error}
 
+// Core can time out waiting for its account lock before a card exists.
+// Other conflicts (e.g. duplicate items) are failures, not turn timeouts.
+export async function approvalResult(response){
+  const data=await response.json();
+  if(response.status===409&&data?.code==="APPROVAL_EXPIRED")return {status:"expired"};
+  if(response.ok&&["allowed","denied","expired"].includes(data?.status))return data;
+  return {status:"failed"};
+}
+
 // Bind an app-server approval to the exact same validated public call as MCP.
 // Never forward raw tool arguments to the card or derive a grant from them.
 // Canonical encoding matches encoding/json for this closed schema (ASCII
@@ -273,6 +282,11 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     const grant=grants.get(token);
     if(grant){deactivateTurn(token);grant.revoked=true;grants.delete(token)}
   }
+  function expireApproval(token,grant,turn){
+    if(!active(grant,turn))return;
+    deactivateTurn(token);
+    turn.review?.onExpired?.();
+  }
   function createGrant(body,session){
     const token=randomBytes(32).toString("hex");
     const grant={
@@ -309,6 +323,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
         if(!active(grant,turn))throw new Error("Invalid approval lease");
         turn.review={native,mode,seconds,onExpired};
       },
+      expireApproval:()=>expireApproval(token,grant,turn),
       bindApproval(gate){
         if(!active(grant,turn)||turn.approve)throw new Error("Invalid approval lease");
         turn.approve=gate;
@@ -373,6 +388,7 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
         let proof;
         if(turn.approve){
           proof=await turn.approve(approvalDigest(action,args));
+          if(proof?.status==="expired")return expired();
         }else if(review&&!(review.native&&review.mode==="prompt")){
           const item_digest=createHash("sha256").update(randomUUID()).digest("hex");
           const timeout=AbortSignal.timeout(review.seconds*1000+1500);
@@ -382,21 +398,18 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
               signal:AbortSignal.any([turn.controller.signal,timeout]),
               body:JSON.stringify({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)})
             });
-            const data=await response.json();
-            if(response.ok&&data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
-            if(data.status==="expired")return expireReview();
+            const data=await approvalResult(response);
+            if(data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
+            if(data.status==="expired")return expired();
           }catch(error){
-            if(timeout.aborted)return expireReview();
+            if(timeout.aborted)return expired();
             throw error;
           }
-          function expireReview(){
-            if(active(grant,turn)){
-              deactivateTurn(token);
-              review.onExpired?.();
-            }
-            category="approval_expired";toolStatus=409;
-            return respond(toolResult("HTTP 409: APPROVAL_EXPIRED",true));
-          }
+        }
+        function expired(){
+          expireApproval(token,grant,turn);
+          category="approval_expired";toolStatus=409;
+          return respond(toolResult("HTTP 409: APPROVAL_EXPIRED",true));
         }
         if(!proof||!active(grant,turn))return rejectTool(403,"HTTP 403: Approval absent or expired");
         headers["X-Skiff-Approval"]=proof.approval_id;

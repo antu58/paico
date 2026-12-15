@@ -22,6 +22,46 @@ func decisionInput(q querier, session, body string) string {
 	return string(mustJSON(i))
 }
 
+func TestApprovalExpiredBeforeCard(t *testing.T) {
+	f := newCollaborationFixture(t)
+	lock, err := f.a.db.BeginTx(f.ctx, nil)
+	must(err)
+	defer lock.Rollback()
+	userLock(f.ctx, lock, f.p.UserID)
+	r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":1}`))
+	r.Header.Set("Authorization", "Bearer "+f.sender)
+	out := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.a.handler().ServeHTTP(out, r)
+	}()
+	// Observe the actual PostgreSQL waiter before crossing its deadline.
+	deadline := time.Now().Add(3 * time.Second)
+	for !exists(f.ctx, lock, `SELECT FROM pg_locks held JOIN pg_locks waiting USING (locktype,database,classid,objid,objsubid)
+		WHERE held.pid=pg_backend_pid() AND held.locktype='advisory' AND NOT waiting.granted`) {
+		if time.Now().After(deadline) {
+			t.Fatal("no approval lock waiter")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(time.Second)
+	must(lock.Commit())
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("callback still waiting")
+	}
+	var result struct{ Code string }
+	must(json.Unmarshal(out.Body.Bytes(), &result))
+	if out.Code != 409 || result.Code != "APPROVAL_EXPIRED" {
+		t.Fatal(out.Code, out.Body)
+	}
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND question_card->>'kind'='agent-approval')
+		AND NOT EXISTS(SELECT FROM items WHERE session_id=$1)`, f.origin)
+	f.a.approvals.Range(func(_, _ any) bool { t.Error("approval waiter leaked"); return false })
+}
+
 func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)

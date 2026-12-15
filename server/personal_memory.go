@@ -606,9 +606,9 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
 		}
 		var deviceID, dispatchTurn string
 		var allowLesson bool
-		err = q.QueryRowContext(ctx, `SELECT j.id,w.id,j.body,w.status,coalesce(activity.queue_input->>'activity_turn_id',''),
+		err = q.QueryRowContext(ctx, `SELECT j.id,w.id,coalesce(j.receipt_input->>'body',j.body),w.status,coalesce(activity.queue_input->>'activity_turn_id',''),
 		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}',false)
-		FROM bot_collaboration_turns j
+		FROM (SELECT *,`+receiptInput+` AS receipt_input FROM bot_collaboration_turns) j
    JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(j.user_id,$2,j.session_id,j.worker_id)
    LEFT JOIN session_messages activity ON activity.id=w.message_id AND activity.session_id=w.session_id AND activity.role='assistant'
    WHERE j.user_id=$1 AND j.session_id=$3 AND j.turn_id=$4 AND j.kind='worker_receipt' AND w.root_origin='owner_workbench'`,
@@ -635,6 +635,7 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
 			return point, false
 		}
 		point.WorkerReceipt = true
+		point.DeviceStates = map[string]string{deviceID: point.WorkerStatus}
 		point.RequiresSuccess = !allowLesson || !point.receiptAllowed()
 	} else if call.workspaceMode() == "direct" && searchOwnerTurn(ctx, q, call) {
 		err = q.QueryRowContext(ctx, `SELECT m.id,m.content,coalesce((SELECT reply.content FROM session_messages reply
@@ -697,9 +698,8 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			require(point.Action == "remember", 403, "延续轮仅可追加记忆")
 			require(a.receiptSafeText(point.Note) == point.Note, 400, "设备资料含凭据，请仅提交事实")
 			point.DeviceExcerpt = clipMemoryBytes(a.memoryRuntimeText(a.receiptSafeText(point.DeviceExcerpt), token), 2048)
-		} else {
-			point.checkTurnDevices(ctx, t, user, bot)
 		}
+		point.checkTurnDevices(ctx, t, user, bot, call.workspaceMode() == "direct")
 		point.DispatchOwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.DispatchOwnerExcerpt, token)), 2048)
 		point.Note = a.receiptSafeText(point.Note)
 		require(utf8.RuneCountInString(point.Note) <= memoryFactChars && !memoryTopicPointer.MatchString(factText(point.Note)), 400, "请提交简短事实，主题另传 topic")

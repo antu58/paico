@@ -62,7 +62,7 @@ Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用
 
 没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；`prompt` 下带任务写权限的普通轮，对只读白名单之外的动作逐一请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
 
-审批只在当前请求内有效。原生审批、非原生桥接审批与 `full_auto` 外发确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
+审批只在当前请求内有效。Core 建卡前的 HTTP 409 `code:"APPROVAL_EXPIRED"` 与建卡后的 `status:"expired"` 同样处理，其他 409 不视为超时。原生审批、非原生桥接审批与 `full_auto` 外发确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
 
 需全自动时将模式改为 `full_auto` 并重建 Runtime 容器。Codex 在现有容器和 Landlock 边界内自动执行，Core 仍复核每次业务操作；切回 `prompt` 同样重建容器。派派不能代表主人确认。
 

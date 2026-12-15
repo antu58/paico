@@ -31,6 +31,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	session, turn := a.createChatSession(ctx, a.db, p, bot, "Parallel projects"), id()
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 	token := f.cap(p, bot, session, turn)
+	deviceTurnInput(ctx, a.db, session, turn, id())
 	create := func(code, title string) string {
 		result := f.tool(token, "create_project_task", map[string]any{"project_code": code, "title": title, "description": "goal"}, 201)
 		if result["session_id"] != session || result["bot_id"] != bot || result["status"] != "doing" {

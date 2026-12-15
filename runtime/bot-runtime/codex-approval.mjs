@@ -1,7 +1,7 @@
 // Codex 0.177.4 app-server v2, stdio. RPC IDs are local to one child.
 // Never forward raw commands, arguments, filesystem paths or elicitation text.
 import { createHash } from "node:crypto";
-import { approvalCall } from "./skiff-mcp.mjs";
+import { approvalCall, approvalResult } from "./skiff-mcp.mjs";
 
 export function approvalConfig(env=process.env){
   const mode=env.CLOUD_CLI_APPROVAL_MODE||"prompt";
@@ -35,7 +35,7 @@ function request(method,p,items){
   }
 }
 
-export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callback,correlationID,grant,bindApproval,developer},result,child,stop){
+export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callback,correlationID,grant,bindApproval,expireApproval,developer},result,child,stop){
   const controller=new AbortController(),pending=new Set(),items=new Map();
   const auto=mode==="full_auto",seen=new Set();
   const live=entry=>!controller.signal.aborted&&items.get(entry.id)===entry;
@@ -52,8 +52,8 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
     const entry=matches[0];
     entry.spent=true;
     const proof=await review("tool","skiff",entry);
+    if(proof.status==="expired"){expire();return proof}
     if(!live(entry))return;
-    if(proof.status==="expired"){result.expiredApproval=true;fail();return}
     if(proof.status==="allowed"&&proof.approval_id)
       return {approval_id:proof.approval_id,item_digest:entry.item_digest};
   });
@@ -61,6 +61,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
     if(!controller.signal.aborted&&child.stdin.writable)child.stdin.write(JSON.stringify(message)+"\n");
   };
   const fail=()=>{result.failed=true;stop()};
+  const expire=()=>{result.expiredApproval=true;expireApproval?.();fail()};
   child.stdin.on("error",()=>{if(!result.terminal)fail()});
   let turn,thread,step=1,item;
   const log=(event,fields)=>console.error(JSON.stringify({event,correlation_id:correlationID,...fields}));
@@ -76,8 +77,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
           body:JSON.stringify({operation,target,...binding,timeout_seconds:seconds}),
           signal:AbortSignal.any([controller.signal,AbortSignal.timeout(seconds*1000+1500)])
         });
-        const data=await response.json();
-        if(response.ok&&["allowed","denied","expired"].includes(data.status))return data;
+        return await approvalResult(response);
       }catch(error){
         if(error.name==="TimeoutError")return {status:"expired"};
       }
@@ -92,8 +92,8 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
     pending.delete(id);
     log("approval_result",{operation,status,elapsed_ms:Date.now()-started});
     if(controller.signal.aborted)return;
-    if(status==="expired")result.expiredApproval=true;
-    if(status==="expired"||status==="failed"){fail();return}
+    if(status==="expired")return expire();
+    if(status==="failed")return fail();
     write({id,result:reply(status==="allowed"&&(!entry||live(entry)))});
   }
   const onMessage=({method,id,result:response,error,params:p={}})=>{

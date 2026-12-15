@@ -73,7 +73,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)
-		require(deadline.After(time.Now()), 409, "approval expired")
+		require(deadline.After(time.Now()), 409, approvalExpiredCode+": approval expired")
 		if target == "skiff" {
 			require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input->>'approval_item'=$3`, call.Session, call.Turn, i.raw("item_digest")), 409, "duplicate approval item")
 		}

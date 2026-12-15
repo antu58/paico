@@ -24,6 +24,7 @@ func TestProjectActiveTaskLifecycle(t *testing.T) {
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
 	f := collaborationFixture{t: t, a: a, ctx: ctx, p: p}
 	token := f.cap(p, bot, session, turn)
+	deviceTurnInput(ctx, a.db, session, turn, id())
 	connect, closeSocket := reauditSocket(t, a, p, "codex")
 	ws := connect("device-a")
 	defer closeSocket(ws, "device-a")

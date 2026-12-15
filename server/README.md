@@ -72,7 +72,9 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。授权限于完整肯定句（如“请记录失败教训。”或“Save failure lessons”），否定或附加条件不授予例外。
 
-主人原轮派发设备或消费终态监听、回执时，Core 在本轮输入的 `queue_input.memory_devices` 中绑定活动 ID。`memory.save` 在保存事务内按账号、派派和会话查真实状态；缺失、未决、取消或未获授权的失败均拒绝。无可靠分项归属时核实所有关联活动，一项成功不能替另一项放行。单独回执按对应活动核实。同轮与设备无关的个人偏好可例外追加，仅允许原话中明确要求记住的逐字事实（如“请记住我喜欢喝茶。”或独立句“另请无条件记住：我喜欢喝茶。”），不能据此更正、遗忘或写专题。
+直发、定时和协作来信轮在输入消息的 `queue_input.memory_devices` 绑定活动 ID；设备和协作回执轮没有用户输入消息，绑定在当前认领的队列行。派发、消费终态监听或未认领回执与绑定同事务提交，不能唯一定位本轮输入则回滚。`memory.save` 按账号、派派和会话逐项核实回执本身及本轮新增关联；缺失、未决、取消或未获授权的失败均拒绝。未消费的其他回执不影响独立成功回执。拒绝时记录设备状态，不占用后续成功的保存键。
+
+设备关联轮仅为主人直发的独立、无条件偏好单句保留追加例外。原话须明确要求记住，事实须逐字匹配限定声明（如“请记住我喜欢喝茶。”）；条件、否定、括号、混合指令和不确定表达均不豁免，也不能借此更正、遗忘或写专题。没有设备关联的普通直发不受这项句式限制。
 
 `memory.index` 通过 `content_offset` 分页索引正文，和 `memory.list_topics` 一样通过 `offset` 分页专题。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
 
@@ -260,7 +262,7 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；只保存摘要，不在卡片或日志中复制参数。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。其他引擎的可写工作台轮由 MCP 桥按实际动作发起审批。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
 
-主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。原生审批、MCP 桥接审批和 `full_auto` 外发确认超时均将卡片标为 `expired`，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
+主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。若等锁跨过截止时间，Core 不建卡，直接向 Runtime 返回 HTTP 409 `APPROVAL_EXPIRED`；已建卡后超时则返回 `status:"expired"`。两种超时均终止轮次并撤销授权，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
 
 Webhook 的 `bot.send` 入队返回 202，并非已送达。审批绑定账号、派派、连接器、目标 URL、HTTP 方法、签名头及凭据版本；队列内部 `_skiff_approval` 同时绑定脱敏后的规范载荷。消费者使用实际投递的配置快照复核，移除内部字段后才签名和发送。目标变化、载荷不符或旧记录缺少证明时不投递、不自动重试，写入待处理通知 `WEBHOOK_APPROVAL_REQUIRED`，须主人重新确认新发送。
 

@@ -610,7 +610,7 @@ export async function externalChat(body,control,ctx){
       result.expiredApproval=true;
       control.external?.stop();
     });
-    if(interactive)result.interactive={...approval,developer,bindApproval:ctx.bindApproval,grant:{allowed_tools:body.allowed_tools,workspace_write_mode:body.workspace_write_mode},model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
+    if(interactive)result.interactive={...approval,developer,bindApproval:ctx.bindApproval,expireApproval:ctx.expireApproval,grant:{allowed_tools:body.allowed_tools,workspace_write_mode:body.workspace_write_mode},model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
     const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;
     let streamed="";

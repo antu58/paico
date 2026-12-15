@@ -56,7 +56,17 @@ func TestDirectDeviceMemory(t *testing.T) {
 		{"mixed", "failed", "list", gated, fact, false},
 		{"mixed-success", "succeeded", "list", gated, fact, true},
 		{"conditional-note", "failed", "list", "请记住我喜欢茶，仅成功后保存", "我喜欢茶，仅成功后保存", false},
-		{"mixed-personal", "failed", "list", gated + "。另请无条件记住：" + personal + "。", personal, true},
+		{"test-condition", "failed", "", "请记住我喜欢构建甲（若本次测试未通过则禁止记录）。", "我喜欢构建甲（若本次测试未通过则禁止记录）", false},
+		{"test-canceled", "canceled", "list", "请记住我喜欢构建甲（若本次测试未通过则禁止记录）。", "我喜欢构建甲（若本次测试未通过则禁止记录）", false},
+		{"acceptance-condition", "failed", "inspect", "请记住我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", false},
+		{"acceptance-canceled", "canceled", "", "请记住我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", false},
+		{"bare-acceptance", "failed", "", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", "我偏好的默认版本是甲（仅在验收通过后才可写入记忆）", false},
+		{"no-punctuation", "failed", "", "请记住我喜欢喝茶须待核准方可记录", "我喜欢喝茶须待核准方可记录", false},
+		{"shortened", "failed", "", "请记住我喜欢喝茶【待验收】", personal, false},
+		{"positive-preference", "canceled", "", "请记住我偏好简体中文。", "我偏好简体中文", true},
+		{"mixed-personal", "failed", "list", gated + "。另请无条件记住：" + personal + "。", personal, false},
+		{"negated-prefix", "failed", "list", "不要执行下一句。另请无条件记住：" + personal + "。", personal, false},
+		{"unconditional", "failed", "list", "另请无条件记住：" + personal + "。", personal, true},
 		{"wrong-note", "failed", "list", gated + "。另请无条件记住：" + personal + "。", fact, false},
 		{"prior-receipt", "failed", "inspect", gated, fact, false},
 		{"independent", "failed", "list", "请记住" + personal + "。", personal, true},
@@ -126,6 +136,17 @@ func TestDirectDeviceMemory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOrdinaryOwnerMemoryDoesNotRequirePreferenceGrammar(t *testing.T) {
+	f, dir, mid := personalFixture(t)
+	const note = "发布计划（含验收任务）尚未确定"
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, "请记住"+note)
+	out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": note}}, 200)
+	f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved' AND NOT evidence_json ? 'device_states'`, mid)
+	if out["saved"] != true || !strings.Contains(memoryContents(t, filepath.Join(dir, "MEMORY.md")), note) {
+		t.Fatal("ordinary save blocked", out)
 	}
 }
 

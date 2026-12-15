@@ -47,6 +47,13 @@ type collaborationJob struct {
 
 const receiptMaxAttempts = 3
 
+// Receipts have no user message. Only when devices are bound do we wrap
+// the claimed input. The turn ID is random and assigned after enqueue, so
+// even JSON device text can't supply its own metadata. Restore the original
+// text before any new claim or batch, including after a process restart.
+const receiptInput = `(CASE WHEN starts_with(body,turn_id||':') THEN substr(body,length(turn_id)+2)::jsonb END)`
+const releaseCollaborationTurn = `body=CASE WHEN kind='request' THEN body ELSE coalesce(` + receiptInput + `->>'body',body) END,turn_id=NULL`
+
 // A job stays in PostgreSQL until the model response has committed. Before
 // replaying an interrupted turn, startup fences its old capability and keeps
 // the original user message ID, including for origin-session receipts.
@@ -79,7 +86,7 @@ func (a *app) recoverCollaborationTurns(ctx context.Context) {
 		}
 		exec(ctx, t, `UPDATE session_messages m SET status='queued',turn_id=NULL,error='' FROM bot_collaboration_turns q
 			WHERE q.id=m.id AND q.session_id=m.session_id AND q.kind='request' AND q.turn_id IS NOT NULL AND NOT (`+foregroundOwned+`)`)
-		exec(ctx, t, `UPDATE bot_collaboration_turns SET turn_id=NULL WHERE turn_id IS NOT NULL`)
+		exec(ctx, t, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+` WHERE turn_id IS NOT NULL`)
 	})
 }
 
@@ -385,7 +392,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 
 func (j *collaborationJob) retry(ctx context.Context, t *sql.Tx) {
 	log.Printf("event=collaboration_retry kind=%s request_id=%s collab_id=%s worker_id=%s attempt=%d elapsed_ms=%d", j.Kind, j.ID, j.Collaboration, j.WorkerID, j.Attempts+1, time.Since(j.started).Milliseconds())
-	exec(ctx, t, `UPDATE bot_collaboration_turns SET turn_id=NULL,available_at=now()+$3*interval '1 second', attempts=$4
+	exec(ctx, t, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+`,available_at=now()+$3*interval '1 second', attempts=$4
 	 WHERE user_id=$1 AND id=ANY($2::text[])`, j.User, pq.Array(j.batch), 2<<j.Attempts, j.Attempts+1)
 }
 func (j *collaborationJob) ack(ctx context.Context, t *sql.Tx) {

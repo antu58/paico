@@ -176,6 +176,7 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	if forward("forward") != forwarded || forward("another forward") == forwarded {
 		t.Fatal("wrong forwarding receipts")
 	}
+	deviceTurnInput(f.ctx, f.a.db, f.origin, turn, source)
 	// Dispatch twice with one trusted operation, then once with another. Only two frames reach the mock device.
 	f.a.nodes = map[string]*nodeConn{}
 	connect, disconnect := reauditSocket(t, f.a, f.p, "codex")

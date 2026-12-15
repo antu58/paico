@@ -148,6 +148,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	dispatch := func(target string) (string, string, string) {
 		session, turn, token := newTurn()
+		deviceTurnInput(ctx, db, session, turn, id())
 		result := invoke(a.internalTool, "", "dispatch_worker", `{"task":"核查项目","node_id":"`+target+`","local_path":"/tmp/fixture"}`, token, 202)
 		worker := result["worker_id"].(string)
 		if !exists(ctx, db, "SELECT 1 FROM workers w JOIN bot_sessions s ON w.session_id=s.id WHERE w.id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND EXISTS(SELECT 1 FROM session_messages m WHERE m.id=w.message_id AND m.content='' AND m.worker_ids->>0=w.id)", worker, session, turn) {

@@ -102,6 +102,7 @@ func TestPlannedTaskToolsAndAttachment(t *testing.T) {
 	session, turn := a.createChatSession(ctx, a.db, p, bot, "Queue"), id()
 	exec(ctx, a.db, `UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1`, session, turn)
 	cap := f.cap(p, bot, session, turn)
+	deviceTurnInput(ctx, a.db, session, turn, id())
 	plan := f.tool(cap, "create_project_task", map[string]any{"project_code": f.code, "title": "Queued", "status": "planned"}, 201)
 	if plan["code"] != "T-001" || plan["status"] != "planned" || len(plan["activities"].([]any)) != 0 {
 		t.Fatal(plan)

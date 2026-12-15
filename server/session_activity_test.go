@@ -8,10 +8,36 @@ import (
 	"github.com/antu58/paico/server/eventbus"
 )
 
+// A dispatched device or consumed wake must have a real turn input.
+func deviceTurnInput(ctx context.Context, db querier, session, turn, message string) {
+	exec(ctx, db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,queue_input)
+		VALUES($1,$2,'user','检查设备',$3,'{"owner_workbench":true}')`, message, session, turn)
+}
+
+func TestDeviceObservationNeedsInput(t *testing.T) {
+	for _, routed := range []bool{false, true} {
+		f := newCollaborationFixture(t)
+		w := f.worker(f.origin, f.bots[0], "desk", "running")
+		exec(f.ctx, f.a.db, "UPDATE workers SET status='failed' WHERE id=$1", w)
+		if routed {
+			drainDomainEvents(f.ctx, f.a)
+		}
+		// A message in another turn cannot own this observation.
+		deviceTurnInput(f.ctx, f.a.db, f.origin, id(), id())
+		f.tool(f.sender, "list_workers", map[string]any{"worker_id": w}, 409)
+		if routed {
+			f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", w)
+		} else {
+			f.fact("SELECT FROM worker_completion_listeners WHERE worker_id=$1 AND terminal_at IS NOT NULL", w)
+		}
+	}
+}
+
 func TestObservedTerminalWorkerSuppressesOnlyItsOwnWake(t *testing.T) {
 	for _, tool := range []string{"handoff", "list_workers", "inspect_worker_progress"} {
 		t.Run(tool, func(t *testing.T) {
 			f := newCollaborationFixture(t)
+			deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
 			worker := f.worker(f.origin, f.bots[0], "desk", "running")
 			args := map[string]any{"worker_id": worker}
 			f.tool(f.sender, "inspect_worker_progress", args, 200)

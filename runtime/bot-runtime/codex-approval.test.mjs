@@ -110,9 +110,9 @@ test("app-server item, canonical arguments and one-shot MCP dispatch are insepar
 });
 
 // The real app-server 0.177.4 v2 request/response envelopes, with no login or model.
-function fixture(scenario){return `#!/usr/bin/env node
+function fixture(scenario,outbound=false){return `#!/usr/bin/env node
 const assert=require('node:assert/strict'),fs=require('node:fs');
-const scenario=${JSON.stringify(scenario)},auto=scenario==='auto';
+const scenario=${JSON.stringify(scenario)},auto=scenario==='auto'||${outbound};
 assert.deepEqual(process.argv.slice(2,4),['app-server','--stdio']);
 const write=x=>console.log(JSON.stringify(x)),threadId='thread-123456',turnId='turn-123456';
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
@@ -126,8 +126,15 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(method==='turn/start'){
    assert.equal(params.threadId,threadId);assert.equal(params.input[0].type,'text');
    write({id,result:{turn:{id:turnId,status:'inProgress'}}});
-   write({method:'item/commandExecution/requestApproval',id:40,params:{threadId,turnId,itemId:'c',kind:'command',startedAtMs:Date.now(),command:'private fixture details',cwd:process.cwd()}});
    if(scenario==='stream')write({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'a',delta:'partial '.repeat(2000)}});
+   if(${outbound}){
+     const url=JSON.parse(process.argv.find(x=>x.startsWith('mcp_servers.skiff.url=')).split('=')[1]);
+     const call={action:'connectors.send',input:{connector_id:'a'.repeat(32),text:'test'}};
+     fetch(url,{method:'POST',headers:{Authorization:'Bearer '+process.env.SKIFF_MCP_TOKEN},
+       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'use_action',arguments:call}})});
+     return;
+   }
+   write({method:'item/commandExecution/requestApproval',id:40,params:{threadId,turnId,itemId:'c',kind:'command',startedAtMs:Date.now(),command:'private fixture details',cwd:process.cwd()}});
    if(scenario==='exit')setTimeout(()=>process.exit(7),350);
    return;
  }
@@ -149,8 +156,10 @@ fetch(url,{method:"POST",headers,body:JSON.stringify({jsonrpc:"2.0",id:1,method:
   .then(()=>setTimeout(()=>process.exit(1),20000));
 `}
 
-for(const [engine,mode] of [["codex","prompt"],["claude","prompt"],["claude","full_auto"]])
-test(engine+" "+mode+" approval timeout survives HTTP and an already-open NDJSON response",{timeout:15000},async t=>{
+const reviewModes=[["codex","prompt"],["claude","prompt"],["codex","full_auto"],["claude","full_auto"]];
+
+for(const [engine,mode] of reviewModes)for(const status of [200,409])
+test(engine+" "+mode+" Core "+status+" approval timeout survives HTTP and an already-open NDJSON response",{timeout:15000},async t=>{
   const root=await mkdtemp(join(await realpath(tmpdir()),"approval-http-")),agents=join(root,"agents");
   const token="f".repeat(64),secret="fixture-runtime-secret".repeat(3);
   let requests=0;
@@ -160,9 +169,11 @@ test(engine+" "+mode+" approval timeout survives HTTP and an already-open NDJSON
     if(req.url==="/internal/v1/approvals"){
       requests++;
       assert.equal(req.headers.authorization,"Bearer "+token);
-      if(engine==="claude")assert.equal(JSON.parse(raw).action,mode==="prompt"?"tasks.update":"connectors.send");
+      if(engine==="claude"||mode==="full_auto")assert.equal(JSON.parse(raw).action,mode==="prompt"?"tasks.update":"connectors.send");
+      else assert.equal(JSON.parse(raw).operation,"command");
       await delay(250);
-      res.end(JSON.stringify({status:"expired"}));
+      res.statusCode=status;
+      res.end(JSON.stringify(status===409?{code:"APPROVAL_EXPIRED",error:"approval expired"}:{status:"expired"}));
     }else res.end(JSON.stringify({lease:"fixture"}));
   });
   const reservation=createServer();
@@ -183,7 +194,7 @@ test(engine+" "+mode+" approval timeout survives HTTP and an already-open NDJSON
     await delay(25);
   }
   for(const scenario of ["timeout","stream"]){
-    await writeFile(join(agents,"bin",engine),engine==="codex"?fixture(scenario):bridgeFixture(mode==="full_auto",scenario==="stream"),{mode:0o700});
+    await writeFile(join(agents,"bin",engine),engine==="codex"?fixture(scenario,mode==="full_auto"):bridgeFixture(mode==="full_auto",scenario==="stream"),{mode:0o700});
     const body={engine,allowed_tools:["update_project_task","send_connector_message"],permission:"plain_chat",task_write_allowed:true,root_origin:"owner_workbench",workspace_write_mode:"direct",
       user_id:"a".repeat(32),bot_id:"b".repeat(32),turn_id:"c".repeat(32),session_key:(scenario==="stream"?"1":"2").repeat(64),token,message:"test"};
     if(scenario==="timeout"&&engine==="claude"){
@@ -206,6 +217,48 @@ test(engine+" "+mode+" approval timeout survives HTTP and an already-open NDJSON
     }
   }
   assert.equal(requests,2);
+});
+
+// Exercise the actual grant separately from the service process. In prompt
+// mode this also takes Codex's item-bound MCP path, not its command path.
+test("Core approval conflict revokes only an expired turn and never executes the action",async t=>{
+  let expired=false,reviews=0,actions=0;
+  const core=createServer(async(req,res)=>{
+    for await(const _ of req){}
+    if(req.url==="/internal/v1/approvals")reviews++;else actions++;
+    res.statusCode=409;
+    res.end(JSON.stringify(expired?{code:"APPROVAL_EXPIRED"}:{code:"DUPLICATE_APPROVAL_ITEM",error:"approval expired"}));
+  });
+  core.listen(0,"127.0.0.1");await once(core,"listening");
+  const callback="http://127.0.0.1:"+core.address().port;
+  const mcp=await startSkiffMCP({callback,log(){}});
+  t.after(async()=>{await mcp.close();core.closeAllConnections();core.close()});
+  for(const [engine,mode] of reviewModes)for(expired of [false,true]){
+    const grant={turn_id:"turn",allowed_tools:["send_connector_message","update_project_task"]};
+    const token=mcp.issueGrant(grant),ctx=mcp.turnContext(token),native=engine==="codex";
+    const result={reference(){}};
+    let stopped=false,revoked=false,session;
+    ctx.requireReviews({mode,seconds:2},native,()=>{revoked=true;stopped=true});
+    const params={name:"use_action",arguments:mode==="prompt"?{action:"tasks.update",input:{task_code:"T-001",status:"done"}}:
+      {action:"connectors.send",input:{connector_id:"a".repeat(32),text:"test"}}};
+    if(native){
+      session=codexSession({...ctx,mode,seconds:2,grant,callback},result,{stdin:new PassThrough()},()=>{stopped=true});
+      const send=session.onMessage;
+      send({id:1,result:{}});send({id:2,result:{thread:{id:"thread"}}});send({id:3,result:{turn:{id:"turn"}}});
+      send({method:"item/started",params:{threadId:"thread",turnId:"turn",item:{id:"item",type:"mcpToolCall",server:"skiff",tool:params.name,arguments:params.arguments}}});
+    }
+    const rpc=method=>fetch(mcp.url,{method:"POST",headers:{Authorization:"Bearer "+token},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+    const {result:reply}=await (await rpc("tools/call")).json();
+    assert.equal(reply.isError,true);
+    assert.match(reply.content[0].text,expired?/409: APPROVAL_EXPIRED/:/403:/);
+    assert.equal(stopped,expired);
+    assert.equal(revoked,expired);
+    if(native&&mode==="prompt")assert.equal(!!result.expiredApproval,expired);
+    assert.equal((await rpc("tools/list")).status,expired?401:200);
+    session?.close();mcp.revokeGrant(token);
+  }
+  assert.equal(reviews,8);assert.equal(actions,0);
 });
 
 test("only prompt and full_auto are valid",()=>{

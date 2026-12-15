@@ -42,7 +42,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		AND q.user_id=$1 AND q.session_id=$2 AND q.turn_id=$3
 		AND ((q.kind='request' AND c.status IN ('completed','failed','canceled')) OR (q.kind='receipt' AND NOT c.expect_reply))`, p.UserID, session, stopped.turn)
 	retryID := id()
-	res, err := t.ExecContext(ctx, `UPDATE bot_collaboration_turns SET turn_id=NULL,id=CASE WHEN kind='request' THEN $4 ELSE id END,
+	res, err := t.ExecContext(ctx, `UPDATE bot_collaboration_turns SET `+releaseCollaborationTurn+`,id=CASE WHEN kind='request' THEN $4 ELSE id END,
 		available_at=now()+interval '2 seconds' WHERE user_id=$1 AND session_id=$2 AND turn_id=$3`, p.UserID, session, stopped.turn, retryID)
 	must(err)
 	n, err := res.RowsAffected()

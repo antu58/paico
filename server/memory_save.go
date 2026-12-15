@@ -19,7 +19,7 @@ type memorySavePoint struct {
 	Attempts                                           int
 	SessionID, TurnID, Action, Note, Topic             string
 	OwnerExcerpt, AssistantExcerpt                     string
-	WorkerReceipt, RequiresSuccess                     bool
+	WorkerReceipt, RequiresSuccess, deviceDenied       bool
 	WorkerStatus                                       string
 	DispatchOwnerExcerpt, DeviceExcerpt                string
 	DeviceStates                                       map[string]string
@@ -57,71 +57,105 @@ func allowFailureLesson(ctx context.Context, q querier, origin dispatchOrigin) b
 }
 
 func (p memorySavePoint) receiptAllowed() bool {
+	if p.deviceDenied {
+		return false
+	}
 	if !p.WorkerReceipt || p.WorkerStatus == "succeeded" {
 		return true
 	}
 	return p.WorkerStatus == "failed" && !p.RequiresSuccess && explicitFailureLesson(p.DispatchOwnerExcerpt)
 }
 
-// Bind IDs, never model-supplied status or prose, to the actual owner input.
-// A missing Worker must still leave a reference. Both dispatch and terminal
-// observation call this under the same user lock as memory.save.
+// Direct, scheduled and collaboration request turns have a real user input.
+// Receipt turns (even batched ones) have just one claimed queue row. Use the
+// same selector for both binding and verification; fail closed on ambiguity.
+const memoryTurnInputs = `inputs AS (
+	SELECT id,false AS receipt,queue_input FROM session_messages
+	WHERE session_id=$1 AND turn_id=$2 AND role='user' AND NOT webhook_origin AND status IN ('sending','sent')
+	UNION ALL
+	SELECT id,true,coalesce(` + receiptInput + `,jsonb_build_object('body',body)) FROM bot_collaboration_turns
+	WHERE session_id=$1 AND turn_id=$2 AND kind IN ('receipt','worker_receipt')
+), turn_input AS (
+	SELECT id,receipt,queue_input,coalesce(queue_input->'memory_devices','{}') AS devices
+	FROM inputs WHERE (SELECT count(*) FROM inputs)=1 AND jsonb_typeof(queue_input)='object'
+	AND jsonb_typeof(coalesce(queue_input->'memory_devices','{}'))='object'
+)`
+
+// Dispatch (including replay) and observation run under the same account
+// lock as memory.save. A receipt has no user message; its claimed queue row
+// is the input. Never commit a dispatch or consume a wake without one binding.
 func bindTurnDevices(ctx context.Context, t *sql.Tx, session, turn string, ids []string) {
-	if len(ids) == 0 || turn == "" {
+	if len(ids) == 0 {
 		return
 	}
-	exec(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{memory_devices}',
-		coalesce(queue_input->'memory_devices','{}') || (SELECT jsonb_object_agg(k,true) FROM unnest($3::text[]) k))
-		WHERE session_id=$1 AND turn_id=$2 AND role='user' AND NOT webhook_origin
-		AND queue_input @> '{"owner_workbench":true}' AND NOT queue_input ? 'source'`, session, turn, pq.Array(ids))
+	var bound int
+	must(t.QueryRowContext(ctx, `WITH `+memoryTurnInputs+`, bound AS (
+		SELECT id,receipt,jsonb_set(queue_input,'{memory_devices}',devices ||
+			(SELECT jsonb_object_agg(k,true) FROM unnest($3::text[]) k)) AS updated FROM turn_input
+	), messages AS (
+		UPDATE session_messages m SET queue_input=b.updated FROM bound b WHERE NOT b.receipt AND m.id=b.id RETURNING 1
+	), receipts AS (
+		UPDATE bot_collaboration_turns q SET body=q.turn_id||':'||b.updated::text FROM bound b WHERE b.receipt AND q.id=b.id RETURNING 1
+	) SELECT (SELECT count(*) FROM messages)+(SELECT count(*) FROM receipts)`, session, turn, pq.Array(ids)).Scan(&bound))
+	require(turn != "" && bound == 1, 409, "无法确认本轮设备活动归属")
 }
 
-// An independent preference must be an exact fact already given by the owner,
-// not a model's classification of a device result. Mixed instructions require
-// a separate, explicitly unconditional clause. Never exempt rewrites/deletes.
-var personalPreference = regexp.MustCompile(`(?i)^(?:我喜欢|我偏好|我的偏好是|我的名字是|I prefer |I like |My name is )[^。！？，、,.!?;；\n]+$`)
-var preferenceCondition = regexp.MustCompile(`(?i)成功|失败|取消|设备|条件|结果|保存|记住|\b(if|unless|once|after|success|failure|save|remember)\b`)
+// This is a narrow exception for a verbatim, independent declaration, not
+// a classifier for arbitrary prose. No open text slot can carry conditions,
+// negations or device results. Other preferences can use an ordinary turn.
+var personalPreference = regexp.MustCompile(`^(?:` +
+	`(?:我喜欢|我偏好|我的偏好是)(?:喝?(?:茶|绿茶|红茶|咖啡)|[红黄蓝绿紫黑白]色|简体中文|繁体中文|中文|英文|简短回复|简洁回复|深色模式|浅色模式)|` +
+	`(?i:I (?:prefer|like) (?:tea|coffee|green tea|black tea|red|blue|green|Chinese|English|short replies|dark mode|light mode)))$`)
 
 func (p memorySavePoint) independentPreference() bool {
-	if p.Action != "remember" || p.Topic != "" || !personalPreference.MatchString(p.Note) || preferenceCondition.MatchString(p.Note) {
+	if p.Action != "remember" || p.Topic != "" || !personalPreference.MatchString(p.Note) {
 		return false
 	}
 	owner := strings.TrimSpace(p.OwnerExcerpt)
-	standalone := strings.TrimRight(owner, "。.")
-	return standalone == "请记住"+p.Note || standalone == "请记住："+p.Note || standalone == "Remember: "+p.Note ||
-		strings.HasSuffix(standalone, "。另请无条件记住："+p.Note)
+	for _, prefix := range []string{"请记住", "请记住：", "另请无条件记住：", "Remember: "} {
+		s := prefix + p.Note
+		if owner == s || owner == s+"。" || owner == s+"." {
+			return true
+		}
+	}
+	return false
 }
 
-// A generic save has no trusted selector for a subset of this turn's results.
-// Check every associated ID; one success cannot authorize a sibling's failure.
-// An asynchronous receipt is instead bound to exactly its own Worker.
-func (p *memorySavePoint) checkTurnDevices(ctx context.Context, t *sql.Tx, user, bot string) {
-	rows, err := t.QueryContext(ctx, `SELECT ref.id,coalesce(w.status,'missing'),
-		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}' AND activity.queue_input->>'activity_turn_id'=$5,false)
-		FROM session_messages owner CROSS JOIN LATERAL jsonb_object_keys(owner.queue_input->'memory_devices') ref(id)
-		LEFT JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=($1,$2,$3,ref.id) AND w.root_origin='owner_workbench'
-		LEFT JOIN session_messages activity ON activity.id=w.message_id AND activity.session_id=w.session_id AND activity.role='assistant'
-		WHERE owner.id=$4 AND owner.session_id=$3 AND owner.turn_id=$5 ORDER BY ref.id`,
-		user, bot, p.SessionID, p.SourceMessageID, p.TurnID)
+// The claimed receipt's own decision and this turn's additional devices are
+// conjunctive. Never replace the receipt's status or infer scope from a batch
+// message ID: only the live session and turn identify the actual input.
+func (p *memorySavePoint) checkTurnDevices(ctx context.Context, t *sql.Tx, user, bot string, direct bool) {
+	rows, err := t.QueryContext(ctx, `WITH `+memoryTurnInputs+`
+	SELECT coalesce(ref.id,''),coalesce(w.status,'missing'),
+		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}' AND activity.queue_input->>'activity_turn_id'=$2,false)
+		FROM turn_input LEFT JOIN LATERAL jsonb_object_keys(devices) ref(id) ON true
+		LEFT JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=($3,$4,$1,ref.id) AND w.root_origin='owner_workbench'
+		LEFT JOIN session_messages activity ON activity.id=w.message_id AND activity.session_id=w.session_id AND activity.role='assistant'`,
+		p.SessionID, p.TurnID, user, bot)
 	must(err)
 	defer rows.Close()
-	independent := p.independentPreference()
+	independent := direct && p.independentPreference()
+	lesson := direct && p.Action == "remember" && explicitFailureLesson(p.OwnerExcerpt)
+	var found bool
 	for rows.Next() {
 		var worker, status string
 		var optedIn bool
 		must(rows.Scan(&worker, &status, &optedIn))
+		found = true
+		if worker == "" { // Valid turn input, no additional devices.
+			continue
+		}
 		if p.DeviceStates == nil {
 			p.DeviceStates = make(map[string]string)
 		}
 		p.DeviceStates[worker] = status
-		if independent || p.RequiresSuccess || status == "succeeded" && p.WorkerReceipt {
+		if independent || status == "succeeded" || status == "failed" && optedIn && lesson {
 			continue
 		}
-		p.WorkerReceipt, p.WorkerStatus = true, status
-		p.DispatchOwnerExcerpt = p.OwnerExcerpt
-		p.RequiresSuccess = status != "succeeded" && !(status == "failed" && optedIn && p.Action == "remember" && explicitFailureLesson(p.OwnerExcerpt))
+		p.deviceDenied, p.RequiresSuccess = true, true
 	}
 	must(rows.Err())
+	require(found, 409, "无法确认本轮设备活动归属")
 }
 
 // Admission and authorization share the account lock and commit. A replay

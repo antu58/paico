@@ -44,6 +44,7 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 
 func TestInspectWorkerProgressRPC(t *testing.T) {
 	f := newCollaborationFixture(t)
+	deviceTurnInput(f.ctx, f.a.db, f.origin, f.turn, id())
 	f.a.nodes = map[string]*nodeConn{}
 	ws, n := connectProgressFixture(t, f, "desk", true)
 	legacy, _ := connectProgressFixture(t, f, "legacy", false)
