@@ -12,11 +12,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -325,7 +329,8 @@ internal fun UserAvatar(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     fallbackInitial: String? = null,
-    tagPrefix: String? = null
+    tagPrefix: String? = null,
+    profileStyle: Boolean = false
 ) {
     val profile = model.workspace.profile
     val version = model.userAvatarVersion
@@ -352,8 +357,9 @@ internal fun UserAvatar(
         modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (selected) LinearTokens.accent.copy(alpha = 0.18f) else linear.selected)
-            .border(1.dp, if (selected) LinearTokens.accent else linear.border, CircleShape),
+            .then(if (profileStyle) Modifier.background(LinearTokens.accent) else Modifier
+                .background(if (selected) LinearTokens.accent.copy(alpha = 0.18f) else linear.selected)
+                .border(1.dp, if (selected) LinearTokens.accent else linear.border, CircleShape)),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -369,6 +375,7 @@ internal fun UserAvatar(
                 )
             } else {
                 val fontSize = when {
+                    profileStyle -> 19.sp
                     size >= 44.dp -> 17.sp
                     size >= 34.dp -> 13.5.sp
                     else -> 12.sp
@@ -379,78 +386,49 @@ internal fun UserAvatar(
                         fontSize = fontSize,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = linear.ink
+                    color = if (profileStyle) Color.White else linear.ink
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun UserAvatarActionButtons(
-    model: AppModel,
-    modifier: Modifier = Modifier,
-    tagPrefix: String = "user-avatar"
-) {
-    val hasCustom = model.workspace.profile?.hasCustomAvatar == true
-    val busy = model.userAvatarBusy
+internal fun AccountAvatarMenu(model: AppModel, name: String) {
+    var expanded by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.uploadUserAvatarFromUri(uri)
     }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            LinearSecondaryButton(
-                onClick = {
-                    model.clearUserAvatarError()
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                enabled = !busy,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("$tagPrefix-change"),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
-                        strokeWidth = 1.6.dp,
-                        color = linear.secondary
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(
-                    model.t("更换头像", "Change avatar"),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1
-                )
-            }
-            if (hasCustom) {
-                LinearTextButton(
-                    onClick = { model.resetUserAvatar() },
-                    enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("$tagPrefix-reset"),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = linear.secondary)
-                ) {
-                    Text(
-                        model.t("恢复默认", "Reset to default"),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
-                    )
+    val description = model.t("头像", "Avatar")
+    Box {
+        Box(Modifier.testTag("account-avatar-menu").semantics { contentDescription = description }
+            .clickable(enabled = !model.userAvatarBusy) { expanded = true }) {
+            UserAvatar(model, 54.dp, fallbackInitial = name.firstOrNull()?.uppercase(), tagPrefix = "account-avatar", profileStyle = true)
+            Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(21.dp)
+                .background(ProfileStyle.subtle, CircleShape).border(2.5.dp, ProfileStyle.card, CircleShape),
+                contentAlignment = Alignment.Center) {
+                val tint = linear.ink
+                if (model.userAvatarBusy) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                else Canvas(Modifier.size(11.dp)) {
+                    val u = size.width / 12
+                    drawRoundRect(tint, Offset(u, 3*u), Size(10*u, 7.5f*u), CornerRadius(1.5f*u), style = Stroke(1.2f*u))
+                    drawCircle(tint, 2*u, Offset(6*u, 6.7f*u), style = Stroke(1.2f*u))
+                    drawRect(tint, Offset(4*u, 1.5f*u), Size(4*u, 1.5f*u))
                 }
             }
         }
-        if (model.userAvatarError.isNotBlank()) {
-            Text(
-                text = model.userAvatarError,
-                color = linear.danger,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("$tagPrefix-error").semantics {
-                    contentDescription = model.userAvatarError
-                }
-            )
+        LinearDropdownMenu(expanded, { expanded = false }) {
+            LinearDropdownItem(model.t("更换头像", "Change avatar"), {
+                expanded = false
+                model.clearUserAvatarError()
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }, Modifier.testTag("account-avatar-change"))
+            if (model.workspace.profile?.hasCustomAvatar == true) {
+                LinearDropdownItem(model.t("恢复默认头像", "Reset to default"), {
+                    expanded = false
+                    model.resetUserAvatar()
+                }, Modifier.testTag("account-avatar-reset"))
+            }
         }
     }
 }

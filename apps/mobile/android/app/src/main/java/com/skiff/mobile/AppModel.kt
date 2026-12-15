@@ -179,6 +179,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             Language.system -> Locale.getDefault().toLanguageTag()
         }
     }
+    internal var profileNickname by mutableStateOf("")
+        private set
+    internal var profileContact by mutableStateOf("")
+        private set
+
+    internal fun updateProfileIdentity(person: JsonObject) {
+        profileNickname = person.str("name").trim()
+        profileContact = person.str("email").ifBlank { person.str("phone") }
+    }
+
     private var previewAccount = PreviewAccountEndpoint()
     internal suspend fun accountRequest(path: String, method: String = "GET", body: JsonObject? = null): JsonObject {
         suspend fun perform() = if (preview) previewAccount.request(path, method, body) else auth.accountRequest(path, method, body)
@@ -642,6 +652,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             userAvatarBytes(updated)
         }
         userAvatarVersion++
+        showOperationToast("头像已更新", "Avatar updated")
     }
     fun resetUserAvatar() {
         if (userAvatarBusy) return
@@ -656,6 +667,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 userAvatarCache.reconcile(userId, null)
                 workspace = workspace.copy(profile = updated)
                 userAvatarVersion++
+                showOperationToast("已恢复默认头像", "Default avatar restored")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SessionExpired) {
@@ -1071,6 +1083,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         storage.attachments.deleteRecursively()
         userAvatarCache.clearAll()
         userAvatarBusy = false; userAvatarError = ""; userAvatarVersion++
+        profileNickname = ""
+        profileContact = ""
         previewAccount = PreviewAccountEndpoint()
         recommendedSkills = null; recommendedError = null; recommendedLoading = false
         recommendedDetailLoading = null; recommendedInstalling = null

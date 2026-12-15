@@ -2631,16 +2631,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   font-size: 22px;
   margin: 0;
 }
-.profile-card {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  margin-bottom: 15px;
-  padding: 8px;
-}
-.profile-link {
-  font-size: 14px;
-  padding: 14px;
-}
 .mobile-nav,
 .mobile-list-button,
 .mobile-close {
@@ -2878,21 +2868,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
     height: 100%;
     overflow: auto;
   }
-  .profile-card { padding: 4px 8px; }
-  .profile-card .account-options { padding: 0; }
-  .profile-card button {
-    min-height: 48px;
-    padding: 8px 10px;
-    font-size: 15px;
-  }
-  .profile-card button > svg:first-child {
-    width: 18px;
-    height: 18px;
-    flex: 0 0 18px;
-    stroke-width: 1.5;
-    color: var(--muted);
-  }
-  .profile-card button > svg:last-child:not(:first-child) { width: 16px; height: 16px; }
   :root {
     --dialog-padding: 16px;
     --dialog-gap: 12px;
@@ -3193,7 +3168,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .metadata, .description, .info-grid strong, .notice, .field small { overflow-wrap: anywhere; }
 .session-select { text-overflow: ellipsis; }
 .primary, .secondary, .danger { max-width: 100%; }
-.profile-card { background: var(--sidebar); }
 .panel-scroll .section:last-child { border-bottom: 1px solid var(--line); }
 
 @media (max-width: 767px) {
@@ -3816,28 +3790,19 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .account-center-nav button.selected { background: var(--selected); color: var(--text); font-weight: 550; }
 .account-center-nav button:hover:not(.selected) { background: var(--hover); color: var(--text); }
 .account-center-content { flex: 1; min-width: 0; padding: 22px 26px; overflow: auto; }
-.account-center-content:has(> .account-empty) { display:flex; flex-direction:column; }
-.account-center-content:has(> .account-empty) > :not(.account-empty) { flex:none; }
 .account-center-content .account-empty { flex:1 0 auto; display:grid; place-items:center; padding:12px; margin:0; color:var(--muted); text-align:center; }
 .account-center-content h3 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
 .account-detail-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); padding: 10px 0; }
 .account-detail-row strong { font-size: 13px; font-weight: 550; }
-.account-contact-summary { display: block; min-width: 0; }
-.account-contact-summary > span { display: block; color: var(--muted); margin: 5px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .account-detail-row > div:first-child { min-width: 0; }
 .account-operations-link { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
-.account-name-row form { display: flex; gap: 8px; align-items: center; width: min(100%, 280px); }
-.account-name-row input { min-width: 0; flex: 1; }
 .account-row-actions { display: flex; gap: 9px; align-items: center; flex: none; }
 .account-row-actions .danger-text { font-size: 13px; padding: 6px; }
 .account-row-actions .danger-text:hover { text-decoration: underline; }
 .account-contact-code-row { align-items: end; }
 .account-contact-code-row > .field { margin-bottom: 0; min-width: 0; }
 .account-contact-code-row input, .account-contact-code-row .secondary { min-height: 44px; }
-.account-verified { display: inline-flex; margin-left: 8px; align-items: center; gap: 3px; color: var(--success); font-size: 11px; white-space: nowrap; }
 .account-delete-row { border-bottom: 0; padding-bottom: 0; }
-.account-delete-row .danger-text { color:var(--danger); padding:8px 0; font-size:13px; }
-.account-delete-row .danger-text:hover { text-decoration:underline; }
 .account-content-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .account-content-heading h3 { margin: 0; }
 .account-content-heading button { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
@@ -3853,24 +3818,7 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 .account-secret { display:flex; align-items:center; gap:8px; background: var(--subtle-fill); padding:10px; border-radius:8px; }
 .account-secret code { flex:1; overflow-wrap:anywhere; min-width:0; }
 @media (max-width: 767px) {
-  .account-center-modal .account-center-nav button, .account-center-modal .modal-title button,
-  .account-center-modal .user-avatar-actions button, .account-delete-row .danger-text { min-width: 44px; min-height: 44px; }
-  .account-center-modal .account-contact { display: block; padding: 0; }
-  .account-contact-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    text-align: left;
-    width: 100%;
-    min-height: 48px;
-    padding: 10px 0;
-    color: var(--text);
-  }
-  .account-contact-toggle > svg { flex: none; color: var(--muted); }
-  .account-contact-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
-  .account-contact .account-row-actions { padding-bottom: 10px; gap: 12px; }
-  .account-contact .account-row-actions button { min-width: 44px; min-height: 44px; font-size: 14px; padding: 8px 14px; }
+  .account-center-modal .account-center-nav button, .account-center-modal .modal-title button { min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 600px) {
  .account-center-modal { height: min(660px, calc(100dvh - 16px)); }
@@ -3985,52 +3933,8 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   .schedule-status.running svg, .schedule-spinner, .user-avatar-spinner { animation: none; }
 }
 
-/* User avatar editor in Settings and Account Center. */
-.user-avatar-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-.settings-profile-card {
-  position: relative;
-  padding: 4px 0 20px;
-  border-bottom: 1px solid var(--line);
-}
-.settings-profile-main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-}
-.settings-profile-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.settings-profile-meta > strong {
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.settings-profile-meta > small {
-  font-size: 12.5px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.settings-profile-meta .user-avatar-actions {
-  margin-top: 8px;
-}
+/* User avatar editor in Account Center. */
+.profile-avatar .user-avatar-file-input { display: none; }
 .user-avatar-trigger {
   position: relative;
   display: inline-grid;
@@ -4077,70 +3981,8 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
 @keyframes user-avatar-spin {
   to { transform: rotate(360deg); }
 }
-.user-avatar-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-.user-avatar-actions .secondary {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 12px;
-  font-size: 12.5px;
-}
-.user-avatar-reset {
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 4px 2px;
-}
-.user-avatar-reset:hover:not(:disabled) {
-  color: var(--text);
-}
-.user-avatar-error {
-  margin: 10px 0 0;
-}
-.account-avatar-row {
-  position: relative;
-  display: block;
-}
-.account-avatar-row-inner {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-.account-avatar-row-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.account-avatar-controls {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-.account-avatar-controls .user-avatar-trigger {
-  width: 50px;
-  height: 50px;
-}
-.account-avatar-controls .user-avatar.xl {
-  width: 48px;
-  height: 48px;
-  font-size: 18px;
-}
-
 /* Settings shares the account center frame and responsive navigation. */
-.settings-row strong { flex: 0 0 auto; white-space: nowrap; }
-.settings-row.upload-target select { width: 218px; flex-basis: 218px; text-overflow: ellipsis; }
-.settings-row.upload-target strong { white-space: normal; flex-shrink: 1; }
 .upload-target-note { margin: 6px 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
-@media (max-width: 680px) {
-  .settings-row.upload-target { flex-direction: column; align-items: stretch; gap: 8px; }
-  .settings-row.upload-target select { width: 100%; max-width: 100%; flex-basis: auto; }
-}
-.settings-row select { width: 180px; min-width: 0; max-width: 65%; flex: 0 1 180px; }
 .settings-content .power-setting { border-top: 0; border-bottom: 1px solid var(--line); padding: 12px 0; margin: 0; }
 .settings-block { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .settings-block:last-child { border-bottom: 0; }
@@ -4198,9 +4040,6 @@ button.project-task-card:hover, button.project-task-card:focus-visible { backgro
   .settings-dialog .account-center-nav { gap: 3px; padding: 8px; }
   .settings-dialog .account-center-nav button { flex-direction:column; justify-content:center; gap:4px; min-height:48px; padding:5px 2px; font-size: 12px; }
   .settings-dialog .account-center-nav button svg { flex: none; width: 15px; }
-  .settings-row select { max-width: 65%; }
-  .settings-profile-main { align-items: flex-start; gap: 13px; }
-  .account-avatar-row-main { flex-wrap: wrap; gap: 10px; }
 }
 
 /* One compact non-chat header baseline from rail to detail, regardless of page. */
@@ -5101,15 +4940,172 @@ button.structured-task-link:hover { background:var(--hover); }
 .pai-engine-entry > span { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .pai-engine-entry small { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pai-engine-entry small, .pai-engine-entry svg { color: var(--muted); }
-.profile-page > .pai-engine-entry {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 14px 20px;
-  margin-bottom: 20px;
-}
-.settings-content > .pai-engine-entry { border-bottom: 1px solid var(--line); }
 .pai-engine-entry:hover { background: var(--hover); }
 .pai-engine-dialog { --dialog-width: 760px; height: min(860px, calc(100dvh - 24px)); }
 .pai-engine-dialog > .modal-body { padding: 0; flex: 1; min-height: 0; }
 .pai-engine-dialog > .modal-footer:empty { display: none; }
 .pai-engine-dialog .node-detail-scroll { padding: 0 clamp(16px, 3vw, 28px) 24px; }
+
+/* Inset groups, confined to Me, personal settings and Account Center. */
+.profile-canvas {
+  --profile-bg: light-dark(#f3f4f7, #0d0f13);
+  --profile-card: light-dark(#fff, #181b22);
+  --profile-track: light-dark(#ecedf2, #232731);
+  --profile-separator: light-dark(rgb(15 23 42 / 6.5%), rgb(255 255 255 / 6.5%));
+  --profile-danger: light-dark(#c84b4b, #e06c6c);
+  --profile-weak: light-dark(#828998, #929bad);
+  background: var(--profile-bg);
+}
+.profile-page.profile-canvas {
+  max-width: none;
+  padding: 6px max(15px, (100% - 520px) / 2) 24px;
+}
+.profile-page .profile-page-heading { margin-bottom: 8px; }
+.profile-page h1 { font-size: 18px; }
+.profile-card, .profile-canvas > .pai-engine-entry {
+  background: var(--profile-card);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
+}
+.profile-card + .profile-card, .profile-canvas > .pai-engine-entry { margin-top: 16px; }
+.profile-canvas > .pai-engine-entry { padding: 12px 15px; }
+.profile-canvas > .pai-engine-entry > svg:last-child { color: var(--profile-weak); display: block; flex: none; }
+.profile-canvas > .pai-engine-entry strong { font-size: 15px; font-weight: 550; }
+.profile-canvas .profile-label, .profile-dialog .account-content-heading h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--profile-weak);
+  margin: 16px 12px 6px;
+}
+.profile-identity, .account-name-row, .profile-nickname, .profile-item, .account-contact-toggle {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  min-width: 0;
+  width: 100%;
+  gap: 13px;
+  padding: 14px 15px;
+  color: var(--text);
+}
+.profile-card :is(.user-avatar, .user-avatar-trigger) {
+  width: 52px;
+  height: 52px;
+  font-size: 19px;
+  font-weight: 600;
+  border: 0;
+  box-shadow: none;
+  flex: none;
+}
+.profile-card .user-avatar:not(.has-image) { background: var(--accent); color: white; }
+.profile-name { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.profile-name > * { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.profile-name strong { font-size: 17px; font-weight: 600; }
+.profile-name small { font-size: 12.5px; color: var(--muted); }
+.profile-storage {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 15px;
+  border-top: 1px solid var(--profile-separator);
+  padding: 12px 0 13px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.profile-progress { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: var(--profile-track); }
+.profile-progress > div { height: 100%; border-radius: inherit; background: var(--accent); }
+.profile-progress.warning > div { background: var(--amber); }
+.profile-progress.full > div { background: var(--danger); }
+.profile-item, .account-contact-toggle {
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 15px;
+  font-size: 14.5px;
+  position: relative;
+  border-radius: 0;
+}
+.profile-item > svg:first-child { color: var(--muted); flex: 0 0 20px; width: 20px; height: 20px; stroke-width: 1.6; }
+.profile-item > strong { font-weight: 450; margin-right: auto; }
+.profile-item > svg:last-child, .profile-identity > svg, .profile-nickname > svg, .account-contact-toggle > svg {
+  color: var(--profile-weak);
+  flex: none;
+  margin-left: auto;
+}
+.profile-item + .profile-item::before, .account-contact-toggle::before, .account-token + .account-token::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 15px;
+  height: 1px;
+  background: var(--profile-separator);
+}
+.profile-item + .profile-item::before { left: 47px; }
+.profile-canvas .profile-item select {
+  min-height: 44px;
+  width: auto;
+  max-width: 52%;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 20px;
+  border: 0;
+  box-shadow: none;
+  background-color: transparent;
+  background-position: right center;
+  font-size: 13.5px;
+  color: var(--muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.profile-item select option { background: var(--profile-card); }
+/* Fixed popovers are positioned against the viewport, so the dialog must
+   not create a containing block using transforms or backdrop filters. */
+.modal.profile-dialog[open] { animation: none; backdrop-filter: none; }
+.profile-dialog { --dialog-width: 560px; height: fit-content; }
+.profile-item.profile-card { border-radius: 16px; }
+.profile-dialog > .modal-body { flex: auto; overflow: auto; }
+.profile-dialog > .modal-title { border: none; }
+.profile-dialog .account-center-content { padding: 0 20px 20px; }
+.profile-dialog .profile-nickname { flex: 1; min-height: 54px; padding: 0; border-radius: 10px; }
+.account-name-row :is(.user-avatar, .user-avatar-trigger) { width: 54px; height: 54px; }
+.account-name-row .user-avatar-trigger { border-radius: 10px; }
+.profile-avatar { display: contents; }
+.account-name-row { flex-wrap: wrap; }
+.account-name-row .user-avatar-error { order: 1; width: 100%; margin: 0; }
+.profile-avatar .user-avatar-trigger-badge {
+  box-shadow: none;
+  width: 21px;
+  height: 21px;
+  border: 2.5px solid var(--profile-card);
+  background: var(--profile-track);
+  color: var(--text);
+}
+.profile-avatar-menu { width: max-content; min-width: 166px; max-width: calc(100vw - 16px); }
+.profile-avatar-menu button { display: flex; gap: 10px; align-items: center; padding: 0 12px; width: 100%; min-height: 44px; border-radius: 8px; }
+.profile-avatar-menu button:hover { background: var(--hover); }
+.account-contact-toggle { gap: 6px; }
+.account-contact-toggle > span:first-child { flex: none; margin-right: auto; }
+.account-contact-toggle > svg { margin: 0; }
+.account-contact-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.profile-contact-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
+.profile-verified { flex: 0 0 6px; height: 6px; border-radius: 50%; background: light-dark(#16a34a, #4ade80); }
+.account-contact .account-row-actions { justify-content: flex-end; padding-inline: 15px; }
+.account-contact .account-row-actions button { min-height: 44px; min-width: 44px; padding: 0 10px; }
+.profile-dialog .account-content-heading { margin: 8px 12px 0; }
+.profile-dialog .account-content-heading h3 { margin: 0; }
+.profile-dialog .account-content-heading button { min-width: 44px; min-height: 44px; color: var(--accent-text); font-size: 13px; font-weight: 550; }
+.profile-dialog .account-empty { min-height: 76px; font-size: 13px; }
+.account-token-list { gap: 0; }
+.account-token { position: relative; background: transparent; padding: 10px 15px 14px; border-radius: 0; }
+.account-token-heading button { min-width: 44px; min-height: 44px; }
+.account-delete-row button, .profile-signout button { min-height: 48px; width: 100%; font-size: 14px; color: var(--profile-danger); }
+.profile-signout { margin-top: 16px; }
+.profile-signout button svg { display: none; }
+.profile-canvas :is(.profile-identity, .profile-nickname, .account-contact-toggle, button.profile-item, .pai-engine-entry, .profile-signout button, .account-delete-row button):hover { background: light-dark(#f9fafd, #1f232c); }
+@media (max-width: 600px) {
+  .profile-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
+  .profile-dialog .account-center-content { padding: 0 15px 20px; }
+  .profile-dialog > .modal-title { padding: 6px 15px; }
+  .profile-canvas .profile-item select { max-width: 45%; }
+}

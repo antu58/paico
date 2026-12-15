@@ -1522,54 +1522,23 @@ struct ProfileView: View {
     @State private var logout = false
     @State private var accountSheet = false
 
-    private var displayName: String {
-        let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
-        return name.isEmpty ? p.text("账号", "Account") : name
-    }
-    private var displayEmail: String {
-        state.identityProfile.map { $0.email ?? $0.phone ?? "" } ?? state.workspace.account?.email ?? state.session?.email ?? ""
-    }
-    private var initialLetter: String {
-        let base = !displayName.isEmpty ? displayName : displayEmail
-        return String(base.prefix(1)).uppercased()
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Account section
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("账号", "Account"))
-                        SkiffGroupedCard {
-                            if UIDevice.current.userInterfaceIdiom == .pad {
-                                Button { accountSheet = true } label: { accountCardRow }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("skiff-account-center")
-                            } else {
-                                NavigationLink(value: ProfileRoute.account) { accountCardRow }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("skiff-account-center")
-                            }
-                            SkiffHairlineDivider()
-                            UserAvatarActionControls(identifierPrefix: "skiff-me-avatar")
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                            if let cloud = state.workspace.nodes.first(where: \.isCloud), let usage = cloud.storageUsageLabel(p) {
-                                SkiffHairlineDivider()
-                                PersonalCloudStorage(node: cloud, usage: usage)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                            }
+                VStack(alignment: .leading, spacing: 16) {
+                    ProfileCard {
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            Button { accountSheet = true } label: { ProfileIdentityRow() }
+                        } else {
+                            NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
                         }
                     }
-
                     PaiEngineCard()
 
                     // Extensions section
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("扩展", "Extensions"))
-                        SkiffGroupedCard {
+                        SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
+                        ProfileGroup {
                             NavigationLink(value: ProfileRoute.projects) {
                                 SkiffSurfaceRow(title: Area.projects.label(p), chevron: true, leading: {
                                     Area.projects.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
@@ -1577,7 +1546,7 @@ struct ProfileView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-profile-projects")
-                            SkiffHairlineDivider()
+                            ProfileSeparator(inset: 47)
                             NavigationLink(value: ProfileRoute.skills) {
                                 SkiffSurfaceRow(title: Area.skills.label(p), chevron: true, leading: {
                                     Area.skills.icon.image(size: 17)
@@ -1589,7 +1558,7 @@ struct ProfileView: View {
                             .accessibilityIdentifier("skiff-profile-skills")
 
                             if UIDevice.current.userInterfaceIdiom == .phone || size == .compact {
-                                SkiffHairlineDivider()
+                                ProfileSeparator(inset: 47)
                                 NavigationLink(value: ProfileRoute.schedules) {
                                     SkiffSurfaceRow(title: Area.schedules.label(p), chevron: true, leading: {
                                         Area.schedules.icon.image(size: 17)
@@ -1606,14 +1575,14 @@ struct ProfileView: View {
 
                     // Preferences section
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("偏好设置", "Preferences"))
+                        SkiffSectionHeader(p.text("偏好设置", "Preferences")).padding(.horizontal, 10)
                         PreferenceRows()
                     }
 
                     // About section
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("关于", "About"))
-                        SkiffGroupedCard {
+                        SkiffSectionHeader(p.text("关于", "About")).padding(.horizontal, 10)
+                        ProfileGroup {
                             NavigationLink(value: ProfileRoute.privacy) {
                                 SkiffSurfaceRow(title: p.text("隐私政策", "Privacy Policy"), chevron: true, leading: {
                                     Image(systemName: "hand.raised")
@@ -1624,7 +1593,7 @@ struct ProfileView: View {
                             }
                             .buttonStyle(.plain)
 
-                            SkiffHairlineDivider()
+                            ProfileSeparator(inset: 47)
                             AppVersionRow()
                         }
                     }
@@ -1632,11 +1601,15 @@ struct ProfileView: View {
                     // Sign out
                     Button { logout = true } label: {
                         Text(state.preview ? p.text("退出预览", "Exit preview") : p.text("退出登录", "Sign out"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(ProfileStyle.danger)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16))
                     }
-                    .buttonStyle(SkiffDangerButtonStyle(fullWidth: true, solid: false))
+                    .buttonStyle(.plain)
                     .disabled(state.busy)
                 }
-                .padding(16)
+                .padding(.horizontal, 15).padding(.vertical, 8)
             }
         }
         .navigationTitle(p.text("我的", "Me"))
@@ -1650,7 +1623,7 @@ struct ProfileView: View {
                 }
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .background(ProfileStyle.canvas.ignoresSafeArea())
         .navigationDestination(for: ProfileRoute.self) { route in
             Group {
                 switch route {
@@ -1673,37 +1646,117 @@ struct ProfileView: View {
         }
     }
 
-    private var accountCardRow: some View {
-        HStack(spacing: 12) {
-            UserAvatarView(
-                size: 42,
-                fallbackInitial: initialLetter.isEmpty ? "S" : initialLetter,
-                identifierPrefix: "skiff-me-avatar"
-            )
+}
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(displayName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.ink)
-                    .lineLimit(1)
-                if !displayEmail.isEmpty {
-                    Text(displayEmail)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
+enum ProfileStyle {
+    static let canvas = SkiffTheme.adaptive(dark: 0x0D0F13, light: 0xF3F4F7)
+    static let card = SkiffTheme.adaptive(dark: 0x181B22, light: 0xFFFFFF)
+    static let subtle = SkiffTheme.adaptive(dark: 0x232731, light: 0xECEDF2)
+    static let separator = SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A).opacity(0.065)
+    static let verified = SkiffTheme.adaptive(dark: 0x4ADE80, light: 0x16A34A)
+    static let danger = SkiffTheme.adaptive(dark: 0xE06C6C, light: 0xC84B4B)
+
+    static func name(_ nickname: String?, contact: String) -> String {
+        let name = nickname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? String(contact.prefix { $0 != "@" }) : name
+    }
+}
+
+struct ProfileGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ProfileStyle.card)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+struct ProfileSeparator: View {
+    var inset: CGFloat = 15
+    var body: some View {
+        ProfileStyle.separator.frame(height: 1).padding(.leading, inset).accessibilityHidden(true)
+    }
+}
+
+private struct ProfileCard<Link: View>: View {
+    @EnvironmentObject private var state: AppState
+    @ViewBuilder let link: () -> Link
+
+    var body: some View {
+        ProfileGroup {
+            link().buttonStyle(.plain).accessibilityIdentifier("skiff-account-center")
+            if let cloud = state.workspace.nodes.first(where: \.isCloud) {
+                ProfileStorage(node: cloud)
+            }
+        }
+    }
+}
+
+struct ProfileStorage: View {
+    @EnvironmentObject private var p: Preferences
+    let node: Node
+    var body: some View {
+        if let usage = node.storageUsageLabel(p) {
+            VStack(spacing: 8) {
+                HStack {
+                    Text(p.text("个人云空间", "Personal Cloud Space"))
+                    Spacer(minLength: 4)
+                    if let used = node.storage_used_bytes, let quota = node.storage_quota_bytes {
+                        let format = ByteCountFormatStyle(style: .binary).locale(p.locale)
+                        Text(used.formatted(format) + " / " + quota.formatted(format)).monospacedDigit()
+                    } else {
+                        Text(usage).monospacedDigit()
+                    }
+                }
+                .font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
+                if let fraction = node.personalStorageFraction {
+                    GeometryReader { proxy in
+                        Capsule().fill(ProfileStyle.subtle).overlay(alignment: .leading) {
+                            Capsule().fill(fraction >= 1 ? SkiffTheme.danger : fraction >= 0.85 ? SkiffTheme.amber : SkiffTheme.accent)
+                                .frame(width: max(0, min(1, fraction)) * proxy.size.width)
+                        }
+                    }.frame(height: 4)
                 }
             }
-            Spacer(minLength: 8)
-            Text(p.text("账号中心", "Account center"))
-                .font(.system(size: 12.5))
-                .foregroundStyle(SkiffTheme.muted)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(SkiffTheme.weak)
+            .padding(.vertical, 12)
+            .overlay(alignment: .top) { ProfileStyle.separator.frame(height: 1) }
+            .padding(.horizontal, 15)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+    }
+}
+
+private struct ProfileIdentityRow: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        let contact = state.identityProfile?.email ?? state.identityProfile?.phone ?? state.workspace.account?.email ?? state.session?.email ?? ""
+        let name = ProfileStyle.name(state.identityProfile?.name ?? state.workspace.account?.name,
+                                     contact: contact.isEmpty ? state.workspace.account?.subject ?? "" : contact)
+        HStack(spacing: 13) {
+            UserAvatarView(size: 52, fallbackInitial: String(name.prefix(1)).uppercased(), identifierPrefix: "skiff-me-avatar", profileStyle: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.system(size: 17, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
+                if !contact.isEmpty {
+                    Text(contact).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
+                }
+            }.lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+        }
+        .padding(.horizontal, 15).padding(.vertical, 14)
         .contentShape(Rectangle())
+        .accessibilityHint(p.text("账号中心", "Account center"))
+        .task(id: state.workspace.account?.user_id) {
+            // Workspace snapshots may only carry an ID. Load the same identity as Account Center.
+            guard !state.preview, let userID = state.workspace.account?.user_id,
+                  let data = try? await state.identityRequest("/api/me"),
+                  !Task.isCancelled, state.workspace.account?.user_id == userID,
+                  let person = try? JSONDecoder().decode(IdentityPerson.self, from: data) else { return }
+            state.accountUpdated(person)
+        }
     }
 }
 
@@ -1815,7 +1868,7 @@ private struct PreferenceRows: View {
     }
 
     var body: some View {
-        SkiffGroupedCard {
+        ProfileGroup {
             Menu { LanguagePicker() } label: {
                 SkiffSurfaceRow(title: p.text("语言", "Language"), leading: {
                     Image(systemName: "globe")
@@ -1835,7 +1888,7 @@ private struct PreferenceRows: View {
             }
             .buttonStyle(.plain)
 
-            SkiffHairlineDivider()
+            ProfileSeparator(inset: 47)
             Menu { AppearancePicker() } label: {
                 SkiffSurfaceRow(title: p.text("外观", "Appearance"), leading: {
                     Image(systemName: "circle.lefthalf.filled")
@@ -1854,7 +1907,7 @@ private struct PreferenceRows: View {
                 })
             }
             .buttonStyle(.plain)
-            SkiffHairlineDivider()
+            ProfileSeparator(inset: 47)
             UploadTargetSetting()
         }
     }
@@ -1884,20 +1937,18 @@ private struct UploadTargetSetting: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(SkiffTheme.muted)
                         .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(p.text("文件默认保存位置", "Default Save Location"))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
-                        Text(selected == DeviceFileRef.cloud ? cloud : current.map(title) ?? p.text("设备不可用", "Device unavailable"))
-                            .font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
-                    }
-                    Spacer(minLength: 4)
+                    Text(p.text("文件默认保存位置", "Default Save Location"))
+                        .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                    Spacer(minLength: 0)
+                    Text(selected == DeviceFileRef.cloud ? cloud : current.map(title) ?? p.text("设备不可用", "Device unavailable"))
+                        .font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
                     if saving { ProgressView().controlSize(.mini) }
                     else {
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.weak)
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 48)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1963,7 +2014,7 @@ private struct PaiEngineCard: View {
     }
 
     var body: some View {
-        SkiffGroupedCard {
+        ProfileGroup {
             NavigationLink {
                 if let node {
                     NodeDetail(node: node)
@@ -1993,27 +2044,19 @@ struct TabletSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    SkiffGroupedCard {
-                        NavigationLink {
-                            AccountCenterView()
-                        } label: {
-                            SkiffSurfaceRow(title: state.identityProfile?.name ?? state.workspace.account?.name ?? p.text("账号", "Account"),
-                                            subtitle: state.workspace.nodes.first(where: \.isCloud)?.storageUsageLabel(p),
-                                            chevron: true, leading: {
-                                Image(systemName: "person.crop.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                            })
-                        }.buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 16) {
+                    ProfileCard {
+                        NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
                     }
                     PaiEngineCard()
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("通用", "General"))
+                        SkiffSectionHeader(p.text("通用", "General")).padding(.horizontal, 10)
                         PreferenceRows()
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("关于", "About"))
-                        SkiffGroupedCard {
+                        SkiffSectionHeader(p.text("关于", "About")).padding(.horizontal, 10)
+                        ProfileGroup {
                             NavigationLink {
                                 PrivacyPolicyView()
                             } label: {
@@ -2026,7 +2069,7 @@ struct TabletSettingsView: View {
                             }
                             .buttonStyle(.plain)
 
-                            SkiffHairlineDivider()
+                            ProfileSeparator(inset: 47)
                             AppVersionRow()
                         }
                     }
@@ -2036,6 +2079,7 @@ struct TabletSettingsView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .background(ProfileStyle.canvas.ignoresSafeArea())
         .navigationTitle(p.text("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

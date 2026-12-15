@@ -23,11 +23,30 @@ const profile:AccountProfile={id:user.user_id,name:user.name,email:user.email,em
 const row=(name:string):PersonalToken=>({id:"pat",name,token_prefix:"prefix",admin_enabled:false,status:"active"});
 
 describe("embedded account center",()=>{
+  it("falls back to the email prefix and edits the nickname without opening avatar actions", async()=>{
+    const updated = vi.fn();
+    const request = vi.fn(async(path:string, method="GET", body?:object)=>{
+      if(path.endsWith("personal-access-tokens"))return {personal_access_tokens:[]};
+      if(method==="PATCH")return {...profile,...body};
+      return {...profile,name:"  ",email_verified:false,phone:undefined,phone_verified:false};
+    });
+    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
+    expect(top().querySelector(".profile-nickname strong")?.textContent).toBe("test");
+    expect(top().querySelectorAll(".profile-verified")).toHaveLength(0);
+    expect(top().textContent).toContain("Unverified");
+    expect(top().textContent).toContain("Not linked");
+    await act(async()=>top().querySelector<HTMLButtonElement>(".profile-nickname")!.click());
+    await fill(top().querySelector("input")!,"New name");
+    await click("Save");
+    expect(updated).toHaveBeenLastCalledWith({...profile,name:"New name"});
+    expect(top().querySelector(".profile-nickname strong")?.textContent).toBe("New name");
+  });
   it("expands just one mobile contact and routes unlink to its verification step",async()=>{
-    const request=vi.fn(async()=>profile) as AccountRequest;
-    await act(async()=>root.render(<AccountCenter mobile account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request}/>));
+    const request=vi.fn(async(path:string)=>path==="/api/me" ? profile : {personal_access_tokens:[]}) as AccountRequest;
+    await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request}/>));
     const rows=top().querySelectorAll<HTMLButtonElement>(".account-contact-toggle");
     expect(rows).toHaveLength(2);
+    expect(top().querySelectorAll('[aria-label="Verified"]')).toHaveLength(2);
     expect(top().textContent).not.toContain("Unlink");
     await act(async()=>rows[0].click());
     await act(async()=>rows[1].click());
@@ -35,7 +54,7 @@ describe("embedded account center",()=>{
     await click("Unlink");
     expect(top().textContent).toContain("Unlink Phone");
     expect(top().textContent).toContain(profile.phone);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
   });
   it("replays a PAT creation after 428 and reveals the token only once",async()=>{
     let recent=false,tokens:PersonalToken[]=[];
@@ -52,8 +71,7 @@ describe("embedded account center",()=>{
       throw Error("Unexpected "+path);
     });
     await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
-    await click("Personal access tokens");
-    await click("Create token");
+    await click("+ Create");
     await fill(top().querySelector("input")!,"CLI");
     await act(async()=>top().querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
     expect(top().textContent).toContain("Verify your identity");
@@ -70,6 +88,7 @@ describe("embedded account center",()=>{
     let current={...profile};
     const request=vi.fn(async(path:string,_method="GET",body?:object)=>{
       if(path==="/api/me")return current;
+      if(path.endsWith("personal-access-tokens"))return {personal_access_tokens:[]};
       if(path.endsWith("contact-changes")){expect(body).toEqual({action:"bind",contact_type:"email",verification_contact:"email"});return {id:"change",identifier:"t***@example.test",retry_after:60};}
       if(path.endsWith("verify-existing")){expect(body).toEqual({verification_code:"111111"});return {};}
       if(path.endsWith("target-code")){expect(body).toEqual({identifier:"new@example.test"});return {identifier:"n***@example.test",retry_after:60};}
@@ -77,7 +96,8 @@ describe("embedded account center",()=>{
       throw Error(path);
     });
     await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} updated={updated} request={request as AccountRequest}/>));
-    await click("更换",top().querySelectorAll(".account-detail-row")[1]);
+    await act(async()=>top().querySelector<HTMLButtonElement>(".account-contact-toggle")!.click());
+    await click("更换");
     await click("发送验证码");
     await fill(top().querySelector("input")!,"111111");await click("验证身份");
     await fill(top().querySelector("input[type=email]")!,"new@example.test");await click("发送验证码");
@@ -90,6 +110,7 @@ describe("embedded account center",()=>{
     const deleted=vi.fn(async()=>{});
     const request=vi.fn(async(path:string,_method="GET",body?:object)=>{
       if(path==="/api/me")return profile;
+      if(path.endsWith("personal-access-tokens"))return {personal_access_tokens:[]};
       if(path.endsWith("verification-codes")){expect(body).toEqual({identifier:user.email,confirmation});return {identifier:"t***@example.test"};}
       expect(body).toEqual({identifier:user.email,confirmation,verification_code:"123456"});return {};
     });
@@ -122,7 +143,6 @@ it("replays a PAT revocation only after validating recent authentication",async(
     throw Error(path);
   });
   await act(async()=>root.render(<AccountCenter account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
-  await click("Personal access tokens");
   await click("Revoke token CLI");expect(top().textContent).toContain("Apps using this token");
   await click("Revoke");expect(top().textContent).toContain("Verify your identity");
   await fill(top().querySelector("input")!,"123456");await click("Verify and continue");

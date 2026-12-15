@@ -6,6 +6,11 @@ import android.content.Context
 import android.os.PersistableBundle
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -51,7 +56,6 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
     val patPath = "/api/me/personal-access-tokens"
     var profile by remember { mutableStateOf<JsonObject?>(null) }
     var tokens by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var tab by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf<String?>(null) }
@@ -88,94 +92,70 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
         } else { finishPat(result); reloadTokens() }
     }
     LaunchedEffect(Unit) { run { reload() } }
-    Column(Modifier.fillMaxSize().background(linear.canvas).testTag("account-center")) {
-        PageTopBar(model, model.t("账号中心", "Account center"), back = close, bell = false)
-        LinearUnderlineTabs(
-            tabs = listOf(model.t("个人信息", "Personal information"), model.t("个人访问令牌", "Personal access tokens")),
-            selectedIndex = tab,
-            onSelect = { tab = it },
-            horizontalPadding = 16.dp
-        )
+    LaunchedEffect(profile) { profile?.let(model::updateProfileIdentity) }
+    Column(Modifier.fillMaxSize().background(ProfileStyle.canvas).testTag("account-center")) {
+        PageTopBar(model, model.t("账号中心", "Account center"), back = close, bell = false, containerColor = ProfileStyle.canvas)
         if (busy) LinearProgressBar()
         Column(
-            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 15.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (error.isNotBlank()) Text(error, color = linear.danger, style = MaterialTheme.typography.bodySmall)
             if (profile == null) {
                 if (!busy) LinearSecondaryButton(onClick = { run { reload() } }) { Text(model.t("重试", "Retry")) }
-            } else if (tab == 0) {
-                val info = profile!!
-                Panel {
-                    Heading(model.t("个人信息", "Personal information"))
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        UserAvatar(
-                            model = model,
-                            size = 48.dp,
-                            fallbackInitial = info.str("name").firstOrNull()?.uppercase(),
-                            tagPrefix = "account-avatar"
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                model.t("头像", "Avatar"),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = linear.ink
-                            )
-                            UserAvatarActionButtons(model, tagPrefix = "account-avatar")
-                        }
-                    }
-                    HorizontalDivider(color = linear.border)
-                    AccountRow(model.t("昵称", "Nickname"), info.str("name")) {
-                        LinearTextButton(onClick = { nickname = info.str("name") }) { Text(model.t("修改", "Edit")) }
-                    }
-                    for ((type, label) in listOf("email" to model.t("邮箱", "Email"), "phone" to model.t("手机号", "Phone"))) {
-                        HorizontalDivider(color = linear.border)
-                        val verified = info.str("${type}_verified") == "true"
-                        AccountRow(label, info.str(type).ifBlank { model.t("未绑定", "Not linked") }) {
-                            if (verified) LinearStatus(model.t("已验证", "Verified"), color = linear.success)
-                            LinearTextButton(onClick = { contact = type to false }, modifier = Modifier.heightIn(min = 48.dp).testTag("account-edit-$type")) {
-                                Text(if (info.str(type).isBlank()) model.t("添加", "Add") else model.t("更换", "Change"))
-                            }
-                        }
-                        if (verified && info.str("email_verified") == "true" && info.str("phone_verified") == "true") {
-                            LinearTextButton(onClick = { contact = type to true }, modifier = Modifier.heightIn(min = 48.dp).testTag("account-unlink-$type")) {
-                                Text(model.t("解绑", "Unlink"), color = linear.danger)
-                            }
-                        }
-                    }
-                }
-                Panel {
-                    LinearTextButton(
-                        onClick = { deleting = true }, enabled = !busy,
-                        colors = ButtonDefaults.textButtonColors(contentColor = linear.danger)
-                    ) { Text(model.t("注销账号", "Delete account")) }
-                }
             } else {
-                Panel {
-                    Heading(model.t("个人访问令牌", "Personal access tokens")) {
-                        LinearPrimaryButton(
-                            onClick = { creating = true }, enabled = !busy,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("account-create-token"),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) { Text(model.t("创建", "Create"), style = MaterialTheme.typography.bodySmall) }
-                    }
-                    if (tokens.isEmpty()) SectionEmptyState(model.t("暂无令牌", "No tokens"))
-                    tokens.forEach { item ->
-                        HorizontalDivider(color = linear.border)
-                        AccountRow(
-                            item.str("name"),
-                            item.str("token_prefix") + " · " + item.str("expires_at").take(10).ifBlank { model.t("长期", "No expiry") }
-                        ) {
-                            if (item.str("status") == "expired") LinearStatus(model.t("已过期", "Expired"))
-                            LinearTextButton(
-                                onClick = { revoking = item }, enabled = !busy,
-                                colors = ButtonDefaults.textButtonColors(contentColor = linear.danger)
-                            ) { Text(model.t("撤销", "Revoke")) }
+                val info = profile!!
+                ProfileCard {
+                    val name = info.str("name").trim().ifBlank { info.str("email").substringBefore('@').ifBlank { info.str("phone") } }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                        AccountAvatarMenu(model, name)
+                        Row(Modifier.weight(1f).heightIn(min = 54.dp).testTag("account-nickname")
+                            .clickable { nickname = info.str("name") }, verticalAlignment = Alignment.CenterVertically) {
+                            ProfileName(name, model.t("昵称 · 点击修改", "Nickname · Tap to edit"), Modifier.weight(1f))
+                            LinearChevronRight(color = linear.secondary, size = 14.dp)
                         }
+                    }
+                    if (model.userAvatarError.isNotBlank()) {
+                        Text(model.userAvatarError, Modifier.testTag("account-avatar-error").padding(horizontal = 15.dp, vertical = 8.dp),
+                            color = linear.danger, style = MaterialTheme.typography.bodySmall)
+                    }
+                    for (type in listOf("email", "phone")) {
+                        ProfileDivider()
+                        ProfileContact(model, info, type) { contact = type to it }
+                    }
+                }
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(model.t("个人访问令牌", "Personal access tokens"), Modifier.weight(1f),
+                            color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+                        LinearTextButton(onClick = { creating = true }, enabled = !busy,
+                            colors = ButtonDefaults.textButtonColors(contentColor = linear.link),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("account-create-token")) {
+                            Text(model.t("+ 创建", "+ Create"))
+                        }
+                    }
+                    ProfileCard {
+                        if (tokens.isEmpty()) Box(Modifier.fillMaxWidth().heightIn(min = 76.dp), contentAlignment = Alignment.Center) {
+                            Text(model.t("暂无访问令牌", "No access tokens"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        tokens.forEachIndexed { index, item ->
+                            if (index > 0) ProfileDivider()
+                            AccountRow(item.str("name"),
+                                item.str("token_prefix") + " · " + item.str("expires_at").take(10).ifBlank { model.t("长期", "No expiry") }) {
+                                if (item.str("status") == "expired") Text(model.t("已过期", "Expired"), color = linear.secondary)
+                                LinearTextButton(onClick = { revoking = item }, enabled = !busy,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = ProfileStyle.danger)) {
+                                    Text(model.t("撤销", "Revoke"))
+                                }
+                            }
+                        }
+                    }
+                }
+                ProfileCard {
+                    LinearTextButton(onClick = { deleting = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = ProfileStyle.danger)) {
+                        Text(model.t("注销账号", "Delete account"))
                     }
                 }
             }
@@ -312,8 +292,41 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
 }
 
 @Composable
+private fun ProfileContact(model: AppModel, info: JsonObject, type: String, edit: (Boolean) -> Unit) {
+    val label = if (type == "email") model.t("邮箱", "Email") else model.t("手机号", "Phone")
+    val value = info.str(type)
+    val verified = value.isNotBlank() && info.str("${type}_verified") == "true"
+    val canUnlink = verified && info.str("email_verified") == "true" && info.str("phone_verified") == "true"
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("account-edit-$type")
+            .clickable { if (canUnlink) expanded = true else edit(false) }.padding(horizontal = 15.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (verified) {
+                    val status = model.t("已验证", "Verified")
+                    Box(Modifier.size(6.dp).background(ProfileStyle.verified, CircleShape).semantics { contentDescription = status })
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(when {
+                    verified -> value
+                    value.isBlank() -> model.t("未绑定", "Not linked")
+                    else -> model.t("未验证", "Unverified")
+                }, color = linear.secondary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            LinearChevronRight(color = linear.secondary, size = 14.dp)
+        }
+        LinearDropdownMenu(expanded, { expanded = false }) {
+            LinearDropdownItem(model.t("更换", "Change"), { expanded = false; edit(false) }, Modifier.testTag("account-change-$type"))
+            LinearDropdownItem(model.t("解绑", "Unlink"), { expanded = false; edit(true) }, Modifier.testTag("account-unlink-$type"), danger = true)
+        }
+    }
+}
+
+@Composable
 private fun AccountRow(title: String, value: String, actions: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = linear.ink)
             Text(value, style = MaterialTheme.typography.bodySmall, color = linear.secondary)

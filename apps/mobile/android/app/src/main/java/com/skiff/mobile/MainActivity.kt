@@ -318,10 +318,11 @@ internal fun ReportDetailVisibility(detail: Boolean) {
 @Composable
 internal fun PageTopBar(
     model: AppModel, title: String, back: (() -> Unit)? = null,
-    bell: Boolean = back == null, actions: @Composable RowScope.() -> Unit = {}
+    bell: Boolean = back == null, containerColor: Color = linear.canvas, actions: @Composable RowScope.() -> Unit = {}
 ) {
     LinearTopBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        containerColor = containerColor,
         windowInsets = WindowInsets(0, 0, 0, 0),
         navigationIcon = { if (back != null) LinearIconAction("‹", model.t("返回", "Back"), back) },
         actions = {
@@ -1017,33 +1018,20 @@ internal fun BrandIcon(modifier: Modifier) {
 }
 
 @Composable
-private fun DisplayControls(model: AppModel) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val paired = maxWidth >= 440.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            maxItemsInEachRow = if (paired) 2 else 1
-        ) {
-            Box(Modifier.weight(1f)) {
-                Choice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage)
-            }
-            Box(Modifier.weight(1f)) { AppearanceChoice(model) }
+private fun ProfilePreferences(model: AppModel, title: String) {
+    ProfileCard(title) {
+        ProfileChoice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage) {
+            LanguageGlyph(size = 18.dp)
         }
-    }
-}
-
-@Composable
-private fun AppearanceChoice(model: AppModel) {
-    Choice(
-        model.t("主题", "Appearance"), model.display.appearance,
-        listOf(
+        ProfileDivider(icon = true)
+        ProfileChoice(model.t("外观", "Appearance"), model.display.appearance, listOf(
             Appearance.system to model.t("跟随系统", "System"),
             Appearance.light to model.t("浅色", "Light"),
             Appearance.dark to model.t("深色", "Dark")
-        ),
-        model::changeAppearance
-    )
+        ), model::changeAppearance) { AppearanceGlyph() }
+        ProfileDivider(icon = true)
+        UploadTargetSetting(model)
+    }
 }
 
 @Composable
@@ -1051,11 +1039,11 @@ private fun MeEntry(model: AppModel, title: String, page: Page) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
             .testTag("me-entry-${page.name}").clickable { model.page = page }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 15.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PageGlyph(page, size = 18.dp, tint = linear.secondary)
+        PageGlyph(page, size = 20.dp, tint = linear.secondary)
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
@@ -1143,6 +1131,8 @@ private fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
     var engineOpen by rememberSaveable { mutableStateOf(false) }
+    var accountOpen by rememberSaveable { mutableStateOf(false) }
+    if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
         if (engineOpen) { engineOpen = false; return }
@@ -1160,10 +1150,10 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             tonalElevation = 0.dp
         ) {
             if (engineOpen) NodeScreen(model, wide = false) { engineOpen = false }
-            else Column(Modifier.fillMaxWidth()) {
+            else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
                 LinearTopBar(
                     title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
-                    containerColor = linear.floating,
+                    containerColor = if (privacy) linear.floating else ProfileStyle.canvas,
                     navigationIcon = {
                         if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
                         else LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
@@ -1175,26 +1165,21 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                 ) {
                     if (privacy) PrivacyPolicyContent(model)
                     else {
-                        Text(model.workspace.account?.email.orEmpty().ifBlank { model.t("账号", "Account") },
-                            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        PaiEngineEntry(model) { engineOpen = true }
-                        HorizontalDivider(color = linear.floatingDivider)
-                        Text(model.t("通用", "General"), color = linear.ink, style = MaterialTheme.typography.titleSmall)
-                        DisplayControls(model)
-                        UploadTargetSetting(model)
-                        HorizontalDivider(color = linear.floatingDivider)
-                        Text(model.t("关于", "About"), color = linear.ink, style = MaterialTheme.typography.titleSmall)
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(LinearTokens.md)
-                                .clickable { page = TabletSettingsPage.Privacy }
-                                .testTag("tablet-settings-privacy")
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(pageTitle(model, Page.Privacy), Modifier.weight(1f), color = linear.ink)
-                            LinearChevronRight(color = linear.secondary, size = 14.dp)
+                        ProfileHero(model) { accountOpen = true }
+                        ProfileCard { PaiEngineEntry(model) { engineOpen = true } }
+                        ProfilePreferences(model, model.t("通用", "General"))
+                        ProfileCard(model.t("关于", "About")) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
+                                .testTag("tablet-settings-privacy").padding(horizontal = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                PageGlyph(Page.Privacy, size = 20.dp, tint = linear.secondary)
+                                Spacer(Modifier.width(12.dp))
+                                Text(pageTitle(model, Page.Privacy), Modifier.weight(1f), color = linear.ink)
+                                LinearChevronRight(color = linear.secondary, size = 14.dp)
+                            }
+                            ProfileDivider(icon = true)
+                            AppVersionRow(model)
                         }
-                        AppVersionRow(model)
                     }
                 }
             }
@@ -1204,9 +1189,17 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
 
 @Composable
 private fun AppVersionRow(model: AppModel) {
-    Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 15.dp), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        Text(model.t("版本", "Version"), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+        val tint = linear.secondary
+        Canvas(Modifier.size(20.dp)) {
+            val u = size.width / 20
+            drawCircle(tint, 8*u, style = Stroke(1.5f*u))
+            drawCircle(tint, u, Offset(10*u, 6.5f*u))
+            drawLine(tint, Offset(10*u, 10*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(model.t("版本", "Version"), Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
         Text(BuildConfig.VERSION_NAME, color = linear.secondary, style = LinearTokens.mono)
     }
 }
@@ -1221,17 +1214,17 @@ internal fun UploadTargetSetting(model: AppModel) {
     val selected = if (id == CLOUD_UPLOAD_TARGET) cloud else nodes.find { it.node_id == id }?.let(::label)
         ?: model.t("设备不可用", "Device unavailable")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(model.t("文件默认保存位置", "Default Save Location"), color = linear.ink,
-            style = MaterialTheme.typography.bodyMedium)
         Box {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
-                .background(if (linear.dark) linear.panel else linear.canvas)
-                .border(1.dp, linear.border, LinearTokens.md)
-                .clickable(enabled = !model.busy) { expanded = true }.testTag("upload-target-picker")
-                .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(selected, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-                LinearChevronDown()
+            ProfileOption(model.t("文件默认保存位置", "Default Save Location"), selected,
+                Modifier.clickable(enabled = !model.busy) { expanded = true }.testTag("upload-target-picker")) {
+                val tint = linear.secondary
+                Canvas(Modifier.size(18.dp)) {
+                    val u = size.width / 18
+                    fun line(x: Int, y: Int, endX: Int, endY: Int) =
+                        drawLine(tint, Offset(x*u, y*u), Offset(endX*u, endY*u), 1.5f*u, StrokeCap.Round)
+                    line(2, 11, 2, 16); line(2, 16, 16, 16); line(16, 16, 16, 11)
+                    line(9, 2, 9, 12); line(5, 6, 9, 2); line(9, 2, 13, 6)
+                }
             }
             LinearDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 (listOf(CLOUD_UPLOAD_TARGET to cloud) + nodes.map { it.node_id to label(it) }).forEach { (target, name) ->
@@ -1254,7 +1247,8 @@ private fun PaiEngineEntry(model: AppModel, open: () -> Unit) {
     val summary = if (setup != null) listOfNotNull(active, signedIn).joinToString(" · ")
         else model.workspace.nodes.firstOrNull { it.isCloud }?.engines.orEmpty()
             .joinToString(" / ") { CloudEngine.from(it)?.title ?: it }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pai-engine").clickable(onClick = open),
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pai-engine").clickable(onClick = open)
+        .padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val tint = linear.secondary
         Canvas(Modifier.size(20.dp)) {
@@ -1292,80 +1286,38 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
     }
     if (accountOpen) AccountCenter(model, true) { accountOpen = false }
     var logout by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        PageTopBar(model, pageTitle(model, Page.Me))
+    Column(Modifier.fillMaxSize().background(ProfileStyle.canvas)) {
+        PageTopBar(model, pageTitle(model, Page.Me), containerColor = ProfileStyle.canvas)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 560.dp).fillMaxHeight().fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 15.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Panel {
-                    Row(
-                        Modifier.fillMaxWidth().clip(LinearTokens.md)
-                            .testTag("me-identity").clickable { accountOpen = true }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        UserAvatar(
-                            model = model,
-                            size = 44.dp,
-                            tagPrefix = "me-avatar"
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                model.workspace.account?.email.orEmpty(),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            Text(model.t("账号中心", "Account center"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-                        }
-                        LinearChevronRight(color = linear.secondary, size = 14.dp)
-                    }
-                    HorizontalDivider(color = linear.border)
-                    UserAvatarActionButtons(model, tagPrefix = "me-avatar")
-                    val cloudNode = model.workspace.nodes.firstOrNull { it.isCloud }
-                    if (cloudNode != null) HorizontalDivider(color = linear.border)
-                    cloudNode?.let { CloudStorageUsage(model, it) }
-                }
-                Panel { PaiEngineEntry(model) { engineOpen = true } }
-                Panel {
-                    Heading(model.t("扩展", "Extensions"))
+                ProfileHero(model) { accountOpen = true }
+                ProfileCard { PaiEngineEntry(model) { engineOpen = true } }
+                ProfileCard(model.t("扩展", "Extensions")) {
                     if (!wide) {
                         MeEntry(model, pageTitle(model, Page.Projects), Page.Projects)
-                        HorizontalDivider(color = linear.border)
+                        ProfileDivider(icon = true)
                     }
                     MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                     if (!wide) {
-                        HorizontalDivider(color = linear.border)
+                        ProfileDivider(icon = true)
                         MeEntry(model, pageTitle(model, Page.Schedules), Page.Schedules)
-
                     }
                 }
-                if (!wide) Panel {
-                    Heading(model.t("偏好设置", "Preferences"))
-                    DisplayControls(model)
-                    HorizontalDivider(color = linear.border)
-                    UploadTargetSetting(model)
-                }
-                Panel {
-                    Heading(model.t("关于与合规", "About"))
+                if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences"))
+                ProfileCard(model.t("关于", "About")) {
                     MeEntry(model, pageTitle(model, Page.Privacy), Page.Privacy)
-                    HorizontalDivider(color = linear.border)
+                    ProfileDivider(icon = true)
                     AppVersionRow(model)
                 }
-                Surface(
-                    shape = LinearTokens.lg,
-                    border = BorderStroke(1.dp, linear.danger.copy(alpha = 0.25f)),
-                    color = linear.panel,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ProfileCard {
                     LinearTextButton(
                         onClick = { logout = true }, enabled = !model.busy,
-                        modifier = Modifier.fillMaxWidth().height(44.dp).testTag("me-signout"),
-                        colors = ButtonDefaults.textButtonColors(contentColor = linear.danger)
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("me-signout"),
+                        colors = ButtonDefaults.textButtonColors(contentColor = ProfileStyle.danger)
                     ) {
                         Text(if (model.preview) model.t("退出预览", "Exit preview") else model.t("退出登录", "Sign out"))
                     }

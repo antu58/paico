@@ -69,6 +69,53 @@ class UserAvatarUiTest {
         }
     }
 
+    @Test fun profileCardsAndAvatarMenu() {
+        val prepared = encodePreparedAvatarBitmap(sampleAvatarBitmap())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var model: AppModel
+            scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
+            compose.waitUntil(10_000) { !model.loading && !model.busy }
+            compose.runOnIdle {
+                model.changeLanguage(Language.zh)
+                model.enterPreview(PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed))
+            }
+            compose.waitUntil(10_000) { model.preview && model.workspace.cloudSetup != null && !model.busy }
+            compose.runOnIdle {
+                model.page = Page.Me
+                model.uploadUserAvatarBytes(prepared.bytes, prepared.mimeType, prepared.filename)
+            }
+            compose.waitUntil(5_000) { !model.userAvatarBusy && model.workspace.profile?.hasCustomAvatar == true }
+            compose.waitUntil(8_000) { compose.onAllNodesWithText("头像已更新").fetchSemanticsNodes().isEmpty() }
+            kotlinx.coroutines.runBlocking {
+                check(model.preview)
+                model.accountRequest("/api/reauth", "POST", json("verification_code" to "123456"))
+                model.accountRequest("/api/me/personal-access-tokens/preview-token", "DELETE")
+            }
+            fun tag(name: String) = compose.onNodeWithTag(name)
+            for (theme in listOf(Appearance.light, Appearance.dark)) {
+                compose.runOnIdle { model.changeAppearance(theme) }
+                tag("me-identity").performScrollTo()
+                tag("pai-engine").assertIsDisplayed()
+                tag("me-avatar-change").assertDoesNotExist()
+                capture("android-${theme.name}-me")
+                tag("me-signout").performScrollTo()
+                capture("android-${theme.name}-preferences")
+                tag("me-identity").performScrollTo().performClick()
+                tag("account-nickname").assertIsDisplayed()
+                tag("account-edit-email").assertIsDisplayed()
+                tag("account-edit-phone").assertIsDisplayed()
+                compose.onNodeWithText("暂无访问令牌").assertIsDisplayed()
+                capture("android-${theme.name}-account")
+                tag("account-avatar-menu").performClick()
+                tag("account-avatar-change").assertIsDisplayed()
+                tag("account-avatar-reset").assertIsDisplayed()
+                capture("android-${theme.name}-menu")
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithContentDescription("返回").performClick()
+            }
+        }
+    }
+
     @Test fun userAvatarPreviewUploadResetCacheAndScreenshots() {
         val context = instrumentation.targetContext
         check(BuildConfig.UI_TEST_STORAGE && context.packageName == EXPECTED_UI_TEST_APP_ID)
@@ -86,7 +133,7 @@ class UserAvatarUiTest {
                 model.page = Page.Me
             }
             compose.onNodeWithTag("me-avatar-default", useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithTag("me-avatar-change").assertIsDisplayed()
+            compose.onNodeWithTag("me-avatar-change").assertDoesNotExist()
             compose.onNodeWithTag("me-avatar-reset").assertDoesNotExist()
             capture("android-me-zh-light-default")
 
@@ -98,7 +145,7 @@ class UserAvatarUiTest {
             val sha = requireNotNull(model.workspace.profile?.avatar_sha256)
             assertTrue(model.userAvatarCache.avatarFile("preview", sha).isFile)
             compose.onNodeWithTag("me-avatar-custom", useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithTag("me-avatar-reset").assertIsDisplayed()
+            compose.onNodeWithTag("me-avatar-reset").assertDoesNotExist()
             capture("android-me-zh-light-custom")
 
             // 3. Dark theme (Chinese) on Me page (and tablet rail + menu if wide)
@@ -126,8 +173,8 @@ class UserAvatarUiTest {
                 model.changeLanguage(Language.en)
                 model.changeAppearance(Appearance.light)
             }
-            compose.onNodeWithText("Change avatar").assertIsDisplayed()
-            compose.onNodeWithText("Reset to default").assertIsDisplayed()
+            compose.onNodeWithText("Change avatar").assertDoesNotExist()
+            compose.onNodeWithText("Reset to default").assertDoesNotExist()
             capture("android-me-en-light-custom")
 
             // 5. Open Account Center -> custom avatar and actions shown in Dark + English
@@ -139,6 +186,7 @@ class UserAvatarUiTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("account-avatar-custom", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("account-avatar-menu").performClick()
             compose.onNodeWithTag("account-avatar-change").assertIsDisplayed()
             compose.onNodeWithTag("account-avatar-reset").assertIsDisplayed()
             capture("android-account-en-dark-custom")
@@ -149,7 +197,7 @@ class UserAvatarUiTest {
                 model.changeAppearance(Appearance.light)
             }
             compose.onNodeWithText("更换头像").assertIsDisplayed()
-            compose.onNodeWithText("恢复默认").assertIsDisplayed()
+            compose.onNodeWithText("恢复默认头像").assertIsDisplayed()
             capture("android-account-zh-light-custom")
 
             // 7. Reset to default from Account Center -> reverts UI and cleans cached disk file

@@ -152,7 +152,9 @@ class NodeScreenUiTest {
                 compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
                 compose.runOnIdle { model.page = Page.Me }
                 compose.onNodeWithTag("storage-breakdown").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText(if (english) "Free " else "闲置 ", substring = true).assertIsDisplayed()
+                compose.onNodeWithTag("storage-breakdown")
+                    .assert(hasAnyDescendant(hasText(if (english) "Personal Cloud Space" else "个人云空间")))
+                compose.onNodeWithTag("storage-breakdown").assert(hasAnyDescendant(hasText(" / ", substring = true)))
                 captureUxScreenshot("profile-cloud-storage-${language.name}")
             }
         }

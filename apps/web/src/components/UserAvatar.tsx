@@ -1,6 +1,7 @@
 import { useToast } from "./Toast";
 import { useEffect, useRef, useState } from "react";
-import { Camera, Loader2 } from "lucide-react";
+import { Popover } from "./overlays";
+import { Camera, Loader2, ImagePlus, RotateCcw } from "lucide-react";
 import type { Lang } from "../preferences";
 import type { UserProfile } from "../api/models";
 import {
@@ -101,21 +102,17 @@ export function UserAvatar({
 export function UserAvatarEditor({
   lang,
   name,
-  email,
   profile,
   avatarUrl,
   offline = false,
-  variant = "card",
   onUpload,
   onDelete,
 }: {
   lang: Lang;
   name: string;
-  email?: string;
   profile?: UserProfile | null;
   avatarUrl?: string | null;
   offline?: boolean;
-  variant?: "card" | "row";
   onUpload: (file: File) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
@@ -164,81 +161,26 @@ export function UserAvatarEditor({
     inputRef.current?.click();
   };
 
-  const avatarTrigger = (
-    <button
-      type="button"
-      className={"user-avatar-trigger" + (busy ? " is-busy" : "")}
-      aria-label={t("更换头像", "Change avatar")}
-      title={t("更换头像", "Change avatar")}
-      disabled={disabled}
-      onClick={pickFile}
-    >
-      <UserAvatar avatarUrl={avatarUrl} fallback={fallback} className="xl" />
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const label = t("头像", "Avatar");
+  return <div className="profile-avatar">
+    <input ref={inputRef} type="file" accept={USER_AVATAR_ACCEPT} className="user-avatar-file-input"
+      aria-label={t("选择头像图片", "Choose avatar image")} tabIndex={-1} onChange={e=>void handleFileChange(e)}/>
+    <button type="button" ref={anchor} className={busy ? "user-avatar-trigger is-busy" : "user-avatar-trigger"} aria-expanded={open} disabled={disabled}
+      aria-label={busy ? (busy==="upload" ? t("上传中…","Uploading…") : t("恢复中…","Resetting…")) : label}
+      onClick={()=>setOpen(!open)}>
+      <UserAvatar avatarUrl={avatarUrl} fallback={fallback} />
       <span className="user-avatar-trigger-badge" aria-hidden="true">
-        {busy ? <Loader2 size={14} className="user-avatar-spinner" /> : <Camera size={13} />}
+        {busy ? <Loader2 size={12} className="user-avatar-spinner"/> : <Camera size={11}/>}
       </span>
     </button>
-  );
-
-  const actions = (
-    <div className="user-avatar-actions">
-      <button
-        type="button"
-        className="secondary"
-        disabled={disabled}
-        onClick={pickFile}
-      >
-        {busy === "upload" ? t("上传中…", "Uploading…") : t("更换头像", "Change avatar")}
-      </button>
-      {hasCustomAvatar && (
-        <button
-          type="button"
-          className="text-button user-avatar-reset"
-          disabled={disabled}
-          onClick={() => void handleReset()}
-        >
-          {busy === "delete" ? t("恢复中…", "Resetting…") : t("恢复默认", "Reset to default")}
-        </button>
-      )}
-    </div>
-  );
-
-  return (
-    <div className={variant === "card" ? "settings-profile-card" : "account-detail-row account-avatar-row"}>
-      <input
-        ref={inputRef}
-        type="file"
-        accept={USER_AVATAR_ACCEPT}
-        className="user-avatar-file-input"
-        aria-label={t("选择头像图片", "Choose avatar image")}
-        tabIndex={-1}
-        onChange={e => void handleFileChange(e)}
-      />
-      {variant === "card" ? (
-        <>
-          <div className="settings-profile-main">
-            {avatarTrigger}
-            <div className="settings-profile-meta">
-              <strong>{name}</strong>
-              {email && <small>{email}</small>}
-              {actions}
-            </div>
-          </div>
-        </>
-      ) : (
-        <div className="account-avatar-row-inner">
-          <div className="account-avatar-row-main">
-            <div>
-              <strong>{t("头像", "Avatar")}</strong>
-            </div>
-            <div className="account-avatar-controls">
-              {avatarTrigger}
-              {actions}
-            </div>
-          </div>
-        </div>
-      )}
-      {validation && <p className="danger-text small user-avatar-error" role="alert">{validation}</p>}
-    </div>
-  );
+    {open && <Popover placement="below-start" anchor={anchor} close={()=>setOpen(false)} label={label} className="profile-avatar-menu">
+      <button type="button" onClick={()=>{setOpen(false);pickFile();}}><ImagePlus size={16}/>{t("更换头像","Change avatar")}</button>
+      {hasCustomAvatar && <button type="button" className="user-avatar-reset" onClick={()=>{setOpen(false);void handleReset();}}>
+        <RotateCcw size={16}/>{t("恢复默认头像","Reset to default")}
+      </button>}
+    </Popover>}
+    {validation && <p className="danger-text small user-avatar-error" role="alert">{validation}</p>}
+  </div>;
 }

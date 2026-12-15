@@ -29,8 +29,8 @@ internal class AccountMutations(private val request: AccountRequest) {
 }
 
 internal class PreviewAccountEndpoint {
-    private var profile = json("id" to "preview", "name" to "Skiff", "email" to "preview@skiff.test",
-        "email_verified" to true, "phone" to "+8613800000000", "phone_verified" to true)
+    private var profile = json("id" to "preview", "name" to "林峰", "email" to "linfeng@example.com",
+        "email_verified" to true, "phone" to "138****8820", "phone_verified" to true)
     private val tokens = mutableListOf(json("id" to "preview-token", "name" to "Development", "token_prefix" to "pat_demo",
         "status" to "active", "expires_at" to "2027-01-01"))
     private var recent = false

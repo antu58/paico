@@ -44,7 +44,7 @@ class DisplaySettingsUiTest {
                 compose.onNodeWithTag("nav-Me").performClick()
             }
 
-            val appearance = compose.onNodeWithText(if (en) "Appearance:" else "主题:", substring = true)
+            val appearance = compose.onNodeWithText(if (en) "Appearance" else "外观")
             if (!wide) appearance.performScrollTo()
             appearance.assertIsDisplayed()
             compose.onNodeWithText("App Icon", useUnmergedTree = true).assertDoesNotExist()
