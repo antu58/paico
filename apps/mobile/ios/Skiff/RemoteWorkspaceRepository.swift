@@ -349,9 +349,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
 
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, status: String?) async throws {
+    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
         let expectedSession = state.session
-        let result = try await state.repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary, status: status)
+        let result = try await state.repository.updateTask(taskID, title: cleanTitle, summary: cleanSummary, description: description, status: status)
         try state.applyRemoteTask(result.task, expectedSession: expectedSession, expectedID: taskID)
     }
 

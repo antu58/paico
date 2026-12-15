@@ -22,7 +22,7 @@ async function audit(page, platform, theme, app) {
     await page.waitForTimeout(350);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (app && process.platform === "darwin") {
-      assert.equal((await page.locator(".workspace-titlebar").innerText()).trim(),"派派协作");
+      assert.equal((await page.locator(".workspace-titlebar").innerText()).trim().split("\n")[0],"派派协作");
       const id = await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getMediaSourceId().split(":")[1]);
       try {
         assert.match(id, /^[1-9]\d*$/);
@@ -41,6 +41,14 @@ async function audit(page, platform, theme, app) {
     const personal = {id:"personal",code:"T-011",project_id:null,title:"确认本周会议安排",description:"",summary:"",status:"needs-you",
       created_at:new Date().toISOString(),updated_at:new Date().toISOString(),activities:[]};
     state.tasks.unshift(personal);
+    const chat=state.sessions.find(s=>s.session_id==="session-workspace-stage2");
+    const task=state.tasks.find(t=>t.id==="task-preview-release");
+    const msg={role:"assistant",message_id:"review-run",created_at:task.created_at,content:"正在核对导航布局和深浅主题。",worker_ids:["worker-stage2"],workers:[{id:"worker-stage2",status:"running"}]};
+    chat.messages.splice(1,0,msg);
+    chat.workers=msg.workers;
+    task.activities[0].message_id=msg.message_id;
+    task.activities.unshift({...task.activities[0],id:"first-pass",status:"succeeded",summary:"桌面端已完成检查，导航和分组显示正常。",action_title:"首轮布局检查"});
+    state.projects.find(p=>p.project_id===task.project_id).tasks=state.tasks.filter(t=>t.project_id===task.project_id);
     state.closed_project_tasks.push({...personal,id:"canceled",code:"T-012",title:"整理旧版发布说明",status:"canceled",closed_at:personal.created_at});
     state.task_code_next = 13;
     const base = state.projects.find(p=>p.project_id==="project-notes");
@@ -65,9 +73,27 @@ async function audit(page, platform, theme, app) {
   await list.locator(".task-project").first().click();
   await page.locator(".project-drawer").waitFor();
   await page.keyboard.press("Escape");
-  await list.locator('[data-task-id="personal"] .structured-task-link').click();
-  await page.locator("dialog.modal select").waitFor();
-  await page.keyboard.press("Escape");
+  const row=list.locator('[data-task-id="task-preview-release"]');
+  assert.equal(await row.locator(".project-activity-list,.project-task-description").count(),0);
+  await row.locator(".structured-task-link").click();
+  const timeline=page.locator(".task-timeline");
+  await timeline.getByText("节点完成").waitFor();
+  assert.equal(await timeline.locator("li:first-child button").count(),0);
+  await shot("timeline");
+  await timeline.locator("button").nth(1).click();
+  await page.locator("#message-review-run").waitFor();
+  await page.locator(".running-bookmark").first().click();
+  const linked=page.locator(".running-worker-row button.running-session-text").filter({hasText:"T-001"});
+  await linked.waitFor();
+  await shot("running");
+  await linked.click();
+  await timeline.waitFor();
+  await shot("drawer");
+  await timeline.locator("button").nth(1).click();
+  await page.locator("#message-review-run.search-message-highlight").waitFor();
+  await shot("source");
+  assert.equal(await page.locator(".task-detail").count(),0);
+  await button(nav,"任务").click();
   for (const [scene,label] of [["doing","进行中"],["todo","待办"],["backlog","待规划"],["done","已完成"],["canceled","已取消"]]) {
     await button(list,label).click();
     await list.locator(".structured-task").first().waitFor();
@@ -84,7 +110,7 @@ async function audit(page, platform, theme, app) {
   await list.locator(".structured-task").filter({hasText:"核对周报"}).locator(".task-project").waitFor();
   if(phone) {
     await button(nav,"我的").click();
-    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["项目","技能","定时任务","通知中心"]);
+    assert.deepEqual(await page.locator(".profile-link").allTextContents(),["项目","技能","定时任务"]);
     await shot("me");
     await button(page.locator(".profile-page"),"项目").click();
   } else await button(nav,"项目").click();
@@ -114,6 +140,8 @@ async function audit(page, platform, theme, app) {
       await assertDesktopUserData(app,profile.userData);
       const page = await app.firstWindow();
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1440,900));
+      if (await page.evaluate(()=>innerWidth!==1440||innerHeight!==900)) await page.setViewportSize({width:1440,height:900});
+      await page.waitForFunction(()=>innerWidth===1440&&innerHeight===900);
       await audit(page,"electron",theme,app);
     } finally { await app?.close(); profile.cleanup(); }
   }

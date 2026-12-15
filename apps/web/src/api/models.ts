@@ -240,6 +240,7 @@ export type ProjectGroup = GroupInput & {group_id:string;manager_bot_id?:string|
 export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;can_associate?:boolean;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
+  task_id?:string|null;
   worker_id: string;
   node_id?: string;
   bot_id: string;
@@ -291,7 +292,7 @@ export type ProjectActiveTask = {
 };
 export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
 export type ProjectActivity = {
-  id:string; activity_type:"device_run"|"collaboration"|"needs_you"; status:string; summary:string;
+  id:string; message_id?:string|null; action_title?:string|null; activity_type:"device_run"|"collaboration"|"needs_you"; status:string; summary:string;
   project_id?:string|null; task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; bot_id?:string|null; session_id?:string|null;
   node_id?:string|null; node_name?:string|null; node_alias?:string|null;
   target_bot_id?:string|null; target_bot_name?:string|null; updated_at:string;
@@ -455,7 +456,7 @@ export type Action =
   | { type:"task.create"; project_id:string|null; status?:"todo"|"planned"; title:string; description:string }
   | { type:"task.start"|"task.complete"|"task.cancel"; task_id:string }
   | { type:"task.reopen"; task_id:string; summary?:string }
-  | { type:"task.edit"; task_id:string; patch:{title:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
+  | { type:"task.edit"; task_id:string; patch:{title:string;description?:string;summary:string;status?:TaskStatus} | {project_id:string|null} }
   | { type: "project.delete"; project_id: string }
   | {type:"group.bootstrap";data:GroupInput}
   | Required<DecisionRef> & {type:"worker.decision";session_id:string;worker_id:string;question_id:string;option_id:string;custom_input?:string}

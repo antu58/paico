@@ -91,7 +91,7 @@ async function audit(page, width, lang, theme) {
   await nav(t("我的","Me"));
   const rows = loc(".profile-card button");
   await check("me",rows);
-  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["账号中心","设置","项目","技能","定时任务","通知中心","退出登录"]:["Account Center","Settings","Projects","Skills","Schedules","Notifications","Sign out"]);
+  assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["账号中心","设置","项目","技能","定时任务","退出登录"]:["Account Center","Settings","Projects","Skills","Schedules","Sign out"]);
   assert(result.targets.me.every(box => box.h===48));
   await shot("me",".profile-page,.profile-card");
   await rows.first().tap();
@@ -161,7 +161,7 @@ async function audit(page, width, lang, theme) {
   await check("tasks.filter",loc(".task-filters button"));
   await check("tasks.project",loc(".workspace-tasks .task-project"));
   await check("tasks.more",loc(".workspace-tasks .task-more"));
-  await check("tasks.start",loc(".workspace-tasks .task-start"));
+  await check("tasks.detail",loc(".workspace-tasks .structured-task-link"));
   await loc(".workspace-tasks .task-more").first().tap();
   await check("tasks.action",loc(".task-action-menu button"));
   await shot("actions",bounds);

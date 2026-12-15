@@ -388,13 +388,14 @@ extension PreviewRepository {
             }
         }
 
-        let runActivity = ProjectActivity(
+        var runActivity = ProjectActivity(
             id: "worker-stage2-run", activity_type: "device_run", status: "running",
             summary: t("检查导航和响应式布局", "Review navigation and responsive layouts"),
             project_id: "preview-independent", task_id: "task-preview-release",
             bot_id: botID, session_id: sharedSessionID,
             node_id: "preview-mac", node_name: macName, node_alias: macAlias, updated_at: at
         )
+        runActivity.message_id = "workspace-stage2-request"
         let collabActivity = ProjectActivity(
             id: "activity-stage2-review", activity_type: "collaboration", status: "running",
             summary: t("正在复核交付范围", "Reviewing release scope"),
