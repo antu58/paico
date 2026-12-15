@@ -400,9 +400,12 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 			return
 		}
 		// Publish the failed original message before sending the HTTP response.
-		reason := ""
-		if failureClass(err) == approvalExpired {
-			reason = approvalExpired.reason()
+		var reason, code string
+		switch failureClass(err) {
+		case approvalExpired:
+			reason, code = approvalExpired.reason(), approvalExpiredCode
+		case cliAuthRequired:
+			reason, code = cliAuthRequired.reason(), cliAuthRequiredCode
 		}
 		a.finishPlainChat(p, key, turn, "", "", false, reason)
 		completed = true
@@ -410,7 +413,7 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 			return
 		}
 		if reason != "" {
-			jsonOut(w, http.StatusConflict, map[string]any{"error": reason, "code": approvalExpiredCode, "session_id": key, "message_id": messageID})
+			jsonOut(w, http.StatusConflict, map[string]any{"error": reason, "code": code, "session_id": key, "message_id": messageID})
 			return
 		}
 		if quota, ok := err.(quotaExceeded); ok {

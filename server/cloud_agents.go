@@ -71,9 +71,12 @@ func (e sessionEngineUnavailable) Error() string {
 	return "当前平台默认对话智能体暂不可用，请稍后重试或联系管理员"
 }
 
-// Only platform readiness errors are safe to surface verbatim in persisted
+// Only fixed readiness errors are safe to surface verbatim in persisted
 // queue failures. Never publish arbitrary runtime diagnostics.
 func chatFailureReason(err error, fallback string) string {
+	if failureClass(err) == cliAuthRequired {
+		return cliAuthRequired.reason()
+	}
 	if unavailable, ok := err.(sessionEngineUnavailable); ok {
 		return unavailable.Error()
 	}

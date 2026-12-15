@@ -57,23 +57,37 @@ test("exited orphans are reaped while the CLI is still active",{timeout:4000},as
   child.kill("SIGTERM");await closed;gone(pids);
 });
 
-test("externalChat timeout waits for the entire CLI tree and leaves no zombies",{timeout:6000},async t=>{
+for(const engine of ["codex","agy"])test("externalChat drains the entire tree on "+(engine==="agy"?"Agy auth wait":"Codex timeout"),{timeout:6000},async t=>{
   const dir=await mkdtemp("/tmp/turn-"),agents=join(dir,"agents");
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const ensureDescendant=async(...parts)=>{const path=join(...parts);await mkdir(path,{recursive:true});return path};
   await ensureDescendant(agents,"home");await ensureDescendant(agents,"bin");
-  await symlink(probe,join(agents,"bin","codex"));
+  await symlink(probe,join(agents,"bin",engine));
   process.env.CLOUD_AGENTS_DIR=agents;
-  const timeout=assert.rejects(externalChat({engine:"codex",permission:"plain_chat",skills:[],message:"test"},{},{
-    dir,root:dir,images:[],timeout:700,ensureDescendant,checkedWrite:writeFile,skillFiles:async()=>[],
+  const auth=engine==="agy",logs=[];
+  if(auth){
+    await ensureDescendant(agents,"home",".gemini");
+    await writeFile(join(agents,"home",".gemini/oauth_creds.json"),JSON.stringify({refresh_token:"fixture-login"}));
+    t.mock.method(console,"error",line=>logs.push(JSON.parse(line)));
+  }
+  const start=Date.now();
+  const stopped=assert.rejects(externalChat({engine,permission:"plain_chat",skills:[],message:"test"},{},{
+    dir,root:dir,images:[],timeout:auth?5000:700,ensureDescendant,checkedWrite:writeFile,skillFiles:async()=>[],
     checkAbort(){},checkQuota(){},mcpToolNames:[],setMCPRedactor(){},
-  }),{publicCode:"model_timeout"});
+  }),{publicCode:auth?"cli_auth_required":"model_timeout"});
   let manifest;
   for(let i=0;i<50&&!manifest;i++){
     await delay(10);
     manifest=await readFile(join(dir,"ext-home/tree"),"utf8").catch(()=>null);
   }
-  await timeout;
+  await stopped;
+  if(auth){
+    assert.ok(Date.now()-start<3500);
+    assert.equal(logs.length,1);assert.equal(logs[0].class,"cli_auth_required");
+    assert.equal(logs[0].signal,"SIGTERM");assert.equal(logs[0].exit_code,null);
+    assert.doesNotMatch(JSON.stringify(logs),/private|fixture|https?:|diagnostic/);
+  }
+  assert.ok(!existsSync(join(dir,"ext-home")));
   assert.ok(manifest);gone(JSON.parse(manifest));
   for(const pid of (await readdir("/proc")).filter(s=>/^\d+$/.test(s))){
     const status=await readFile(`/proc/${pid}/status`,"utf8").catch(()=>"");

@@ -561,6 +561,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 	var p actor
 	var session, turn string
 	var reason string
+	var category modelFailure
 	var reply chatModelReply
 	succeeded := false
 	var deferred bool
@@ -582,7 +583,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		}
 		// The outcome and notification use a new context even after a timeout.
 		for {
-			if d.persistOutcome(j, p, session, turn, reply, succeeded, reason) {
+			if d.persistOutcome(j, p, session, turn, reply, succeeded, reason, category) {
 				break
 			}
 			// Do not release the slot while a durable running marker is
@@ -649,7 +650,8 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 	}
 	reply, err = d.execute(ctx, s, p, session, turn, messageID, name, persona, target, externalID)
 	if err != nil {
-		reason = truncate(err.Error(), 500)
+		category = failureClass(err)
+		reason = chatFailureReason(err, truncate(err.Error(), 500))
 		return
 	}
 	if strings.TrimSpace(reply.Text) == "" {
@@ -663,7 +665,7 @@ func scheduleFailureOperation(s scheduledTask) asyncOperation {
 	return asyncOperation{kind: "schedule.failed", resourceType: "schedule", resourceID: s.ID, resourceName: textPreview(s.Content, 60), retryAction: "schedule.run", retryPayload: map[string]string{"schedule_id": s.ID}}
 }
 
-func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, turn string, reply chatModelReply, success bool, reason string) (ok bool) {
+func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, turn string, reply chatModelReply, success bool, reason string, category modelFailure) (ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
 			log.Printf("schedule outcome persistence failed: %T", v)
@@ -676,7 +678,7 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 		userLock(ctx, t, j.task.UserID)
 		notificationLock(ctx, t, j.task.UserID)
 		if session != "" && turn != "" {
-			stored := finishPlainChatMessageTx(ctx, t, p, session, turn, replyID, reply, success)
+			stored := finishPlainChatMessageTx(ctx, t, p, session, turn, replyID, reply, success, chatFailureReason(category, ""))
 			if stored {
 				streamStatus = "completed"
 			} else if success {
@@ -717,7 +719,9 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 			if reason == "" {
 				reason = "Execution failed"
 			}
-			if failures >= 3 {
+			// A one-off retry cannot renew the login. Preserve the manual
+			// retry action; recurring tasks keep their regular cadence.
+			if failures >= 3 || s.Kind == "once" && category == cliAuthRequired {
 				status = "paused"
 				enabled = false
 				next = nil

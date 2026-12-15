@@ -533,7 +533,7 @@ const server=http.createServer(async(req,res)=>{
   } catch(error) {
     if(conversation){
       const category=error.quota?"quota_exceeded":error.name==="TimeoutError"?"model_timeout":
-        ["storage_busy","storage_unavailable","model_timeout","empty_reply","session_unavailable","chat_canceled","chat_external_failed","approval_expired"].includes(error.publicCode)?error.publicCode:"runtime_failed";
+        ["storage_busy","storage_unavailable","model_timeout","empty_reply","session_unavailable","chat_canceled","chat_external_failed","cli_auth_required","approval_expired"].includes(error.publicCode)?error.publicCode:"runtime_failed";
       console.error(JSON.stringify({event:"chat_failure",class:category,correlation_id:control?.correlationID??randomUUID(),elapsed_ms:Date.now()-started,attempt:1}));
     }
     if(res.destroyed)return;

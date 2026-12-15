@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, mkdir, writeFile, symlink, lstat, readFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { LoginManager, recommend, probeUser, userLocation, personalAgent, personalEnv } from "./user-cli.mjs";
+import { currentAgyAccount, LoginManager, recommend, probeUser, userLocation, personalAgent, personalEnv } from "./user-cli.mjs";
 import { argumentsFor } from "./external-cli.mjs";
 
 const alice="a".repeat(32),bob="b".repeat(32);
@@ -224,6 +224,56 @@ test("Agy rechecks status but reuses only the current owner's versioned models",
  await scan();
  assert.equal(await scans(),"m");
 });
+test("Agy unified revalidates login, account, pair and refreshed bytes before dispatch",async t=>{
+ const {env,call}=await setupAgy(t);
+ const {home}=await userLocation(alice,"agy",env);
+ const main=".gemini/antigravity-cli/antigravity-oauth-token-unified";
+ const marker=join(home,main+"-session");
+ await mkdir(join(home,".gemini/antigravity-cli"),{recursive:true});
+ const body=value=>JSON.stringify({token:{access_token:"private-"+value}});
+ await writeFile(join(env.CLOUD_AGENTS_DIR,"bin/agy"),`#!${process.execPath}
+ const fs=require("fs"),file=${JSON.stringify(main)};
+ const read=()=>JSON.parse(fs.readFileSync(file)).token.access_token;
+ if(process.argv[2]==="--version"){console.log("agy 1.5.31");process.exit(0)}
+ if(process.argv[3]==="--status"){
+   if(fs.existsSync("expired"))process.exit(1);
+   process.exit(0);
+ }
+ if(process.argv[2]!=="models")process.exit(1);
+ fs.appendFileSync("scans","m");
+ const old=read();
+ if(old==="private-old")fs.writeFileSync(file,${JSON.stringify(body("new"))});
+ console.log(JSON.stringify({models:[old==="private-new"?"gemini-new":"gemini-alt",old]}));
+ `);
+ const scan=()=>personalAgent(alice,"agy",env);
+ await writeFile(join(home,main),body("old"));
+ assert.equal((await scan()).agent.logged_in,false);
+ await writeFile(marker,"");
+ const fresh=await scan();
+ assert.equal(fresh.config.files.get(main),body("new"));
+ assert.equal(fresh.config.files.get(main+"-session"),"");
+ assert.equal(fresh.agent.default_model,"gemini-new");
+ assert.ok(!JSON.stringify(fresh.agent).includes("private"));
+ assert.equal(await currentAgyAccount(alice,fresh,env),true);
+ assert.equal((await scan()).agent.default_model,"gemini-new");
+ assert.equal(await readFile(join(home,"scans"),"utf8"),"mm");
+ await writeFile(join(home,main),body("alt"));
+ assert.equal(await currentAgyAccount(alice,fresh,env),false);
+ const switched=await scan();
+ assert.equal(switched.agent.default_model,"gemini-alt");
+ await writeFile(join(home,"expired"),"");
+ assert.equal((await scan()).agent.logged_in,false);
+ await rm(join(home,"expired"));await rm(marker);
+ assert.equal((await scan()).agent.logged_in,false);
+ assert.equal(await currentAgyAccount(alice,switched,env),false);
+ await writeFile(marker,"");await rm(join(home,main));
+ assert.equal((await scan()).agent.logged_in,false);
+ await writeFile(join(home,main),body("alt"));
+ const active=await scan();
+ const [deleted,current]=await Promise.all([call("DELETE","/accounts/"+alice+"/agy"),currentAgyAccount(alice,active,env)]);
+ assert.equal(deleted.deleted,true);assert.equal(current,false);
+});
+
 test("Agy model TTL is absolute and reinstalling the CLI invalidates identical version strings",async t=>{
  const {env}=await setupAgy(t);
  const {home}=await userLocation(alice,"agy",env);

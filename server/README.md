@@ -120,6 +120,8 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 运维台 `/operations/#skiff-cloud-agents-panel` 分别设置平台默认对话和执行目标。`platform_settings` 的 `platform_chat_defaults`、`platform_exec_defaults` 均保存 `{engine,model,thinking}`；无配置时须选择已就绪的 CLI。管理员保存后热更新，只有统一模式采用这些配置。
 
+Agy 对话缺少可交付的登录凭据或 CLI 等待交互授权时，Core 将 Runtime 的 `cli_auth_required` 映射为 HTTP 409 `CLI_AUTH_REQUIRED`。原消息记录重新登录提示，不自动重试。
+
 Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core 在当前对应探测目录存在且支持后缀档位时，将存量和提交的 `gemini-4-neon-high` 规范为 `gemini-4-neon` + `high`（显式指定的其他合法档位保持不变）；配置展示、后台目标解析和设备路由均使用规范化值，已有数据无需迁移。精确匹配仍上报原始 ID 的节点按原目录处理；非法模型/档位及权限校验保持独立。
 
 | 接口 | 契约 |

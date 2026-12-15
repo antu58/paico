@@ -40,6 +40,7 @@ int main(int argc, char **argv) {
         boundary(argv[2]);
         return 37;
     }
+    int agy = !strcmp(argv[1], "--output-format");
     /* Neither group signals nor a cooperative CLI can clean up this tree. */
     signal(SIGTERM, SIG_IGN);
     signal(SIGINT, SIG_IGN);
@@ -55,12 +56,17 @@ int main(int argc, char **argv) {
         if (grandchild == 0) {
             assert(setpgid(0, 0) == 0 && getpgrp() == getpid());
             int fd = STDOUT_FILENO;
-            if (!strcmp(argv[1], "exec")) {
+            if (agy || !strcmp(argv[1], "exec")) {
                 assert(chdir(getenv("HOME")) == 0);
                 fd = open("tree", O_WRONLY | O_CREAT | O_EXCL, 0600);
                 assert(fd >= 0);
             }
             assert(dprintf(fd, "[%d,%d,%d,%d]\n", wrapper, leader, child, getpid()) > 0);
+            if (agy) {
+                fputs("private fixture diagnostic\nWaiting for auth", stderr);
+                usleep(25000);
+                fputs("entication (timeout 60s) https://example.invalid/private", stderr);
+            }
             assert(write(ready[1], "x", 1) == 1);
             if (!strcmp(argv[1], "orphan")) return 0;
         } else if (!strcmp(argv[1], "orphan")) return 0;

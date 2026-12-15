@@ -23,6 +23,8 @@ const (
 	sessionUnavailable  modelFailure = "session_unavailable"
 	modelEmpty          modelFailure = "empty_reply"
 	runtimeUnavailable  modelFailure = "runtime_unavailable"
+	cliAuthRequired     modelFailure = "cli_auth_required"
+	cliAuthRequiredCode              = "CLI_AUTH_REQUIRED"
 	modelRejected       modelFailure = "model_rejected"
 	modelQuota          modelFailure = "quota_exceeded"
 )
@@ -33,7 +35,7 @@ func runtimeFailure(status int, body []byte) modelFailure {
 	switch e.Code {
 	case approvalExpiredCode, approvalExpired:
 		return approvalExpired
-	case storageBusy, storageUnavailable, modelTimeout, modelEmpty:
+	case cliAuthRequired, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
 		return e.Code
 	case "chat_canceled", "chat_engine_unavailable", "chat_session_unrecoverable", sessionUnavailable:
 		return sessionUnavailable
@@ -76,6 +78,8 @@ func (f modelFailure) retryable() bool {
 }
 func (f modelFailure) reason() string {
 	switch f {
+	case cliAuthRequired:
+		return "云端 Agy 登录已失效或未就绪，请重新登录后再试"
 	case approvalExpired:
 		return "审批已超时，请重新发起。"
 	case modelTimeout:

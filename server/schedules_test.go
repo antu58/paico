@@ -192,6 +192,9 @@ func TestSchedulesPostgres(t *testing.T) {
 				return chatModelReply{}, ctx.Err()
 			}
 		}
+		if s.Content == "auth required" {
+			return chatModelReply{}, cliAuthRequired
+		}
 		if s.Content == "fail" && failTurns.Load() {
 			return chatModelReply{}, errors.New("fixture model unavailable")
 		}
@@ -249,6 +252,13 @@ func TestSchedulesPostgres(t *testing.T) {
 	if completed.Enabled || completed.NextRunAt != nil || completed.LastRunStatus != "succeeded" {
 		t.Fatalf("one-off not completed: %+v", completed)
 	}
+	login := create(token, map[string]any{"schedule_kind": "once", "run_at": now.Add(time.Minute), "content": "auth required"})
+	run(p, login.ID, 202)
+	wait(func() bool { return get(p, login.ID).LastRunStatus == "failed" })
+	if s := get(p, login.ID); s.Enabled || s.NextRunAt != nil || s.LastError != cliAuthRequired.reason() || s.ConsecutiveFailures != 1 {
+		t.Fatal("one-off Agy login failure should require a manual retry")
+	}
+	tool(token, "delete_schedule", map[string]any{"schedule_id": login.ID}, 200)
 	extra := create(token, interval("slot released"))
 	tool(token, "delete_schedule", map[string]any{"schedule_id": extra.ID}, 200)
 	tool(token, "delete_schedule", map[string]any{"schedule_id": newTask.ID}, 200)

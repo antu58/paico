@@ -85,6 +85,8 @@ Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POS
 
 `auth_kind=cli_login` 的对话仅从 `<root>/<user_id>/<engine>/` 复制该用户对应的认证文件，在临时 HOME 运行；不使用平台密钥。云节点从同一卷单独复制。能力快照按目录和凭据摘要隔离，最长缓存 60 秒。引擎版本需支持上述非交互接口和文件登录态；没有可用目录时不允许提交偏好，授权过期后重新登录。
 
+Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。每次通过 `login --status` 核验统一登录，探测刷新凭据后重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
+
 ## 服务器对话引擎
 
 - 运行时镜像基于 Debian glibc（`node:24-bookworm-slim`），兼容依赖 glibc 的 Linux CLI，并内置 CA 证书和健康检查使用的 wget。

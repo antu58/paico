@@ -4,7 +4,7 @@ import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm,
 import http from "node:http";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { agentConfiguration, agentEnv, engines, probe, proxyEnv, resolveAgent, validModel } from "./cloud-agents.mjs";
+import { agentConfiguration, agentEnv, engines, hasAgyCredentials, probe, proxyEnv, resolveAgent, validModel } from "./cloud-agents.mjs";
 
 // No shell, PTY, provider selection, argv or arbitrary stdin from the client.
 // Gemini 0.73 gates manual OAuth on isInteractive(). --acp enables that
@@ -99,7 +99,27 @@ function cacheCatalog(home,entry){
   if(catalogs.size>=512)catalogs.delete(catalogs.keys().next().value);
   catalogs.set(home,entry);
 }
-async function scanAgent(user,engine,env,refresh,stage){
+async function snapshot(user,engine,location,executable,sourceEnv){
+  const {home}=location;
+  const info=await lstat(home);
+  const config=await agentConfiguration(engine,location,sourceEnv);
+  const binary=await lstat(executable.resolved);
+  const owner=[user,engine,info.dev,info.ino].join(":");
+  const key=createHash("sha256").update(JSON.stringify([owner,executable.resolved,binary.dev,binary.ino,binary.size,
+    binary.mtimeMs,binary.ctimeMs,config.unified,...config.files])).digest("hex");
+  return {owner,key,config};
+}
+// Staging may await quota, skills and history I/O after the account lock
+// was released. Fence dispatch against logout, account replacement or refresh.
+export function currentAgyAccount(user,account,env=process.env){
+  return serial(user+":agy",async()=>{
+    const location=await userLocation(user,"agy",env);
+    const executable=await resolveAgent("agy",location);
+    if(!executable||location.home!==account.location.home)return false;
+    return (await snapshot(user,"agy",location,executable,personalEnv(env))).key===account.key;
+  });
+}
+async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
   const location=stage||await userLocation(user,engine,env);
   const {home}=location;
   const cached=refresh?null:catalogs.get(home);
@@ -108,10 +128,7 @@ async function scanAgent(user,engine,env,refresh,stage){
   const executable=await resolveAgent(engine,location);
   if(!executable)return null;
   const sourceEnv=personalEnv(env);
-  const config=await agentConfiguration(engine,location,sourceEnv);
-  const binary=await lstat(executable.resolved);
-  const key=createHash("sha256").update(JSON.stringify([user,engine,(await lstat(home)).ino,
-    executable.resolved,binary.dev,binary.ino,binary.size,binary.mtimeMs,binary.ctimeMs,...config.files])).digest("hex");
+  const {config,key,owner}=await snapshot(user,engine,location,executable,sourceEnv);
   const prior=cached?.key===key?cached:null;
   const now=Date.now();
   const models=prior?.models&&now-prior.models.at<modelTTL?prior.models:null;
@@ -121,6 +138,15 @@ async function scanAgent(user,engine,env,refresh,stage){
     const discovery=await probe(engine,location,true,config,config.secrets,sourceEnv,models);
     const {p,rawAgyFamilies}=discovery;
     issue=discovery.issue;
+    if(engine==="agy"){
+      // Both status and model discovery can rotate OAuth files. Re-probe
+      // once under the same account lock; never bind old models to new bytes.
+      const current=await snapshot(user,engine,location,executable,sourceEnv);
+      if(current.key!==key){
+        if(!rechecking&&current.owner===owner)return scanAgent(user,engine,env,true,stage,true);
+        p.available=p.runnable=false;p.status="unavailable";issue="login_required";
+      }
+    }
     if(engine==="agy"&&p.available&&rawAgyFamilies&&!discovery.reusedModels){
       const models=[...rawAgyFamilies.values()].flatMap(family=>[...family.raw.values()]);
       const tmp=join(home,".paico-models-"+randomBytes(16).toString("hex"));
@@ -143,7 +169,7 @@ async function scanAgent(user,engine,env,refresh,stage){
     }
   }
   if(!stage)cacheCatalog(home,entry);
-  return {...result,location,executable,config,sourceEnv,entry,issue};
+  return {...result,location,executable,config,sourceEnv,entry,issue,key};
 }
 export async function probeUser(user,env=process.env,refresh=false){
   const entries=await Promise.all(engines.map(engine=>personalAgent(user,engine,env,refresh)));
@@ -294,6 +320,7 @@ export class LoginManager {
         }
         const account=await scanAgent(s.user,s.engine,this.env,true,s.stage);
         if(!account?.agent.available){reason=s.issue||account?.issue||"probe_failed";reject()}
+        if(s.engine==="agy"&&!hasAgyCredentials(account.config.files,account.sourceEnv)){reason="no_token_file";reject()}
         if(account.issue==="probe_timeout")warnLogin(s,"probe",account.issue);
         stage="publish";
         // Never publish a partially authorized or canceled login. Preserve

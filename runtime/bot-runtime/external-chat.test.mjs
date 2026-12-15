@@ -393,6 +393,98 @@ test("Copilot, Cursor and Kimi account login, MCP, model choices and isolated na
   assert(!/account-only-secret|fixture-sensitive|private-refresh|ABCD-EFGH|fixture-operator|challenge-id/.test(log));
 });
 
+test("personal Agy stages only a verified pair, scrubs rotated credentials and rejects interactive login",async t=>{
+  const base=await realpath(await mkdtemp(join(tmpdir(),"paico-agy-")));
+  const profiles=join(base,"profiles"),workspace=join(base,"workspace"),profile=join(profiles,user,"agy");
+  const main=config.agy+"-unified",marker=main+"-session";
+  const source=join(profile,main),session=join(profile,marker);
+  let switchAccount=false;
+  const core=http.createServer(async(req,res)=>{
+    req.resume();
+    if(switchAccount&&req.url.endsWith("/check")){
+      const staging=join(workspace,".scheduled-turns");
+      for(const turn of await readdir(staging)){
+        if(await exists(join(staging,turn,"transcript/ext-home",marker))){
+          await writeFile(source,JSON.stringify({token:{access_token:"fixture-switched"}}));
+          switchAccount=false;
+        }
+      }
+    }
+    res.end(JSON.stringify({lease:"fixture-lease"}));
+  });
+  const callback=await listen(core),reservation=http.createServer(),url=await listen(reservation);
+  await close(reservation);
+  await put(join(base,"bin/agy"),`#!/usr/bin/env node
+const fs=require("fs"),path=require("path"),assert=require("assert/strict");
+const home=process.env.HOME,main=path.join(home,${JSON.stringify(main)}),session=main+"-session";
+const history=path.join(home,${JSON.stringify(histories.agy)});
+const [cmd]=process.argv.slice(2);
+assert(!process.env.GEMINI_API_KEY);
+if(cmd==="--version"){console.log("agy 1.5.31");process.exit(0)}
+if(cmd==="login"){assert.equal(process.argv[3],"--status");process.exit(0)}
+if(cmd==="models"){
+  if(fs.existsSync(main)&&fs.readFileSync(main,"utf8").includes("fixture-old")){
+    fs.writeFileSync(main,JSON.stringify({token:{access_token:"fixture-current"}}));
+  }
+  console.log("gemini-fixture-medium");process.exit(0)
+}
+assert.equal(path.basename(home),"ext-home");
+assert.throws(()=>fs.readFileSync(${JSON.stringify(source)}));
+assert.equal(fs.readFileSync(main,"utf8"),JSON.stringify({token:{access_token:"fixture-current"}}));
+assert.equal(fs.statSync(session).size,0);
+for(const file of [main,session])assert.equal(fs.statSync(file).mode&0o777,0o600);
+for(const dir of [path.dirname(main),path.dirname(path.dirname(main))])assert.equal(fs.statSync(dir).mode&0o777,0o700);
+assert(!fs.existsSync(path.join(home,".gemini/settings.json")));
+assert(process.argv.includes("gemini-fixture-medium"));
+if(process.argv.at(-1).includes("wait fixture")){
+  process.stderr.write("Authentication requ");
+  setTimeout(()=>process.stderr.write("ired: https://example.invalid/private\\nBearer fixture-current"),25);
+  setTimeout(()=>process.exit(1),60000);
+}else{
+  const value="Authentication required is a string. fixture-current fixture-rotated";
+  fs.writeFileSync(main,JSON.stringify({token:{refresh_token:"fixture-rotated"}}));
+  fs.mkdirSync(path.dirname(history),{recursive:true});fs.writeFileSync(history,value);
+  fs.copyFileSync(main,path.join(path.dirname(history),path.basename(main)));
+  console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",conversation_id:"fixture-session",response:value}}));
+}`,0o700);
+  const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))],{env:{
+    PATH:process.env.PATH,WORKSPACE_ROOT:workspace,CLOUD_AGENTS_DIR:base,SKIFF_USER_CLI_HOMES_DIR:profiles,
+    BOT_RUNTIME_SECRET:secret,SKIFF_CALLBACK_URL:callback,BOT_RUNTIME_PORT:new URL(url).port,GEMINI_API_KEY:"fixture-operator"
+  },stdio:["ignore","pipe","pipe"]});
+  let log="";
+  for(const stream of [child.stdout,child.stderr])stream.on("data",d=>log+=d);
+  t.after(async()=>{if(child.exitCode==null){child.kill();await once(child,"exit")}await close(core);await rm(base,{recursive:true,force:true})});
+  await wait(()=>fetch(url+"/healthz").then(r=>r.ok).catch(()=>false));
+  const chat=message=>fetch(url+"/chat",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({
+    user_id:user,auth_kind:"cli_login",engine:"agy",model:"gemini-fixture",thinking:"medium",bot_id:bot,session_key:sha(message),
+    name:"fixture",persona:"test",memory:"",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",
+    message,token,turn_id:"1".repeat(32),skills:[]
+  })});
+  const denied=async message=>{
+    const start=Date.now(),res=await chat(message);
+    assert.equal(res.status,422);assert.ok(Date.now()-start<4000);
+    assert.deepEqual(await res.json(),{code:"cli_auth_required",error:"云端 Agy 登录已失效或未就绪，请重新登录后再试"});
+  };
+  await denied("status only");
+  await put(source,JSON.stringify({token:{access_token:"fixture-old"}}));
+  await denied("missing marker");assert.ok(!await exists(session));
+  await put(session,"");await put(join(profile,".gemini/settings.json"),"");
+  const res=await chat("paired");assert.equal(res.status,200);
+  assert.equal((await res.json()).text,"Authentication required is a string. [redacted] [redacted]");
+  const dir=join(workspace,user,"bots",bot,"rpc",sha("paired"));
+  const history=join(dir,"external-history",histories.agy);
+  assert.equal(await readFile(history,"utf8"),"Authentication required is a string. [redacted] [redacted]");
+  assert.deepEqual(await readdir(dirname(history)),["session.jsonl"]);
+  assert.ok(!await exists(join(dir,"ext-home")));
+  await denied("wait fixture");
+  switchAccount=true;
+  await denied("changed during staging");assert.equal(switchAccount,false);
+  await rm(source);await denied("marker only");
+  assert.deepEqual(await readdir(join(workspace,".scheduled-turns")),[]);
+  assert.doesNotMatch(log,/https?:|fixture-(?:current|rotated|old|operator|switched)|Bearer|private|access_token|refresh_token/);
+  assert.match(log,/"class":"cli_auth_required".*"signal":"SIGTERM"/);
+});
+
 test("personal Gemini login HTTP contract: one isolated credential for chat, never operator or sibling",async t=>{
   const base=await realpath(await mkdtemp(join(tmpdir(),"paico-login-http-")));
   const agents=join(base,"bin"),profiles=join(base,"profiles"),workspace=join(base,"workspace");

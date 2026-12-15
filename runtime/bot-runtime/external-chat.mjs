@@ -1,11 +1,11 @@
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
-import { personalAgent } from "./user-cli.mjs";
+import { currentAgyAccount, personalAgent } from "./user-cli.mjs";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, recordCodexUsage, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agyAuthWatcher, agySession, agyUnified, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, recordCodexUsage, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botTurnRules, syncBotContext, withoutCapability, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
 import { redactedTextProjection } from "./chat-stream.mjs";
@@ -14,6 +14,7 @@ const maxOutput=2<<20;
 const missing=error=>error.code==="ENOENT";
 const stat=path=>lstat(path).catch(error=>{if(missing(error))return null;throw error});
 const failure=()=>Object.assign(new Error("外部智能体未能完成对话，请检查引擎安装、登录与模型配置"),{publicCode:"chat_external_failed"});
+const authRequired=()=>Object.assign(new Error("云端 Agy 登录已失效或未就绪，请重新登录后再试"),{publicCode:"cli_auth_required"});
 const unrecoverable=()=>Object.assign(new Error("无法恢复原外部智能体会话，请重新发起对话"),{publicCode:"chat_session_unrecoverable"});
 const string=value=>typeof value==="string"?value:"";
 const imageExtensions={"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"};
@@ -74,10 +75,11 @@ export function externalPrompt(body,prefix,suffix){
 export function cliDiagnostics(correlationID,log=record=>console.error(JSON.stringify(record))){
   const started=performance.now(),seen=new Set();
   let tail="";
-  function report(category,errno){
+  function report(category,errno,child){
     if(seen.has(category))return;
     seen.add(category);
     log({event:"external_cli",correlation_id:correlationID,class:category,
+      ...(child?{exit_code:child.exitCode,signal:child.signalCode}:{}),
       os_errno:Number.isInteger(errno)&&Math.abs(errno)<=4095?Math.abs(errno):undefined,
       elapsed_ms:Math.round(performance.now()-started)});
   }
@@ -248,9 +250,18 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
   };
   control.external={stop};
   if(result.interactive)result.rpc=codexSession(result.interactive,result,child,stop);
-  child.stderr.setEncoding("utf8").on("data",result.diagnostics.stderr).on("end",result.diagnostics.end);
+  let authFailed=false;
+  const outPrompt=agyAuthWatcher(),errPrompt=agyAuthWatcher();
+  const requiresLogin=(watch,chunk)=>{
+    if(result.engine==="agy"&&!stopping&&watch(chunk)){authFailed=true;stop()}
+    return authFailed;
+  };
+  child.stderr.setEncoding("utf8").on("data",chunk=>{
+    if(!requiresLogin(errPrompt,chunk))result.diagnostics.stderr(chunk);
+  }).on("end",result.diagnostics.end);
   child.on("error",error=>{spawnError=true;result.diagnostics.report("cli_spawn_failed",error.errno)});
   child.stdout.setEncoding("utf8").on("data",chunk=>{
+    if(requiresLogin(outPrompt,chunk))return;
     const prior=result.text,wasTerminal=result.terminal;
     try{result.feed(chunk)}catch{result.failed=true}
     if(result.rpc&&result.failed)stop();
@@ -268,6 +279,10 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     await streaming;
     while(projecting)await projecting;
     checkAbort();
+    if(authFailed){
+      result.diagnostics.report("cli_auth_required",undefined,child);
+      throw authRequired();
+    }
     result.finish();
     if(result.expiredApproval)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
@@ -302,7 +317,7 @@ async function scrubHistory(dir,known,checkAbort,checkQuota){
     }
     if(!info.isFile()||info.nlink!==1)throw failure();
     const name=path.split("/").at(-1);
-    if(info.mode&0o111||/^(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|oauth\.json|hosts\.json|apps\.json|kimi-code\.json|antigravity-oauth-token|mcp(?:[-_]config)?\.json|\.claude-mcp\.json)$/i.test(name)){
+    if(info.mode&0o111||/^(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|oauth\.json|hosts\.json|apps\.json|kimi-code\.json|antigravity-oauth-token(?:-unified(?:-session)?)?|jetski-standalone-oauth-token|mcp(?:[-_]config)?\.json|\.claude-mcp\.json)$/i.test(name)){
       await rm(path,{force:true});return;
     }
     let tail=Buffer.alloc(0),found=false;
@@ -371,7 +386,7 @@ export async function publishExternalHistory(dir,next,files,checkQuota){
 // config, and alongside plugin state in Copilot's config. Keep those bindings
 // for unattended turns without importing user hooks or unrelated settings.
 function unattendedProfile(engine,name,content){
-  if(/(?:^|\/)(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token|credential-secret|credential-source|selection\.json)$/.test(name))return content;
+  if(/(?:^|\/)(?:auth\.json|\.credentials\.json|credentials\.json|oauth_creds\.json|antigravity-oauth-token(?:-unified(?:-session)?)?|jetski-standalone-oauth-token|credential-secret|credential-source|selection\.json)$/.test(name))return content;
   if(engine==="copilot"&&/\/(?:hosts|apps|oauth)\.json$/.test(name))return content;
   if(engine==="kimi"){
     if(/\/(?:device_id|kimi-code\.json|oauth\.json)$/.test(name))return content;
@@ -442,21 +457,25 @@ export async function externalChat(body,control,ctx){
     if(body.auth_kind&&body.auth_kind!=="cli_login")throw failure();
     const personal=body.auth_kind==="cli_login";
     const account=personal?await personalAgent(body.user_id,engine):null;
-    if(personal){
-      const cap=account?.agent.models.find(m=>m.id===model);
-      if(!account?.agent.logged_in||!cap||(cap.supported_thinking_levels.length?!cap.supported_thinking_levels.includes(thinking):!!thinking))throw failure();
-    }
+    const rejectAuth=()=>{diagnostics.report("cli_auth_required");throw authRequired()};
+    if(personal&&!account)throw failure();
     const sourceEnv=account?.sourceEnv??{...process.env};
     const location=account?.location??await agentLocation(sourceEnv),executable=account?.executable??await resolveAgent(engine,location);
     if(!executable){diagnostics.report("cli_not_found");throw failure()}
     const {files,secrets}=account?.config??await agentConfiguration(engine,location,sourceEnv);
+    if(engine==="agy"&&(!hasAgyCredentials(files,sourceEnv)||account?.issue==="login_required"))rejectAuth();
+    if(personal){
+      const cap=account.agent.models.find(m=>m.id===model);
+      if(!account.agent.logged_in||!cap||(cap.supported_thinking_levels.length?!cap.supported_thinking_levels.includes(thinking):!!thinking))throw failure();
+    }
     const readOnly=[];
     const bin=await stageExecutable(executable,home,{...options,location,readOnly});
     for(const [name,original] of files){
       if(engine==="gemini"&&name===".gemini/settings.json")continue;
       // Unattended turns may use the account login, never its plugins, hooks or other MCP servers.
       const content=upkeep?unattendedProfile(engine,name,original):original;
-      if(!content)continue;
+      const marker=personal&&engine==="agy"&&name===agySession&&original===""&&files.has(agyUnified);
+      if(!content&&!marker)continue;
       const path=join(home,name);
       await checkQuota(Buffer.byteLength(content));checkAbort();
       await mkdir(dirname(path),{recursive:true,mode:0o700});
@@ -557,6 +576,7 @@ export async function externalChat(body,control,ctx){
     const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;
     let streamed="";
+    if(personal&&engine==="agy"&&!await currentAgyAccount(body.user_id,account))rejectAuth();
     await run(program,argv,env,workspace,control,checkAbort,timeout,result,async text=>{
       if(!onDelta)return;
       await refreshRedactor();checkAbort();

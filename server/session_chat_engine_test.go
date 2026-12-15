@@ -16,6 +16,28 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestAgyAuthModelFailure(t *testing.T) {
+	const payload = `{"code":"cli_auth_required","error":"https://example.invalid/private"}`
+	for _, stream := range []bool{false, true} {
+		status, body := 422, []byte(payload)
+		if stream {
+			var err error
+			status, body, err = readRuntimeChatStream(strings.NewReader(`{"type":"error","status":422,"body":`+payload+`}`), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		failure := runtimeFailure(status, body)
+		wrapped := fmt.Errorf("turn: %w", failure)
+		if failure != cliAuthRequired || failureClass(wrapped).retryable() || chatFailureReason(wrapped, "") != "云端 Agy 登录已失效或未就绪，请重新登录后再试" {
+			t.Fatal("unexpected Agy failure classification")
+		}
+	}
+	if runtimeFailure(422, []byte(`{"error":"cli_auth_required"}`)) != modelRejected || !runtimeFailure(503, nil).retryable() {
+		t.Fatal("non-auth failures misclassified")
+	}
+}
+
 func TestSessionChatEngineLifecycle(t *testing.T) {
 	a := platformTestApp(t)
 	t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("a", 64))
@@ -151,6 +173,9 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 			return
 		}
 		switch body["message"] {
+		case "agy login fixture":
+			jsonOut(w, 422, map[string]string{"code": "cli_auth_required", "error": "private fixture diagnostic"})
+			return
 		case "approval timeout fixture":
 			jsonOut(w, 409, map[string]string{"code": "APPROVAL_EXPIRED", "error": "fixture"})
 			return
@@ -294,6 +319,12 @@ func TestSessionChatEngineLifecycle(t *testing.T) {
 	if expired["code"] != "APPROVAL_EXPIRED" || expired["error"] != approvalExpired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", expired["message_id"], approvalExpired.reason()) {
 		t.Fatal("approval timeout lost", expired)
 	}
+	auth := chat(empty, "agy login fixture", 409)
+	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
+	if auth["code"] != "CLI_AUTH_REQUIRED" || auth["error"] != cliAuthRequired.reason() || !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", auth["message_id"], cliAuthRequired.reason()) {
+		t.Fatal("Agy login failure lost")
+	}
+	assertState(empty, "agy", "agy-context", "idle")
 	failed := chat(empty, "retry fixture", 503)
 	readCall("/chat", map[string]any{"engine": "agy", "external_session_id": "agy-context"})
 	failTurn.Store(false)

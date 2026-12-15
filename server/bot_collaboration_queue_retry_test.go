@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func TestAgyAuthReceiptSkipsRetries(t *testing.T) {
+	f := newCollaborationFixture(t)
+	d := f.a.collaborationDispatcher()
+	f.send(f.sender, f.bots[1], nil, 202)
+	request, _ := f.claim()
+	if !d.saveOutcome(request, chatModelReply{Text: "原始结论"}, nil) {
+		t.Fatal("could not create receipt")
+	}
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	r := d.claim(f.ctx)
+	if r == nil || r.Kind != "receipt" || !d.saveOutcome(r, chatModelReply{}, cliAuthRequired) {
+		t.Fatal("receipt failure was not committed")
+	}
+	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='completed' AND result_summary='原始结论'
+		AND NOT EXISTS(SELECT 1 FROM bot_collaboration_turns)
+		AND (SELECT count(*) FROM session_messages WHERE session_id=$2 AND content LIKE '%查看协作卡片%')=1`, request.Collaboration, f.origin)
+}
+
 func TestOrdinaryCollaborationReceiptRetryBudget(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, db, d := f.ctx, f.a.db, f.a.collaborationDispatcher()

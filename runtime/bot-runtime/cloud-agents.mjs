@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 import { tmpdir } from "node:os";
 import { access, lstat, mkdtemp, open, readdir, realpath, mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -19,6 +20,8 @@ const agyTokens = [
   ".gemini/antigravity-cli/jetski-standalone-oauth-token",
   ".config/antigravity/antigravity-oauth-token"
 ];
+export const agyUnified = agyTokens[0]+"-unified";
+export const agySession = agyUnified+"-session";
 const agyCredentials = [...agyTokens,".gemini/oauth_creds.json",".gemini/credentials.json"];
 const agySettings = [".gemini/settings.json",".gemini/antigravity-cli/settings.json"];
 export const configFiles = {
@@ -87,23 +90,37 @@ export function agentEnv(engine,home,path,env=process.env) {
 // Metadata and credentials are bounded, regular files, never followed through
 // symlinks (including parent components).
 export async function readAgentFile(home,relative,max=2<<20) {
+  return await checkedFile(home,relative,max)??"";
+}
+// Distinguish a missing path (undefined) and an unsafe/read-failed path
+// (null) from a verified zero-length regular file ("").
+async function checkedFile(home,relative,max,personal=false) {
   let file=home;
   try{
+    if(personal){
+      const root=await lstat(home);
+      if(!root.isDirectory()||root.uid!==process.getuid()||await realpath(home)!==home)return null;
+    }
     const parts=relative.split("/");
+    let target;
     for(let i=0;i<parts.length;i++){
       file=join(file,parts[i]);
       const info=await lstat(file);
-      if(i<parts.length-1?!info.isDirectory():!info.isFile()||info.size>max)return "";
+      if(personal&&info.uid!==process.getuid())return null;
+      if(i<parts.length-1?!info.isDirectory():!info.isFile()||info.nlink!==1||info.size>max)return null;
+      target=info;
     }
     const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     try{
-      const info=await handle.stat();
-      if(!info.isFile()||info.nlink!==1||info.size>max)return "";
-      const buf=Buffer.alloc(info.size);
+      const matches=info=>info.isFile()&&info.nlink===1&&info.dev===target.dev&&info.ino===target.ino&&
+        info.size===target.size&&info.ctimeMs===target.ctimeMs;
+      if(!matches(await handle.stat())||personal&&await realpath(file)!==file)return null;
+      const buf=Buffer.alloc(target.size);
       const {bytesRead}=await handle.read(buf,0,buf.length,0);
-      return buf.subarray(0,bytesRead).toString("utf8");
+      if(bytesRead!==buf.length||!matches(await handle.stat())||!matches(await lstat(file)))return null;
+      return buf.toString("utf8");
     }finally{await handle.close()}
-  }catch{return ""}
+  }catch(error){return error.code==="ENOENT"?undefined:null}
 }
 const authKeys = /^(.*token|client.?secret|api.?key|key|access|password|secret|auth|authorization|.*_api_key|.*_auth_token)$/i;
 function authValues(value,values,depth=0) {
@@ -131,6 +148,30 @@ function proxySecrets(value,secrets){
   for(const item of [value,url.password,password,url.username+":"+url.password,user+":"+password,...(!url.password?[url.username,user]:[])])
     if(item)secrets.add(item);
 }
+export function hasAgyCredentials(files,env){
+  return hasEnv("agy",env)||(files.has(agyUnified)&&files.get(agySession)==="")||
+    agyCredentials.some(name=>agyTokens.includes(name)?!!agyToken(files.get(name)||""):hasAuth(json(files.get(name))));
+}
+async function readUnified(location,files,secrets){
+  const [body,marker]=await Promise.all([
+    checkedFile(location.home,agyUnified,2<<20,true),
+    checkedFile(location.home,agySession,0,true)
+  ]);
+  // Also redact rotated credentials in ext-home, even if the CLI already
+  // removed the marker. Only a personal profile may supply a pair for use.
+  if(body){
+    secrets.add(body.trim());
+    const decoded=json(body);
+    authValues(decoded,secrets);
+    const token=agyToken(body);
+    if(typeof token==="string"&&token)secrets.add(token);
+  }
+  if(!location.personal||body===undefined&&marker===undefined)return "absent";
+  if(!body||!agyToken(body)||marker!=="")return "invalid";
+  files.set(agyUnified,body);
+  files.set(agySession,marker);
+  return "paired";
+}
 export async function agentConfiguration(engine,location,env=process.env) {
   const files=new Map(),secrets=new Set();
   for(const name of configFiles[engine]){
@@ -157,7 +198,8 @@ export async function agentConfiguration(engine,location,env=process.env) {
   // by a prompt or a malicious CLI.
   for(const [name,value] of Object.entries(env))
     if(/(?:SECRET|PASSWORD|TOKEN|_KEY|DATABASE_URL|SKIFF_CALLBACK_URL|^FILE_)/i.test(name)&&value)secrets.add(value);
-  return {files,secrets};
+  const unified=engine==="agy"?await readUnified(location,files,secrets):undefined;
+  return {files,secrets,unified};
 }
 export function redactor(secrets=[],paths=[]) {
   const literals=[...new Set(secrets)].filter(v=>typeof v==="string"&&v.length>0).sort((a,b)=>b.length-a.length);
@@ -194,6 +236,16 @@ function agyToken(raw) {
   if(decoded!==null)return typeof decoded==="string"?decoded.trim():hasAuth(decoded);
   return !/^[{["]/.test(raw)&&!/[\s\p{Cc}]/u.test(raw)?raw:false;
 }
+// Only CLI prompts, never user messages or JSON assistant text.
+export function agyAuthWatcher(){
+  let tail="";
+  return chunk=>{
+    const text=tail+chunk;
+    // Bound overlap for split writes, without inventing a new line start.
+    tail=text.length>512?"…"+text.slice(-512):text;
+    return /(?:^|[\r\n])[ \t]*(?:authentication required|waiting for authentication)\b/i.test(stripVTControlCharacters(text));
+  };
+}
 const loginError = text=>/not logged in|not signed in|not authenticated|please log in|login required|unauthorized|sign in required/i.test(text);
 async function probeCommand(engine,executable,location,args,clean,env,input="") {
   return new Promise(resolve=>{
@@ -217,18 +269,24 @@ async function probeCommand(engine,executable,location,args,clean,env,input="") 
       if(prior.length+chunk.length>2<<20){failed=true;kill();return prior}
       return prior+chunk;
     };
+    let authPrompt=false;
+    const outPrompt=agyAuthWatcher(),errPrompt=agyAuthWatcher();
     child.stdout.setEncoding("utf8").on("data",chunk=>{
+      if(engine==="agy"&&outPrompt(chunk)){authPrompt=true;kill();return}
       stdout=collect(chunk,stdout);
       if(input&&stdout.split("\n").some(line=>{
         const row=json(line);
         return engine==="codex"?row?.id===2:row?.type==="control_response"&&row.response?.request_id==="catalog";
       }))kill();
     });
-    child.stderr.setEncoding("utf8").on("data",chunk=>stderr=collect(chunk,stderr));
+    child.stderr.setEncoding("utf8").on("data",chunk=>{
+      if(engine==="agy"&&errPrompt(chunk)){authPrompt=true;kill();return}
+      stderr=collect(chunk,stderr);
+    });
     child.on("error",()=>{failed=true});
     child.once("close",code=>{
       clearTimeout(timer);kill();
-      const login=["models","--list-models","login"].includes(args[0])&&loginError(stdout+"\n"+stderr);
+      const login=authPrompt||["models","--list-models","login"].includes(args[0])&&loginError(stdout+"\n"+stderr);
       const unexpectedPrompt=args[0]==="login"&&/https?:\/\/|authorization code/i.test(stdout+"\n"+stderr);
       const ok=!failed&&(code===0||!!input)&&!login&&!unexpectedPrompt;
       // A status check may print the account email. Only consume the exit status.
@@ -411,16 +469,18 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
       d.rows(data?.models??data);
     }
   }else if(engine==="agy"){
-    ready||=agyCredentials.some(name=>agyTokens.includes(name)?!!agyToken(files.get(name)||""):hasAuth(cfg(name)));
-    // New CLI storage layouts may not expose a known token file. Do not
-    // infer personal authorization from a static model list or cache an
-    // account for which we have no credential fingerprint.
-    if(location.personal&&!ready){
+    ready=hasAgyCredentials(files,env);
+    // File presence alone does not establish a live unified login. Never
+    // let a status-only fallback validate a broken pair or follow its links.
+    if(location.personal&&configuration.unified==="invalid"){
+      ready=false;issue="login_required";
+    }else if(location.personal&&(!ready||configuration.unified==="paired")){
       fromStatus=true;
       ready=(await run(["login","--status"])).ok;
+      if(!ready&&!issue&&configuration.unified==="paired")issue="login_required";
     }
-    // Without a file fingerprint the status command above runs on EVERY
-    // access. For known files a stale short-lived login must also be checked
+    // Unified and status-only profiles recheck on every access. For legacy
+    // files a stale short-lived login must also be checked
     // before reusing models; older CLIs may only support the live models call.
     if(location.personal&&ready&&cachedModels&&(fromStatus||(await run(["login","--status"])).ok)){
       const hit=await reuseModels();

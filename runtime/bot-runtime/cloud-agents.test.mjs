@@ -1,10 +1,56 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, link, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { argumentsFor } from "./external-cli.mjs";
-import { agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseCodexRateLimit, parseAgyQuota, recordCodexUsage, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, probeCloudAgents, parseCodexRateLimit, parseAgyQuota, recordCodexUsage, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
+
+test("Agy unified credentials require a trusted regular pair and an exactly empty marker",async t=>{
+  const home=await realpath(await mkdtemp(join(tmpdir(),"paico-pair-")));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const main=join(home,agyUnified),marker=join(home,agySession);
+  const body=JSON.stringify({unified:true,auth_method:"consumer",token:{access_token:"private-access",refreshToken:"private-refresh"}});
+  const scan=(personal=true)=>agentConfiguration("agy",{home,personal},{});
+  const denied=async()=>{
+    const {files,unified}=await scan();
+    assert.equal(files.size,0);assert.equal(unified,"invalid");
+  };
+  await mkdir(dirname(main),{recursive:true});
+  await writeFile(join(home,".gemini/settings.json"),"");
+  await writeFile(marker,"");await denied();
+  await rm(marker);await writeFile(main,body);await denied();
+  await writeFile(marker," ");await denied();
+  await writeFile(marker,"");
+  for(const invalid of [""," ","{}","{","[]"]){await writeFile(main,invalid);await denied()}
+  await truncate(main,(2<<20)+1);await denied();
+  await writeFile(main,body);
+  const {files,secrets,unified}=await scan();
+  assert.equal(unified,"paired");assert.equal(files.get(agyUnified),body);assert.equal(files.get(agySession),"");
+  assert.equal(files.size,2);assert.equal((await scan(false)).files.size,0);
+  assert.doesNotMatch(redactor(secrets)(body+" private-access private-refresh"),/private|refreshToken/);
+  for(const [file,value] of [[main,body],[marker,""]]){
+    const target=join(home,"target");
+    await rm(file);await writeFile(target,value);
+    await symlink(target,file);await denied();await rm(file);
+    await link(target,file);await denied();await rm(file);
+    await mkdir(file);await denied();await rm(file,{recursive:true});
+    await rm(target);await writeFile(file,value);
+  }
+  for(const parent of [dirname(main),dirname(dirname(main))]){
+    await rm(parent,{recursive:true});
+    await symlink(home,parent);await denied();
+  }
+});
+test("Agy prompt detection excludes arbitrary text, URLs, and JSON output",()=>{
+  const agyAuthPrompt=value=>agyAuthWatcher()(value);
+  const split=agyAuthWatcher();
+  assert.ok(!split("ignored\nWaiting for auth"));assert.ok(split("entication"));
+  for(const value of ["Authentication required","\nWaiting for authentication (timeout 60s)","\r\x1b[31mAuthentication required:"])
+    assert.ok(agyAuthPrompt(value));
+  for(const value of ["Authorization failed","example: Authentication required","https://example.invalid/login",'{"response":"Waiting for authentication"}'])
+    assert.ok(!agyAuthPrompt(value));
+});
 
 test("agent environment allows only the configured engine keys and eight valid proxy variables",()=>{
   const allowed={
