@@ -153,7 +153,7 @@ export function sessionWorkers(session: Session, workers: readonly Worker[]): Wo
   return [...ids].flatMap(id => {
     const worker = workers.find(w => w.worker_id === id);
     const summary = summaries.get(id);
-    if (worker) return [{...summary, id, status: worker.status === "completed" ? "succeeded" as const : worker.status}];
+    if (worker) return [{...summary, id, ...(worker.task_id?{task_id:worker.task_id}:{}), status: worker.status === "completed" ? "succeeded" as const : worker.status}];
     return summary ? [summary] : [];
   });
 }

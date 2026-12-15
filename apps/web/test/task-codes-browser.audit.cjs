@@ -37,7 +37,8 @@ async function audit(browser, width, height, theme, lang) {
     await button(page.locator(".projects-grid"),"PaiCo Web").click();
     await card(drawer,6).scrollIntoViewIfNeeded();
     await shot("project");
-    await button(card(drawer,6),start).click();
+    await card(drawer,6).locator(".task-more").click();
+    await button(page.locator(".task-action-menu"),start).click();
     await drawer.locator('[data-task-code="T-006"][data-status="doing"]').waitFor();
     await button(drawer,zh?"关闭":"Close").click();
     await button(page.locator(width<768?".mobile-nav":".rail"),zh?"任务":"Tasks").click();

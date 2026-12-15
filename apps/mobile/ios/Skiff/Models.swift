@@ -832,6 +832,8 @@ struct ProjectNodeRelation: Codable, Identifiable, Equatable {
 }
 
 struct ProjectActivity: Codable, Identifiable, Equatable {
+    var message_id: String?
+    var action_title: String?
     var id: String
     var activity_type: String
     var status: String
@@ -867,6 +869,8 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        message_id = try c.decodeIfPresent(String.self, forKey: .message_id)
+        action_title = try c.decodeIfPresent(String.self, forKey: .action_title)
         activity_type = try c.decode(String.self, forKey: .activity_type)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
@@ -1072,6 +1076,7 @@ struct WorkerDecision: Codable, Equatable {
     }
 }
 struct BotCollaboration: Codable, Identifiable, Equatable {
+    var task_id: String? = nil
     var id: String
     var kind: String
     var from_bot_id: String
@@ -1109,7 +1114,7 @@ extension Conversation {
         let linkedIDs = Set((worker_ids ?? []) + messages.flatMap { $0.worker_ids ?? [] })
         for worker in workspaceWorkers {
             if worker.session_id == id || (worker.session_id == nil && (rows[worker.id] != nil || linkedIDs.contains(worker.id))) {
-                rows[worker.id] = SessionWorker(id: worker.id, status: worker.status,
+                rows[worker.id] = SessionWorker(task_id: worker.task_id ?? rows[worker.id]?.task_id, id: worker.id, status: worker.status,
                     summary: worker.log_summary.isEmpty ? rows[worker.id]?.summary : worker.log_summary, error: nil, updated_at: nil)
             } else {
                 rows.removeValue(forKey: worker.id)
@@ -1189,6 +1194,7 @@ struct Item: Codable, Identifiable, Equatable {
     var code: String? = nil
 }
 struct Worker: Codable, Identifiable, Equatable {
+    var task_id: String? = nil
     var id: String; var bot_id: String; var task: String; var status: String
     var node_id: String; var engine: String; var log_summary: String
     var session_id: String? = nil
@@ -1197,6 +1203,7 @@ struct Worker: Codable, Identifiable, Equatable {
     var active: Bool { SessionWorker.isActive(status) }
 }
 struct SessionWorker: Codable, Identifiable, Equatable {
+    var task_id: String? = nil
     var id: String; var status: String; var summary: String?; var error: String?; var updated_at: String?
     static func isActive(_ status: String) -> Bool { ["queued", "running", "waiting_user"].contains(status) }
     var active: Bool { Self.isActive(status) }

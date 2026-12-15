@@ -79,6 +79,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 		}
 		for _, activity := range activities {
 			activity := activity.(map[string]any)
+			f.fact("SELECT 1 FROM session_messages WHERE session_id=$1 AND id=$2", session, activity["message_id"])
 			if activity["activity_type"] == "device_run" && activity["id"] != pair[2] {
 				t.Fatal(activity)
 			}

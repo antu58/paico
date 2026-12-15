@@ -433,7 +433,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         collaborations += listOf(stage2Collab, stage2UnlinkedCollab)
 
         val stage2RunActivity = ProjectActivity(
-            id = stage2WorkerId, activity_type = "device_run", status = "running",
+            id = stage2WorkerId, activity_type = "device_run", status = "running", message_id = "m-stage2-req",
             summary = t("检查导航和响应式布局", "Review navigation and responsive layouts"),
             project_id = "p-1", task_id = "task-preview-release", bot_id = "bot-1", session_id = stage2SessionId,
             node_id = "demo-mac", node_name = "Mac Studio", updated_at = stage2At

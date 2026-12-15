@@ -1154,7 +1154,7 @@ describe("scheduled tasks", () => {
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-card button")].map(b=>b.textContent)).toEqual(["Account Center","Settings","Projects","Skills","Schedules","Notifications","Sign out"]);
+    expect([...host.querySelectorAll(".profile-card button")].map(b=>b.textContent)).toEqual(["Account Center","Settings","Projects","Skills","Schedules","Sign out"]);
     expect(host.querySelector(".profile-card:last-of-type")?.textContent).toBe("Sign out");
     const link = [...host.querySelectorAll<HTMLButtonElement>(".profile-link")].find(b=>b.textContent==="Schedules")!;
     await click(link);
@@ -2856,6 +2856,21 @@ describe("composer activity bookmark", () => {
     expect(popover()).toBeNull();
   });
 
+  it("returns unbound work to its standalone execution card and clears the highlight", async () => {
+    const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const origin = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
+    origin.workers=[{id:"standalone",status:"running"}];
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
+    await render();
+    await click(bookmark()!);
+    await click(popover()!.querySelector<HTMLButtonElement>(".running-worker-row button.running-session-text")!);
+    expect(selected()).toBe(origin.session_id);
+    expect(document.querySelector(".task-detail")).toBeNull();
+    expect(document.querySelector("#message-standalone.search-message-highlight")).toBeTruthy();
+    await act(async()=>vi.advanceTimersByTimeAsync(1500));
+    expect(document.querySelector(".search-message-highlight")).toBeNull();
+  });
+
   it("counts each current background item, jumps to the receiving chat and closes when switching between active chats", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const origin = fixture.sessions.find(s => s.session_id === "Secretary chat")!;
@@ -3918,7 +3933,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await typeText(search,"t-006");
     expect(view.querySelectorAll(".task-code")).toHaveLength(1);
     expect(card(view,"task-preview-plan").textContent).toContain("T-006");
-    await click(button(view,"开始执行"));
+    await menu(view,"task-preview-plan");await click(button(document,"开始执行"));
     expect(card(view,"task-preview-plan")).toBeNull();
     await click(button(view,"进行中"));
     expect(card(view,"task-preview-plan").dataset.status).toBe("doing");
@@ -3934,7 +3949,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await click(button(drawer(),"历史任务"));
     expect(card(drawer(),created.dataset.taskId!).dataset.status).toBe("canceled");
   });
-  it("shows separate tasks and nested activity, supports edit, complete, cancel, source chat and history",async()=>{
+  it("shows task activity only in details, supports edit, complete, cancel, source chat and history",async()=>{
     const state=fixture();state.projects[1]={...state.projects[1],tasks:undefined,activities:undefined};localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     await render();await openProjects();
     expect(grid().querySelector("[data-task-id],.project-activity-list,.task-more,.project-task-history")).toBeNull();
@@ -3951,20 +3966,25 @@ describe("stage 2 projects and workspace configuration",()=>{
     await click(button(modal(),"保存"));
     expect(card(drawer(),"task-preview-release").textContent).toContain("新的任务标题");
     expect(drawer().querySelectorAll("[data-task-id]")).toHaveLength(4);
-    expect(card(drawer(),"task-preview-release").textContent).toContain("研发 Mac");
-    expect(card(drawer(),"task-preview-release").textContent).toContain("动态");
-    expect(card(drawer(),"task-preview-config").textContent).toContain("需要你确认");
+    expect(card(drawer(),"task-preview-release").textContent).not.toContain("动态");
+    expect(card(drawer(),"task-preview-release").textContent).not.toContain("进展更新");
+    await click(card(drawer(),"task-preview-release").querySelector("button")!);
+    expect(document.querySelector(".task-timeline")?.textContent).toContain("研发 Mac");
+    expect(document.querySelector(".task-detail")?.textContent).toContain("进展更新");
+    expect(document.querySelector(".task-timeline li:first-child button")).toBeNull();
+    await click(document.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
     await menu(drawer(),"task-preview-docs");await click(button(document,"标记完成"));
     expect(card(drawer(),"task-preview-docs")).toBeNull();
     await click(button(drawer(),"历史任务"));
-    expect(card(drawer(),"task-preview-docs").textContent).toContain("已完成");
+    expect(card(drawer(),"task-preview-docs").dataset.status).toBe("done");
     await menu(drawer(),"task-preview-release");await click(button(document,"取消任务"));
     expect(modal().textContent).toContain("不会停止");
     await click(button(modal(),"取消任务"));
     expect((await api.load()).workers.find(w=>w.worker_id==="worker-stage2")?.status).toBe("running");
-    expect(card(drawer(),"task-preview-release").textContent).toContain("已取消");
-    expect(card(drawer(),"task-preview-release").textContent).toContain("执行中");
+    expect(card(drawer(),"task-preview-release").dataset.status).toBe("canceled");
+    expect(card(drawer(),"task-preview-release").textContent).not.toContain("执行中");
     await click(card(drawer(),"task-preview-config").querySelector<HTMLButtonElement>(".structured-task-link")!);
+    await click(document.querySelector<HTMLButtonElement>(".task-timeline button")!);
     expect(selected()).toBe("session-workspace-stage2");
     expect(host.querySelector(".workspace-action-card")?.textContent).toContain("涉及的派派：研究员、项目经理");
   });
@@ -3988,7 +4008,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await click(button(document,"重新打开"));
     expect(reopen).toHaveBeenCalledWith(done.id,undefined);
     expect(card(project,done.id).dataset.status).toBe("doing");
-    expect(card(project,done.id).textContent).toContain(done.summary);
+    expect(card(project,done.id).textContent).not.toContain(done.summary);
     expect(project.querySelectorAll(`[data-task-id="${done.id}"]`)).toHaveLength(1);
     expect(grid().querySelector(".project-card-foot")?.textContent).toContain("历史 1");
     expect(card(drawer(),done.id).dataset.status).toBe("doing");
@@ -4009,12 +4029,12 @@ describe("stage 2 projects and workspace configuration",()=>{
     await act(async()=>reject(Error("offline")));
     expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("无法重新打开任务");
     expect(more.disabled).toBe(false);
-    expect(card(drawer(),canceled.id).textContent).toContain(canceled.summary);
+    expect(card(drawer(),canceled.id).textContent).not.toContain(canceled.summary);
     await menu(drawer(),canceled.id);await click(button(document,"重新打开"));
     expect(reopen).toHaveBeenCalledTimes(3);
     expect(card(drawer(),canceled.id).dataset.status).toBe("doing");
-    expect(card(drawer(),canceled.id).textContent).toContain(canceled.summary);
-    expect(card(drawer(),canceled.id).textContent).toContain("执行中");
+    expect(card(drawer(),canceled.id).textContent).not.toContain(canceled.summary);
+    expect(card(drawer(),canceled.id).textContent).not.toContain("执行中");
     expect(drawer().querySelectorAll(`[data-task-id="${canceled.id}"]`)).toHaveLength(1);
     expect(grid().querySelector(".project-card-foot")?.textContent).toContain("详情");
     const saved=await api.load();
@@ -4095,6 +4115,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     const writes=vi.fn(()=>new Promise<Workspace>((_resolve,fail)=>{reject=fail;}));
     bridge.apiOverride={...api,load:async()=>state,mutate:async a=>a.type==="workspace.action.answer"?writes():state};
     await render();await openProjects();await openWeb();await click(card(drawer(),"task-preview-config").querySelector("button")!);
+    await click(document.querySelector<HTMLButtonElement>(".task-timeline button")!);
     const question=()=>host.querySelector(".workspace-action-card")!;
     expect(question().querySelector(".worker-decision-node")).toBeNull();
     expect(question().textContent).toContain("研究员、项目经理");

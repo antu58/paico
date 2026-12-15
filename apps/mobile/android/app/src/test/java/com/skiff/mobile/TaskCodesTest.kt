@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun activityMessageAnchorsAreOptional() {
+        val record = json("id" to "w", "activity_type" to "device_run", "session_id" to "s")
+        assertNull(ProjectActivity.from(record).message_id)
+        record.addProperty("message_id", "m")
+        assertEquals("m", ProjectActivity.from(record).message_id)
+    }
+
     @Test fun decodesSevenStatesAndKeepsOldRows() {
         val rows = listOf("planned", "todo", "doing", "needs-you", "blocked", "done", "canceled").map { state ->
             ProjectTask.from(json("id" to "stable", "project_id" to "p", "status" to state,

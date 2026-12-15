@@ -93,8 +93,7 @@ class Stage2TasksWorkspaceUiTest {
             compose.onNodeWithTag("project-detail-p-1").assertIsDisplayed()
             compose.onNodeWithTag("structured-task-task-preview-release").assertIsDisplayed()
             compose.onNodeWithText("发布前界面验收").assertIsDisplayed()
-            compose.onNodeWithTag("project-activity-device_run-w-stage2-run").assertIsDisplayed()
-            compose.onAllNodesWithText("Mac Studio").onFirst().assertIsDisplayed()
+            compose.onNodeWithTag("project-activity-device_run-w-stage2-run").assertDoesNotExist()
             shot(theme, "04-project-detail-tasks")
 
             // 6. Expand Past tasks (on-demand history)

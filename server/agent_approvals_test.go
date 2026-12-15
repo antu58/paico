@@ -114,7 +114,8 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 			exec(ctx, a.db, `INSERT INTO projects(user_id,id,name) VALUES($1,$2,'A'),($1,$3,'B')`, p.UserID, first, second)
 			for _, project := range []any{first, second, nil} {
 				linked := platformObject(t, callPlatform(t, a, "PATCH", "/api/v1/tasks/"+code, "updateTask", string(mustJSON(map[string]any{"project_id": project})), false, 200))
-				if linked["code"] != code || linked["project_id"] != project || len(linked["activities"].([]any)) != 1 {
+				if linked["code"] != code || linked["project_id"] != project || len(linked["activities"].([]any)) != 1 ||
+					linked["activities"].([]any)[0].(map[string]any)["message_id"] != activity {
 					t.Fatal(linked)
 				}
 			}

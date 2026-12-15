@@ -14,6 +14,53 @@ import UIKit
 }
 
 final class SkiffUITests: XCTestCase {
+    @MainActor func testTaskActivityLoop() {
+        continueAfterFailure = false
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--preview-stage2", "--preview-task-tabs", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)"]
+            app.launch()
+            func tap(_ key: String) {
+                let button = app.buttons[key].firstMatch
+                XCTAssertTrue(button.waitForExistence(timeout: 10), key)
+                if key.hasPrefix("skiff-running-worker-") {
+                    button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                } else { button.tap() }
+            }
+            func capture(_ name: String) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = (phone ? "iphone-" : "ipad-") + name + "-" + theme
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            if phone {
+                tap("skiff-phone-tab-me")
+                XCTAssertTrue(app.buttons["skiff-profile-schedules"].waitForExistence(timeout: 5))
+                XCTAssertFalse(app.staticTexts["通知中心"].exists)
+                capture("me")
+            }
+            tap(phone ? "skiff-phone-tab-tasks" : "skiff-rail-tasks")
+            XCTAssertTrue(app.buttons["skiff-project-task-task-preview-release"].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["task-source-worker-stage2-run"].exists)
+            capture("tasks")
+            tap("skiff-project-task-task-preview-release")
+            capture("timeline")
+            tap("task-source-worker-stage2-run")
+            tap("skiff-running-bookmark")
+            capture("running")
+            tap("skiff-running-worker-worker-stage2-run")
+            capture("drawer")
+            tap("task-source-worker-stage2-run")
+            capture("source")
+            XCTAssertTrue(app.buttons["skiff-running-bookmark"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["task-source-worker-stage2-run"].exists)
+            app.terminate()
+        }
+    }
+
     @MainActor func testTaskAndProjectTabs() {
         continueAfterFailure = false
         let phone = UIDevice.current.userInterfaceIdiom == .phone
@@ -36,7 +83,7 @@ final class SkiffUITests: XCTestCase {
             XCTAssertEqual(positions, positions.sorted())
             tabs[1].tap()
             XCTAssertTrue(app.buttons["skiff-project-task-personal"].waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["task-project-task-preview-config"].exists)
+            XCTAssertFalse(app.buttons["task-source-worker-stage2-run"].exists)
             capture("tasks")
             app.buttons["skiff-project-task-filter"].firstMatch.tap()
             capture("filter")
@@ -4181,13 +4228,16 @@ final class ProjectTaskCodesUITests: XCTestCase {
         openProject("preview-independent")
 
         let start = button("skiff-project-task-start-task-preview-plan")
-        reveal(start)
         let planned = button("skiff-project-task-task-preview-plan")
+        reveal(planned)
         XCTAssertTrue(planned.label.contains("T-006"))
         XCTAssertTrue(planned.label.contains(zh ? "待规划" : "Backlog"))
         shot("plan")
+        planned.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 6))
         start.tap()
         XCTAssertTrue(start.waitForNonExistence(timeout: 8))
+        back()
         XCTAssertTrue(planned.label.contains(zh ? "进行中" : "In Progress"))
         back()
 
@@ -4197,9 +4247,10 @@ final class ProjectTaskCodesUITests: XCTestCase {
         button(zh ? "待规划" : "Backlog").tap()
         let query = app.textFields["skiff-project-task-query"]
         query.tap(); query.typeText("t-007\n")
+        button("skiff-project-task-task-preview-notes").tap()
         let hit = button("task-project-task-preview-notes")
         XCTAssertTrue(hit.waitForExistence(timeout: 6))
-        XCTAssertTrue(button("skiff-project-task-task-preview-notes").label.contains("T-007"))
+        XCTAssertTrue(app.navigationBars["T-007"].exists)
         shot("filter")
         hit.tap()
         let notesMenu = button("skiff-project-task-menu-task-preview-notes")
@@ -4253,12 +4304,11 @@ final class ProjectTaskCodesUITests: XCTestCase {
         title.tap(); title.typeText("Delivery 392")
         button("skiff-new-plan-save").tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 8))
-        let code = app.staticTexts["T-011"].firstMatch
-        reveal(code)
-        let createdStart = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-project-task-start-")).firstMatch
-        XCTAssertTrue(createdStart.isHittable)
-        let createdID = createdStart.identifier.replacingOccurrences(of: "skiff-project-task-start-", with: "")
-        XCTAssertFalse(button("skiff-project-task-" + createdID).exists, "A no-source plan cannot jump to a chat")
+        let created = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "T-011")).firstMatch
+        reveal(created)
+        created.tap()
+        XCTAssertTrue(app.navigationBars["T-011"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "task-source-")).firstMatch.exists)
         shot("created")
     }
 }
@@ -4661,6 +4711,7 @@ final class Stage2TasksWorkspaceUITests: XCTestCase {
             for _ in 0..<4 where !configTask.isHittable { app.swipeDown() }
             XCTAssertTrue(configTask.waitForExistence(timeout: 6))
             configTask.tap()
+            app.buttons["task-source-workspace-stage2-update"].firstMatch.tap()
 
             // Verify WorkspaceActionCard in chat (update_skill with affected_members)
             let updateConfirm = app.buttons["skiff-workspace-action-confirm-workspace-stage2-update"].firstMatch

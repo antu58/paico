@@ -667,6 +667,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
+    internal var taskDetail by mutableStateOf<ProjectTask?>(null)
     var page by mutableStateOf(Page.Bots)
     var loading by mutableStateOf(true)
         private set
@@ -1080,7 +1081,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         sessionShelf = SessionShelf()
         memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
         memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
-        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
@@ -1466,9 +1467,27 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun openActivity(activity: ProjectActivity) {
         val bot = activity.bot_id ?: return
         val session = activity.session_id ?: return
-        openSourceConversation(bot, session)
-        if (activity.activity_type == "needs_you") {
-            searchMessageTarget = SearchMessageTarget(session, activity.activity_id ?: activity.id, ++searchTargetSequence)
+        fun locate() {
+            val chat = book.sessions.find { it.id == session && it.botId == bot } ?: throw ApiFailure(404)
+            val time = runCatching { java.time.Instant.parse(activity.updated_at).toEpochMilli() }.getOrNull()
+            val anchor = activity.message_id ?: chat.messages.lastOrNull { message ->
+                message.id == activity.id || activity.id in message.worker_ids ||
+                    message.workers.any { it.id == activity.id } || message.question_card?.activity_id == activity.id ||
+                    message.question_card?.collaboration?.id == activity.id
+            }?.id ?: time?.let { target ->
+                chat.messages.mapNotNull { message ->
+                    runCatching { kotlin.math.abs(java.time.Instant.parse(message.createdAt).toEpochMilli() - target) to message.id }.getOrNull()
+                }.minByOrNull { it.first }?.second
+            } ?: activity.activity_id ?: activity.id
+            taskDetail = null
+            if (page != Page.Bots || selection.conversation != session) openChat(bot, session)
+            searchMessageTarget = SearchMessageTarget(session, anchor, ++searchTargetSequence)
+        }
+        if (book.sessions.any { it.id == session && it.botId == bot }) locate()
+        else launchAction {
+            val repo = repository ?: return@launchAction
+            syncWorkspace(repo, requestedSessions = setOf(session))
+            if (repository === repo) locate()
         }
     }
     internal fun openSourceConversation(botId: String, sessionId: String) {
@@ -2122,8 +2141,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? =
         runTaskAction(taskId, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(taskId, summary) }
 
-    internal suspend fun editProjectTask(taskId: String, title: String, summary: String, status: String? = null): String? =
-        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary, status = status) }
+    internal suspend fun editProjectTask(taskId: String, title: String, summary: String, status: String? = null, description: String? = null): String? =
+        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary, status = status, description = description) }
 
     private suspend fun runTaskAction(
         key: String, successZh: String, successEn: String, canceling: Boolean = false, reopening: Boolean = false,

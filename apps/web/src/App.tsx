@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import {
   MessageSquare,
   Box,
-  Clock,
   ChevronRight,
-  Folder, CircleCheck,
+  Folder,
   LogOut,
   Monitor,
   PanelLeftOpen,
@@ -94,15 +93,25 @@ import {
   type SimpleCreation,
 } from "./components/WorkspaceDialogs";
 
-import { WorkspaceTasks } from "./components/ProjectTasks";
+import { Drawer as TaskDrawer } from "./components/overlays";
+import { TaskCard, WorkspaceTasks } from "./components/ProjectTasks";
+
+function NavTasks({size=24}: {size?:number|string}) {
+  return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+<rect x="8.2" y="2.8" width="7.6" height="3" rx="1.2"/><path d="M8.2 4.5H5.8a2.5 2.5 0 0 0-2.5 2.5v11.5A2.5 2.5 0 0 0 5.8 21h12.4a2.5 2.5 0 0 0 2.5-2.5V7a2.5 2.5 0 0 0-2.5-2.5h-2.4M8 11.2h8M8 15.6h5.5"/></svg>;
+}
+function NavSchedules({size=24}: {size?:number|string}) {
+  return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+<path d="M3.6 12a8.4 8.4 0 1 0 2.4-5.9L3.5 8.5M3.5 4.2v4.3h4.3M12 7.8v4.5l3 1.7"/></svg>;
+}
 
 const nav = [
   { id: "bots", zh: "对话", en: "Chats", icon: MessageSquare },
-  { id: "tasks", zh: "任务", en: "Tasks", icon: CircleCheck },
+  { id: "tasks", zh: "任务", en: "Tasks", icon: NavTasks },
   { id: "projects", zh: "项目", en: "Projects", icon: Folder },
   { id: "skills", zh: "技能", en: "Skills", icon: Box },
   { id: "nodes", zh: "设备", en: "Devices", icon: Monitor },
-  { id: "schedules", zh: "定时任务", en: "Schedules", icon: Clock },
+  { id: "schedules", zh: "定时任务", en: "Schedules", icon: NavSchedules },
 ] as const;
 const pageName = (page: Page, lang: Lang) =>
   nav.find((n) => n.id === page)?.[lang] || (lang === "zh" ? "我的" : "Me");
@@ -1286,11 +1295,26 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (hit.group === "messages") setMessageJump({sessionId:item.session_id, messageId:hit.item.message_id});
     }
   }
-  const openTaskChat = async (owner: string, id: string) => {
+  const [chatTask,setChatTask]=useState<string>();
+  useEffect(()=>setChatTask(undefined),[sessionId,page]);
+  const taskDetail=chatTask&&[...state?.tasks??[],...state?.projects.flatMap(p=>p.tasks??[])??[]].find(t=>t.id===chatTask);
+  const openTaskChat = async (owner: string, id: string, activity?:Partial<import("./api/models").ProjectActivity>) => {
+    const jump=(sessions:Workspace["sessions"])=>{
+      const messages=sessions.find(s=>s.session_id===id)?.messages??[];
+      const match=activity&&messages.find(m=>m.worker_ids?.includes(activity.id!)||m.workers?.some(w=>w.id===activity.id)||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
+      const time=Date.parse(activity?.updated_at??"");
+      const nearby=Number.isFinite(time)&&!activity?.message_id&&!match
+        ? messages.filter(m=>m.created_at).sort((a,b)=>Math.abs(Date.parse(a.created_at)-time)-Math.abs(Date.parse(b.created_at)-time))[0]
+        : undefined;
+      const messageId=activity?.message_id||match?.message_id||nearby?.message_id||activity?.id;
+      setChatTask(undefined);
+      closeProject();
+      if(page!=="bots"||session?.session_id!==id) selectSession(id,owner);
+      if(messageId)setMessageJump({sessionId:id,messageId});
+    };
     pendingTaskChat.current?.abort();
     if (allSessions.some(s => s.session_id === id && s.bot_id === owner)) {
-      closeProject();
-      selectSession(id, owner);
+      jump(allSessions);
       return;
     }
     const request = new AbortController();
@@ -1302,8 +1326,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (!isCurrent()) return;
       if (!next.sessions.some(s => s.session_id === id && s.bot_id === owner)) throw Error("Missing chat");
       setState(previous => reconcileWorkspace(previous, next));
-      closeProject();
-      selectSession(id, owner);
+      jump(next.sessions);
     } catch {
       if (isCurrent()) noticeError(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
     } finally {
@@ -1831,6 +1854,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           removeAttachment={draft=>void attachmentDrafts.remove(draft)}
           attachmentError={noticeError}
           openList={() => setDrawer(true)}
+          openRunning={(id,task)=>{
+            if(task) setChatTask(task.id);
+            else if(session) {
+              const order=state.collaborations?.find(c=>c.id===id);
+              const source=session;
+              if(order&&!order.origin_message_id&&!source?.messages.some(m=>m.question_card?.collaboration?.id===id)) selectSession(order.target_session_id);
+              else void openTaskChat(session.bot_id,session.session_id,{id,message_id:order?.origin_message_id});
+            }
+          }}
           messageJump={searchOpen ? undefined : messageJump}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
@@ -1931,7 +1963,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 <ChevronRight size={17} />
               </button>
             ))}
-          {notificationCenter(true)}
         </div>
         <div className="profile-card account-options">{logoutButton}</div>
         <p className="muted small">
@@ -2133,6 +2164,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         />
       )}
       {accountDialog}
+      {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
+        <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat} openProject={id=>select("projects",id)}/>
+      </TaskDrawer>}
       {settingsTab && <SettingsDialog uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>

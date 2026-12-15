@@ -56,7 +56,7 @@ protocol WorkspaceRepository: AnyObject {
     func completeTask(_ state: AppState, taskID: String) async throws
     func cancelTask(_ state: AppState, taskID: String) async throws -> Bool
     func reopenTask(_ state: AppState, taskID: String, summary: String?) async throws
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, status: String?) async throws
+    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws
     func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws
 
     // MARK: - Decisions

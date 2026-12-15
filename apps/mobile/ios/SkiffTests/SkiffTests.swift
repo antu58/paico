@@ -9462,11 +9462,12 @@ final class ApprovalContractTests: XCTestCase {
     func testNullableTaskAndActivityProjection() throws {
         let data = MockProtocol.json(["id": "personal", "code": "T-001", "title": "Review", "status": "doing",
             "project_id": NSNull(), "project_name": NSNull(), "project_code": NSNull(),
-            "activities": [["id": "m", "task_id": "personal", "activity_id": "m", "activity_type": "needs_you",
+            "activities": [["id": "m", "task_id": "personal", "activity_id": "m", "activity_type": "needs_you", "message_id": "source",
                 "decision_kind": "agent-approval", "approval_id": "a", "status": "allowed", "expires_at": "2032-01-01T00:00:00Z"]]])
         let row = try JSONDecoder().decode(ProjectTask.self, from: data)
         XCTAssertNil(row.project_id); XCTAssertNil(row.project_name); XCTAssertNil(row.project_code)
         XCTAssertEqual(row.activities.first?.activity_id, "m")
+        XCTAssertEqual(row.activities.first?.message_id, "source")
         XCTAssertEqual(row.activities.first?.approval_id, "a")
         XCTAssertEqual(row.activities.first?.decision_kind, "agent-approval")
         XCTAssertEqual(row.activities.first?.status, "allowed")

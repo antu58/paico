@@ -872,7 +872,7 @@ struct Workbench: View {
             Group {
                 switch area {
                 case .bots:
-                    tabletBotsArea
+                    NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
                 case .tasks:
                     NavigationStack(path: $taskPath) {
                         AllProjectTasksView()
@@ -896,7 +896,7 @@ struct Workbench: View {
                     }
                     .id(area)
                 case .search:
-                    tabletBotsArea
+                    NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
                 case .me:
                     NavigationStack {
                         ProfileView(secondaryNavigation: true)
@@ -1599,19 +1599,6 @@ struct ProfileView: View {
                                 .accessibilityIdentifier("skiff-profile-schedules")
                             }
 
-                            SkiffHairlineDivider()
-                            Button { state.showsNotificationCenter = true } label: {
-                                SkiffSurfaceRow(title: p.text("通知中心", "Notifications"), chevron: true, leading: {
-                                    NavigationIcon.notifications.image(size: 17)
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 22)
-                                }, trailing: {
-                                    if state.hasPendingNotifications {
-                                        Circle().fill(SkiffTheme.unread).frame(width: 7, height: 7)
-                                    }
-                                })
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
 

@@ -403,6 +403,7 @@ export function BotView({
   removeAttachment,
   attachmentError,
   openList,
+  openRunning,
   messageJump,
   finishMessageJump,
   openNode,
@@ -459,6 +460,7 @@ export function BotView({
   removeAttachment: (draft: AttachmentDraft) => void;
   attachmentError: (message:string)=>void;
   openList: () => void;
+  openRunning?: (id:string,task?:import("../api/models").ProjectTask)=>void;
   messageJump?: {sessionId: string; messageId: string};
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
@@ -654,7 +656,7 @@ export function BotView({
     return () => {clearTimeout(timeout);target.classList.remove("attention-highlight");};
   }, [focusEntry, session?.session_id]);
   const jumpMessagePresent = Boolean(messageJump && session?.session_id === messageJump.sessionId &&
-    session.messages.some(m => m.message_id === messageJump.messageId));
+    (session.messages.some(m => m.message_id === messageJump.messageId)||unlistedWorkers.some(w=>w.id===messageJump.messageId)));
   useEffect(() => {
     if (!messageJump || !jumpMessagePresent) return;
     const target = document.getElementById("message-" + messageJump.messageId);
@@ -666,7 +668,7 @@ export function BotView({
     const timer = setTimeout(() => {
       target.classList.remove("search-message-highlight");
       finishMessageJump?.(messageJump);
-    }, 1800);
+    }, 1500);
     return () => {clearTimeout(timer);target.classList.remove("search-message-highlight");};
   }, [messageJump, jumpMessagePresent]);
   const generating=Boolean(session?.active_turn_id);
@@ -1015,7 +1017,7 @@ export function BotView({
             })}
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
-              return <div className="assistant-message worker-only-message" key={worker.id}>
+              return <div className="assistant-message worker-only-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
                 <div className="message-content">
                   {record
                     ? <WorkerCard worker={record} state={state} lang={lang} cancellation={cancellation}/>
@@ -1032,7 +1034,7 @@ export function BotView({
           {runtimeLabel && <div className="session-runtime">
             {hasBackgroundWork
               ? <RunningSessionsBookmark key={session.session_id} bots={state.bots} summary={runtimeLabel}
-                  activeWorkers={activeWorkers} workers={state.workers} tasks={state.tasks} collaborations={activeCollaborations}
+                  activeWorkers={activeWorkers} workers={state.workers} open={openRunning} tasks={[...state.tasks??[],...state.projects.flatMap(p=>p.tasks??[])]} collaborations={activeCollaborations}
                   lang={lang} select={selectSession} cancellation={cancellation} />
               : <span role="status">{runtimeLabel}</span>}
             <button type="button" className="runtime-stop" disabled={composerDisabled || chatPending.has(session.session_id)}
@@ -1044,7 +1046,7 @@ export function BotView({
             {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
             {!activity && hasBackgroundWork && <RunningSessionsBookmark key={session.session_id} bots={state.bots}
-              activeWorkers={activeWorkers} workers={state.workers} tasks={state.tasks} collaborations={activeCollaborations}
+              activeWorkers={activeWorkers} workers={state.workers} open={openRunning} tasks={[...state.tasks??[],...state.projects.flatMap(p=>p.tasks??[])]} collaborations={activeCollaborations}
               lang={lang} select={selectSession} cancellation={cancellation} />}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
           </div>}

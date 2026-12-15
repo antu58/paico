@@ -66,7 +66,7 @@ async function audit(page, platform, lang, theme, width, height) {
   const first = grid.locator(".project-card").first();
   await first.click({position:{x:cards[0].width-20, y:cards[0].height-20}});
   const drawer = page.locator(".project-drawer");
-  await drawer.locator(".project-activity-list").first().waitFor();
+  await drawer.locator(".structured-task").first().waitFor();
   assert.equal(await drawer.locator(".structured-task").count(),4);
   await shot("tasks");
   await drawer.getByRole("button",{name:lang==="zh" ? "资料" : "Details", exact:true}).click();
