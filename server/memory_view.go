@@ -42,7 +42,9 @@ func (a *app) projectMemoryView(ctx context.Context, q querier, c callContext, p
 	payload["memory_audience"] = audience
 	payload["memory"] = ""
 	if audience == externalMemoryAudience {
-		scope := []string{c.origin(), c.Session, c.Project, c.Webhook.ID, c.Webhook.Permission}
+		// Previous native histories may contain pre-isolation task lookups.
+		// Rotate only the restricted audience, including engine handoffs.
+		scope := []string{"restricted-v2", c.origin(), c.Session, c.Project, c.Webhook.ID, c.Webhook.Permission}
 		if c.Collaboration || (!c.Scheduled && !c.IM && c.Session != "") {
 			scope = append(scope, c.SourceMessageID)
 		}

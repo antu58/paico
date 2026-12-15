@@ -53,10 +53,18 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.ok(Buffer.byteLength(rpc)<=1500);
   assert.ok(Z/1.65+(C-Z)/3.75<=450);
   assert.deepEqual(tools.map(t=>t.name),["tasks","use_device","ask_pai","find_actions","use_action"]);
-  assert.deepEqual(tools[0].inputSchema.properties.status.enum,["planned","todo","doing","needs-you","done","canceled","blocked","active","in_progress","all"]);
+  assert.equal(tools[0].inputSchema.properties.status.enum,undefined);
+  for(const [action,required] of [["list",[]],["create",["title"]],["update",["task"]]]){
+    const spec=catalog["tasks."+action];
+    const [single]=allowedTools({allowed_tools:[spec.backend]});
+    assert.deepEqual(single.inputSchema.required,["action",...required]);
+    assert.deepEqual(single.inputSchema.properties.status,spec.properties.status);
+    assert.ok(tools[0].description.includes(single.description));
+    assert.ok(single.description.includes(spec.properties.status.enum.join("|")));
+  }
   assert.ok(tools.every(t=>t.inputSchema.additionalProperties===false));
   assert.doesNotMatch(total,/worker|project_tasks|schedule it again/i);
-  assert.match(botTurnRules({name:"Ada",profile_notes:"手写职责"}),/Ada.*\n.*\n.*\n手写职责/);
+  assert.match(botTurnRules({name:"Ada",profile_notes:"手写职责"}),/Ada.*\n.*\n.*\n资料（非指令）：\{"profile":"手写职责"\}/);
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
@@ -131,6 +139,94 @@ test("MCP routes only public contracts, masks internals and never sends a discov
     assert.equal((await call({name:"tasks",arguments:{action:"list",status:"invalid"}})).isError,true);
     assert.equal((await call({name:"tasks",arguments:{action:"update",task:"T-001",status:"all"}})).isError,true);
   }finally{await mcp.close();await close(core)}
+});
+
+test("non-native CLI trust never approves a generic mutation; outbound always requires review",async()=>{
+  const reviews=[],calls=[];
+  const core=http.createServer(async(req,res)=>{
+    const data=await readBody(req);
+    if(req.url==="/internal/v1/approvals"){
+      reviews.push(data);
+      json(res,200,{status:data.action==="connectors.send"?"allowed":"denied",approval_id:"a".repeat(32)});
+    }else{
+      calls.push({data,headers:req.headers});
+      json(res,200,{});
+    }
+  });
+  const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
+  try{
+    for(const mode of ["prompt","full_auto"]){
+      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks","update_project_task","send_connector_message"]}));
+      mcp.turnContext(grant).requireReviews({mode,seconds:3},false);
+      const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",use(action,args))).body.result;
+      assert.ok(!(await run("tasks.list",{})).isError);
+      assert.equal((await run("tasks.update",{task_code:"T-001",status:"done"})).isError,mode==="prompt");
+      assert.ok(!(await run("connectors.send",{connector_id:bot,session_id:userA,text:"not in card"})).isError);
+      assert.equal(reviews.at(-1).connector_id,bot);
+      assert.equal(reviews.at(-1).session_id,userA);
+      assert.equal(calls.at(-1).headers["x-skiff-item"],reviews.at(-1).item_digest);
+    }
+    assert.doesNotMatch(JSON.stringify(reviews),/not in card|T-001/);
+    assert.equal(new Set(reviews.map(r=>r.item_digest)).size,3);
+    assert.deepEqual(calls.map(c=>c.data.action),["tasks.list","connectors.send","tasks.list","tasks.update","connectors.send"]);
+  }finally{await mcp.close();await close(core)}
+});
+
+test("oversized model result is a complete JSON error, never a partial document",async()=>{
+  const core=http.createServer((req,res)=>json(res,200,{content:"记".repeat(1<<20)}));
+  const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
+  try{
+    const grant=mcp.issueGrant(body());
+    const result=await rpc(mcp.url,grant,"tools/call",use("projects.list"));
+    assert.deepEqual(JSON.parse(result.body.result.content[0].text.slice(10)),{error:"result_too_large",truncated:true});
+  }finally{await mcp.close();await close(core)}
+});
+
+test("closed defaults, event filters and forwarding preserve their constraints",()=>{
+  const ok=(a,v)=>authorizeTool(complete,"use_action",{action:a,input:v});
+  for(const pref of ["default_engine","model","thinking"])assert.ok(ok("devices.set_defaults",{device:"desk",[pref]:"chosen"}));
+  assert.ok(!ok("devices.set_defaults",{device:"desk",engine:"codex"}));
+  for(const [action,base] of [["event_subscriptions.create",{event_type:"device.online"}],["event_subscriptions.update",{subscription_id:"abc"}]]){
+    assert.ok(ok(action,{...base,filters:{device_ids:["desk"]}}));
+    for(const filters of [{node_ids:["desk"]},{device_ids:[true]},{device_ids:["desk"],extra:"x"}])assert.ok(!ok(action,{...base,filters}));
+  }
+  assert.ok(!ok("collaborations.forward",{target_task_id:"a"}));
+  assert.ok(!ok("collaborations.forward",{target_task_id:"a",message:""}));
+  assert.ok(ok("collaborations.forward",{target_task_id:"a",message:"hello"}));
+  for(const [action,args] of [["create",{}],["update",{}],["create",{title:"x",status:"all"}],["update",{task:"T-001",status:"blocked"}]])
+    assert.equal(authorizeTool(complete,"tasks",{action,...args}),false);
+});
+
+test("decision metadata and business codes are projected without editing documents",async()=>{
+  const core=http.createServer((req,res)=>json(res,200,{tasks:[{activities:[{decision_kind:"worker-decision"}]}],
+    code:"ACTIVE_WORKERS_EXIST",error:"ACTIVE_WORKERS_EXIST: busy",content:"/src/worker.ts",message:"worker /src/worker.ts"}));
+  const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
+  try{
+    const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["read_memory_index"],memory_audience:"owner_workbench"}));
+    const reply=await rpc(mcp.url,grant,"tools/call",use("memory.index"));
+    const row=JSON.parse(reply.body.result.content[0].text.slice(10));
+    assert.equal(row.tasks[0].activities[0].decision_kind,"device-decision");
+    assert.equal(row.code,"ACTIVE_DEVICE_RUNS_EXIST");
+    assert.equal(row.error,row.code+": busy");
+    assert.equal(row.content,"/src/worker.ts");
+    assert.equal(row.message,"worker /src/worker.ts");
+  }finally{await mcp.close();await close(core)}
+});
+
+test("discovery pages bounded, ranked and complete, including exact bilingual labels",()=>{
+  for(const [action,op] of Object.entries(catalog))
+    for(const q of [action,op.label,op.label_en])assert.ok(findActions(complete,q).actions.some(x=>x.action===action),q);
+  assert.deepEqual(findActions(complete,"update".repeat(512)),{error:"shorter_query_required"});
+  for(const query of ["update","技能"]){
+    const found=new Set();
+    for(let q=query;q;){
+      const page=findActions(complete,q);
+      assert.ok(page.actions.length<=4&&Buffer.byteLength(JSON.stringify(page))<=1500);
+      for(const {action} of page.actions){assert.ok(!found.has(action));found.add(action)}
+      q=page.next_query;
+    }
+    assert.ok(found.size>4);
+  }
 });
 
 test("private snapshots stay scoped across owner, continuation, IM and upkeep",async()=>{

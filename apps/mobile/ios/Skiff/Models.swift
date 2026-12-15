@@ -912,7 +912,7 @@ struct ProjectTask: Codable, Identifiable, Equatable {
 
     var isActive: Bool { status != "done" && status != "canceled" }
     var isPlanned: Bool { status == "planned" }
-    var isInProgress: Bool { ["todo", "doing", "needs-you", "blocked"].contains(status) }
+    var isInProgress: Bool { ["doing", "needs-you", "blocked"].contains(status) }
     func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return term.isEmpty || code.localizedCaseInsensitiveContains(term) || title.localizedCaseInsensitiveContains(term)

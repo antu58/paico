@@ -446,7 +446,6 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	payload := plainChatPayload(p, bot, key, name, persona, target.Model, target.Thinking, prompt)
 	payload["session_key"] = chatRuntimeKey(p, key, target.Generation)
 	if im {
-		prompt = a.connectorRoutingContext(ctx, p.UserID, bot, key, false) + prompt
 		payload["im_connector"] = true
 		payload["external"] = true
 	}
@@ -469,9 +468,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 	if len(webhook) > 0 {
 		call.Webhook, call.External = webhook[0], true
 		payload["webhook_permission"] = call.Webhook.Permission
-		if call.Webhook.Permission == "auto_dispatch" {
-			prompt = a.connectorRoutingContext(ctx, p.UserID, bot, key, true) + prompt
-		}
+		payload["external"] = true
 	}
 	// The MCP runtime hides global search outside a real owner input.
 	// The callback independently rechecks the persisted turn provenance.

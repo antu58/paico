@@ -92,6 +92,7 @@ type callContext struct {
 	Actor                          actor
 	Bot, Permission, Project       string
 	Session, Turn, SourceMessageID string
+	ScheduleOccurrence             string
 	TaskID                         string
 	SourceTaskID                   string // Immutable task attached to a trusted continuation.
 	Until                          time.Time

@@ -1790,7 +1790,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             val status = query["status"].orEmpty().ifEmpty { "active" }
             val filter = TaskFilter.entries.firstOrNull { it.wire == status }
-            if (status !in setOf("active", "in_progress", "planned", "done", "canceled", "all")) throw ApiFailure(400)
+            if (status !in setOf("active", "in_progress", "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled", "all")) throw ApiFailure(400)
             val code = query["task_code"]?.takeIf { it.isNotEmpty() }
             val taskId = query["task_id"]?.takeIf { it.isNotEmpty() }
             if (code != null && !taskCodePattern.matches(code)) throw ApiFailure(400)
@@ -1799,7 +1799,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             val projectId = if (type == "projects") id else query["project_id"]
             val tasks = projectTasks.filter {
-                (projectId == null || it.project_id == projectId) && (if (status == "in_progress") it.inProgress else filter == null || filter.includes(it)) &&
+                (projectId == null || it.project_id == projectId) && when (status) {
+                    "in_progress" -> it.inProgress
+                    "active", "all" -> filter == null || filter.includes(it)
+                    else -> it.status == status
+                } &&
                     (code == null || it.code.equals(code, true)) && (taskId == null || it.id == taskId)
             }.sortedWith(compareByDescending<ProjectTask> { it.updated_at }.thenBy { it.id }).map(::hydrateTask)
             val activities = if (code != null || taskId != null || filter == TaskFilter.Planned) emptyList() else
@@ -1883,7 +1887,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 val status = input.str("status", current.status)
                 if (nextTitle.isBlank() || nextTitle.codePointCount(0, nextTitle.length) > 120 ||
                     nextSummary.codePointCount(0, nextSummary.length) > 4000 || nextDesc.codePointCount(0, nextDesc.length) > 8000 ||
-                    status !in setOf("planned", "todo", "doing", "needs-you", "blocked", "done", "canceled")) throw ApiFailure(400)
+                    input.has("status") && status !in setOf("planned", "todo", "doing", "needs-you", "done", "canceled")) throw ApiFailure(400)
                 val closed = status in setOf("done", "canceled")
                 if (!current.active && closed && status != current.status) throw ApiFailure(409)
                 val project = if (input.has("project_id")) input.str("project_id").ifBlank { null } else current.project_id

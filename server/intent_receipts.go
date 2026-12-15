@@ -48,7 +48,7 @@ func withToolIntent(ctx context.Context, c callContext, tool, key string, args i
 	if c.SourceMessageID == "" && (c.Session == "" || c.Turn == "") {
 		return ctx
 	}
-	origin := c.SourceMessageID
+	origin := firstConfigured(c.ScheduleOccurrence, c.SourceMessageID)
 	if origin == "" {
 		origin = c.Turn
 	}

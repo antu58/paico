@@ -8,9 +8,13 @@
 
 Core 校验会话和所有权后传入图片或文本附件，运行时按外部 CLI 的原生能力构造输入，临时文件不会跨用户共享。未声明长度或超过 8 MiB 的请求逐个接收和解码。
 
+固定内核只发送一次：Codex 使用开发者指令，Claude 使用附加系统指令，其余适配器在文本开头保留边界。可编辑资料和热记忆作为带标签的单行 JSON 引用，不产生授权。资料超过 48 KiB 时按需读只读快照。非交互 CLI 在启动前逐参数检查 96 KiB 上限，先退回资料快照并压缩交接历史，不截断本轮输入；输入本身过长时提示分段。
+
 ### MCP 工具契约
 
 常驻入口最多五个：`tasks` 管理任务，`use_device` 使用设备，`ask_pai` 提问、委托或通知，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。例如 `find_actions({"query":"记忆索引"})` 返回 `memory.index`，再用 `use_action({"action":"memory.index","input":{}})` 核实。发现不调用模型或 CLI。
+
+发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 needs-you、done、canceled。历史 blocked 只读。
 
 Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托及转达按原始消息去重。
 
@@ -26,7 +30,7 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直发和可信延续轮拥有个人视图；飞书、企微、Webhook、只读项目及转达轮次不加载私人记忆，历史按受众隔离。后台记忆整理使用单独租约。
 
-主人来源的设备结果、内部协作与有效定时执行采用 `continuation`：可更新自己的任务、追加记忆、维护参与项目的笔记和挂载自己的技能。主人要求成功后才记时，失败或取消结果不能作为成功证据。外部轮次不能借设备、委托或转发建任务或提升权限。
+主人来源的设备结果、内部协作与有效定时执行采用 `continuation`：可更新自己的任务、追加记忆、维护参与项目的笔记和挂载自己的技能。失败、取消或证据断链默认不保存，只有派发原话明确单独授权的失败教训例外。`memory.index` 每页最多 32,768 个码点，按 `next_content_offset` 续取；专题目录和 `memory.list_topics` 每页 20 项，按 `next_offset` 续取。外部轮次不能借设备、委托或转发建任务或提升权限。
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 
@@ -38,7 +42,7 @@ Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直
 
 在仓库根目录运行 `bash runtime/bot-runtime/test-linux.sh`，构建一次性 Linux 镜像并在禁用外网的容器中运行全套 Node 测试和沙箱探针。需要 Docker、Landlock ABI 3 及以上和可用的 `/proc/thread-self/children`。脚本结束时清理测试容器和镜像。已有本机沙箱时可直接运行 `node --test runtime/bot-runtime/*.test.mjs`。
 
-Codex 交互轮次仅预放行本地 `find_actions`。对其余调用，按同一线程、轮次与 `itemId` 关联原始工具及参数，拒绝未知、缺少关联或无权的动作。`exec` 不向混合写权限的 `use_action` 整体授权；只读和后台整理按明确清单放行。`full_auto` 不替代 Core 的业务确认。
+Codex 交互轮次仅预放行本地 `find_actions`。其余调用按同一线程、轮次与 `itemId` 关联，使用注册动作和规范参数摘要匹配 MCP 请求。0.177.4 的确认帧可能省略 `itemId`，此时仅接受唯一在途候选。重复、歧义、异参或失效均拒绝。`exec` 不向混合写权限的 `use_action` 整体授权；只读和后台整理按明确清单放行。`full_auto` 不替代 Core 的业务确认。
 
 ## 项目任务与动态
 
@@ -51,6 +55,8 @@ Codex 交互轮次仅预放行本地 `find_actions`。对其余调用，按同�
 ## 交互审批
 
 Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限与无需填写字段的 MCP 确认交给主人单次允许或拒绝。传操作类别与目标枚举 `workspace/network/external/skiff`，本地工具还传精确动作键，不传命令、参数或路径。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
+
+没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；`prompt` 下带任务写权限的普通轮，对只读白名单之外的动作逐一请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
 
 审批只在当前请求内有效。超时返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
 

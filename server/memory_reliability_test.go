@@ -39,28 +39,37 @@ func assertExternalMemory(t *testing.T, a *app, payload map[string]any) {
 	}
 }
 func TestExternalIMMemoryBoundary(t *testing.T) {
-	for _, kind := range []string{"group", "p2p"} {
-		t.Run(kind, func(t *testing.T) {
-			f := newIMFixture(t)
-			configureTestCLI(f.a)
-			seedPrivateMemory(f.a, f.p.UserID, f.bot)
-			_, session := f.submit(f.external("feishu", kind), "公开问题")
-			exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, privateHome)
-			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var payload map[string]any
-				must(json.NewDecoder(r.Body).Decode(&payload))
-				assertExternalMemory(t, f.a, payload)
-				jsonOut(w, 200, map[string]string{"text": "公开回答"})
-			}))
-			defer runtime.Close()
-			f.a.runtimeURL = runtime.URL
-			if !f.a.imDispatcher().workModel(f.ctx) || !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='reply' AND reply_text='公开回答'", session) {
-				t.Fatal("IM turn not completed")
-			}
-		})
+	for _, channel := range []string{"feishu", "wechat"} {
+		for _, kind := range []string{"group", "p2p"} {
+			t.Run(channel+"/"+kind, func(t *testing.T) {
+				f := newIMFixture(t)
+				configureTestCLI(f.a)
+				seedPrivateMemory(f.a, f.p.UserID, f.bot)
+				assertTasks := seedPrivateTasks(t, f.a, f.p, f.bot)
+				_, session := f.submit(f.external(channel, kind), "公开问题")
+				legacy := digest(strings.Join([]string{originIM, session, "", "", ""}, "|"))
+				exec(f.ctx, f.a.db, "UPDATE bot_sessions SET external_session_id='previous',external_session_audience=$2 WHERE id=$1", session, legacy)
+				exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content,history_audience) VALUES($1,$2,'assistant',$3,$4)", id(), session, privateHome, legacy)
+				runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var payload map[string]any
+					must(json.NewDecoder(r.Body).Decode(&payload))
+					assertExternalMemory(t, f.a, payload)
+					if payload["audience_key"] == legacy {
+						t.Error("reused pre-isolation engine history")
+					}
+					assertTasks(payload)
+					jsonOut(w, 200, map[string]string{"text": "公开回答"})
+				}))
+				defer runtime.Close()
+				f.a.runtimeURL = runtime.URL
+				if !f.a.imDispatcher().workModel(f.ctx) || !exists(f.ctx, f.a.db, "SELECT 1 FROM connector_inbox WHERE session_id=$1 AND state='reply' AND reply_text='公开回答'", session) {
+					t.Fatal("IM turn not completed")
+				}
+			})
+		}
 	}
-}
 
+}
 func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	f, _, mid := personalFixture(t)
 	a, p, bot := f.a, f.p, f.bots[0]

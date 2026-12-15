@@ -9644,7 +9644,7 @@ final class ProjectTaskCodesTests: XCTestCase {
             return try JSONDecoder().decode(ProjectTask.self, from: data)
         }
         XCTAssertEqual(rows.filter(\.isActive).count, 5)
-        XCTAssertEqual(rows.filter(\.isInProgress).count, 4)
+        XCTAssertEqual(rows.filter(\.isInProgress).count, 3)
         XCTAssertEqual(rows.filter(\.isPlanned).count, 1)
         XCTAssertTrue(rows[0].matches(" t-001 "))
         XCTAssertTrue(rows[0].matches("PREVIEW"))
@@ -9672,7 +9672,7 @@ final class ProjectTaskCodesTests: XCTestCase {
         let workers = app.workspace.workers
         let activities = app.workspace.activities
         XCTAssertEqual(app.workspace.tasks?.count, 6)
-        XCTAssertEqual(app.workspace.tasks?.filter(\.isInProgress).count, 4)
+        XCTAssertEqual(app.workspace.tasks?.filter(\.isInProgress).count, 3)
         XCTAssertEqual(app.workspace.tasks?.planQueue.map(\.code), ["T-007", "T-006"])
         XCTAssertEqual(app.workspace.items.compactMap(\.code), ["T-008", "T-009", "T-010"])
         let startError = await app.startProjectTask("task-preview-plan")

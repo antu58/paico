@@ -116,8 +116,8 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 					reply = "已在原项目会话处理"
 				} else {
 					for _, field := range []string{target, task, "P-001", "检查登录页面", "核对页面", worker} {
-						if !strings.Contains(prompt, field) {
-							t.Errorf("missing %s in connector task context", field)
+						if strings.Contains(prompt, field) {
+							t.Errorf("unexpected private field %s in connector task context", field)
 						}
 					}
 					if strings.Contains(prompt, "修改验收范围") {

@@ -59,7 +59,14 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 		}
 	}
 	// Existing blocked rows remain individually filterable but are not a new planning state.
-	callPlatform(t, a, "PATCH", "/api/v1/tasks/T-002", "updateTask", `{"status":"blocked"}`, false, 200)
+	callPlatform(t, a, "PATCH", "/api/v1/tasks/T-002", "updateTask", `{"status":"blocked"}`, false, 400)
+	use("tasks.update", map[string]any{"task_code": "T-002", "status": "blocked"}, 400)
+	for filter, want := range map[string]int{"active": 1, "in_progress": 0} {
+		if rows := use("tasks.list", map[string]any{"status": filter}, 200)["tasks"].([]any); len(rows) != want {
+			t.Fatal(filter, rows)
+		}
+	}
+	exec(ctx, a.db, "UPDATE items SET status='blocked' WHERE user_id=$1 AND code='T-002'", p.UserID)
 	for _, list := range []map[string]any{
 		platformObject(t, callPlatform(t, a, "GET", "/api/v1/tasks?status=blocked", "listTasks", "", false, 200)),
 		use("tasks.list", map[string]any{"status": "blocked"}, 200),
@@ -121,7 +128,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 		f.a.calls[f.sender] = call
 		for action, data := range map[string]map[string]any{
 			"memory.index": {}, "memory.save": {"note": "untrusted"}, "devices.use": {"goal": "no"},
-			"collaborations.send": {"kind": "ask", "pai": "B", "title": "no", "body": "no"}, "collaborations.forward": {"target_task_id": key},
+			"collaborations.send": {"kind": "ask", "pai": "B", "title": "no", "body": "no"}, "collaborations.forward": {"target_task_id": key, "message": "no"},
 			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
 		} {
 			f.tool(f.sender, "use_action", map[string]any{"action": action, "input": data}, 403)

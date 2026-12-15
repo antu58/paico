@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -22,21 +23,30 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	require(taskWriteAllowed(call), 403, "owner turn required")
 	ctx := r.Context()
 	i := readInputLimit(w, r, 2048)
-	scheduleFields(i, "operation", "target", "timeout_seconds", "action")
+	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id")
 	op := i.str("operation")
 	label := map[string]string{"command": "执行命令", "file": "修改文件", "permissions": "扩大访问权限", "tool": "调用外部工具"}[op]
 	require(label != "", 400, "invalid operation")
 	target := i.str("target")
 	targetLabel := map[string]string{"workspace": "当前工作区", "network": "网络资源", "external": "外部服务", "skiff": "派派协作工具"}[target]
 	require(targetLabel != "", 400, "invalid target")
+	var suffix, destination string
+	if i.raw("action") != "connectors.send" {
+		require(i["connector_id"] == nil && i["session_id"] == nil, 400, "unexpected destination")
+	}
 	if target == "skiff" {
 		action := i.raw("action")
 		spec, known := actionCatalog[action]
 		require(op == "tool" && known, 400, "specific action required")
+		require(approvalHash.MatchString(i.raw("args_digest")) && approvalHash.MatchString(i.raw("item_digest")), 400, "approval binding required")
 		a.authorizeTool(ctx, call, spec.Backend)
-		targetLabel += " · " + spec.Label
+		if action == "connectors.send" {
+			name, fingerprint := connectorDestination(ctx, a.db, call, i)
+			suffix, destination = " → "+name, fingerprint
+		}
+		targetLabel += " · " + spec.Label + suffix
 	} else {
-		require(i["action"] == nil, 400, "invalid action target")
+		require(i["action"] == nil && i["item_digest"] == nil && i["args_digest"] == nil, 400, "invalid action target")
 	}
 	seconds := 150
 	if _, found := i["timeout_seconds"]; found {
@@ -57,15 +67,21 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	if target == "skiff" {
 		action := i.raw("action")
 		card["action_key"] = action
-		card["action_label"] = actionCatalog[action].Label
-		card["action_label_en"] = actionCatalog[action].LabelEN
+		card["action_label"] = actionCatalog[action].Label + suffix
+		card["action_label_en"] = actionCatalog[action].LabelEN + suffix
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
 		taskWriteCapability(ctx, t, call)
 		require(deadline.After(time.Now()), 409, "approval expired")
+		if target == "skiff" {
+			require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input->>'approval_item'=$3`, call.Session, call.Turn, i.raw("item_digest")), 409, "duplicate approval item")
+		}
 		task := a.decisionTask(ctx, t, call, "权限申请", card)
 		insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, task, activity, summary, card, nil, nil)
+		if target == "skiff" {
+			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('approval_item',$2::text,'approval_digest',$3::text,'approval_destination',$4::text) WHERE id=$1`, activity, i.raw("item_digest"), i.raw("args_digest"), destination)
+		}
 		changed(ctx, t, `UPDATE bot_sessions SET has_unread=true,unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$3 WHERE id=$1 AND active_turn_id=$2`, call.Session, call.Turn, summary)
 	})
 	log.Printf("event=approval_requested activity_id=%s operation=%s", activity, op)
@@ -95,6 +111,36 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("event=approval_result activity_id=%s status=%s elapsed_ms=%d", activity, status, time.Since(start).Milliseconds())
 	jsonOut(w, 200, map[string]string{"status": status, "activity_id": activity, "approval_id": approval})
+}
+
+var approvalHash = regexp.MustCompile("^[0-9a-f]{64}$")
+
+// Runtime owns engine selection and full_auto. Once an interactive tool
+// review exists on this turn, a naked callback cannot bypass the binding.
+// Burn before execution: a lost response must not authorize another write.
+func (a *app) consumeApproval(ctx context.Context, c callContext, i input, r *http.Request) string {
+	approval, item := r.Header.Get("X-Skiff-Approval"), r.Header.Get("X-Skiff-Item")
+	if approval == "" && item == "" {
+		require(i.raw("action") != "connectors.send", 403, "destination approval required")
+		if c.ChatEngine == "codex" || !readOnlyCollaborationTool(actionCatalog[i.raw("action")].Backend) {
+			require(!exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input ? 'approval_item' AND question_card->>'action_key'<>'connectors.send'`, c.Session, c.Turn), 403, "approval required")
+		}
+		return ""
+	}
+	var args any
+	must(json.Unmarshal(i["input"], &args))
+	hash := digest(string(mustJSON(map[string]any{"action": i.raw("action"), "input": args})))
+	var destination string
+	err := a.db.QueryRowContext(ctx, `UPDATE session_messages m SET queue_input=m.queue_input||'{"approval_spent":true}'::jsonb
+	FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.deleting_at IS NULL
+	AND m.session_id=s.id AND m.turn_id=s.active_turn_id AND m.card_status='allowed'
+	AND m.question_card->>'kind'='agent-approval' AND m.question_card->>'approval_id'=$5
+	AND m.question_card->>'action_key'=$6 AND (m.question_card->>'expires_at')::timestamptz>clock_timestamp()
+	AND m.queue_input->>'approval_item'=$7 AND m.queue_input->>'approval_digest'=$8 AND NOT m.queue_input ? 'approval_spent' RETURNING m.queue_input->>'approval_destination'`,
+		c.Actor.UserID, c.Bot, c.Session, c.Turn, approval, i.raw("action"), item, hash).Scan(&destination)
+	require(err != sql.ErrNoRows, 403, "approval mismatch or already consumed")
+	must(err)
+	return destination
 }
 
 func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {

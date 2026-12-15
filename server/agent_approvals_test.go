@@ -57,7 +57,7 @@ func TestProjectlessTaskAndLiveApprovals(t *testing.T) {
 					t.Fatal(out.Code, out.Body)
 				}
 			}
-			body = `{"operation":"tool","target":"skiff","action":"skills.delete","timeout_seconds":1}`
+			body = string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "skills.delete", "args_digest": digest("args"), "item_digest": digest("item"), "timeout_seconds": 1}))
 		}
 		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(body)).WithContext(callback)
 		r.Header.Set("Authorization", "Bearer "+token)

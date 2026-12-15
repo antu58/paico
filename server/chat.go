@@ -225,11 +225,14 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 	}
 	i := readInput(w, r)
 	tool := r.PathValue("tool")
+	var approvedDestination string
 	modelAction := tool == "use_action"
 	if modelAction {
+		envelope := i
 		tool, i = actionInput(i)
 		// Authorize before any lookup, including error paths for ambiguous names.
 		ctx = a.authorizeTool(ctx, call, tool)
+		approvedDestination = a.consumeApproval(ctx, call, envelope, r)
 		resolveActionTarget(ctx, a.db, call, i)
 	}
 	if call.SourceTaskID != "" && (tool == "dispatch_worker" || tool == "send_to_bot") && i["task_id"] == nil && i["task_code"] == nil && i["collaboration_id"] == nil && i["target_task_id"] == nil {
@@ -262,6 +265,9 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		require(isMemoryTool(tool), 403, "后台整理仅可使用个人记忆工具")
 	}
+	if call.Scheduled && !call.Collaboration && call.workspaceMode() == "continuation" && !readOnlyCollaborationTool(tool) {
+		a.fenceScheduleEffect(ctx, call)
+	}
 	if call.IM {
 		collaborationCapability(ctx, a.db, call)
 		ctx = context.WithValue(ctx, imDispatchContextKey{}, call)
@@ -276,7 +282,6 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if call.Webhook.ID != "" {
-
 		ctx = context.WithValue(ctx, webhookTurnContextKey{}, call.Webhook)
 		if tool == "webhook_needs_attention" {
 			exec(ctx, a.db, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1 AND status='running'", call.Webhook.DeliveryID)
@@ -332,7 +337,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, a.listProjectActiveTasksTool(ctx, call, i))
 		return
 	case "list_connectors", "send_connector_message":
-		a.connectorTool(ctx, w, tool, call, i, token)
+		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)
 		return
 	case "cancel_worker":
 		key := safeID(i.str("worker_id"))
@@ -440,11 +445,8 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		}
 		switch tool {
 		case "lookup_projects":
-			activityBot := ""
-			if externalTaskOrigin(call) {
-				activityBot = bot
-			}
-			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), activityBot))
+			require(!externalTaskOrigin(call), 403, "private project access denied")
+			jsonOut(w, 200, a.lookupProjects(ctx, a.db, p, i.str("query"), i.str("code"), ""))
 		case "create_project":
 			jsonOut(w, 201, a.createProjectTool(ctx, p, bot, i))
 		case "update_project":
@@ -506,7 +508,10 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			} else {
 				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")
 			}
-			changed(ctx, t, "UPDATE items SET status=$3,decision=CASE WHEN $4='' THEN decision ELSE $4 END WHERE user_id=$1 AND id=$2", p.UserID, key, status, i.raw("decision"))
+			a.changeTask(ctx, t, p, key, "", status, nil)
+			if i.raw("decision") != "" {
+				changed(ctx, t, "UPDATE items SET decision=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, i.raw("decision"))
+			}
 			a.syncItemSession(ctx, t, p, key, bot, "")
 		})
 		jsonOut(w, 200, one(ctx, a.db, "SELECT * FROM items WHERE user_id=$1 AND id=$2", p.UserID, key))

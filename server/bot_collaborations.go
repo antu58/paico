@@ -268,6 +268,9 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			// A completed request can receive another turn.
 			// An in-progress request preserves the active claim and confirmation.
 			if priorStatus == "completed" || priorStatus == "failed" || priorStatus == "canceled" {
+				if task != "" {
+					checkCollaborationParent(ctx, t, user, task)
+				}
 				validateCollaborationParents(ctx, t, user, call.Session, call.Turn, to)
 				exec(ctx, t, `UPDATE bot_collaborations SET status=CASE WHEN EXISTS(
 					SELECT 1 FROM bot_sessions s WHERE (s.user_id,s.id)=(bot_collaborations.user_id,bot_collaborations.target_session_id) AND s.collaboration_id=bot_collaborations.id AND s.needs_you
@@ -313,6 +316,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			}
 			if task == "" && targetTaskID != "" {
 				task = targetTaskID
+				checkCollaborationParent(ctx, t, user, task)
 			}
 			if task == "" {
 				task = a.insertTask(ctx, t, user, project, call.Bot, call.Session, "doing", input{"title": mustJSON(textPreview(title, 120))})

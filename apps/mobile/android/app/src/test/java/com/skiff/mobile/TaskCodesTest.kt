@@ -20,7 +20,7 @@ class TaskCodesTest {
         assertEquals(listOf("needs-you", "doing", "todo", "planned"), TaskFilter.activeGroups.map { it.wire })
         assertEquals(listOf(2, 1, 1, 1), TaskFilter.activeGroups.map { rows.count(it::includes) })
         assertEquals(5, rows.count { it.active })
-        assertEquals(4, rows.count { it.inProgress })
+        assertEquals(3, rows.count { it.inProgress })
         assertEquals(1, rows.count { it.planned })
         assertEquals(0, Workspace(items = listOf(WorkItem("old", "Plan", status = "planned"))).needsYou)
         assertTrue(rows.first().matches(" t-001 "))
@@ -55,7 +55,10 @@ class TaskCodesTest {
         val initial = repo.load()
         val open = repo.tasks()
         assertEquals(6, open.tasks.size)
-        assertEquals(4, repo.tasks(status = "in_progress").tasks.size)
+        assertEquals(3, repo.tasks(status = "in_progress").tasks.size)
+        for (state in listOf("todo", "doing", "needs-you", "blocked")) {
+            assertEquals(listOf(state), repo.tasks(status = state).tasks.map { it.status })
+        }
         assertEquals(listOf("T-007", "T-006"), repo.tasks(status = "planned").tasks.planQueue().map { it.code })
         assertEquals(listOf("T-008", "T-009", "T-010"), initial.items.map { it.code })
         assertTrue(repo.tasks(status = "planned").activities.isEmpty())

@@ -70,7 +70,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 `MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目留在磁盘，加载时提示余量，受管区完整保留。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧 `memory/archive.md` 仍可列出和读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
 
-主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。要求成功后保存时，失败或取消返回 `rejected`、`reason:"insufficient_evidence"`。重试短句回看同会话前一条实质主人要求。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
+主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。`memory.index` 通过 `content_offset` 分页索引正文，和 `memory.list_topics` 一样通过 `offset` 分页专题。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
 
 按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，指定主题时 `note` 必须是完整新版；`forget` 用 `note` 精确匹配旧事实。更正和遗忘先归档。`bot_memory_save_requests` 同事务记录脱敏依据与终态，只有实际变更写入 `bot_memory_events`。新请求不进入整理队列，不调用第二个模型；仅升级前未完成的请求继续按旧租约处理。
 
@@ -143,7 +143,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 定时规则 `schedules.*` 维持原有主人授权、周期、配额、失败熔断和重叠防护。同派派在有效工作台会话创建的任务直接绑定当前 `scheduled_tasks.session_id`，跨派派或无来源保持空值；第一次执行或原会话删除后创建执行派派的新会话并持久绑定。绑定会话忙或有待处理消息/确认时保留待执行请求，不占全局并发槽；认领后的竞争也会短暂退回队列，空闲后在原会话执行。
 
-执行时以 `executor_bot_id` 创建 `doing` 任务，永久编号随 `scheduled_task` 事件传入。会话消息记录规则 ID、认领时间及任务 ID；同一次认领重投不重复建任务。执行失败的进行中任务转为 `needs-you`；单次规则重试可复用原任务。主人取消时只中断与该任务精确匹配的定时轮次，不隐式停止独立的设备进程。
+执行时以 `executor_bot_id` 创建 `doing` 任务，永久编号随 `scheduled_task` 事件传入。会话消息记录规则、认领、发生 ID 和任务 ID。执行失败的进行中任务转 `needs-you`。单次自动重试和恢复复核原绑定、指令摘要及副作用，在同一任务上重试；证据缺失或已有写操作尝试时暂停，交主人核对。取消在账号锁内撤销对应单次重试并中断精确匹配的轮次，不停止独立设备进程。主人手动再运行和下个周期属于新的一次执行。
 
 业务事件为普通派派提供自主可配置订阅：
 
@@ -224,9 +224,9 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 
 | 方法/路径（均以 /api/v1 开头，需 skiff.access） | 请求和响应 |
 | --- | --- |
-| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 查除 planned 外的未完成项，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[],activities:[]}` |
+| GET /tasks | 可选 `project_id,bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 仅查 doing、needs-you 和历史 blocked，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[],activities:[]}` |
 | GET /projects/{id}/tasks | 项目归属校验，同上（项目由路径指定） |
-| POST /tasks（未关联）或 /projects/{id}/tasks | 主人新建 `{title,description?,status?}`，默认 planned，也可 doing；201 Task |
+| POST /tasks（未关联）或 /projects/{id}/tasks | 主人新建 `{title,description?,status?}`，默认 planned，也可 todo 或 doing；201 Task |
 | PATCH /tasks/{id} | `{title?,description?,summary?,status?,project_id?}`；传项目 ID 关联或改挂，null 解除，省略不变；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
 | POST /tasks/{id}/start | planned 或 todo 置 doing，已 doing 时幂等，其余状态 409；不派工 |
 | POST /tasks/{id}/complete 或 /done | 可选 `{summary}`；200 Task，置 done 和 closed_at |
@@ -239,14 +239,14 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
-| list_project_tasks | `project_code?,project_id?,bot_id?,status?,session_id?,current_session_only?,task_id?,task_code?`；status 同 GET /tasks；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。外部非共享项目轮次只读本派派，绑定只读项目按项目范围读取 |
+| list_project_tasks | `project_code?,project_id?,bot_id?,status?,session_id?,current_session_only?,task_id?,task_code?`；status 同 GET /tasks；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。IM 和 Webhook 不授予此操作；只读项目仅返回绑定项目任务的 id、code 和 status |
 | create_project_task | `project_code?,title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 或 todo 排队 |
-| update_project_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status,project_code` 或 `unlink_project:true`；仅负责派派，可将 done/canceled 重开至任一未完成状态，两个终态不能直接互换 |
-| run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时优先沿用可信延续轮绑定的任务，否则新建。显式关联 planned/todo 返回 409，须先开始 |
-| send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
+| update_project_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status,project_code` 或 `unlink_project:true`；仅负责派派，blocked 只读，可将 done/canceled 重开至任一可写未完成状态，两个终态不能直接互换 |
+| run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时优先沿用可信延续轮绑定的任务，否则新建。只能关联 doing，须先开始 |
+| send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，作为父任务必须处于 doing；两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |
 
-任务写工具（含重开）仅对主人直发及受控延续轮开放。外部连接器、Webhook、只读项目及外部派生轮次也不能通过使用设备、委托或转发隐式建任务。任务与项目事件不重复生成离线推送。
+任务写工具（含重开）仅对主人直发及受控延续轮开放。IM 和 Webhook 均不附加任务定位摘要或开放任务与项目查询。兼容值 `auto_dispatch` 在非样例入站时标为待处理，`analyze_only` 仅分析、按需请求处理。两档均不自动派单。外部连接器、Webhook、只读项目及外部派生轮次也不能通过使用设备、委托或转发隐式建任务。任务与项目事件不重复生成离线推送。
 
 ### 会话决策
 
@@ -254,7 +254,7 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。提议参数只保存在 Core 私有的 `session_messages.decision_payload`，结算写 `card_status` 并清空载荷。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
 
-带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传与调用 ID 对应的注册动作键 `action`（按本轮授权复核并显示动作名称），其余仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
+带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；只保存摘要，不在卡片或日志中复制参数。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。其他引擎的可写工作台轮由 MCP 桥按实际动作发起审批。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。超时将卡片标为 `expired`，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`。断连、停止或重启后不得续用审批。
 
@@ -305,7 +305,7 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/none`�
 
 创建、读取旧资料及修改名称/简介时，Core 原子刷新 `SOUL.md` 开头 `<!-- skiff:profile:start -->` 到 `<!-- skiff:profile:end -->` 的最新名称与自我介绍，保持下方自我认知和工作方式正文；明确编辑 persona 才替换正文。名称/简介实际变更推进 `bots.profile_seq`，既有会话下次成功生成时附最新自我介绍提示并更新 `bot_sessions.profile_seen_seq`。新会话从当前序号起步，派派自己通过工具编辑的来源会话立即消费自己的变更。派派始终以第一人称「我」与主人交流，自身资料调整后自然说明新的介绍或工作方式。
 
-项目共享 `context_note` 是共享 project.md；派派-项目职责是 `project_bots.relation_description`，单向同步派派记忆；设备-项目用途是 `project_nodes.relation_description`，通过项目 `node_relations[]`、GET/PATCH 及受控查询读取，不创建设备-项目长 Markdown 文件、不会影响执行路由。主人直发任务先核对已有项目；明确独立且无同名或疑似关联的项目直接 `projects(action="create",link_self=true)`，归属不确定或发现多个候选工程先向主人确认。后台回执只汇报线索，主人直发轮次才可提出关系确认或写共享档案。派工优先从共享档案或个人记忆取目标设备的项目主目录，传入 `local_path`。
+项目共享 `context_note` 是共享 project.md；派派-项目职责是 `project_bots.relation_description`，单向同步派派记忆；设备-项目用途是 `project_nodes.relation_description`，通过项目 `node_relations[]`、GET/PATCH 及受控查询读取，不创建设备-项目长 Markdown 文件、不会影响执行路由。主人直发任务先核对已有项目；明确独立且无同名或疑似关联的项目直接 调用 `projects.create` 并传 `link_self:true`，归属不确定或发现多个候选工程先向主人确认。可信延续轮可更新参与项目的共享笔记和自身职责，提出关系确认仅限主人直发。派工优先从共享档案或个人记忆取目标设备的项目主目录，传入 `local_path`。
 
 ## 用户个人资料与自定义头像
 

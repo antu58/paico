@@ -117,27 +117,3 @@ func (a *app) closeChatSession(w http.ResponseWriter, r *http.Request) {
 	})
 	jsonOut(w, http.StatusOK, a.chatPreferenceRow(one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, session)))
 }
-
-// Show assigned, shared project tasks to direct IM and forwarding-enabled
-// webhooks. Never include session titles, prompts, activity results or files.
-func (a *app) connectorRoutingContext(ctx context.Context, user, bot, session string, webhook bool) string {
-	var routing string
-	if !webhook {
-		if !exists(ctx, a.db, "SELECT 1 FROM connector_conversations WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND chat_type='p2p'", user, bot, session) {
-			return ""
-		}
-		work := many(ctx, a.db, `SELECT id,status,session_id FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN `+collaborationActive+`
-  UNION ALL SELECT id,status,CASE WHEN from_bot_id=$2 THEN origin_session_id ELSE target_session_id END
-  FROM bot_collaborations WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN `+collaborationActive+` LIMIT 100`, user, bot)
-		routing = "当前任务定位信息：" + string(work) + "\n"
-	}
-	tasks := many(ctx, a.db, `SELECT i.id,i.code,i.status,i.session_id,p.code AS project_code,left(i.title,120) AS title,left(i.description,240) AS description,
- ARRAY(SELECT w.id FROM workers w WHERE w.user_id=i.user_id AND w.task_id=i.id AND w.bot_id=i.bot_id ORDER BY w.updated_at DESC LIMIT 5) AS activity_ids
- FROM items i JOIN projects p ON (p.user_id,p.id)=(i.user_id,i.project_id)
- JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
- WHERE i.user_id=$1 AND i.bot_id=$2 AND i.status IN `+taskActive+`
- AND (b.kind='secretary' OR EXISTS(SELECT 1 FROM project_bots pb WHERE (pb.user_id,pb.project_id,pb.bot_id)=(i.user_id,i.project_id,i.bot_id))
- OR EXISTS(SELECT 1 FROM project_group_bots gb WHERE (gb.user_id,gb.group_id,gb.bot_id)=(i.user_id,p.group_id,i.bot_id)))
- ORDER BY i.updated_at DESC LIMIT 50`, user, bot)
-	return routing + "本派派项目任务：" + a.connectorText(string(tasks), "") + "\n\n"
-}

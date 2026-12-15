@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { redactor } from "./cloud-agents.mjs";
 import { conversationScope, privateMemory } from "./bot-context.mjs";
 
+import vocabulary from "./actions/vocabulary.json" with {type:"json"};
 import catalog from "./actions/catalog.json" with {type:"json"};
 
 const S={type:"string"}, B={type:"boolean"};
@@ -11,8 +12,8 @@ const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
 const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
-const taskStatus=catalog["tasks.list"].properties.status;
 const taskActions=["list","create","update"];
+const taskGuide={list:"no title",create:"title required; no task",update:"T-code task required"};
 
 // Only Core issues grants. Neither user text nor discovery confers authority.
 function grantedNames({allowed_tools}){
@@ -20,14 +21,26 @@ function grantedNames({allowed_tools}){
 }
 export function allowedTools(grant){
   const names=grantedNames(grant),tools=[];
-  const add=(name,description,properties,required)=>tools.push({name,description,inputSchema:object(properties,required)});
+  const add=(name,description,properties,required)=>tools.push({name,...(description?{description}:{}),inputSchema:object(properties,required)});
   const actions=taskActions.filter(a=>names.has(catalog["tasks."+a].backend));
-  if(actions.length)add("tasks","T-code; project optional.",{action:choice(...actions),task:S,...(actions.some(a=>a!=="list")?{title:S}:{}),status:taskStatus,project:S},["action"]);
-  if(names.has("dispatch_worker"))add("use_device","Use a device; results automatic.",{device:S,goal:S,task:S,local_path:S},["device","goal"]);
-  if(names.has("send_to_bot"))add("ask_pai","Ask or notify a Pai.",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
+  if(actions.length){
+    // Some CLI schemas cannot express top-level oneOf. Never advertise a
+    // union of list filters as writable statuses. Render each branch from the
+    // same contract used below to validate calls, including partial grants.
+    const guide=actions.map(a=>a+"("+taskGuide[a]+"): "+catalog["tasks."+a].properties.status.enum.join("|")+".").join(" ");
+    const only=actions.length===1?actions[0]:null;
+    const fields={action:choice(...actions)};
+    if(only!=="create")fields.task=S;
+    if(only!=="list")fields.title=S;
+    fields.status=only?catalog["tasks."+only].properties.status:S;
+    fields.project=S;
+    add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
+  }
+  if(names.has("dispatch_worker"))add("use_device","Auto result",{device:S,goal:S,task:S,local_path:S},["device","goal"]);
+  if(names.has("send_to_bot"))add("ask_pai","",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   if(Object.values(catalog).some(op=>names.has(op.backend))){
-    add("find_actions","Find actions and schemas.",{query:S},["query"]);
-    add("use_action","Run a found action.",{action:S,input:{type:"object"}},["action","input"]);
+    add("find_actions","Action schemas",{query:S},["query"]);
+    add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
 }
@@ -67,7 +80,9 @@ function schema(grant,op){
   return schema;
 }
 export function findActions(grant,query){
-  const names=grantedNames(grant),q=query.trim().toLowerCase();
+  const names=grantedNames(grant);
+  const [,q,page]=query.trim().toLowerCase().match(/^([\s\S]*?)(?: #(\d+))?$/);
+  if(Buffer.byteLength(q)>96)return {error:"shorter_query_required"};
   const hits=[],available=new Set();
   const match=words=>words.split(" ").some(word=>word&&q.includes(word.toLowerCase()));
   for(const [action,op] of Object.entries(catalog)){
@@ -80,7 +95,15 @@ export function findActions(grant,query){
   }
   if(!hits.length)return {domains:[...available]};
   hits.sort((a,b)=>b.score-a.score);
-  return {actions:hits.filter(h=>h.score===hits[0].score).map(({action,inputSchema})=>({action,inputSchema}))};
+  const ranked=hits.filter(h=>h.score===hits[0].score),actions=[];
+  let index=Number(page)||0;
+  for(;index<ranked.length&&actions.length<4;index++){
+    const {action,inputSchema}=ranked[index];
+    const candidate={actions:[...actions,{action,inputSchema}],next_query:q+" #"+(index+1)};
+    if(actions.length&&Buffer.byteLength(JSON.stringify(candidate))>1500)break;
+    actions.push({action,inputSchema});
+  }
+  return {actions,...(index<ranked.length?{next_query:q+" #"+index}:{})};
 }
 
 const record=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
@@ -138,9 +161,29 @@ export function authorizeTool(grant,name,args){return !resolveCall(grant,name,ar
 
 // Bind an app-server approval to the exact same validated public call as MCP.
 // Never forward raw tool arguments to the card or derive a grant from them.
-export function approvalAction(body,tool,args){
+// Canonical encoding matches encoding/json for this closed schema (ASCII
+// field names, safe integers). Preserve array order; never log the preimage.
+export function approvalDigest(action,input){
+  const canonical=JSON.stringify({action,input},(_,value)=>record(value)?
+    Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value)
+    .replace(/[<>&\u2028\u2029]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
+  return createHash("sha256").update(canonical).digest("hex");
+}
+export function approvalCall(body,tool,args){
   const grant={allowed_tools:body.allowed_tools,continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true};
-  return resolveCall(grant,tool,args).action;
+  const call=resolveCall(grant,tool,args);
+  if(call.action)return approvalBinding(call);
+}
+
+// Only the two opaque destination IDs are sent for Core's own target lookup.
+// The third-party chat ID and message bodies never enter the approval card.
+function approvalBinding({action,args}){
+  const binding={action,args_digest:approvalDigest(action,args)};
+  if(action==="connectors.send"){
+    binding.connector_id=args.connector_id;
+    if(args.session_id)binding.session_id=args.session_id;
+  }
+  return binding;
 }
 
 // exec has no interactive approval bridge. A mixed write-capable grant must
@@ -157,20 +200,17 @@ export function execAutoApproval(body,tool){
 
 // Preserve user documents. Translate protocol keys, enum values and errors
 // only at the model boundary; client HTTP and persisted records stay intact.
-const vocabulary={worker_id:"activity",worker_ids:"activity_ids",target_worker_id:"target_activity",default_worker_engine:"default_engine",
-  worker_receipt:"my_device_result",dispatch_worker:"use_device",worker_status:"device_status",workers:"activities",worker:"device",
-  node_id:"device",node_ids:"device_ids",bot_id:"pai_id",bot:"pai",project_tasks:"tasks"};
 function modelTerm(value){
-  return value.replace(/\b(?:target_worker_id|default_worker_engine|dispatch_worker|worker_receipt|worker_status|worker_ids?|workers?|project_tasks)\b/gi,k=>vocabulary[k.toLowerCase()])
-    .replace(/worker/gi,"device");
+  return value.replace(/\b[A-Z][A-Z_]+\b|(?<![\w/.])(?:target_worker_id|default_worker_engine|dispatch_worker|worker_receipt|worker_status|worker_ids?|workers?|project_tasks)(?![\w/.])/g,
+    k=>Object.hasOwn(vocabulary,k)?vocabulary[k]:k);
 }
 function project(value){
   if(Array.isArray(value))return value.map(project);
   if(!record(value))return value;
   return Object.fromEntries(Object.entries(value).map(([key,v])=>{
-    const field=Object.hasOwn(vocabulary,key)?vocabulary[key]:modelTerm(key).replace(/(^|_)bot_/g,"$1pai_").replace(/(^|_)node_/g,"$1device_");
-    if(typeof v==="string"&&/^(?:scope|type|kind|action|event|activity_type|status|error|message|reason|code)$/.test(key))
-      v=Object.hasOwn(vocabulary,v)?vocabulary[v]:modelTerm(v);
+    const field=Object.hasOwn(vocabulary,key)?vocabulary[key]:key.replace(/(^|_)worker(s?)(_|$)/g,"$1device$2$3").replace(/(^|_)bot_/g,"$1pai_").replace(/(^|_)node_/g,"$1device_");
+    if(typeof v==="string"&&/^(?:scope|type|kind|action|event|activity_type|decision_kind|status|error|reason|code)$/.test(key))
+      v=Object.hasOwn(vocabulary,v)?vocabulary[v]:key==="error"?modelTerm(v):v;
     return [field,project(v)];
   }));
 }
@@ -200,6 +240,7 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
     chunks.push(Buffer.from(chunk.subarray(0,remaining)));bytes+=Math.min(chunk.length,remaining);
     if(chunk.length>remaining){truncated=true;break}
   }
+  if(truncated)return "HTTP "+response.status+': {"error":"result_too_large","truncated":true}';
   let content=Buffer.concat(chunks).toString("utf8");
   try{
     const parsed=JSON.parse(content);
@@ -212,7 +253,7 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
       /^(?:authorization|password|secret|token|(?:access|refresh|id)[_-]?token|api[_-]?key)$/i.test(key)?"[redacted]":
         typeof value==="string"?clean(value,{preserveProjectPaths:searchResponse||preserveTaskPaths||preserveProjectPaths&&key==="context_note",preserveEngineeringText}):value);
   }catch{content=modelTerm(clean(content))}
-  return "HTTP "+response.status+": "+content+(truncated?"\n[result truncated]":"");
+  return "HTTP "+response.status+": "+content;
 }
 
 const phases=new Set(["initialize","notifications/initialized","ping","tools/list","tools/call"]);
@@ -258,7 +299,18 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
   function turnContext(token){
     const grant=grants.get(token);
     if(!active(grant))throw new Error("Inactive MCP turn");
-    return {mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:grant.activeTurn.correlationID};
+    const turn=grant.activeTurn;
+    return {mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
+      // CLI service trust permits transport, not an action. For adapters
+      // without native item events the bridge itself owns the request ID.
+      requireReviews({mode,seconds},native){
+        if(!active(grant,turn))throw new Error("Invalid approval lease");
+        turn.review={native,mode,seconds};
+      },
+      bindApproval(gate){
+        if(!active(grant,turn)||turn.approve)throw new Error("Invalid approval lease");
+        turn.approve=gate;
+      }};
   }
   const server=http.createServer(async(req,res)=>{
     const started=performance.now();
@@ -313,6 +365,26 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
       if(memoryMutations.includes(name)&&Object.values(args).flat().some(v=>typeof v==="string"&&(v.includes("<!-- skiff:")||redact(v,{preserveEngineeringText:true})!==v)))
         return rejectTool(400,"HTTP 400: 请勿保存凭据或私密路径");
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
+      const review=turn.review;
+      const proofNeeded=(review?.mode==="prompt"&&(review.native||!execSafe.has(name)))||action==="connectors.send";
+      if(turn.approve||proofNeeded){
+        let proof;
+        if(turn.approve){
+          proof=await turn.approve(approvalDigest(action,args));
+        }else if(review&&!(review.native&&review.mode==="prompt")){
+          const item_digest=createHash("sha256").update(randomUUID()).digest("hex");
+          const response=await fetch(callback+"/internal/v1/approvals",{
+            method:"POST",redirect:"error",headers,
+            signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(review.seconds*1000+1500)]),
+            body:JSON.stringify({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)})
+          });
+          const data=await response.json();
+          if(response.ok&&data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
+        }
+        if(!proof||!active(grant,turn))return rejectTool(403,"HTTP 403: Approval absent or expired");
+        headers["X-Skiff-Approval"]=proof.approval_id;
+        headers["X-Skiff-Item"]=proof.item_digest;
+      }
       if(["send_to_bot","forward_to_session","dispatch_worker","create_project_task"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))

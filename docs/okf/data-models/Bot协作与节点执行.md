@@ -36,7 +36,7 @@ generated:
 
 每单记录所属账号、发起派派和原会话、原卡消息、接单派派和接单会话。新单默认创建独立会话，来源保存为 `source_bot_id` 和 `collaboration_id`。追问或返工引用原单，沿用两端会话及原定向任务 ID；目标任务已完成仍可沿原单继续，不能把同一协作单切换到同会话的其他任务。发送方可带项目编号和前置单，同单链路最多三跳，每个派派仅出现一次。协作单的 `root_origin` 记录最初触发源（owner_workbench、external_im、external_webhook、schedule、memory_upkeep、business_event），多跳不变；不同来源不得跟进已有协作单来提升权限。关联设备任务及后续回执保留可信根源，定向转发记录 source.root_origin。[^db][^api][^origin]
 
-派派先查[任务与动态](个人工作台与项目模型.md#项目任务与动态)。`collaborations.send` 的 `task_id` 或 `task_code` 指定父任务；`target_task_id` 定位接单派派的原会话，派工间隙也能送达。新单未指定父任务时优先挂到定向任务，否则创建任务。`target_session_id`、`target_activity` 与项目条件须指向同一目标。无定向目标时创建独立接单会话。原会话按顺序处理前台输入、协作请求和回执。[^api][^queue][^transitions]
+派派先查[任务与动态](个人工作台与项目模型.md#项目任务与动态)。`collaborations.send` 的 `task_id` 或 `task_code` 指定父任务；`target_task_id` 定位接单派派的原会话，派工间隙也能送达。新单未指定父任务时优先挂到定向任务，否则创建任务。挂活动的父任务必须为 `doing`，定向投递本身不启动任务。`target_session_id`、`target_activity` 与项目条件须指向同一目标。无定向目标时创建独立接单会话。原会话按顺序处理前台输入、协作请求和回执。[^api][^queue][^transitions]
 
 每条动态以 `task_id + activity_id` 定位。派派协作用协作单 ID，设备执行用 Worker ID，主人决策用卡片消息 ID。`syncCollaboration` 与 `syncWorker` 在账号锁和业务事务内更新原卡与会话状态。专用会话随协作单传递待办；共享会话只向上游传递该单所属的待决执行和需回执子单，不把无关卡片算给发起人。[^transitions]
 

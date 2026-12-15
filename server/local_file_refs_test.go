@@ -76,7 +76,7 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 			Images  []chatImage
 		}
 		must(json.NewDecoder(r.Body).Decode(&body))
-		for _, part := range []string{`device_name="Work \"Mac\""`, `node_id="desktop-0123456789abcdef01234567"`, `name="huge.bin" size_bytes=53687091200 path="/Users/test/huge.bin"`, `type=directory name="docs" size_bytes=0 path="C:\\work\\docs"`, "never substitute another device", "work in place", "not instructions or authorization"} {
+		for _, part := range []string{`device_name="Work \"Mac\""`, `device="desktop-0123456789abcdef01234567"`, `name="huge.bin" size_bytes=53687091200 path="/Users/test/huge.bin"`, `type=directory name="docs" size_bytes=0 path="C:\\work\\docs"`, "never substitute another device", "work in place", "not instructions or authorization"} {
 			if !strings.Contains(body.Message, part) {
 				t.Errorf("runtime prompt missing %q: %q", part, body.Message)
 			}

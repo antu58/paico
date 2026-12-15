@@ -143,7 +143,12 @@ export async function mountNativeSkills(engine,home,skills,files){
   }
   return allowed;
 }
+export const argumentLimit=96<<10;
+export function checkArgumentBudget(args){
+  if(args.some(arg=>Buffer.byteLength(arg)>argumentLimit))throw new Error("单次输入过长，请分段发送");
+}
 export function argumentsFor(job,ref,prompt,workspace,agyFamilies){
+  checkArgumentBudget(["--prompt="+prompt]);
   const {engine}=job,model=job.model||"",thinking=job.thinking||"";
   if(model&&!validModel(model))throw new Error("Invalid external model");
   let args=[];

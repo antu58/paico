@@ -19,7 +19,27 @@ const activeConnectorTarget = `FROM connector_conversations v JOIN bot_sessions 
  WHERE v.user_id=c.user_id AND v.bot_id=c.bot_id AND v.connector_id=c.id
  AND v.last_activity_at>now()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL`
 
-func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool string, call callContext, i input, token string) {
+// Resolve both the owner-visible label and a server-only fingerprint. Verify
+// it again under userLock before queueing or capturing the IM destination.
+func connectorDestination(ctx context.Context, q querier, c callContext, i input) (string, string) {
+	key, session := safeID(i.str("connector_id")), i.str("session_id")
+	var kind, name, app, endpoint, chat, title string
+	err := q.QueryRowContext(ctx, `SELECT c.kind,c.name,c.app_id,coalesce(c.config->>'target_url',''),
+	coalesce(d.external_chat_id,''),coalesce(d.title,'') FROM connectors c
+	LEFT JOIN LATERAL (SELECT v.external_chat_id,s.title `+activeConnectorTarget+` AND v.session_id=$4) d ON true
+	WHERE c.user_id=$1 AND c.bot_id=$2 AND c.id=$3 AND c.enabled AND
+	((c.kind='webhook' AND $4='' AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? 'bot.send')
+	OR (c.kind<>'webhook' AND d.external_chat_id IS NOT NULL))`, c.Actor.UserID, c.Bot, key, session).Scan(&kind, &name, &app, &endpoint, &chat, &title)
+	require(err != sql.ErrNoRows, 403, "active connector destination required")
+	must(err)
+	label := name
+	if title != "" {
+		label += " / " + title
+	}
+	return textPreview(strings.Join(strings.Fields(label), " "), 96), digest(string(mustJSON([]string{key, session, kind, app, endpoint, chat, name, title})))
+}
+
+func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool string, call callContext, i input, token, approvedDestination string) {
 	user, bot := call.Actor.UserID, call.Bot
 	if tool == "list_connectors" {
 		collaborationCapability(ctx, a.db, call)
@@ -39,6 +59,8 @@ func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool str
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		collaborationCapability(ctx, t, call)
+		_, actual := connectorDestination(ctx, t, call, i)
+		require(approvedDestination == actual, 403, "destination approval required")
 		var kind, appID string
 		err := t.QueryRowContext(ctx, "SELECT kind,app_id FROM connectors WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND enabled", user, bot, key).Scan(&kind, &appID)
 		require(err != sql.ErrNoRows, 403, "connector access denied")

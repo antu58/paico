@@ -131,6 +131,10 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 			call.WorkspaceWriteMode = "continuation"
 			call.AllowOwnerWorkerMemorySave = kind == "worker_receipt"
 			call.TaskID, call.SourceTaskID = task, task
+			if kind == "schedule" {
+				must(t.QueryRowContext(ctx, `SELECT coalesce(queue_input->'source'->>'occurrence_id',id) FROM session_messages
+				WHERE session_id=$1 AND turn_id=$2 AND role='user'`, call.Session, call.Turn).Scan(&call.ScheduleOccurrence))
+			}
 		}
 		return
 	}

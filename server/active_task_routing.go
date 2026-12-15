@@ -55,6 +55,16 @@ func resolveActiveTaskTarget(ctx context.Context, t *sql.Tx, user, bot, sourceSe
 	return
 }
 
+// Routing alone (a forward or a separate parent task) does not start the
+// recipient's task. An implicit parent or reopened activity must be executable.
+func checkCollaborationParent(ctx context.Context, t *sql.Tx, user, task string) {
+	var status string
+	err := t.QueryRowContext(ctx, "SELECT status FROM items WHERE user_id=$1 AND id=$2 FOR UPDATE", user, task).Scan(&status)
+	require(err != sql.ErrNoRows, 403, "parent task unavailable")
+	must(err)
+	requireDoing(status)
+}
+
 // A forward is a normal durable input in the receiving session. Its trusted
 // provenance is stored separately from its text and preserved through retries.
 func (a *app) routeToActiveTaskSession(ctx context.Context, call callContext, i input, token string) map[string]string {

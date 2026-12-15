@@ -34,20 +34,27 @@ type memorySaveEvidence struct {
 	RequiresSuccess bool   `json:"requires_success,omitempty"`
 }
 
-// Only the dispatching owner's words set this condition. Neither a later chat
-// message nor an untrusted device summary can authorize a failed receipt.
-var receiptSuccessCondition = regexp.MustCompile(`(?i)(?:成功|完成|(?:核验|验证|校验|验收|检查)通过)(?:的?回执)?\s*(?:之?后|时|才能?|[，,]\s*再)|(?:收到|取得|拿到)成功回执|\b(?:after|upon|on) (?:a )?(?:success(?:ful(?: completion| receipt)?)?|completion)\b|\b(?:if|once|when) (?:it|(?:the )?(?:worker|task)) succeeds\b`)
+// Only an explicit, standalone instruction tied to this dispatch may opt in.
+// Never infer permission from absence of a success phrase, a retry shortcut,
+// a later owner message, or device output.
+var failureLesson = regexp.MustCompile(`^(?:即使失败也请记住(?:[\p{Han}]{1,12}的)?故障教训|请记录失败教训|(?i:save failure lessons))[。.!！]?$`)
+
+// Freeze the opt-in in the server-owned activity at dispatch. A changed
+// transcript, an ambiguous source or an old activity cannot add permission.
+func allowFailureLesson(ctx context.Context, q querier, origin dispatchOrigin) bool {
+	var instruction string
+	must(q.QueryRowContext(ctx, `SELECT CASE WHEN count(*)=1 THEN min(content) ELSE '' END FROM session_messages
+	WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sending','sent')
+	AND NOT webhook_origin AND queue_input @> '{"owner_workbench":true}' AND NOT queue_input ? 'source'`, origin.Session, origin.Turn).Scan(&instruction))
+	return failureLesson.MatchString(strings.TrimSpace(instruction))
+}
 
 func (p memorySavePoint) receiptAllowed() bool {
 	if !p.WorkerReceipt || p.WorkerStatus == "succeeded" {
 		return true
 	}
-	return !p.RequiresSuccess && (p.WorkerStatus == "failed" || p.WorkerStatus == "canceled")
+	return p.WorkerStatus == "failed" && !p.RequiresSuccess && failureLesson.MatchString(strings.TrimSpace(p.DispatchOwnerExcerpt))
 }
-
-// Retry-only dispatches inherit the last substantive owner instruction,
-// never an intervening forwarded message or an untrusted device summary.
-const retryOnlyDispatch = `(?i)^[[:space:]]*(请)?(重新试试|再试试|再试一次|重新尝试|重试|再来一次|try again|retry)[[:space:]。！!.]*$`
 
 // Admission and authorization share the account lock and commit. A replay
 // preserves the original evidence and never applies the same edit twice.

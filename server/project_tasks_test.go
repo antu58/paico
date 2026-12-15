@@ -292,7 +292,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	}
 	// Both closed states can return to any active state through the bot tool.
 	for _, closed := range []string{"done", "canceled"} {
-		for _, active := range []string{"todo", "doing", "needs-you", "blocked"} {
+		for _, active := range []string{"planned", "todo", "doing", "needs-you"} {
 			f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": closed}, 200)
 			assertReopened(taskA, active, func() map[string]any {
 				return f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": active}, 200)

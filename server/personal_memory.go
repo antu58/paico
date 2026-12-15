@@ -264,8 +264,24 @@ func memoryTopicFiles(dir *os.Root) []memoryTopic {
 	return list
 }
 
-func memoryTopics(dir *os.Root) []memoryTopic {
+func memoryOffset(i input, key string) int {
+	n := 0
+	if raw, ok := i[key]; ok {
+		require(string(raw) != "null" && json.Unmarshal(raw, &n) == nil && n >= 0, 400, "invalid memory offset")
+	}
+	return n
+}
+
+// Sort metadata first and open only this page of topic files under userLock.
+func memoryTopics(dir *os.Root, offset int) ([]memoryTopic, int) {
 	list := memoryTopicFiles(dir)
+	start := min(offset, len(list))
+	end := min(start+20, len(list))
+	next := 0
+	if end < len(list) {
+		next = end
+	}
+	list = list[start:end]
 	for n := range list {
 		note := &list[n]
 		file := loadMemoryFile(dir, note.Topic+".md", memoryTopicBytes)
@@ -275,7 +291,7 @@ func memoryTopics(dir *os.Root) []memoryTopic {
 		}
 		note.Preview = textPreview(strings.Join(strings.Fields(file.body), " "), 100)
 	}
-	return list
+	return list, next
 }
 
 type memoryChange struct {
@@ -589,12 +605,14 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
 			return point, point.SourceMessageID != "" && err == nil
 		}
 		var deviceID, dispatchTurn string
-		err = q.QueryRowContext(ctx, `SELECT j.id,w.id,j.body,w.status,coalesce((
-			SELECT m.queue_input->>'activity_turn_id' FROM session_messages m WHERE m.id=w.message_id AND m.session_id=w.session_id
-		),'') FROM bot_collaboration_turns j
+		var allowLesson bool
+		err = q.QueryRowContext(ctx, `SELECT j.id,w.id,j.body,w.status,coalesce(activity.queue_input->>'activity_turn_id',''),
+		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}',false)
+		FROM bot_collaboration_turns j
    JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=(j.user_id,$2,j.session_id,j.worker_id)
+   LEFT JOIN session_messages activity ON activity.id=w.message_id AND activity.session_id=w.session_id AND activity.role='assistant'
    WHERE j.user_id=$1 AND j.session_id=$3 AND j.turn_id=$4 AND j.kind='worker_receipt' AND w.root_origin='owner_workbench'`,
-			call.Actor.UserID, call.Bot, call.Session, call.Turn).Scan(&point.SourceMessageID, &deviceID, &point.DeviceExcerpt, &point.WorkerStatus, &dispatchTurn)
+			call.Actor.UserID, call.Bot, call.Session, call.Turn).Scan(&point.SourceMessageID, &deviceID, &point.DeviceExcerpt, &point.WorkerStatus, &dispatchTurn, &allowLesson)
 		if err == sql.ErrNoRows {
 			return point, false
 		}
@@ -605,23 +623,19 @@ func ownerMemoryEvidence(ctx context.Context, q querier, call callContext) (poin
 		must(q.QueryRowContext(ctx, `SELECT coalesce((SELECT content FROM session_messages WHERE session_id=$1 AND role='user'
      AND status='sent' AND queue_input @> '{"owner_workbench":true}' AND NOT (queue_input ? 'source') AND NOT webhook_origin
      ORDER BY created_at DESC,id DESC LIMIT 1),''),coalesce((
-    SELECT CASE WHEN m.content ~ $3 THEN coalesce((SELECT prev.content FROM session_messages prev
-     WHERE prev.session_id=$1 AND prev.role='user' AND prev.status='sent' AND (prev.created_at,prev.id)<(m.created_at,m.id)
-     AND prev.queue_input @> '{"owner_workbench":true}' AND NOT(prev.queue_input ? 'source') AND NOT prev.webhook_origin
-     AND prev.content !~ $3 ORDER BY prev.created_at DESC,prev.id DESC LIMIT 1),m.content) ELSE m.content END
-    FROM session_messages m
+    SELECT m.content FROM session_messages m
     WHERE m.session_id=$1 AND m.role='user' AND NOT m.webhook_origin
-      AND (m.turn_id=nullif($4,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
-      AND (m.queue_input @> '{"owner_workbench":true}' OR m.queue_input->'source'->>'kind'='schedule') LIMIT 1),''),
+      AND m.turn_id=nullif($3,'') AND m.status IN ('sent','sending')
+      AND ((m.queue_input @> '{"owner_workbench":true}' AND NOT m.queue_input ? 'source') OR m.queue_input->'source'->>'kind'='schedule') LIMIT 1),''),
     EXISTS(SELECT FROM session_messages m WHERE m.session_id=$1 AND m.role='user'
-      AND (m.turn_id=nullif($4,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
+      AND (m.turn_id=nullif($3,'') OR EXISTS(SELECT FROM session_intent_receipts r WHERE r.scope='tool:'||m.id AND r.session_id=m.session_id AND r.result_id=$2))
       AND (m.webhook_origin OR m.queue_input ? 'source' AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration')))`,
-			call.Session, deviceID, retryOnlyDispatch, dispatchTurn).Scan(&point.OwnerExcerpt, &point.DispatchOwnerExcerpt, &denied))
+			call.Session, deviceID, dispatchTurn).Scan(&point.OwnerExcerpt, &point.DispatchOwnerExcerpt, &denied))
 		if denied {
 			return point, false
 		}
 		point.WorkerReceipt = true
-		point.RequiresSuccess = receiptSuccessCondition.MatchString(firstConfigured(point.DispatchOwnerExcerpt, point.OwnerExcerpt))
+		point.RequiresSuccess = !allowLesson || !point.receiptAllowed()
 	} else if call.workspaceMode() == "direct" && searchOwnerTurn(ctx, q, call) {
 		err = q.QueryRowContext(ctx, `SELECT m.id,m.content,coalesce((SELECT reply.content FROM session_messages reply
 			WHERE reply.session_id=m.session_id AND reply.reply_to_message_id=m.id AND reply.turn_id=m.turn_id AND reply.role='assistant'
@@ -875,14 +889,30 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		switch tool {
 		case "read_memory_index":
-			scheduleFields(i)
+			scheduleFields(i, "offset", "content_offset")
 			core := loadMemoryFile(root, "MEMORY.md", 0)
 			require(core.exists, 409, "核心记忆文件缺失")
-			result = map[string]any{"path": "MEMORY.md", "content": projectHotMemory(root, parsePersonalIndex(core.body)), "topics": memoryTopics(topics)}
+			text := []rune(projectHotMemory(root, parsePersonalIndex(core.body)))
+			start := min(memoryOffset(i, "content_offset"), len(text))
+			end := min(start+32768, len(text))
+			page, next := memoryTopics(topics, memoryOffset(i, "offset"))
+			index := map[string]any{"path": "MEMORY.md", "content": string(text[start:end]), "topics": page}
+			if end < len(text) {
+				index["next_content_offset"] = end
+			}
+			if next != 0 {
+				index["next_offset"] = next
+			}
+			result = index
 			return
 		case "list_memory_topics":
-			scheduleFields(i)
-			result = memoryTopics(topics)
+			scheduleFields(i, "offset")
+			page, next := memoryTopics(topics, memoryOffset(i, "offset"))
+			directory := map[string]any{"topics": page}
+			if next != 0 {
+				directory["next_offset"] = next
+			}
+			result = directory
 			return
 		case "read_memory_topic":
 			scheduleFields(i, "topic")

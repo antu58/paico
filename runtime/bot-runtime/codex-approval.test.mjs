@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
-import { execAutoApproval } from "./skiff-mcp.mjs";
+import { execAutoApproval, approvalDigest, startSkiffMCP } from "./skiff-mcp.mjs";
 import { PassThrough } from "node:stream";
 import { externalChat } from "./external-chat.mjs";
 
@@ -34,10 +34,10 @@ test("Codex never preapproves an unknown or ungranted write, even in full_auto",
     const send=session.onMessage;
     send({id:1,result:{}});send({id:2,result:{thread:{id:"t"}}});send({id:3,result:{turn:{id:"r"}}});
     const scope={threadId:"t",turnId:"r"};
-    const start=(action,input)=>send({method:"item/started",params:{...scope,item:{type:"mcpToolCall",id:"x",server:"skiff",tool:"use_action",arguments:{action,input}}}});
+    const start=(action,input,id="x")=>send({method:"item/started",params:{...scope,item:{type:"mcpToolCall",id,server:"skiff",tool:"use_action",arguments:{action,input}}}});
     const request=(id,itemId="x")=>send({method:"mcpServer/elicitation/request",id,params:{...scope,itemId,mode:"form",serverName:"skiff",requestedSchema:{type:"object",properties:{}}}});
     for(const [action,input] of [["unknown",{}],["skills.delete",{skill_id:"id",extra:true}],["skills.mount",{skill_id:"id"}]]){
-      start(action,input);request(40);assert.equal(messages.at(-1).error.code,-32602);
+      start(action,input,action);request(40,action);assert.equal(messages.at(-1).error.code,-32602);
     }
     start("skills.delete",{skill_id:"id"});request(41,"unbound");assert.ok(messages.at(-1).error);
     request(42);
@@ -50,7 +50,63 @@ test("Codex never preapproves an unknown or ungranted write, even in full_auto",
     }
     session.close();
   }
-  assert.deepEqual(calls,[{operation:"tool",target:"skiff",action:"skills.delete",timeout_seconds:2}]);
+  assert.equal(calls.length,1);
+  const [{item_digest,args_digest,...request}]=calls;
+  assert.match(item_digest,/^[a-f0-9]{64}$/);
+  assert.match(args_digest,/^[a-f0-9]{64}$/);
+  assert.deepEqual(request,{operation:"tool",target:"skiff",action:"skills.delete",timeout_seconds:2});
+});
+
+test("app-server item, canonical arguments and one-shot MCP dispatch are inseparable",async t=>{
+  const approvals=[],calls=[];
+  const server=createServer(async(req,res)=>{
+    let body="";for await(const chunk of req)body+=chunk;
+    if(req.url==="/internal/v1/approvals"){
+      approvals.push(JSON.parse(body));
+      res.end(JSON.stringify({status:"allowed",approval_id:"a".repeat(32)}));
+    }else{
+      calls.push({headers:req.headers,data:JSON.parse(body)});
+      res.end("{}");
+    }
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const callback="http://127.0.0.1:"+server.address().port;
+  const mcp=await startSkiffMCP({callback,log(){}});
+  const grant={token:"b".repeat(64),turn_id:"local",allowed_tools:["update_project_task"]};
+  const token=mcp.issueGrant(grant);
+  const child={stdin:new PassThrough()},messages=[];
+  child.stdin.on("data",b=>messages.push(JSON.parse(b)));
+  const session=codexSession({...mcp.turnContext(token),developer:"kernel",mode:"prompt",seconds:3,grant,callback},
+    {reference(){}},child,()=>assert.fail());
+  t.after(async()=>{session.close();await mcp.close();server.closeAllConnections();server.close()});
+  const send=session.onMessage;
+  send({id:1,result:{}});assert.equal(messages.at(-1).params.developerInstructions,"kernel");
+  send({id:2,result:{thread:{id:"thread"}}});send({id:3,result:{turn:{id:"turn"}}});
+  const scope={threadId:"thread",turnId:"turn"};
+  const item={id:"item",type:"mcpToolCall",server:"skiff",tool:"tasks",arguments:{action:"update",task:"T-064",status:"done"}};
+  const start=()=>send({method:"item/started",params:{...scope,item}});
+  const request=(id,extra={})=>send({method:"mcpServer/elicitation/request",id,params:{...scope,...extra,serverName:"skiff",mode:"form",message:"untrusted",requestedSchema:{type:"object",properties:{}}}});
+  start();
+  request(10,{turnId:"other"});assert.ok(messages.at(-1).error);
+  request(11,{threadId:"other"});assert.ok(messages.at(-1).error);
+  // In Codex 0.177.4 this envelope does not contain an itemId.
+  request(12);
+  for(let i=0;i<100&&!messages.some(m=>m.id===12);i++)await delay(10);
+  assert.equal(messages.at(-1).result.action,"accept");
+  const invoke=async task=>{
+    const r=await fetch(mcp.url,{method:"POST",headers:{Authorization:"Bearer "+token},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"tasks",arguments:{status:"done",task,action:"update"}}})});
+    return (await r.json()).result.isError;
+  };
+  assert.ok(await invoke("T-065"));
+  assert.equal(await invoke("T-064"),false);
+  assert.ok(await invoke("T-064"));
+  start();request(13,{itemId:item.id});assert.ok(messages.at(-1).error);
+  assert.equal(approvals.length,1);assert.equal(calls.length,1);
+  assert.equal(calls[0].headers["x-skiff-approval"],"a".repeat(32));
+  assert.equal(calls[0].headers["x-skiff-item"],approvals[0].item_digest);
+  assert.equal(approvalDigest("tasks.update",calls[0].data.input),approvals[0].args_digest);
+  assert.ok(!JSON.stringify(approvals).includes("T-064"));
 });
 
 // The real app-server 0.177.4 v2 request/response envelopes, with no login or model.

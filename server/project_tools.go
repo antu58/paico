@@ -132,7 +132,7 @@ func (a *app) updateProjectTool(ctx context.Context, p actor, bot string, i inpu
 
 func (a *app) lookupBoundProject(ctx context.Context, q querier, p actor, project, query, code string) json.RawMessage {
 	require(len(query) <= 512 && len(code) <= 64, 400, "invalid project query")
-	return many(ctx, q, `SELECT x.id,x.code,x.name,x.description,x.context_note,`+projectMembers+` AS members FROM projects x
-        WHERE x.user_id=$1 AND x.id=$2 AND ($3='' OR strpos(lower(x.code||' '||x.name||' '||x.description),lower($3))>0)
+	return many(ctx, q, `SELECT x.id,x.code,x.name FROM projects x
+        WHERE x.user_id=$1 AND x.id=$2 AND ($3='' OR strpos(lower(x.code||' '||x.name),lower($3))>0)
         AND ($4='' OR x.code=$4)`, p.UserID, project, strings.TrimSpace(query), strings.ToUpper(strings.TrimSpace(code)))
 }

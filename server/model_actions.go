@@ -144,12 +144,11 @@ func modelEvent(data json.RawMessage) string {
 	return string(mustJSON(event))
 }
 
-var publicEventKeys = map[string]string{
-	"worker_id": "activity", "target_worker_id": "target_activity", "worker_ids": "activity_ids",
-	"node_id": "device", "bot_id": "pai_id", "bot_name": "pai_name", "target_bot_id": "target_pai_id",
-	"target_bot_name": "target_pai_name", "worker": "device", "worker_receipt": "my_device_result",
-	"worker_status": "device_status", "default_worker_engine": "default_engine",
-}
+var publicEventKeys = func() map[string]string {
+	var terms map[string]string
+	must(json.Unmarshal(actions.Vocabulary, &terms))
+	return terms
+}()
 
 func projectModelEvent(event any) {
 	switch v := event.(type) {
@@ -165,9 +164,12 @@ func projectModelEvent(event any) {
 				v[label] = item
 			}
 			switch key {
-			case "kind", "type", "event", "scope", "activity_type":
-				if s, ok := item.(string); ok && publicEventKeys[s] != "" {
-					v[key] = publicEventKeys[s]
+			case "kind", "type", "event", "scope", "activity_type", "decision_kind", "code", "action", "status", "reason", "error":
+				if s, ok := item.(string); ok {
+					code, _, _ := strings.Cut(s, ":")
+					if mapped := publicEventKeys[code]; mapped != "" {
+						v[key] = mapped + strings.TrimPrefix(s, code)
+					}
 				}
 			}
 		}

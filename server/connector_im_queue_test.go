@@ -342,8 +342,8 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 			if !f.a.imDispatcher().workModel(f.ctx) {
 				t.Fatal("IM model did not claim input")
 			}
-			if !strings.Contains(prompt, worker) || !strings.Contains(prompt, collab) {
-				t.Fatal("model did not receive this member’s in-flight work", prompt)
+			if strings.Contains(prompt, worker) || strings.Contains(prompt, collab) {
+				t.Fatal("external prompt exposed unrelated work")
 			}
 			if !exists(f.ctx, f.a.db, "SELECT 1 FROM workers WHERE id=$1 AND session_id=$2 AND status='running'", worker, manual) {
 				t.Fatal("external request affected workbench task")

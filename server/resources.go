@@ -183,6 +183,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	case "skills":
 		a.createSkill(ctx, p, key, i)
 	case "items":
+		require(i.str("status") != "blocked", 400, "blocked is read-only")
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			exec(ctx, t, "INSERT INTO items(user_id,id,project_id,title,description,status,decision,question_card) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", p.UserID, key, i.nullable("project_id"), required(i.str("title")), i.raw("description"), i.def("status", "todo"), i.raw("decision"), validatedQuestion(i))
@@ -227,7 +228,10 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
                 WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, activity), 409, "item decision no longer active")
 			}
-			for _, f := range []string{"title", "description", "status", "decision", "project_id", "question_card"} {
+			if i["status"] != nil {
+				a.changeTask(ctx, tx, p, key, "", required(i.str("status")), nil)
+			}
+			for _, f := range []string{"title", "description", "decision", "project_id", "question_card"} {
 				if _, ok := i[f]; !ok {
 					continue
 				}

@@ -31,9 +31,9 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	upkeep := internal && c.Permission == "memory_upkeep" && c.origin() == originMemory && !c.Scheduled && !c.Collaboration && c.Turn != ""
 	private := self && f.private
 	return []toolRule{
-		{plain || full || ro, false, []string{"lookup_bots", "lookup_projects", "list_skills", "list_project_tasks"}},
+		{self || ownerFull || ro, false, []string{"lookup_bots", "lookup_projects", "list_skills", "list_project_tasks"}},
 		{plain || full || c.Permission == "read_only", false, []string{"list_recommended_skills"}},
-		{!hook && !c.IM && (full || ro), false, []string{"list_projects"}},
+		{ownerFull || ro, false, []string{"list_projects"}},
 		{self || ownerFull, false, []string{"lookup_nodes"}},
 		{chat || ownerFull, true, []string{"dispatch_worker"}},
 		{ownerFull, false, []string{"update_item", "list_agents"}},

@@ -100,7 +100,7 @@ func TestWeComMemberAPIAndLiveConversation(t *testing.T) {
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$1 WHERE id=$2", turn, caller)
 	client := collaborationFixture{a: a, p: f.p, t: t}
 	token := client.cap(f.p, f.bot, caller, turn)
-	client.tool(token, "send_connector_message", map[string]any{"connector_id": key, "session_id": destination, "text": "主动推送"}, 200)
+	client.approveConnectorSend(token, map[string]any{"connector_id": key, "session_id": destination, "text": "主动推送"}, 200)
 	push := next("aibot_send_msg")
 	raw, _ := json.Marshal(push.Body)
 	if push.Body["chatid"] != "room" || !strings.Contains(string(raw), "主动推送") {

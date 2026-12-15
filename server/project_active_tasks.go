@@ -162,15 +162,12 @@ func (a *app) listProjectActiveTasks(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) listProjectActiveTasksTool(ctx context.Context, call callContext, i input) map[string]any {
 	require(call.Project == "" && a.owner(ctx, a.db, call.Actor) && (call.Permission == "plain_chat" || call.Permission == "full"), 403, "owner conversation required")
+	require(!externalTaskOrigin(call), 403, "private task access denied")
 	project := taskProjectID(ctx, a.db, call.Actor.UserID, i)
 	var bot string
 	scheduleString(i, "bot_id", &bot)
 	if bot != "" {
 		safeID(bot)
-	}
-	if externalTaskOrigin(call) {
-		require(bot == "" || bot == call.Bot, 403, "external conversation can only read this Pai's tasks")
-		bot = call.Bot
 	}
 	return map[string]any{"active_tasks": a.projectActiveTasks(ctx, a.db, call.Actor.UserID, project, bot, "")}
 }

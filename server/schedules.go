@@ -227,7 +227,7 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 		if s.ExecutorBotID == "" && name != "" {
 			var matches int
 			must(t.QueryRowContext(ctx, `SELECT count(*),COALESCE(min(id),'') FROM bots WHERE user_id=$1 AND name=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, name).Scan(&matches, &s.ExecutorBotID))
-			require(matches == 1, 400, "executor_bot_name must identify exactly one Pai; use lookup_bots")
+			require(matches == 1, 400, "executor_pai_name must identify exactly one Pai; use pais.list")
 		}
 		if s.ExecutorBotID == "" {
 			s.ExecutorBotID = creator
@@ -273,6 +273,9 @@ func (a *app) updateSchedule(ctx context.Context, p actor, key string, i input) 
 		}
 		now := d.now()
 		validateSchedule(s, d.config, now, timingChanged || enabling)
+		if timingChanged || enabling {
+			s.ConsecutiveFailures = 0
+		}
 		if enabling {
 			scheduleActiveLimit(ctx, t, p.UserID, d.config.scheduleLimits)
 			s.ConsecutiveFailures = 0
@@ -393,8 +396,9 @@ type scheduleCandidate struct {
 	Running bool   `json:"running"`
 }
 type scheduleJob struct {
-	task  scheduledTask
-	retry bool
+	task     scheduledTask
+	retry    bool
+	previous scheduleOccurrence
 }
 
 func scheduleTurn(s scheduledTask) string {
@@ -420,6 +424,13 @@ func (a *app) recoverRunningSchedules(ctx context.Context) {
 				return
 			}
 			interruptedSchedule(ctx, t, s.UserID, scheduleTurn(s))
+			if s.Kind == "once" {
+				if _, safe := retryOccurrence(ctx, t, s, s.RunningAt); !safe || s.ConsecutiveFailures >= 2 {
+					pauseOccurrence(ctx, t, s)
+					return
+				}
+				exec(ctx, t, "UPDATE scheduled_tasks SET consecutive_failures=consecutive_failures+1,last_run_at=running_at WHERE user_id=$1 AND id=$2", s.UserID, s.ID)
+			}
 			next := s.NextRunAt
 			if s.Enabled && next == nil {
 				if s.Kind == "once" {
@@ -557,12 +568,23 @@ func (d *scheduleDispatcher) claim(ctx context.Context, c scheduleCandidate, cap
 				next = d.config.next(s, now)
 			}
 		}
+		var previous scheduleOccurrence
+		if s.Kind == "once" && err == sql.ErrNoRows && s.LastRunStatus == "failed" && s.ConsecutiveFailures > 0 {
+			var safe bool
+			if previous, safe = retryOccurrence(ctx, t, s, s.LastRunAt); !safe {
+				pauseOccurrence(ctx, t, s)
+				return
+			}
+		}
 		var marker time.Time
-		must(t.QueryRowContext(ctx, `UPDATE scheduled_tasks SET running_at=clock_timestamp(),last_run_at=$3,last_run_status='running',next_run_at=$4,updated_at=now()
-			WHERE user_id=$1 AND id=$2 RETURNING running_at`, s.UserID, s.ID, now, next).Scan(&marker))
+		must(t.QueryRowContext(ctx, `UPDATE scheduled_tasks SET running_at=statement_timestamp(),last_run_at=statement_timestamp(),last_run_status='running',next_run_at=$3,updated_at=now()
+			WHERE user_id=$1 AND id=$2 RETURNING running_at`, s.UserID, s.ID, next).Scan(&marker))
+		if previous.message != "" {
+			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('retry_claim',$2::timestamptz::text) WHERE id=$1`, previous.message, marker)
+		}
 		exec(ctx, t, `DELETE FROM schedule_run_requests WHERE user_id=$1 AND schedule_id=$2`, s.UserID, s.ID)
 		s.RunningAt = &marker
-		job = &scheduleJob{task: s, retry: retry}
+		job = &scheduleJob{task: s, retry: retry, previous: previous}
 	})
 	return job
 }
@@ -623,6 +645,14 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 			onTransactionCommit(t, func() { deferred = true })
 			return
 		}
+		if j.previous.id != "" {
+			previous, safe := retryOccurrence(ctx, t, s, s.LastRunAt)
+			if !safe || previous != j.previous {
+				pauseOccurrence(ctx, t, s)
+				onTransactionCommit(t, func() { deferred = true })
+				return
+			}
+		}
 		must(t.QueryRowContext(ctx, `SELECT subject FROM users WHERE id=$1`, s.UserID).Scan(&p.Subject))
 		p.UserID, p.Expires = s.UserID, time.Now().Add(11*time.Minute)
 		must(t.QueryRowContext(ctx, `SELECT name,persona FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, s.UserID, s.ExecutorBotID).Scan(&name, &persona))
@@ -635,7 +665,11 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 			current := lockSchedule(ctx, t, s.UserID, s.ID)
 			exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,last_run_at=$3,last_run_status=$4,updated_at=now()
 				WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, s.LastRunAt, s.LastRunStatus)
-			if current.Enabled || !s.Enabled {
+			if j.previous.id != "" {
+				if current.Enabled {
+					exec(ctx, t, "UPDATE scheduled_tasks SET next_run_at=$3 WHERE user_id=$1 AND id=$2", s.UserID, s.ID, d.now().Add(2*time.Second))
+				}
+			} else if current.Enabled || !s.Enabled {
 				exec(ctx, t, `INSERT INTO schedule_run_requests(user_id,schedule_id,retry,requested_at) VALUES($1,$2,$3,$4)
 					ON CONFLICT(user_id,schedule_id) DO UPDATE SET retry=excluded.retry,requested_at=excluded.requested_at`, s.UserID, s.ID, j.retry, d.now().Add(2*time.Second))
 			}
@@ -658,17 +692,9 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		n, err := res.RowsAffected()
 		must(err)
 		require(n == 1, 409, "Session busy or awaiting confirmation")
-		var task string
-		// A bounded retry of a failed one-off is still the same occurrence.
-		if s.Kind == "once" && s.LastRunStatus == "failed" {
-			err := t.QueryRowContext(ctx, `SELECT i.id FROM items i JOIN session_messages m ON i.session_id=m.session_id
-			AND i.id=m.queue_input->'source'->>'task_id' WHERE i.user_id=$1 AND i.session_id=$2 AND i.bot_id=$3
-			AND m.queue_input->'source'->>'schedule_id'=$4 AND i.status='needs-you' AND m.content=$5
-			ORDER BY m.created_at DESC LIMIT 1 FOR UPDATE OF i`, s.UserID, session, s.ExecutorBotID, s.ID, s.Content).Scan(&task)
-			mustUnlessNoRows(err)
-		}
+		task, occurrence := j.previous.task, firstConfigured(j.previous.id, messageID)
 		if task != "" {
-			changed(ctx, t, "UPDATE items SET status='doing',source_turn_id=$2 WHERE id=$1", task, turn)
+			changed(ctx, t, "UPDATE items SET status='doing',source_turn_id=$3 WHERE user_id=$1 AND id=$2 AND status='needs-you'", s.UserID, task, turn)
 		} else {
 			task = d.app.insertTask(ctx, t, s.UserID, "", s.ExecutorBotID, session, "doing", input{
 				"title": mustJSON("定时 · " + textPreview(s.Content, 100)), "description": mustJSON(s.Content),
@@ -677,7 +703,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 		must(t.QueryRowContext(ctx, "SELECT code FROM items WHERE user_id=$1 AND id=$2", s.UserID, task).Scan(&s.taskCode))
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input,created_at)
    VALUES($1,$2,'user',$3,'sending',$4,jsonb_build_object('source',jsonb_build_object('kind','schedule','root_origin','schedule',
-   'schedule_id',$5::text,'task_id',$6::text,'claim',$7::timestamptz::text)),clock_timestamp())`, messageID, session, s.Content, turn, s.ID, task, s.RunningAt)
+   'schedule_id',$5::text,'task_id',$6::text,'claim',$7::timestamptz::text,'occurrence_id',$8::text,'instruction_hash',$9::text)),clock_timestamp())`, messageID, session, s.Content, turn, s.ID, task, s.RunningAt, occurrence, digest(s.Content))
 	})
 	if deferred {
 		return
@@ -722,7 +748,6 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 		userLock(ctx, t, j.task.UserID)
 		notificationLock(ctx, t, j.task.UserID)
 		if session != "" && turn != "" {
-
 			stored := finishPlainChatMessageTx(ctx, t, p, session, turn, replyID, reply, success, chatFailureReason(category, ""))
 			if stored {
 				streamStatus = "completed"
@@ -778,7 +803,11 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 			}
 			// A one-off retry cannot renew the login. Preserve the manual
 			// retry action; recurring tasks keep their regular cadence.
-			if failures >= 3 || s.Kind == "once" && category.cliCode() != "" {
+			safe := true
+			if s.Kind == "once" {
+				_, safe = retryOccurrence(ctx, t, s, s.RunningAt)
+			}
+			if failures >= 3 || !safe || s.Kind == "once" && category.cliCode() != "" {
 				status = "paused"
 				enabled = false
 				next = nil

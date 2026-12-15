@@ -438,6 +438,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	cloud := connectCloud("cloud")
 	defer closeCloud(cloud, "cloud")
 	seedPrivateMemory(a, p.UserID, bot)
+	assertTasks := seedPrivateTasks(t, a, p, bot)
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/scheduled-chat" {
 			w.WriteHeader(503)
@@ -449,6 +450,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 			return
 		}
 		assertExternalMemory(t, a, payload)
+		assertTasks(payload)
 		message, _ := payload["message"].(string)
 		token, _ := payload["token"].(string)
 		permission, _ := payload["webhook_permission"].(string)
@@ -510,9 +512,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 				t.Errorf("untrusted action %s: %d", name, c.Code)
 			}
 		}
-		if c := tool("webhook_needs_attention", []byte("{}")); c.Code != 204 {
-			t.Error("missing owner escalation")
-		}
+		// auto_dispatch is now an automatic review flag, even without an escalation call.
 		jsonOut(w, 200, map[string]string{"text": "等待主人决定"})
 	}))
 	defer runtime.Close()
@@ -577,7 +577,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	if replay := parseAccepted(inbound(analyze, body, sign(analyze, body, "async"))); replay.TaskID != analysis.TaskID {
 		t.Fatal("duplicate delivery after retry")
 	}
-	waitFor("auto delivery terminal", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='needs_you'", automatic.TaskID)
+	waitFor("auto delivery terminal", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='needs_you' AND needs_attention", automatic.TaskID)
 	waitFor("failure notification", "SELECT 1 FROM bot_webhook_deliveries WHERE id=$1 AND status='failed'", failure.TaskID)
 	if exists(ctx, db, "SELECT 1 FROM workers WHERE session_id IN ($1,$2)", analysis.SessionID, automatic.SessionID) {
 		t.Fatal("analyze_only created a worker")

@@ -236,7 +236,7 @@ data class ProjectTask(val id: String, val project_id: String?, val project_code
                        val updated_at: String = "", val closed_at: String? = null,
                        val activities: List<ProjectActivity> = emptyList(), val code: String = "") {
     val planned get() = status == "planned"
-    val inProgress get() = status in setOf("todo", "doing", "needs-you", "blocked")
+    val inProgress get() = status in setOf("doing", "needs-you", "blocked")
     fun matches(query: String) = code.contains(query.trim(), ignoreCase = true) ||
         title.contains(query.trim(), ignoreCase = true)
     val active get() = status != "done" && status != "canceled"

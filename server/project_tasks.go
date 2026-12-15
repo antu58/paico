@@ -12,7 +12,7 @@ import (
 const activeProjectTaskError = "请先完成或取消仍在推进的项目任务"
 
 const taskActive = "('planned','todo','doing','needs-you','blocked')"
-const taskInProgress = "('todo','doing','needs-you','blocked')"
+const taskInProgress = "('doing','needs-you','blocked')"
 
 var taskCodePattern = regexp.MustCompile(`^[Tt]-[0-9]+$`)
 
@@ -136,6 +136,20 @@ func (a *app) taskList(ctx context.Context, user, project, bot, session, status 
 func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[string]any {
 	require(call.Permission == "plain_chat" || call.Permission == "full" || call.Permission == "read_only", 403, "task read access denied")
 	scheduleFields(i, "project_code", "project_id", "bot_id", "status", "session_id", "current_session_only", "task_id", "task_code")
+	// A shared conversation is not an account directory. Resolve even paired
+	// identifiers inside the binding, without probing unrelated projects or tasks.
+	if call.Permission == "read_only" {
+		user, project := call.Actor.UserID, call.Project
+		require(project != "" && a.projectAccess(ctx, a.db, call.Actor, project, call.Bot), 403, "shared project required")
+		require((i.str("project_id") == "" || i.str("project_id") == project) && exists(ctx, a.db,
+			"SELECT FROM projects WHERE user_id=$1 AND id=$2 AND ($3='' OR code=upper($3))", user, project, i.str("project_code")), 403, "project scope mismatch")
+		require(i["session_id"] == nil && !scheduleBool(i, "current_session_only", false), 403, "session filter unavailable")
+		rows := many(ctx, a.db, `SELECT i.id,i.code,i.status FROM items i WHERE i.user_id=$1 AND i.project_id=$2
+			AND ($3='' OR i.id=$3) AND ($4='' OR i.code=upper($4)) AND ($5='' OR i.bot_id=$5)`+taskStatusFilter(i.str("status"))+
+			" ORDER BY i.code", user, project, i.str("task_id"), i.str("task_code"), i.str("bot_id"))
+		return map[string]any{"tasks": rows, "activities": []any{}}
+	}
+	require(!externalTaskOrigin(call), 403, "private task access denied")
 	project := taskProjectID(ctx, a.db, call.Actor.UserID, i)
 	var bot, status, session string
 	scheduleString(i, "bot_id", &bot)
@@ -153,7 +167,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 	} else {
 		require(a.owner(ctx, a.db, call.Actor), 403, "owner conversation required")
 	}
-	if call.Project == "" && (externalTaskOrigin(call) || call.Collaboration) {
+	if call.Project == "" && call.Collaboration {
 		require(bot == "" || bot == call.Bot, 403, "external conversation can only read this Pai's tasks")
 		bot = call.Bot
 	}
@@ -161,7 +175,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 }
 
 func externalTaskOrigin(call callContext) bool {
-	return call.External || call.IM || call.Webhook.ID != "" || call.origin() == originIM || call.origin() == originWebhook
+	return call.External || call.IM || call.Webhook.ID != "" || call.Webhook.Permission != "" || call.origin() == originIM || call.origin() == originWebhook
 }
 
 func taskWriteAllowed(call callContext) bool {
@@ -230,14 +244,15 @@ func (a *app) createTaskTool(ctx context.Context, call callContext, i input) jso
 	return result
 }
 
-func (a *app) changeTask(ctx context.Context, t *sql.Tx, user, key, bot, status string, i input) json.RawMessage {
+func (a *app) changeTask(ctx context.Context, t *sql.Tx, p actor, key, bot, status string, i input) json.RawMessage {
+	user := p.UserID
 	var current string
 	err := t.QueryRowContext(ctx, `SELECT status FROM items WHERE user_id=$1 AND id=$2 AND ($3='' OR bot_id=$3) FOR UPDATE`, user, key, bot).Scan(&current)
 	require(err != sql.ErrNoRows, 404, "task not found")
 	must(err)
 	if status != "" {
 		switch status {
-		case "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled":
+		case "planned", "todo", "doing", "needs-you", "done", "canceled":
 		default:
 			fail(400, "invalid task status")
 		}
@@ -252,6 +267,9 @@ func (a *app) changeTask(ctx context.Context, t *sql.Tx, user, key, bot, status 
 				WHERE (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id) AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, user, key), 409, "原任务会话已删除，无法重新打开")
 		}
 		exec(ctx, t, `UPDATE items SET status=$3 WHERE user_id=$1 AND id=$2 AND status<>$3`, user, key, status)
+		if status == "canceled" {
+			a.cancelScheduledOccurrence(ctx, t, p, key)
+		}
 	}
 	for _, field := range []string{"title", "description", "summary"} {
 		if _, ok := i[field]; !ok {
@@ -284,7 +302,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			exec(ctx, t, "UPDATE items SET project_id=nullif($3,'') WHERE user_id=$1 AND id=$2", call.Actor.UserID, key, project)
 		}
 		touchTask(ctx, t, call.Actor.UserID, key, call.Session)
-		result = a.changeTask(ctx, t, call.Actor.UserID, key, call.Bot, status, i)
+		result = a.changeTask(ctx, t, call.Actor, key, call.Bot, status, i)
 	})
 	return result
 }
@@ -308,8 +326,6 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 	}
 	var result json.RawMessage
 	var running bool
-	var scheduledSession string
-	var stopped stoppedChatTurn
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		key := ref
@@ -330,28 +346,17 @@ func (a *app) taskHTTP(w http.ResponseWriter, r *http.Request, status string) {
 			}
 			exec(ctx, t, "UPDATE items SET project_id=nullif($3,'') WHERE user_id=$1 AND id=$2", p.UserID, key, project)
 		}
-		result = a.changeTask(ctx, t, p.UserID, key, "", status, i)
-		// Cancel only this exact scheduled generation. The task is not a
-		// session-wide interrupt or authority to kill an independent device job.
-		if status == "canceled" {
-			err := t.QueryRowContext(ctx, `SELECT s.id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id AND m.turn_id=s.active_turn_id
-      WHERE s.user_id=$1 AND m.role='user' AND m.queue_input->'source'->>'kind'='schedule'
-      AND m.queue_input->'source'->>'task_id'=$2 FOR UPDATE OF s`, p.UserID, key).Scan(&scheduledSession)
-			mustUnlessNoRows(err)
-			if err == nil {
-				stopped = a.stopChatTurnTx(ctx, t, p, scheduledSession)
-			}
-		}
+		result = a.changeTask(ctx, t, p, key, "", status, i)
 		running = exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, p.UserID, key)
 	})
-	if stopped.turn != "" {
-		a.finishStoppedChat(p, scheduledSession, stopped)
-		a.abortChatTurn(p, scheduledSession, stopped.turn, stopped.generation)
-	}
 	var row map[string]any
 	must(json.Unmarshal(result, &row))
 	row["has_active_workers"] = running
 	jsonOut(w, 200, row)
+}
+
+func requireDoing(status string) {
+	require(status == "doing", 409, "start task before attaching work")
 }
 
 // A queued plan is never a source of work. Starting it requires an authorized
@@ -366,7 +371,7 @@ func resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot, project st
 		require(err != sql.ErrNoRows, 403, "active task access denied")
 		must(err)
 		require(project == "" || project == resolved, 400, "task project mismatch")
-		require(status != "planned" && status != "todo", 409, "start queued task before attaching work")
+		requireDoing(status)
 		return key, resolved
 	}
 	return key, project
