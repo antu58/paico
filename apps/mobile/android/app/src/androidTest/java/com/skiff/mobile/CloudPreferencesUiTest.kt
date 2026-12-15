@@ -212,7 +212,7 @@ class CloudPreferencesUiTest {
                 compose.onNodeWithTag("cloud-chat-model").performScrollTo().performClick()
                 compose.onNodeWithText("Mini").performClick()
                 compose.waitUntil(8_000) { state.workspace.cloudSetup?.chat?.model == "preview-simple" }
-                compose.onNodeWithTag("cloud-chat-thinking").assertDoesNotExist()
+                compose.onNodeWithTag("cloud-chat-thinking").assertIsNotEnabled()
                 val menu = compose.onNodeWithTag("cloud-actions-claude")
                 menu.performScrollTo().performClick()
                 compose.onNodeWithTag("cloud-remove-claude").performClick()
@@ -244,7 +244,9 @@ class CloudPreferencesUiTest {
         fun choose(role: String, engine: String) {
             tag("cloud-$role-engine").performScrollTo().performClick()
             compose.onNode(hasText(engine) and hasAnyAncestor(isPopup()), useUnmergedTree = true).performClick()
-            tag("cloud-$role-thinking").assertDoesNotExist()
+            if (compose.onAllNodesWithTag("cloud-$role-thinking").fetchSemanticsNodes().isNotEmpty()) {
+                tag("cloud-$role-thinking").assertIsNotEnabled()
+            }
         }
         enter(CloudPreviewMode.Onboarding, Language.en, Appearance.dark, expire = true)
         waitForTag("cloud-engine-cursor")

@@ -60,6 +60,13 @@
 .cloud-model-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr)); gap: 10px; }
 .cloud-model-fields .field { margin: 0; min-width: 0; }
 .cloud-model-fields select { width: 100%; }
+.cloud-model-fields .cloud-model-loading { position: relative; display: block; min-width: 0; }
+.cloud-model-fields .cloud-model-loading select { text-align: left; padding-right: 32px; }
+.cloud-model-loading .cloud-spinner { position: absolute; top: 50%; right: 11px; margin-top: -6.5px; pointer-events: none; }
+.cloud-model-fields .cloud-model-loading select, .cloud-model-fields select.cloud-model-fixed {
+  color: var(--muted); background-image: none; opacity: 1; cursor: default;
+}
+.cloud-model-fields select.cloud-model-fixed { padding-right: 10px; }
 .cloud-unavailable { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .cloud-unavailable .cloud-error { margin: 0; }
 .cloud-readonly { padding: 0; margin: 0; }

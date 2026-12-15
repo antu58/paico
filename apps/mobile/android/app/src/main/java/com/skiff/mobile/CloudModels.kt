@@ -227,7 +227,7 @@ internal class PreviewCloud(private val mode: CloudPreviewMode, var expireNextLo
             val signedIn = engine in logged
             val native = engine.previewNativeModel
             val models = if (native != null) listOf(ModelCapability(native, is_default = true)) else listOf(
-                ModelCapability("preview-fast", "Swift", true, listOf("low", "medium"), "low"),
+                ModelCapability("preview-fast", if (mode == CloudPreviewMode.Managed && engine == CloudEngine.Claude) "Sonnet" else "Swift", true, listOf("low", "medium"), "low"),
                 ModelCapability("preview-pro", "Pro", false, listOf("high"), "high"),
                 ModelCapability("preview-simple", "Mini")
             )

@@ -87,7 +87,7 @@ async function run() {
         const cards = page.locator(".cloud-model-card");
         await cards.nth(1).waitFor();
         await cards.first().locator("select").nth(1).selectOption("codex-fast");
-        assert.deepEqual(await cards.first().locator("select").evaluateAll(els=>els.map(el=>el.value)),["codex","codex-fast"]);
+        assert.deepEqual(await cards.first().locator("select").evaluateAll(els=>els.map(el=>el.value)),["codex","codex-fast",t("不可调节","Not adjustable")]);
         await cards.nth(1).locator("select").nth(2).selectOption("medium");
         assert.equal(await cards.nth(1).locator("select").nth(2).inputValue(),"medium");
         await snap("6-cloud-models",".cloud-model-cards");

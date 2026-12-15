@@ -99,7 +99,10 @@ export function recommendedCloudSelection(catalog: CloudCatalog, role: CloudRole
     return modelSelection(item, model);
   }
   // Explicitly selecting an engine must never switch back to a different one.
-  if (agent) return validCloudSelection(catalog, agent[key]) ?? fallback(agent);
+  if (agent) {
+    const suggested = validCloudSelection(catalog,agent[key]);
+    return suggested?.engine === agent.engine ? suggested : fallback(agent);
+  }
   if (engine) return null;
   return validCloudSelection(catalog, catalog[key]) ?? fallback(agents[0]);
 }

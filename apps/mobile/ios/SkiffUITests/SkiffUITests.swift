@@ -248,6 +248,68 @@ final class SkiffUITests: XCTestCase {
         }
     }
 
+    @MainActor func testCloudAgentSwitch() {
+        continueAfterFailure = false
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        func row(_ field: String) -> XCUIElement { button("cloud-chat-" + field) }
+        func heights() -> [CGFloat] { ["engine", "model", "thinking"].map { row($0).frame.height } }
+        func choose(_ engine: String) {
+            row("engine").tap()
+            button(engine).tap()
+        }
+        func waitForModel(_ value: String) {
+            let predicate = NSPredicate(format: "value == %@", value)
+            let ready = XCTNSPredicateExpectation(predicate: predicate, object: row("model"))
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+        }
+        for theme in ["light", "dark"] {
+            func capture(_ state: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = (phone ? "iphone-" : "ipad-") + theme + "-" + state
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
+                                   "--preview-cloud-managed", "--preview-cloud-switch", "-AppleLanguages", "(zh-Hans)"]
+            app.launch()
+            let devices = button(phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes")
+            XCTAssertTrue(devices.waitForExistence(timeout: 12))
+            devices.tap()
+            button("skiff-node-row-cloud").tap()
+            waitForModel("Swift")
+            let baseline = heights()
+            let other = button("cloud-exec-model")
+            XCTAssertEqual(other.value as? String, "Pro")
+            capture("before")
+            choose("Claude Code")
+            waitForModel("加载中…")
+            capture("loading")
+            XCTAssertEqual(row("engine").value as? String, "Claude Code")
+            XCTAssertEqual(row("thinking").value as? String, "加载中…")
+            for field in ["engine", "model", "thinking"] { XCTAssertFalse(row(field).isEnabled) }
+            XCTAssertTrue(other.isEnabled)
+            XCTAssertEqual(other.value as? String, "Pro")
+            XCTAssertEqual(heights(), baseline)
+            waitForModel("Sonnet")
+            let level = row("thinking").value as? String
+            XCTAssertTrue(row("thinking").isEnabled && row("model").isEnabled)
+            XCTAssertEqual(heights(), baseline)
+            capture("ready")
+            choose("Codex")
+            waitForModel("加载中…")
+            waitForModel("Sonnet")
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].firstMatch.waitForExistence(timeout: 2))
+            XCTAssertEqual(row("engine").value as? String, "Claude Code")
+            XCTAssertEqual(row("thinking").value as? String, level)
+            XCTAssertTrue(row("engine").isEnabled && row("model").isEnabled && row("thinking").isEnabled)
+            capture("rollback")
+            app.terminate()
+        }
+    }
+
     @MainActor func testCloudOnboardingAndManagementMatrix() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -410,7 +472,7 @@ final class SkiffUITests: XCTestCase {
                 button("Mini").tap()
                 let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Mini"), object: model)
                 XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 8), .completed)
-                XCTAssertFalse(element("cloud-chat-thinking").exists)
+                XCTAssertFalse(element("cloud-chat-thinking").isEnabled)
                 let menu = button("cloud-actions-claude")
                 if !menu.isHittable { app.swipeUp() }
                 menu.tap()
@@ -487,7 +549,7 @@ final class SkiffUITests: XCTestCase {
             button(engine).tap()
             wait(prefix + "-engine", value: engine)
             wait(prefix + "-model", value: model)
-            XCTAssertFalse(button(prefix + "-thinking").exists)
+            if button(prefix + "-thinking").exists { XCTAssertFalse(button(prefix + "-thinking").isEnabled) }
         }
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-dark",
                                "--preview-cloud-onboarding", "--preview-expire-login"]
