@@ -27,7 +27,7 @@ export function AddSkillDialog({ lang, skills, close, create, install }: {
   const [body, setBody] = useState("");
   return <Modal className={"add-skill-modal"+(tab==="custom"?" custom-mode":"")} title={t("添加技能","Add skill")} closeLabel={t("关闭","Close")} close={close} dismissible={!busy}
     footer={tab==="custom" ? <>
-      <button type="button" className="secondary" disabled={!!busy} onClick={close}>{t("取消","Cancel")}</button>
+      <button type="button" className="secondary ghost" disabled={!!busy} onClick={close}>{t("取消","Cancel")}</button>
       <button type="submit" form="custom-skill-form" className="primary" disabled={!!busy||!name.trim()||mode==="link"&&!link.trim()}>{busy?t("创建中…","Creating…"):t("创建","Create")}</button>
     </> : undefined}>
     <div className="tabs add-skill-tabs" role="tablist" aria-label={t("添加方式","Add method")}>

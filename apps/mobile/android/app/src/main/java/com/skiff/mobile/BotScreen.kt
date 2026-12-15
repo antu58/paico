@@ -1140,7 +1140,7 @@ private fun ApprovalCard(model: AppModel, sessionId: String, message: Message, c
                 enabled = phase == ApprovalState.Pending, modifier = Modifier.heightIn(min = 48.dp).testTag("approval-allow-${message.id}")) {
                 Text(model.t("允许", "Allow"))
             }
-            LinearSecondaryButton(onClick = { model.answerApproval(sessionId, message, "deny") },
+            LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = { model.answerApproval(sessionId, message, "deny") },
                 enabled = phase == ApprovalState.Pending, modifier = Modifier.heightIn(min = 48.dp).testTag("approval-deny-${message.id}")) {
                 Text(model.t("拒绝", "Deny"))
             }
@@ -1220,7 +1220,7 @@ private fun WorkspaceActionCard(
                             Text(model.t("确认", "Confirm"))
                         }
                     }
-                    LinearSecondaryButton(
+                    LinearSecondaryButton(style = SecondaryStyle.Ghost,
                         onClick = { answer("cancel") },
                         enabled = buttonsEnabled,
                         modifier = Modifier.testTag("workspace-action-cancel-${action.proposal_id}")
@@ -1306,7 +1306,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
             if (permission && (decision.blocked_path != null || decision.guide != null)) {
                 Surface(
                     Modifier.fillMaxWidth(), shape = LinearTokens.sm,
-                    color = linear.warningSurface, border = BorderStroke(1.dp, linear.warningBorder), tonalElevation = 0.dp
+                    color = linear.warningSurface, tonalElevation = 0.dp
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         decision.blocked_path?.let {

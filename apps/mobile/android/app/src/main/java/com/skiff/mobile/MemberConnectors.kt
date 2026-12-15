@@ -212,7 +212,7 @@ private fun CopyField(model: AppModel, title: String, value: String, sensitive: 
                 })
             }) { Text(model.t("复制", "Copy")) }
         }
-        Surface(shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp) {
+        Surface(shape = LinearTokens.md, color = linear.raised, tonalElevation = 0.dp) {
             SelectionContainer {
                 Text(value, Modifier.fillMaxWidth().padding(10.dp), style = LinearTokens.mono, color = linear.ink)
             }
@@ -390,7 +390,7 @@ private fun WebhookHistory(model: AppModel, hook: Connector, close: () -> Unit, 
                             Text(it, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                         }
                         if (delivery.event_key.isNotBlank() && !delivery.is_sample) Text(delivery.event_key, color = linear.ink, style = MaterialTheme.typography.bodySmall)
-                        if (delivery.payload_preview.isNotBlank()) Surface(shape = LinearTokens.sm, color = linear.canvas, border = linearBorder) {
+                        if (delivery.payload_preview.isNotBlank()) Surface(shape = LinearTokens.sm, color = linear.raised) {
                             SelectionContainer {
                                 Text(delivery.payload_preview, Modifier.fillMaxWidth().padding(8.dp), style = LinearTokens.mono, maxLines = 5, overflow = TextOverflow.Ellipsis)
                             }

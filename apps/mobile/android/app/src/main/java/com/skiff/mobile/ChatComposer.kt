@@ -156,7 +156,7 @@ internal fun ChatComposer(
                         val tint = linear.danger
                         ActivityPill(
                             model.t("${attention.size} 项待处理", "${attention.size} awaiting action"),
-                            "attention-bookmark", linear.dangerSurface, tint.copy(alpha = 0.34f), tint,
+                            "attention-bookmark", linear.dangerSurface, tint,
                             onClick = { showAttention = true }
                         ) {
                             Canvas(Modifier.size(13.dp)) {
@@ -167,7 +167,7 @@ internal fun ChatComposer(
                     if (running.isNotEmpty()) {
                         ActivityPill(
                             model.t("${running.size} 项进行中", "${running.size} running"),
-                            "running-bookmark", linear.runningBookmarkSurface, linear.runningBookmarkBorder, linear.runningBookmarkInk,
+                            "running-bookmark", linear.runningBookmarkSurface, linear.runningBookmarkInk,
                             onClick = { showRunning = true }
                         ) {
                             SidebarStatusGlyph(model, SessionRingState.Running, Modifier.size(13.dp))
@@ -410,19 +410,18 @@ internal fun ChatComposer(
 
 @Composable
 private fun ActivityPill(
-    label: String, tag: String, surface: Color, border: Color, ink: Color,
+    label: String, tag: String, surface: Color, ink: Color,
     onClick: () -> Unit, icon: @Composable () -> Unit
 ) {
     Surface(
         shape = CircleShape,
         color = surface,
-        border = BorderStroke(1.dp, border),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {
         Row(
             Modifier.testTag(tag).clickable(onClick = onClick)
-                .heightIn(min = 32.dp).padding(horizontal = 11.dp, vertical = 4.dp),
+                .heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -443,7 +442,6 @@ private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
     ) { current ->
         val saved = current.phase == MemorySavePhase.Saved
         val surface = if (saved) linear.successSurface else linear.panel
-        val borderColor = if (saved) linear.success.copy(alpha = if (linear.dark) 0.34f else 0.28f) else linear.border
         val ink = if (saved) linear.muted else linear.secondary
         val iconColor = if (saved) linear.success else linear.secondary
         val trackColor = linear.secondary.copy(alpha = if (linear.dark) 0.24f else 0.20f)
@@ -460,7 +458,6 @@ private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
         Surface(
             shape = CircleShape,
             color = surface,
-            border = BorderStroke(1.dp, borderColor),
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
             modifier = Modifier

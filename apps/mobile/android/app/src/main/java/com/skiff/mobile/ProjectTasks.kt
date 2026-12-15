@@ -655,7 +655,7 @@ private fun TaskSectionLabel(title: String) {
 private fun TaskTitle(task: ProjectTask) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
         if (task.code.isNotBlank()) Surface(
-            shape = RoundedCornerShape(4.dp), color = linear.raised, border = linearBorder
+            shape = RoundedCornerShape(4.dp), color = linear.selected
         ) {
             Text(task.code, Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                 style = LinearTokens.mono, color = linear.secondary, maxLines = 1, softWrap = false)
@@ -826,7 +826,6 @@ internal fun ProjectDevicesSection(model: AppModel, project: Project) {
                             Surface(
                                 shape = LinearTokens.sm,
                                 color = linear.canvas,
-                                border = linearBorder,
                                 tonalElevation = 0.dp,
                                 modifier = Modifier.size(34.dp)
                             ) {

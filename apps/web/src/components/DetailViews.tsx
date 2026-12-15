@@ -109,7 +109,7 @@ function SkillDetail({
                 </fieldset>
               </div>
               <footer className="skill-edit-actions actions justify-end">
-                <button type="button" className="secondary" disabled={saving} onClick={cancelEditing}>{t("取消","Cancel")}</button>
+                <button type="button" className="secondary ghost" disabled={saving} onClick={cancelEditing}>{t("取消","Cancel")}</button>
                 <button className="primary" disabled={saving}>{saving?t("保存中…","Saving…"):t("保存","Save")}</button>
               </footer>
             </form>
@@ -126,7 +126,7 @@ function SkillDetail({
             </Section>
           </>}
           {confirm && <Modal title={t("删除技能？","Delete skill?")} closeLabel={t("关闭","Close")} close={()=>setConfirm(false)} dismissible={!deleting}
-            footer={<><button className="secondary" disabled={deleting} onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={deleting} onClick={async()=>{
+            footer={<><button className="secondary ghost" disabled={deleting} onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button><button className="danger" disabled={deleting} onClick={async()=>{
               setDeleting(true);
               try {if (await mutate({type:"skill.delete",skill_id:skill.skill_id})) setConfirm(false);}
               finally {setDeleting(false);}

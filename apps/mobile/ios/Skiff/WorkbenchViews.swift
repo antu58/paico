@@ -871,11 +871,6 @@ struct ProjectActivityListView: View {
                         .padding(.vertical, 5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(SkiffTheme.sidebar.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(SkiffTheme.line.opacity(0.7), lineWidth: 1)
-                                .allowsHitTesting(false)
-                        }
 
                         if clickable, let botID = activity.bot_id, !botID.isEmpty,
                            let sessionID = activity.session_id, !sessionID.isEmpty {
@@ -979,7 +974,7 @@ struct ProjectTaskTitle: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .linearPanel(SkiffTheme.selected, radius: 4)
+                    .background(SkiffTheme.selected, in: RoundedRectangle(cornerRadius: 4))
             }
             Text(task.title)
                 .font(.subheadline.weight(.semibold))

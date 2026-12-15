@@ -403,7 +403,7 @@ struct LoginView: View {
                                                      : p.text("\(remaining) 秒后重发", "Resend in \(remaining)s"))
                                                     .lineLimit(1)
                                             }
-                                            .buttonStyle(SkiffSecondaryButtonStyle(compact: false, fill: SkiffTheme.canvas))
+                                            .buttonStyle(SkiffSecondaryButtonStyle(compact: false))
                                             .fixedSize(horizontal: true, vertical: false)
                                             .disabled(state.busy || remaining > 0 || (phoneMode ? phone.isEmpty : !emailValid))
                                             .accessibilityIdentifier("skiff-login-send-code")

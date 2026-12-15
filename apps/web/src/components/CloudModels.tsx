@@ -266,7 +266,7 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
       {agents.length > 0 ? <ul className="cloud-agent-list cloud-signed-in-list">{agents.map(agent=><li key={agent.engine}>
         <Terminal size={16} aria-hidden="true"/>
         <div className="cloud-agent-name"><strong title={agent.name}>{agent.name}</strong><small>{[agent.version,t(`${agent.models?.length ?? 0} 个模型`,agent.models?.length===1?"1 model":`${agent.models?.length ?? 0} models`)].filter(Boolean).join(" · ")}</small></div>
-        <button type="button" className="secondary" disabled={disabled} aria-label={t(`移除 ${agent.name}`,`Remove ${agent.name}`)} onClick={()=>{setRemove({agent,last:agents.length===1});}}>{t("移除","Remove")}</button>
+        <button type="button" className="secondary ghost" disabled={disabled} aria-label={t(`移除 ${agent.name}`,`Remove ${agent.name}`)} onClick={()=>{setRemove({agent,last:agents.length===1});}}>{t("移除","Remove")}</button>
       </li>)}</ul> : !error && <p className="cloud-help" role="status">{loading?t("正在加载智能体…","Loading agents…"):t("暂无已登录的智能体。","No agents signed in.")}</p>}
       {error && !add && <div className="cloud-unavailable"><p className="cloud-error" role="alert">{error}</p><button type="button" className="secondary" disabled={offline} onClick={refresh}>{t("刷新","Refresh")}</button></div>}
     </Section>
@@ -284,7 +284,7 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
         <p><AlertTriangle size={17}/>{t("删除最后一个智能体后，派派对话和云端执行功能将暂时不可用，需要重新登录智能体才能恢复使用。","Removing the last agent makes Pai conversations and cloud tasks unavailable until you sign in to an agent again.")}</p>
         <Field label={t(`输入“${phrase}”以确认`,`Type “${phrase}” to confirm`)}><input type="text" autoComplete="off" spellCheck={false} value={confirmation} disabled={busy} onChange={event=>setConfirmation(event.target.value)}/></Field>
       </div>}
-      <DialogActions><button type="button" className="secondary" disabled={busy} onClick={closeRemove}>{t("取消","Cancel")}</button>
+      <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={closeRemove}>{t("取消","Cancel")}</button>
         <button type="button" className={remove.last?"danger":"primary"} disabled={offline||busy||(remove.last&&confirmation!==phrase)} onClick={()=>void deleteAgent()}>{busy?t("正在移除…","Removing…"):t("确认移除","Remove agent")}</button></DialogActions>
     </Modal>}
   </>;

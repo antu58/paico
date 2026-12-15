@@ -1,6 +1,5 @@
 package com.skiff.mobile
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -160,7 +159,7 @@ private fun RecommendedSkillCatalog(model: AppModel, showSearch: Boolean = true)
 private fun RecommendedSkillCard(model: AppModel, skill: RecommendedSkill, expanded: Boolean, onPreview: () -> Unit) {
     Surface(
         Modifier.fillMaxWidth().testTag("recommended-skill-${skill.id}"),
-        shape = LinearTokens.lg, border = linearBorder, color = linear.panel, tonalElevation = 0.dp
+        shape = LinearTokens.lg, color = linear.panel, tonalElevation = 0.dp
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(
@@ -181,7 +180,7 @@ private fun RecommendedSkillCard(model: AppModel, skill: RecommendedSkill, expan
                         else -> LinearSecondaryButton(
                             onClick = { model.installRecommendedSkill(skill.id) },
                             enabled = !model.busy,
-                            modifier = Modifier.height(34.dp).testTag("install-${skill.id}"),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("install-${skill.id}"),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                         ) { Text(model.t("添加", "Add"), style = MaterialTheme.typography.labelMedium) }
                     }
@@ -256,7 +255,6 @@ internal fun SkillTags(tags: List<String>) {
             Surface(
                 shape = LinearTokens.xs,
                 color = ink.copy(alpha = if (dark) 0.14f else 0.08f),
-                border = BorderStroke(1.dp, ink.copy(alpha = if (dark) 0.28f else 0.22f)),
                 contentColor = ink,
                 tonalElevation = 0.dp
             ) {

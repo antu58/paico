@@ -96,6 +96,7 @@ async function run() {
       assert.equal(await card.locator("button").count(),2);
       await card.scrollIntoViewIfNeeded();
       await checkBounds(card);
+      assert.equal(await card.locator(".worker-decision-guide").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
       await screenshot("permission");
       await card.locator("button.primary").click();
       await card.waitFor({state:"detached"});
@@ -112,6 +113,13 @@ async function run() {
         await checkBounds(action);
         assert.ok((await action.boundingBox()).height >= (mobile ? 44 : 34));
       }
+      await page.mouse.move(1,1);
+      const actions = await card.locator(".secondary, .danger").evaluateAll(buttons => buttons.map(el => {
+        const css = getComputedStyle(el);
+        return [css.borderTopWidth, css.backgroundColor !== "rgba(0, 0, 0, 0)"];
+      }));
+      assert.deepEqual(actions, [["0px", true], ["0px", false]], "Filled alternative and ghost cancellation");
+      assert.equal(await card.locator("input").evaluate(el => getComputedStyle(el).borderTopWidth), "1px");
       await screenshot("decision");
       await card.locator("input").fill(t("保留文档日期","Keep document dates"));
       await card.locator("button.danger").click();

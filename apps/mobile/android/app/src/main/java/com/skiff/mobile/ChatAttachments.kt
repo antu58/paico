@@ -156,7 +156,7 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(drafts, key = { it.localId }) { draft ->
-            Surface(shape = LinearTokens.md, color = linear.canvas, border = linearBorder, tonalElevation = 0.dp) {
+            Surface(shape = LinearTokens.md, color = linear.raised, tonalElevation = 0.dp) {
                 Row(
                     Modifier.widthIn(min = 147.dp, max = if (draft.deviceFile == null) 168.dp else 189.dp)
                         .padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),

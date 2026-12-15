@@ -66,7 +66,8 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                         }
                     }
                     if (model.deviceToolsOnline(node) && (tool.canDisconnect || tool.canSignIn)) {
-                        LinearSecondaryButton(onClick = { controller.begin(presentation, tool) },
+                        LinearSecondaryButton(style = if (tool.canDisconnect) SecondaryStyle.Ghost else SecondaryStyle.Subtle,
+                            onClick = { controller.begin(presentation, tool) },
                             modifier = Modifier.testTag(if (tool.canDisconnect) "device-tool-disconnect" else "device-tool-sign-in")) {
                             Text(if (tool.canDisconnect) model.t("断开", "Disconnect") else model.t("远程登录", "Remote sign in"))
                         }
@@ -111,7 +112,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(code, Modifier.align(Alignment.CenterVertically).testTag("device-tool-code"),
                             style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace), color = linear.ink)
-                        LinearSecondaryButton(onClick = {
+                        LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = {
                             controller.copyCode(id) { value ->
                                 val copied = copyDeviceCode(context, value)
                                 localError = if (copied) null else model.t("无法复制设备码。", "Couldn’t copy the code.")
@@ -144,7 +145,7 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
             else if (error != null) LinearSecondaryButton(onClick = { controller.retry(id) }) { Text(model.t("重试", "Try again")) }
         },
         dismissButton = {
-            LinearSecondaryButton(onClick = { controller.close(id) }, modifier = Modifier.testTag("device-tool-close"), enabled = !controller.disconnecting) {
+            LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = { controller.close(id) }, modifier = Modifier.testTag("device-tool-close"), enabled = !controller.disconnecting) {
                 Text(if (disconnect) model.t("取消", "Cancel") else model.t("关闭", "Close"))
             }
         },

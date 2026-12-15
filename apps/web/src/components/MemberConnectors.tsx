@@ -35,7 +35,7 @@ function SecretReset({lang, row, busy, close, submit}: {
       if (!validSecret(secret)) {setValidation(t("密钥须为 8–512 字，且首尾不能有空格。", "Use 8–512 characters with no leading or trailing whitespace."));return;}
       setValidation("");submit(secret || undefined);
     }}
-    footer={<><button type="button" className="secondary" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>
+    footer={<><button type="button" className="secondary ghost" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>
       <button type="submit" className="primary" disabled={busy}>{busy ? t("轮换中…", "Rotating…") : t("轮换密钥", "Rotate secret")}</button></>}>
     <p>{t(`「${row.name}」原密钥将立即失效，请同步更新发送方。`, `The old secret for “${row.name}” will stop working immediately. Update the sender as well.`)}</p>
     <Field label={t("自定义签名密钥（可选）", "Custom signing secret (optional)")}><input type="password" autoComplete="new-password" value={secret} onChange={e => {setSecret(e.target.value);setValidation("");}} placeholder={t("留空自动生成", "Generated if left blank")} disabled={busy}/></Field>
@@ -49,7 +49,7 @@ function DeleteConnector({lang, row, busy, close, submit}: {
   const [confirmation, setConfirmation] = useState("");
   return <Modal className="webhook-form-modal" title={t("删除连接器", "Delete connector")} close={close} closeLabel={t("关闭", "Close")}
     dismissible={!busy} onSubmit={e => {e.preventDefault();if (confirmation === row.name) submit();}}
-    footer={<><button type="button" className="secondary" onClick={close} disabled={busy}>{t("取消", "Cancel")}</button>
+    footer={<><button type="button" className="secondary ghost" onClick={close} disabled={busy}>{t("取消", "Cancel")}</button>
       <button type="submit" className="danger" disabled={busy || confirmation !== row.name}>{busy ? t("删除中…", "Deleting…") : t("删除", "Delete")}</button></>}>
     <p>{t(`「${row.name}」将停止收发消息，连接配置和投递记录将永久删除。已有会话保留在历史记录中。`, `The configuration and delivery history for “${row.name}” will be permanently deleted. Existing conversations are retained.`)}</p>
     <Field label={t("输入连接器名称确认删除", "Enter the connector name to confirm")}><input value={confirmation} onChange={e => setConfirmation(e.target.value)} placeholder={row.name} disabled={busy}/></Field>
@@ -61,7 +61,7 @@ function DeliveryHistory({lang, row, close, openSession}: {
   const t = translate(lang);
   const deliveries = row.deliveries || [];
   return <Modal className="webhook-history-modal" title={t("最近投递记录", "Recent deliveries")} close={close} closeLabel={t("关闭", "Close")}
-    footer={<button className="secondary" onClick={close}>{t("关闭", "Close")}</button>}>
+    footer={<button className="secondary ghost" onClick={close}>{t("关闭", "Close")}</button>}>
     {!deliveries.length ? <p className="section-empty">{t("尚无调用记录", "No deliveries yet")}</p> : deliveries.map(delivery => <article className="webhook-delivery" key={delivery.id}>
       <div className="webhook-delivery-heading"><strong>{delivery.is_sample ? t("测试调用", "Sample call") : t("外部调用", "Webhook call")}</strong>
         <span className="webhook-tag">{deliveryStatus(delivery.status, lang)}</span>

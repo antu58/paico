@@ -409,7 +409,7 @@ internal fun UserAvatarActionButtons(
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 enabled = !busy,
-                modifier = Modifier.height(34.dp).testTag("$tagPrefix-change"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$tagPrefix-change"),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 if (busy) {
@@ -430,7 +430,7 @@ internal fun UserAvatarActionButtons(
                 LinearTextButton(
                     onClick = { model.resetUserAvatar() },
                     enabled = !busy,
-                    modifier = Modifier.height(34.dp).testTag("$tagPrefix-reset"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("$tagPrefix-reset"),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = linear.secondary)
                 ) {

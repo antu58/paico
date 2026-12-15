@@ -204,7 +204,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
             title = { Text(model.t("删除最后一个智能体？", "Remove the last agent?")) },
             text = { Text(model.t("删除最后一个智能体后，派派对话和云端执行功能将暂时不可用，需要重新登录智能体才能恢复使用。",
                 "After removing the last agent, chat with Pai and cloud execution will be unavailable until you sign in to an agent again.")) },
-            dismissButton = { LinearSecondaryButton({ draft.confirm = null }) { Text(model.t("取消", "Cancel")) } },
+            dismissButton = { LinearTextButton({ draft.confirm = null }) { Text(model.t("取消", "Cancel")) } },
             confirmButton = { LinearDangerButton({ mutate(remove = engine, confirmed = true) }, Modifier.testTag("cloud-confirm-remove")) {
                 Text(model.t("删除", "Remove"))
             } })
@@ -584,8 +584,8 @@ private fun CloudLoginDialog(model: AppModel, repo: Repository, catalog: CloudCa
                         session != null && browser != null -> {
                             session.instructions?.let { Guidance(model.t(it.zh, it.en)) }
                             val code = session.deviceCode
-                            if (code != null) Panel {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (code != null) Surface(shape = LinearTokens.md, color = linear.raised) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(code, Modifier.weight(1f).testTag("cloud-device-code"), fontFamily = FontFamily.Monospace, color = linear.ink)
                                     LinearTextButton({
                                         if (!model.preview) clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, code).apply {

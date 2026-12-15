@@ -63,7 +63,7 @@ export function CreateDialog({
         <DialogActions>
           <button
             type="button"
-            className="secondary"
+            className="secondary ghost"
             disabled={busy}
             onClick={close}
           >

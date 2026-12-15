@@ -28,7 +28,7 @@ export function BootstrapDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en"
  <Field label={zh?"名称":"Name"}><input autoFocus required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
  <Field label={zh?"描述（可选）":"Description (optional)"}><textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
  <fieldset className="question-field"><legend>{zh?"关联已有派派（可选）":"Link existing Pais (optional)"}</legend><div className="group-project-picker">{state.bots.map(b=><div key={b.bot_id} className="member-relation-option"><label className="question-option"><input type="checkbox" checked={ids.includes(b.bot_id)} onChange={e=>setIds(old=>e.target.checked?[...old,b.bot_id]:old.filter(id=>id!==b.bot_id))}/><Avatar bot={b} size={24}/><span>{memberDisplayName(b,lang)}<small className="question-option-detail">{b.summary}</small></span></label>{ids.includes(b.bot_id)&&<textarea rows={2} maxLength={1000} aria-label={(zh?"关系描述：":"Relationship: ")+memberDisplayName(b,lang)} placeholder={zh?"关系描述（可选）":"Relationship (optional)"} value={relations[b.bot_id]||""} onChange={e=>setRelations(r=>({...r,[b.bot_id]:e.target.value}))}/>}</div>)}</div></fieldset>
- <DialogActions><button type="button" className="secondary" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!name.trim()}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
+ <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!name.trim()}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
 }
 export function GroupQuestion({
   lang = "zh",
@@ -127,7 +127,7 @@ export function GroupQuestion({
         </Field>
       )}
       <DialogActions>
-        {!disabled&&<button className="secondary" disabled={busy} onClick={async()=>{setBusy(true);try{await cancel();}finally{setBusy(false);}}}>{lang==="en"?"Cancel":"取消"}</button>}
+        {!disabled&&<button className="secondary ghost" disabled={busy} onClick={async()=>{setBusy(true);try{await cancel();}finally{setBusy(false);}}}>{lang==="en"?"Cancel":"取消"}</button>}
         <button
           className="primary"
           disabled={
@@ -174,7 +174,7 @@ export function GroupDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";sta
  {mode==="merge"&&<><input placeholder={zh?"搜索项目":"Search projects"} aria-label={zh?"搜索项目":"Search projects"} value={query} onChange={e=>setQuery(e.target.value)}/><div className="group-project-picker">{available.map(p=><label key={p.project_id} className="question-option"><input type="checkbox" checked={ids.includes(p.project_id)} onChange={e=>setIds(old=>e.target.checked?[...old,p.project_id]:old.filter(id=>id!==p.project_id))}/><span><code>{p.code}</code> {p.name}</span></label>)}{!available.length&&<p className="section-empty">{zh?"暂无匹配项目":"No matching projects"}</p>}</div></>}
  <Field label={mode==="merge"?(zh?"名称（可选）":"Name (optional)"):(zh?"名称":"Name")}><input required={mode==="empty"} maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
  <Field label={zh?"描述（可选）":"Description (optional)"}><textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
- <DialogActions><button type="button" className="secondary" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||(mode==="merge"?!ids.length:!name.trim())}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
+ <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||(mode==="merge"?!ids.length:!name.trim())}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
 }
 export function ItemQuestion({
   card,
@@ -267,7 +267,7 @@ export function ProjectRelationQuestion({card,disabled,lang="zh",submit}:{card:C
    {disabled ? <small className="muted">{zh ? "已处理" : "Handled"}</small> :
      <div className="relation-choices">
        {choices.map((choice, i) => (
-         <button key={choice} className={i === 0 ? "primary" : "secondary"} disabled={busy} onClick={async () => {
+         <button key={choice} className={i === 0 ? "primary" : choice === "skip" ? "secondary ghost" : "secondary"} disabled={busy} onClick={async () => {
            setBusy(true);
            try { await submit(proposal.proposal_id, choice); }
            finally { setBusy(false); }

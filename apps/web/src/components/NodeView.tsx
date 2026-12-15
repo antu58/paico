@@ -177,7 +177,7 @@ export function NodeView({
               <p>{t("移除","Remove")} {agentDelete.name || agentDelete.kind}{t(" 的登记？"," from this device?")}</p>
               <DialogActions>
                 <button
-                  className="secondary"
+                  className="secondary ghost"
                   onClick={() => setAgentDelete(null)}
                 >
                   {t("取消", "Cancel")}
@@ -208,7 +208,7 @@ export function NodeView({
               </p>
               <DialogActions>
                 <button
-                  className="secondary"
+                  className="secondary ghost"
                   onClick={() => setNodeDelete(false)}
                 >
                   {t("取消","Cancel")}
@@ -263,7 +263,7 @@ function RenameDeviceDialog({node,lang,close,save}:{
       disabled={saving} onChange={e=>{setAlias(e.target.value);setError("");}}/>
     {error&&<p className="danger-text small" role="alert">{error}</p>}
     <DialogActions>
-      <button className="secondary" type="button" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
+      <button className="secondary ghost" type="button" disabled={saving} onClick={close}>{t("取消","Cancel")}</button>
       <button className="primary" disabled={saving}>{t("保存","Save")}</button>
     </DialogActions>
   </Modal>;
@@ -316,7 +316,7 @@ export function AgentConfigDialog({agent,lang,close,save,probe}:{
   </Field>
   <Field label={t("思考","Thinking")}><select aria-label={t("思考","Thinking")} disabled={!available||levels.length===1} value={config.thinking} onChange={e=>setDraft({model:config.model,thinking:e.target.value})}>{levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}</select></Field>
   {!catalog.data.length&&<p className="section-empty">{t("暂无可用模型","No models available")}</p>}
-  <DialogActions><button type="button" className="secondary" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={saving||!available}>{t("保存","Save")}</button></DialogActions>
+  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={saving||!available}>{t("保存","Save")}</button></DialogActions>
  </Modal>;
 }
 

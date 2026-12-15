@@ -25,7 +25,7 @@ export function ProjectDevices({project,state,lang,mutate}:{project:Project;stat
       <Field label={zh?"设备":"Device"}>{existing?<strong>{nodeNameForId(state.nodes,nodeId,relations.find(r=>r.node_id===nodeId)?.node_name||"",lang)}</strong>:<select value={nodeId} onChange={e=>setNodeId(e.target.value)}>{available.map(n=><option key={n.node_id} value={n.node_id}>{nodeDisplayName(n,lang)}</option>)}</select>}</Field>
       <Field label={zh?"用途备注":"Purpose"}><input value={value} onChange={e=>setValue(e.target.value)} placeholder={zh?"一句话描述用途":"Describe its purpose"} aria-label={zh?"用途备注":"Purpose"}/></Field>
       {!valid&&<small className="task-inline-error" role="alert">{zh?"用途备注限 200 字，且只能填写一行。":"Use one line, up to 200 characters."}</small>}
-      <DialogActions><button type="button" className="secondary" disabled={busy} onClick={()=>setEditing(false)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!nodeId||!valid}>{zh?"保存":"Save"}</button></DialogActions>
+      <DialogActions><button type="button" className="secondary ghost" disabled={busy} onClick={()=>setEditing(false)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||!nodeId||!valid}>{zh?"保存":"Save"}</button></DialogActions>
     </Modal>}
   </section>;
 }
