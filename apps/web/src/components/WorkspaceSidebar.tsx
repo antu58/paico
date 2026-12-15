@@ -92,7 +92,7 @@ function SidebarStatus({status, lang}: {
   lang: "zh" | "en";
 }) {
   // Shared tab/history rings still show completed read sessions.
-  if (status === "complete-read") return null;
+  if (status === "complete-read") return <span className="sidebar-status-slot" aria-hidden="true"/>;
   const labels = {
     attention: {zh: "需要你", en: "Needs you"},
     running: {zh: "进行中", en: "Running"},
@@ -109,7 +109,6 @@ export function WorkspaceSidebar({
   page,
   lang,
   sidebarTitle,
-  bot,
   sidebar,
   session,
   currentGroup,
@@ -119,10 +118,7 @@ export function WorkspaceSidebar({
   nodes,
   select,
   selectGroup,
-  expandedBots,
-  draftStatus,
   draftPreviews,
-  clickBot,
   selectSession,
   newSession,
   setCreation,
@@ -135,7 +131,6 @@ export function WorkspaceSidebar({
   page: Page;
   lang: "zh" | "en";
   sidebarTitle: string;
-  bot?: Bot;
   sidebar: Session[];
   session?: Session;
   currentGroup?: ProjectGroup;
@@ -145,10 +140,7 @@ export function WorkspaceSidebar({
   nodes: Node[];
   select: (page: Page, id: string) => void;
   selectGroup: (id: string) => void;
-  expandedBots: ReadonlySet<string>;
   draftPreviews: ReadonlyMap<string, string>;
-  draftStatus: (botId:string)=>"active"|"resume"|undefined;
-  clickBot: (bot: Bot) => void;
   selectSession: (id: string) => void;
   newSession: (bot: Bot) => Promise<void>;
   setCreation: (type: Creation) => void;
@@ -160,41 +152,33 @@ export function WorkspaceSidebar({
 }) {
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
-    const resume=draftStatus(b.bot_id)==="resume";
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
-    const hasShortcuts = ownSidebarSessions.length > 0;
-    const expanded = hasShortcuts && expandedBots.has(b.bot_id);
-    const active = b.bot_id === bot?.bot_id;
-    const hasSelectedVisibleShortcut = expanded && Boolean(session && ownSidebarSessions.some(s => s.session_id === session.session_id));
-    const rowSelected = active && !hasSelectedVisibleShortcut;
+    const empty = ownSidebarSessions.length === 0;
     const name = memberDisplayName(b, lang);
     const zh = lang === "zh";
     const composeLabel = zh ? `与${name}开启新会话` : `New chat with ${name}`;
-    const mainLabel = resume ? (zh ? `返回${name}的草稿` : `Resume draft with ${name}`) : hasShortcuts
-      ? (zh ? `${expanded ? "折叠" : "展开"}${name}的会话` : `${expanded ? "Collapse" : "Expand"} chats with ${name}`)
-      : (zh ? `打开与${name}的新会话` : `Open new chat with ${name}`);
+    const title = b.summary ? `${name} — ${b.summary}` : name;
+    const identity = <>
+      <span className="av-wrap"><Avatar bot={b} size={19}/></span>
+      <span className="list-row-text"><strong>{name}</strong></span>
+      {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
+    </>;
     return (
       <div className="sidebar-pai" key={b.bot_id}>
-        <div className={"sidebar-member-row" + (rowSelected ? " selected" : "")}>
-          <button
-            type="button"
-            className="sidebar-pai-main"
-            aria-expanded={hasShortcuts && !resume ? expanded : undefined}
-            aria-label={mainLabel}
-            title={b.summary ? `${name} — ${b.summary}` : name}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => clickBot(b)}
-            disabled={Boolean(b.deleting_at)}
-          >
-            <span className="av-wrap">
-              <Avatar bot={b} size={32}/>
-            </span>
-            <span className="list-row-text">
-              <strong>{name}</strong>
-              {!expanded && hasShortcuts && <span className="sidebar-fold-count">{ownSidebarSessions.length}</span>}
-            </span>
-            {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
-          </button>
+        <div className={"sidebar-member-row" + (empty ? " sidebar-empty" : "")}>
+          {empty ? (
+            <button
+              type="button"
+              className="sidebar-pai-main"
+              aria-label={zh ? `打开与${name}的新会话` : `Open new chat with ${name}`}
+              title={title}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => void newSession(b)}
+              disabled={Boolean(b.deleting_at)}
+            >{identity}</button>
+          ) : (
+            <div className="sidebar-pai-main" role="heading" aria-level={3} title={title}>{identity}</div>
+          )}
           <button
             type="button"
             className="sidebar-compose"
@@ -218,9 +202,10 @@ export function WorkspaceSidebar({
               <path d="M9.5 2.5H4a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5" />
               <path d="M12.2 2.3a1.3 1.3 0 0 1 1.8 1.8L8.2 9.9l-2.4.6.6-2.4 5.8-5.8Z" />
             </svg>
+            {empty && <span className="sidebar-compose-hint">{zh ? "新会话" : "New chat"}</span>}
           </button>
         </div>
-        {expanded && (
+        {!empty && (
           <div className="session-list sidebar-shortcuts">
             {ownSidebarSessions.map(s => {
               const status = sidebarSessionStatus(s);

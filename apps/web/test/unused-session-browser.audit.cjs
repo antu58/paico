@@ -91,11 +91,11 @@ async function verify(page,width,theme,lang){
  await research.click();const other=await selected();assert.notEqual(other,id);
  await input().fill("research unsent");
  await openHistory();assert.equal(await input().inputValue(),"History unsent");
- await openDrawer();const resume=row("History").locator("xpath=../..").locator(".sidebar-pai-main");
- assert.match(await resume.getAttribute("aria-label"),/草稿|draft/);await shot("resume-draft");await resume.click();
+ await openDrawer();const resume=row("History").locator("xpath=../..").locator(".draft-preview").filter({hasText:t("未发送的草稿","Unsent draft")});
+ assert.match(await resume.textContent(),/草稿|Draft/);await shot("resume-draft");await resume.click();
  assert.equal(await selected(),id);
  assert.equal(await input().inputValue(),t("未发送的草稿","Unsent draft"));
- await openDrawer();assert.equal(await research.getAttribute("aria-expanded"),null);await research.click();
+ await openDrawer();assert.equal(await research.getAttribute("role"),"heading");await research.locator("xpath=../..").locator(".draft-preview").click();
  assert.equal(await selected(),other);assert.equal(await input().inputValue(),"research unsent");
  await btn(mobile?t("关闭会话","Close chat"):t("关闭会话 新会话","Close chat New chat")).click();
  assert.equal(await selected(),"");assert.equal(await input().count(),0);await shot("guide");

@@ -31,7 +31,11 @@ enum LinearStyle {
     static let userBubble = adaptive(dark: 0x17181C, light: 0xF2F3F6)
     static let railActiveFg = adaptive(dark: 0xA4AAFF, light: 0x5E6AD2)
     static let paiAvatar = adaptive(dark: 0x23252A, light: 0xE2E5EA)
-    static let paiAvatarSelected = adaptive(dark: 0x2C2E34, light: 0xDCE0E6)
+    static let paiHeading = adaptive(dark: 0x969DAC, light: 0x5E6575)
+    static func avatarBackground(_ id: String?) -> Color {
+        guard let pair = SoftAvatarCatalog.shared.background(id) else { return paiAvatar }
+        return adaptive(dark: pair.dark, light: pair.light)
+    }
     static let floatingBg = adaptive(dark: 0x1B1C1E, light: 0xFFFFFF)
     static let floatingHover = adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.07, lightAlpha: 0.045)
     static let floatingDivider = adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.07, lightAlpha: 0.06)
@@ -39,8 +43,6 @@ enum LinearStyle {
 
     // Borders
     static let line = adaptive(dark: 0x23252A, light: 0xE4E6EB)
-    static let sidebarGuide = adaptive(dark: 0x26282E, light: 0xDFE2E8)
-    static let sidebarCount = muted
     static let lineStrong = adaptive(dark: 0x393C44, light: 0xC8CDD6)
     static let hairlineBorder = adaptive(dark: 0xFFFFFF, light: 0x111318, darkAlpha: 0.08, lightAlpha: 0.08)
 

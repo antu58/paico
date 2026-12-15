@@ -154,7 +154,7 @@ class SessionTabsUiTest {
         }
         fun member(id: String) {
             reveal(hasTestTag("member-row-$id"))
-            compose.onNodeWithTag("member-row-$id").performClick()
+            compose.onNodeWithTag("member-row-$id").assertHasNoClickAction()
         }
         fun clickRow(id: String) {
             reveal(row(id))
@@ -171,15 +171,15 @@ class SessionTabsUiTest {
         reveal(hasTestTag("member-row-bot-1"))
         compose.onNodeWithTag("member-indicator-bot-1", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true)
-            .assertTextEquals(model.memberShortcuts("bot-1").size.toString())
+            .assertDoesNotExist()
         compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
             (hasText("ⓘ") or hasContentDescription("Pai Details:", substring = true)),
             useUnmergedTree = true).assertCountEquals(0)
         member("bot-1")
         member("bot-2")
-        compose.onNodeWithTag("member-tree-bot-1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("member-tree-bot-1", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("member-tree-bot-2", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("member-tree-bot-2", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("member-fold-count-bot-2", useUnmergedTree = true).assertDoesNotExist()
         reveal(hasTestTag("member-row-bot-1"))
         compose.onNodeWithTag("new-chat-bot-1").assertDoesNotExist()
@@ -200,11 +200,7 @@ class SessionTabsUiTest {
             reveal(row(id))
             val text = compose.onNode(hasText(title) and hasAnyAncestor(row(id)), useUnmergedTree = true)
             val avatar = compose.onNodeWithTag("pai-avatar-bot-1", useUnmergedTree = true)
-            val tree = compose.onNodeWithTag("member-tree-bot-1", useUnmergedTree = true)
-                .assertWidthIsEqualTo(1.dp).fetchSemanticsNode().boundsInRoot
-            assertEquals(avatar.fetchSemanticsNode().boundsInRoot.center.x, tree.center.x, 2f)
-            assertEquals(with(compose.density) { 12.dp.toPx() },
-                compose.onNode(row(id)).fetchSemanticsNode().boundsInRoot.left - tree.center.x, 2f)
+            assertEquals(avatar.fetchSemanticsNode().boundsInRoot.left, text.fetchSemanticsNode().boundsInRoot.left, 2f)
             val slot = compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals(pen.width, slot.width, 1f)
             assertEquals(pen.center.x, slot.center.x, 1f)
@@ -493,6 +489,8 @@ class SessionTabsUiTest {
             model.send("Review finished", execute = false)
             model.selectSession("bot-1", "s-1")
         }
+        // Pin the read fixture in the shortlist alongside the preview's other priority rows.
+        compose.runOnIdle { model.updateComposerText(Selection("bot-1", "s-1"), "Planning notes") }
         ready { session("s-4").unread && !session("s-4").needsYou && session("s-4").status != "running" }
         ready { model.selection.conversation == "s-1" && (!wide || model.viewedConversation == "s-1") }
         compose.runOnIdle { model.setActive(true) }
@@ -560,7 +558,7 @@ class SessionTabsUiTest {
             list.performScrollToNode(hasTestTag("member-row-bot-1"))
             fun assertCleanPaiRow() {
                 aggregate.assertDoesNotExist()
-                val avatarSize = if (wide) 32.dp else 36.dp
+                val avatarSize = 20.dp
                 avatar.assertWidthIsEqualTo(avatarSize).assertHeightIsEqualTo(avatarSize)
                 compose.onNodeWithTag("member-indicator-bot-1", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithText(model.workspace.bots.single { it.id == "bot-1" }.summary, useUnmergedTree = true)
@@ -574,18 +572,12 @@ class SessionTabsUiTest {
             }
             assertCleanPaiRow()
             compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true)
-                .assertTextEquals(model.memberShortcuts("bot-1").size.toString())
-            fixtures.forEach { (id, _) -> compose.onNode(row(id, "member-list")).assertDoesNotExist() }
-            screenshot("pattern-b-collapsed-$suffix")
-            member.performClick()
-            assertCleanPaiRow()
-            compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true).assertDoesNotExist()
+                .assertDoesNotExist()
+            member.assertHasNoClickAction()
             assertRings("member-list", palette, english = language == Language.en)
             list.performScrollToNode(hasTestTag("member-row-bot-1"))
-            screenshot("pattern-b-expanded-$suffix")
-            member.performClick()
+            screenshot("flat-$suffix")
         }
-        member.performClick()
         switchTheme(Language.en, Appearance.dark)
         fun clickRow(id: String) {
             reveal(id)

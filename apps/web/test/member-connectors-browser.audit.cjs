@@ -55,8 +55,8 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   }
   await page.locator('.app-shell[data-auth-state="signed-in"]').waitFor();
   if (mobile) await page.locator(".mobile-list-button").click();
-  const member = page.locator("button.sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
-  if (await member.getAttribute("aria-expanded") !== "true") await member.click();
+  const member = page.locator(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
+  assert.equal(await member.getAttribute("role"),"heading");
   const channelRow = member.locator("xpath=../..").locator(".session-row").filter({has:page.locator(".session-channel").filter({hasText:t("飞书","Feishu")})});
   await channelRow.waitFor();
   assert.equal(await page.locator(".rail").getByRole("button",{name:t("连接器","Connectors"),exact:true}).count(),0);

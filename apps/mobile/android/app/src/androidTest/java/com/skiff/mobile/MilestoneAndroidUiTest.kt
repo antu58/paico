@@ -62,7 +62,7 @@ class MilestoneAndroidUiTest {
         tag("member-row-secretary").assertTextContains("Ella")
         compose.onNodeWithTag("member-indicator-secretary", useUnmergedTree = true).assertDoesNotExist()
         tag("new-chat-secretary").assertDoesNotExist()
-        tag("member-row-bot-1").assertIsDisplayed().performClick()
+        tag("member-row-bot-1").assertIsDisplayed().assertHasNoClickAction()
         tag("conversation-row-s-1").assertIsDisplayed()
         tag("new-chat-bot-1").assertDoesNotExist()
         tag("compose-bot-1").assertIsDisplayed()
@@ -99,7 +99,7 @@ class MilestoneAndroidUiTest {
             shot("skills-empty-zh-${appearance.name}")
         }
         page(Page.Bots)
-        if (compose.onAllNodesWithTag("conversation-row-s-1").fetchSemanticsNodes().isEmpty()) tag("member-row-bot-1").performClick()
+        tag("conversation-row-s-1").assertExists()
         for (appearance in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(appearance) }
             tag("member-row-secretary").assertTextContains("艾拉")

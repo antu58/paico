@@ -2958,7 +2958,7 @@ private struct MemberAvatarPicker: View {
                 if await state.saveBotProfile(changed, baseline: bot) { dismiss() }
             }
         } label: {
-            BotAvatar(avatarID: asset.id, size: size, selected: isCurrent)
+            BotAvatar(avatarID: asset.id, size: size)
                 .overlay(alignment: .bottomTrailing) {
                     if isCurrent {
                         Image(systemName: "checkmark")

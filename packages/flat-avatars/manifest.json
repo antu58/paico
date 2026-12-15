@@ -8,14 +8,35 @@
     "borderRadius": "24%",
     "border": "none",
     "imageSizing": "100% fill, object-fit: contain, padding: 0",
-    "light": {
-      "defaultBg": "#e2e5ea",
-      "onSelectedRowBg": "#dce0e6"
-    },
-    "dark": {
-      "defaultBg": "#23252a",
-      "onSelectedRowBg": "#2c2e34"
-    }
+    "light": { "defaultBg": "#e2e5ea" },
+    "dark": { "defaultBg": "#23252a" }
+  },
+  "backgrounds": {
+    "mascot:ella": {"light": "#E6E8FC", "dark": "#25273D"},
+    "mascot:cloudlet": {"light": "#D4E4F7", "dark": "#1E2B3B"},
+    "mascot:scallop": {"light": "#FBE8E0", "dark": "#332422"},
+    "mascot:shroom": {"light": "#F9E4DF", "dark": "#332322"},
+    "mascot:crescent": {"light": "#F6EED5", "dark": "#302B1E"},
+    "mascot:bellflower": {"light": "#DFF3E9", "dark": "#1E2E28"},
+    "mascot:snowpuff": {"light": "#D7E7F8", "dark": "#1E2B3A"},
+    "mascot:flutter": {"light": "#ECE5FB", "dark": "#2A233A"},
+    "mascot:cactus": {"light": "#DFF2E8", "dark": "#1E2E27"},
+    "mascot:visual-orange": {"light": "#FBE6DE", "dark": "#332420"},
+    "mascot:narwhal": {"light": "#E1E9FC", "dark": "#21283D"},
+    "mascot:dino": {"light": "#E2F3E6", "dark": "#1F2E24"},
+    "mascot:axolotl": {"light": "#FBE4EC", "dark": "#34222A"},
+    "mascot:starling": {"light": "#F7EED3", "dark": "#312B1E"},
+    "mascot:sproutling": {"light": "#DEF2E7", "dark": "#1D2D25"},
+    "mascot:ember": {"light": "#FBE5DC", "dark": "#34231F"},
+    "mascot:wisp": {"light": "#E5E3F9", "dark": "#26253A"},
+    "mascot:seraph": {"light": "#DCE8F7", "dark": "#1F2A3A"},
+    "mascot:cat": {"light": "#E5E7FC", "dark": "#24263D"},
+    "mascot:jellyfish": {"light": "#FBE5E9", "dark": "#342228"},
+    "mascot:rabbit": {"light": "#F5E2E8", "dark": "#322329"},
+    "mascot:octopus": {"light": "#EAE4FB", "dark": "#28233C"},
+    "mascot:lion": {"light": "#F9EED9", "dark": "#322A1E"},
+    "mascot:hamster": {"light": "#F6EBDD", "dark": "#302820"},
+    "mascot:panda": {"light": "#DFEBE3", "dark": "#212D26"}
   },
   "preservationNote": "请保留工程中既有 3D Soft Agents 动态着色器（WebGL/Metal/GLES2）与动态素材，暂不删除，后续另作他用。",
   "avatars": [

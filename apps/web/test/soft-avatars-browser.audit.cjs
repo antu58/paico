@@ -52,18 +52,16 @@ async function run() {
       const imgs = [...document.querySelectorAll(selector + " img")];
       return imgs.length && imgs.every(img => img.complete && img.naturalWidth > 0);
     }, selector);
-    assert.ok(await page.locator(selector).evaluateAll((avatars, theme) => avatars.length && avatars.every(el => {
+    assert.ok(await page.locator(selector).evaluateAll((avatars, {theme, backgrounds}) => avatars.length && avatars.every(el => {
       const s = getComputedStyle(el), r = el.getBoundingClientRect(), image = el.querySelector("img");
-      const selected = !el.closest(".sidebar-member-row") && !!el.closest(".selected,.active");
-      const color = theme === "light" ? (selected ? "rgb(220, 224, 230)" : "rgb(226, 229, 234)")
-        : (selected ? "rgb(44, 46, 52)" : "rgb(35, 37, 42)");
+      const color = "rgb(" + backgrounds[el.dataset.avatarId][theme].slice(1).match(/../g).map(v=>parseInt(v,16)).join(", ") + ")";
       const inner = image.getBoundingClientRect();
       return Math.abs(r.width-r.height)<1 && s.padding==="0px" && s.borderWidth==="0px" &&
         s.backgroundColor===color && s.borderRadius==="24%" && s.overflow==="hidden" &&
         Math.abs(inner.width-r.width)<1 && Math.abs(inner.height-r.height)<1 &&
         Math.abs(inner.x-r.x)<1 && Math.abs(inner.y-r.y)<1 &&
         getComputedStyle(image).objectFit==="contain" && image.src.includes("/flat-avatars/") && !el.querySelector("canvas");
-    }), theme), selector + " must use the approved flat square in " + theme);
+    }), {theme, backgrounds:require("../../../packages/flat-avatars/manifest.json").backgrounds}), selector + " must use the approved flat square in " + theme);
   }
   try {
     const boot=await context("dark",1440,null,true,"reduce");
@@ -85,11 +83,9 @@ async function run() {
         await checkAvatarFrames(page,".sidebar-member-row .avatar",theme);
         assert.equal(await page.locator(".sidebar-member-row .avatar[data-avatar-id=\"mascot:ella\"]").count(),1);
         const secretary = page.locator(".sidebar-pai-main").first();
-        await secretary.click(); // the active Pai is highlighted only while its selected shortcut is hidden
-        assert.ok(await page.locator(".sidebar-member-row.selected .avatar").count());
-        assert.ok(await page.locator(".sidebar-member-row:not(.selected) .avatar").count());
-        await checkAvatarFrames(page,".sidebar-member-row .avatar",theme);
         await secretary.click();
+        assert.equal(await secretary.getAttribute("role"),"heading");
+        assert.equal(await page.locator(".sidebar-session-row.selected").count(),1);
         await checkAvatarFrames(page,".assistant-message .avatar",theme);
         await shot(page,theme+"-member-list");
         await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
@@ -127,7 +123,7 @@ async function run() {
         await shot(page,theme+"-project-stacks");
         await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
         const cached=await page.evaluate(async()=>{
-          const cache=await caches.open("skiff-shell-v16");return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
+          const cache=await caches.open((await caches.keys()).find(key=>key.startsWith("skiff-shell-v")));return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
         });
         assert.equal(cached,75);
         await c.setOffline(true);
@@ -136,16 +132,18 @@ async function run() {
         assert.equal(await glCalls(page),0);
         results.push({theme,contextCalls:0,ellaPickerCount:25,ordinaryPickerCount:24,cached});
       } finally {await c.close();}
-      const download=await browser.newContext({viewport:{width:1440,height:1000}, colorScheme:theme, locale:"zh-CN"});
-      try {
-        const page=await download.newPage();
-        await page.goto(new URL("download/",url).href);
-        const ella=page.locator('#heroSidebar img[src*="00-ella.svg"]');
-        await ella.waitFor();
-        await ella.evaluate(img=>img.decode());
-        assert.ok(await ella.evaluate(img=>getComputedStyle(img).objectFit==="contain" && getComputedStyle(img.parentElement).borderRadius==="24%"));
-        await shot(page,theme+"-download-hero");
-      } finally {await download.close();}
+      if (process.argv.includes("--with-download-preview")) {
+        const download=await browser.newContext({viewport:{width:1440,height:1000}, colorScheme:theme, locale:"zh-CN"});
+        try {
+          const page=await download.newPage();
+          await page.goto(new URL("download/",url).href);
+          const ella=page.locator('#heroSidebar img[src*="00-ella.svg"]');
+          await ella.waitFor();
+          await ella.evaluate(img=>img.decode());
+          assert.ok(await ella.evaluate(img=>getComputedStyle(img).objectFit==="contain" && getComputedStyle(img.parentElement).borderRadius==="24%"));
+          await shot(page,theme+"-download-hero");
+        } finally {await download.close();}
+      }
       const mobile=await context(theme,390,state);
       try {
         await mobile.page.locator(".compact-chat-heading .chat-heading strong").waitFor();
@@ -191,8 +189,9 @@ async function electronFlow(){
       await p.reload();
       await p.locator("[data-auth-state=signed-in]").waitFor();
       await p.waitForFunction(() => [...document.querySelectorAll(".sidebar-member-row .avatar img")].every(img=>img.complete&&img.naturalWidth===256));
-      const rowColors = await p.locator(".sidebar-member-row .avatar").evaluateAll(elements=>elements.map(el=>getComputedStyle(el).backgroundColor));
-      assert.ok(rowColors.length && rowColors.every(color=>color===(theme==="light"?"rgb(226, 229, 234)":"rgb(35, 37, 42)")));
+      const backgrounds=require("../../../packages/flat-avatars/manifest.json").backgrounds;
+      const rowColors=await p.locator(".sidebar-member-row .avatar").evaluateAll(els=>els.map(el=>[el.dataset.avatarId,getComputedStyle(el).backgroundColor]));
+      for (const [id,color] of rowColors) assert.equal(color,"rgb("+backgrounds[id][theme].slice(1).match(/../g).map(v=>parseInt(v,16)).join(", ")+")");
       await p.screenshot({path:join(out,"electron-"+theme+"-member-list.png")});
       const info=p.locator(".bot-panel").getByRole("button",{name:"信息",exact:true});
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();

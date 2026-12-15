@@ -65,6 +65,17 @@ final class SoftAvatarCatalog {
     let avatars: [SoftAvatar]
     let legacyMapping: [String: String]
     private let root: URL?
+    private struct FlatManifest: Decodable {
+        struct Background: Decodable { let light, dark: String }
+        let backgrounds: [String: Background]
+    }
+    private let backgrounds: [String: (light: UInt32, dark: UInt32)]
+
+    func background(_ id: String?) -> (light: UInt32, dark: UInt32)? {
+        guard let id else { return nil }
+        return backgrounds[legacyMapping[id] ?? id]
+    }
+
     private let flatRoot: URL?
     private let byID: [String: SoftAvatar]
     private let images = NSCache<NSString, UIImage>()
@@ -73,6 +84,13 @@ final class SoftAvatarCatalog {
         let root = bundle.resourceURL?.appendingPathComponent("SoftAvatars", isDirectory: true)
         self.root = root
         self.flatRoot = bundle.resourceURL?.appendingPathComponent("FlatAvatars", isDirectory: true)
+        let flat = flatRoot.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
+            .flatMap { try? JSONDecoder().decode(FlatManifest.self, from: $0) }
+        backgrounds = flat?.backgrounds.compactMapValues { pair in
+            guard let light = UInt32(pair.light.dropFirst(), radix: 16),
+                  let dark = UInt32(pair.dark.dropFirst(), radix: 16) else { return nil }
+            return (light, dark)
+        } ?? [:]
         let manifest = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
         let mapping = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("legacy-mapping.json")) }

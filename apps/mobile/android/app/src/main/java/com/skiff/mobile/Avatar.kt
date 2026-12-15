@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -37,7 +38,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun Avatar(
     model: AppModel, name: String, avatarId: String, fileId: String, filename: String,
-    size: Dp = 32.dp, modifier: Modifier = Modifier, selected: Boolean = false
+    size: Dp = 32.dp, modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val catalogue = model.softAvatarCatalog
@@ -56,9 +57,11 @@ internal fun Avatar(
         (local ?: catalogue.flatBitmap(context.assets, catalogue.defaultId, false))?.asImageBitmap()
     }
     val bitmap = remote ?: fallback
+    val palette = linear
+    val background = catalogue.background(avatarId)?.let { Color(if (palette.dark) it.dark else it.light) }
     Box(
         modifier.size(size).clip(RoundedCornerShape(percent = 24))
-            .background(if (selected) linear.paiAvatarSelected else linear.paiAvatar),
+            .background(background ?: palette.paiAvatar),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {

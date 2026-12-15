@@ -17,8 +17,12 @@ internal data class SoftAvatar(
 
 internal class SoftAvatarCatalog private constructor(
     val entries: List<SoftAvatar>, val legacy: Map<String, String>, val defaultId: String,
-    private val flatFilenames: Map<String, String> = emptyMap()
+    private val flatFilenames: Map<String, String>,
+    private val backgrounds: Map<String, Background>
 ) {
+    data class Background(val light: Int, val dark: Int)
+    fun background(id: String): Background? = backgrounds[legacy[id] ?: id]
+
     private val byId = entries.associateBy { it.id }
     // Byte-weighted and lazy: static lists / large fallback frames share the same bounded cache.
     private val bitmaps by lazy {
@@ -98,8 +102,12 @@ internal class SoftAvatarCatalog private constructor(
             require(entries.size == 24 && ids.distinct().size == 24 && entries.map { it.shape } == (0..23).toList())
             require(ids == map.getAsJsonArray("ids").map { it.asString } && defaultId in ids)
             require(legacy.size == 20 && legacy.values.distinct().size == 20 && legacy.values.all { it in ids })
-            val flatFilenames = flatManifest?.let { raw ->
-                val flat = JsonParser.parseString(raw).asJsonObject
+            val manifestData = flatManifest?.let { JsonParser.parseString(it).asJsonObject }
+            val backgrounds = manifestData?.getAsJsonObject("backgrounds")?.entrySet()?.associate { (id, value) ->
+                fun color(key: String) = value.asJsonObject.get(key).asString.removePrefix("#").toInt(16) or 0xFF000000.toInt()
+                id to Background(color("light"), color("dark"))
+            }.orEmpty()
+            val flatFilenames = manifestData?.let { flat ->
                 val files = flat.getAsJsonObject("files")
                 (flat.getAsJsonArray("avatars").toList() + flat.getAsJsonObject("exclusiveAvatar")).associate { item ->
                     val row = item.asJsonObject
@@ -108,7 +116,7 @@ internal class SoftAvatarCatalog private constructor(
                     "mascot:$id" to "$id-${files.getAsJsonObject(path).get("sha256").asString}.png"
                 }.also { require(it.keys == ids.toSet() + ELLA_ID) }
             }.orEmpty()
-            return SoftAvatarCatalog(entries, legacy, defaultId, flatFilenames)
+            return SoftAvatarCatalog(entries, legacy, defaultId, flatFilenames, backgrounds)
         }
     }
 }

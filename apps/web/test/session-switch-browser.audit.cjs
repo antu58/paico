@@ -61,7 +61,7 @@ async function verify(page, platform, width, theme, lang) {
   await loc(`html[data-theme="${theme}"]`).waitFor();
   if (mobile && !(await loc(".context-sidebar:visible").count())) await loc(".mobile-list-button").click();
   const owner = loc(".context-sidebar:visible .sidebar-pai-main").filter({hasText:t("开发派派","Dev Pai")});
-  if (await owner.getAttribute("aria-expanded") !== "true") await owner.click();
+  assert.equal(await owner.getAttribute("role"),"heading");
   await loc(".context-sidebar:visible .session-row").filter({hasText:"Planning"}).click();
   assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),"switch-audit-0");
   await loc(".composer textarea").waitFor();

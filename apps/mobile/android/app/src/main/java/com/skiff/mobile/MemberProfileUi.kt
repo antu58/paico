@@ -170,16 +170,18 @@ private fun MemberAvatarPicker(model: AppModel, member: Bot, close: () -> Unit) 
                 val name = model.softAvatarCatalog.name(asset.id)
                 Box(
                     Modifier.size(48.dp)
-                        .clip(RoundedCornerShape(48.dp * 0.24f))
                         .selectable(selected, role = Role.RadioButton) { avatar = asset.id }
                         .testTag("avatar-option-${asset.id}")
                         .semantics { contentDescription = if (model.display.english()) asset.id.removePrefix("mascot:") else name },
                     contentAlignment = Alignment.Center
                 ) {
-                    Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp, selected = selected)
+                    Avatar(model, name, asset.id, asset.file_id, asset.filename, size = 48.dp)
                     if (selected) Text("✓", color = androidx.compose.ui.graphics.Color.White,
                         style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomEnd)
-                            .padding(2.dp).size(16.dp).clip(RoundedCornerShape(50)).background(LinearTokens.accent).wrapContentSize(Alignment.Center))
+                            .offset(4.dp, 4.dp)
+                            .background(linear.canvas, RoundedCornerShape(50)).padding(2.dp)
+                            .size(18.dp).background(LinearTokens.accent, RoundedCornerShape(50))
+                            .wrapContentSize(Alignment.Center))
                 }
             }
         }

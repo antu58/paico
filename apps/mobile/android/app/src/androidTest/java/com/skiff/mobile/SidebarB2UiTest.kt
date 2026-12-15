@@ -2,6 +2,7 @@ package com.skiff.mobile
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,7 +29,7 @@ class SidebarB2UiTest {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val preview = PreviewEndpoint(false)
         val members = listOf(
-            Bot("secretary", "艾拉", kind = "secretary", avatar = "mascot:cloudlet", summary = "你的个人工作台总入口"),
+            Bot("secretary", "艾拉", kind = "secretary", avatar = "mascot:ella", summary = "你的个人工作台总入口"),
             Bot("bot-1", "测试助手", avatar = "mascot:scallop", summary = "用于项目测试"),
             Bot("bot-2", "项目经理", avatar = "mascot:seraph", summary = "负责项目目标、计划、进度与风险跟踪")
         )
@@ -44,8 +45,6 @@ class SidebarB2UiTest {
             session("b2-running", "secretary", "MacBook 本机构建与回归").copy(status = "running"),
             session("b2-attention", "secretary", "生产发布前权限确认", 10).copy(needsYou = true, hasUnread = true),
             session("b2-unread", "secretary", "飞书告警自动排查回执", 30).copy(hasUnread = true),
-            session("b2-collapsed-1", "bot-2", "双端发版里程碑核对"),
-            session("b2-collapsed-2", "bot-2", "项目进展")
         ) else emptyList()
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -76,12 +75,10 @@ class SidebarB2UiTest {
         // Select the normal read row (not the completion still awaiting the user's attention).
         compose.runOnIdle { model.selectSession("secretary", "b2-read") }
         compose.waitUntil(10_000) { !model.busy && model.selection.conversation == "b2-read" }
-        if (compose.onAllNodesWithTag("conversation-row-b2-read").fetchSemanticsNodes().isEmpty()) {
-            tag("member-row-secretary").performClick()
-        }
-        tag("member-row-bot-1").performClick()
-
-        val avatarSize = if (wide) 32.dp else 36.dp
+        tag("member-row-secretary").assertHasNoClickAction().performTouchInput { click() }
+        tag("member-row-bot-1").assertHasNoClickAction()
+        tag("member-row-bot-2").assertHasClickAction()
+        val avatarSize = 20.dp
         val title = compose.onNode(hasText("对话") and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
         val plus = tag("create-pai").fetchSemanticsNode().boundsInRoot
         for (member in members) {
@@ -96,17 +93,16 @@ class SidebarB2UiTest {
             tag("pai-aggregate-${member.id}").assertDoesNotExist()
             compose.onNodeWithText(member.summary, useUnmergedTree = true).assertDoesNotExist()
             if (member.id != "bot-2") {
-                val tree = tag("member-tree-${member.id}").assertWidthIsEqualTo(1.dp).fetchSemanticsNode().boundsInRoot
-                assertEquals(avatar.center.x, tree.center.x, 2f)
+                tag("member-tree-${member.id}").assertDoesNotExist()
                 val row = tag(if (member.id == "secretary") "conversation-row-b2-read" else "conversation-row-b2-intro")
-                    .fetchSemanticsNode().boundsInRoot
-                assertEquals(with(compose.density) { 12.dp.toPx() }, row.left - tree.center.x, 2f)
+                    .assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+                assertEquals(tag("member-row-${member.id}").fetchSemanticsNode().boundsInRoot.left, row.left, 2f)
+                assertEquals(pen.right, row.right, 2f)
                 tag("member-fold-count-${member.id}").assertDoesNotExist()
             }
         }
         tag("member-tree-bot-2").assertDoesNotExist()
-        if (busy) tag("member-fold-count-bot-2").assertTextEquals("2")
-        else tag("member-fold-count-bot-2").assertDoesNotExist()
+        tag("member-fold-count-bot-2").assertDoesNotExist()
         listOf("b2-read", "b2-intro").forEach { id ->
             compose.onNode(hasTestTag("session-ring-$id") and
                 hasAnyAncestor(hasTestTag("member-list")), useUnmergedTree = true).assertDoesNotExist()
@@ -120,10 +116,30 @@ class SidebarB2UiTest {
                 assertEquals(plus.center.x, glyph.fetchSemanticsNode().boundsInRoot.center.x, 1f)
             }
         }
+        if (busy) compose.runOnIdle { model.updateComposerText(Selection("bot-1", "b2-intro"), "整理本周测试结果") }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
-            compose.runOnIdle { model.changeAppearance(theme) }
+            compose.runOnIdle {
+                model.selectSession("secretary", "b2-read")
+                model.changeAppearance(theme)
+            }
             compose.waitForIdle()
+            // System bars, keyboard and ripple animations outlive Compose idleness.
+            val dark = theme == Appearance.dark
+            compose.waitUntil(5000) {
+                val frame = tag("member-list").captureToImage().toPixelMap()
+                (frame[1, 1].red < 0.5f) == dark
+            }
+            android.os.SystemClock.sleep(400)
             captureUxScreenshot("b2-${if (busy) "busy" else "sparse"}-${theme.name}")
+            if (busy) {
+                tag("member-row-bot-2").performClick()
+                compose.waitUntil(5000) { model.activeSessionDraft?.key?.botId == "bot-2" }
+                tag("composer-input").assertIsFocused()
+                android.os.SystemClock.sleep(450)
+                captureUxScreenshot("flat-new-${theme.name}")
+                compose.runOnIdle { compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
+                if (!wide) compose.onNodeWithContentDescription("返回列表").performClick()
+            }
         }
     }
 }

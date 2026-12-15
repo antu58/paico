@@ -21,8 +21,8 @@ const seeds = new URL("../../server/assets/flat-bot-avatars/", root);
 assert.equal(manifest.count, 24);
 assert.equal(manifest.style, "flat-vector-v1");
 assert.deepEqual(manifest.avatars.map(a => [a.index, a.id]), soft.avatars.map(a => [a.index, a.id]));
-assert.deepEqual(manifest.containerSpec.light, {defaultBg: "#e2e5ea", onSelectedRowBg: "#dce0e6"});
-assert.deepEqual(manifest.containerSpec.dark, {defaultBg: "#23252a", onSelectedRowBg: "#2c2e34"});
+assert.deepEqual(manifest.containerSpec.light, {defaultBg: "#e2e5ea"});
+assert.deepEqual(manifest.containerSpec.dark, {defaultBg: "#23252a"});
 assert.equal(manifest.containerSpec.borderRadius, "24%");
 assert.equal(manifest.containerSpec.border, "none");
 
@@ -71,7 +71,12 @@ for (const folder of native) {
     assert.deepEqual(readdirSync(new URL(dir+"/",folder)).sort(), readdirSync(new URL(dir+"/",root)).sort());
   }
 }
-assert.equal(sha(read("manifest.json",native[1])),sha(read("manifest.json")));
+for (const folder of native) assert.equal(sha(read("manifest.json", folder)), sha(read("manifest.json")));
+assert.deepEqual(Object.keys(manifest.backgrounds).sort(), allAvatars.map(a => "mascot:" + a.id).sort());
+for (const {light, dark} of Object.values(manifest.backgrounds)) {
+  assert.match(light, /^#[0-9A-F]{6}$/);
+  assert.match(dark, /^#[0-9A-F]{6}$/);
+}
 assert.deepEqual(readdirSync(seeds).sort(), allAvatars.map(a => a.id + ".png").sort());
 for (const dist of process.argv.slice(2)) {
   const folder = pathToFileURL(resolve(dist, "flat-avatars") + "/");

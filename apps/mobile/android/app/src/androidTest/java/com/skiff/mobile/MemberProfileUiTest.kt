@@ -204,6 +204,7 @@ class MemberProfileUiTest {
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
             avatar.performScrollTo().performClick()
+            shot("flat-picker-$name")
             compose.onNodeWithTag("avatar-option-mascot:panda").performScrollTo().performClick()
             save.performClick()
             ready(model) { model.notificationCenter.toasts.any { it.isError } }

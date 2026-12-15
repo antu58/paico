@@ -37,7 +37,7 @@ async function scene(page, theme, mobile, busy) {
     const bots = state.bots;
     const makeBot = (id, fields) => ({ ...bots.find(b => b.bot_id === id), ...fields });
     state.bots = [
-      makeBot("bot-secretary", { name: "艾拉", avatar: "mascot:cloudlet", summary: "你的个人工作台总入口" }),
+      makeBot("bot-secretary", { name: "艾拉", avatar: "mascot:ella", summary: "你的个人工作台总入口" }),
       makeBot("bot-research", { name: "测试助手", avatar: "mascot:scallop", summary: "用于项目测试" }),
       makeBot("bot-server", { name: "项目经理", avatar: "mascot:seraph", summary: "负责项目目标、计划、进度与风险跟踪" }),
     ];
@@ -65,8 +65,6 @@ async function scene(page, theme, mobile, busy) {
   await page.reload();
   await page.locator("[data-auth-state=signed-in]").waitFor();
   await open();
-  for (const name of ["艾拉", "测试助手"]) if (await main(name).getAttribute("aria-expanded") === "false") await main(name).click();
-  if (await main("项目经理").getAttribute("aria-expanded") === "true") await main("项目经理").click();
   await sidebar.locator('[title="你好"]').click();
   await open();
   if (busy) {
@@ -100,10 +98,10 @@ async function scene(page, theme, mobile, busy) {
   });
   assert.equal(await sidebar.locator(".sidebar-pai").count(), 3);
   assert.equal(await sidebar.locator(".sidebar-chevron-slot, .sidebar-chevron, .sidebar-pai-main small, .sidebar-member-row [data-status], .av-badge").count(), 0);
-  assert.equal(await main("项目经理").locator(".sidebar-fold-count").textContent(), "2");
+  assert.equal(await sidebar.locator(".sidebar-fold-count").count(), 0);
   assert.equal(await main("艾拉").locator(".sidebar-fold-count").count(), 0);
   assert.equal(await sidebar.locator(".sidebar-status-mark").count(), busy ? 3 : 0);
-  assert.equal(await sidebar.locator('[title="你好"] .sidebar-status-slot, [title="介绍一下你自己"] .sidebar-status-slot').count(), 0);
+  assert.equal(await sidebar.locator('[title="你好"] .sidebar-status-slot, [title="介绍一下你自己"] .sidebar-status-slot').count(), 2);
   assert.equal(await sidebar.locator('[title="你好"]').evaluate(el => el.classList.contains("selected")), true);
   const metrics = await sidebar.evaluate((root, mobile) => {
     const rect = el => el.getBoundingClientRect();
@@ -111,7 +109,6 @@ async function scene(page, theme, mobile, busy) {
     const title = document.querySelector(".browser-chat-title") || root.querySelector(".sidebar-head h2");
     const row = root.querySelector(".sidebar-member-row");
     const avatar = row.querySelector(".avatar");
-    const count = root.querySelector(".sidebar-fold-count");
     const pen = root.querySelector(".sidebar-pai:last-child .sidebar-compose");
     const end = mobile ? root.querySelector(".sidebar-new-pai") : document.querySelector(".workspace-titlebar-leading > .icon-button:last-child");
     const center = el => rect(el).x + rect(el).width / 2;
@@ -121,26 +118,24 @@ async function scene(page, theme, mobile, busy) {
       avatarSize: rect(avatar).width, avatarRadius: style(avatar).borderRadius, avatarBg: style(avatar).backgroundColor,
       avatarBorder: style(avatar).borderWidth, rowHeight: rect(row).height, fontSize: style(row.querySelector("strong")).fontSize,
       guideWidth: style(guide).borderLeftWidth, guideColor: style(guide).borderLeftColor,
-      guideDelta: rect(guide).x - center(avatar), rowGap: rect(guide.firstElementChild).x - rect(guide).x - 1,
+      guideDelta: rect(guide).x - rect(row).x, rowGap: rect(guide.firstElementChild).x - rect(guide).x,
       maxTrailingDelta: Math.max(...[...root.querySelectorAll(".sidebar-compose, .sidebar-status-slot")].map(el => Math.abs(center(el) - center(end)))),
-      countBg: style(count).backgroundColor, penSize: rect(pen).width, penOpacity: style(pen).opacity,
+      penSize: rect(pen).width, penOpacity: style(pen).opacity,
       status: [...root.querySelectorAll(".sidebar-status-mark")].map(el => el.dataset.status).sort(),
       overflow: root.querySelector(".sidebar-scroll").scrollWidth - root.querySelector(".sidebar-scroll").clientWidth,
     };
   }, mobile);
   assert.equal(metrics.headingDelta, 0);
-  assert.equal(metrics.avatarSize, mobile ? 36 : 32);
+  assert.equal(metrics.avatarSize, mobile ? 20 : 19);
   assert.equal(metrics.avatarRadius, "24%");
   assert.equal(metrics.avatarBorder, "0px");
-  assert.equal(metrics.avatarBg, theme === "light" ? "rgb(226, 229, 234)" : "rgb(35, 37, 42)");
-  assert.equal(metrics.rowHeight, mobile ? 48 : 42);
-  assert.equal(metrics.fontSize, mobile ? "15px" : "14px");
-  assert.equal(metrics.guideWidth, "1px");
-  assert.equal(metrics.guideColor, theme === "light" ? "rgb(223, 226, 232)" : "rgb(38, 40, 46)");
+  assert.equal(metrics.avatarBg, theme === "light" ? "rgb(230, 232, 252)" : "rgb(37, 39, 61)");
+  assert.equal(metrics.rowHeight, mobile ? 48 : 28);
+  assert.equal(metrics.fontSize, mobile ? "13px" : "12.5px");
+  assert.equal(metrics.guideWidth, "0px");
   assert.equal(metrics.guideDelta, 0);
-  assert.equal(metrics.rowGap, 12);
+  assert.equal(metrics.rowGap, 0);
   assert.ok(metrics.maxTrailingDelta <= 1);
-  assert.equal(metrics.countBg, "rgba(0, 0, 0, 0)");
   assert.equal(metrics.penSize, mobile ? 44 : 28);
   assert.equal(metrics.penOpacity, mobile || busy ? "1" : "0");
   assert.deepEqual(metrics.status, busy ? ["attention", "complete-unread", "running"] : []);

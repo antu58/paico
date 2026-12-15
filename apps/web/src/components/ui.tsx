@@ -4,7 +4,7 @@ import { Check, ChevronDown, Copy } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AvatarAsset, Bot } from "../api/models";
-import { avatarImage, avatarRasterFallback, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
+import { avatarBackground, avatarImage, avatarRasterFallback, canonicalAvatarId, defaultAvatarId, ellaAvatarId, flatAvatar, isFlatAvatarFile, loadAvatar, mascotAvatars, softAvatar, softAvatarImage } from "../api/avatars";
 import { softAvatarRenderer, type AvatarState } from "./SoftAvatarRenderer";
 export type { AvatarState } from "./SoftAvatarRenderer";
 
@@ -17,7 +17,7 @@ function LegacyAnimatedSoftAvatar({
   bot, size = 34, mode = "static", state = 0, highResolution = false, picker = false,
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 18 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
   mode?: "static" | "live";
   state?: AvatarState;
   highResolution?: boolean;
@@ -66,10 +66,11 @@ export function Avatar({
   bot, size = 34, highResolution = false,
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 18 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
   highResolution?: boolean;
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
+  const tint = avatarBackground(bot.avatar || (bot.kind === "secretary" ? id : undefined));
   const source = avatarImage(id, highResolution || size >= 46);
   const [failed, setFailed] = useState<{source: string; stage: number}>();
   const stage = failed?.source === source ? failed.stage : 0;
@@ -87,7 +88,8 @@ export function Avatar({
   }, [stage, id, source, bot.avatar_file_id, bot.avatar_filename]);
   const remoteUrl = stage === 2 && remote?.source === source && remote.filename === bot.avatar_filename ? remote.url : undefined;
   const src = stage === 0 ? source : stage === 1 ? avatarRasterFallback(id) : remoteUrl || avatarRasterFallback(defaultAvatarId);
-  return <span className={"avatar avatar-size-" + size} data-avatar-id={id} data-avatar-mode="flat">
+  return <span className={"avatar avatar-size-" + size} data-avatar-id={id} data-avatar-mode="flat"
+    style={tint ? { backgroundColor: `light-dark(${tint.light}, ${tint.dark})` } : undefined}>
     <img src={src} alt="" draggable={false} onError={() => {
       if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
     }}/>

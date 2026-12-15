@@ -125,7 +125,7 @@ class UnusedSessionUiTest {
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         val input = compose.onNodeWithTag("composer-input")
         val history = model.book.sessions.map { it.id }.toSet()
-        compose.runOnIdle { model.openSidebarDraft("secretary") }
+        compose.runOnIdle { model.openNewConversation("secretary") }
         compose.onNodeWithTag("chat-composer").assertExists()
         assertNull(model.resumableChat("secretary"))
         ready(model) { model.activeSessionDraft != null }
@@ -153,8 +153,8 @@ class UnusedSessionUiTest {
         input.assertTextContains("draft-only marker 226")
         fun member(id: String) {
             if (!wide) compose.onNodeWithContentDescription("Back to list").performClick()
-            compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("member-row-$id"))
-            compose.onNodeWithTag("member-row-$id").performClick()
+            compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("compose-$id"))
+            compose.onNodeWithTag("compose-$id").performClick()
         }
         // The sidebar new-chat entry and phone/tablet top entry must use a second,
         // per-Pai draft, never change the first one's text or history.

@@ -39,7 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -65,7 +65,6 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     }
     LaunchedEffect(restoredRealText) { model.importRealComposerText(restoredRealText) }
     var phoneChat by rememberSaveable { mutableStateOf(false) }
-    var expandedIds by rememberSaveable { mutableStateOf(listOf(model.selection.bot).filter(String::isNotBlank)) }
     val pushNavigation = model.pushNavigationVersion
     var detailsMemberId by rememberSaveable(pushNavigation) { mutableStateOf("") }
     var wideProfileVisible by remember(pushNavigation) { mutableStateOf(false) }
@@ -91,9 +90,6 @@ fun BotScreen(model: AppModel, wide: Boolean) {
         } else if (model.chatNavigation > 0) {
             phoneChat = true
             detailsMemberId = ""
-            if (!model.preservePaiExpansion) {
-                expandedIds = (expandedIds + model.selection.bot).filter(String::isNotBlank).distinct()
-            }
             model.consumeChatNavigation()
         }
     }
@@ -104,7 +100,6 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     val conversation = realConversation ?: model.activeSessionDraft?.render()
     fun open(id: String, session: String) {
         model.selectSession(id, session)
-        expandedIds = (expandedIds + id).distinct()
         if (!wide) detailsMemberId = ""
         phoneChat = true
     }
@@ -147,7 +142,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                     else Modifier.fillMaxSize().background(linear.canvas)
                 ) {
                     MemberList(
-                        model, wide, expandedIds, { expandedIds = it }, open = ::open,
+                        model, wide, open = ::open,
                         create = { createMember = true }, listState = membersState
                     )
                 }
@@ -187,7 +182,6 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                                     model, detailMember, { deleteMember = detailMember },
                                     ::requestDelete, { detailsMemberId = "" },
                                     select = {
-                                        expandedIds = (expandedIds + detailMember.id).distinct()
                                         open(detailMember.id, it)
                                     },
                                     showHeader = false,
@@ -306,45 +300,16 @@ private fun MemberTopBar(
     )
 }
 
-internal enum class MemberIndicator {
-    NewChat, Expanded, Collapsed
-}
-
-internal fun memberIndicator(sessions: List<Conversation>, expanded: Boolean) = when {
-    sessions.isEmpty() -> MemberIndicator.NewChat
-    expanded -> MemberIndicator.Expanded
-    else -> MemberIndicator.Collapsed
-}
-
-internal fun clickMember(
-    memberId: String, sessions: List<Conversation>, expandedIds: List<String>,
-    openNew: (String) -> Unit
-): List<String> = when (memberIndicator(sessions, memberId in expandedIds)) {
-    MemberIndicator.NewChat -> {
-        openNew(memberId)
-        expandedIds
-    }
-    MemberIndicator.Expanded -> expandedIds - memberId
-    MemberIndicator.Collapsed -> expandedIds + memberId
-}
-
-internal fun memberFoldCount(sessions: List<Conversation>, expanded: Boolean): Int? =
-    sessions.size.takeIf { !expanded && it > 0 }
-
 // Both row trailing slots share the top bar right inset and center line.
 private val SidebarSlot = 48.dp
 // List outer inset (8dp) + this inset (8dp) matches LinearTopBar title.
 private val SidebarLeadingInset = 8.dp
-private val SidebarTreeGap = 12.dp
 
 @Composable
 private fun MemberList(
-    model: AppModel, wide: Boolean, expandedIds: List<String>, onExpandedChange: (List<String>) -> Unit,
+    model: AppModel, wide: Boolean,
     open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState
 ) {
-    val avatarSize = if (wide) 32.dp else 36.dp
-    val treeAxis = SidebarLeadingInset + avatarSize / 2
-    val treeColor = if (linear.dark) Color(0xFF26282E) else Color(0xFFDFE2E8)
     Column(Modifier.fillMaxSize()) {
         MemberTopBar(title = { Text(pageTitle(model, Page.Bots)) }, wide = wide, actions = {
             if (!wide) {
@@ -365,69 +330,40 @@ private fun MemberList(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),
                 state = listState,
                 contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(model.workspace.bots.sortedByDescending { it.kind == "secretary" }, key = { it.id }) { member ->
                     val sessions = model.conversationRows(member.id, sidebar = true)
-                    val pending = model.resumableChat(member.id)
-                    val resumeDraft = pending != null && (!wide || model.selection != pending)
-                    val expanded = member.id in expandedIds
-                    val count = memberFoldCount(sessions, expanded)
-                    val expandLabel = if (resumeDraft) model.t("打开草稿", "Open draft") else if (sessions.isEmpty()) model.t("开启新会话", "New conversation")
-                        else if (expanded) model.t("收起会话", "Collapse conversations")
-                        else model.t("展开会话", "Expand conversations")
-                    val expansionState = if (expanded) model.t("已展开", "Expanded") else model.t("已收起", "Collapsed")
                     val deleting = member.deletingAt.isNotEmpty()
-                    val toggle = {
-                        if (resumeDraft) open(member.id, pending.conversation)
-                        else onExpandedChange(clickMember(member.id, sessions, expandedIds, model::openSidebarDraft))
-                    }
-                    Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .clip(LinearTokens.md),
+                            Modifier.fillMaxWidth().heightIn(min = SidebarSlot).clip(LinearTokens.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val heading = if (sessions.isEmpty()) {
+                                Modifier.clickable(enabled = !deleting, role = Role.Button,
+                                    onClickLabel = model.t("开启新会话", "New conversation")) {
+                                    model.openNewConversation(member.id)
+                                }
+                            } else Modifier.semantics(mergeDescendants = true) { heading() }
                             Row(
-                                Modifier.weight(1f).heightIn(min = 48.dp)
-                                    .testTag("member-row-${member.id}")
-                                    .clickable(enabled = sessions.isNotEmpty() || !deleting,
-                                        onClickLabel = expandLabel, onClick = toggle)
-                                    .semantics {
-                                        if (sessions.isNotEmpty()) stateDescription = expansionState
-                                    }
+                                Modifier.weight(1f).heightIn(min = SidebarSlot)
+                                    .testTag("member-row-${member.id}").then(heading)
                                     .padding(start = SidebarLeadingInset, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename,
-                                    size = avatarSize, modifier = Modifier.testTag("pai-avatar-${member.id}"))
-                                Spacer(Modifier.width(10.dp))
-                                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        model.memberName(member),
-                                        modifier = Modifier.weight(1f, fill = false),
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = if (wide) 14.sp else 14.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = linear.ink,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                                    )
-                                    count?.let {
-                                        Text(it.toString(),
-                                            modifier = Modifier.testTag("member-fold-count-${member.id}"),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                            color = linear.weak, maxLines = 1)
-                                    }
-                                }
+                                    size = 20.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
+                                Spacer(Modifier.width(7.dp))
+                                Text(model.memberName(member),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal),
+                                    color = linear.paiHeading, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             val penTint = if (deleting) linear.weak.copy(alpha = 0.45f) else linear.secondary
                             Box(
                                 Modifier.size(SidebarSlot).clip(LinearTokens.sm)
                                     .testTag("compose-${member.id}")
-                                    .clickable(enabled = !deleting, role = Role.Button) { model.openSidebarDraft(member.id) }
+                                    .clickable(enabled = !deleting, role = Role.Button) { model.openNewConversation(member.id) }
                                     .semantics {
                                         contentDescription = model.t("与${model.memberName(member)}开启新会话",
                                             "New conversation with ${model.memberName(member)}")
@@ -449,25 +385,10 @@ private fun MemberList(
                                 }
                             }
                         }
-                        if (expanded && sessions.isNotEmpty()) {
-                            Box(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(start = treeAxis + SidebarTreeGap),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    sessions.forEach { session ->
-                                        SidebarConversationRow(model, session,
-                                            selected = model.selection.conversation == session.id,
-                                            open = { open(member.id, session.id) })
-                                    }
-                                }
-                                // 1dp guide centered under the avatar; it spans just the visible shortcuts.
-                                Box(Modifier.matchParentSize()) {
-                                    Box(Modifier.offset(x = treeAxis - 0.5.dp).width(1.dp)
-                                        .fillMaxHeight().background(treeColor)
-                                        .testTag("member-tree-${member.id}"))
-                                }
-                            }
+                        sessions.forEach { session ->
+                            SidebarConversationRow(model, session,
+                                selected = model.selection.conversation == session.id,
+                                open = { open(member.id, session.id) })
                         }
                     }
                 }
@@ -509,7 +430,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
             if (draft.isNotBlank()) DraftPreview(model, draft, compact = true)
             else Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal
+                    fontSize = 15.sp, fontWeight = FontWeight.Normal
                 ), color = if (emphasized) linear.ink else linear.secondary)
             val origin = model.workspace.bots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
             val source = listOfNotNull(sourceLabel(model, session),

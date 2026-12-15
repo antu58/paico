@@ -199,63 +199,8 @@ struct SidebarSessionStatusMark: View {
 // Keep the trailing column exactly as wide as the pen and header add action.
 private enum SidebarGeometry {
     static let controlWidth: CGFloat = 44
-    static let gap: CGFloat = 10
-    static let guideGap: CGFloat = 12
-    static func avatarSize(compact: Bool) -> CGFloat { compact ? 32 : 36 }
-}
-
-enum MemberConversationEntry: Identifiable, Equatable {
-    case conversation(Conversation)
-
-    var id: String {
-        switch self {
-        case .conversation(let conversation): "session:" + conversation.id
-        }
-    }
-}
-
-enum MemberRowIndicator {
-    case newChat
-    case expanded
-    case collapsed
-
-    @MainActor func accessibilityValue(_ p: Preferences) -> String {
-        switch self {
-        case .newChat: p.text("新建会话", "New conversation")
-        case .expanded: p.text("已展开", "Expanded")
-        case .collapsed: p.text("已折叠", "Collapsed")
-        }
-    }
-}
-
-struct MemberConversationExpansion {
-    private var collapsed: Set<String> = []
-
-    func isExpanded(_ id: String) -> Bool { !collapsed.contains(id) }
-
-    func indicator(_ id: String, visibleSessions: [Conversation]) -> MemberRowIndicator {
-        guard !visibleSessions.isEmpty else { return .newChat }
-        return isExpanded(id) ? .expanded : .collapsed
-    }
-
-    func collapsedCount(_ id: String, visibleSessions: [Conversation]) -> Int? {
-        indicator(id, visibleSessions: visibleSessions) == .collapsed ? visibleSessions.count : nil
-    }
-
-    func entries(_ id: String, visibleSessions: [Conversation]) -> [MemberConversationEntry] {
-        guard isExpanded(id), !visibleSessions.isEmpty else { return [] }
-        return visibleSessions.map { .conversation($0) }
-    }
-
-    // A member with visible sessions toggles only itself; otherwise open a fresh chat.
-    mutating func expand(_ id: String) { collapsed.remove(id) }
-    mutating func tap(_ id: String, visibleSessions: [Conversation]) -> Destination? {
-        guard !visibleSessions.isEmpty else {
-            return Destination(id: id, conversation: nil, startNewSession: true)
-        }
-        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
-        return nil
-    }
+    static let gap: CGFloat = 7
+    static let avatarSize: CGFloat = 20
 }
 
 enum NewRecord: String, Identifiable {
@@ -274,7 +219,6 @@ struct WorkspaceList: View {
     var chooseArea: ((Area) -> Void)?
     @Binding var botPath: [Destination]
     @State private var newRecord: NewRecord?
-    @State private var expansion = MemberConversationExpansion()
     @State private var localSearch = ""
     @State private var showsSearchBar = false
     @State private var showsProjectTasks = false
@@ -437,7 +381,7 @@ struct WorkspaceList: View {
                             symbol: "magnifyingglass")
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: area == .bots ? 4 : 2) {
+                LazyVStack(alignment: .leading, spacing: area == .bots ? 12 : 2) {
                     switch area {
                     case .bots:
                         ForEach(w.orderedMembers.filter { includes($0.displayName(chinese: p.chinese) + " " + ($0.summary ?? "")) }) { bot in
@@ -459,8 +403,8 @@ struct WorkspaceList: View {
                     case .projects, .me, .search, .schedules: EmptyView()
                     }
                 }
-                .padding(.leading, area == .bots ? 14 : (embeddedSidebar ? 8 : 12))
-                .padding(.trailing, embeddedSidebar ? 8 : (area == .bots ? 14 : 12))
+                .padding(.leading, area == .bots ? (embeddedSidebar ? 14 : 16) : (embeddedSidebar ? 8 : 12))
+                .padding(.trailing, embeddedSidebar ? 8 : (area == .bots ? 16 : 12))
                 .padding(.vertical, 8)
             }
             .refreshable { await state.refresh() }
@@ -468,7 +412,7 @@ struct WorkspaceList: View {
     }
 
     private var chatSkeleton: some View {
-        let size = SidebarGeometry.avatarSize(compact: embeddedSidebar)
+        let size = SidebarGeometry.avatarSize
         return VStack(alignment: .leading, spacing: 4) {
             ForEach([92, 126, 76, 108], id: \.self) { width in
                 HStack(spacing: SidebarGeometry.gap) {
@@ -491,49 +435,36 @@ struct WorkspaceList: View {
 
     private func memberSection(_ bot: Bot) -> some View {
         let short = state.conversationRows(for: bot.id, sidebar: true)
-        let pending = state.resumableChat(bot.id)
-        let indicator = expansion.indicator(bot.id, visibleSessions: short)
-        let entries = expansion.entries(bot.id, visibleSessions: short)
-        let avatarSize = SidebarGeometry.avatarSize(compact: embeddedSidebar)
         let deleting = state.deletingBotIDs.contains(bot.id)
-        let newDestination = Destination(id: bot.id, conversation: nil, startNewSession: true)
+        let destination = Destination(id: bot.id, conversation: nil, startNewSession: true)
+        let name = bot.displayName(chinese: p.chinese)
+        let heading = HStack(spacing: SidebarGeometry.gap) {
+            MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
+            Text(name)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(SkiffTheme.paiHeading)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: SidebarGeometry.controlWidth)
+        .contentShape(Rectangle())
 
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
-                Button {
-                    if let pending, selectedSession != pending {
-                        expansion.expand(bot.id)
-                        open(Destination(id: bot.id, conversation: pending))
-                    } else if let destination = expansion.tap(bot.id, visibleSessions: short) {
-                        open(destination)
-                    }
-                } label: {
-                    HStack(spacing: SidebarGeometry.gap) {
-                        MemberAvatar(bot: bot, size: avatarSize)
-                        HStack(spacing: 6) {
-                            Text(bot.displayName(chinese: p.chinese))
-                                .font((embeddedSidebar ? Font.subheadline : .callout).weight(.semibold))
-                                .minimumScaleFactor(0.92)
-                                .foregroundStyle(SkiffTheme.ink)
-                                .lineLimit(1)
-                            if let count = expansion.collapsedCount(bot.id, visibleSessions: short) {
-                                Text(count.formatted())
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(SkiffTheme.sidebarCount)
-                                    .fixedSize()
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
+                if short.isEmpty {
+                    Button { open(destination) } label: { heading }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(p.text("新建会话", "New conversation"))
+                        .accessibilityIdentifier("skiff-member-row-" + bot.id)
+                        .disabled(deleting)
+                } else {
+                    heading
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("skiff-member-row-" + bot.id)
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(pending != nil && selectedSession != pending ? p.text("打开草稿", "Open draft") : indicator.accessibilityValue(p))
-                .accessibilityIdentifier("skiff-member-row-" + bot.id)
-                .disabled(deleting)
 
-                Button { open(newDestination) } label: {
+                Button { open(destination) } label: {
                     Group {
                         if deleting {
                             ProgressView().controlSize(.small)
@@ -549,38 +480,23 @@ struct WorkspaceList: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(deleting)
-                .accessibilityLabel(p.text("与" + bot.displayName(chinese: p.chinese) + "新建会话", "New conversation with " + bot.displayName(chinese: p.chinese)))
+                .accessibilityLabel(p.text("与" + name + "新建会话", "New conversation with " + name))
                 .accessibilityIdentifier("skiff-compose-" + bot.id)
             }
-            .frame(minHeight: 48)
 
-            if !entries.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(entries) { entry in
-                        switch entry {
-                        case .conversation(let c):
-                            let isSelected = selectedSession == c.id
-                            let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
-                            target(bot.id, conversation: c.id) {
-                                SidebarSessionLabel(conversation: c, status: status, selected: isSelected, compact: embeddedSidebar)
-                                    .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
-                                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityValue(status.accessibilityLabel(p))
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                            .accessibilityIdentifier("skiff-sidebar-session-" + c.id)
-                            .disabled(deleting)
-                        }
-                    }
+            ForEach(short) { c in
+                let isSelected = selectedSession == c.id
+                let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
+                target(bot.id, conversation: c.id) {
+                    SidebarSessionLabel(conversation: c, status: status, selected: isSelected)
+                        .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .padding(.leading, avatarSize / 2 + SidebarGeometry.guideGap)
-                .overlay(alignment: .leading) {
-                    SkiffHairlineDivider(vertical: true, color: SkiffTheme.sidebarGuide)
-                        .padding(.leading, avatarSize / 2 - SkiffTheme.hairline / 2)
-                        .allowsHitTesting(false)
-                }
-                .padding(.bottom, 6)
+                .buttonStyle(.plain)
+                .accessibilityValue(status.accessibilityLabel(p))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("skiff-sidebar-session-" + c.id)
+                .disabled(deleting)
             }
         }
     }
@@ -1633,9 +1549,8 @@ struct ProjectActiveTaskRow: View {
 struct MemberAvatar: View {
     let bot: Bot
     var size: CGFloat = 42
-    var selected = false
     var body: some View {
-        BotAvatar(avatarID: bot.softAvatarID, size: size, selected: selected)
+        BotAvatar(avatarID: bot.protected ? bot.softAvatarID : bot.avatar, size: size)
     }
 }
 
@@ -1686,7 +1601,6 @@ struct RowInfo: View {
 struct BotAvatar: View {
     var avatarID: String?
     var size: CGFloat = 42
-    var selected = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -1700,7 +1614,7 @@ struct BotAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .background(selected ? SkiffTheme.paiAvatarSelected : SkiffTheme.paiAvatar)
+        .background(SkiffTheme.avatarBackground(avatarID))
         .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
         .accessibilityHidden(true)
     }
@@ -1729,7 +1643,6 @@ struct SidebarSessionLabel: View {
     var conversation: Conversation
     var status: SessionRingState
     var selected = false
-    var compact = false
 
     var body: some View {
         let highlighted = selected || status != .completedRead
@@ -1737,8 +1650,8 @@ struct SidebarSessionLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     ConversationPreview(conversation: conversation)
-                        .font((compact ? Font.footnote : .subheadline).weight(selected ? .semibold : (highlighted ? .medium : .regular)))
-                        .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.muted)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
                         .lineLimit(1)
                     if let channel = conversation.channelLabel(p) {
                         Text(channel)

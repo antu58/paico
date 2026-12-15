@@ -11,55 +11,19 @@ class MemberInteractionTest {
         Conversation(id = "b-1", botId = "b", lastMessageAt = now.minusSeconds(90_000).toString(), hasUnread = true),
         Conversation(id = "old-1", botId = "old", lastMessageAt = now.minusSeconds(86_401).toString()))
 
-    private fun click(id: String, expanded: List<String>, new: (String) -> Unit) =
-        clickMember(id, visibleConversations(sessions.filter { it.botId == id }), expanded, new)
-
-    @Test fun visibleSessionsOnlyToggleTheirOwnMemberWithoutOpeningConversation() {
-        val opened = mutableListOf<String>()
-        var expanded = click("a", emptyList(), { opened.add(it) })
-        assertEquals(listOf("a"), expanded)
-        expanded = click("b", expanded, { opened.add(it) })
-        assertEquals(listOf("a", "b"), expanded)
-        expanded = click("a", expanded, { opened.add(it) })
-        assertEquals(listOf("b"), expanded)
-        expanded = click("b", expanded, { opened.add(it) })
-        assertTrue(expanded.isEmpty())
-        assertTrue(opened.isEmpty())
+    @Test fun oldConversationsRemainVisible() {
+        assertEquals(listOf("old-1"), visibleConversations(sessions.filter { it.botId == "old" }).map { it.id })
     }
 
-    @Test fun onlyEmptyMembersOpenNewConversationWithoutCollapsingOthers() {
-        val opened = mutableListOf<String>()
-        val expanded = listOf("a", "b")
-        assertEquals(expanded, click("empty", expanded, { opened.add(it) }))
-        assertEquals(expanded + "old", click("old", expanded, { opened.add(it) }))
-        assertEquals(listOf("empty"), opened)
-        assertFalse(visibleConversations(sessions.filter { it.botId == "old" }).isEmpty())
-    }
-
-    @Test fun memberIndicatorAndFoldCountOnlyReflectVisibleShortcuts() {
-        assertEquals(MemberIndicator.NewChat, memberIndicator(emptyList(), false))
-        assertEquals(MemberIndicator.NewChat, memberIndicator(emptyList(), true))
-        assertEquals(MemberIndicator.Collapsed, memberIndicator(visibleConversations(sessions.filter { it.botId == "old" }), false))
-        val visible = visibleConversations(sessions.filter { it.botId == "a" })
-        assertEquals(MemberIndicator.Collapsed, memberIndicator(visible, false))
-        assertEquals(MemberIndicator.Expanded, memberIndicator(visible, true))
-        assertNull(memberFoldCount(emptyList(), false))
-        assertNull(memberFoldCount(emptyList(), true))
-        assertNull(memberFoldCount(visible, true))
-        assertEquals(1, memberFoldCount(visible, false))
-        assertEquals(2, memberFoldCount(visible + sessions[1], false))
-    }
-
-    @Test fun hiddenShelfAndDraftOnlyPaiHasNoFoldCount() {
+    @Test fun hiddenShelfAndEmptyDraftLeaveTheGroupEmpty() {
         val read = sessions.first()
         val hidden = SessionShelf().hide(read)
         val (_, draft) = NewSessionDrafts().getOrCreate(SessionDraftKey("scope", read.botId))
-        assertEquals(MemberIndicator.NewChat, memberIndicator(hidden.visible(sessions, read.botId), true))
-        assertNull(memberFoldCount(hidden.visible(sessions, read.botId), false))
+        assertTrue(hidden.visible(sessions, read.botId).isEmpty())
         assertFalse(hidden.visible(sessions, read.botId).any { it.id == draft.draftSessionId })
     }
 
-    @Test fun expandedRowsDistinguishCompletedUnreadAndReadWithoutChangingPriority() {
+    @Test fun rowsDistinguishCompletedUnreadAndReadWithoutChangingPriority() {
         val read = sessions.first()
         val running = read.copy(id = "running", status = "running", needsYou = true, unreadCount = 2)
         val needs = read.copy(id = "needs", needsYou = true, hasUnread = true)
@@ -99,7 +63,6 @@ class MemberInteractionTest {
         assertEquals(1, other.retain("account-1", setOf("another")).entries.size)
         assertTrue(other.retain("account-2", setOf("empty", "another")).entries.isEmpty())
         assertTrue(NewSessionDrafts().entries.isEmpty())
-        assertEquals(MemberIndicator.NewChat, memberIndicator(emptyList(), true))
     }
 
 

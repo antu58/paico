@@ -30,7 +30,7 @@ class MemberInteractionUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun independentExpansionDetailsAndExplicitNewConversations() {
+    @Test fun staticHeadingsDetailsAndExplicitNewConversations() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle {
@@ -45,19 +45,10 @@ class MemberInteractionUiTest {
             return compose.onNode(matcher)
         }
         fun member(id: String) = reveal(hasTestTag("member-row-$id"))
-        fun verifyExpansion(id: String, expanded: Boolean) {
-            member(id).assert(SemanticsMatcher.expectValue(
-                androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
-                if (expanded) "Expanded" else "Collapsed"))
-            compose.onNodeWithTag("member-indicator-$id", useUnmergedTree = true).assertDoesNotExist()
-            val count = compose.onNodeWithTag("member-fold-count-$id", useUnmergedTree = true)
-            if (expanded) {
-                count.assertDoesNotExist()
-                compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertExists()
-            } else {
-                count.assertTextEquals(model.conversationRows(id, sidebar = true).size.toString())
-                compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertDoesNotExist()
-            }
+        fun verifyHeading(id: String) {
+            member(id).assertHasNoClickAction()
+            compose.onNodeWithTag("member-fold-count-$id", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertDoesNotExist()
         }
         val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
         fun backToList() {
@@ -70,16 +61,14 @@ class MemberInteractionUiTest {
         compose.onNodeWithTag("member-indicator-secretary", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("new-chat-secretary").assertDoesNotExist()
         compose.onNodeWithTag("member-fold-count-secretary", useUnmergedTree = true).assertDoesNotExist()
-        verifyExpansion("bot-1", false)
+        verifyHeading("bot-1")
         compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
             (hasText("ⓘ") or hasContentDescription("Pai Details:", substring = true)),
             useUnmergedTree = true).assertCountEquals(0)
-        member("bot-1").performClick()
-        verifyExpansion("bot-1", true)
+        verifyHeading("bot-1")
         compose.onNodeWithTag("new-chat-bot-1").assertDoesNotExist()
         reveal(hasText("Requirements review")).assertIsDisplayed()
-        member("bot-2").performClick()
-        verifyExpansion("bot-2", true)
+        verifyHeading("bot-2")
         reveal(hasText("Project relationship")).assertIsDisplayed()
         reveal(hasText("Requirements review")).assertIsDisplayed()
         assertEquals(initial, model.selection)
@@ -89,15 +78,13 @@ class MemberInteractionUiTest {
         compose.waitForIdle()
         captureUxScreenshot("members-light")
 
-        member("bot-1").performClick()
-        verifyExpansion("bot-1", false)
-        verifyExpansion("bot-2", true)
+        verifyHeading("bot-1")
+        verifyHeading("bot-2")
         reveal(hasText("Project relationship")).assertIsDisplayed()
-        compose.onAllNodesWithText("Requirements review").assertCountEquals(0)
+        reveal(hasText("Requirements review")).assertIsDisplayed()
         assertEquals(initial, model.selection)
 
         // Open a concrete session, then use the only member-details entry in the chat header.
-        member("bot-1").performClick()
         assertTrue(model.memberShortcuts("bot-1").size > 4)
         compose.onNodeWithTag("conversation-row-s-1").assertDoesNotExist()
         reveal(hasTestTag("conversation-row-s-2")).performClick()
@@ -121,32 +108,30 @@ class MemberInteractionUiTest {
         backToList()
         reveal(hasText("Project relationship")).assertIsDisplayed()
 
-        // Explicit new-conversation action on an expanded member.
+        // Explicit new-conversation action on a member with history.
         val prior = model.book.sessions.map { it.id }.toSet()
         reveal(hasText("Project relationship")).assertIsDisplayed()
-        // The first member can be collapsed without affecting the second's compose action.
-        member("bot-1").performClick()
         reveal(hasTestTag("compose-bot-2")).performClick()
         compose.onNodeWithTag("composer-input").assertIsFocused()
         ready { model.selection.bot == "bot-2" && model.selection.conversation !in prior }
         assertNotNull(model.activeSessionDraft)
         assertEquals(prior, model.book.sessions.map { it.id }.toSet())
         backToList()
-        verifyExpansion("bot-2", true)
-        verifyExpansion("bot-1", false)
+        verifyHeading("bot-2")
+        verifyHeading("bot-1")
         reveal(hasTestTag("compose-bot-1")).performClick()
         ready { model.activeSessionDraft?.key?.botId == "bot-1" }
-        val collapsedDraft = model.selection
+        val pendingDraft = model.selection
         compose.onNodeWithTag("composer-input").assertIsFocused().performTextInput("draft marker")
         compose.waitUntil(5_000) {
             compose.activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
         }
         captureUxScreenshot("pattern-b-pen-focus")
         backToList()
-        verifyExpansion("bot-1", false)
-        compose.onNodeWithTag("conversation-row-s-2").assertDoesNotExist()
+        verifyHeading("bot-1")
+        reveal(hasTestTag("conversation-row-s-2")).assertIsDisplayed()
         reveal(hasTestTag("compose-bot-1")).performClick()
-        ready { model.selection == collapsedDraft && model.composerFocusRequest == null }
+        ready { model.selection == pendingDraft && model.composerFocusRequest == null }
         compose.onNodeWithTag("composer-input").assertIsFocused().assertTextContains("draft marker")
         assertEquals(prior, model.book.sessions.map { it.id }.toSet())
         backToList()
@@ -187,7 +172,7 @@ class MemberInteractionUiTest {
         }
         member("bot-1").assertIsDisplayed()
         compose.runOnIdle {
-            model.closeSessionTab(collapsedDraft)
+            model.closeSessionTab(pendingDraft)
             model.openChat("bot-1")
         }
         ready { model.selection.bot == "bot-1" && model.activeSessionDraft != null }

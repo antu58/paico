@@ -55,8 +55,8 @@ async function audit(page, width, lang, theme) {
   await page.goto(url);
   await loc(".mobile-nav").waitFor();
   await loc(".mobile-list-button").tap();
-  const member = loc("button.sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
-  if(await member.getAttribute("aria-expanded") !== "true") await member.tap();
+  const member = loc(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
+  assert.equal(await member.getAttribute("role"),"heading");
   await member.locator("xpath=../..").locator(".session-row").filter({has:loc(".session-channel").filter({hasText:t("飞书","Feishu")})}).first().tap();
   await loc('.bot-workspace[data-session-id="session-launch"]').waitFor();
   await loc(".topbar-actions button").last().tap();

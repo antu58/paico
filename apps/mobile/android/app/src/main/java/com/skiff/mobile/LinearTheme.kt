@@ -106,7 +106,7 @@ internal data class LinearPalette(
 ) {
     val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else unreadDot
     val paiAvatar: Color get() = if (dark) Color(0xFF23252A) else Color(0xFFE2E5EA)
-    val paiAvatarSelected: Color get() = if (dark) Color(0xFF2C2E34) else Color(0xFFDCE0E6)
+    val paiHeading: Color get() = if (dark) Color(0xFF969DAC) else Color(0xFF5E6575)
 }
 
 internal val LinearDark = LinearPalette(

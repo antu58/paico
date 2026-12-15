@@ -48,10 +48,11 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     const make=(id, bot, title, fields={}, age=0)=>{
       const date=new Date(now-age*3600000).toISOString();
       return {session_id:id,bot_id:bot,title,status:"idle",has_unread:false,needs_you:false,unread_count:0,
-        updated_at:date,last_message_at:date,last_message_preview:"Ready",
+        updated_at:date,last_message_at:date,last_message_preview:lang==="zh"?"请同步最新的项目进度。":"Please send the latest project progress.",
         messages:[{message_id:id+"-m",role:"user",content:lang==="zh"?"请同步最新的项目进度。":"Please send the latest project progress.",created_at:date}],...fields};
     };
     seed.bots=seed.bots.map(b=>({...b,
+      avatar:({"bot-secretary":"mascot:ella","bot-research":"mascot:cloudlet","bot-orange":"mascot:visual-orange","bot-server":"mascot:bellflower","bot-web-manager":"mascot:flutter","bot-notes-manager":"mascot:crescent"})[b.bot_id]||b.avatar,
       name:({"bot-orange":lang==="zh"?"开发派派":"Dev Pai","bot-server":lang==="zh"?"项目经理":"Project lead","bot-web-manager":lang==="zh"?"视觉派":"Design Pai","bot-notes-manager":lang==="zh"?"测试助手":"Test Pai"})[b.bot_id]||b.name,
       summary:({"bot-orange":lang==="zh"?"实现功能与交付验收":"Implementation and delivery review","bot-server":lang==="zh"?"负责项目目标与计划":"Project goals and planning","bot-research":lang==="zh"?"资料检索与调研":"Research and discovery"})[b.bot_id]||b.summary
     }));
@@ -65,8 +66,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
       make("pattern-agg-att","bot-server",lang==="zh"?"项目计划确认":"Confirm plan",{needs_you:true}),
       make("pattern-agg-run","bot-web-manager",lang==="zh"?"发版清单":"Release list",{background_running:true}),
       make("pattern-agg-unread","bot-notes-manager",lang==="zh"?"测试结果":"Test results",{has_unread:true,unread_count:1}),
-      make("pattern-old","bot-research","Old history",{},72),
-      make("pattern-closed","bot-research","Closed history",{needs_you:true,connector_kind:"feishu",connector_id:"connector-feishu",closed_at:new Date(now).toISOString()}),
+
     ];
     seed.items=[];seed.workers=[];seed.collaborations=[];seed.schedules=[];seed.activities=[];seed.notifications=[];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(seed));
@@ -76,26 +76,20 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   await openList();
   assert.equal(await page.evaluate(()=>matchMedia("(hover: hover) and (pointer: fine)").matches),!touch);
   const ella=t("艾拉","Ella"), orange=t("开发派派","Dev Pai"), manager=t("项目经理","Project lead"), research="研究员";
-  assert.equal(await main(ella).getAttribute("aria-expanded"),"true");
-  assert.equal(await main(ella).locator("xpath=..").evaluate(el=>el.classList.contains("selected")),false);
-  assert.equal(await main(ella).locator(".sidebar-chevron-slot, .sidebar-chevron, small, .sidebar-fold-count").count(),0);
-  assert.equal(await main(orange).getAttribute("aria-expanded"),"false");
-  assert.equal(await main(research).getAttribute("aria-expanded"),"false");
-  assert.equal(await main(research).locator(".sidebar-chevron").count(),0);
-  assert.equal(await main(research).locator(".sidebar-fold-count").textContent(),"1");
-  assert.equal(await main(orange).locator(".sidebar-fold-count").textContent(),"4");
   const mainStatus = sidebar.locator(".sidebar-member-row [data-status],.sidebar-member-row .sidebar-aggregate,.sidebar-member-row .av-badge");
   assert.equal(await mainStatus.count(),0);
+  assert.equal(await sidebar.locator(".sidebar-chevron-slot,.sidebar-chevron,.sidebar-fold-count,[aria-expanded]").count(),0);
+  assert.equal(await main(orange).getAttribute("role"),"heading");
+  assert.equal(await main(research).evaluate(el=>el.tagName),"BUTTON");
   const original=await selected();
-  await main(ella).click(); // explicit collapse, keep selected chat
-  assert.equal(await main(ella).locator("xpath=..").evaluate(el=>el.classList.contains("selected")),true);
-  assert.equal(await mainStatus.count(),0);
-  await main(orange).click();
-  assert.equal(await selected(),original);
-  assert.equal(await mainStatus.count(),0);
-  assert.equal(await main(ella).getAttribute("aria-expanded"),"false");
-  assert.equal(await main(ella).locator(".sidebar-fold-count").textContent(),"1");
-  assert.equal(await main(orange).locator(".sidebar-fold-count").count(),0);
+  for(const name of [ella,orange]) {
+    const rows=pai(name).locator(".sidebar-session-row");
+    const before=await rows.count();
+    assert.ok(before>0);
+    await main(name).click();
+    assert.equal(await rows.count(),before);
+    assert.equal(await selected(),original);
+  }
   await page.mouse.move(1,1);
   if(!touch)await page.evaluate(()=>document.activeElement?.blur());
   const titles=[
@@ -108,7 +102,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   for(const [title,status,size] of titles){
     const item=row(title), dot=item.locator(".sidebar-status-mark");
     if(status==="complete-read") {
-      assert.equal(await item.locator(".sidebar-status-slot, .sidebar-status-mark").count(),0);
+      assert.equal(await item.locator(".sidebar-status-mark").count(),0);
     } else {
       assert.equal(await dot.getAttribute("data-status"),status);
       assert.equal(await item.locator(".sidebar-status-slot").getAttribute("aria-label"),labels[status]);
@@ -119,11 +113,10 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     assert.equal(await item.locator(".session-status-ring").count(),0);
     assert.equal(await item.evaluate(el=>el.firstElementChild.classList.contains("session-label")),true);
     assert.equal(await item.locator(".session-name").evaluate(el=>getComputedStyle(el).fontWeight),
-      status==="complete-read"?"400":mobile?"550":"500");
+      status==="complete-read"?"400":mobile?"400":"500");
   }
   assert.equal(await sidebar.locator(".new-session").count(),0);
   assert.equal(await sidebar.locator(".session-status-ring").count(),0);
-  assert.equal(await sidebar.getByText(/^\+?\s*(新会话|New chat)$/).count(),0);
   assert.equal(await row(t("整理反馈","Review feedback")).count(),0);
   const metadata=row(titles[3][0]);
   assert.equal(await metadata.locator(".session-source").count(),1);
@@ -137,7 +130,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     const trailing=toggle&&toggle.getBoundingClientRect().width>0?toggle:plus;
     const root=document.querySelector(".chat-sidebar");
     const scroll=root.querySelector(".sidebar-scroll");
-    const slots=[...root.querySelectorAll(".sidebar-compose,.sidebar-status-slot")];
+    const slots=[...root.querySelectorAll(".sidebar-member-row:not(.sidebar-empty) .sidebar-compose,.sidebar-status-slot")];
     const x=center(trailing), max=Math.max(...slots.map(s=>Math.abs(center(s)-x)));
     const avatarXs=[...root.querySelectorAll(".av-wrap")].map(e=>e.getBoundingClientRect().x);
     return {trailingX:x,maxDelta:max,width:trailing.getBoundingClientRect().width,
@@ -174,10 +167,10 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     };
   });
   assert.equal(scaleMetrics.headingSize,"15px",JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.avatarWidth,mobile?36:32,JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.avatarWidth,mobile?20:19,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.headingDelta,0,JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.memberMinHeight,mobile?48:touch?44:42,JSON.stringify(scaleMetrics));
-  assert.equal(scaleMetrics.nameSize,mobile?"15px":"14px",JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.memberMinHeight,mobile?48:touch?44:28,JSON.stringify(scaleMetrics));
+  assert.equal(scaleMetrics.nameSize,mobile?"13px":"12.5px",JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.summarySize,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.chevronWidth,null,JSON.stringify(scaleMetrics));
   assert.equal(scaleMetrics.penWidth,"15px",JSON.stringify(scaleMetrics));
@@ -187,23 +180,16 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.ok(withScrollbar.scrolling);
   assert.ok(withScrollbar.maxDelta<=1 && withScrollbar.overflow===0,JSON.stringify(withScrollbar));
   await sidebar.locator(".sidebar-scroll").evaluate(el=>el.style.removeProperty("max-height"));
-  const avatarX=await main(orange).locator(".av-wrap").evaluate(el=>el.getBoundingClientRect().x+el.getBoundingClientRect().width/2);
   const sessionRowMetrics=await row(titles[0][0]).evaluate(el=>{
-    const s=getComputedStyle(el), name=el.querySelector(".session-name"), list=el.parentElement;
-    return {
-      paddingLeft:s.paddingLeft,
-      listMarginLeft:getComputedStyle(list).marginLeft,
-      fontSize:getComputedStyle(name).fontSize,
-      guideX:list.getBoundingClientRect().x,
-      guideWidth:getComputedStyle(list).borderLeftWidth,
-      gap:el.getBoundingClientRect().x-list.getBoundingClientRect().x-1,
-    };
+    const list=el.parentElement;
+    const header=list.previousElementSibling;
+    const bounds=el.getBoundingClientRect(), group=header.getBoundingClientRect();
+    return {fontSize:getComputedStyle(el.querySelector(".session-name")).fontSize,
+      left:bounds.left-group.left,right:bounds.right-group.right,
+      nameWeight:getComputedStyle(header.querySelector("strong")).fontWeight,
+      guideWidth:getComputedStyle(list).borderLeftWidth};
   });
-  assert.equal(sessionRowMetrics.paddingLeft,"8px");
-  assert.equal(sessionRowMetrics.guideWidth,"1px");
-  assert.equal(sessionRowMetrics.gap,12);
-  assert.equal(sessionRowMetrics.fontSize,"13px");
-  assert.ok(Math.abs(sessionRowMetrics.guideX-avatarX)<=1,JSON.stringify({avatarX,sessionRowMetrics}));
+  assert.deepEqual(sessionRowMetrics,{fontSize:mobile?"15px":"13px",left:0,right:0,nameWeight:"400",guideWidth:"0px"});
   const sessionHeight=await row(titles[0][0]).evaluate(el=>el.offsetHeight);
   assert.equal(sessionHeight,touch?44:32);
   if(!mobile){
@@ -229,6 +215,23 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     }
   }
   const composed=compose(manager);
+  // A native window activation can move the pointer back to the system cursor.
+  // Re-enter the heading and wait for the exact button to be hit-testable.
+  async function hoverHeading(name) {
+    for (let attempt=0; attempt<3; attempt++) {
+      await page.mouse.move(1,1);
+      await main(name).hover();
+      try {
+        await page.waitForFunction(el=>{
+          const css=getComputedStyle(el);
+          return css.opacity==="1" && css.pointerEvents==="auto" && el.parentElement.matches(":hover");
+        },await compose(name).elementHandle(),{timeout:1200});
+        return;
+      } catch(error) {
+        if (attempt===2 || error.name!=="TimeoutError") throw error;
+      }
+    }
+  }
   if(touch){
     assert.ok(await sidebar.locator(".sidebar-compose").evaluateAll(elements=>elements.every(el=>getComputedStyle(el).opacity==="1"&&el.offsetWidth===44&&el.offsetHeight===44)));
     await shot("touch");
@@ -240,10 +243,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
 
     const textWidth=await main(manager).locator(".list-row-text").evaluate(el=>el.offsetWidth);
     await shot("rest");
-    await main(manager).hover();
-    await composed.evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-    await settle();
-    await page.waitForFunction(()=>[...document.querySelectorAll(".sidebar-member-row:hover .sidebar-compose")].some(e=>getComputedStyle(e).opacity==="1"));
+    await hoverHeading(manager);
     assert.equal(await composed.evaluate(el=>getComputedStyle(el).opacity),"1");
     assert.equal(await composed.evaluate(el=>getComputedStyle(el).backgroundColor),theme==="light"?"rgba(17, 19, 24, 0.06)":"rgba(255, 255, 255, 0.08)");
     assert.equal(await main(manager).locator(".list-row-text").evaluate(el=>el.offsetWidth),textWidth);
@@ -251,50 +251,74 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     await composed.hover();
     await settle();
     assert.equal(await composed.evaluate(el=>getComputedStyle(el).backgroundColor),theme==="light"?"rgb(238, 240, 243)":"rgb(24, 26, 29)");
-    await page.mouse.move(1,1);await main(manager).focus();await page.keyboard.press("Tab");await settle();
+    await page.mouse.move(1,1);await composed.focus();await page.keyboard.press("Shift+Tab");await page.keyboard.press("Tab");await settle();
     await composed.evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await settle();
     assert.ok(await composed.evaluate(el=>document.activeElement===el&&getComputedStyle(el).opacity==="1"&&getComputedStyle(el).outlineWidth==="2px"));
     await shot("keyboard");
   }
   const count=(await stored()).length;
-  // Folded Pai pen must not open the group or add an empty history row.
-  if(!touch)await main(manager).hover();
+  // Opening a draft keeps visible history intact.
+  if(!touch)await hoverHeading(manager);
   await composed.click();
   const draft=await selected();assert.match(draft,/^[a-f0-9]{32}$/);
   assert.ok(await input().evaluate(e=>e===document.activeElement));
   if(mobile)assert.equal(await sidebar.count(),0);
-  await input().fill("Keep this draft");
+  await input().fill(t("核对本周项目进度","Keep this draft"));
   await openList();
   assert.doesNotMatch(await main(manager).textContent(),/草稿|Draft/);
-  assert.equal(await pai(manager).locator(".draft-preview").textContent(),t("[草稿] Keep this draft","[Draft] Keep this draft"));
+  assert.equal(await pai(manager).locator(".draft-preview").textContent(),t("[草稿] 核对本周项目进度","[Draft] Keep this draft"));
+  assert.equal(await main(manager).getAttribute("role"),"heading");
+  await main(manager).click();
   await shot("active-draft");
-  if(mobile) {
-    assert.equal(await main(manager).getAttribute("aria-expanded"),null);
-    assert.equal(await main(manager).getAttribute("aria-label"),t("返回项目经理的草稿","Resume draft with Project lead"));
-  } else assert.equal(await main(manager).getAttribute("aria-expanded"),"true");
   assert.equal(await pai(manager).locator(".sidebar-shortcuts").count(),1);
   assert.equal(await mainStatus.count(),0);
-  if(!touch)await main(manager).hover();
-  await composed.click();
+  if (touch) await composed.click();
+  else {
+    await composed.focus();
+    await page.keyboard.press("Enter");
+  }
   assert.equal(await selected(),draft);
-  assert.equal(await input().inputValue(),"Keep this draft");
+  assert.equal(await input().inputValue(),t("核对本周项目进度","Keep this draft"));
   assert.ok(await input().evaluate(e=>e===document.activeElement));
   assert.equal((await stored()).length,count);
   await openList();
-  if(!touch)await main(research).hover();
-  await compose(research).click();
+  if(!touch){
+    await hoverHeading(research);
+    assert.equal(await compose(research).evaluate(el=>getComputedStyle(el).opacity),"1");
+    assert.equal(await main(research).evaluate(el=>getComputedStyle(el).cursor),"pointer");
+  }
+  await shot("list");
+  await main(research).click();
   const empty=await selected();assert.notEqual(empty,draft);
+  assert.match(empty,/^[a-f0-9]{32}$/);
   assert.ok(await input().evaluate(e=>e===document.activeElement));
+  await shot("new");
   await input().fill("   ");
   await openList();
-  assert.equal(await main(research).locator(".sidebar-fold-count").textContent(),"1");
-  assert.equal(await main(research).locator(".sidebar-chevron").count(),0);
   assert.equal(await pai(research).locator(".sidebar-shortcuts").count(),0);
-  if(!touch)await main(research).hover();
-  await compose(research).click();assert.equal(await selected(),empty);
-  assert.ok(await input().evaluate(e=>e===document.activeElement));
+  await main(research).click();assert.equal(await selected(),empty);
   assert.equal((await stored()).length,count);
+  const info=page.locator(".bot-panel").getByRole("button",{name:t("信息","Info"),exact:true});
+  if(!await info.isVisible()) await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
+  await info.click();
+  await loc(".member-avatar-button").click();
+  const picker=loc("dialog[open] .avatar-picker");
+  await picker.waitFor();
+  assert.equal(await picker.locator(".avatar").count(),24);
+  assert.equal(await picker.locator("[aria-pressed=true] .avatar-choice-check").count(),1);
+  const colors=require("../../../packages/flat-avatars/manifest.json").backgrounds;
+  const frames=await picker.locator(".avatar").evaluateAll(async els=>Promise.all(els.map(async el=>{
+    await el.querySelector("img").decode();
+    return [el.dataset.avatarId,getComputedStyle(el).backgroundColor];
+  })));
+  for (const [id,color] of frames) {
+    const rgb=colors[id][theme].slice(1).match(/../g).map(v=>parseInt(v,16));
+    assert.equal(color,"rgb("+rgb.join(", ")+")",id);
+  }
+  await shot("picker");
+  await page.keyboard.press("Escape");
+  if(mobile || await loc("dialog.web-member-drawer[open]").count()) await page.keyboard.press("Escape");
   await openList();
   await row(titles[3][0]).click();
   assert.equal(await selected(),"pattern-read");
@@ -316,7 +340,7 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   try{
     for(const [surface,width,height,touch] of [["desktop",1440,900,false],["tablet",1024,768,true],["phone",390,844,true]]){
       for(const theme of ["light","dark"]){
-        const lang=theme==="light"?"zh":"en";
+        const lang=process.env.SKIFF_QA_LANG || (theme==="light"?"zh":"en");
         const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch&&surface==="phone",colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",serviceWorkers:"block"});
         try{await verify(await context.newPage(),surface,theme,lang,touch,surface==="phone");}finally{await context.close();}
       }
@@ -326,11 +350,16 @@ async function verify(page, surface, theme, lang, touch, mobile) {
     const profile=resolveDesktopTestUserData();
     let app;
     try{
-      app=await _electron.launch({executablePath:require(join(desktopRoot,"node_modules/electron")),args:[desktopRoot,"--user-data-dir="+profile.userData,"--headless","--disable-gpu"],env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:9",SKIFF_RUNNER_BINARY:join(profile.userData,"no-audit-runner")}});
+      app=await _electron.launch({executablePath:require(join(desktopRoot,"node_modules/electron")),args:[desktopRoot,"--user-data-dir="+profile.userData],env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:9",SKIFF_RUNNER_BINARY:join(profile.userData,"no-audit-runner")}});
       await assertDesktopUserData(app,profile.userData);
       const p=await app.firstWindow();
-      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1440,900));
-      await verify(p,"electron",theme,theme==="light"?"zh":"en",false,false);
+      await app.evaluate(({BrowserWindow})=>{
+        const win=BrowserWindow.getAllWindows()[0];
+        win.setSize(1440,900);
+        win.center();
+        win.focus();
+      });
+      await verify(p,"electron",theme,process.env.SKIFF_QA_LANG || (theme==="light"?"zh":"en"),false,false);
     }finally{await app?.close();profile.cleanup();}
   }
   writeFileSync(join(output,"measurements.json"),JSON.stringify(evidence,null,2));

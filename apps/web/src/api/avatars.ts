@@ -20,6 +20,10 @@ export function softAvatar(id?: string | null): SoftAvatar {
   return catalogue.get(canonicalAvatarId(id)) ?? catalogue.get(defaultAvatarId)!;
 }
 const flatCatalogue = new Map([...flatManifest.avatars, flatManifest.exclusiveAvatar].map(avatar => ["mascot:" + avatar.id, avatar]));
+const backgrounds = new Map(Object.entries(flatManifest.backgrounds));
+export function avatarBackground(id?: string | null) {
+  return id ? backgrounds.get(legacy.get(id) ?? id) : undefined;
+}
 export function flatAvatar(id?: string | null) {
   return flatCatalogue.get(canonicalAvatarId(id))!;
 }

@@ -477,8 +477,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     var chatNavigation by mutableStateOf(0)
         private set
-    internal var preservePaiExpansion by mutableStateOf(false)
-        private set
     internal var composerFocusRequest by mutableStateOf<ComposerFocusRequest?>(null)
         private set
     private var focusToken = 0L
@@ -1085,7 +1083,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         sessionShelf = SessionShelf()
         memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
         memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
-        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; preservePaiExpansion = false; composerFocusRequest = null; projectNavigation = null; taskJump = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
@@ -1668,25 +1666,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun addConversation() { focusNewChat(selection.bot) }
     fun openNewConversation(botId: String) {
         if (!focusNewChat(botId)) return
-        preservePaiExpansion = false
-        page = Page.Bots
-        chatNavigation++
-    }
-    internal fun openSidebarDraft(botId: String) {
-        if (!focusNewChat(botId)) return
-        // A Pai without shortcuts has no existing group to keep folded.
-        preservePaiExpansion = memberShortcuts(botId).isNotEmpty()
         page = Page.Bots
         chatNavigation++
     }
     fun openChat(botId: String, session: String = "") {
-        preservePaiExpansion = false
         composerFocusRequest = null
         if (session.isNotBlank()) selectSession(botId, session) else selectBot(botId)
         page = Page.Bots
         chatNavigation++
     }
-    fun consumeChatNavigation() { chatNavigation = 0; preservePaiExpansion = false }
+    fun consumeChatNavigation() { chatNavigation = 0 }
     internal fun openTaskProject(task: ProjectTask) {
         openProject(task.project_id ?: return, "project")
         taskJump = ProjectTaskJump(task.project_id, task.id, !task.active, ++searchTargetSequence)
@@ -1711,7 +1700,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val draft = NewSessionDraft(SessionDraftKey(draftAccountScope, ella.id, newDraftSessionId()))
         newSessionDrafts = newSessionDrafts.put(draft)
         updateSelection(draft.selection)
-        preservePaiExpansion = false
         composerFocusRequest = null
         page = Page.Bots
         chatNavigation++

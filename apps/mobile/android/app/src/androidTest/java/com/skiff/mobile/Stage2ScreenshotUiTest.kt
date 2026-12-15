@@ -50,9 +50,7 @@ class Stage2ScreenshotUiTest {
             }
             compose.onAllNodesWithText("艾拉").onFirst().assertIsDisplayed()
             compose.onAllNodesWithText("项目协调员").onFirst().assertIsDisplayed()
-            if (compose.onAllNodesWithTag("conversation-row-s-1").fetchSemanticsNodes().isEmpty()) {
-                compose.onNodeWithTag("member-row-bot-1").performClick()
-            }
+            compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-1"))
             compose.onAllNodesWithText("移动端规划").onFirst().assertExists()
             compose.onNodeWithText("归档设计").assertDoesNotExist()
             capture(theme, "members")

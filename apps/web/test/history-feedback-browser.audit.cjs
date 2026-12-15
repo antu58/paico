@@ -43,8 +43,8 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     await page.reload();
   }
   if (mobile) await page.locator(".mobile-list-button").click();
-  const member = page.locator("button.sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
-  if (await member.getAttribute("aria-expanded") !== "true") await member.click();
+  const member = page.locator(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
+  assert.equal(await member.getAttribute("role"),"heading");
   await member.locator("xpath=../..").locator(".session-row").filter({has:page.locator(".session-channel").filter({hasText:t("飞书","Feishu")})}).first().click();
   await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor();
   if (!await panel.count()) {

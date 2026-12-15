@@ -190,6 +190,8 @@ extension PreviewRepository {
             state.workspace.bots = Array(state.workspace.bots.prefix(3))
             state.conversations = [
                 .init(id: "pattern-hello", botID: "preview-bot", title: t("你好", "Hello")),
+                .init(id: "pattern-review", botID: "preview-bot", title: t("确认交付方案", "Confirm delivery plan"), needsYou: true),
+                .init(id: "pattern-progress", botID: "preview-bot", title: t("整理本周项目进度", "Weekly project update"), status: "running"),
                 .init(id: "pattern-intro", botID: "preview-member", title: t("介绍一下你自己", "Introduce yourself"))
             ]
         }

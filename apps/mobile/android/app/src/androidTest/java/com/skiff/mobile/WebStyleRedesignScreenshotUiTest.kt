@@ -58,9 +58,7 @@ class WebStyleRedesignScreenshotUiTest {
                 if (compose.onAllNodesWithContentDescription("返回列表").fetchSemanticsNodes().isNotEmpty()) {
                     compose.onNodeWithContentDescription("返回列表").performClick()
                 }
-                if (compose.onAllNodesWithTag("conversation-row-s-1").fetchSemanticsNodes().isEmpty()) {
-                    compose.onNodeWithTag("member-row-bot-1").performClick()
-                }
+                compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-1"))
                 compose.onNodeWithTag("primary-bottom-nav").assertIsDisplayed()
                 shot(theme, "02-chats-list")
             }

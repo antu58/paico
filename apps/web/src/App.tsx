@@ -151,7 +151,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(()=>{setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
   useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
-  const [expandedBots, setExpandedBots] = useState<Set<string>>(() => new Set());
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
   const composerFocusSeq = useRef(0);
@@ -396,7 +395,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setExpandedBots(new Set());setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();setRunnerFailed(false);setRetryingRunner(false);transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setGroupId("");setCreation(null);setPage("bots");clearToasts();setRunnerFailed(false);setRetryingRunner(false);transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -799,7 +798,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         setSearchOpen(false);setMessageJump(undefined);
         nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();
         setBotId("");
-        setExpandedBots(new Set());
         setSessionId(null);
         setOpenedTabs([]);
         setPendingCloseId(undefined);
@@ -819,7 +817,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       ) {
         const secretaryId = next.bots.find((b) => b.kind === "secretary")?.bot_id || "";
         setBotId(secretaryId);
-        expandBot(secretaryId);
         setSessionId(next.created_session_id);
         setPage("bots");
         setDrawer(false);
@@ -1094,10 +1091,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (sessionId === null && bot) {
       if (previewMemoryMode && !session && sidebar[0]) {
         setBotId(sidebar[0].bot_id);
-        expandBot(sidebar[0].bot_id);
         setSessionId(sidebar[0].session_id);
       } else {
-        expandBot(bot.bot_id);
         setSessionId(session?.session_id || "");
       }
     } else if (sessionId && !selectedSession && !draftSession) {
@@ -1106,7 +1101,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         ? adjacentTab(previousTabs.current.ids, sessionId, available)
         : undefined;
       setSessionId(adjacent || openTabs[0]?.session_id || "");
-      if (bot) expandBot(bot.bot_id);
     }
     if (session && !draftSession && !collapsedIds.has(session.session_id) && !valid.includes(session.session_id)) valid.push(session.session_id);
     if (valid.length !== openedTabs.length || valid.some((id, i) => id !== openedTabs[i])) setOpenedTabs(valid);
@@ -1200,23 +1194,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setDrawer(false);
     if (!desktop) setPanel(false);
   };
-  function expandBot(id: string) {
-    setExpandedBots(previous => previous.has(id) ? previous : new Set([...previous, id]));
-  }
-  function toggleBot(id: string) {
-    setExpandedBots(previous => {
-      const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
   // Project navigation selects the member and restores its pending new chat first.
   const selectBot = (id: string) => {
     const owner = state?.bots.find(b => b.bot_id === id);
     if (!owner || owner.deleting_at) return;
     closeProject();
-    expandBot(id);
     const target = draftByBot.get(id)?.draftSessionId ?? sidebar.find(s => s.bot_id === id)?.session_id;
     if (target) selectSession(target, id);
     else void newSession(owner);
@@ -1227,7 +1209,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(draft){showDraft(draft);return;}
     if (collapsedIds.has(id)) updateCollapsed(collapsed.filter(s => s.session_id !== id));
     setOpenedTabs(tabs => tabs.includes(id) ? tabs : [...tabs, id]);
-    if (owner) { setBotId(owner); expandBot(owner); }
+    if (owner) setBotId(owner);
     setSessionId(id);
     setPage("bots");
     setDrawer(false);
@@ -1355,17 +1337,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   async function newSession(forBot = bot) {
     if(!forBot||forBot.deleting_at)return;
     activateDraft(forBot.bot_id);
-  }
-  function draftStatus(id:string) {
-    const draft = draftByBot.get(id);
-    if (!draft) return undefined;
-    return session?.session_id === draft.draftSessionId && !drawer ? "active" : "resume";
-  }
-  function clickBot(b: Bot) {
-    const draft = draftByBot.get(b.bot_id);
-    if (draft && draftStatus(b.bot_id) === "resume") {expandBot(b.bot_id);showDraft(draft);}
-    else if (sidebarRows.some(s => s.bot_id === b.bot_id)) toggleBot(b.bot_id);
-    else void newSession(b);
   }
   async function prepareAttachmentSession(draft:ChatDraft) {
     if(draft.prepared)return draft.prepared;
@@ -1626,7 +1597,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const draft=activateDraft(ella.bot_id,true);
       if(!draft)return false;
       closeProject();
-      expandBot(ella.bot_id);
       setCreation(null);
       const content=paiCreationMessage(description,lang);
       // Pass the new draft explicitly; the selected bot/session from this
@@ -1785,7 +1755,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           composerDraft={draftSession&&activeDraft?{
             temporary:true,text:activeDraft.text,submitting:activeDraft.submitting,
             setText: text => {
-              if (!activeDraft.text.trim() && text.trim()) expandBot(activeDraft.botId);
               drafts.update(activeDraft, {text});
             }, defaults:chatDefaults,
           }:session?drafts.composer(session.session_id):undefined}
@@ -1925,7 +1894,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       page={page}
       lang={lang}
       sidebarTitle={sidebarTitle}
-      bot={bot}
       sidebar={sidebarRows}
       draftPreviews={draftPreviews}
       session={session}
@@ -1936,9 +1904,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       nodes={nodesByName}
       select={select}
       selectGroup={selectGroup}
-      expandedBots={expandedBots}
-      draftStatus={draftStatus}
-      clickBot={clickBot}
       selectSession={selectSession}
       newSession={newSession}
       setCreation={setCreation}
