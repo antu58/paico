@@ -174,6 +174,9 @@ final class PreviewRepository: WorkspaceRepository {
 
     func loadMessages(_ state: AppState, id: String) async throws {
         state.markReadLocally(id)
+        if id == "preview-timeline", state.chatConversation(id)?.runtime_activity?.running == true {
+            state.setMemorySaveHint(.saved(summary: nil, count: 14), for: id, autoClearAfter: state.memorySaveSavedDuration)
+        }
     }
 
     func recordRead(_ state: AppState, id: String) async throws {}
@@ -490,6 +493,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func didCancelWorker(_ state: AppState, sessionID: String) {
         refreshAttention(state, sessionID)
+        refreshRuntime(state, sessionID)
     }
 
     func answerWorker(_ state: AppState, sessionID: String, fields: [String: Any], canceled: Bool, input: String) async throws {
@@ -809,6 +813,7 @@ final class PreviewRepository: WorkspaceRepository {
         if state.conversations[index].title.isEmpty { state.conversations[index].title = String((message.isEmpty ? localFiles.first?.name ?? attachments.first?.filename ?? "" : message).prefix(24)) }
         userMessage.status = "queued"
         state.conversations[index].messages.append(userMessage)
+        refreshRuntime(state, conversation)
         if dispatch && !previous.foregroundBusy && !interrupt {
             state.conversations[index].messages[state.conversations[index].messages.count - 1].status = "sent"
             appendPreviewRoute(state, previewRoute(state, bot: bot, nodeID: agent?.node), to: index)
@@ -832,6 +837,7 @@ final class PreviewRepository: WorkspaceRepository {
             for attachment in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: attachment.id) }
             state.conversations[i].messages.removeAll { $0.id == messageID }
             previewDispatches.removeValue(forKey: messageID)
+            refreshRuntime(state, sessionID)
             updatePreviewStorage(state)
         }
     }
@@ -839,6 +845,40 @@ final class PreviewRepository: WorkspaceRepository {
     func interrupt(_ state: AppState, sessionID: String, messageID: String, observedTurn: String?) async throws {
         stopPreviewTurn(state, sessionID: sessionID, turn: observedTurn, advance: false)
         _ = beginPreviewTurn(state, sessionID: sessionID, messageID: messageID)
+    }
+
+    private func refreshRuntime(_ state: AppState, _ id: String) {
+        guard let i = state.conversations.firstIndex(where: { $0.id == id }),
+              var activity = state.conversations[i].runtime_activity else { return }
+        let row = state.conversations[i]
+        activity.active_turn = row.foregroundBusy
+        activity.queued_messages = row.messages.filter { $0.user && $0.status == "queued" }.count
+        activity.running_workers = (row.workers ?? []).filter(\.active).count
+        activity.running = activity.active_turn || activity.running_workers > 0 || activity.active_collaborations > 0 ||
+            activity.pending_receipts > 0 || activity.queued_messages > 0
+        state.conversations[i].runtime_activity = activity
+        state.conversations[i].status = activity.running ? "running" : "idle"
+    }
+
+    func stopAll(_ state: AppState, sessionID: String) async throws {
+        guard let i = state.conversations.firstIndex(where: { $0.id == sessionID }) else { return }
+        stopPreviewTurn(state, sessionID: sessionID, turn: state.conversations[i].active_turn_id, advance: false)
+        var row = state.conversations[i]
+        for message in row.messages where message.user && message.status == "queued" {
+            previewDispatches.removeValue(forKey: message.id)
+            for file in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: file.id) }
+        }
+        row.messages.removeAll { $0.user && $0.status == "queued" }
+        updatePreviewStorage(state)
+        state.conversations[i] = row
+        for worker in row.workers ?? [] where worker.active {
+            state.applyWorkerCancellation(workerID: worker.id, sessionID: sessionID)
+        }
+        row = state.conversations[i]
+        row.runtime_activity = RuntimeActivity(running: false, active_turn: false, running_workers: 0,
+                                               active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
+        row.status = "idle"
+        state.conversations[i] = row
     }
 
     func stop(_ state: AppState, sessionID: String, turnID: String) async throws {
@@ -1006,6 +1046,7 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[i].status = "running"
         state.conversations[i].messages[m].turn_id = turn
         state.conversations[i].messages[m].status = "sending"
+        refreshRuntime(state, sessionID)
         #if DEBUG
         if sessionID == "preview-stream-resize" && state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-stream-resize") {
             let task = previewGrowingReply(state, sessionID: sessionID, botID: state.conversations[i].botID, turn: turn)
@@ -1069,6 +1110,7 @@ final class PreviewRepository: WorkspaceRepository {
             state.setAvatarPulse(sessionID, turn: turn, mood: .complete, duration: .milliseconds(2500))
             self.previewChatTasks.removeValue(forKey: sessionID)
             self.advancePreviewQueue(state, sessionID: sessionID)
+            self.refreshRuntime(state, sessionID)
         }
         previewChatTasks[sessionID] = task
         return task
@@ -1101,5 +1143,6 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[i].active_turn_id = nil
         state.conversations[i].status = state.hasBackgroundWork(sessionID) ? "running" : "idle"
         if advance { advancePreviewQueue(state, sessionID: sessionID) }
+        refreshRuntime(state, sessionID)
     }
 }

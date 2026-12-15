@@ -110,5 +110,6 @@ protocol WorkspaceRepository: AnyObject {
     func cancelQueued(_ state: AppState, sessionID: String, messageID: String) async throws
     func interrupt(_ state: AppState, sessionID: String, messageID: String, observedTurn: String?) async throws
     func stop(_ state: AppState, sessionID: String, turnID: String) async throws
+    func stopAll(_ state: AppState, sessionID: String) async throws
     func retry(_ state: AppState, sessionID: String, messageID: String, c: Int, m: Int) async throws
 }

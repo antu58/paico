@@ -1412,6 +1412,7 @@ struct StopChatResponse: Decodable {
     var stopped_turn_id: String
     var interrupted_message_id: String
     var canceled_queued: Int
+    var canceled_workers: Int?
 }
 struct MessageSource: Codable, Equatable {
     var kind: String
@@ -1503,6 +1504,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var created_at: String? = nil
     var turn_id: String? = nil
     var reply_to_message_id: String? = nil
+    var activity_turn_id: String? = nil
     var question_card: QuestionCard? = nil
     var execution_route: ExecutionRoute? = nil
     var created_project_id: String? = nil
@@ -1549,6 +1551,25 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var pendingCard: Bool { settledCardStatus == nil && question_card?.kind != "bot-collaboration" && (question_card != nil || execution_route != nil) }
     var workspaceAction: WorkspaceAction? { question_card?.kind == "workspace-action" ? question_card?.workspace_action : nil }
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
+    func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
+        guard role == "assistant", !isApproval, question_card?.kind != "bot-collaboration",
+              (activity_turn_id ?? "").isEmpty else { return false }
+        return (turn != nil && turn_id == turn) || (owner != nil && reply_to_message_id == owner) || id == messageID
+    }
+    fileprivate var timelineMicros: Int64 {
+        guard let raw = created_at else { return 0 }
+        // Older Foundation parsers round fractions to milliseconds. Parse the
+        // offset-aware whole second separately and truncate to PostgreSQL precision.
+        var seconds = raw
+        var micros: Int64 = 0
+        if let dot = raw.firstIndex(of: ".") {
+            let digits = raw[raw.index(after: dot)...].prefix(while: \.isNumber)
+            micros = Int64((digits + "000000").prefix(6)) ?? 0
+            seconds.removeSubrange(dot..<digits.endIndex)
+        }
+        guard let instant = try? Date.ISO8601FormatStyle().parse(seconds) else { return 0 }
+        return Int64(instant.timeIntervalSince1970) * 1_000_000 + micros
+    }
     var timestamp: Date? {
         guard !system, let created_at, !created_at.isEmpty else { return nil }
         // Avoid creating an ISO8601DateFormatter for each row on every chat update.
@@ -1560,6 +1581,13 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         self.id = id; role = user ? "user" : "assistant"; self.content = content
     }
 }
+extension Array where Element == ChatMessage {
+    func persistedTurn(_ turn: String, messageID: String? = nil) -> Bool {
+        let owner = first { $0.user && $0.turn_id == turn }
+        return owner?.status == "failed" || contains { $0.completes(turn, owner: owner?.id, messageID: messageID) }
+    }
+}
+
 enum ApprovalState { case pending, submitting, offline, invalid, expired, allowed, denied }
 
 struct AttentionEntry: Identifiable {
@@ -1567,6 +1595,28 @@ struct AttentionEntry: Identifiable {
     let title: String
     var target: BotCollaboration?
 }
+struct RuntimeActivity: Codable, Equatable {
+    var running: Bool
+    var active_turn: Bool
+    var running_workers: Int
+    var active_collaborations: Int
+    var pending_receipts: Int
+    var queued_messages: Int
+
+    func label(chinese: Bool) -> String {
+        var parts: [String] = []
+        if active_turn { parts.append(chinese ? "派派回复中" : "Pai is replying") }
+        if running_workers > 0 {
+            parts.append(chinese ? "\(running_workers) 个设备任务运行中" :
+                         "\(running_workers) device task\(running_workers == 1 ? "" : "s") active")
+        }
+        if active_collaborations > 0 { parts.append(chinese ? "协作处理中" : "Collaborating") }
+        if pending_receipts > 0 { parts.append(chinese ? "待处理回执" : "Results pending") }
+        if queued_messages > 0 { parts.append(chinese ? "消息排队中" : "Messages queued") }
+        return parts.joined(separator: " · ")
+    }
+}
+
 struct Conversation: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var bot_id: String
@@ -1574,6 +1624,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var status = "idle"
     var deleting_at: String?
     var active_turn_id: String?
+    var runtime_activity: RuntimeActivity?
     var source_bot_id: String?
     var collaboration_id: String?
     var connector_id: String?
@@ -1687,7 +1738,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, source_bot_id, collaboration_id, unread_count, has_unread, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, worker_ids, workers, draft_attachments
+        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, has_unread, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, worker_ids, workers, draft_attachments
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -1703,6 +1754,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         closed_at = try c.decodeIfPresent(String.self, forKey: .closed_at)
         deleting_at = try c.decodeIfPresent(String.self, forKey: .deleting_at)
         active_turn_id = try c.decodeIfPresent(String.self, forKey: .active_turn_id)
+        runtime_activity = try c.decodeIfPresent(RuntimeActivity.self, forKey: .runtime_activity)
         source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
         collaboration_id = try c.decodeIfPresent(String.self, forKey: .collaboration_id)
         unread_count = try c.decodeIfPresent(Int.self, forKey: .unread_count) ?? 0
@@ -1759,31 +1811,48 @@ struct Conversation: Codable, Identifiable, Equatable {
         if let needsYou { needs_you = needsYou }
     }
     func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] {
-        // Replies can be committed after subsequent user messages were
-        // queued. Keep each turn's reply with its actual user message,
-        // not the next user's message in commit order.
-        let messages = messages.filter { !$0.system || $0.engine_switch == nil }
-        let users = Set(messages.filter(\.user).map(\.id))
-        let replies = messages.reduce(into: [String: [ChatMessage]]()) { result, row in
-            guard !row.user, row.turn_id != nil, let owner = row.reply_to_message_id, users.contains(owner) else { return }
-            result[owner, default: []].append(row)
+        // Sort once per row, not once per comparison. Swift's sort is stable.
+        var seen = Set<String>()
+        var rows = messages.filter { seen.insert($0.id).inserted && (!$0.system || $0.engine_switch == nil) }
+            .map { ($0, $0.timelineMicros) }.sorted { $0.1 < $1.1 }.map(\.0)
+        var users: [String: Int] = [:], turns: [String: Int] = [:], nextUser: [Int: Int] = [:]
+        var previous: Int?
+        for (index, row) in rows.enumerated() where row.user {
+            users[row.id] = index
+            if let turn = row.turn_id, !turn.isEmpty { turns[turn] = index }
+            if let previous { nextUser[previous] = index }
+            previous = index
         }
-        let linked = Set(replies.values.flatMap { $0.map(\.id) })
-        var rows: [ChatMessage] = []
-        var pendingLive = live
-        if let live, messages.contains(where: { !$0.user && !$0.isApproval && $0.turn_id == live.turn_id }) { pendingLive = nil }
-        for message in messages where !linked.contains(message.id) {
-            rows.append(message)
-            if let paired = replies[message.id] { rows.append(contentsOf: paired) }
-            if message.user, let streaming = pendingLive, streaming.turn_id == message.turn_id {
-                rows.append(streaming); pendingLive = nil
+        if let live, live.turn_id.map({ rows.persistedTurn($0) }) != true { rows.append(live) }
+
+        // Only products crossing the next user need moving. For legacy cards
+        // without a turn, the next explicit reply supplies the boundary.
+        var before: [Int: [ChatMessage]] = [:], moved = Set<Int>()
+        var legacyOwner: Int?
+        for index in rows.indices.reversed() where rows[index].role == "assistant" {
+            let row = rows[index]
+            let turn = row.activity_turn_id.flatMap { $0.isEmpty ? nil : $0 } ?? row.turn_id
+            var owner = turn.flatMap { turns[$0] }
+            if let reply = row.reply_to_message_id, !reply.isEmpty {
+                owner = users[reply]
+                legacyOwner = owner
+            } else if row.id == live?.id, owner != nil {
+                legacyOwner = owner
+            } else if (turn ?? "").isEmpty, row.worker_ids?.isEmpty == false || row.workers?.isEmpty == false ||
+                        row.question_card?.kind == "bot-collaboration" {
+                owner = legacyOwner
             }
+            guard let owner, let boundary = nextUser[owner], index >= boundary else { continue }
+            before[boundary, default: []].append(row)
+            moved.insert(index)
         }
-        if let streaming = pendingLive {
-            let position = rows.firstIndex { $0.status == "queued" } ?? rows.endIndex
-            rows.insert(streaming, at: position)
+        guard !moved.isEmpty else { return rows }
+        var result: [ChatMessage] = []
+        for index in rows.indices where !moved.contains(index) {
+            if let group = before[index] { result.append(contentsOf: group.reversed()) }
+            result.append(rows[index])
         }
-        return rows
+        return result
     }
 
     mutating func markRead() { has_unread = false; unread_count = 0; last_read_at = Self.now() }

@@ -549,7 +549,10 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val worker_ids: List<String> = emptyList(), val workers: List<SessionWorker> = emptyList(),
                    val attachment_count: Int = attachments.size, val turnId: String? = null, val replyToMessageId: String? = null,
                    val interrupted: Boolean = false, val source: MessageSource? = null, val engineSwitch: EngineSwitch? = null, val clientMessageId: String? = null,
-                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "") {
+                   val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null) {
+    fun completes(turn: String, owner: String? = null, messageId: String? = null) =
+        role == "assistant" && !isApproval && question_card?.kind != "bot-collaboration" && activityTurnId == null &&
+            (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
     val isApproval get() = question_card?.kind == "agent-approval"
     val decisionTaskId get() = item_id ?: question_card?.task_id ?: execution_route?.task_id
     val activityId get() = if (item_id != null) id else question_card?.activity_id ?: execution_route?.activity_id
@@ -600,7 +603,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "execution_route" to execution_route, "created_project_id" to created_project_id, "created_group_id" to created_group_id, "item_id" to item_id, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "worker_ids" to worker_ids, "workers" to workers, "attachment_count" to attachment_count,
-        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
+        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
@@ -611,31 +614,61 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             row.str("attachment_count").toIntOrNull() ?: row.rows("attachments").size,
             row.str("turn_id").ifBlank { null }, row.str("reply_to_message_id").ifBlank { null },
             row.str("interrupted") == "true", row.obj("source")?.let(MessageSource::from), row.obj("engine_switch")?.decode<EngineSwitch>(),row.str("client_message_id").ifBlank { null }, row.rows("local_files").map(DeviceFileRef::from),
-            row.str("created_at"))
+            row.str("created_at"), row.str("activity_turn_id").ifBlank { null })
     }
 }
-/** Queue items can be saved before their predecessor's reply. Associate
- * replies by their explicit IDs so a later enqueue cannot move the live
- * bubble away from the request it actually answers. */
+
+internal fun List<Message>.persistedTurn(turn: String, messageId: String? = null): Boolean {
+    val owner = firstOrNull { it.role == "user" && it.turnId == turn }
+    return owner?.status == "failed" || any { it.completes(turn, owner?.id, messageId) }
+}
+
+/** Keep stable chronology except where a turn crossed the next queued user. */
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
-    val users = messages.filter { it.role == "user" }
-    val ids = users.mapTo(mutableSetOf()) { it.id }
-    val linkedReplies = messages.filter { it.role == "assistant" && it.replyToMessageId in ids }
-    val replies = linkedReplies.groupBy { it.replyToMessageId }
-    val linked = linkedReplies.mapTo(mutableSetOf()) { it.id }
-    val stream = live?.takeUnless { partial -> messages.any { it.role == "assistant" && !it.isApproval && it.turnId == partial.turnId } }
-    val origin = stream?.turnId?.let { turn -> users.firstOrNull { it.turnId == turn }?.id }
+    val rows = messages.uniqueMessages().filterNot { it.role == "system" && it.engineSwitch != null }
+        .map { it to runCatching { Instant.parse(it.createdAt).truncatedTo(java.time.temporal.ChronoUnit.MICROS) }.getOrDefault(Instant.EPOCH) }
+        .sortedBy { it.second }.mapTo(mutableListOf()) { it.first }
+    val users = mutableMapOf<String, Int>()
+    val turns = mutableMapOf<String, Int>()
+    val nextUser = mutableMapOf<Int, Int>()
+    var previous: Int? = null
+    rows.forEachIndexed { index, row ->
+        if (row.role == "user") {
+            users[row.id] = index
+            row.turnId?.let { turns[it] = index }
+            previous?.let { nextUser[it] = index }
+            previous = index
+        }
+    }
+    if (live != null && live.turnId?.let { rows.persistedTurn(it) } != true) rows.add(live)
+
+    // Only infer untagged legacy cards inside a crossed explicit reply boundary.
+    val before = mutableMapOf<Int, MutableList<Message>>()
+    val moved = mutableSetOf<Int>()
+    var legacyOwner: Int? = null
+    for (index in rows.indices.reversed()) {
+        val row = rows[index]
+        if (row.role != "assistant") continue
+        val turn = row.activityTurnId ?: row.turnId
+        val owner = when {
+            row.replyToMessageId != null -> users[row.replyToMessageId].also { legacyOwner = it }
+            turn != null -> turns[turn].also { if (row === live && it != null) legacyOwner = it }
+            row.worker_ids.isNotEmpty() || row.workers.isNotEmpty() || row.question_card?.kind == "bot-collaboration" -> legacyOwner
+            else -> null
+        }
+        val boundary = nextUser[owner] ?: continue
+        if (index < boundary) continue
+        before.getOrPut(boundary) { mutableListOf() }.add(row)
+        moved.add(index)
+    }
+    if (moved.isEmpty()) return rows
     return buildList {
-        messages.forEach { message ->
-            if (message.role == "system" && message.engineSwitch != null) return@forEach
-            if (message.role == "assistant" && message.id in linked) return@forEach
-            add(message)
-            if (message.role == "user") {
-                addAll(replies[message.id].orEmpty())
-                if (origin == message.id) add(stream)
+        rows.forEachIndexed { index, row ->
+            if (index !in moved) {
+                before[index]?.let { addAll(it.asReversed()) }
+                add(row)
             }
         }
-        if (origin == null && stream != null) add(stream)
     }
 }
 
@@ -665,6 +698,20 @@ private fun List<Message>.uniqueMessages(): List<Message> {
 }
 internal fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 internal fun JsonObject.strings(key: String) = get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
+data class RuntimeActivity(
+    val running: Boolean, val active_turn: Boolean, val running_workers: Int,
+    val active_collaborations: Int, val pending_receipts: Int, val queued_messages: Int
+) {
+    fun label(english: Boolean) = buildList {
+        if (active_turn) add(if (english) "Pai is replying" else "派派回复中")
+        if (running_workers > 0) add(if (english) "$running_workers device task${if (running_workers == 1) "" else "s"} active"
+            else "$running_workers 个设备任务运行中")
+        if (active_collaborations > 0) add(if (english) "Collaborating" else "协作处理中")
+        if (pending_receipts > 0) add(if (english) "Results pending" else "待处理回执")
+        if (queued_messages > 0) add(if (english) "Messages queued" else "消息排队中")
+    }.joinToString(" · ")
+}
+
 data class Conversation(val id: String = UUID.randomUUID().toString(), val botId: String,
                         val title: String = "", val messages: List<Message> = emptyList(),
                         val status: String = "idle", val unreadCount: Int = 0, val hasUnread: Boolean = false, val needsYou: Boolean = false,
@@ -673,7 +720,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val draft_attachments: List<Attachment> = emptyList(), val activeTurnId: String? = null, val chatEngine: String? = null, val chat_model:String = "", val chat_thinking:String = "",
                         val sourceBotId: String? = null, val collaborationId: String? = null,
                         val connectorKind: String = "", val closedAt: String = "",
-                        val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "") {
+                        val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
+                        val runtimeActivity: RuntimeActivity? = null) {
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = hasUnread || unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
@@ -691,7 +739,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         "updated_at" to updatedAt, "last_message_preview" to preview, "messages" to messages.map { it.wire() }, "worker_ids" to worker_ids,
         "workers" to workers, "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
-        "connector_id" to connectorId, "external_chat_id" to externalChatId)
+        "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
         fun from(row: JsonObject) = Conversation(
             id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), messages = row.rows("messages").map(Message::from).uniqueMessages(),
@@ -704,7 +752,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             activeTurnId = row.str("active_turn_id").ifBlank { null }, chatEngine = row.str("chat_engine").ifBlank { null },
             sourceBotId = row.str("source_bot_id").ifBlank { null }, collaborationId = row.str("collaboration_id").ifBlank { null },
             connectorKind = row.str("connector_kind"), closedAt = row.str("closed_at"),
-            connectorId = row.str("connector_id"), externalChatId = row.str("external_chat_id"), deletingAt = row.str("deleting_at"))
+            connectorId = row.str("connector_id"), externalChatId = row.str("external_chat_id"), deletingAt = row.str("deleting_at"),
+            runtimeActivity = row.obj("runtime_activity")?.decode<RuntimeActivity>())
     }
 }
 internal val conversationOrder = compareBy<Conversation> { it.priority }
@@ -1217,6 +1266,8 @@ class Repository(
     }
     internal suspend fun interruptQueuedMessage(sessionId: String, messageId: String) =
         objectAt("/sessions/${enc(sessionId)}/queue/${enc(messageId)}/interrupt", "POST")
+    internal suspend fun stopAll(sessionId: String): Conversation =
+        Conversation.from(objectAt("/sessions/${enc(sessionId)}/stop", "POST", json("scope" to "all")).getAsJsonObject("session"))
     internal suspend fun stopChat(sessionId: String, turnId: String) =
         objectAt("/sessions/${enc(sessionId)}/stop", "POST", json("turn_id" to turnId))
 }

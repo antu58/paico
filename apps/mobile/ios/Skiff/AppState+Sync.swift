@@ -186,28 +186,30 @@ extension AppState {
         }
     }
     func applyMemorySaveStatusEvent(_ event: WorkspaceEvent) {
-        let payloadSessionID = event.payload.session_id?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resourceSessionID = event.resource_id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sessionID = (payloadSessionID?.isEmpty == false ? payloadSessionID : nil)
-            ?? (resourceSessionID.isEmpty ? nil : resourceSessionID)
-        guard let sessionID else { return }
-
-        let status = event.payload.status?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        switch status {
+        let payload = event.payload
+        let resource = event.resource_id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sessionID = payload.session_id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? resource
+        guard event.resource_type == "session", !sessionID.isEmpty, resource.isEmpty || resource == sessionID,
+              transportAccount == nil || transportAccount?.user_id == event.user_id else { return }
+        if let bot = payload.bot_id, !bot.isEmpty, let row = chatConversation(sessionID), row.botID != bot { return }
+        let raw = payload.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let summary = raw.isEmpty ? nil : raw
+        switch payload.status {
         case "saving":
             setMemorySaveHint(.saving, for: sessionID, autoClearAfter: memorySaveSavingTimeout)
-        case "saved":
-            if event.payload.changed == true {
-                let rawSummary = event.payload.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let summary = (rawSummary?.isEmpty == false) ? rawSummary : nil
-                setMemorySaveHint(.saved(summary: summary), for: sessionID, autoClearAfter: memorySaveSavedDuration)
-            } else {
-                clearMemorySaveHint(for: sessionID)
+        case "saved" where payload.changed == true:
+            var count = payload.count.flatMap { $0 > 0 ? $0 : nil }
+            if case .saved(summary, let previous?) = memorySaveHints[sessionID],
+               let added = count, previous <= Int.max - added {
+                count = previous + added
             }
-        case "idle":
+            setMemorySaveHint(.saved(summary: summary, count: count), for: sessionID, autoClearAfter: memorySaveSavedDuration)
+        case "noop", "rejected":
+            let hint: MemorySaveHint = payload.status == "noop" ? .noop(summary) : .rejected(summary)
+            setMemorySaveHint(hint, for: sessionID, autoClearAfter: memorySaveSavedDuration)
+        case "idle", "saved":
             clearMemorySaveHint(for: sessionID)
-        default:
-            break
+        default: break
         }
     }
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
@@ -216,14 +218,22 @@ extension AppState {
                 settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)
             }
         }
-        lastNotificationEventID = event.event_id
         if event.type == "memory.save.status" {
             applyMemorySaveStatusEvent(event)
             return
         }
+        lastNotificationEventID = event.event_id
+        if event.type == "session.updated", let activity = event.payload.runtime_activity,
+           let index = conversations.firstIndex(where: { $0.id == event.resource_id }) {
+            conversations[index].runtime_activity = activity
+        }
         if event.type.hasPrefix("chat.stream.") {
             let id = event.resource_id
-            if let turn = event.payload.turn_id, conversations.first(where: { $0.id == id })?.messages.contains(where: { !$0.user && !$0.isApproval && $0.turn_id == turn }) == true { return }
+            if let turn = event.payload.turn_id, conversations.first(where: { $0.id == id })?.messages
+                .persistedTurn(turn, messageID: event.payload.message_id) == true {
+                liveChatStreams.retire(id, turn: turn)
+                return
+            }
             let previousStream = liveChatStreams.entries[id]
             let hadStream = previousStream != nil
             var streams = liveChatStreams
@@ -453,6 +463,7 @@ extension AppState {
         let profileChanged = workspace.profile != fresh.profile
         if previousAccountID != nextAccountID || workspace.account?.subject != fresh.account?.subject {
             deviceTools.detach()
+            clearMemorySaveHints()
             if previousAccountID != nil { clearAttachmentReferences() }
         } else {
             let lastTools = AppState.deviceToolSnapshots(workspace.nodes)
@@ -539,7 +550,11 @@ extension AppState {
                 }
             }
         }
-        if conversations != next { conversations = next }
+        if conversations != next {
+            let removed = Set(conversations.map(\.id)).subtracting(next.map(\.id))
+            for id in removed.union(deletingSessionIDs) { clearMemorySaveHint(for: id) }
+            conversations = next
+        }
         else { reconcileCollapsedConversations() }
         if !localNodeID.isEmpty, !fresh.nodes.contains(where: { $0.id == localNodeID }) { deviceRemoved = true; transfers.stopConnection() }
         if let id = activeConversation, chatConversation(id) == nil { activeConversation = nil; conversationOwner = nil }

@@ -545,7 +545,13 @@ struct BotChat: View {
 
     private func messageList(_ session: Conversation) -> some View {
         let live = state.liveChatStreams.message(for: session.id)
-        let messages = session.messagesWithLiveReply(live)
+        let placeholder = session.active_turn_id.flatMap { turn -> ChatMessage? in
+            guard live == nil, !turn.isEmpty else { return nil }
+            var row = ChatMessage(id: "stream-" + turn, user: false, content: "")
+            row.turn_id = turn
+            return row
+        }
+        let messages = session.messagesWithLiveReply(live ?? placeholder)
         let mood = state.softAvatarState(for: session)
         let jump = state.searchMessageJump
         let jumpReady = jump?.sessionID == session.id && messages.contains(where: { $0.id == jump?.messageID })
@@ -607,6 +613,9 @@ struct BotChat: View {
                                             }
                                         }
                                         .padding(.top, message.user ? 0 : 4)
+                                    }
+                                    if message.id == placeholder?.id {
+                                        ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
                                     }
                                     if !message.isApproval && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content)
@@ -711,8 +720,8 @@ struct BotChat: View {
                             .id(message.id)
                         }
                     }
-                    if (session.foregroundBusy && (live == nil || live?.turn_id != session.active_turn_id)) ||
-                        (!showsConversationToolbar && mood == .listening && !session.needs_you && state.sendingConversationIDs.contains(session.id)) {
+                    if live == nil && placeholder == nil && !showsConversationToolbar && mood == .listening &&
+                        !session.needs_you && state.sendingConversationIDs.contains(session.id) {
                         HStack(alignment: .top, spacing: 10) {
                             MemberAvatar(bot: bot, size: 28)
                             VStack(alignment: .leading, spacing: 6) {
@@ -857,10 +866,13 @@ struct BotChat: View {
         let showsInterrupt = canSend && current?.active_turn_id?.isEmpty == false
         let stackActions = compactComposer && showsInterrupt
         return VStack(spacing: 0) {
-            if !attention.isEmpty || !running.isEmpty {
+            if let current, let activity = current.runtime_activity, activity.running {
+                runtimeBar(current.id, activity: activity, hasDetails: !running.isEmpty)
+            }
+            if !attention.isEmpty || (current?.runtime_activity == nil && !running.isEmpty) {
                 HStack(spacing: 8) {
                     if !attention.isEmpty { attentionBookmark }
-                    if !running.isEmpty { runningBookmark(count: running.count) }
+                    if current?.runtime_activity == nil && !running.isEmpty { runningBookmark(count: running.count) }
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -1064,13 +1076,9 @@ struct BotChat: View {
     private func memorySaveHintPill(_ hint: MemorySaveHint) -> some View {
         let shape = Capsule()
         let saving = hint.isSaving
-        let visibleText = saving ? p.text("正在保存记忆…", "Saving memory…") : p.text("已保存记忆", "Memory saved")
-        let accessibilityText: String = {
-            if let summary = hint.summary, !summary.isEmpty {
-                return p.text("已保存记忆，\(summary)", "Memory saved: \(summary)")
-            }
-            return visibleText
-        }()
+        let saved = hint.isSaved
+        let visibleText = hint.label(chinese: p.chinese)
+        let accessibilityText = hint.label(chinese: p.chinese, accessible: true)
         return HStack(spacing: 6) {
             if saving {
                 ProgressView()
@@ -1079,29 +1087,29 @@ struct BotChat: View {
                     .frame(width: 12, height: 12)
                     .accessibilityHidden(true)
             } else {
-                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: saved ? "checkmark.circle.fill" : "info.circle")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SkiffTheme.success)
+                    .foregroundStyle(saved ? SkiffTheme.success : SkiffTheme.muted)
                     .frame(width: 12, height: 12)
                     .accessibilityHidden(true)
             }
             Text(visibleText)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(saving ? SkiffTheme.muted : SkiffTheme.success)
-                .lineLimit(1)
+                .foregroundStyle(saved ? SkiffTheme.success : SkiffTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 5)
-        .background(saving ? SkiffTheme.card : SkiffTheme.successBg, in: shape)
+        .background(saved ? SkiffTheme.successBg : SkiffTheme.card, in: shape)
         .overlay {
-            shape.strokeBorder(saving ? SkiffTheme.line : SkiffTheme.success.opacity(0.28),
+            shape.strokeBorder(saved ? SkiffTheme.success.opacity(0.28) : SkiffTheme.line,
                                lineWidth: SkiffTheme.hairline)
                 .allowsHitTesting(false)
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
-        .accessibilityIdentifier(saving ? "skiff-memory-save-hint-saving" : "skiff-memory-save-hint-saved")
+        .accessibilityIdentifier(saving ? "skiff-memory-save-hint-saving" : saved ? "skiff-memory-save-hint-saved" : "skiff-memory-save-hint-info")
     }
 
     private var attention: [AttentionEntry] {
@@ -1171,13 +1179,44 @@ struct BotChat: View {
         }
     }
 
+    private func runtimeBar(_ id: String, activity: RuntimeActivity, hasDetails: Bool) -> some View {
+        let label = activity.label(chinese: p.chinese)
+        return HStack(spacing: 8) {
+            if hasDetails {
+                runningBookmark(label: label)
+            } else {
+                Text(label).foregroundStyle(SkiffTheme.muted)
+            }
+            Spacer(minLength: 0)
+            Button { Task { await state.stopAll(sessionID: id) } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "stop.fill").font(.system(size: 9))
+                    Text(p.text("全部停止", "Stop all"))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(SkiffTheme.ink)
+            .disabled(state.stoppingSessions.contains(id) || state.busy)
+            .accessibilityIdentifier("skiff-stop-all")
+            .fixedSize()
+        }
+        .font(.system(size: 12, weight: .medium))
+        .frame(maxWidth: 740)
+    }
+
     private func runningBookmark(count: Int) -> some View {
+        runningBookmark(label: p.text("\(count) 项进行中", "\(count) running"))
+    }
+
+    private func runningBookmark(label: String) -> some View {
         let shape = Capsule()
         return Button { showingRunningConversations = true } label: {
             HStack(spacing: 6) {
                 SessionStatusRing(status: .running)
                     .accessibilityHidden(true)
-                Text(p.text("\(count) 项进行中", "\(count) running"))
+                Text(label).fixedSize(horizontal: false, vertical: true)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(SkiffTheme.runningBookmarkInk)
             }
@@ -2132,10 +2171,19 @@ struct SessionWorkerCard: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: node?.symbol ?? "desktopcomputer").font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-                if let node { Text(node.localizedDisplayName(chinese: p.chinese)).font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.muted).lineLimit(1) }
-                Text(task?.task ?? p.text("任务", "Task")).font(.system(size: 13.5, weight: .medium)).foregroundStyle(SkiffTheme.ink).lineLimit(1)
+                let device = node.map { Text($0.localizedDisplayName(chinese: p.chinese))
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(SkiffTheme.muted) }
+                let title = Text(task?.task ?? p.text("任务", "Task"))
+                    .font(.system(size: 13.5, weight: .medium)).foregroundStyle(SkiffTheme.ink)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { device; title }.fixedSize()
+                    VStack(alignment: .leading, spacing: 4) {
+                        device?.lineLimit(1)
+                        title.lineLimit(2)
+                    }
+                }
                 Spacer(minLength: 2)
-                TaskStatusBadge(status: worker.status)
+                TaskStatusBadge(status: worker.status).fixedSize()
                 if worker.executing {
                     Button { Task { _ = await state.cancelWorker(workerID: worker.id) } } label: {
                         Image(systemName: "xmark").font(.caption).foregroundStyle(SkiffTheme.muted)

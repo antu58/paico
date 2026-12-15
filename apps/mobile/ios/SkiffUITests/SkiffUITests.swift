@@ -2,6 +2,36 @@ import XCTest
 import UIKit
 
 final class SkiffUITests: XCTestCase {
+    @MainActor func testTimelineRuntimeAndMemory() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for (language, theme) in [("zh", "light"), ("en", "dark")] {
+            let zh = language == "zh"
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-timeline",
+                                   "--preview-" + language, "--preview-" + theme,
+                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
+            app.launch()
+            let row = app.buttons["skiff-sidebar-session-preview-timeline"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            row.tap()
+            let hint = app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch
+            XCTAssertTrue(hint.waitForExistence(timeout: 4))
+            XCTAssertTrue(hint.label.contains("14"))
+            let stop = app.buttons["skiff-stop-all"]
+            XCTAssertTrue(stop.isHittable)
+            screenshot("timeline-active-" + theme)
+            XCTAssertTrue(hint.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["skiff-stop-generation"].exists)
+            stop.tap()
+            XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["skiff-stop-generation"].exists)
+            XCTAssertFalse(app.buttons["skiff-worker-cancel-timeline-running"].exists)
+            screenshot("timeline-idle-" + theme)
+            app.terminate()
+        }
+    }
+
     @MainActor func testCodexSheetDismissesAfterForegroundReturn() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -4689,7 +4719,7 @@ final class MemorySaveHintUITests: XCTestCase {
 
             let savedHint = app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch
             XCTAssertTrue(savedHint.waitForExistence(timeout: 8))
-            XCTAssertTrue(savedHint.label.contains(zh ? "已保存记忆" : "Memory saved"))
+            XCTAssertTrue(savedHint.label.contains(zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"))
             XCTAssertTrue(savedHint.label.contains(zh ? "新增：周报偏好" : "Added: weekly report preference"))
             XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
             XCTAssertTrue(composerElement.isEnabled, "Composer must stay interactive when memory saved hint shows")

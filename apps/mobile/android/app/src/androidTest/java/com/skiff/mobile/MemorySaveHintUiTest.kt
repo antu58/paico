@@ -20,6 +20,50 @@ class MemorySaveHintUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun timelineAndStopAll() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val preview = PreviewEndpoint(english = false).apply { seedTimeline() }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
+        compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
+        for ((theme, appearance) in listOf("light" to Appearance.light, "dark" to Appearance.dark)) {
+            compose.runOnIdle {
+                model.changeLanguage(if (theme == "light") Language.zh else Language.en)
+                model.changeAppearance(appearance)
+                if (theme == "dark") preview.seedTimeline(english = true)
+                model.page = Page.Bots
+                model.openChat("secretary", "preview-timeline")
+            }
+            compose.waitUntil(10_000) {
+                model.viewedConversation == "preview-timeline" && !model.busy &&
+                    model.book.sessions.single { it.id == "preview-timeline" }.workers.any { it.active }
+            }
+            compose.onNodeWithTag("stop-all").assertIsDisplayed()
+            compose.runOnIdle {
+                repeat(14) { preview.emitMemorySaveStatus("preview-timeline", "saved", count = 1, summary = "已保存长期记忆") }
+            }
+            compose.onNodeWithText(model.t("已保存 14 条长期记忆", "14 long-term memories saved")).assertIsDisplayed()
+            captureUxScreenshot("timeline-active-$theme")
+            compose.waitUntil(5_000) { model.memorySaveHintFor("preview-timeline") == null }
+            if (theme == "light") {
+                compose.runOnIdle {
+                    preview.emitMemorySaveStatus("preview-timeline", "rejected", summary = "还没有收到设备的成功回执")
+                }
+                compose.onNodeWithText("长期记忆未写入：还没有收到设备的成功回执").assertIsDisplayed()
+                captureUxScreenshot("timeline-rejected-light")
+                compose.runOnIdle { preview.emitMemorySaveStatus("preview-timeline", "idle") }
+            }
+            compose.onNodeWithTag("stop-all").performClick()
+            compose.waitUntil(8_000) {
+                val chat = model.book.sessions.single { it.id == "preview-timeline" }
+                chat.runtimeActivity?.running == false && chat.workers.map { it.status } == listOf("succeeded", "canceled")
+            }
+            compose.onNodeWithTag("session-runtime").assertDoesNotExist()
+            compose.waitForIdle()
+            captureUxScreenshot("timeline-idle-$theme")
+        }
+    }
+
     @Test fun captureAndVerifyMemorySaveHintsInLightAndDark() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assertEquals(EXPECTED_UI_TEST_APP_ID, instrumentation.targetContext.packageName)
@@ -92,8 +136,8 @@ class MemorySaveHintUiTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("memory-save-hint").assertIsDisplayed()
-            compose.onNodeWithText("已保存记忆").assertIsDisplayed()
-            compose.onNodeWithContentDescription("已保存记忆：新增：长期规则；更正：旧偏好").assertIsDisplayed()
+            compose.onNodeWithText("已保存 2 条长期记忆").assertIsDisplayed()
+            compose.onNodeWithContentDescription("已保存 2 条长期记忆：新增：长期规则；更正：旧偏好").assertIsDisplayed()
             compose.onNodeWithTag("notification-pending-dot").assertDoesNotExist()
             shot(theme, "saved")
 
@@ -130,19 +174,19 @@ class MemorySaveHintUiTest {
         compose.waitUntil(10_000) { model.viewedConversation == "s-2" && !model.busy }
         compose.onNodeWithTag("memory-save-hint").assertDoesNotExist()
 
-        // Switch back to s-1 -> s-1's hint is still active until idle.
+        // Switching back must not resurrect an old status.
         compose.runOnIdle { model.openChat("bot-1", "s-1") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
-        compose.onNodeWithText("Saving memory…").assertIsDisplayed()
+        compose.onNodeWithTag("memory-save-hint").assertDoesNotExist()
 
         // Saved copy in English + idle cleanup
         compose.runOnIdle {
             preview.emitMemorySaveStatus("s-1", status = "saved", changed = true, count = 1, summary = "Long-term preference")
         }
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Memory saved").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("1 long-term memory saved").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription("Memory saved: Long-term preference").assertIsDisplayed()
+        compose.onNodeWithContentDescription("1 long-term memory saved: Long-term preference").assertIsDisplayed()
         compose.runOnIdle { preview.emitMemorySaveStatus("s-1", status = "idle", changed = false) }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("memory-save-hint").fetchSemanticsNodes().isEmpty()

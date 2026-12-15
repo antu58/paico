@@ -215,7 +215,7 @@ extension AppState {
         avatarPulses.removeAll()
         clearMemorySaveHints()
 
-        stoppingTurns.removeAll(); queueActions.removeAll(); sendingConversationCounts.removeAll()
+        stoppingTurns.removeAll(); stoppingSessions.removeAll(); queueActions.removeAll(); sendingConversationCounts.removeAll()
         recommendedSkills = []
         recommendedSkillsLoaded = false
         installingRecommendedSkillID = nil

@@ -162,6 +162,9 @@ extension PreviewRepository {
             state.workspace.tasks = [task]
             state.conversations.append(chat)
         }
+        if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-timeline") {
+            seedTimeline(state)
+        }
         if includeMemoryHint || ProcessInfo.processInfo.arguments.contains("--preview-memory-hint") { seedPreviewMemoryHints(state) }
         if includeGlobalSearch || ProcessInfo.processInfo.arguments.contains("--preview-global-search") { seedPreviewGlobalSearch(state) }
         if includeCollaborations || ProcessInfo.processInfo.arguments.contains("--preview-collaborations") { seedPreviewCollaborations(state) }
@@ -584,6 +587,39 @@ extension PreviewRepository {
         state.conversations.upsert(deleteSession)
         state.conversations.upsert(disableSession)
         state.conversations.upsert(expiredSession)
+    }
+
+    func seedTimeline(_ state: AppState) {
+        guard let bot = state.workspace.bots.first else { return }
+        let p = state.preferences
+        var chat = Conversation(id: "preview-timeline", botID: bot.id,
+                                title: p.text("任务进度", "Task progress"), status: "running", lastMessageAt: Conversation.now())
+        var request = ChatMessage(id: "request", user: true, content: p.text("整理会议纪要和项目进展。", "Summarize the meeting and project progress."))
+        request.turn_id = "dispatch"
+        chat.messages = [request]
+        for (status, task) in [("succeeded", p.text("整理会议纪要", "Meeting notes")),
+                               ("running", p.text("汇总项目进展", "Project progress"))] {
+            let id = "timeline-" + status
+            let worker = SessionWorker(id: id, status: status)
+            var card = ChatMessage(id: id, user: false, content: "")
+            card.activity_turn_id = request.turn_id
+            card.worker_ids = [id]; card.workers = [worker]
+            chat.messages.append(card)
+            chat.workers = (chat.workers ?? []) + [worker]
+            state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: task, status: status,
+                node_id: "preview-mac", engine: "codex", log_summary: "", session_id: chat.id))
+        }
+        var reply = ChatMessage(id: "summary", user: false, content: p.text("已交给设备分别整理。", "Both tasks are on the device."))
+        reply.reply_to_message_id = request.id; reply.turn_id = request.turn_id
+        chat.messages += [reply, ChatMessage(id: "receipt", user: false, content: p.text("会议纪要已整理好。", "The meeting notes are ready."))]
+        let start = Calendar.current.date(bySettingHour: 16, minute: 16, second: 0, of: Date()) ?? Date()
+        for (i, offset) in [0, 60, 180, 360, 409].enumerated() {
+            chat.messages[i].created_at = start.addingTimeInterval(Double(offset)).ISO8601Format()
+        }
+        chat.active_turn_id = "follow-up"
+        chat.runtime_activity = RuntimeActivity(running: true, active_turn: true, running_workers: 1,
+                                                active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
+        state.conversations.upsert(chat)
     }
 
     private func seedPreviewMemoryHints(_ state: AppState) {

@@ -102,14 +102,14 @@ extension AppState {
                           let messages = result.messages, !messages.isEmpty {
                     let replyID = messages.last(where: { !$0.user })?.id
                     for var item in messages {
-                        if let turn = item.turn_id, !item.user { liveChatStreams.retire(conversation, turn: turn) }
+                        if let turn = item.turn_id, item.completes(turn) { liveChatStreams.retire(conversation, turn: turn) }
                         if item.id == replyID {
                             if let card = result.question_card { item.question_card = card }
                             if let route = result.execution_route { item.execution_route = route }
                         }
                         conversations[current].messages.upsert(item)
                     }
-                    if let turn = messages.last(where: { !$0.user })?.turn_id, conversations[current].active_turn_id == turn {
+                    if let turn = conversations[current].active_turn_id, messages.contains(where: { $0.completes(turn) }) {
                         conversations[current].active_turn_id = nil
                         conversations[current].status = hasBackgroundWork(conversation) ? "running" : "idle"
                     }
@@ -260,17 +260,18 @@ extension AppState {
         workspace.collaborations.contains { $0.active && $0.affectsSession(sessionID) }
     }
 
-    func mergeSessionSummary(_ summary: Conversation, sessionID: String, observedTurn: String?) {
-        guard let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return }
+    @discardableResult
+    func mergeSessionSummary(_ summary: Conversation, sessionID: String, observedTurn: String?) -> Bool {
+        guard let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return false }
         // The acceptance response can lag behind a subsequently committed SSE
         // snapshot. Do not overwrite a newer observed turn or its history.
         let local = conversations[i]
-        if Conversation.parseDate(local.updated_at) > Conversation.parseDate(summary.updated_at) { return }
+        if Conversation.parseDate(local.updated_at) > Conversation.parseDate(summary.updated_at) { return false }
         let previousTurn = local.active_turn_id
         // A later SSE start is already visible even if its workspace delta has
         // not yet updated the summary timestamp.
-        if let previousTurn, previousTurn != observedTurn && previousTurn != summary.active_turn_id { return }
-        if let responseTurn = summary.active_turn_id, liveChatStreams.isFinished(sessionID, turn: responseTurn) { return }
+        if let previousTurn, previousTurn != observedTurn && previousTurn != summary.active_turn_id { return false }
+        if let responseTurn = summary.active_turn_id, liveChatStreams.isFinished(sessionID, turn: responseTurn) { return false }
         var next = summary
         next.messages = local.messages
         // Admission can arrive from a prior engine after a settings receipt.
@@ -282,6 +283,7 @@ extension AppState {
         next.draft_attachments = local.draft_attachments
         if let previousTurn, previousTurn != next.active_turn_id { liveChatStreams.retire(sessionID, turn: previousTurn) }
         conversations[i] = next
+        return true
     }
 
     func mergeAdmission(_ result: ChatResponse, sessionID: String, observedTurn: String?) {
@@ -309,6 +311,15 @@ extension AppState {
         let observedTurn = conversations.first { $0.id == sessionID }?.active_turn_id
         await perform(chatSession: sessionID, concurrentChat: true) {
             try await endpoint.interrupt(self, sessionID: sessionID, messageID: messageID, observedTurn: observedTurn)
+        }
+    }
+
+    func stopAll(sessionID: String) async {
+        guard chatConversation(sessionID)?.runtime_activity?.running == true,
+              stoppingSessions.insert(sessionID).inserted else { return }
+        defer { stoppingSessions.remove(sessionID) }
+        await perform(chatSession: sessionID, concurrentChat: true) {
+            try await endpoint.stopAll(self, sessionID: sessionID)
         }
     }
 

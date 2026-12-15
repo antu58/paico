@@ -146,8 +146,9 @@ struct WorkspaceEvent: Decodable, Equatable {
         var changed: Bool?
         var count: Int?
         var summary: String?
+        var runtime_activity: RuntimeActivity?
 
-        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, summary }
+        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, changed, count, summary, runtime_activity }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             task_id = try? c.decodeIfPresent(String.self, forKey: .task_id)
@@ -166,6 +167,7 @@ struct WorkspaceEvent: Decodable, Equatable {
             changed = try? c.decodeIfPresent(Bool.self, forKey: .changed)
             count = try? c.decodeIfPresent(Int.self, forKey: .count)
             summary = try? c.decodeIfPresent(String.self, forKey: .summary)
+            runtime_activity = try? c.decodeIfPresent(RuntimeActivity.self, forKey: .runtime_activity)
             if c.contains(.kind) {
                 if c.contains(.status) { notification = try? UserNotification(from: decoder) }
                 else { toast = try? OperationToast(from: decoder) }
@@ -191,16 +193,36 @@ struct WorkspaceEvent: Decodable, Equatable {
 /// `memory.save.status` events. Never persisted or mirrored to notifications.
 enum MemorySaveHint: Equatable {
     case saving
-    case saved(summary: String?)
+    case saved(summary: String?, count: Int? = nil)
+    case noop(String?)
+    case rejected(String?)
 
-    var isSaving: Bool {
-        if case .saving = self { return true }
+    var isSaving: Bool { self == .saving }
+    var isSaved: Bool {
+        if case .saved = self { return true }
         return false
     }
 
-    var summary: String? {
-        if case .saved(let summary) = self { return summary }
-        return nil
+    func label(chinese: Bool, accessible: Bool = false) -> String {
+        switch self {
+        case .saving: return chinese ? "正在保存记忆…" : "Saving memory…"
+        case .noop(let summary): return chinese ? summary ?? "长期记忆未变化" : "No memory changes"
+        case .rejected(let summary):
+            return chinese ? "长期记忆未写入" + (summary.map { "：" + $0 } ?? "") : "Memory not saved. Check the save conditions."
+        case .saved(let summary, let count):
+            let n = count ?? 1
+            let label: String
+            switch summary {
+            case "已移除长期记忆": label = chinese ? "已移除长期记忆" : "Memory removed"
+            case "已更新长期记忆": label = chinese ? "已更新长期记忆" : "Memory updated"
+            default: label = chinese ? "已保存 \(n) 条长期记忆" : "\(n) long-term \(n == 1 ? "memory" : "memories") saved"
+            }
+            if accessible, let summary, !label.contains(summary),
+               chinese || summary.range(of: "[一-鿿]", options: .regularExpression) == nil {
+                return label + (chinese ? "：" : ": ") + summary
+            }
+            return label
+        }
     }
 }
 
@@ -217,6 +239,7 @@ struct LiveChatStreams: Equatable {
     struct Entry: Equatable {
         var stream: LiveChatStream
         var ended = false
+        var messageID: String?
         var pending: [Int: String] = [:]
         var needsRecovery: Bool { !pending.isEmpty }
     }
@@ -252,6 +275,7 @@ struct LiveChatStreams: Equatable {
         case "chat.stream.end":
             guard seq >= next.stream.seq else { return false }
             next.ended = true
+            next.messageID = p.message_id
         default: return false
         }
         drain(&next)
@@ -293,7 +317,7 @@ struct LiveChatStreams: Equatable {
         for (id, entry) in entries {
             let turn = entry.stream.turn_id
             let session = sessions.first { $0.id == id }
-            let persisted = session?.messages.contains { !$0.user && !$0.isApproval && $0.turn_id == turn } == true
+            let persisted = session?.messages.persistedTurn(turn, messageID: entry.messageID) == true
             // A durable session whose active turn is gone also fences a
             // missed end frame. Only use this check for turns observed before
             // the request and sessions actually refreshed by it.
@@ -404,7 +428,7 @@ struct NotificationStream {
                                   let id = frame.id, id == event.event_id,
                                   !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
                                   seen.insert(id).inserted {
-                            lastEventID = id // Arrival order, not a numeric high-water mark.
+                            if event.type != "memory.save.status" { lastEventID = id }
                             order.append(id)
                             if order.count > 2048 { seen.remove(order.removeFirst()) }
                             await signal(.changed(event))

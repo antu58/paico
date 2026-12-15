@@ -13,6 +13,21 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class MemorySaveStatusTest {
+    @Test fun burstMergesMatchingSuccessesOnlyAndKeepsReasonsTransient() = runBlocking {
+        val tracker = MemorySaveStatusTracker(this) {}
+        repeat(14) { tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "已保存长期记忆")) }
+        assertEquals("已保存 14 条长期记忆", tracker.current["s"]?.label(false))
+        tracker.accept(memorySaveStatusEvent("s", "saved", count = 1, summary = "已更新长期记忆"))
+        assertEquals(1, tracker.current["s"]?.count)
+        assertEquals("Memory updated", tracker.current["s"]?.label(true))
+        tracker.accept(memorySaveStatusEvent("s", "noop", summary = "内容相同"))
+        assertEquals("内容相同", tracker.current["s"]?.label(false))
+        tracker.accept(memorySaveStatusEvent("s", "rejected", summary = "等待结果"))
+        assertEquals("长期记忆未写入：等待结果", tracker.current["s"]?.label(false))
+        tracker.clearSession("s")
+        assertTrue(tracker.current.isEmpty())
+    }
+
 
     @Test fun savingThenSavedAutoClearsAndRetainsAccessibilitySummary() = runBlocking {
         assertEquals(90_000L, MemorySaveStatusTracker.SAVING_FALLBACK_MILLIS)
@@ -52,10 +67,10 @@ class MemorySaveStatusTest {
         assertNotNull(saved)
         assertEquals(MemorySavePhase.Saved, saved!!.phase)
         assertEquals(2, saved.count)
-        assertEquals("已保存记忆", saved.label(false))
-        assertEquals("Memory saved", saved.label(true))
-        assertEquals("已保存记忆：新增：长期规则；更正：旧偏好", saved.accessibilityLabel(false))
-        assertEquals("Memory saved: 新增：长期规则；更正：旧偏好", saved.accessibilityLabel(true))
+        assertEquals("已保存 2 条长期记忆", saved.label(false))
+        assertEquals("2 long-term memories saved", saved.label(true))
+        assertEquals("已保存 2 条长期记忆：新增：长期规则；更正：旧偏好", saved.accessibilityLabel(false))
+        assertEquals("2 long-term memories saved", saved.accessibilityLabel(true))
 
         delay(220L)
         assertTrue(state.isEmpty())

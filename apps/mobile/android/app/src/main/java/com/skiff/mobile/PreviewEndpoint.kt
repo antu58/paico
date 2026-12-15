@@ -629,7 +629,15 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         return copy(question_card = question_card?.copy(task_id = task, activity_id = id),
             execution_route = execution_route?.copy(task_id = task, activity_id = id))
     }
-    private fun sessionWire(session: Conversation) = session.copy(draft_attachments = drafts(session.id),
+    private fun Conversation.projectRuntime(): Conversation {
+        val previous = runtimeActivity ?: return this
+        val queued = messages.count { it.role == "user" && it.status == "queued" }
+        val active = workers.count { it.active }
+        val running = activeTurnId != null || active > 0 || queued > 0 || previous.active_collaborations > 0 || previous.pending_receipts > 0
+        return copy(status = if (running) "running" else "idle", runtimeActivity = previous.copy(
+            running = running, active_turn = activeTurnId != null, queued_messages = queued, running_workers = active))
+    }
+    private fun sessionWire(session: Conversation) = session.projectRuntime().copy(draft_attachments = drafts(session.id),
         messages = session.messages.map { it.previewBinding() }).wire()
     private val previewChatEngine get() = cloud?.catalog()?.setup?.chat?.engine ?: "codex"
     private fun chatCodexProbe() = AgentProbe("codex", true, true, models = listOf(
@@ -987,8 +995,33 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun updatePreviewSession(session: Conversation) {
         conversations = conversations.copy(sessions = conversations.sessions.map { if (it.id == session.id) session else it })
     }
+    internal fun seedTimeline(english: Boolean = this.english) {
+        fun t(zh: String, en: String) = if (english) en else zh
+        val id = "preview-timeline"
+        val session = Conversation(id, "secretary", lastMessageAt = Instant.now().toString())
+        val start = java.time.ZonedDateTime.now().withHour(16).withMinute(16).withSecond(0).withNano(0).toInstant()
+        val workers = listOf(SessionWorker("timeline-succeeded", "succeeded"), SessionWorker("timeline-running", "running"))
+        val titles = listOf(t("整理会议纪要", "Meeting notes"), t("汇总项目进展", "Project progress"))
+        list("workers").removeAll { it.str("id").startsWith("timeline-") }
+        workers.forEachIndexed { index, row ->
+            seed("workers", Worker(row.id, session.botId, titles[index], row.status, "demo-mac", "codex", session_id = id))
+        }
+        val rows = listOf(
+            Message("user", t("整理会议纪要和项目进展。", "Summarize the meeting and project progress."), "request", turnId = "dispatch"),
+            Message("assistant", "", "notes", workers = listOf(workers[0]), activityTurnId = "dispatch"),
+            Message("assistant", "", "progress", workers = listOf(workers[1]), activityTurnId = "dispatch"),
+            Message("assistant", t("已交给设备分别整理。", "Both tasks are on the device."), "summary", turnId = "dispatch", replyToMessageId = "request"),
+            Message("assistant", t("会议纪要已整理好。", "The meeting notes are ready."), "receipt")
+        ).zip(listOf(0L, 60L, 180L, 360L, 409L)) { row, offset -> row.copy(createdAt = start.plusSeconds(offset).toString()) }
+        val chat = session.copy(messages = rows, title = t("任务进度", "Task progress"), workers = workers,
+            status = "running", activeTurnId = "follow-up", runtimeActivity = RuntimeActivity(true, true, 1, 0, 0, 0))
+        conversations = conversations.copy(sessions = conversations.sessions.filterNot { it.id == id } + chat)
+        changed(id)
+    }
+
     private fun changed(id: String) {
-        chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "session.updated", id, json(), "session"))
+        val activity = conversations.sessions.firstOrNull { it.id == id }?.projectRuntime()?.runtimeActivity
+        chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "session.updated", id, json("runtime_activity" to activity), "session"))
     }
     /** Lightweight fixture hook for verifying transient memory save hints without affecting normal preview sessions. */
     internal fun emitMemorySaveStatus(
@@ -1494,9 +1527,30 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     val session = previewSession(id)
                     val turn = session.activeTurnId?.takeIf { input.str("turn_id").isBlank() || it == input.str("turn_id") }
                     val stoppedId = turn?.let { finishPreviewTurn(id, it, stopped = true) }.orEmpty()
-                    if (turn != null) advancePreviewQueue(id)
+                    val all = input.str("scope") == "all" && (input.str("turn_id").isBlank() || turn != null)
+                    val queued = session.messages.filter { all && it.role == "user" && it.status == "queued" }
+                    val workers = list("workers").filter { all && it.str("session_id") == id &&
+                        SessionWorker(it.str("id"), it.str("status")).active }
+                    if (all) {
+                        workers.forEach { cancelWorker(it.str("id")) }
+                        queued.forEach { row ->
+                            queuedReplies.remove(row.id)
+                            row.attachments.forEach { attachments.remove(it.id) }
+                        }
+                        refreshStorage()
+                        val current = previewSession(id)
+                        updatePreviewSession(current.copy(messages = current.messages.filterNot { it in queued },
+                            activeTurnId = null, status = "idle", runtimeActivity = RuntimeActivity(false, false, 0, 0, 0, 0)))
+                        changed(id)
+                    } else if (turn != null) {
+                        if (previewSession(id).activeTurnId == turn) {
+                            updatePreviewSession(session.copy(activeTurnId = null))
+                            changed(id)
+                        }
+                        advancePreviewQueue(id)
+                    }
                     return json("session" to sessionWire(previewSession(id)), "stopped_turn_id" to turn.orEmpty(),
-                        "interrupted_message_id" to stoppedId, "canceled_queued" to 0)
+                        "interrupted_message_id" to stoppedId, "canceled_queued" to queued.size, "canceled_workers" to workers.size)
                 }
                 if (sub == "queue") {
                     val session = previewSession(id)

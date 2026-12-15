@@ -614,6 +614,39 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.reload(sessionIDs: [sessionID])
     }
 
+    func stopAll(_ state: AppState, sessionID: String) async throws {
+        let account = state.transportAccount?.user_id
+        let turn = state.chatConversation(sessionID)?.active_turn_id
+        do {
+            let result: StopChatResponse = try await state.repository.write(
+                state.sessionPath(sessionID, suffix: "/stop"), "POST", ["scope": "all"])
+            guard account == state.transportAccount?.user_id, state.endpoint === self,
+                  result.session.id == sessionID else { return }
+            let accepted = state.mergeSessionSummary(result.session, sessionID: sessionID, observedTurn: turn)
+            // The stop receipt has worker summaries, not message history. Apply
+            // terminal rows immediately; the targeted read supplies partial text.
+            if accepted, result.session.runtime_activity?.running == false,
+               let i = state.conversations.firstIndex(where: { $0.id == sessionID }) {
+                let workers = Dictionary((result.session.workers ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+                state.conversations[i].messages.removeAll { $0.user && $0.status == "queued" }
+                for m in state.conversations[i].messages.indices {
+                    let old = state.conversations[i].messages[m].workers
+                    state.conversations[i].messages[m].workers = old?.map { workers[$0.id] ?? $0 }
+                }
+                for w in state.workspace.workers.indices {
+                    if let row = workers[state.workspace.workers[w].id] { state.workspace.workers[w].status = row.status }
+                }
+                if !result.stopped_turn_id.isEmpty {
+                    state.liveChatStreams.retire(sessionID, turn: result.stopped_turn_id)
+                }
+            }
+        } catch {
+            if account == state.transportAccount?.user_id { try? await state.reload(sessionIDs: [sessionID]) }
+            throw error
+        }
+        try await state.reload(sessionIDs: [sessionID])
+    }
+
     func stop(_ state: AppState, sessionID: String, turnID: String) async throws {
         let result: StopChatResponse = try await state.repository.write(state.sessionPath(sessionID, suffix: "/stop"), "POST", ["turn_id": turnID])
         if result.stopped_turn_id == turnID, result.interrupted_message_id.isEmpty { state.liveChatStreams.retire(sessionID, turn: turnID) }
@@ -628,7 +661,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         do {
             let result: ChatResponse = try await state.repository.write(state.sessionPath(sessionID, suffix: "/retry"), "POST", ["message_id": messageID])
             for item in result.messages ?? [] where !item.user {
-                if let turn = item.turn_id { state.liveChatStreams.retire(sessionID, turn: turn) }
+                if let turn = item.turn_id, item.completes(turn) { state.liveChatStreams.retire(sessionID, turn: turn) }
             }
             if let current = state.conversations.firstIndex(where: { $0.id == sessionID }) {
                 var sent = previous; sent.status = "sent"; sent.error = nil

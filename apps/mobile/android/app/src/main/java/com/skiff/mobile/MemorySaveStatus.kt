@@ -7,7 +7,9 @@ import kotlinx.coroutines.launch
 
 internal enum class MemorySavePhase {
     Saving,
-    Saved
+    Saved,
+    Noop,
+    Rejected
 }
 
 internal data class MemorySaveHint(
@@ -19,13 +21,24 @@ internal data class MemorySaveHint(
 ) {
     fun label(english: Boolean): String = when (phase) {
         MemorySavePhase.Saving -> if (english) "Saving memory…" else "正在保存记忆…"
-        MemorySavePhase.Saved -> if (english) "Memory saved" else "已保存记忆"
+        MemorySavePhase.Noop -> if (english) "No memory changes" else summary.ifBlank { "长期记忆未变化" }
+        MemorySavePhase.Rejected -> if (english) "Memory not saved. Check the save conditions."
+            else "长期记忆未写入" + if (summary.isNotEmpty()) "：$summary" else ""
+        MemorySavePhase.Saved -> when (summary) {
+            "已移除长期记忆" -> if (english) "Memory removed" else "已移除长期记忆"
+            "已更新长期记忆" -> if (english) "Memory updated" else "已更新长期记忆"
+            else -> {
+                val n = count.coerceAtLeast(1)
+                if (english) "$n long-term ${if (n == 1) "memory" else "memories"} saved" else "已保存 $n 条长期记忆"
+            }
+        }
     }
 
     fun accessibilityLabel(english: Boolean): String {
         val base = label(english)
         val detail = summary.trim()
-        return if (phase == MemorySavePhase.Saved && detail.isNotEmpty()) {
+        return if (phase == MemorySavePhase.Saved && detail.isNotEmpty() && detail !in base &&
+            (!english || detail.none { it in '一'..'鿿' })) {
             if (english) "$base: $detail" else "$base：$detail"
         } else {
             base
@@ -62,7 +75,7 @@ internal fun parseMemorySaveEvent(event: WorkspaceEvent): MemorySaveUpdate? {
         ?.asBoolean == true
     val count = payload.get("count")
         ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
-        ?.asInt?.coerceAtLeast(0) ?: 0
+        ?.asString?.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val summary = payload.str("summary").trim()
 
     return when (status) {
@@ -86,6 +99,8 @@ internal fun parseMemorySaveEvent(event: WorkspaceEvent): MemorySaveUpdate? {
         } else {
             MemorySaveUpdate.Clear(sessionId)
         }
+        "noop", "rejected" -> MemorySaveUpdate.Show(MemorySaveHint(sessionId, botId,
+            if (status == "noop") MemorySavePhase.Noop else MemorySavePhase.Rejected, summary = summary))
         "idle" -> MemorySaveUpdate.Clear(sessionId)
         else -> null
     }
@@ -154,7 +169,7 @@ internal class MemorySaveStatusTracker(
         val normalized = hint.copy(sessionId = sessionId)
         val timeoutMillis = autoClearMillis ?: when (normalized.phase) {
             MemorySavePhase.Saving -> savingFallbackMillis
-            MemorySavePhase.Saved -> savedAutoClearMillis
+            else -> savedAutoClearMillis
         }
         val snapshot: Map<String, MemorySaveHint>
         val generation: Long
@@ -162,7 +177,11 @@ internal class MemorySaveStatusTracker(
             timers.remove(sessionId)?.cancel()
             generation = ++nextGeneration
             generations[sessionId] = generation
-            hints[sessionId] = normalized
+            val last = hints[sessionId]
+            hints[sessionId] = if (last?.phase == MemorySavePhase.Saved && normalized.phase == last.phase &&
+                last.summary == normalized.summary && last.count > 0 && normalized.count in 1..(Int.MAX_VALUE - last.count)) {
+                normalized.copy(count = last.count + normalized.count)
+            } else normalized
             snapshot = hints.toMap()
         }
         onStateChanged(snapshot)

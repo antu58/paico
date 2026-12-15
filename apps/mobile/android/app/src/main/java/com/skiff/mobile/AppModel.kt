@@ -785,6 +785,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private val memorySaveTracker = MemorySaveStatusTracker(viewModelScope) { memorySaveHints = it }
     internal fun memorySaveHintFor(sessionId: String): MemorySaveHint? = memorySaveHints[sessionId]
     internal fun receiveMemorySaveStatus(event: WorkspaceEvent) {
+        val id = event.payload.str("session_id").trim().ifBlank { event.resourceId }
+        val bot = event.payload.str("bot_id").trim()
+        val row = book.sessions.firstOrNull { it.id == id }
+        if (row != null && bot.isNotEmpty() && row.botId != bot) return
         memorySaveTracker.accept(event)
     }
     internal fun clearMemorySaveHints() {
@@ -990,6 +994,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
             fixture.enableLiveChat(viewModelScope) { event ->
                 if (repository === repo) {
+                    receiveRuntimeActivity(event)
                     when {
                         event.type.startsWith("chat.stream.") -> receiveLiveStream(event)
                         event.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
@@ -1153,7 +1158,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (current()) {
                         if (event == null || (event.type == "node.updated" && event.resourceId == "cloud")) cloudRefresh++
                         if (event == null) clearMemorySaveHints()
-                        event?.let(::receiveNotification)
+                        if (event?.type != MEMORY_SAVE_EVENT_TYPE) event?.let(::receiveNotification)
+                        event?.let(::receiveRuntimeActivity)
                         when {
                             event?.type?.startsWith("chat.stream.") == true -> receiveLiveStream(event)
                             event?.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
@@ -1195,7 +1201,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun receiveLiveStream(event: WorkspaceEvent) {
         val id = event.resourceId
         val turn = event.payload.str("turn_id")
-        if (book.sessions.find { it.id == id }?.messages?.any { it.role == "assistant" && !it.isApproval && it.turnId == turn } == true) return
+        val messageId = event.payload.str("message_id").ifBlank { null }
+        if (book.sessions.find { it.id == id }?.messages?.persistedTurn(turn, messageId) == true) {
+            if (liveChatStreams.entries[id]?.stream?.turnId == turn) liveChatStreams = liveChatStreams.retire(id)
+            return
+        }
         val previous = liveChatStreams.entries[id]
         val hadStream = previous != null
         val updated = liveChatStreams.accept(event)
@@ -1320,7 +1330,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 AvatarTurnFeedback(previous)
             else prior ?: previous?.let(::AvatarTurnFeedback)
             if (pulse != null && pulse.terminal == null) {
-                val reply = session.messages.firstOrNull { it.role == "assistant" && !it.isApproval && it.turnId == pulse.turnId }
+                val reply = session.messages.firstOrNull { it.completes(pulse.turnId) }
                 if (reply != null) {
                     val status = if (reply.interrupted || reply.status in setOf("failed", "canceled", "cancelled") ||
                         reply.error.isNotBlank()) "canceled" else "completed"
@@ -1331,6 +1341,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removedSessions.forEach { feedback.remove(it) }
         avatarFeedback = feedback
         removedSessions.forEach(::clearSessionAttachments)
+        removedSessions.forEach(memorySaveTracker::clearSession)
+        projectedSessions.filter { it.deletingAt.isNotBlank() }.forEach { memorySaveTracker.clearSession(it.id) }
+        if (!sameAccount) clearMemorySaveHints()
         val previousUserId = workspace.account?.user_id
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
@@ -1508,6 +1521,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
         if (composerFocusRequest?.target != next) composerFocusRequest = null
         if (next != selection) {
+            memorySaveTracker.clearSession(selection.conversation)
             leaveComposer()
             invalidateChatUpload()
         }
@@ -1567,7 +1581,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         outgoingChatTransfers.values.toList().forEach(Job::cancel)
     }
     fun viewConversation(id: String) {
-        if (id != viewedConversation && viewedConversation.isNotEmpty()) invalidateChatUpload()
+        if (id != viewedConversation && viewedConversation.isNotEmpty()) {
+            memorySaveTracker.clearSession(viewedConversation)
+            invalidateChatUpload()
+        }
         viewedConversation = id
         pendingConversationView = id.isNotBlank()
         loadViewedConversation()
@@ -2560,6 +2577,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (current.messages.any { it.id == message.id }) return@withLock
         val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
         val next = current.copy(
+            runtimeActivity = if (projection != null) projection.runtimeActivity else current.runtimeActivity,
             messages = current.messages + message,
             activeTurnId = liveTurn ?: if (projection != null) projection.activeTurnId else current.activeTurnId,
             status = if (liveTurn != null) "running" else projection?.status ?: current.status,
@@ -2712,9 +2730,56 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
+    private fun receiveRuntimeActivity(event: WorkspaceEvent) {
+        val activity = event.runtimeActivity ?: return
+        book = book.copy(sessions = book.sessions.map {
+            if (it.id == event.resourceId) it.copy(runtimeActivity = activity) else it
+        })
+    }
+
+    // The server returns a summary, not a transcript. Preserve history while
+    // the targeted read installs interrupted text, and fence a newer turn.
+    private suspend fun mergeStop(repo: Repository, observed: Conversation, summary: Conversation, all: Boolean) =
+        snapshotLock.withLock {
+            val id = observed.id
+            if (repository !== repo || summary.id != id || observed.botId != summary.botId) return@withLock
+            val current = book.sessions.firstOrNull { it.id == id } ?: return@withLock
+            val live = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
+            if (live != null && live != observed.activeTurnId) return@withLock
+            if (current.activeTurnId != null && current.activeTurnId != observed.activeTurnId) return@withLock
+            if (runCatching { java.time.Instant.parse(current.updatedAt) > java.time.Instant.parse(summary.updatedAt) }
+                    .getOrDefault(false)) return@withLock
+            if (summary.activeTurnId == null) liveChatStreams = liveChatStreams.retire(id)
+            val stopped = all && summary.runtimeActivity?.running == false
+            if (stopped) {
+                val rows = summary.workers.associateBy { it.id }
+                workspace = workspace.copy(workers = workspace.workers.map { worker ->
+                    rows[worker.id]?.let { worker.copy(status = it.status, log_summary = it.summary) } ?: worker
+                })
+            }
+            val messages = summary.messages.ifEmpty {
+                current.messages.filterNot { stopped && it.role == "user" && it.status == "queued" }
+            }
+            book = book.copy(sessions = book.sessions.map {
+                if (it.id == id) summary.copy(messages = messages) else it
+            })
+        }
+
+    fun stopAll(sessionId: String) {
+        val observed = book.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (observed.runtimeActivity?.running != true) return
+        chatControl(sessionId, "all:$sessionId") { repo ->
+            mergeStop(repo, observed, repo.stopAll(sessionId), all = true)
+        }
+    }
+
     fun stopChat(sessionId: String, turnId: String) {
-        if (turnId.isBlank()) return
-        chatControl(sessionId, "stop:$turnId") { it.stopChat(sessionId, turnId) }
+        val observed = book.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (turnId.isBlank() || observed.activeTurnId != turnId) return
+        chatControl(sessionId, "stop:$turnId") { repo ->
+            val summary = repo.stopChat(sessionId, turnId).obj("session") ?: return@chatControl
+            mergeStop(repo, observed, Conversation.from(summary), all = false)
+        }
     }
     fun cancelQueuedMessage(sessionId: String, messageId: String) =
         chatControl(sessionId, messageId) { repo -> repo.cancelQueuedMessage(sessionId, messageId) }

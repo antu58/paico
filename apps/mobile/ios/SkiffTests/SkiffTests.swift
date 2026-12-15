@@ -8060,6 +8060,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         initial.turn_id = "old-turn"; initial.status = "sending"
         let worker = SessionWorker(id: "device-task", status: "running", summary: nil, error: nil, updated_at: Conversation.now())
         server.messages = [initial]; server.workers = [worker]
+        var allRequests = 0
         let lock = NSLock()
         var deletes = 0
         func raw<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
@@ -8125,8 +8126,22 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     return (202, try accept(server.messages[i], queued: false))
                 case "/api/v1/sessions/s/stop":
                     let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
+                    if fields["scope"] != nil {
+                        XCTAssertEqual(request.httpMethod, "POST")
+                        XCTAssertEqual(fields as? [String: String], ["scope": "all"])
+                        allRequests += 1
+                        server.status = "idle"
+                        server.runtime_activity = .init(running: false, active_turn: false, running_workers: 0,
+                                                        active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
+                        server.workers?[0].status = "canceled"
+                        var summary = server; summary.messages = []
+                        return (200, MockProtocol.json(["session": try raw(summary), "stopped_turn_id": "",
+                            "interrupted_message_id": "", "canceled_queued": 0, "canceled_workers": 1]))
+                    }
                     XCTAssertEqual(fields["turn_id"] as? String, "new-turn")
                     stopFixture("new-turn")
+                    server.runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
+                                                    active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
                     var summary = server; summary.messages = []
                     return (200, MockProtocol.json(["session": try raw(summary), "stopped_turn_id": "new-turn",
                         "interrupted_message_id": "stopped-new-turn", "canceled_queued": 0]))
@@ -8141,6 +8156,8 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         await app.restore()
         func session() throws -> Conversation { try XCTUnwrap(app.conversations.first { $0.id == "s" }) }
         XCTAssertTrue(try session().foregroundBusy)
+        await app.stopAll(sessionID: "s")
+        XCTAssertEqual(allRequests, 0)
         for text in ["cancel", "claimed", "promote"] {
             app.setDraftText(text, sessionID: "s")
             let admitted = await app.send(bot: bot, conversation: "s", message: text, dispatch: false, agent: nil)
@@ -8167,6 +8184,12 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(try session().foregroundBusy)
         XCTAssertTrue(try session().activeWorkers)
         XCTAssertTrue(try session().messages.contains { $0.id == "stopped-new-turn" && $0.interrupted == true })
+        XCTAssertEqual(try session().runtime_activity?.running_workers, 1)
+        await app.stopAll(sessionID: "s")
+        await app.stopAll(sessionID: "s")
+        XCTAssertEqual(allRequests, 1)
+        XCTAssertEqual(try session().runtime_activity?.running, false)
+        XCTAssertEqual(try session().workers?.first?.status, "canceled")
         app.setDraftText("Stopped already", sessionID: "s")
         let stopped = await app.send(bot: bot, conversation: "s", message: "Stopped already", dispatch: false, agent: nil)
         XCTAssertTrue(stopped)
@@ -8178,6 +8201,49 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(oldBusy)
         XCTAssertEqual(app.unsentMessages["s"], "Older gateway")
         XCTAssertNil(app.error)
+    }
+
+    func testRuntimeActivitySessionEventAndLegacySession() throws {
+        let payload: [String: Any] = ["running": true, "active_turn": true, "running_workers": 2,
+                                     "active_collaborations": 1, "pending_receipts": 3, "queued_messages": 4]
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "15", "user_id": "account", "type": "session.updated", "resource_type": "session",
+            "resource_id": "s", "occurred_at": "2026-12-12T16:17:00Z", "payload": ["runtime_activity": payload]
+        ]))
+        let expected = RuntimeActivity(running: true, active_turn: true, running_workers: 2, active_collaborations: 1,
+                                       pending_receipts: 3, queued_messages: 4)
+        XCTAssertEqual(event.payload.runtime_activity, expected)
+        XCTAssertEqual(expected.label(chinese: true), "派派回复中 · 2 个设备任务运行中 · 协作处理中 · 待处理回执 · 消息排队中")
+        let legacy = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(["id": "s", "bot_id": "b", "status": "running"]))
+        XCTAssertNil(legacy.runtime_activity)
+    }
+
+    func testChronologicalWorkerCardsAndCrossedQueues() throws {
+        func row(_ id: String, _ clock: String, user: Bool = false) -> ChatMessage {
+            var row = ChatMessage(id: id, user: user, content: id)
+            row.created_at = "2026-12-12T" + clock
+            return row
+        }
+        var chat = Conversation(botID: "b")
+        var user = row("u", "16:16:00Z", user: true); user.turn_id = "a"
+        var first = row("w1", "16:17:00Z"); first.worker_ids = ["1"]
+        var second = row("w2", "16:19:00Z"); second.worker_ids = ["2"]; second.activity_turn_id = "a"
+        var reply = row("r", "16:22:00Z"); reply.reply_to_message_id = user.id
+        let receipt = row("receipt", "16:22:49Z")
+        chat.messages = [reply, second, receipt, first, user, second]
+        let decoded = try JSONDecoder().decode(Conversation.self, from: JSONEncoder().encode(chat))
+        XCTAssertEqual(decoded.messagesWithLiveReply(nil).map(\.id), ["u", "w1", "w2", "r", "receipt"])
+        XCTAssertEqual(decoded.messages[1].activity_turn_id, "a")
+        var q1 = row("q1", "16:16:01Z", user: true); q1.turn_id = "b"
+        let q2 = row("q2", "16:16:02Z", user: true)
+        var b = row("b", "16:23:00Z"); b.turn_id = "b"
+        chat.messages += [q1, q2, b]
+        XCTAssertEqual(chat.messagesWithLiveReply(nil).map(\.id), ["u", "w1", "w2", "r", "q1", "b", "q2", "receipt"])
+        chat.messages = [user, q1, q2, first, second, receipt]
+        reply.turn_id = "a"; reply.reply_to_message_id = nil
+        XCTAssertEqual(chat.messagesWithLiveReply(reply).map(\.id), ["u", "w1", "w2", "r", "q1", "q2", "receipt"])
+        chat.messages = [row("z", "16:16:00.123457Z"), row("a", "17:16:00.123457+01:00"), row("b", "16:16:00.123456Z")]
+        XCTAssertEqual(chat.messagesWithLiveReply(nil).map(\.id), ["b", "z", "a"])
     }
 
     func testQueuedTimelineAssociatesStoppedAndLiveReplyWithActualParent() {
@@ -8198,6 +8264,10 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         durable.turn_id = "new"; durable.reply_to_message_id = second.id
         session.messages.append(durable)
         XCTAssertEqual(session.messagesWithLiveReply(live).map(\.id), ["first", "stopped", "second", "durable", "queued"])
+        session.messages[4].turn_id = nil
+        XCTAssertEqual(session.messagesWithLiveReply(live).map(\.id), ["first", "stopped", "second", "durable", "queued"])
+        session.messages[4].reply_to_message_id = nil
+        XCTAssertTrue(session.messages.persistedTurn("new", messageID: "durable"))
     }
 
     func testReplacementStreamStartBeforeCanceledEndDoesNotRemoveSuccessor() throws {
@@ -9674,6 +9744,32 @@ final class MemorySaveHintTests: XCTestCase {
         ]))
     }
 
+    @MainActor func testMemoryBurstReasonsAndSessionSwitch() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults),
+                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
+                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
+        app.activeConversation = "session-a"
+        for n in 1...14 {
+            await app.receiveWorkspaceEvent(try makeEvent(id: String(n), payload: [
+                "session_id": "session-a", "status": "saved", "changed": true, "count": 1, "summary": "已保存长期记忆"
+            ]))
+        }
+        XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), "已保存 14 条长期记忆")
+        XCTAssertNil(app.lastNotificationEventID)
+        await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
+                                                               "changed": true, "count": 1, "summary": "已更新长期记忆"]))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "已更新长期记忆", count: 1))
+        for (status, label) in [("noop", "内容相同"), ("rejected", "长期记忆未写入：内容相同")] {
+            await app.receiveWorkspaceEvent(try makeEvent(payload: [
+                "session_id": "session-a", "status": status, "changed": false, "summary": "内容相同"
+            ]))
+            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), label)
+        }
+        app.activeConversation = "session-b"
+        XCTAssertTrue(app.memorySaveHints.isEmpty)
+    }
+
     func testMemorySaveStatusPayloadDecoding() throws {
         let saved = try makeEvent(payload: [
             "bot_id": "bot-1",
@@ -9734,7 +9830,7 @@ final class MemorySaveHintTests: XCTestCase {
             "bot_id": "bot-1", "session_id": "session-a", "status": "saved",
             "changed": true, "count": 2, "summary": "新增：长期规则；更正：旧偏好"
         ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "新增：长期规则；更正：旧偏好"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(summary: "新增：长期规则；更正：旧偏好", count: 2))
         XCTAssertTrue(app.pendingNotifications.isEmpty)
         XCTAssertTrue(app.operationToasts.isEmpty)
 
@@ -9801,7 +9897,7 @@ final class MemorySaveHintTests: XCTestCase {
             "bot_id": "bot-1", "session_id": "session-replace", "status": "saved", "changed": true, "count": 1, "summary": "保留新状态"
         ]))
         try await Task.sleep(for: .milliseconds(140))
-        XCTAssertEqual(app.memorySaveHint(for: "session-replace"), .saved(summary: "保留新状态"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-replace"), .saved(summary: "保留新状态", count: 1))
         app.clearMemorySaveHints()
     }
 
@@ -9819,14 +9915,14 @@ final class MemorySaveHintTests: XCTestCase {
         ]))
 
         XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
-        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B", count: 1))
         XCTAssertNil(app.memorySaveHint(for: "session-c"))
 
         await app.receiveWorkspaceEvent(try makeEvent(id: "32", resourceID: "session-a", payload: [
             "bot_id": "bot-1", "session_id": "session-a", "status": "idle", "changed": false
         ]))
         XCTAssertNil(app.memorySaveHint(for: "session-a"))
-        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B"))
+        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(summary: "仅会话 B", count: 1))
         app.clearMemorySaveHints()
     }
 
@@ -9934,7 +10030,7 @@ final class MemorySaveHintTests: XCTestCase {
 
         await app.startPreview(includeMemoryHint: true)
         XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
-        if case .saved(let summary) = app.memorySaveHint(for: "preview-memory-saved") {
+        if case .saved(let summary, _) = app.memorySaveHint(for: "preview-memory-saved") {
             XCTAssertFalse((summary ?? "").isEmpty)
         } else {
             XCTFail("Expected saved memory hint in preview fixture")

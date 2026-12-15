@@ -32,7 +32,7 @@ extension AppState {
                   !next.foregroundBusy,
                   avatarPulses[next.id]?.state != .complete,
                   next.messages.contains(where: {
-                      !$0.user && !$0.system && $0.turn_id == turn && $0.interrupted != true &&
+                      $0.completes(turn) && $0.interrupted != true &&
                           !["failed", "canceled", "cancelled"].contains($0.status ?? "") && $0.error == nil
                   }),
                   next.messages.contains(where: { $0.user && $0.turn_id == turn && $0.status == "sent" }) else { continue }

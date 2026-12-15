@@ -52,6 +52,9 @@ internal class SseFrames {
 
 internal data class WorkspaceEvent(val id: String, val type: String, val resourceId: String, val payload: JsonObject, val resourceType: String = "")
 
+internal val WorkspaceEvent.runtimeActivity: RuntimeActivity?
+    get() = if (type == "session.updated") runCatching { payload.obj("runtime_activity")?.decode<RuntimeActivity>() }.getOrNull() else null
+
 /** Live text and memory save hints have their own ephemeral reducers; only durable events require REST sync. */
 internal fun WorkspaceEvent?.invalidatesWorkspace() =
     this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") && type != MEMORY_SAVE_EVENT_TYPE)
@@ -73,7 +76,8 @@ internal data class LiveChatStream(val sessionId: String, val botId: String, val
     }
 }
 internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap(), private val retired: List<String> = emptyList()) {
-    data class Entry(val stream: LiveChatStream, val ended: Boolean = false, val pending: Map<Int, String> = emptyMap()) {
+    data class Entry(val stream: LiveChatStream, val ended: Boolean = false, val pending: Map<Int, String> = emptyMap(),
+                     val messageId: String? = null) {
         val needsRecovery get() = pending.isNotEmpty()
         fun drain(): Entry {
             var sequence = stream.seq
@@ -105,7 +109,7 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
                 next.copy(pending = next.pending + (seq to p.str("delta"))) else return this
             "chat.stream.snapshot" -> if (seq >= next.stream.seq && p.has("text"))
                 next.copy(stream = next.stream.copy(seq = seq, text = p.str("text"))) else return this
-            "chat.stream.end" -> if (seq >= next.stream.seq) next.copy(ended = true) else return this
+            "chat.stream.end" -> if (seq >= next.stream.seq) next.copy(ended = true, messageId = p.str("message_id").ifBlank { null }) else return this
             else -> return this
         }
         return state.copy(entries = state.entries + (session to next.drain()))
@@ -138,7 +142,7 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
         entries.forEach { (id, entry) ->
             val turn = entry.stream.turnId
             val session = sessions.find { it.id == id }
-            val persisted = session?.messages?.any { it.role == "assistant" && !it.isApproval && it.turnId == turn } == true
+            val persisted = session?.messages?.persistedTurn(turn, entry.messageId) == true
             // The refreshed durable turn also retires a stream if an end
             // frame was lost (failure, cancellation or deletion).
             val closed = checkedTurns[id] == turn && (changedSessions == null || id in changedSessions) && session?.activeTurnId != turn
@@ -167,7 +171,7 @@ internal class EventCursor(private val userId: String) {
         if (id.isEmpty() || id.any { it !in '0'..'9' } || frame.id != id ||
             body.str("type") != frame.event || body.str("user_id") != userId || !seen.add(id)) return null
         if (seen.size > 2048) seen.remove(seen.first())
-        lastEventId = id
+        if (frame.event != MEMORY_SAVE_EVENT_TYPE) lastEventId = id
         return WorkspaceEvent(id, frame.event, body.str("resource_id"), body.obj("payload") ?: JsonObject(), body.str("resource_type"))
     }
 }

@@ -7,6 +7,76 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun chronologyPreservesCardsReceiptsAndStableMicrosecondTies() {
+        fun row(id: String, time: String, role: String = "assistant") =
+            Message(role, id, id, createdAt = "2026-12-12T$time")
+        val user = row("u", "16:16:00Z", "user").copy(turnId = "a")
+        val first = row("w1", "16:17:00Z").copy(worker_ids = listOf("1"))
+        val second = row("w2", "16:19:00Z").copy(worker_ids = listOf("2"), activityTurnId = "a")
+        val reply = row("r", "16:22:00Z").copy(replyToMessageId = "u", turnId = "a")
+        val receipt = row("receipt", "16:22:49Z")
+        val rows = listOf(reply, second, receipt, first, user, second).map { Message.from(it.wire()) }
+        assertEquals("a", rows[1].activityTurnId)
+        assertEquals(listOf("u", "w1", "w2", "r", "receipt"), chatTimeline(rows, null).map { it.id })
+        val q1 = row("q1", "16:16:01Z", "user").copy(turnId = "b")
+        val q2 = row("q2", "16:16:02Z", "user")
+        val b = row("b", "16:23:00Z").copy(turnId = "b")
+        assertEquals(listOf("u", "w1", "w2", "r", "q1", "b", "q2", "receipt"),
+            chatTimeline(rows + listOf(q1, q2, b), reply).map { it.id })
+        assertEquals(listOf("u", "w1", "w2", "r", "q1", "q2", "receipt"),
+            chatTimeline(listOf(user, q1, q2, first, second, receipt), reply.copy(replyToMessageId = null)).map { it.id })
+        val legacy = reply.copy(turnId = null)
+        assertEquals(listOf("u", "r", "q1"), chatTimeline(listOf(user, q1, legacy), reply.copy(id = "live")).map { it.id })
+        assertTrue(listOf(legacy.copy(replyToMessageId = null)).persistedTurn("a", messageId = "r"))
+        val ties = listOf(row("z", "16:16:00.123457Z"), row("a", "17:16:00.123457+01:00"), row("b", "16:16:00.123456Z"))
+        assertEquals(listOf("b", "z", "a"), chatTimeline(ties, null).map { it.id })
+    }
+
+    @Test fun runtimeActivityDeltaAndMemoryCursor() {
+        val activity = RuntimeActivity(true, true, 2, 1, 3, 4)
+        val delta = json("session_ids" to listOf("s"), "sessions" to listOf(
+            json("id" to "s", "bot_id" to "b", "runtime_activity" to activity)))
+        val result = mergeWorkspace(Workspace(), delta)
+        assertEquals(activity, result.sessions.single().runtimeActivity)
+        assertEquals("Pai is replying · 2 device tasks active · Collaborating · Results pending · Messages queued", activity.label(true))
+        val cursor = EventCursor("owner")
+        val frame = SseFrame(MEMORY_SAVE_EVENT_TYPE, "31", json("event_id" to "31", "type" to MEMORY_SAVE_EVENT_TYPE,
+            "user_id" to "owner", "resource_id" to "s", "payload" to json("session_id" to "s", "status" to "noop")).toString())
+        assertNull(EventCursor("other").accept(frame))
+        assertNotNull(cursor.accept(frame))
+        assertNull(cursor.lastEventId)
+    }
+
+    @Test fun stopAllWireAndRuntimeProjection() = runBlocking {
+        val preview = PreviewEndpoint(true)
+        val events = mutableListOf<WorkspaceEvent>()
+        preview.enableLiveChat(this) { events.add(it) }
+        val repo = Repository(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                if (path.endsWith("/stop")) {
+                    assertEquals("/api/v1/sessions/preview-timeline/stop", path)
+                    assertEquals("POST", method)
+                    assertEquals(json("scope" to "all"), body)
+                }
+                return preview.request(path, method, body)
+            }
+        }, "test")
+        try {
+            assertNull(repo.load().sessions.single { it.id == "s-1" }.runtimeActivity)
+            preview.seedTimeline()
+            val activity = RuntimeActivity(true, true, 1, 0, 0, 0)
+            assertEquals(activity, repo.load().sessions.single { it.id == "preview-timeline" }.runtimeActivity)
+            assertEquals(activity, events.last().runtimeActivity)
+            repeat(2) {
+                val session = repo.stopAll("preview-timeline")
+                assertFalse(requireNotNull(session.runtimeActivity).running)
+                assertNull(session.activeTurnId)
+                assertEquals(listOf("succeeded", "canceled"), session.workers.map { it.status })
+                assertEquals(session.runtimeActivity, events.last().runtimeActivity)
+            }
+        } finally { preview.disableLiveChat() }
+    }
+
     @Test fun previewQueuesCancelsInterruptsAndStopsWithoutCancelingTasks() = runBlocking {
         val preview = PreviewEndpoint(true, chatDelayMillis = 60_000)
         val events = mutableListOf<WorkspaceEvent>()

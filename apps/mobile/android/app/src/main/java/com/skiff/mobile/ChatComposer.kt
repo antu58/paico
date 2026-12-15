@@ -145,7 +145,12 @@ internal fun ChatComposer(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (attention.isNotEmpty() || running.isNotEmpty() || memoryHint != null) {
+            val activity = conversation.runtimeActivity.takeIf { draft == null }
+            if (activity?.running == true) {
+                RuntimeBar(model, conversation.id, activity, running.isNotEmpty()) { showRunning = true }
+            }
+            val legacyRunning = activity == null && running.isNotEmpty()
+            if (attention.isNotEmpty() || legacyRunning || memoryHint != null) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -164,7 +169,7 @@ internal fun ChatComposer(
                             }
                         }
                     }
-                    if (running.isNotEmpty()) {
+                    if (legacyRunning) {
                         ActivityPill(
                             model.t("${running.size} 项进行中", "${running.size} running"),
                             "running-bookmark", linear.runningBookmarkSurface, linear.runningBookmarkBorder, linear.runningBookmarkInk,
@@ -433,6 +438,27 @@ private fun ActivityPill(
 }
 
 @Composable
+private fun RuntimeBar(model: AppModel, id: String, activity: RuntimeActivity, hasDetails: Boolean, details: () -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag("session-runtime"), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f).then(if (hasDetails) Modifier.testTag("running-bookmark")
+            .clip(LinearTokens.xl).clickable(onClick = details) else Modifier).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (hasDetails) SidebarStatusGlyph(model, SessionRingState.Running, Modifier.size(13.dp))
+            Text(activity.label(model.display.english()), style = MaterialTheme.typography.labelMedium,
+                color = if (hasDetails) linear.runningBookmarkInk else linear.muted)
+        }
+        TextButton(onClick = { model.stopAll(id) }, enabled = "all:$id" !in model.chatControlsInFlight && !model.busy,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("stop-all"),
+            colors = ButtonDefaults.textButtonColors(contentColor = linear.ink)) {
+            Box(Modifier.size(9.dp).background(LocalContentColor.current, RoundedCornerShape(2.dp)))
+            Spacer(Modifier.width(5.dp))
+            Text(model.t("全部停止", "Stop all"), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
 private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
     val english = model.display.english()
     AnimatedContent(
@@ -447,7 +473,7 @@ private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
         val ink = if (saved) linear.muted else linear.secondary
         val iconColor = if (saved) linear.success else linear.secondary
         val trackColor = linear.secondary.copy(alpha = if (linear.dark) 0.24f else 0.20f)
-        val rotation = if (!saved) {
+        val rotation = if (current.phase == MemorySavePhase.Saving) {
             val transition = rememberInfiniteTransition(label = "memory save ring")
             transition.animateFloat(
                 initialValue = 0f,
@@ -491,6 +517,11 @@ private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
                             color = iconColor,
                             style = Stroke(width = 1.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
+                    } else if (rotation == null) {
+                        val s = size.minDimension / 12f
+                        drawCircle(iconColor, radius = 5.2f * s, style = Stroke(1.2f * s))
+                        drawCircle(iconColor, 0.8f * s, Offset(6 * s, 3.7f * s))
+                        drawLine(iconColor, Offset(6 * s, 6 * s), Offset(6 * s, 8.4f * s), 1.3f * s, StrokeCap.Round)
                     } else {
                         val stroke = 1.45.dp.toPx()
                         val inset = stroke / 2f
@@ -498,7 +529,7 @@ private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
                         drawCircle(trackColor, radius = diameter / 2f, style = Stroke(stroke))
                         drawArc(
                             color = iconColor,
-                            startAngle = -90f + (rotation?.value ?: 0f),
+                            startAngle = -90f + rotation.value,
                             sweepAngle = 235f,
                             useCenter = false,
                             topLeft = Offset(inset, inset),
@@ -510,9 +541,7 @@ private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
                 Text(
                     current.label(english),
                     color = ink,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
                 )
             }
         }

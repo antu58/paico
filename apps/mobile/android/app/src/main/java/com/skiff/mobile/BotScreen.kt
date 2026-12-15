@@ -569,7 +569,13 @@ private fun Chat(
         }
     }
     val live = conversation?.id?.let(model.liveChatStreams::message)
-    val messages = chatTimeline(conversation?.messages.orEmpty(), live)
+    val activeTurn = conversation?.let { model.liveChatStreams.entries[it.id] }
+        ?.takeUnless { it.ended }?.stream?.turnId ?: conversation?.activeTurnId
+    val placeholder = activeTurn?.takeIf { it.isNotBlank() && live == null }
+        ?.let { Message("assistant", "", "stream-$it", turnId = it) }
+    val messages = remember(conversation?.messages, live, placeholder) {
+        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder)
+    }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
     val linkedWorkerIds = messages.flatMapTo(mutableSetOf()) { it.linkedWorkerIds }
@@ -584,12 +590,7 @@ private fun Chat(
         ) linkedWorkerIds += worker.id
     }
     val unlinkedWorkers = workerRows.values.filterNot { it.id in linkedWorkerIds }
-    val observedTurn = conversation?.id?.let { model.liveChatStreams.entries[it] }
-        ?.takeUnless { it.ended }?.stream?.turnId
-    val thinking = (observedTurn ?: conversation?.activeTurnId)?.let { turn ->
-        messages.none { it.role == "assistant" && !it.isApproval && it.turnId == turn && it.text.isNotBlank() }
-    } == true
-    val bottomIndex = messages.size + unlinkedWorkers.size + if (thinking) 1 else 0
+    val bottomIndex = messages.size + unlinkedWorkers.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val searchIndex = searchTarget?.let { target -> messages.indexOfFirst { it.id == target.messageId } } ?: -1
     var followBottom by remember(conversation?.id) { mutableStateOf(searchTarget == null) }
@@ -686,7 +687,7 @@ private fun Chat(
             }
             return@Column
         }
-        if (messages.isEmpty() && unlinkedWorkers.isEmpty() && !thinking) {
+        if (messages.isEmpty() && unlinkedWorkers.isEmpty()) {
             EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.weight(1f).testTag("chat-history-empty"))
         } else {
             LazyColumn(
@@ -786,6 +787,7 @@ private fun Chat(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = linear.ink
                                     )
+                                    if (message.id == placeholder?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
                                     if (!message.isApproval && message.text.isNotBlank()) SharedMarkdown(message.text)
                                     MessageAttachments(model, conversation.id, message.attachments)
                                     message.localFiles.forEach { DeviceFileChip(model, it) }
@@ -842,19 +844,6 @@ private fun Chat(
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         WorkerProgressCard(model, worker)
                         MessageTimestamp("worker-${worker.id}", worker.updated_at)
-                    }
-                }
-                if (thinking) item(key = "chat-thinking") {
-                    Row(
-                        Modifier.widthIn(max = 756.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Avatar(model, member.name, member.avatarId, member.avatar_file_id, member.avatar_filename, size = 28.dp)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(model.memberName(member), color = linear.ink,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
-                            ChatThinkingLabel(model.t("正在思考", "Thinking"))
-                        }
                     }
                 }
                 item(key = "chat-bottom") { Spacer(Modifier.height(2.dp)) }

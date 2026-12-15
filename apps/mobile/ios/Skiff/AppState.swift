@@ -93,6 +93,7 @@ final class AppState: ObservableObject {
     var sendingConversationCounts: [String: Int] = [:]
     @Published var queueActions = Set<String>()
     @Published var stoppingTurns = Set<String>()
+    @Published var stoppingSessions = Set<String>()
 
     @Published var deleteRequest: SkillDeletion?
     struct SkillDeletion: Identifiable {
@@ -135,7 +136,11 @@ final class AppState: ObservableObject {
     @Published var uploadErrors: [String: String] = [:]
     @Published var attachmentBatch: UUID?
     @Published var uploadPreferenceError: String?
-    @Published var activeConversation: String?
+    @Published var activeConversation: String? {
+        didSet {
+            if let oldValue, oldValue != activeConversation { clearMemorySaveHint(for: oldValue) }
+        }
+    }
     var conversationOwner: UUID?
     @Published var conversationToDelete: Conversation?
     @Published var memberDeletionRequest: Bot?
