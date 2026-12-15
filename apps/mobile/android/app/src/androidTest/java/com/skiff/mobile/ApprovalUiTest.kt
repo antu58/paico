@@ -31,9 +31,9 @@ class ApprovalUiTest {
             model.enterPreview(PreviewEndpoint(language == Language.en).apply { seedApprovals() })
         }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
-        compose.runOnIdle { model.page = Page.Projects }
-        await("personal-tasks")
-        tag("personal-tasks").assertIsDisplayed()
+        compose.runOnIdle { model.page = Page.Tasks }
+        await("structured-task-personal")
+        tag("structured-task-personal").assertIsDisplayed()
         shot("tasks")
         tag("task-more-personal").performClick()
         tag("task-link-personal").performClick()
@@ -41,7 +41,7 @@ class ApprovalUiTest {
         shot("picker")
         tag("task-target-p-1").performClick()
         compose.waitUntil(10_000) { model.workspace.personalTasks.isEmpty() }
-        tag("personal-tasks").assertDoesNotExist()
+        tag("tasks-result-personal").assertExists()
         val task = model.workspace.activeTaskRows.single { it.id == "personal" }
         assertEquals("p-1", task.project_id)
         assertEquals("T-010", task.code)

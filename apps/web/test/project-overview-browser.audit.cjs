@@ -33,7 +33,8 @@ async function audit(page, platform, lang, theme, width, height) {
   },{lang,theme});
   await page.reload();
   await page.locator("html[data-theme="+theme+"]").waitFor();
-  await page.locator(width < 768 ? ".mobile-nav" : ".rail")
+  if(width<768) await page.locator(".mobile-nav button").last().click();
+  await page.locator(width < 768 ? ".profile-page" : ".rail")
     .getByRole("button",{name:lang==="zh" ? "项目" : "Projects", exact:true}).click();
   const grid = page.locator(".projects-grid");
   await grid.locator(".project-summary").first().waitFor();

@@ -43,7 +43,7 @@ data class DisplaySettings(val language: Language = Language.system, val appeara
         Appearance.dark -> true
     }
 }
-enum class Page { Bots, Projects, Skills, Nodes, Search, Me, Privacy, Schedules }
+enum class Page { Bots, Tasks, Projects, Skills, Nodes, Search, Me, Privacy, Schedules }
 data class ActionCompletion(val id: Long, val failure: Throwable?)
 
 internal fun nodeAliasErrorText(e: Throwable, english: Boolean): String? {
@@ -1699,9 +1699,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         taskJump = ProjectTaskJump(task.project_id, task.id, !task.active, ++searchTargetSequence)
     }
 
+    internal var projectOrigin: Page? = null
     fun openProject(entityId: String, kind: String) {
         taskJump = null
         searchMessageTarget = null
+        projectOrigin = page.takeIf { it == Page.Tasks || it == Page.Bots || it == Page.Search }
         projectNavigation = entityId to kind
         page = Page.Projects
     }
@@ -2094,9 +2096,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal suspend fun createProjectTask(projectId: String?, title: String, description: String): String? =
-        runTaskAction("create:$projectId", "计划已新建", "Plan created") { repo ->
-            TaskMutationResult(repo.createProjectTask(projectId, title, description), false)
+    internal suspend fun createProjectTask(projectId: String?, title: String, description: String, status: String = "planned"): String? =
+        runTaskAction("create:$projectId", "已新建任务", "Task created") { repo ->
+            TaskMutationResult(repo.createProjectTask(projectId, title, description, status), false)
         }
 
     internal suspend fun linkTask(task: ProjectTask, projectId: String?): String? =
@@ -2118,8 +2120,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? =
         runTaskAction(taskId, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(taskId, summary) }
 
-    internal suspend fun editProjectTask(taskId: String, title: String, summary: String): String? =
-        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary) }
+    internal suspend fun editProjectTask(taskId: String, title: String, summary: String, status: String? = null): String? =
+        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary, status = status) }
 
     private suspend fun runTaskAction(
         key: String, successZh: String, successEn: String, canceling: Boolean = false, reopening: Boolean = false,

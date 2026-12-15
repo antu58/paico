@@ -4650,7 +4650,24 @@ button.structured-task-link:hover { background:var(--hover); }
 .workspace-tasks .project-activity-row { align-items: baseline; }
 .workspace-tasks .project-activity-row > svg { align-self: flex-start; }
 .workspace-tasks button.project-activity-row:hover strong { color: var(--accent-text); }
-.workspace-tasks .structured-task-list + .project-task-label { margin-top: 14px; }
+.task-group + .task-group { margin-top: 12px; }
+.task-group > .project-task-label { margin-bottom: 7px; }
+.workspace-tasks .task-filters { flex-wrap:wrap; }
+.workspace-tasks .task-filters button { display:inline-flex; gap:5px; align-items:center; justify-content:center; white-space:nowrap; }
+.task-filters .project-task-mark { margin:0; }
+.task-filters [data-status=doing] .project-task-mark { color:var(--status-running); }
+.task-filters [data-status=needs-you] .project-task-mark { color:var(--status-attention); }
+.task-filters [data-status=done] .project-task-mark { color:var(--success); }
+[data-status=done] .project-task-mark circle { fill:currentColor; }
+[data-status=done] .project-task-mark path { stroke:var(--bg); }
+.structured-task .task-project span { background:var(--subtle-fill); font:500 11px/16px ui-monospace,monospace; padding:4px 7px; border-radius:5px; }
+.task-status-select { position:relative; display:block; }
+.task-status-select .project-task-mark { position:absolute; left:10px; top:50%; transform:translateY(-50%); margin:0; pointer-events:none; }
+.task-status-select[data-status=doing] .project-task-mark { color:var(--status-running); }
+.task-status-select:is([data-status=needs-you],[data-status=blocked]) .project-task-mark { color:var(--status-attention); }
+.task-status-select select { width:100%; padding-left:32px; }
+.workspace-tasks .task-search { flex:auto; }
+.workspace-tasks .task-search input[type=search] { width:100%; }
 .task-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px; }
 .task-filters { display:flex; gap:4px; }
 .task-filters button { padding:6px 10px; min-height:30px; border-radius:6px; font-size:13px; color:var(--muted); }
@@ -4661,8 +4678,6 @@ button.structured-task-link:hover { background:var(--hover); }
 .task-search input[type="search"] { padding:0; margin:0; width:226px; min-width:0; height:32px; font-size:12px; color:var(--text); border:0; background:transparent; }
 .task-search input[type="search"]:focus { box-shadow:none; outline:none; }
 @media(max-width:767px) {
-  .projects-top .task-view-switch { width: 44px; justify-content: center; }
-  .projects-top .task-view-switch span { display:none; }
   .task-search, .task-search input[type="search"] { width:100%; }
   .task-search input[type="search"] { font-size: 16px; height: 44px; }
   .projects-top button, .structured-task .task-start, .structured-task .task-more,
@@ -4679,11 +4694,7 @@ button.structured-task-link:hover { background:var(--hover); }
   .workspace-tasks .structured-task-head { flex-wrap: wrap; padding: 8px; align-items: flex-start; gap: 6px; }
   .workspace-tasks .structured-task-link { flex: 1 1 0; }
   .workspace-tasks .project-task-heading strong { white-space:normal; overflow-wrap:anywhere; }
-  .workspace-tasks .task-project {
-    order: 1; flex: 1 0 100%; min-height: 44px; max-width: 100%;
-    text-align: left; padding-left: 24px; font-size: 13px;
-    border-top: 1px solid var(--line); border-radius: 0;
-  }
+  .workspace-tasks .task-project { min-height:44px; min-width:44px; }
 }
 /* Keep feedback outside the detail drawer's controls on wide screens. */
 

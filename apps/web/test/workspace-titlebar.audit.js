@@ -303,7 +303,7 @@ async (page, {output="/tmp/skiff-titlebar-chrome", native=false}={}) => {
         await button(header(p),"展开左侧栏").click();
       }
       if(side!=="none"){
-        for(const route of ["项目","技能","设备","定时任务"]){
+        for(const route of ["任务","项目","技能","设备","定时任务"]){
           await button(p.locator(".rail"),route).click();
           await p.locator(".content-shell").waitFor();
           await checkAxis(p,prefix+"-"+route);

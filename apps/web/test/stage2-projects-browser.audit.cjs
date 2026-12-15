@@ -22,7 +22,10 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   const bounds=async(locator)=>{
     const b=await locator.boundingBox();assert.ok(b&&b.x>=-1&&b.y>=-1&&b.x+b.width<=width+1&&b.y+b.height<=height+1,`${prefix} out of bounds ${JSON.stringify(b)}`);
   };
-  const nav=()=>page.locator(width<768?".mobile-nav":".rail").getByRole("button",{name:t("项目","Projects"),exact:true}).click();
+  const nav=async()=>{
+    if(width<768) await page.locator(".mobile-nav button").last().click();
+    await page.locator(width<768?".profile-page":".rail").getByRole("button",{name:t("项目","Projects"),exact:true}).click();
+  };
   const grid=page.locator(".projects-grid"),drawer=page.locator(".project-drawer"),modal=page.locator("dialog.modal[open]");
   const card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
   const menu=async(scope,id)=>{await card(scope,id).locator(".task-more").click();const menu=page.locator(".task-action-menu");await menu.waitFor();await bounds(menu);return menu;};
@@ -99,7 +102,8 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
     for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
       const context=await browser.newContext({viewport:{width:390,height:844},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce"});
       try{const page=await context.newPage();await page.goto(url);await page.evaluate(({theme,lang})=>{localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);},{theme,lang});await page.reload();
-        await page.locator(".mobile-nav").getByRole("button",{name:lang==="zh"?"项目":"Projects",exact:true}).click();
+        await page.locator(".mobile-nav button").last().click();
+        await page.locator(".profile-page").getByRole("button",{name:lang==="zh"?"项目":"Projects",exact:true}).click();
         await page.locator(".projects-grid .project-summary").first().waitFor();await page.screenshot({path:join(out,`chrome-${theme}-${lang}-390-grid.png`),animations:"disabled"});
         await page.locator(".project-card-open").filter({hasText:"PaiCo Web"}).click();await page.locator(".project-drawer").waitFor();
         await page.screenshot({path:join(out,`chrome-${theme}-${lang}-390-detail.png`),animations:"disabled"});

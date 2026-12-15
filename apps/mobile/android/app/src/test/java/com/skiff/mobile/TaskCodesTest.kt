@@ -10,6 +10,8 @@ class TaskCodesTest {
             ProjectTask.from(json("id" to "stable", "project_id" to "p", "status" to state,
                 "code" to "T-001", "title" to "Deploy preview"))
         }
+        assertEquals(listOf("needs-you", "doing", "todo", "planned"), TaskFilter.activeGroups.map { it.wire })
+        assertEquals(listOf(2, 1, 1, 1), TaskFilter.activeGroups.map { rows.count(it::includes) })
         assertEquals(5, rows.count { it.active })
         assertEquals(4, rows.count { it.inProgress })
         assertEquals(1, rows.count { it.planned })
@@ -29,6 +31,16 @@ class TaskCodesTest {
             plan.copy(id = "a", created_at = "2026-12-12T10:00:00.1Z"),
             plan.copy(id = "c", created_at = "2026-12-12T10:00:00Z")
         ).planQueue().map { it.id })
+    }
+
+    @Test fun personalTodoKeepsCodeWhenLinked() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true), "preview")
+        val task = repo.createProjectTask(null, "Review", status = "todo")
+        assertNull(task.project_id)
+        assertEquals("todo", task.status)
+        val linked = repo.linkTask(task.id, "p-1").task
+        assertEquals(task.code, linked.code)
+        assertEquals("p-1", linked.project_id)
     }
 
     @Test fun previewTaskLifecycleSearchAndIndependentActivities() = runBlocking {

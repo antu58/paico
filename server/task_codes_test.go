@@ -65,6 +65,9 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	if item["code"] != "T-003" {
 		t.Fatal(item)
 	}
+	if todo := request("POST", path, "createProjectTask", `{"title":"Follow up","status":"todo"}`, 201); todo["status"] != "todo" {
+		t.Fatal(todo)
+	}
 }
 
 func TestPlannedTaskToolsAndAttachment(t *testing.T) {

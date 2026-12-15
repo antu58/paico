@@ -630,7 +630,7 @@ export function createRemoteApi(base: string): SkiffApi {
       case "project.node.relation":
         await write("/projects/"+encodeURIComponent(a.project_id)+"/nodes/"+encodeURIComponent(a.node_id),"PATCH",{relation_description:a.relation_description});break;
       case "task.create":
-        await write("/projects/"+encodeURIComponent(a.project_id)+"/tasks","POST",{title:a.title,description:a.description,status:"planned"});break;
+        await write((a.project_id?"/projects/"+encodeURIComponent(a.project_id):"")+"/tasks","POST",{title:a.title,description:a.description,status:a.status??"planned"});break;
       case "task.reopen": return reopenProjectTask(a.task_id,a.summary);
       case "task.start":
       case "task.complete":

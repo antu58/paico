@@ -62,7 +62,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await open();
   await shortcut(); await search.waitFor({state:"hidden"});
   if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button").allInnerTexts(),lang==="zh"?["对话","项目","设备","搜索","我的"]:["Chats","Projects","Devices","Search","Me"]);
+    assert.deepEqual(await page.locator(".mobile-nav button").allInnerTexts(),lang==="zh"?["对话","任务","设备","搜索","我的"]:["Chats","Tasks","Devices","Search","Me"]);
     assert.equal(await page.locator(".topbar-actions").getByRole("button",{name:t("全局搜索","Global search")}).count(),0);
   }
   const entry=mobile?page.locator(".mobile-nav").getByRole("button",{name:t("搜索","Search"),exact:true}):page.locator(".search-rail-button");
@@ -104,7 +104,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await capture("project-search");
   await hit("project-notes").click();await search.waitFor({state:"hidden"});
   if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("项目","Projects")]);
+    assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("我的","Me")]);
   }
   await page.locator(".project-drawer").waitFor();
   await page.waitForFunction(()=>{const box=document.querySelector(".project-drawer")?.getBoundingClientRect();return box&&box.left>=-1&&Math.abs(box.right-innerWidth)<=1;});

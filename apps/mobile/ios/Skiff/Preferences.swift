@@ -35,16 +35,13 @@ final class Preferences: ObservableObject {
     func rememberRegisteredDevice(_ id: String) { defaults.set(true, forKey: "device.registered." + id) }
     func status(_ value: String) -> String {
         switch value {
-        case "needs-you": text("待你确认", "Needs you")
-        case "todo": text("待办", "To do")
-        case "doing": text("进行中", "In progress")
-        case "done", "succeeded", "completed": text("已完成", "Completed")
-        case "blocked": text("已阻塞", "Blocked")
+        case "planned", "todo", "doing", "needs-you", "blocked", "done": taskStatus(value)
+        case "succeeded", "completed": text("已完成", "Completed")
         case "queued": text("排队中", "Queued")
         case "running": text("执行中", "Running")
-        case "waiting_user": text("待你确认", "Needs you")
+        case "waiting_user": taskStatus("needs-you")
         case "failed": text("失败", "Failed")
-        case "canceled", "cancelled": text("已取消", "Cancelled")
+        case "canceled", "cancelled": taskStatus("canceled")
         case "connected": text("已连接", "Connected")
         case "configured": text("已配置", "Configured")
         case "disabled": text("未启用", "Disabled")
@@ -63,10 +60,10 @@ final class Preferences: ObservableObject {
     }
     func taskStatus(_ value: String) -> String {
         switch value {
-        case "planned": text("计划中", "Planned")
+        case "planned": text("待规划", "Backlog")
         case "todo": text("待办", "Todo")
-        case "doing": text("进行中", "In progress")
-        case "needs-you": text("待确认", "Needs you")
+        case "doing": text("进行中", "In Progress")
+        case "needs-you": text("待你处理", "Needs You")
         case "blocked": text("受阻", "Blocked")
         case "done": text("已完成", "Done")
         case "canceled", "cancelled": text("已取消", "Canceled")
@@ -77,7 +74,7 @@ final class Preferences: ObservableObject {
         switch value {
         case "queued": text("排队中", "Queued")
         case "running": text("执行中", "Running")
-        case "waiting_user", "needs-you": text("待确认", "Needs you")
+        case "waiting_user", "needs-you": text("待你处理", "Needs You")
         case "allowed", "denied", "expired", "confirmed": status(value)
         case "succeeded", "completed", "done": text("已完成", "Completed")
         case "failed": text("失败", "Failed")
@@ -195,10 +192,10 @@ final class Preferences: ObservableObject {
             return message
         }
         return switch error {
-        case TransferError.checksum: text("文件 SHA-256 校验失败，未接收或回执。", "SHA-256 verification failed; the file was not received or acknowledged.")
+        case TransferError.checksum: text("文件校验失败，请重新发送。", "File verification failed. Send the file again.")
         case TransferError.connectionFailed: text("点对点直连失败，请检查双方网络环境后重试。", "Direct connection failed. Check both networks and retry.")
         case TransferError.handshakeTimeout: text("建立直连超时，请检查双方网络后重试。", "Direct connection timed out. Check both networks and retry.")
-        case TransferError.stalled: text("文件传输超时，未收到数据或完成回执。", "File transfer timed out waiting for data or acknowledgement.")
+        case TransferError.stalled: text("文件传输超时，请检查连接后重试。", "Transfer timed out. Check the connection and try again.")
         case TransferError.remoteFailure(let reason): reason
         case TransferError.cancelled, TransferError.remoteCancelled: text("文件传输已取消。", "File transfer cancelled.")
         case TransferError.invalidFile: text("文件无效或已被更改。", "The file is invalid or has changed.")

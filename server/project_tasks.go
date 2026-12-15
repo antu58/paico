@@ -186,7 +186,7 @@ func taskText(a *app, i input, key string, limit int) string {
 
 func (a *app) insertTask(ctx context.Context, t *sql.Tx, user, project, bot, session, status string, i input) string {
 	scheduleString(i, "status", &status)
-	require(status == "planned" || status == "doing", 400, "invalid initial task status")
+	require(status == "planned" || status == "doing" || (bot == "" && status == "todo"), 400, "invalid initial task status")
 	key := id()
 
 	exec(ctx, t, `INSERT INTO items(user_id,id,project_id,bot_id,session_id,title,description,summary,status,source_turn_id)

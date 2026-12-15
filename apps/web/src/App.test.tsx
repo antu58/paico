@@ -1152,9 +1152,9 @@ describe("scheduled tasks", () => {
     localStorage.setItem("skiff.language","en");
     await render(390);
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
-    expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Projects","Devices","Search","Me"]);
+    expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Search","Me"]);
     await click(mobile()[4]);
-    expect([...host.querySelectorAll(".profile-card button")].map(b=>b.textContent)).toEqual(["Account Center","Settings","Skills","Schedules","Sign out"]);
+    expect([...host.querySelectorAll(".profile-card button")].map(b=>b.textContent)).toEqual(["Account Center","Settings","Projects","Skills","Schedules","Notifications","Sign out"]);
     expect(host.querySelector(".profile-card:last-of-type")?.textContent).toBe("Sign out");
     const link = [...host.querySelectorAll<HTMLButtonElement>(".profile-link")].find(b=>b.textContent==="Schedules")!;
     await click(link);
@@ -1411,7 +1411,7 @@ describe("workspace title bar", () => {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
     }
     const buttons = rail.querySelectorAll(".rail-button");
-    expect(buttons).toHaveLength(6);
+    expect(buttons).toHaveLength(7);
     expect(rail.querySelector('button[aria-label="连接器"],button[aria-label="Connectors"]')).toBeNull();
     for (const button of buttons) {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
@@ -1428,7 +1428,7 @@ describe("workspace title bar", () => {
     expect(host.querySelector(".browser-shell.sidebar-folded")).not.toBeNull();
     expect(host.querySelector(".workspace-titlebar-leading svg.lucide-panel-left-open")).not.toBeNull();
     expect([...host.querySelectorAll(".workspace-titlebar-leading > button")].map(b => b.getAttribute("aria-label"))).toEqual(["展开左侧栏"]);
-    for (const page of ["项目", "技能", "设备", "定时任务"]) {
+    for (const page of ["任务", "项目", "技能", "设备", "定时任务"]) {
       await click(titleButton(page));
       expect(host.querySelector(".browser-shell.content-shell")).not.toBeNull();
       expect(host.querySelector(".workspace-titlebar")).toBeNull();
@@ -1461,7 +1461,7 @@ describe("workspace title bar", () => {
     expect(brand.textContent).toBe("PaiCo");
     expect(Boolean(brand.querySelector(".app-icon"))).toBe(platform==="win32");
     expect(titlebar.querySelectorAll(".window-controls button")).toHaveLength(platform==="win32"?3:0);
-    for (const page of ["Projects", "Skills", "Devices", "Schedules"]) {
+    for (const page of ["Tasks", "Projects", "Skills", "Devices", "Schedules"]) {
       await click(titleButton(page));
       expect(host.querySelector(".workspace-titlebar")).toBe(titlebar);
       expect(titlebar.querySelector(".workspace-brand")).toBe(brand);
@@ -3827,7 +3827,7 @@ describe("global workspace search", () => {
     await render(390);
     const mobileTabs=()=>[...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
     const activeTabs=()=>mobileTabs().filter(b=>b.classList.contains("active")).map(b=>b.textContent);
-    expect(mobileTabs().map(b=>b.textContent)).toEqual(["对话","项目","设备","搜索","我的"]);
+    expect(mobileTabs().map(b=>b.textContent)).toEqual(["对话","任务","设备","搜索","我的"]);
     expect(activeTabs()).toEqual(["对话"]);
     expect(host.querySelector('.topbar-actions button[aria-label="全局搜索"]')).toBeNull();
     await click(mobileTabs()[3]);
@@ -3841,7 +3841,7 @@ describe("global workspace search", () => {
     await submit("飞书 release");
     await click(result("project-notes"));
     expect(dialog()).toBeNull();
-    expect(activeTabs()).toEqual(["项目"]);
+    expect(activeTabs()).toEqual(["我的"]);
     await click(mobileTabs()[3]);
     await submit("飞书 release");
     await click(result("session-search-closed-user"));
@@ -3872,17 +3872,36 @@ describe("stage 2 projects and workspace configuration",()=>{
   function fixture(){
     const state=previewStage2("zh");localStorage.setItem("skiff.preview.v2",JSON.stringify(state));return state;
   }
+  it("groups personal and linked tasks, keeps blocked visible and returns to the same filter", async()=>{
+    const state=fixture();
+    state.tasks!.push({...state.tasks![0],id:"personal",code:"T-012",project_id:null,project_code:null,project_name:null,activities:[]});
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    await render();
+    await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
+    const view=host.querySelector(".workspace-tasks")!;
+    expect([...view.querySelectorAll(".task-group > .project-task-label")].map(el=>el.textContent))
+      .toEqual(["待你处理","进行中","待办","待规划"]);
+    expect(card(view,"personal").querySelector(".task-project")).toBeNull();
+    await click(button(view,"待你处理"));
+    const blocked=card(view,"task-preview-api");
+    expect(blocked.textContent).toContain("受阻");
+    await click(blocked.querySelector<HTMLButtonElement>(".task-project")!);
+    await click(drawer().querySelector<HTMLButtonElement>('.project-drawer-meta button[aria-label="关闭"]')!);
+    expect(button(view,"待你处理").getAttribute("aria-pressed")).toBe("true");
+    await openProjects();
+    expect(host.querySelector(".structured-task,.task-view-switch")).toBeNull();
+  });
   it("loads history on demand in the task view and moves reopened tasks back to Open",async()=>{
     fixture();
     const load=vi.spyOn(api,"listWorkspaceTasks");
     await render();await openProjects();
-    await click(host.querySelector<HTMLButtonElement>(".task-view-switch")!);
+    await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
     const view=host.querySelector(".workspace-tasks")!;
     expect(load).not.toHaveBeenCalled();
-    await click(button(view,"历史"));
+    await click(button(view,"已完成"));
     const id="task-preview-history";
     expect(card(view,id).dataset.status).toBe("done");
-    expect(card(view,id).closest("ul")?.getAttribute("aria-label")).toBe("历史任务");
+    expect(card(view,id).closest("ul")?.getAttribute("aria-label")).toBe("已完成");
     await menu(view,id);
     await click(button(document,"重新打开"));
     expect(card(view,id)).toBeNull();
@@ -3891,9 +3910,9 @@ describe("stage 2 projects and workspace configuration",()=>{
   });
   it("separates planned tasks and lets owners find, start, create and cancel them",async()=>{
     fixture(); await render(); await openProjects();
-    await click(host.querySelector<HTMLButtonElement>(".task-view-switch")!);
+    await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
     const view=host.querySelector(".workspace-tasks")!;
-    await click(button(view,"计划中"));
+    await click(button(view,"待规划"));
     expect(view.querySelectorAll("[data-task-id]")).toHaveLength(2);
     const search=view.querySelector<HTMLInputElement>("input[type=search]")!;
     await typeText(search,"t-006");
@@ -3901,10 +3920,10 @@ describe("stage 2 projects and workspace configuration",()=>{
     expect(card(view,"task-preview-plan").textContent).toContain("T-006");
     await click(button(view,"开始执行"));
     expect(card(view,"task-preview-plan")).toBeNull();
-    await click(button(view,"进行中 / 待处理"));
+    await click(button(view,"进行中"));
     expect(card(view,"task-preview-plan").dataset.status).toBe("doing");
     await click(card(view,"task-preview-plan").querySelector<HTMLButtonElement>(".task-project")!);
-    await click(button(drawer(),"新建计划"));
+    await click(button(drawer(),"新建任务"));
     await typeText(modal().querySelector("input")!,"整理变更记录");
     await click(button(modal(),"创建"));
     const created=drawer().querySelector<HTMLElement>('[data-task-code="T-011"]')!;
@@ -3920,7 +3939,7 @@ describe("stage 2 projects and workspace configuration",()=>{
     await render();await openProjects();
     expect(grid().querySelector("[data-task-id],.project-activity-list,.task-more,.project-task-history")).toBeNull();
     expect(grid().textContent).toContain("条动态");
-    expect(grid().textContent).toContain("1 待确认");
+    expect(grid().textContent).toContain("1 待你处理");
     expect(grid().textContent).toContain("1 受阻");
     expect(grid().textContent).toContain("历史 1");
     expect(grid().textContent).toContain("无进行中任务");

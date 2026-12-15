@@ -4,7 +4,7 @@ import {
   Box,
   Clock,
   ChevronRight,
-  Folder,
+  Folder, CircleCheck,
   LogOut,
   Monitor,
   PanelLeftOpen,
@@ -94,8 +94,11 @@ import {
   type SimpleCreation,
 } from "./components/WorkspaceDialogs";
 
+import { WorkspaceTasks } from "./components/ProjectTasks";
+
 const nav = [
   { id: "bots", zh: "对话", en: "Chats", icon: MessageSquare },
+  { id: "tasks", zh: "任务", en: "Tasks", icon: CircleCheck },
   { id: "projects", zh: "项目", en: "Projects", icon: Folder },
   { id: "skills", zh: "技能", en: "Skills", icon: Box },
   { id: "nodes", zh: "设备", en: "Devices", icon: Monitor },
@@ -848,7 +851,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         : (lang==="zh"?"任务已取消":"Task canceled"), {tone:"success",duration:next.has_active_workers?5000:undefined});
       else if (action.type === "task.reopen") noticeSuccess(lang==="zh"?"任务已重新打开":"Task reopened");
       else if (action.type === "task.start") noticeSuccess(lang==="zh"?"任务已开始":"Task started");
-      else if (action.type === "task.create") noticeSuccess(lang==="zh"?"已加入计划":"Task planned");
+      else if (action.type === "task.create") noticeSuccess(lang==="zh"?"已新建任务":"Task created");
       else if (action.type === "task.complete") noticeSuccess(lang==="zh"?"任务已完成":"Task completed");
       else if (action.type === "schedule.run") noticeSuccess(lang === "zh" ? "执行请求已受理" : "Run requested");
       else if (action.type === "session.delete") noticeSuccess(lang === "zh" ? "会话已删除" : "Chat deleted");
@@ -1777,12 +1780,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <span>{lang==="zh"?"派派协作":"PaiCo"}</span><WindowControls bridge={desktop} lang={lang}/>
       </header>}/>
   </>;
-  const notificationCenter = () => <NotificationCenter decisions={attentionEntries(state,lang)} openDecision={entry=>{
+  const notificationCenter = (profile=false) => <NotificationCenter profile={profile} decisions={attentionEntries(state,lang)} openDecision={entry=>{
     closeProject();selectSession(entry.session,entry.bot);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
   }} placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
-  const showList = page !== "profile" && page!=="projects" && page !== "schedules";
+  const showList = page !== "profile" && page!=="projects" && page!=="tasks" && page !== "schedules";
   const mobileNotification = mobile ? notificationCenter() : undefined;
   const mobileEmptyHeader = mobile && ((page === "bots" && !bot) || (page === "skills" && !currentSkill) || (page === "nodes" && !currentNode));
   const detail =
@@ -1850,9 +1853,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           </button>}
         </Empty>
       )
-    ) : page === "projects" ? (
+    ) : page === "projects" || page === "tasks" ? (
       <>
-        <ProjectsGrid historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks} mutate={mutate} openTask={openTaskChat} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>
+        {page === "tasks" ?
+          <WorkspaceTasks historyRevision={projectHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
+            mutate={mutate} openTask={openTaskChat} state={state} lang={lang}
+            openProject={id=>setSelected(s=>({...s,projects:id}))}/> :
+          <ProjectsGrid back={mobile ? ()=>switchPage("profile") : undefined} state={state} lang={lang} notificationEntry={mobileNotification} openGroup={selectGroup} openProject={id=>select("projects",id)} newGroup={()=>setCreation("group")} newProject={()=>{setCreationGroup("");setCreation("project")}}/>}
         {(currentProject||currentGroup)&&<ProjectDrawer key={currentProject?.project_id || currentGroup?.group_id} focusCode={taskFocus} historyRevision={projectHistoryRevision} listProjectTasks={api.listProjectTasks} openTask={openTaskChat} listProjectActiveTasks={api.listProjectActiveTasks} state={state} lang={lang} group={currentGroup} project={currentProject} mutate={mutate} close={closeProject} openGroup={selectGroup} openProject={id=>select("projects",id)} openBot={selectBot} newProject={id=>{setCreationGroup(id);setCreation("project")}}/>}
       </>
     ) : page === "skills" ? (
@@ -1906,16 +1913,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <div className="profile-page">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
         <div className="profile-card">{accountOptions(false)}</div>
+        <h2 className="project-task-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
-            .filter((n) => ["skills", "schedules"].includes(n.id))
+            .filter((n) => ["projects", "skills", "schedules"].includes(n.id))
             .map((n) => (
               <button
                 className="profile-link"
                 key={n.id}
                 onClick={() => {
                   switchPage(n.id);
-                  if (mobile && n.id !== "schedules") setDrawer(true);
+                  if (mobile && n.id === "skills") setDrawer(true);
                 }}
               >
                 <n.icon size={20} />
@@ -1923,6 +1931,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 <ChevronRight size={17} />
               </button>
             ))}
+          {notificationCenter(true)}
         </div>
         <div className="profile-card account-options">{logoutButton}</div>
         <p className="muted small">
@@ -2061,7 +2070,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               ? searchOpen
               : !searchOpen && (
                 n.id === "profile"
-                  ? ["profile", "skills", "schedules"].includes(page)
+                  ? ["profile", "projects", "skills", "schedules"].includes(page)
                   : page === n.id
               );
           return (
@@ -2082,10 +2091,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                   setDrawer(false);
                   return;
                 }
-                if (n.id === page && n.id !== "profile" && n.id !== "projects") setDrawer(true);
+                if (n.id === page && n.id !== "profile" && n.id !== "tasks") setDrawer(true);
                 else {
                   switchPage(n.id);
-                  if (n.id !== "profile" && n.id !== "bots") setDrawer(true);
+                  if (n.id === "nodes") setDrawer(true);
                 }
               }}
             >

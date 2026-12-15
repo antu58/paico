@@ -325,12 +325,12 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
     }
     case "task.create": {
       const project=s.projects.find(p=>p.project_id===a.project_id);
-      if(!project)throw new RemoteRequestError("Project not found",404);
+      if(a.project_id&&!project)throw new RemoteRequestError("Project not found",404);
       const title=a.title.trim(),description=a.description.trim(),at=now();
       if(!title||[...title].length>120||[...description].length>8000)throw new RemoteRequestError("Invalid task",400);
       const n=s.task_code_next??1;
-      const task:ProjectTask={id:uid("task"),code:taskCode(n),title,description,summary:"",project_id:project.project_id,
-        project_code:project.code,project_name:project.name,status:"planned",created_at:at,updated_at:at,closed_at:null,activities:[]};
+      const task:ProjectTask={id:uid("task"),code:taskCode(n),title,description,summary:"",project_id:a.project_id,
+        project_code:project?.code,project_name:project?.name,status:a.status??"planned",created_at:at,updated_at:at,closed_at:null,activities:[]};
       return {...s,task_code_next:n+1,tasks:[task,...openTasks],projects:s.projects.map(p=>p!==project?p:{...p,
         tasks:[task,...(p.tasks??openTasks.filter(t=>t.project_id===a.project_id))]})};
     }
@@ -1141,7 +1141,7 @@ export function createPreviewApi(
         const task=action.type==="task.create"?updated.tasks?.[0]:"task_id" in action?
           (updated.tasks?.find(t=>t.id===action.task_id)??updated.closed_project_tasks?.find(t=>t.id===action.task_id)):undefined;
         const event:WorkspaceEvent={event_id:uid("event"),type:action.type.startsWith("task.")?"task.updated":action.type==="project.node.relation"?"project.updated":"question.updated",
-          resource_type:task?"task":"project_id" in action?"project":"session",resource_id:task?.id??("project_id" in action?action.project_id:"session_id" in action?action.session_id:""),
+          resource_type:task?"task":"project_id" in action?"project":"session",resource_id:task?.id??("project_id" in action?action.project_id??"":"session_id" in action?action.session_id:""),
           user_id:updated.account.user_id,occurred_at:now(),payload:task?{operation:action.type==="task.create"?"insert":"update",code:task.code}:{}};
         listeners.forEach(listener=>listener(event));
       }

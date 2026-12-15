@@ -60,15 +60,15 @@ extension AppState {
         return try await endpoint.taskList(self, filter: filter)
     }
 
-    func createProjectTask(_ projectID: String?, title: String, description: String) async -> String? {
+    func createProjectTask(_ projectID: String?, title: String, description: String, status: String = "planned") async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanDescription.unicodeScalars.count <= 8000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
         return await runProjectTaskAction("create:" + (projectID ?? "")) {
-            let task = try await endpoint.createTask(self, projectID: projectID, cleanTitle: cleanTitle, cleanDescription: cleanDescription)
-            showLocalToast(zh: "计划已新建", en: "Plan created", resourceType: "task", resourceID: task.id)
+            let task = try await endpoint.createTask(self, projectID: projectID, cleanTitle: cleanTitle, cleanDescription: cleanDescription, status: status)
+            showLocalToast(zh: "任务已新建", en: "Task created", resourceType: "task", resourceID: task.id)
         }
     }
 
@@ -117,14 +117,14 @@ extension AppState {
         }
     }
 
-    func editProjectTask(_ taskID: String, title: String, summary: String) async -> String? {
+    func editProjectTask(_ taskID: String, title: String, summary: String, status: String? = nil) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanSummary.unicodeScalars.count <= 4000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
         return await runProjectTaskAction(taskID) {
-            try await endpoint.editTask(self, taskID: taskID, cleanTitle: cleanTitle, cleanSummary: cleanSummary)
+            try await endpoint.editTask(self, taskID: taskID, cleanTitle: cleanTitle, cleanSummary: cleanSummary, status: status)
             showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: taskID)
         }
     }

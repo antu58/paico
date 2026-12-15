@@ -50,13 +50,13 @@ protocol WorkspaceRepository: AnyObject {
     // MARK: - Project tasks
     func taskHistory(_ state: AppState, projectID: String) async throws -> [ProjectTask]
     func taskList(_ state: AppState, filter: ProjectTaskFilter) async throws -> [ProjectTask]
-    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String) async throws -> ProjectTask
+    func createTask(_ state: AppState, projectID: String?, cleanTitle: String, cleanDescription: String, status: String) async throws -> ProjectTask
     func linkTask(_ state: AppState, task: ProjectTask, projectID: String?) async throws
     func startTask(_ state: AppState, taskID: String) async throws
     func completeTask(_ state: AppState, taskID: String) async throws
     func cancelTask(_ state: AppState, taskID: String) async throws -> Bool
     func reopenTask(_ state: AppState, taskID: String, summary: String?) async throws
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String) async throws
+    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, status: String?) async throws
     func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws
 
     // MARK: - Decisions

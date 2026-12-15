@@ -77,22 +77,22 @@ class GlobalSearchUiTest {
         val phone = isPhone()
         if (phone) {
             awaitTag("primary-bottom-nav")
-            val expectedOrder = listOf(Page.Bots, Page.Projects, Page.Nodes, Page.Search, Page.Me)
+            val expectedOrder = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
             assertEquals(expectedOrder, primaryPages)
             val bounds = expectedOrder.map {
                 compose.onNodeWithTag("nav-${it.name}").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left
             }
             assertEquals(bounds.sorted(), bounds)
-            val expectedLabels = if (english) listOf("Chats", "Projects", "Devices", "Search", "Me")
-            else listOf("对话", "项目", "设备", "搜索", "我的")
+            val expectedLabels = if (english) listOf("Chats", "Tasks", "Devices", "Search", "Me")
+            else listOf("对话", "任务", "设备", "搜索", "我的")
             expectedOrder.zip(expectedLabels).forEach { (page, label) ->
                 compose.onNodeWithTag("nav-${page.name}").assertTextEquals(label)
             }
             // Phone Chats list top bar must NOT have a global search button.
             tag("global-search-open").assertDoesNotExist()
             captureUxScreenshot("global-search-$suffix-chats-list")
-            // Projects & Devices phone top bars must also NOT have a global search button.
-            tag("nav-Projects").performClick()
+            // Tasks & Devices phone top bars must also NOT have a global search button.
+            tag("nav-Tasks").performClick()
             compose.waitForIdle()
             tag("global-search-open").assertDoesNotExist()
             tag("nav-Nodes").performClick()

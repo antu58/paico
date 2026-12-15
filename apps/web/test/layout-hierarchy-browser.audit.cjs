@@ -145,7 +145,7 @@ async function audit(page,platform,theme,lang,width,height) {
     }
     await drawer.locator(".project-drawer-meta > button:last-child").click();
   }
-  await loc(".task-view-switch").click();
+  await nav(t("任务","Tasks"));
   await header("tasks");
   await loc(".task-search input").focus();
   await selected(".task-filters [aria-pressed=true]");

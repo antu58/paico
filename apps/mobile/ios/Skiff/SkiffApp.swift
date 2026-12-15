@@ -577,6 +577,7 @@ struct AppearancePicker: View {
 // Lucide 0.468.0 (apps/web/package-lock.json), 24×24 vector templates.
 enum NavigationIcon: String, CaseIterable {
     case chats = "NavChats"
+    case tasks = "NavTasks"
     case projects = "NavProjects"
     case skills = "NavSkills"
     case devices = "NavDevices"
@@ -596,13 +597,14 @@ enum NavigationIcon: String, CaseIterable {
 }
 
 enum Area: String, CaseIterable, Identifiable {
-    case bots, projects, skills, nodes, search, schedules, me
-    static let phoneTabs: [Self] = [.bots, .projects, .nodes, .search, .me]
-    static let tabletAreas: [Self] = [.bots, .projects, .nodes, .skills, .schedules]
+    case bots, tasks, projects, skills, nodes, search, schedules, me
+    static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .search, .me]
+    static let tabletAreas: [Self] = [.bots, .tasks, .projects, .skills, .nodes, .schedules]
     var id: String { rawValue }
     var icon: NavigationIcon {
         switch self {
         case .bots: .chats
+        case .tasks: .tasks
         case .projects: .projects
         case .skills: .skills
         case .nodes: .devices
@@ -615,6 +617,7 @@ enum Area: String, CaseIterable, Identifiable {
     var emptyStateSymbol: String {
         switch self {
         case .bots: "bubble.left.and.bubble.right"
+        case .tasks: "checkmark.circle"
         case .projects: "folder"
         case .skills: "sparkles.rectangle.stack"
         case .nodes: "desktopcomputer"
@@ -626,6 +629,7 @@ enum Area: String, CaseIterable, Identifiable {
     @MainActor func label(_ p: Preferences) -> String {
         switch self {
         case .bots: p.text("对话", "Chats")
+        case .tasks: p.text("任务", "Tasks")
         case .projects: p.text("项目", "Projects")
         case .skills: p.text("技能", "Skills")
         case .nodes: p.text("设备", "Devices")
@@ -682,6 +686,7 @@ struct Workbench: View {
     }
     @State private var botPath: [Destination] = []
     @State private var pendingPhoneRoute: Destination?
+    @State private var taskPath: [Destination] = []
     @State private var projectPath: [Destination] = []
     @State private var nodePath: [Destination] = []
     @State private var profilePath = NavigationPath()
@@ -731,7 +736,7 @@ struct Workbench: View {
     private var showsPhoneTabBar: Bool {
         switch activePhoneTab {
         case .bots: botPath.isEmpty
-        case .projects: projectPath.isEmpty
+        case .tasks: taskPath.isEmpty
         case .nodes: nodePath.isEmpty
         case .search: true
         case .me: profilePath.isEmpty
@@ -868,6 +873,14 @@ struct Workbench: View {
                 switch area {
                 case .bots:
                     tabletBotsArea
+                case .tasks:
+                    NavigationStack(path: $taskPath) {
+                        AllProjectTasksView()
+                            .navigationDestination(for: Destination.self) { dest in
+                                WorkspaceDetail(area: .projects, id: dest.id, showsBackButton: true)
+                            }
+                    }
+                    .id(area)
                 case .projects:
                     NavigationStack(path: $projectPath) {
                         WorkspaceList(area: .projects, botPath: $projectPath, tabletRoot: true)
@@ -1117,10 +1130,14 @@ struct Workbench: View {
                     NavigationStack(path: $botPath) {
                         WorkspaceList(area: .bots, botPath: $botPath)
                     }
-                case .projects:
-                    NavigationStack(path: $projectPath) {
-                        WorkspaceList(area: .projects, botPath: $projectPath)
+                case .tasks:
+                    NavigationStack(path: $taskPath) {
+                        AllProjectTasksView()
+                            .navigationDestination(for: Destination.self) { dest in
+                                WorkspaceDetail(area: .projects, id: dest.id, showsBackButton: true)
+                            }
                     }
+                    .id(area)
                 case .nodes:
                     NavigationStack(path: $nodePath) {
                         WorkspaceList(area: .nodes, botPath: $nodePath)
@@ -1176,15 +1193,23 @@ struct Workbench: View {
         case .project(let kind, let id):
             state.searchMessageJump = nil
             state.projectTaskJump = nil
-            area = .projects
-            projectPath = [Destination(id: kind == .group ? "group:" + id : id, conversation: nil)]
+            openProject(kind == .group ? "group:" + id : id)
         case .projectTask(let id, let code):
             state.searchMessageJump = nil
             state.projectTaskJump = ProjectTaskJump(projectID: id, reference: code)
-            area = .projects
-            projectPath = [Destination(id: id, conversation: nil)]
+            openProject(id)
         }
     }
+    private func openProject(_ id: String) {
+        if isTablet {
+            area = .projects
+            projectPath = [Destination(id: id, conversation: nil)]
+        } else {
+            area = .me
+            profilePath = NavigationPath([ProfileRoute.projects, .project(id)])
+        }
+    }
+
     private func openTab(_ botID: String, _ sessionID: String?) {
         if tabs.lastBotID != botID {
             tabs.select(botID: botID, visible: visibleTabs(for: botID))
@@ -1484,7 +1509,7 @@ struct CountBadge: View {
     }
 }
 
-enum ProfileRoute: Hashable { case account, skills, schedules, privacy }
+enum ProfileRoute: Hashable { case account, projects, project(String), skills, schedules, privacy }
 
 // MARK: - iPhone "Me" Aggregated Page
 
@@ -1543,6 +1568,14 @@ struct ProfileView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions"))
                         SkiffGroupedCard {
+                            NavigationLink(value: ProfileRoute.projects) {
+                                SkiffSurfaceRow(title: Area.projects.label(p), chevron: true, leading: {
+                                    Area.projects.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                                })
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("skiff-profile-projects")
+                            SkiffHairlineDivider()
                             NavigationLink(value: ProfileRoute.skills) {
                                 SkiffSurfaceRow(title: Area.skills.label(p), chevron: true, leading: {
                                     Area.skills.icon.image(size: 17)
@@ -1633,6 +1666,8 @@ struct ProfileView: View {
             Group {
                 switch route {
                 case .account: AccountCenterView()
+                case .projects: WorkspaceList(area: .projects, isRoot: false)
+                case .project(let id): WorkspaceDetail(area: .projects, id: id, showsBackButton: true)
                 case .skills: WorkspaceList(area: .skills, isRoot: false)
                 case .schedules: SchedulesView(showsBackButton: true)
                 case .privacy: PrivacyPolicyView()

@@ -106,7 +106,7 @@ const screenshots = process.env.SKIFF_AUDIT_SCREENSHOT_DIR;
           await assertTitlebarAxis(`${name} ${theme} ${lang} folded`);
           await titleButton(zh ? "展开左侧栏" : "Expand sidebar").click();
           const brand = await titlebar.locator(".workspace-brand").boundingBox();
-          for (const route of zh ? ["项目", "技能", "设备", "定时任务"] : ["Projects", "Skills", "Devices", "Schedules"]) {
+          for (const route of zh ? ["任务", "项目", "技能", "设备", "定时任务"] : ["Tasks", "Projects", "Skills", "Devices", "Schedules"]) {
             await navButton(route).click();
             await page.locator(".content-shell").waitFor();
             await assertTitlebarAxis(`${name} ${theme} ${lang} ${route}`);
