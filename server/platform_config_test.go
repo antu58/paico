@@ -373,8 +373,12 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	token := id() + id()
 	project := id()
 	exec(ctx, a.db, "INSERT INTO projects(user_id,id,name,code) VALUES($1,$2,'Test','P-001')", user, project)
+	ownerCall := testOwnerToolTurn(ctx, a, p, bot)
 	cb := func(permission string, external bool, tool, body string, status int) *httptest.ResponseRecorder {
 		a.calls[token] = callContext{Actor: p, Bot: bot, Permission: permission, External: external, Until: p.Expires}
+		if permission == "plain_chat" && !external {
+			a.calls[token] = ownerCall
+		}
 		if permission == "read_only" {
 			// For an external project, the tool still checks the existing
 			// project capability before any catalogue access.
@@ -392,7 +396,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 		return w
 	}
 	query := fmt.Sprintf(`{"query":%q}`, remaining[0]["slug"])
-	if got := platformArray(t, cb("plain_chat", false, "list_recommended_skills", query, 200)); len(got) != 1 {
+	if got := platformArray(t, cb("plain_chat", false, "list_recommended_skills", query, 200)); len(got) != 1 || got[0]["installed"] == nil {
 		t.Fatal(got)
 	}
 	if got := platformArray(t, cb("plain_chat", false, "list_skills", "{}", 200)); len(got) != 1 || got[0]["name"] != "device-onboarding" {

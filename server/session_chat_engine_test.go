@@ -16,6 +16,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestInputLimitModelFailure(t *testing.T) {
+	failure := runtimeFailure(422, []byte(`{"code":"cli_input_too_large"}`))
+	if failure.cliCode() != "CLI_INPUT_TOO_LARGE" || failure.reason() != "单次输入过长，请分段发送" || failure.retryable() {
+		t.Fatal(failure)
+	}
+}
+
 func TestAgyAuthModelFailure(t *testing.T) {
 	const payload = `{"code":"cli_auth_required","error":"https://example.invalid/private"}`
 	for _, stream := range []bool{false, true} {

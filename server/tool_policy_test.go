@@ -1,9 +1,64 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// Exercise write tools with the same live owner lease as a real conversation.
+func testOwnerToolTurn(ctx context.Context, a *app, p actor, bot string) callContext {
+	session, turn := a.createChatSession(ctx, a.db, p, bot, "Tool test"), id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", session, turn)
+	return callContext{Actor: p, Bot: bot, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: session, Turn: turn, Until: p.Expires}
+}
+
+func TestLegacyToolChatReadOnly(t *testing.T) {
+	f := newEllaFixture(t)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Token   string
+			Allowed []string `json:"allowed_tools"`
+		}
+		must(json.NewDecoder(r.Body).Decode(&payload))
+		if !slices.Contains(payload.Allowed, "lookup_nodes") {
+			t.Error("missing owner reads")
+		}
+		for _, name := range payload.Allowed {
+			if !readOnlyCollaborationTool(name) {
+				t.Error("legacy write grant", name)
+			}
+		}
+		for _, action := range []string{
+			`{"action":"devices.rename","input":{"device":"desk","alias":"changed"}}`,
+			`{"action":"devices.use","input":{"device":"desk","goal":"fixture"}}`,
+			`{"action":"projects.create","input":{"name":"changed"}}`,
+		} {
+			req := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(action))
+			req.Header.Set("Authorization", "Bearer "+payload.Token)
+			res := httptest.NewRecorder()
+			f.a.handler().ServeHTTP(res, req)
+			if res.Code != 403 {
+				t.Errorf("unguarded write: %s (%d)", action, res.Code)
+			}
+		}
+		jsonOut(w, 200, map[string]string{"text": "ok"})
+	}))
+	defer model.Close()
+	f.a.runtimeURL = model.URL
+	req := httptest.NewRequest("POST", "/api/v1/bots/"+f.bots[0]+"/tool-chat", strings.NewReader(`{"message":"read only"}`))
+	req.SetPathValue("id", f.bots[0])
+	w := httptest.NewRecorder()
+	f.a.chat(w, req.WithContext(context.WithValue(req.Context(), contextKey{}, f.p)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "ok") {
+		t.Fatal(w.Code, w.Body)
+	}
+	f.fact("SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND coalesce(alias,'')=''", f.p.UserID)
+}
 
 func TestToolGrantCeiling(t *testing.T) {
 	for _, tc := range []struct {
@@ -13,6 +68,8 @@ func TestToolGrantCeiling(t *testing.T) {
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
 			[]string{"create_pai", "save_memory", "create_project_task", "search_workspace"}, []string{"remember_fact", "update_item"}},
+		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
+			[]string{"list_recommended_skills"}, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
 			[]string{"list_recommended_skills"}, []string{"list_project_tasks", "lookup_projects", "lookup_bots", "create_pai", "save_memory", "update_project_task", "search_workspace", "mount_skill"}},
 		{"webhook", callContext{Permission: "plain_chat", External: true, Webhook: webhookTurn{ID: id(), Permission: "analyze_only"}},

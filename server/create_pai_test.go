@@ -270,13 +270,14 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 	if len(dirs) != len(f.bots) || count != len(f.bots) {
 		t.Fatal("rollback left Pai files or database rows", len(dirs), count)
 	}
-	// Trusted legacy full chat also supports creation, with explicit avatar
-	// and role; it does not require a persisted session.
+	// A stateless legacy capability cannot create a Pai.
 	c := original
 	c.Permission, c.Session, c.Turn = "full", "", ""
 	a.calls[f.sender] = c
 	args = createPaiArgs()
 	args["avatar"], args["role_type"] = "mascot:cat", "product"
+	f.tool(f.sender, "create_pai", args, 403)
+	a.calls[f.sender] = original
 	got := f.tool(f.sender, "create_pai", args, 201)
 	if got["avatar"] != "mascot:cat" || got["role_type"] != "product" {
 		t.Fatal(got)

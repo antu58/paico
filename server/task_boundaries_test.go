@@ -26,7 +26,16 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 	if !strings.Contains(string(a.taskRow(ctx, a.db, p.UserID, key)), "worker-decision") {
 		t.Fatal("missing fixture decision")
 	}
+	exec(ctx, a.db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'public-projection','Public projection','fixture',$2)", id(), digest("fixture"))
 	return func(payload map[string]any) {
+		req := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(`{"action":"skills.list_recommended","input":{"query":"public-projection"}}`))
+		req.Header.Set("Authorization", "Bearer "+payload["token"].(string))
+		rec := httptest.NewRecorder()
+		a.handler().ServeHTTP(rec, req)
+		var public []map[string]any
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &public) != nil || len(public) != 1 || public[0]["slug"] != "public-projection" || strings.Contains(rec.Body.String(), `"installed`) {
+			t.Errorf("external recommendation projection missing or includes private state: %d", rec.Code)
+		}
 		values := string(mustJSON(payload))
 		if strings.Contains(values, privateTaskMark) || strings.Contains(values, s) || strings.Contains(values, key) {
 			t.Error("private context on external turn")

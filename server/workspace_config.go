@@ -31,12 +31,9 @@ func workspaceSessionTurn(ctx context.Context, t *sql.Tx, call callContext) {
 	if call.workspaceMode() == "continuation" {
 		require(liveContinuation(ctx, t, call), 403, "continuation expired")
 	}
-	// Legacy stateless owner chat cannot create confirmations. For active
-	// conversations, recheck the precise lease under the account lock.
-	if call.Session != "" || call.Turn != "" {
-		require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`,
+	require(call.Permission == "plain_chat" && call.Session != "" && call.Turn != "" &&
+		exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND active_turn_id=$4 AND deleting_at IS NULL`,
 			call.Actor.UserID, call.Bot, call.Session, call.Turn), 403, "conversation access expired")
-	}
 	require(exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", call.Actor.UserID, call.Bot), 403, "Pai access revoked")
 }
 

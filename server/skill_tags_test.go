@@ -174,7 +174,7 @@ func TestSkillTagsPersonalSearchAndSave(t *testing.T) {
 	call("POST", "/bots/"+bot+"/skills", "mountSkill", string(mustJSON(map[string]string{"skill_id": key})), 204)
 	token := id() + id()
 	expires := time.Now().Add(time.Hour)
-	a.calls[token] = callContext{Actor: actor{UserID: user, Subject: "platform-owner", Expires: expires}, Bot: bot, Permission: "plain_chat", Until: expires}
+	a.calls[token] = testOwnerToolTurn(ctx, a, actor{UserID: user, Subject: "platform-owner", Expires: expires}, bot)
 	for _, query := range []string{"自动化", "ui", "NAMED", "long description", "not-found"} {
 		assertResults := func(got []map[string]any) {
 			t.Helper()

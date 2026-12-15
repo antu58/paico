@@ -49,7 +49,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 ## MCP 领域工具与 Core 回调
 
-模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；另四个入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
+模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；另四个入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。外部 IM、Webhook 和只读项目查询推荐技能只返回公开字段，不含账号 `installed` 位。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
 
 Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
@@ -70,7 +70,11 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 `MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目留在磁盘，加载时提示余量，受管区完整保留。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧 `memory/archive.md` 仍可列出和读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
 
-主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。`memory.index` 通过 `content_offset` 分页索引正文，和 `memory.list_topics` 一样通过 `offset` 分页专题。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
+主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。授权限于完整肯定句（如“请记录失败教训。”或“Save failure lessons”），否定或附加条件不授予例外。
+
+主人原轮派发设备或消费终态监听、回执时，Core 在本轮输入的 `queue_input.memory_devices` 中绑定活动 ID。`memory.save` 在保存事务内按账号、派派和会话查真实状态；缺失、未决、取消或未获授权的失败均拒绝。无可靠分项归属时核实所有关联活动，一项成功不能替另一项放行。单独回执按对应活动核实。同轮与设备无关的个人偏好可例外追加，仅允许原话中明确要求记住的逐字事实（如“请记住我喜欢喝茶。”或独立句“另请无条件记住：我喜欢喝茶。”），不能据此更正、遗忘或写专题。
+
+`memory.index` 通过 `content_offset` 分页索引正文，和 `memory.list_topics` 一样通过 `offset` 分页专题。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
 
 按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，指定主题时 `note` 必须是完整新版；`forget` 用 `note` 精确匹配旧事实。更正和遗忘先归档。`bot_memory_save_requests` 同事务记录脱敏依据与终态，只有实际变更写入 `bot_memory_events`。新请求不进入整理队列，不调用第二个模型；仅升级前未完成的请求继续按旧租约处理。
 
@@ -154,7 +158,7 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 | PATCH /bots/{id}/event-subscriptions/{subscriptionId} | `update_event_subscription` |
 | DELETE /bots/{id}/event-subscriptions/{subscriptionId} | `delete_event_subscription` |
 
-创建参数 `event_type`（`device.joined/device.offline/device.online`）、`filters?`（`device_types` 与 `node_ids` 字符串数组，省略或空数组不限，条件 AND）、`instruction?`、`enabled?`；设备类型限定 desktop/server/ios/android/cloud。列表返回订阅、支持类型及筛选契约；修改允许部分字段，工具修改及删除用 `subscription_id`。REST 仅本人账户；MCP 增删改仅当前派派的有效主人工作台直发轮次，其他源头及派生链不可写。
+创建参数 `event_type`（`device.joined/device.offline/device.online`）、`filters?`（REST/Core 用 `filters.device_types` 和 `filters.node_ids`，公开 MCP 用 `filters.device_types` 和 `filters.device_ids`，不接受 `node_ids`；均为字符串数组，省略或空数组不限，条件 AND）、`instruction?`、`enabled?`；设备类型限定 desktop/server/ios/android/cloud。列表返回订阅、支持类型及筛选契约；修改允许部分字段，工具修改及删除用 `subscription_id`。REST 仅本人账户；MCP 增删改仅当前派派的有效主人工作台直发轮次，其他源头及派生链不可写。
 
 普通派派默认无订阅；新账户艾拉预置 desktop 的 device.joined。订阅可正常编辑、停用、删除；重启不会恢复已删除订阅。WebSocket 首次携带初始探针时同事务原子设置 `agent_nodes.joined_notified_at` 并写入 `domain_event_outbox`；移动设备使用已认证在线登记。重连、重启不重复加入；硬删除后新登记可再次触发。上线/离线真实状态转换排队，按订阅与设备默认 5 分钟冷却（`DEVICE_EVENT_COOLDOWN`），持久记录冷却时间。
 
@@ -256,7 +260,9 @@ Task 字段：`id,code,project_id,project_code,project_name,bot_id,bot_name,sess
 
 带 `turn_id` 且 `task_write_allowed=true` 的 Codex `plain_chat` 轮次走 `app-server --stdio`。默认 `prompt` 下，Runtime 用本轮能力调用 `POST /internal/v1/approvals`，本地工具须另传 `action`、`args_digest` 和 `item_digest`。Core 绑定原轮次和卡片，按规范参数摘要原子消费一次；只保存摘要，不在卡片或日志中复制参数。外发另附连接器和目标会话 ID，展示目标名称，发送前复查绑定。其他引擎的可写工作台轮由 MCP 桥按实际动作发起审批。非本地工具审批仅传 `operation`（`command/file/permissions/tool`）、`target`（`workspace/network/external/skiff`）和等待秒数。`agent-approval` 卡保留原始枚举，`engine_name` 取本轮引擎。`full_auto` 不扩大 Core 业务权限。见 [Runtime 配置](../runtime/bot-runtime/README.md#交互审批)。
 
-主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。超时将卡片标为 `expired`，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`。断连、停止或重启后不得续用审批。
+主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。原生审批、MCP 桥接审批和 `full_auto` 外发确认超时均将卡片标为 `expired`，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
+
+Webhook 的 `bot.send` 入队返回 202，并非已送达。审批绑定账号、派派、连接器、目标 URL、HTTP 方法、签名头及凭据版本；队列内部 `_skiff_approval` 同时绑定脱敏后的规范载荷。消费者使用实际投递的配置快照复核，移除内部字段后才签名和发送。目标变化、载荷不符或旧记录缺少证明时不投递、不自动重试，写入待处理通知 `WEBHOOK_APPROVAL_REQUIRED`，须主人重新确认新发送。
 
 ## 对话式工作台配置
 
@@ -287,7 +293,7 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/none`�
 
 ### 艾拉创建派派
 
-`pais.create` 仅允许系统受保护派派（`bots.kind=secretary` / `is_protected=true`）在 `plain_chat` 或 `full` 的主人工作台直发写轮次（`root_origin=owner_workbench`、`workspace_write_mode=direct`）调用。Core 在账户事务锁内独立复核身份、授权和活动输入；普通派派、外部 IM、Webhook、项目范围、定时任务、记忆整理、跨派派协作以及转达链统一拒绝（403），运行时同样隐藏工具。艾拉按主人明确描述直接创建；仅角色方向无法确定时追问。
+`pais.create` 仅允许系统受保护派派（`bots.kind=secretary` / `is_protected=true`）在有活动会话的 `plain_chat` 主人工作台直发写轮次（`root_origin=owner_workbench`、`workspace_write_mode=direct`）调用。Core 在账户事务锁内独立复核身份、授权和活动输入；普通派派、外部 IM、Webhook、项目范围、定时任务、记忆整理、跨派派协作以及转达链统一拒绝（403），运行时同样隐藏工具。艾拉按主人明确描述直接创建；仅角色方向无法确定时追问。
 
 名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。可选已有 `project_id` 必须属于当前账户，创建时关联项目并同步 `MEMORY.md`。与 REST 创建共用 `insertBot`，在建档短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。201 返回新派派的完整结构化 Bot（含 `id,name,summary,persona,role_type,avatar,project_relations`）。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台 change log；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 
@@ -303,7 +309,7 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/none`�
 
 ### 派派档案与三层项目知识
 
-创建、读取旧资料及修改名称/简介时，Core 原子刷新 `SOUL.md` 开头 `<!-- skiff:profile:start -->` 到 `<!-- skiff:profile:end -->` 的最新名称与自我介绍，保持下方自我认知和工作方式正文；明确编辑 persona 才替换正文。名称/简介实际变更推进 `bots.profile_seq`，既有会话下次成功生成时附最新自我介绍提示并更新 `bot_sessions.profile_seen_seq`。新会话从当前序号起步，派派自己通过工具编辑的来源会话立即消费自己的变更。派派始终以第一人称「我」与主人交流，自身资料调整后自然说明新的介绍或工作方式。
+创建、读取旧资料及修改名称/简介时，Core 原子刷新 `SOUL.md` 开头 `<!-- skiff:profile:start -->` 到 `<!-- skiff:profile:end -->` 的最新名称与自我介绍，保持下方自我认知和工作方式正文；明确编辑 persona 才替换正文。名称/简介实际变更推进 `bots.profile_seq`，既有会话下次生成时仅附固定的资料变更提示，成功后更新 `bot_sessions.profile_seen_seq`。最新名称与自定义简介通过单行 JSON 资料传入，不拼接进可信内核。新会话从当前序号起步，派派自己通过工具编辑的来源会话立即消费自己的变更。派派始终以第一人称「我」与主人交流，自身资料调整后自然说明新的介绍或工作方式。
 
 项目共享 `context_note` 是共享 project.md；派派-项目职责是 `project_bots.relation_description`，单向同步派派记忆；设备-项目用途是 `project_nodes.relation_description`，通过项目 `node_relations[]`、GET/PATCH 及受控查询读取，不创建设备-项目长 Markdown 文件、不会影响执行路由。主人直发任务先核对已有项目；明确独立且无同名或疑似关联的项目直接 调用 `projects.create` 并传 `link_self:true`，归属不确定或发现多个候选工程先向主人确认。可信延续轮可更新参与项目的共享笔记和自身职责，提出关系确认仅限主人直发。派工优先从共享档案或个人记忆取目标设备的项目主目录，传入 `local_path`。
 
@@ -422,7 +428,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | GET/POST /skills；GET/PATCH/DELETE /skills/{id} | Skill：`id,skill_id,user_id,name,description,scope,builtin,recommended_roles,tags,version,content_hash,source_type,source_ref,created_at`。POST name 必填，content 或 source_ref 二选一；scope bot/worker/both，PATCH 元信息或来源/正文；DELETE 已挂载时需 ?confirm=true，409 返回引用 bots |
 | GET /skills/{id}/versions；GET /skills/{id}/versions/{version} | 版本列表（不含正文）/版本记录含 content；source_type manual/external |
 | GET/POST /bots/{id}/skills；DELETE /bots/{id}/skills/{skill} | GET 当前挂载 Skill 列表；POST `{skill_id}`，DELETE 204 |
-| GET/POST /items；GET/PATCH/DELETE /items/{id} | 读写同一张 `items` 表，含 `id,code,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at`。POST 默认 `todo`；PATCH 提交 `decision` 时必须带匹配的 `task_id,activity_id`，失效返回 409。任务改挂或解绑使用 `PATCH /tasks/{id}`。DELETE 成功 204 |
+| GET/POST /items；GET/PATCH/DELETE /items/{id} | 读写同一张 `items` 表，含 `id,code,project_id,title,description,status,decision,question_card,bot_id,session_id,summary,created_at,updated_at,closed_at`。POST 默认 `todo`；PATCH 提交 `decision` 时必须带匹配的 `task_id,activity_id`，失效返回 409。任务改挂或解绑使用 `PATCH /tasks/{id}`。DELETE 仅限独立旧事项，成功 204；已绑定派派、会话、来源轮次或设备/协作记录的任务返回 409，请使用任务操作 |
 | GET/POST /bots/{id}/connectors | 查询或创建派派名下的飞书、企业微信、Webhook 连接器 |
 | PATCH/DELETE /bots/{id}/connectors/{connectorId} | 修改设置或删除连接器 |
 | GET /bots/{id}/connectors/{connectorId}/status | 当前状态、最近测试时间与结果 |
@@ -430,7 +436,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | POST /bots/{id}/connectors/{connectorId}/rotate-secret | 轮换入站密钥并一次性返回明文 |
 | POST /webhooks/inbound/{publicId} | 按来源协议验签、限流并受理外部事件 |
 | POST /sessions/{id}/close | 关闭会话，保留历史，解除 IM 活跃窗口映射 |
-| POST /bots/{id}/tool-chat | `{message,project_id?}`；受限工具对话入口；仅内部能力授权，与持久普通会话独立 |
+| POST /bots/{id}/tool-chat | `{message,project_id?}`；无活动会话与逐次审批卡，仅签发只读工具；旧 `full` 仅表示主人读取范围，不开放配置、派发或其他写入 |
 
 角色 Skill 池：推荐元数据 recommended_roles 和 tags 为字符串数组，角色 project_manager/group_manager/developer/design/product/qa/ops/growth/general 等。新派派依据角色、职责文本匹配自动挂载（内置与用户自有）；后续可手工调整，艾拉必挂建项 Skill。内置不可改删。Skill 内容版本不可变，Worker 按版本/hash 快照缓存。
 

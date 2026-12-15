@@ -669,6 +669,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				must(t.QueryRowContext(ctx, `SELECT id,coalesce(project_id,''),coalesce(task_id,''),node_id,engine,local_path,model,thinking,auth_kind FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.ProjectID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.AuthKind))
 				require((projectScope == "" || job.ProjectID == projectScope) && ((job.ProjectID == "" && a.owner(ctx, t, p)) || (job.ProjectID != "" && a.projectAccess(ctx, t, p, job.ProjectID, bot))), 403, "project access denied")
 				must(json.Unmarshal(many(ctx, t, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest AS "references" FROM worker_skills ws JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 ORDER BY ws.skill_id,ws.version`, p.UserID, saved), &job.Skills))
+				if permission == "plain_chat" && len(origins) == 1 {
+					bindTurnDevices(ctx, t, origins[0].Session, origins[0].Turn, []string{job.ID})
+				}
 				replayed = true
 				return
 			}
@@ -731,6 +734,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			// Publish the initiating message before the Worker can run. The
 			// worker/session association and pending-state change commit together.
 			if permission == "plain_chat" {
+				bindTurnDevices(ctx, t, origin.Session, origin.Turn, []string{job.ID})
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 			} else {
 				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview='任务已提交',unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn)

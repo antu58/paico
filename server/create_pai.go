@@ -18,14 +18,9 @@ func (a *app) authorizeCreatePai(ctx context.Context, t *sql.Tx, call callContex
 	require(a.owner(ctx, t, p) && isSecretary(ctx, t, p.UserID, call.Bot) &&
 		call.RootOrigin == originOwner && call.WorkspaceWriteMode == "direct" && call.workspaceMode() == "direct" &&
 		!call.External && !call.IM && !call.Scheduled && !call.Collaboration && call.Project == "" &&
-		call.Webhook == (webhookTurn{}) && (call.Permission == "plain_chat" || call.Permission == "full"),
+		call.Webhook == (webhookTurn{}) && call.Permission == "plain_chat",
 		403, "仅艾拉在主人工作台直发会话中可以创建派派")
 	workspaceSessionTurn(ctx, t, call)
-	// The legacy full owner chat has no persisted session; the trusted
-	// authenticated chat endpoint itself admits the direct turn.
-	if call.Permission == "full" && call.Session == "" && call.Turn == "" {
-		return
-	}
 	require(call.Session != "" && call.Turn != "" && exists(ctx, t, `SELECT 1 FROM bot_sessions s
 		WHERE s.user_id=$1 AND s.id=$2 AND s.bot_id=$3 AND s.active_turn_id=$4 AND s.status='running'
 		AND EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.turn_id=s.active_turn_id

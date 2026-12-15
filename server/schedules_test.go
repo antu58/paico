@@ -141,6 +141,13 @@ func TestSchedulesPostgres(t *testing.T) {
 	}
 	tool := func(cap, name string, data any, status int) []byte {
 		t.Helper()
+		// Each owner request has its own source session. Release the lease
+		// after the callback so same-Pai schedules can run in that session.
+		if c := a.calls[cap]; c.Permission == "plain_chat" {
+			c = testOwnerToolTurn(ctx, a, c.Actor, c.Bot)
+			a.calls[cap] = c
+			defer exec(ctx, db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1 AND active_turn_id=$2", c.Session, c.Turn)
+		}
 		return call("POST", "/internal/tools/"+name, "", p, cap, data, status)
 	}
 	create := func(cap string, data map[string]any) scheduledTask {

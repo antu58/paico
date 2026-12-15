@@ -14,6 +14,8 @@ Core 校验会话和所有权后传入图片或文本附件，运行时按外部
 
 常驻入口最多五个：`tasks` 管理任务，`use_device` 使用设备，`ask_pai` 提问、委托或通知，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。例如 `find_actions({"query":"记忆索引"})` 返回 `memory.index`，再用 `use_action({"action":"memory.index","input":{}})` 核实。发现不调用模型或 CLI。
 
+工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
+
 发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 needs-you、done、canceled。历史 blocked 只读。
 
 Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托及转达按原始消息去重。
@@ -36,7 +38,7 @@ Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直
 
 主人直发可用 `event_subscriptions` 的 list/create/update/delete 动作管理自身业务事件订阅（列表附支持类型和 filters）；来源是业务事件、定时、外部或协作时隐藏写订阅工具。业务事件会话走普通 `/chat`，沿用统一记忆、技能和未读机制。定时任务沿用绑定会话的模型，只续接相同受众的原生历史。主人直发可查询个人技能库、创建/编辑/删除个人技能、管理自身名称/自我介绍/工作方式/预设头像、设备别名与个人设备执行默认配置、关闭个人设备智能体、管理自身会话、建组与移动项目，以及设置设备-项目用途备注；共享技能修改、任何技能删除与关闭智能体先等待会话确认卡。禁止代他人修改自身配置；通过 `collaborations.send` 交由目标派派自主处理。项目派派关系加入/离开采用 `projects.propose_relation` 确认，可信延续轮只修改已参与项目的笔记与本人职责。项目共享事实存 `context_note`，派派职责描述投影受管记忆，设备用途为结构化短备注，不建立额外 Markdown。账号安全操作、不可逆删除和记忆整理开关不提供派派工具。完整参数、确认与 SSE 契约见 [Core 对话式工作台配置](../../server/README.md#对话式工作台配置)。
 
-仅 `is_secretary=true` 且 `plain_chat/full`、`root_origin=owner_workbench`、`workspace_write_mode=direct` 的非后台、非外部/项目受限轮次开放 `pais.create`；外部 IM、Webhook、定时任务、记忆整理、协作及转达轮次均不可发现或调用。艾拉根据主人明确的创建要求或新建派派入口委托直接拟定名称、120 字内自然完整的第一人称自我介绍及职责边界、工作习惯、表达风格（`persona`），调用工具后汇报结果，不重复要求确认。普通派派引导主人直接找艾拉。详见 [Core 创建契约](../../server/README.md#艾拉创建派派)。
+`pais.create` 仅向受保护派派的主人工作台直发轮次开放：须有活动会话和轮次，且 `is_secretary=true`、`permission=plain_chat`、`root_origin=owner_workbench`、`workspace_write_mode=direct`；外部 IM、Webhook、定时任务、记忆整理、协作及转达轮次均不可发现或调用。艾拉根据主人明确的创建要求或新建派派入口委托直接拟定名称、120 字内自然完整的第一人称自我介绍及职责边界、工作习惯、表达风格（`persona`），调用工具后汇报结果，不重复要求确认。普通派派引导主人直接找艾拉。详见 [Core 创建契约](../../server/README.md#艾拉创建派派)。
 
 `pais.update_self` 调整自己的名字、自我介绍、工作方式或头像；派派始终以第一人称「我」与主人交流，调整后自然说明（如「我把自己的介绍整理了一下」），不将自己当成外部配置对象。
 
@@ -48,6 +50,8 @@ Codex 交互轮次仅预放行本地 `find_actions`。其余调用按同一线�
 
 项目可选。用 `tasks` 按永久编号查询、创建和更新任务。`tasks.list` 支持 `planned/todo/doing/needs-you/done/canceled` 及旧 `blocked`，也支持 `active/in_progress/all`。需要会话、项目等组合筛选时用 `find_actions` 获取完整参数。
 
+为兼容不接受顶层 `oneOf` 的 CLI，`tools/list` 中的混合 `tasks` 用 `action` 和 `status` 枚举列出本轮授权分支与状态并集，用描述标注各分支约束。并集不是可写状态表。只有单一动作时，Schema 同时限定该动作的字段及必填项。执行时 MCP 按动作目录再次校验，Core 独立复核：list 不接收 title，create 必填 title 且不接收 task，update 必填 task；`blocked/active/in_progress/all` 只用于查询。
+
 `tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始；`use_device` 与 `ask_pai` 可用 `task` 传永久编号。定时触发以执行派派身份建任务，并把编号和状态交给执行轮次。
 
 `items` 为任务权威表，主人决策、派派协作与设备执行均以 `task_id + activity_id` 绑定。项目归属可后补。`tasks.update` 传 `project_code` 关联或改挂，传 `unlink_project:true` 解除，全局编号不变。闲聊不建任务。无项目协作仅转交该任务的明确输入，不附带派派私密记忆或其他项目材料。
@@ -58,7 +62,7 @@ Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用
 
 没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；`prompt` 下带任务写权限的普通轮，对只读白名单之外的动作逐一请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
 
-审批只在当前请求内有效。超时返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
+审批只在当前请求内有效。原生审批、非原生桥接审批与 `full_auto` 外发确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
 
 需全自动时将模式改为 `full_auto` 并重建 Runtime 容器。Codex 在现有容器和 Landlock 边界内自动执行，Core 仍复核每次业务操作；切回 `prompt` 同样重建容器。派派不能代表主人确认。
 
@@ -108,6 +112,6 @@ Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `ant
 - 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
 
 - `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
-- 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。身份、资料非授权边界和隐私底线在输入中只渲染一次，保留用户手写职责。运行时原子刷新只读 `SOUL.md` 和按受众裁剪的 `MEMORY.md`，自动加载文件 `AGENTS.md`、`CLAUDE.md` 置空以避免重复。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
+- 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。三句固定内核只使用产品身份，名称、手写职责和记忆只作为单行 JSON 资料提供，不插入开发者指令。过长资料改为按需读取快照。运行时原子刷新只读 `SOUL.md` 和按受众裁剪的 `MEMORY.md`，自动加载文件 `AGENTS.md`、`CLAUDE.md` 置空以避免重复。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
 - 回环 MCP 使用随机端口和 Streamable HTTP，各引擎通过原生配置连接。子进程只获得短期 MCP 授权，不接收 Core 回调能力；轮次结束即撤销。工程任务先查询在线设备，再由 `use_device` 派发。
 - 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。取消、超时和连接断开均终止外部 CLI 进程树并清理隔离 HOME。Linux 沙箱只允许 `setpgid(0,0)` 自建进程组；监管父进程作为 subreaper，退出前终止并回收跨组后代。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

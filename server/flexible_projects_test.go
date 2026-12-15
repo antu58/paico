@@ -93,7 +93,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	}
 	assertMemory("我的独立记忆", "客户归档背景", "P-001", "后端架构")
 	token := id() + id()
-	a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Until: p.Expires}
+	a.calls[token] = testOwnerToolTurn(ctx, a, p, bot)
 	cb := func(tool, body string, status int) string {
 		t.Helper()
 		r := httptest.NewRequest("POST", "/internal/tools/"+tool, strings.NewReader(body))
@@ -169,6 +169,7 @@ func TestFlexibleProjectsAndLookup(t *testing.T) {
 	if raw := cb("lookup_nodes", `{}`, 200); !strings.Contains(raw, "My computer") || strings.Contains(raw, `"allowed_repos"`) || strings.Contains(raw, "/fixture/Desktop") || !strings.Contains(raw, `"os_version":"macOS 26.2"`) || strings.Contains(raw, "/private/other") || strings.Contains(raw, "Phone") || strings.Contains(raw, "Other account") || strings.Contains(raw, "iOS 26.2") || strings.Contains(raw, "Windows 10.0.22631") {
 		t.Fatal(raw)
 	}
+	a.calls[token] = callContext{Actor: p, Bot: bot, Permission: "plain_chat", Until: p.Expires}
 	cb("dispatch_worker", `{}`, 403)
 	cb("propose_project_relation", `{"action":"link_existing","code":"P-003"}`, 403)
 	session := a.createChatSession(ctx, db, p, bot, "项目关系")

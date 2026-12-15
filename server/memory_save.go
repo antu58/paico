@@ -22,22 +22,29 @@ type memorySavePoint struct {
 	WorkerReceipt, RequiresSuccess                     bool
 	WorkerStatus                                       string
 	DispatchOwnerExcerpt, DeviceExcerpt                string
+	DeviceStates                                       map[string]string
 }
 
 type memorySaveEvidence struct {
-	Owner           string `json:"owner"`
-	Assistant       string `json:"assistant,omitempty"`
-	DispatchOwner   string `json:"dispatch_owner,omitempty"`
-	Device          string `json:"untrusted_device_excerpt,omitempty"`
-	WorkerReceipt   bool   `json:"worker_receipt,omitempty"`
-	WorkerStatus    string `json:"worker_status,omitempty"`
-	RequiresSuccess bool   `json:"requires_success,omitempty"`
+	Owner           string            `json:"owner"`
+	Assistant       string            `json:"assistant,omitempty"`
+	DispatchOwner   string            `json:"dispatch_owner,omitempty"`
+	Device          string            `json:"untrusted_device_excerpt,omitempty"`
+	WorkerReceipt   bool              `json:"worker_receipt,omitempty"`
+	WorkerStatus    string            `json:"worker_status,omitempty"`
+	RequiresSuccess bool              `json:"requires_success,omitempty"`
+	DeviceStates    map[string]string `json:"device_states,omitempty"`
 }
 
 // Only an explicit, standalone instruction tied to this dispatch may opt in.
 // Never infer permission from absence of a success phrase, a retry shortcut,
 // a later owner message, or device output.
-var failureLesson = regexp.MustCompile(`^(?:即使失败也请记住(?:[\p{Han}]{1,12}的)?故障教训|请记录失败教训|(?i:save failure lessons))[。.!！]?$`)
+var negativeLesson = regexp.MustCompile(`(?i)不|禁止|别|勿|莫|拒绝|无需|\b(?:don['’]t|do\s+not|never|not|no)\b`)
+var failureLesson = regexp.MustCompile(`^(?:即使失败也请记住(?:核对清单的)?故障教训|请记录失败教训|(?i:save failure lessons))[。.!！]?$`)
+
+func explicitFailureLesson(s string) bool {
+	return !negativeLesson.MatchString(s) && failureLesson.MatchString(strings.TrimSpace(s))
+}
 
 // Freeze the opt-in in the server-owned activity at dispatch. A changed
 // transcript, an ambiguous source or an old activity cannot add permission.
@@ -46,14 +53,75 @@ func allowFailureLesson(ctx context.Context, q querier, origin dispatchOrigin) b
 	must(q.QueryRowContext(ctx, `SELECT CASE WHEN count(*)=1 THEN min(content) ELSE '' END FROM session_messages
 	WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sending','sent')
 	AND NOT webhook_origin AND queue_input @> '{"owner_workbench":true}' AND NOT queue_input ? 'source'`, origin.Session, origin.Turn).Scan(&instruction))
-	return failureLesson.MatchString(strings.TrimSpace(instruction))
+	return explicitFailureLesson(instruction)
 }
 
 func (p memorySavePoint) receiptAllowed() bool {
 	if !p.WorkerReceipt || p.WorkerStatus == "succeeded" {
 		return true
 	}
-	return p.WorkerStatus == "failed" && !p.RequiresSuccess && failureLesson.MatchString(strings.TrimSpace(p.DispatchOwnerExcerpt))
+	return p.WorkerStatus == "failed" && !p.RequiresSuccess && explicitFailureLesson(p.DispatchOwnerExcerpt)
+}
+
+// Bind IDs, never model-supplied status or prose, to the actual owner input.
+// A missing Worker must still leave a reference. Both dispatch and terminal
+// observation call this under the same user lock as memory.save.
+func bindTurnDevices(ctx context.Context, t *sql.Tx, session, turn string, ids []string) {
+	if len(ids) == 0 || turn == "" {
+		return
+	}
+	exec(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{memory_devices}',
+		coalesce(queue_input->'memory_devices','{}') || (SELECT jsonb_object_agg(k,true) FROM unnest($3::text[]) k))
+		WHERE session_id=$1 AND turn_id=$2 AND role='user' AND NOT webhook_origin
+		AND queue_input @> '{"owner_workbench":true}' AND NOT queue_input ? 'source'`, session, turn, pq.Array(ids))
+}
+
+// An independent preference must be an exact fact already given by the owner,
+// not a model's classification of a device result. Mixed instructions require
+// a separate, explicitly unconditional clause. Never exempt rewrites/deletes.
+var personalPreference = regexp.MustCompile(`(?i)^(?:我喜欢|我偏好|我的偏好是|我的名字是|I prefer |I like |My name is )[^。！？，、,.!?;；\n]+$`)
+var preferenceCondition = regexp.MustCompile(`(?i)成功|失败|取消|设备|条件|结果|保存|记住|\b(if|unless|once|after|success|failure|save|remember)\b`)
+
+func (p memorySavePoint) independentPreference() bool {
+	if p.Action != "remember" || p.Topic != "" || !personalPreference.MatchString(p.Note) || preferenceCondition.MatchString(p.Note) {
+		return false
+	}
+	owner := strings.TrimSpace(p.OwnerExcerpt)
+	standalone := strings.TrimRight(owner, "。.")
+	return standalone == "请记住"+p.Note || standalone == "请记住："+p.Note || standalone == "Remember: "+p.Note ||
+		strings.HasSuffix(standalone, "。另请无条件记住："+p.Note)
+}
+
+// A generic save has no trusted selector for a subset of this turn's results.
+// Check every associated ID; one success cannot authorize a sibling's failure.
+// An asynchronous receipt is instead bound to exactly its own Worker.
+func (p *memorySavePoint) checkTurnDevices(ctx context.Context, t *sql.Tx, user, bot string) {
+	rows, err := t.QueryContext(ctx, `SELECT ref.id,coalesce(w.status,'missing'),
+		coalesce(activity.queue_input @> '{"allow_failure_lesson":true}' AND activity.queue_input->>'activity_turn_id'=$5,false)
+		FROM session_messages owner CROSS JOIN LATERAL jsonb_object_keys(owner.queue_input->'memory_devices') ref(id)
+		LEFT JOIN workers w ON (w.user_id,w.bot_id,w.session_id,w.id)=($1,$2,$3,ref.id) AND w.root_origin='owner_workbench'
+		LEFT JOIN session_messages activity ON activity.id=w.message_id AND activity.session_id=w.session_id AND activity.role='assistant'
+		WHERE owner.id=$4 AND owner.session_id=$3 AND owner.turn_id=$5 ORDER BY ref.id`,
+		user, bot, p.SessionID, p.SourceMessageID, p.TurnID)
+	must(err)
+	defer rows.Close()
+	independent := p.independentPreference()
+	for rows.Next() {
+		var worker, status string
+		var optedIn bool
+		must(rows.Scan(&worker, &status, &optedIn))
+		if p.DeviceStates == nil {
+			p.DeviceStates = make(map[string]string)
+		}
+		p.DeviceStates[worker] = status
+		if independent || p.RequiresSuccess || status == "succeeded" && p.WorkerReceipt {
+			continue
+		}
+		p.WorkerReceipt, p.WorkerStatus = true, status
+		p.DispatchOwnerExcerpt = p.OwnerExcerpt
+		p.RequiresSuccess = status != "succeeded" && !(status == "failed" && optedIn && p.Action == "remember" && explicitFailureLesson(p.OwnerExcerpt))
+	}
+	must(rows.Err())
 }
 
 // Admission and authorization share the account lock and commit. A replay
@@ -62,7 +130,7 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 	request := id()
 	evidence := memorySaveEvidence{
 		Owner: p.OwnerExcerpt, Assistant: p.AssistantExcerpt, DispatchOwner: p.DispatchOwnerExcerpt,
-		Device: p.DeviceExcerpt, WorkerReceipt: p.WorkerReceipt, WorkerStatus: p.WorkerStatus, RequiresSuccess: p.RequiresSuccess,
+		Device: p.DeviceExcerpt, WorkerReceipt: p.WorkerReceipt, WorkerStatus: p.WorkerStatus, RequiresSuccess: p.RequiresSuccess, DeviceStates: p.DeviceStates,
 	}
 	// No pending state: the edit and its final disposition share this transaction.
 	status, summary := "noop", ""
@@ -75,6 +143,11 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 		identity = append(identity, p.Previous)
 	}
 	key := digest(string(mustJSON(identity)))
+	if status == "insufficient_evidence" && len(p.DeviceStates) > 0 {
+		// An early attempt while a device is running must not consume the
+		// key for the same fact once success is actually verified.
+		key = digest("device-rejected:" + key + string(mustJSON(p.DeviceStates)))
+	}
 	must(t.QueryRowContext(ctx, `INSERT INTO bot_memory_save_requests
 		(id,user_id,bot_id,session_id,turn_id,source_message_id,action,note,topic,dedupe_key,evidence_json,status,result_summary)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)

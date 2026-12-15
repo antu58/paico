@@ -697,8 +697,10 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			require(point.Action == "remember", 403, "延续轮仅可追加记忆")
 			require(a.receiptSafeText(point.Note) == point.Note, 400, "设备资料含凭据，请仅提交事实")
 			point.DeviceExcerpt = clipMemoryBytes(a.memoryRuntimeText(a.receiptSafeText(point.DeviceExcerpt), token), 2048)
-			point.DispatchOwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.DispatchOwnerExcerpt, token)), 2048)
+		} else {
+			point.checkTurnDevices(ctx, t, user, bot)
 		}
+		point.DispatchOwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.DispatchOwnerExcerpt, token)), 2048)
 		point.Note = a.receiptSafeText(point.Note)
 		require(utf8.RuneCountInString(point.Note) <= memoryFactChars && !memoryTopicPointer.MatchString(factText(point.Note)), 400, "请提交简短事实，主题另传 topic")
 		point.OwnerExcerpt = clipMemoryBytes(a.receiptSafeText(a.memoryRuntimeText(point.OwnerExcerpt, token)), 2048)

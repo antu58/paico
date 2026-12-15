@@ -24,10 +24,12 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	plain, full, ro := c.Permission == "plain_chat", c.Permission == "full", c.Permission == "read_only" && c.Project != ""
 	hook := c.Webhook.ID != "" || c.Webhook.Permission != ""
 	internal := !c.External && !c.IM && !hook && c.Project == ""
-	direct := (plain || full) && internal && c.workspaceMode() == "direct"
-	self := direct || plain && internal && c.workspaceMode() == "continuation"
-	chat := plain && self
+	// Legacy /tool-chat has no active turn or approval card. "full" only
+	// distinguishes the owner's read scope from a shared-project audience.
 	ownerFull := full && !c.External && !c.IM && !hook && !c.Scheduled && !c.Collaboration && c.origin() == originOwner
+	direct := plain && internal && c.workspaceMode() == "direct" && c.Session != "" && c.Turn != ""
+	chat := direct || plain && internal && c.workspaceMode() == "continuation"
+	self := chat || ownerFull && internal
 	upkeep := internal && c.Permission == "memory_upkeep" && c.origin() == originMemory && !c.Scheduled && !c.Collaboration && c.Turn != ""
 	private := self && f.private
 	return []toolRule{
@@ -35,8 +37,8 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{plain || full || c.Permission == "read_only", false, []string{"list_recommended_skills"}},
 		{ownerFull || ro, false, []string{"list_projects"}},
 		{self || ownerFull, false, []string{"lookup_nodes"}},
-		{chat || ownerFull, true, []string{"dispatch_worker"}},
-		{ownerFull, false, []string{"update_item", "list_agents"}},
+		{chat, true, []string{"dispatch_worker"}},
+		{ownerFull, false, []string{"list_agents"}},
 		{chat, false, []string{"send_to_bot", "forward_to_session"}},
 		{chat && !hook, false, []string{"list_workers", "inspect_worker_progress", "cancel_worker", "list_collaborations", "cancel_collaboration"}},
 		{chat && f.received, false, []string{"reply_collaboration", "update_collaboration_progress"}},
@@ -46,12 +48,12 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{self, false, []string{"list_event_subscriptions"}},
 		{taskWriteAllowed(c), false, []string{"create_project_task", "update_project_task"}},
 		{self, false, []string{"list_skill_library", "read_skill", "list_project_node_relations"}},
-		{self, true, []string{"mount_skill", "unmount_skill", "update_project"}},
+		{chat, true, []string{"mount_skill", "unmount_skill", "update_project"}},
 		{direct, true, []string{"update_self_profile", "create_project", "install_recommended_skill", "create_skill", "update_skill", "delete_skill", "rename_device", "set_device_defaults", "disable_device_agent", "create_project_group", "move_project_to_group", "update_project_node_relation"}},
-		{direct && plain, true, []string{"create_schedule", "update_schedule", "delete_schedule"}},
-		{direct && plain && c.Session != "" && c.Turn != "", true, []string{"propose_project_relation", "rename_session", "close_session", "create_event_subscription", "update_event_subscription", "delete_event_subscription"}},
-		{direct && f.secretary && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct" && (full || c.Session != "" && c.Turn != ""), true, []string{"create_pai"}},
-		{direct && plain && f.search, false, []string{"search_workspace"}},
+		{direct, true, []string{"create_schedule", "update_schedule", "delete_schedule"}},
+		{direct, true, []string{"propose_project_relation", "rename_session", "close_session", "create_event_subscription", "update_event_subscription", "delete_event_subscription"}},
+		{direct && f.secretary && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct", true, []string{"create_pai"}},
+		{direct && f.search, false, []string{"search_workspace"}},
 		{private || upkeep, false, []string{"list_memory_topics", "read_memory_topic", "read_memory_index"}},
 		{plain && private && f.save, false, []string{"save_memory"}},
 		{upkeep, false, []string{"remember_fact"}},

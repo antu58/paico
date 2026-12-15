@@ -117,6 +117,31 @@ func (a *app) testConnector(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, result)
 }
 
+// Only the approved public payload may enter the HTTP/signature path. A
+// legacy bot.send row has no proof: consume it without retrying or sending.
+func verifiedWebhookPayload(c connectorRow, event string, raw []byte) ([]byte, bool) {
+	var fields struct {
+		Event    string          `json:"event"`
+		Approval json.RawMessage `json:"_skiff_approval"`
+	}
+	if json.Unmarshal(raw, &fields) != nil || !validConnectorEvent(event) || fields.Event != event {
+		return nil, false
+	}
+	if event != "bot.send" {
+		return raw, fields.Approval == nil
+	}
+	var payload map[string]string
+	if c.ID == "" || json.Unmarshal(raw, &payload) != nil || payload["connector_id"] != c.ID || payload["bot_id"] != c.BotID {
+		return nil, false
+	}
+	proof := payload["_skiff_approval"]
+	delete(payload, "_skiff_approval")
+	if proof != approvedWebhookDigest(c.destinationFingerprint("", "", ""), payload) {
+		return nil, false
+	}
+	return mustJSON(payload), true
+}
+
 // The database enqueues a small, credential-free event in the same transaction
 // as the originating fact. A separate consumer claims one row at a time and
 // delivers outside the transaction. Recheck enabled/subscription at claim.
@@ -137,14 +162,26 @@ func (a *app) workConnectorWebhook(ctx context.Context) bool {
 		worked = true
 		// No user lock is required here: the queue FK handles deletion and
 		// we never acquire an account lock while holding the queue row.
-		var settings []byte
-		err = t.QueryRowContext(ctx, `SELECT user_id,id,kind,config,secret_ciphertext,callback_secret_ciphertext,enabled FROM connectors
-		 WHERE user_id=$1 AND id=$2 AND kind='webhook' AND enabled AND config @> '{"outbound_enabled":true}' AND config->'events' ? $3
-             AND EXISTS (SELECT 1 FROM bots b WHERE (b.user_id,b.id)=(connectors.user_id,connectors.bot_id) AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, user, connector, event).
-			Scan(&c.UserID, &c.ID, &c.Kind, &settings, &c.Encrypted, &c.CallbackCiphertext, &c.Enabled)
+		err = t.QueryRowContext(ctx, `SELECT `+connectorDeliveryFields+` FROM connectors c
+		 WHERE c.user_id=$1 AND c.id=$2 AND c.kind='webhook' AND c.enabled AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? $3
+             AND EXISTS (SELECT 1 FROM bots b WHERE (b.user_id,b.id)=(c.user_id,c.bot_id) AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, user, connector, event).
+			Scan(&c.UserID, &c.BotID, &c.ID, &c.Kind, &c.Name, &c.AppID, &c.Enabled, &c.StoredConfig, &c.Encrypted, &c.CallbackCiphertext)
 		if err != sql.ErrNoRows {
 			must(err)
-			must(json.Unmarshal(settings, &c.Settings))
+			must(json.Unmarshal(c.StoredConfig, &c.Settings))
+		}
+		var ok bool
+		payload, ok = verifiedWebhookPayload(c, event, payload)
+		if !ok {
+			// One immutable failure per consumed message, no retry payload. Do
+			// not take notificationLock after the queue lock (cascade deletes).
+			notice := id()
+			exec(ctx, t, `INSERT INTO user_notifications(user_id,id,kind,title,title_en,message,message_en,error_code,resource_type,resource_id,resource_name)
+				VALUES($1,$2,'connector.send_blocked','Webhook 消息未发送','Webhook message not sent',
+				'未能核实原审批，消息未发送。请核对目标并重新确认发送。','Message not sent. Check the destination and approve a new send.',
+				'WEBHOOK_APPROVAL_REQUIRED','connector',$3,$4)`, user, notice, connector, c.Name)
+			emitNotification(ctx, t, user, notice, "notification.created")
+			c = connectorRow{}
 		}
 		exec(ctx, t, `DELETE FROM connector_webhook_queue WHERE id=$1`, queueID)
 	})

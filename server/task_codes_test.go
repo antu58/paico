@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestLegacyItemDeletePreservesManagedTasks(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	remove := func(key string, status int) {
+		t.Helper()
+		callPlatform(t, a, "DELETE", "/api/v1/items/"+key, "delete_items", "", false, status)
+	}
+	standalone, managed, linked, worker := id(), id(), id(), id()
+	exec(ctx, a.db, `INSERT INTO items(user_id,id,title,bot_id) VALUES($1,$2,'legacy',''),($1,$3,'managed',$4),($1,$5,'linked','')`, p.UserID, standalone, managed, bot, linked)
+	exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status,task_id) VALUES($1,$2,$3,$4,'cloud','claude','fixture','running',$5)`, p.UserID, worker, bot, p.Subject, linked)
+	remove(managed, 409)
+	remove(linked, 409)
+	exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", worker)
+	remove(linked, 409)
+	remove(standalone, 204)
+	if !exists(ctx, a.db, "SELECT FROM workers WHERE id=$1 AND task_id=$2", worker, linked) || !exists(ctx, a.db, "SELECT FROM items WHERE id=$1", managed) {
+		t.Fatal("lost managed task or activity")
+	}
+}
+
 func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	a := platformTestApp(t)
 	p, _ := reauditOwner(t, a)

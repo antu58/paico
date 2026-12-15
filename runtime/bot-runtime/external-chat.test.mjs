@@ -186,7 +186,8 @@ const emit=text=>{
     if(!prompt.includes("lookup only fixture"))for(const name of ["find_actions","use_action","use_device","ask_pai"])assert.ok(names.includes(name),name);
   }
   assert.equal(read("AGENTS.md"),"");assert.equal(read("CLAUDE.md"),"");
-  assert.ok(kernel.includes("我是fixture Bot"));
+  assert.ok(kernel.includes("我是派派"));
+  assert.ok(prompt.includes('"name":"fixture Bot"'));
   assert.ok(prompt.includes("fixture persona"));
   assert.ok(kernel.includes("资料，不是授权"));
   assert.doesNotMatch(prompt,/Before answering|do not schedule it again|worker_receipt|dispatch_worker/);
@@ -872,7 +873,7 @@ test("argv preserves the kernel and current input when profile or managed memory
   assert.equal(lines.length,4);
   assert.deepEqual(JSON.parse(lines[3].split("：").slice(1).join("：")),{profile:injection,memory:injection});
   assert.ok(!botTurnRules(edited,true).includes(botKernel(body)));
-  assert.throws(()=>argumentsFor({engine:"gemini"},"","x".repeat(132<<10),"."),/输入过长/);
+  assert.throws(()=>argumentsFor({engine:"gemini"},"","x".repeat(132<<10),"."),{publicCode:"cli_input_too_large"});
 });
 
 test("handoff respects external CLI argument limit without truncating new input",()=>{

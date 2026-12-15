@@ -13,7 +13,7 @@ const object=(properties,required=[])=>({type:"object",properties,required,addit
 const memoryRead=["list_memory_topics","read_memory_topic","read_memory_index"];
 const memoryMutations=["save_memory","remember_fact","forget_fact","demote_fact"];
 const taskActions=["list","create","update"];
-const taskGuide={list:"no title",create:"title required; no task",update:"T-code task required"};
+const taskGuide={list:"no title",create:"title required; no task",update:"task required"};
 
 // Only Core issues grants. Neither user text nor discovery confers authority.
 function grantedNames({allowed_tools}){
@@ -24,15 +24,16 @@ export function allowedTools(grant){
   const add=(name,description,properties,required)=>tools.push({name,...(description?{description}:{}),inputSchema:object(properties,required)});
   const actions=taskActions.filter(a=>names.has(catalog["tasks."+a].backend));
   if(actions.length){
-    // Some CLI schemas cannot express top-level oneOf. Never advertise a
-    // union of list filters as writable statuses. Render each branch from the
-    // same contract used below to validate calls, including partial grants.
-    const guide=actions.map(a=>a+"("+taskGuide[a]+"): "+catalog["tasks."+a].properties.status.enum.join("|")+".").join(" ");
+    // Some adapters reject top-level oneOf. Expose the granted field union
+    // and action hints; resolveCall always validates the exact branch too.
     const only=actions.length===1?actions[0]:null;
+    const statuses=a=>catalog["tasks."+a].properties.status.enum;
+    const guide=actions.map(a=>a+"("+taskGuide[a]+"):"+
+      (!only&&a==="list"?"any":statuses(a).join("|"))+".").join(" ");
     const fields={action:choice(...actions)};
     if(only!=="create")fields.task=S;
     if(only!=="list")fields.title=S;
-    fields.status=only?catalog["tasks."+only].properties.status:S;
+    fields.status=choice(...new Set(actions.flatMap(statuses)));
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
@@ -134,6 +135,7 @@ function resolveCall(grant,name,args){
   if(error)return bad(error);
   if(name==="find_actions")return {discovery:findActions(grant,args.query)};
   let {action,input}=args;
+  if(args.task!==undefined&&!args.task.trim())return bad("Invalid task");
   const task=args.task?{[/^T-/i.test(args.task)?"task_code":"task_id"]:args.task}:{};
   switch(name){
     case "tasks":
@@ -240,7 +242,7 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
     chunks.push(Buffer.from(chunk.subarray(0,remaining)));bytes+=Math.min(chunk.length,remaining);
     if(chunk.length>remaining){truncated=true;break}
   }
-  if(truncated)return "HTTP "+response.status+': {"error":"result_too_large","truncated":true}';
+  if(truncated)return toolResult("HTTP "+response.status+': {"error":"result_too_large","truncated":true}',true);
   let content=Buffer.concat(chunks).toString("utf8");
   try{
     const parsed=JSON.parse(content);
@@ -253,7 +255,7 @@ async function responseText(response,clean,preserveProjectPaths=false,searchResp
       /^(?:authorization|password|secret|token|(?:access|refresh|id)[_-]?token|api[_-]?key)$/i.test(key)?"[redacted]":
         typeof value==="string"?clean(value,{preserveProjectPaths:searchResponse||preserveTaskPaths||preserveProjectPaths&&key==="context_note",preserveEngineeringText}):value);
   }catch{content=modelTerm(clean(content))}
-  return "HTTP "+response.status+": "+content;
+  return toolResult("HTTP "+response.status+": "+content,!response.ok);
 }
 
 const phases=new Set(["initialize","notifications/initialized","ping","tools/list","tools/call"]);
@@ -303,9 +305,9 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
     return {mcpToolNames:allowedTools(grant).map(tool=>tool.name),correlationID:turn.correlationID,
       // CLI service trust permits transport, not an action. For adapters
       // without native item events the bridge itself owns the request ID.
-      requireReviews({mode,seconds},native){
+      requireReviews({mode,seconds},native,onExpired){
         if(!active(grant,turn))throw new Error("Invalid approval lease");
-        turn.review={native,mode,seconds};
+        turn.review={native,mode,seconds,onExpired};
       },
       bindApproval(gate){
         if(!active(grant,turn)||turn.approve)throw new Error("Invalid approval lease");
@@ -373,13 +375,28 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
           proof=await turn.approve(approvalDigest(action,args));
         }else if(review&&!(review.native&&review.mode==="prompt")){
           const item_digest=createHash("sha256").update(randomUUID()).digest("hex");
-          const response=await fetch(callback+"/internal/v1/approvals",{
-            method:"POST",redirect:"error",headers,
-            signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(review.seconds*1000+1500)]),
-            body:JSON.stringify({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)})
-          });
-          const data=await response.json();
-          if(response.ok&&data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
+          const timeout=AbortSignal.timeout(review.seconds*1000+1500);
+          try{
+            const response=await fetch(callback+"/internal/v1/approvals",{
+              method:"POST",redirect:"error",headers,
+              signal:AbortSignal.any([turn.controller.signal,timeout]),
+              body:JSON.stringify({operation:"tool",target:"skiff",timeout_seconds:review.seconds,item_digest,...approvalBinding(call)})
+            });
+            const data=await response.json();
+            if(response.ok&&data.status==="allowed"&&data.approval_id)proof={approval_id:data.approval_id,item_digest};
+            if(data.status==="expired")return expireReview();
+          }catch(error){
+            if(timeout.aborted)return expireReview();
+            throw error;
+          }
+          function expireReview(){
+            if(active(grant,turn)){
+              deactivateTurn(token);
+              review.onExpired?.();
+            }
+            category="approval_expired";toolStatus=409;
+            return respond(toolResult("HTTP 409: APPROVAL_EXPIRED",true));
+          }
         }
         if(!proof||!active(grant,turn))return rejectTool(403,"HTTP 403: Approval absent or expired");
         headers["X-Skiff-Approval"]=proof.approval_id;
@@ -402,11 +419,11 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
       const preserveTaskPaths=response.ok&&(name==="inspect_worker_progress"||
         grant.permission==="plain_chat"&&grant.rootOrigin==="owner_workbench"&&!grant.external&&!grant.im&&!grant.project&&!grant.webhookPermission&&
         ["list_project_tasks","list_workers","list_collaborations"].includes(name));
-      const text=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
+      const result=await responseText(response,redact,preserveProjectPaths,name==="search_workspace",preserveMemory,preserveTaskPaths);
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
-      category=response.ok?"ok":"callback_http_error";
+      category=!response.ok?"callback_http_error":result.isError?"result_too_large":"ok";
       toolStatus=response.status;
-      return respond(toolResult(text,!response.ok));
+      return respond(result);
     }catch(error){
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
       category=error?.name==="TimeoutError"?"callback_timeout":"tool_unavailable";

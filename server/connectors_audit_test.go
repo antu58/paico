@@ -3,9 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 func (f *collaborationFixture) approveConnectorSend(token string, args map[string]any, code int) {
@@ -55,6 +60,91 @@ func (f *collaborationFixture) approveConnectorSend(token string, args map[strin
 	if post(path, envelope, approval).Code != 403 {
 		t.Fatal("repeated external message")
 	}
+}
+
+func TestWebhookSendApprovalAcrossQueue(t *testing.T) {
+	for _, scenario := range []string{"deliver", "change", "restart-change", "restart-deliver", "legacy", "body", "method", "header", "secret", "callback", "invalid-proof"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			ctx, a, key, user, bot := f.ctx, f.a, id(), f.p.UserID, f.bots[0]
+			var sent atomic.Int32
+			t.Setenv("CONNECTOR_ENCRYPTION_KEY", digest(id()))
+			signingKey := id()
+			const text = "已核对 <A&B>"
+			sink := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent.Add(1)
+				var payload map[string]string
+				body, err := io.ReadAll(r.Body)
+				if err != nil || r.Header.Get("X-Signature") != "sha256="+webhookdriver.Hex(signingKey, body) || json.Unmarshal(body, &payload) != nil || r.URL.Path != "/approved" || r.Method != "POST" ||
+					len(payload) != 5 || payload["event"] != "bot.send" || payload["text"] != text || payload["bot_id"] != bot || payload["connector_id"] != key || payload["occurred_at"] == "" {
+					t.Error("wrong destination or internal approval data in public payload")
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer sink.Close()
+			settings := connectorSettings{OutboundEnabled: true, TargetURL: sink.URL + "/approved", HTTPMethod: "POST", SigningHeader: "X-Signature", Events: []string{"bot.send"}}
+			exec(ctx, a.db, `INSERT INTO connectors(user_id,id,bot_id,kind,name,enabled,config,secret_ciphertext) VALUES($1,$2,$3,'webhook','Events',true,$4,$5)`, user, key, bot, string(mustJSON(settings)), a.encrypt(string(mustJSON(connectorSecrets{SigningSecret: signingKey}))))
+			f.approveConnectorSend(f.sender, map[string]any{"connector_id": key, "text": text}, 202)
+			f.fact(`SELECT FROM connector_webhook_queue WHERE connector_id=$1 AND length(payload->>'_skiff_approval')=64 AND payload::text NOT LIKE '%/approved%'`, key)
+			if strings.HasPrefix(scenario, "restart") {
+				a = &app{db: f.a.db}
+			}
+			a.connectorHTTP = connectorHTTPOptions{webhookClient: sink.Client(), validateTarget: func(context.Context, string) error { return nil }}
+			switch scenario {
+			case "change", "restart-change":
+				settings.TargetURL = sink.URL + "/unapproved"
+			case "method":
+				settings.HTTPMethod = "PUT"
+			case "header":
+				settings.SigningHeader = "X-Changed"
+			case "secret", "callback":
+				if scenario == "secret" {
+					exec(ctx, a.db, "UPDATE connectors SET secret_ciphertext=$2 WHERE id=$1", key, a.encrypt(string(mustJSON(connectorSecrets{SigningSecret: id()}))))
+				} else {
+					exec(ctx, a.db, "UPDATE connectors SET callback_secret_ciphertext=$2 WHERE id=$1", key, a.encrypt(id()))
+				}
+			case "legacy":
+				exec(ctx, a.db, `UPDATE connector_webhook_queue SET payload=payload-'_skiff_approval' WHERE connector_id=$1`, key)
+			case "invalid-proof":
+				exec(ctx, a.db, `UPDATE connector_webhook_queue SET payload=payload||jsonb_build_object('_skiff_approval',$2::text) WHERE connector_id=$1`, key, digest(id()))
+			case "body":
+				exec(ctx, a.db, `UPDATE connector_webhook_queue SET payload=payload||'{"text":"changed"}' WHERE connector_id=$1`, key)
+			}
+			exec(ctx, a.db, "UPDATE connectors SET config=$2 WHERE id=$1", key, string(mustJSON(settings)))
+			if !a.workConnectorWebhook(ctx) || a.workConnectorWebhook(ctx) {
+				t.Fatal("queue was not consumed exactly once")
+			}
+			if scenario == "deliver" || scenario == "restart-deliver" {
+				if sent.Load() != 1 {
+					t.Fatal("approved delivery missing")
+				}
+				f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM user_notifications WHERE resource_id=$1)`, key)
+			} else {
+				if sent.Load() != 0 {
+					t.Fatal("unapproved delivery")
+				}
+				f.fact(`SELECT FROM user_notifications n JOIN event_outbox o ON o.resource_id=n.id WHERE n.resource_id=$1 AND n.status='pending'
+					AND n.error_code='WEBHOOK_APPROVAL_REQUIRED' AND n.retry_action='' AND n.retry_payload='{}' AND o.type='notification.created'`, key)
+			}
+		})
+	}
+}
+
+func TestLongConnectorApprovalShowsConversation(t *testing.T) {
+	f := newCollaborationFixture(t)
+	owner, bot, key := f.p.UserID, f.bots[0], id()
+	title := "指定收件会话"
+	target := f.a.createChatSession(f.ctx, f.a.db, f.p, bot, title)
+	exec(f.ctx, f.a.db, `INSERT INTO connectors(user_id,id,bot_id,kind,name,app_id,enabled) VALUES($1,$2,$3,'feishu',$4,'fixture',true)`, owner, key, bot, strings.Repeat("长", 120))
+	exec(f.ctx, f.a.db, `INSERT INTO connector_conversations(user_id,connector_id,bot_id,session_id,external_chat_id,chat_type) VALUES($1,$2,$3,$4,'fixture','group')`, owner, key, bot, target)
+	r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(string(mustJSON(map[string]any{"operation": "tool", "target": "skiff", "action": "connectors.send", "args_digest": digest(id()), "item_digest": digest(id()), "connector_id": key, "session_id": target, "timeout_seconds": 1}))))
+	r.Header.Set("Authorization", "Bearer "+f.sender)
+	w := httptest.NewRecorder()
+	f.a.handler().ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND question_card->>'action_label' LIKE $2 AND question_card->>'action_label_en' LIKE $2 AND question_card->>'description' LIKE $2`, f.origin, "%长 / "+title)
 }
 
 func TestConnectorToolsScopedToTurnAndMember(t *testing.T) {

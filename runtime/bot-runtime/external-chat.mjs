@@ -309,12 +309,12 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     await streaming;
     while(projecting)await projecting;
     checkAbort();
+    if(result.expiredApproval)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
     result.finish();
     if(result.cliFailure){
       result.diagnostics.report(result.cliFailure,undefined,child);
       throw cliError(result.cliFailure);
     }
-    if(result.expiredApproval)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
     if(spawnError||code!==0||result.failed||result.rpc&&!result.terminal){
       if(!spawnError)result.diagnostics.report(code===125?"cli_launch_failed":"cli_failed");
@@ -450,7 +450,6 @@ export async function externalChat(body,control,ctx){
   // The authoritative turn grant is issued by Core, never by model input.
   const reviewable=body.permission==="plain_chat"&&body.task_write_allowed===true&&!!body.turn_id;
   const interactive=engine==="codex"&&reviewable;
-  if(reviewable)ctx.requireReviews?.(approval,interactive);
   const model=string(body.model).trim(),thinking=string(body.thinking).trim();
   let clean=redactor([mcpToken,body.token,process.env.SKIFF_CALLBACK_URL],[root]),committed=false;
   const attached=[];
@@ -605,6 +604,12 @@ export async function externalChat(body,control,ctx){
     checkArgumentBudget(args);
     const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
     const result=new ChatResult(engine,ref,diagnostics);
+    if(reviewable)ctx.requireReviews?.(approval,interactive,()=>{
+      // A CLI may ignore an MCP error and continue. End this exact turn
+      // immediately, before publishing any answer or resumable history.
+      result.expiredApproval=true;
+      control.external?.stop();
+    });
     if(interactive)result.interactive={...approval,developer,bindApproval:ctx.bindApproval,grant:{allowed_tools:body.allowed_tools,workspace_write_mode:body.workspace_write_mode},model,thinking,prompt,cwd:workspace,token:body.token,callback:process.env.SKIFF_CALLBACK_URL,correlationID};
     const cleanReply=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(body)}).trim();
     const projection=onFrame?redactedTextProjection(onFrame,cleanReply,()=>[...known,...paths]):null;

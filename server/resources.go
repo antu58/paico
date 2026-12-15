@@ -403,6 +403,14 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 			changed(ctx, tx, "DELETE FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key)
 			a.syncProjectMemory(ctx, tx, p.UserID, code)
 		default:
+			if t == "items" {
+				// DELETE is for standalone legacy items, never an alternative
+				// to task cancellation or a way to detach activity history.
+				require(!exists(ctx, tx, `SELECT FROM items i WHERE i.user_id=$1 AND i.id=$2 AND
+					(i.bot_id<>'' OR i.session_id<>'' OR i.source_turn_id IS NOT NULL
+					OR EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
+					OR EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND task_id=$2))`, p.UserID, key), 409, "请使用任务操作保留执行和协作记录")
+			}
 			changed(ctx, tx, "DELETE FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key)
 			if t == "items" {
 				var cards []struct{ ID, Session string }

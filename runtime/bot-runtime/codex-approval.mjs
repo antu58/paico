@@ -51,9 +51,11 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
     if(matches?.length!==1)return;
     const entry=matches[0];
     entry.spent=true;
-    const result=await review("tool","skiff",entry);
-    if(live(entry)&&result.status==="allowed"&&result.approval_id)
-      return {approval_id:result.approval_id,item_digest:entry.item_digest};
+    const proof=await review("tool","skiff",entry);
+    if(!live(entry))return;
+    if(proof.status==="expired"){result.expiredApproval=true;fail();return}
+    if(proof.status==="allowed"&&proof.approval_id)
+      return {approval_id:proof.approval_id,item_digest:entry.item_digest};
   });
   const write=message=>{
     if(!controller.signal.aborted&&child.stdin.writable)child.stdin.write(JSON.stringify(message)+"\n");

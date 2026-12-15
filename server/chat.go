@@ -358,7 +358,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tool == "list_recommended_skills" {
-		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), call.Permission == "read_only"))
+		jsonOut(w, 200, a.recommendedToolList(ctx, p.UserID, i.str("query"), call.Permission == "read_only" || externalTaskOrigin(call)))
 		return
 	}
 	if tool == "install_recommended_skill" {

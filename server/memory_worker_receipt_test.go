@@ -14,6 +14,121 @@ import (
 	"github.com/antu58/paico/server/eventbus"
 )
 
+func memoryDeviceDispatcher(t *testing.T, f *collaborationFixture, mid string) func(string) string {
+	t.Helper()
+	a, ctx, user := f.a, f.ctx, f.p.UserID
+	call := a.calls[f.sender]
+	call.SourceMessageID = mid
+	a.calls[f.sender] = call
+	a.nodes = map[string]*nodeConn{}
+	connect, disconnect := reauditSocket(t, a, f.p, "codex")
+	ws := connect("test-device")
+	t.Cleanup(func() { disconnect(ws, "test-device") })
+	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true)", user, id())
+	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='test-device'", user)
+	exec(ctx, a.db, "UPDATE agent_nodes SET alias='My laptop' WHERE user_id=$1 AND id='test-device'", user)
+	return func(task string) string {
+		t.Helper()
+		f.tool(f.sender, "use_action", map[string]any{"action": "devices.use", "input": map[string]string{"device": "My laptop", "goal": task}}, 202)
+		return readSharedDispatch(t, ws).Job.ID
+	}
+}
+
+func TestDirectDeviceMemory(t *testing.T) {
+	const gated = "仅在成功时保存"
+	const fact = "发布前核对清单"
+	const personal = "我喜欢喝茶"
+	for _, tc := range []struct {
+		name, status, observe, owner, note string
+		allow                              bool
+	}{
+		{"queued", "queued", "", gated, fact, false},
+		{"running", "running", "", gated, fact, false},
+		{"missing", "missing", "", gated, fact, false},
+		{"failed-before-read", "failed", "", gated, fact, false},
+		{"list-failure", "failed", "list", gated, fact, false},
+		{"list-cancellation", "canceled", "list", gated, fact, false},
+		{"inspect-failure", "failed", "inspect", gated, fact, false},
+		{"inspect-cancellation", "canceled", "inspect", gated, fact, false},
+		{"negated", "failed", "list", "即使失败也请记住不要保存这次的故障教训。", fact, false},
+		{"lesson", "failed", "inspect", "请记录失败教训。", fact, true},
+		{"success", "succeeded", "list", gated, fact, true},
+		{"mixed", "failed", "list", gated, fact, false},
+		{"mixed-success", "succeeded", "list", gated, fact, true},
+		{"conditional-note", "failed", "list", "请记住我喜欢茶，仅成功后保存", "我喜欢茶，仅成功后保存", false},
+		{"mixed-personal", "failed", "list", gated + "。另请无条件记住：" + personal + "。", personal, true},
+		{"wrong-note", "failed", "list", gated + "。另请无条件记住：" + personal + "。", fact, false},
+		{"prior-receipt", "failed", "inspect", gated, fact, false},
+		{"independent", "failed", "list", "请记住" + personal + "。", personal, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, dir, mid := personalFixture(t)
+			ctx, db := f.ctx, f.a.db
+			index := filepath.Join(dir, "MEMORY.md")
+			before := memoryContents(t, index)
+			exec(ctx, db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, tc.owner)
+			var worker string
+			if tc.name == "prior-receipt" || tc.name == "independent" {
+				// A wake from another dispatch, not already bound to this turn.
+				worker = f.worker(f.origin, f.bots[0], "desk", "running")
+				exec(ctx, db, "UPDATE workers SET root_origin='owner_workbench' WHERE id=$1", worker)
+			} else {
+				dispatch := memoryDeviceDispatcher(t, f, mid)
+				worker = dispatch("核对清单")
+				if strings.HasPrefix(tc.name, "mixed") {
+					other := dispatch("独立检查")
+					exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", other)
+					f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'memory_devices' ? $2`, mid, other)
+				}
+			}
+			if tc.status == "missing" {
+				exec(ctx, db, "DELETE FROM workers WHERE id=$1", worker)
+			} else {
+				exec(ctx, db, "UPDATE workers SET status=$2,log_summary=$3 WHERE id=$1", worker, tc.status, fact)
+			}
+			if tc.observe != "" {
+				drainDomainEvents(ctx, f.a)
+				f.fact("SELECT FROM bot_collaboration_turns WHERE worker_id=$1 AND turn_id IS NULL", worker)
+				result := f.tool(f.sender, "use_action", map[string]any{"action": "activities." + tc.observe, "input": map[string]string{"activity": worker}}, 200)
+				if !strings.Contains(string(mustJSON(result)), tc.status) {
+					t.Fatal("terminal status not returned")
+				}
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", worker)
+			}
+			f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'memory_devices' ? $2`, mid, worker)
+			out := f.tool(f.sender, "use_action", map[string]any{"action": "memory.save", "input": map[string]string{"note": tc.note}}, 200)
+			if out["saved"] != tc.allow {
+				t.Fatal(out)
+			}
+			want := "insufficient_evidence"
+			if tc.allow {
+				want = "saved"
+			}
+			f.fact(`SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status=$2 AND evidence_json->'device_states'->>$3=$4`, mid, want, worker, tc.status)
+			after := memoryContents(t, index)
+			if tc.allow {
+				f.fact("SELECT FROM bot_memory_events WHERE bot_id=$1", f.bots[0])
+				if !strings.Contains(after, tc.note) {
+					t.Fatal("saved fact missing")
+				}
+			} else {
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_memory_events WHERE bot_id=$1)", f.bots[0])
+				if before != after || out["reason"] != "insufficient_evidence" {
+					t.Fatal("rejected save changed file or wrong reason")
+				}
+				if tc.status == "running" {
+					exec(ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", worker)
+					saved := f.tool(f.sender, "save_memory", map[string]any{"note": tc.note}, 200)
+					f.fact("SELECT FROM bot_memory_save_requests WHERE source_message_id=$1 AND status='saved'", mid)
+					if saved["saved"] != true || !strings.Contains(memoryContents(t, index), tc.note) {
+						t.Fatal("early rejection poisoned later success")
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestOwnerWorkerReceiptMemoryClosure(t *testing.T) {
 	const gated = "读本机资料，收到成功回执后再记住其中的发布知识"
 	for _, tc := range []struct {
@@ -21,6 +136,7 @@ func TestOwnerWorkerReceiptMemoryClosure(t *testing.T) {
 		blocked      bool
 	}{
 		{"succeeded", gated, false},
+		{"succeeded", "两项独立核对，分别仅在成功时保存", false},
 		{"failed", gated, true},
 		{"failed", "如果成功就保存，失败绝对不要保存", true},
 		{"failed", "仅在成功的情况下记住", true},
@@ -28,6 +144,11 @@ func TestOwnerWorkerReceiptMemoryClosure(t *testing.T) {
 		{"failed", "Only save if successful", true},
 		{"succeeded", "Only save if successful", false},
 		{"failed", "Save failure lessons", false},
+		{"failed", "请记录失败教训。", false},
+		{"failed", "即使失败也请记住不要保存这次的故障教训。", true},
+		{"failed", "即使失败也请记住禁止记录本次的故障教训", true},
+		{"failed", "Don't save failure lessons", true},
+		{"failed", "Never save failure lessons", true},
 		{"failed", "请记录失败教训。仅在成功时保存", true},
 		{"failed", "断链", true},
 		{"failed", "事后补授权", true},
@@ -55,25 +176,17 @@ func testWorkerReceiptMemory(t *testing.T, status, task string, blocked bool) {
 		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input,created_at)
 			VALUES($1,$2,$3,'user','检查设备，成功后才保存','{"owner_workbench":true}',now()-interval '1 minute')`, id(), f.origin, id())
 	}
-	call := a.calls[f.sender]
-	call.SourceMessageID = mid
-	a.calls[f.sender] = call
-	a.nodes = map[string]*nodeConn{}
-	connect, disconnect := reauditSocket(t, a, f.p, "codex")
-	ws := connect("test-device")
-	defer disconnect(ws, "test-device")
-	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true)", user, id())
-	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='test-device'", user)
-	exec(ctx, a.db, "UPDATE agent_nodes SET alias='My laptop' WHERE user_id=$1 AND id='test-device'", user)
-	r := httptest.NewRequest("POST", "/internal/tools/use_action", strings.NewReader(string(mustJSON(map[string]any{"action": "devices.use", "input": map[string]string{"device": "My laptop", "goal": task}}))))
-	r.Header.Set("Authorization", "Bearer "+f.sender)
-	r.Header.Set("X-Skiff-Tool-Operation", digest("read reference"))
-	w := httptest.NewRecorder()
-	a.handler().ServeHTTP(w, r)
-	if w.Code != 202 {
-		t.Fatal(w.Code, w.Body)
+	dispatch := memoryDeviceDispatcher(t, f, mid)
+	worker := dispatch(task)
+	if task == "两项独立核对，分别仅在成功时保存" {
+		// The failed sibling is observed by the original turn. Its status
+		// cannot veto an independently routed, successful receipt.
+		other := dispatch("独立检查")
+		exec(ctx, a.db, "UPDATE workers SET status='failed' WHERE id=$1", other)
+		drainDomainEvents(ctx, a)
+		f.tool(f.sender, "use_action", map[string]any{"action": "activities.inspect", "input": map[string]string{"activity": other}}, 200)
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_collaboration_turns WHERE worker_id=$1)", other)
 	}
-	worker := readSharedDispatch(t, ws).Job.ID
 	if task == "事后补授权" {
 		exec(ctx, a.db, "UPDATE session_messages SET content='Save failure lessons' WHERE id=$1", mid)
 	}

@@ -21,7 +21,8 @@ func (a *app) consumeObservedWorkers(ctx context.Context, call callContext, ids 
 		user := call.Actor.UserID
 		userLock(ctx, t, user)
 		collaborationCapability(ctx, t, call)
-		exec(ctx, t, `WITH observed AS (
+		var consumed pq.StringArray
+		must(t.QueryRowContext(ctx, `WITH observed AS (
 			SELECT id FROM workers WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=ANY($4)
 			AND status IN ('succeeded','failed','canceled')
 		), listeners AS (
@@ -30,8 +31,11 @@ func (a *app) consumeObservedWorkers(ctx context.Context, call callContext, ids 
 		), wakes AS (
 			DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND session_id=$3 AND kind='worker_receipt'
 			AND turn_id IS NULL AND worker_id IN (SELECT id FROM observed) RETURNING worker_id
-		) UPDATE bot_sessions SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$3
-		 AND (EXISTS(SELECT FROM listeners) OR EXISTS(SELECT FROM wakes))`, user, call.Bot, call.Session, pq.Array(ids))
+		) SELECT ARRAY(SELECT worker_id FROM listeners UNION SELECT worker_id FROM wakes)`, user, call.Bot, call.Session, pq.Array(ids)).Scan(&consumed))
+		if len(consumed) > 0 {
+			bindTurnDevices(ctx, t, call.Session, call.Turn, consumed)
+			exec(ctx, t, "UPDATE bot_sessions SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", user, call.Session)
+		}
 	})
 }
 

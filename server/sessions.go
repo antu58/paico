@@ -508,7 +508,7 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			payload["owner_worker_receipt"] = true
 		}
 		if seq > previous && audience == originOwner {
-			notice = "[系统提示：你作为派派的最新对外名称/简介为 " + memoryQuoted(currentName) + " / " + memoryQuoted(summary) + "。请以 SOUL.md 开头的最新自我介绍为准，并以第一人称与主人交流。]\n"
+			notice = "[系统提示：名称或简介已更新。请以本轮资料为准，以第一人称与主人交流。]\n"
 			profileSeen = seq
 		}
 		if welcome.Valid && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {

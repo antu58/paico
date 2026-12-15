@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"os"
 	"regexp"
@@ -19,24 +20,44 @@ const activeConnectorTarget = `FROM connector_conversations v JOIN bot_sessions 
  WHERE v.user_id=c.user_id AND v.bot_id=c.bot_id AND v.connector_id=c.id
  AND v.last_activity_at>now()-interval '12 hours' AND s.closed_at IS NULL AND s.deleting_at IS NULL`
 
+// Approval, admission and the delivery worker must fingerprint the same
+// snapshot. Bind ciphertext (including the legacy callback override), never
+// place credentials or a URL in the card or the outbox.
+const connectorDeliveryFields = `c.user_id,c.bot_id,c.id,c.kind,c.name,c.app_id,c.enabled,c.config,c.secret_ciphertext,c.callback_secret_ciphertext`
+
+func (c connectorRow) destinationFingerprint(session, chat, title string) string {
+	s := c.Settings
+	return digest(string(mustJSON([]string{c.UserID, c.BotID, c.ID, c.Kind, c.Name, c.AppID, session, chat, title,
+		s.TargetURL, s.HTTPMethod, s.SigningHeader, c.Encrypted, c.CallbackCiphertext})))
+}
+
+// Encoding a string map in key order makes this stable across JSONB round trips.
+func approvedWebhookDigest(destination string, payload map[string]string) string {
+	return digest(destination + ":" + string(mustJSON(payload)))
+}
+
 // Resolve both the owner-visible label and a server-only fingerprint. Verify
 // it again under userLock before queueing or capturing the IM destination.
 func connectorDestination(ctx context.Context, q querier, c callContext, i input) (string, string) {
 	key, session := safeID(i.str("connector_id")), i.str("session_id")
-	var kind, name, app, endpoint, chat, title string
-	err := q.QueryRowContext(ctx, `SELECT c.kind,c.name,c.app_id,coalesce(c.config->>'target_url',''),
+	var row connectorRow
+	var chat, title string
+	err := q.QueryRowContext(ctx, `SELECT `+connectorDeliveryFields+`,
 	coalesce(d.external_chat_id,''),coalesce(d.title,'') FROM connectors c
 	LEFT JOIN LATERAL (SELECT v.external_chat_id,s.title `+activeConnectorTarget+` AND v.session_id=$4) d ON true
 	WHERE c.user_id=$1 AND c.bot_id=$2 AND c.id=$3 AND c.enabled AND
 	((c.kind='webhook' AND $4='' AND c.config @> '{"outbound_enabled":true}' AND c.config->'events' ? 'bot.send')
-	OR (c.kind<>'webhook' AND d.external_chat_id IS NOT NULL))`, c.Actor.UserID, c.Bot, key, session).Scan(&kind, &name, &app, &endpoint, &chat, &title)
+	OR (c.kind<>'webhook' AND d.external_chat_id IS NOT NULL))`, c.Actor.UserID, c.Bot, key, session).Scan(
+		&row.UserID, &row.BotID, &row.ID, &row.Kind, &row.Name, &row.AppID, &row.Enabled, &row.StoredConfig, &row.Encrypted, &row.CallbackCiphertext, &chat, &title)
 	require(err != sql.ErrNoRows, 403, "active connector destination required")
 	must(err)
-	label := name
+	must(json.Unmarshal(row.StoredConfig, &row.Settings))
+	name := strings.Join(strings.Fields(row.Name), " ")
+	label := textPreview(name, 96)
 	if title != "" {
-		label += " / " + title
+		label = textPreview(name, 40) + " / " + textPreview(strings.Join(strings.Fields(title), " "), 53)
 	}
-	return textPreview(strings.Join(strings.Fields(label), " "), 96), digest(string(mustJSON([]string{key, session, kind, app, endpoint, chat, name, title})))
+	return label, row.destinationFingerprint(session, chat, title)
 }
 
 func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool string, call callContext, i input, token, approvedDestination string) {
@@ -69,7 +90,8 @@ func (a *app) connectorTool(ctx context.Context, w http.ResponseWriter, tool str
 			webhook = true
 			require(session == "", 400, "webhook target does not take a session")
 			require(exists(ctx, t, `SELECT 1 FROM connectors WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND enabled AND config @> '{"outbound_enabled":true}' AND config->'events' ? 'bot.send'`, user, bot, key), 403, "webhook does not subscribe to bot.send")
-			payload := map[string]any{"event": "bot.send", "connector_id": key, "bot_id": bot, "text": body, "occurred_at": time.Now().UTC()}
+			payload := map[string]string{"event": "bot.send", "connector_id": key, "bot_id": bot, "text": body, "occurred_at": time.Now().UTC().Format(time.RFC3339Nano)}
+			payload["_skiff_approval"] = approvedWebhookDigest(approvedDestination, payload)
 			exec(ctx, t, "INSERT INTO connector_webhook_queue(user_id,connector_id,event,payload) VALUES($1,$2,'bot.send',$3)", user, key, string(mustJSON(payload)))
 			return
 		}

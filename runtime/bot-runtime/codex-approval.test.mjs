@@ -138,13 +138,29 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 });
 `}
 
-test("approval timeout survives HTTP and an already-open NDJSON response",{timeout:15000},async t=>{
+// The CLI sees only its loopback MCP grant. Deliberately ignore an error and
+// keep running: expiry must stop the process, not rely on a cooperative model.
+function bridgeFixture(auto,stream){return `#!/usr/bin/env node
+const args=process.argv.slice(2);
+const {url,headers}=JSON.parse(require("node:fs").readFileSync(args[args.indexOf("--mcp-config")+1],"utf8")).mcpServers.skiff;
+if(${stream})console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:"partial ".repeat(2000)}]}}));
+const call=${JSON.stringify(auto?{action:"connectors.send",input:{connector_id:"a".repeat(32),text:"test"}}:{action:"tasks.update",input:{task_code:"T-001",status:"done"}})};
+fetch(url,{method:"POST",headers,body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"use_action",arguments:call}})})
+  .then(()=>setTimeout(()=>process.exit(1),20000));
+`}
+
+for(const [engine,mode] of [["codex","prompt"],["claude","prompt"],["claude","full_auto"]])
+test(engine+" "+mode+" approval timeout survives HTTP and an already-open NDJSON response",{timeout:15000},async t=>{
   const root=await mkdtemp(join(await realpath(tmpdir()),"approval-http-")),agents=join(root,"agents");
   const token="f".repeat(64),secret="fixture-runtime-secret".repeat(3);
+  let requests=0;
   const callback=createServer(async(req,res)=>{
-    req.resume();
+    let raw="";for await(const chunk of req)raw+=chunk;
+    assert.notEqual(req.url,"/internal/tools/use_action");
     if(req.url==="/internal/v1/approvals"){
+      requests++;
       assert.equal(req.headers.authorization,"Bearer "+token);
+      if(engine==="claude")assert.equal(JSON.parse(raw).action,mode==="prompt"?"tasks.update":"connectors.send");
       await delay(250);
       res.end(JSON.stringify({status:"expired"}));
     }else res.end(JSON.stringify({lease:"fixture"}));
@@ -155,7 +171,7 @@ test("approval timeout survives HTTP and an already-open NDJSON response",{timeo
   await new Promise(resolve=>reservation.close(resolve));
   const child=spawn(process.execPath,[fileURLToPath(new URL("./service.mjs",import.meta.url))], {stdio:"ignore",env:{
     ...process.env,WORKSPACE_ROOT:root,CLOUD_AGENTS_DIR:agents,BOT_RUNTIME_SECRET:secret,BOT_RUNTIME_PORT:String(port),
-    SKIFF_CALLBACK_URL:"http://127.0.0.1:"+callback.address().port,CLOUD_CLI_APPROVAL_MODE:"prompt",
+    SKIFF_CALLBACK_URL:"http://127.0.0.1:"+callback.address().port,CLOUD_CLI_APPROVAL_MODE:mode,
   }});
   t.after(async()=>{
     if(child.exitCode===null){child.kill();await once(child,"exit")}
@@ -167,10 +183,17 @@ test("approval timeout survives HTTP and an already-open NDJSON response",{timeo
     await delay(25);
   }
   for(const scenario of ["timeout","stream"]){
-    await writeFile(join(agents,"bin","codex"),fixture(scenario),{mode:0o700});
-    const body={engine:"codex",permission:"plain_chat",task_write_allowed:true,root_origin:"owner_workbench",workspace_write_mode:"direct",
+    await writeFile(join(agents,"bin",engine),engine==="codex"?fixture(scenario):bridgeFixture(mode==="full_auto",scenario==="stream"),{mode:0o700});
+    const body={engine,allowed_tools:["update_project_task","send_connector_message"],permission:"plain_chat",task_write_allowed:true,root_origin:"owner_workbench",workspace_write_mode:"direct",
       user_id:"a".repeat(32),bot_id:"b".repeat(32),turn_id:"c".repeat(32),session_key:(scenario==="stream"?"1":"2").repeat(64),token,message:"test"};
-    const res=await fetch(url+"/chat",{method:"POST",headers:{Authorization:"Bearer "+secret,Accept:"application/x-ndjson"},body:JSON.stringify(body)});
+    if(scenario==="timeout"&&engine==="claude"){
+      const large=await fetch(url+"/chat",{method:"POST",headers:{Authorization:"Bearer "+secret},
+        body:JSON.stringify({...body,message:"x".repeat(132<<10)})});
+      assert.equal(large.status,422);
+      assert.deepEqual(await large.json(),{code:"cli_input_too_large",error:"单次输入过长，请分段发送"});
+      assert.equal(requests,0);
+    }
+    const res=await fetch(url+"/chat",{method:"POST",headers:{Authorization:"Bearer "+secret,Accept:scenario==="stream"?"application/x-ndjson":"application/json"},body:JSON.stringify(body)});
     if(scenario==="stream"){
       const frames=(await res.text()).trim().split("\n").map(line=>JSON.parse(line));
       assert.ok(frames.length>1);
@@ -182,6 +205,7 @@ test("approval timeout survives HTTP and an already-open NDJSON response",{timeo
       assert.equal((await res.json()).code,"APPROVAL_EXPIRED");
     }
   }
+  assert.equal(requests,2);
 });
 
 test("only prompt and full_auto are valid",()=>{
