@@ -138,6 +138,7 @@ function IdentityContent({login, languagePreference}: {login: boolean; languageP
     if (session) document.querySelector(".ops-shell nav [aria-current]")?.scrollIntoView({block: "nearest", inline: "nearest"});
   }, [panel, session]);
   if (login) return <LoginScreen auth={auth} lang={lang} language={language} setLanguage={setLanguage} theme={theme}
+    restartLogin={auth instanceof RemoteAuth ? undefined : () => location.replace(basePath)}
     callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace(basePath);}} />;
   if (notFound) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
   if (!session) return null;

@@ -115,6 +115,7 @@ function loginMessage(feedback: LoginFeedback, lang: Lang, retryAfter: number, p
 export function LoginScreen({
   auth = api.auth!,
   login,
+  restartLogin,
   callbackError,
   lang,
   language,
@@ -123,6 +124,7 @@ export function LoginScreen({
 }: {
   auth?: Pick<NonNullable<typeof api.auth>, "requestCode" | "verifyCode">;
   login: () => Promise<void>;
+  restartLogin?: () => void;
   callbackError: unknown;
   lang: Lang;
   language: LanguagePreference;
@@ -222,7 +224,12 @@ export function LoginScreen({
       <main className="login-main">
         <div className="login-card">
           <div className="login-brand"><div className="brand-mark"><AppIcon theme={theme} /></div><h1>{t("派派协作", "PaiCo")}</h1></div>
-          <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          {feedback === "challenge" && restartLogin ? (
+            <div className="login-form">
+              <p className="danger-text" role="alert">{t("登录链接已失效，请返回工作台重新登录。", "This sign-in link has expired. Return to the workspace to sign in again.")}</p>
+              <button type="button" className="primary full-width" onClick={restartLogin} autoFocus>{t("返回工作台", "Back to workspace")}</button>
+            </div>
+          ) : <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
             {usePhone ? <PhoneNumberField label={t("手机号", "Phone number")} value={phone} disabled={!!busy} t={t} inputRef={identifierRef}
               onChange={value => { setPhone(value); resetCode(); }} /> : <Field label={t("邮箱", "Email")}>
               <input ref={identifierRef} type="email" required autoComplete="email" value={email} disabled={!!busy} placeholder="you@example.com" onChange={(e) => { setEmail(e.target.value); resetCode(); }} />
@@ -244,7 +251,7 @@ export function LoginScreen({
             <button type="button" className="text-button login-method-switch" disabled={!!busy} onClick={() => { setUsePhone(!usePhone); resetCode(); }}>
               {usePhone ? t("邮箱登录", "Sign in with email") : t("手机号登录", "Sign in with phone")}
             </button>
-          </form>
+          </form>}
         </div>
       </main>
     </div>

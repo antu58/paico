@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoginScreen } from "./WorkspaceDialogs";
 import { AuthRequestError } from "../api/auth";
 import { useLanguagePreference } from "../preferences";
+import { IdentityPage } from "../operations/IdentityPage";
+import { basePath } from "../routes";
 
 const mock = vi.hoisted(() => ({
   desktop: undefined as unknown,
@@ -50,6 +52,56 @@ const input = (select: string, value: string) => act(async () => {
   const el = host.querySelector<HTMLInputElement>(select)!;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+describe("standalone sign-in link", () => {
+  const openLink = async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("location", {search: "?login_challenge=fixture&restart_url=https://other.example.test", replace});
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await act(async () => root.render(<IdentityPage login />));
+    return {fetcher, replace};
+  };
+
+  it.each(["email", "phone"])("replaces the %s form when the link expires during send or verification", async method => {
+    const {fetcher, replace} = await openLink();
+    const phone = method === "phone";
+    if (phone) await click("手机号登录");
+    await input(phone ? "input[type=tel]" : "input[type=email]", phone ? "13800138000" : "user@example.test");
+    if (phone) fetcher.mockResolvedValueOnce(Response.json({status: "accepted"}));
+    fetcher.mockResolvedValueOnce(Response.json(phone
+      ? {error: "invalid_request", error_description: "invalid login challenge"}
+      : {error: "invalid login challenge"}, {status: 400}));
+    await click("发送验证码");
+    if (phone) {
+      await input("#login-verification-code", "0".repeat(6));
+      await click("登录");
+    }
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("登录链接已失效，请返回工作台重新登录。");
+    expect(document.activeElement).toBe(button("返回工作台"));
+    await click("语言");
+    await click("English");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This sign-in link has expired. Return to the workspace to sign in again.");
+    expect(host.querySelector("input")).toBeNull();
+    await click("Back to workspace");
+    expect(replace).toHaveBeenCalledWith(basePath);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual(phone ? ["/login/codes", "/login"] : ["/login/codes"]);
+  });
+
+  it("keeps verification available after a wrong code on a valid link", async () => {
+    const {fetcher, replace} = await openLink();
+    fetcher.mockResolvedValueOnce(Response.json({status: "accepted"}))
+      .mockResolvedValueOnce(Response.json({error: "invalid_grant", error_description: "invalid verification code"}, {status: 400}));
+    await input("input[type=email]", "user@example.test");
+    await click("发送验证码");
+    await input("#login-verification-code", "0".repeat(6));
+    await click("登录");
+    expect(button("登录").disabled).toBe(false);
+    expect(button("返回工作台")).toBeUndefined();
+    expect(replace).not.toHaveBeenCalled();
+  });
 });
 
 describe("direct email login", () => {
