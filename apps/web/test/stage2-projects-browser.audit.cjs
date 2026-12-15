@@ -40,11 +40,11 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await actions.getByRole("button",{name:t("编辑标题/摘要","Edit title / summary"),exact:true}).click();
   await bounds(modal);await shot("03-task-edit");
   await modal.locator("input").fill(t("发布前视觉验收","Release visual review"));
-  await modal.locator("textarea").fill(t("主要页面已检查，等待最终确认。","Main screens reviewed; final approval pending."));
+  await modal.locator("textarea").first().fill(t("主要页面已检查，等待最终确认。","Main screens reviewed; final approval pending."));
   await modal.getByRole("button",{name:t("保存","Save"),exact:true}).click();
   await card(drawer,"task-preview-release").getByText(t("发布前视觉验收","Release visual review"),{exact:true}).waitFor();
   assert.equal(await drawer.locator("[data-task-id]").count(),4);
-  assert.ok((await card(drawer,"task-preview-release").innerText()).includes(t("研发 Mac","Dev Mac")));
+  assert.ok(!(await card(drawer,"task-preview-release").innerText()).includes(t("研发 Mac","Dev Mac")));
   await shot("04-detail");
   actions=await menu(drawer,"task-preview-docs");await shot("05-detail-menu");
   await actions.getByRole("button",{name:t("标记完成","Mark complete"),exact:true}).click();
@@ -55,7 +55,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await actions.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   await bounds(modal);await shot("07-cancel-confirm");
   await modal.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
-  await card(drawer,"task-preview-release").locator('[data-status="running"]').first().waitFor();
+  await drawer.locator('[data-task-id="task-preview-release"][data-status="canceled"]').waitFor();
   assert.equal(await card(drawer,"task-preview-release").getAttribute("data-status"),"canceled");
   const toast=page.locator(".toast").filter({hasText:t("设备仍在执行","Device runs continue")});await toast.waitFor();await bounds(toast);
   assert.ok(await toast.evaluate(el=>{const r=el.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return el.contains(top)||el.matches(":popover-open");}));
@@ -74,6 +74,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await device.getByText(t("桌面回归验收","Desktop regression review"),{exact:true}).waitFor({state:"hidden"});
   await drawer.getByRole("button",{name:t("任务","Tasks"),exact:true}).click();
   await card(drawer,"task-preview-config").locator(".structured-task-link").click();
+  await page.locator(".task-timeline button").first().click();
   const question=page.locator(".workspace-action-card");
   await question.waitFor();assert.equal(await question.locator(".worker-decision-node").count(),0);
   assert.ok((await question.innerText()).includes(t("研究员、项目经理","Researcher, Project lead")));

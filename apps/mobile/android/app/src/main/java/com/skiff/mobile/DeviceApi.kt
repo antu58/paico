@@ -43,11 +43,16 @@ data class AndroidDevice(val installation: String, val name: String, val namespa
     )
 }
 
+data class TransferIceServer(val urls: List<String>, val username: String? = null, val credential: String? = null) {
+    override fun toString() = "TransferIceServer(urlCount=${urls.size})"
+}
+
 data class TransferRecord(
     val id: String, val target_node_id: String, val file_name: String, val file_size: Long,
     val sha256: String, val status: String = "connecting", val source_node_id: String? = null,
     val source_name: String? = null, val target_name: String? = null, val bytes_transferred: Long? = null,
-    val saved_path: String? = null, val error_message: String? = null
+    val saved_path: String? = null, val error_message: String? = null,
+    val ice_servers: List<TransferIceServer>? = null
 ) {
     val fraction get() = if (file_size <= 0L) 1f else ((bytes_transferred ?: 0L).toDouble() / file_size).coerceIn(0.0, 1.0).toFloat()
     val percent get() = if (file_size <= 0L) 100 else (((bytes_transferred ?: 0L).toDouble() / file_size).coerceIn(0.0, 1.0) * 100).toInt()

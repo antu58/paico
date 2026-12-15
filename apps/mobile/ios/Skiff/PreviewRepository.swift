@@ -100,7 +100,7 @@ final class PreviewRepository: WorkspaceRepository {
         }
         let dir = "/uploads/\(sessionID)/"
         let final = DeviceFileRef.uniqueName(name) { previewCloudFiles[dir + $0] != nil }
-        let file = DeviceFileRef(node_id: DeviceFileRef.cloud, device_name: "云电脑", name: final, path: dir + final, size_bytes: size, is_directory: false)
+        let file = DeviceFileRef(node_id: DeviceFileRef.cloud, device_name: "个人云空间", name: final, path: dir + final, size_bytes: size, is_directory: false)
         previewCloudFiles[file.path] = size
         updatePreviewStorage(state)
         return file
@@ -377,8 +377,8 @@ final class PreviewRepository: WorkspaceRepository {
         try applyPreviewTaskMutation(state, taskID: taskID, newStatus: "doing", title: nil, summary: summary)
     }
 
-    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, status: String?) async throws {
-        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: status, title: cleanTitle, summary: cleanSummary)
+    func editTask(_ state: AppState, taskID: String, cleanTitle: String, cleanSummary: String, description: String?, status: String?) async throws {
+        try applyPreviewTaskMutation(state, taskID: taskID, newStatus: status, title: cleanTitle, summary: cleanSummary, description: description)
     }
 
     func saveNodeRelation(_ state: AppState, projectID: String, nodeID: String, trimmed: String) async throws {
@@ -906,7 +906,7 @@ final class PreviewRepository: WorkspaceRepository {
     }
     @discardableResult
     private func applyPreviewTaskMutation(_ state: AppState, taskID: String, newStatus: String?, title: String?, summary: String?,
-                                          starting: Bool = false) throws -> Bool {
+                                          description: String? = nil, starting: Bool = false) throws -> Bool {
         let existing = state.workspace.projects.flatMap { $0.tasks ?? [] }.first(where: { $0.id == taskID })
             ?? state.workspace.tasks?.first(where: { $0.id == taskID })
             ?? state.workspace.projectTaskHistory.values.lazy.flatMap { $0 }.first(where: { $0.id == taskID })
@@ -919,6 +919,7 @@ final class PreviewRepository: WorkspaceRepository {
         task.updated_at = now
         if let title { task.title = title }
         if let summary { task.summary = summary }
+        if let description { task.description = description }
         if let newStatus {
             task.status = newStatus
             task.closed_at = task.isActive ? nil : now

@@ -50,7 +50,7 @@ func (a *app) transferFor(p actor, key string) transferEntry {
 }
 func (a *app) transferRecord(ctx context.Context, p actor, key string) json.RawMessage {
 	t := a.transferFor(p, key)
-	raw, err := json.Marshal(t)
+	raw, err := json.Marshal(t.withICE())
 	must(err)
 	return raw
 }
@@ -69,6 +69,9 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 		}
 		a.transferMu.Unlock()
 		sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt.After(list[j].CreatedAt) })
+		for i := range list {
+			list[i] = list[i].withICE()
+		}
 		jsonOut(w, 200, list)
 		return
 	}
@@ -112,11 +115,11 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 		a.transferEntries[t.ID] = t
 	})
 	a.emitTransfer(t)
-	jsonOut(w, 201, t)
+	jsonOut(w, 201, t.withICE())
 }
 func (a *app) getTransfer(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	jsonOut(w, 200, a.transferFor(who(r), safeID(r.PathValue("id"))))
+	jsonOut(w, 200, a.transferFor(who(r), safeID(r.PathValue("id"))).withICE())
 }
 func (i input) integer(key string) int64 {
 	var number int64
@@ -135,7 +138,7 @@ func validSignal(s *protocol.Signal, description string) bool {
 	}
 	switch s.Type {
 	case description:
-		return len(s.SDP) > 0 && len(s.SDP) <= 32<<10 && strings.HasPrefix(s.SDP, "v=0") && !strings.Contains(s.SDP, " typ relay") && len(s.Candidate) == 0
+		return len(s.SDP) > 0 && len(s.SDP) <= 32<<10 && strings.HasPrefix(s.SDP, "v=0") && len(s.Candidate) == 0
 	case "ice_candidate":
 		if s.SDP != "" || len(s.Candidate) > 4096 {
 			return false
@@ -148,7 +151,7 @@ func validSignal(s *protocol.Signal, description string) bool {
 		}
 		dec := json.NewDecoder(strings.NewReader(string(s.Candidate)))
 		dec.DisallowUnknownFields()
-		return dec.Decode(&candidate) == nil && candidate.Candidate != nil && (strings.TrimSpace(*candidate.Candidate) == "" || strings.HasPrefix(*candidate.Candidate, "candidate:") && !strings.Contains(*candidate.Candidate, " typ relay"))
+		return dec.Decode(&candidate) == nil && candidate.Candidate != nil && (strings.TrimSpace(*candidate.Candidate) == "" || strings.HasPrefix(*candidate.Candidate, "candidate:"))
 	}
 	return false
 }
@@ -194,6 +197,9 @@ func (a *app) transferSignals(w http.ResponseWriter, r *http.Request) {
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, t.TargetNodeID)]
 	a.nodesMu.Unlock()
+	if s.Type == "offer" {
+		t = t.withICE()
+	}
 	t.Transfer.SourceName = t.SourceName
 	t.Transfer.TargetNodeID = t.TargetNodeID
 	if t.SourceNodeID != nil {
@@ -218,8 +224,36 @@ func cleanTransferReason(reason string) string {
 		return protocol.TransferFailure
 	}
 	reason = strings.TrimSpace(reason)
-	if reason == "" {
+	// The primary notification field is Chinese regardless of the sender's
+	// locale. Never persist an unrecognized English exception as user copy.
+	switch reason {
+	case "", "connection_failed", "点对点直连失败，请检查双方网络环境后重试",
+		"Direct connection failed. Check both networks and retry.", "Direct connection failed. Check both network connections and try again.",
+		"Could not establish a direct connection. Check both networks and try again.", "无法建立直连，请检查双方网络后重试。":
 		return protocol.TransferFailure
+	case "Direct connection timed out.", "Direct connection timed out. Check both networks and try again.", "建立直连超时，请检查双方网络后重试。":
+		return "建立连接超时，请检查双方网络后重试。"
+	case "File transfer timed out while waiting for data or acknowledgement.", "File transfer timed out. Check both networks and try again.":
+		return "传输超时，请检查双方网络后重试。"
+	case "Direct connection interrupted. Check both networks and try again.", "直连已中断，请检查双方网络后重试。":
+		return "连接已中断，请检查双方网络后重试。"
+	case "Device connection lost. Reconnect and try again.":
+		return "设备连接已断开，请重新连接后重试。"
+	case "File SHA-256 verification failed.", "File verification failed. Send it again.", "文件校验失败，请重新发送。":
+		return protocol.TransferChecksumFailure
+	case "The file is invalid or has changed.", "Cannot read the selected file. Select it again.":
+		return "无法读取所选文件，请重新选择。"
+	case "The receive folder is unavailable.", "Cannot save the received file. Check the receiving folder and available space.":
+		return "无法保存接收的文件，请检查接收目录和可用空间。"
+	case "Target device unavailable. Check that it is online and retry.":
+		return "目标设备不可用，请确认设备在线后重试。"
+	case "The target cannot accept the file right now. Try again later.":
+		return "目标设备暂时无法接收文件，请稍后重试。"
+	case "The other device ended the transfer.":
+		return "对方已结束传输。"
+	}
+	if strings.IndexFunc(reason, func(r rune) bool { return unicode.Is(unicode.Han, r) }) < 0 {
+		return "文件传输中断，请重新发送。"
 	}
 	if len(reason) > 512 {
 		end := 512

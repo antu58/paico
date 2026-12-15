@@ -755,7 +755,7 @@ it("renames persistent preview devices without changing the original name, deriv
   const fixture=previewProjectTasks("zh","dual");
   const memory=new Map([["skiff.preview.v2",JSON.stringify(fixture)]]);
   const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
-  for(const node of fixture.nodes.filter(n=>!n.ephemeral)){
+  for(const node of fixture.nodes.filter(n=>!n.ephemeral && n.type!=="cloud")){
     let state=await api.mutate({type:"node.rename",node_id:node.node_id,alias:"  研发设备 🧭  "});
     expect(state.nodes.find(n=>n.node_id===node.node_id)).toMatchObject({name:node.name,alias:"研发设备 🧭",agents:node.agents});
     if(node.supports_agents){

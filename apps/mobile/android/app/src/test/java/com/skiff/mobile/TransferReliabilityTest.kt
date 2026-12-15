@@ -15,6 +15,26 @@ class TransferReliabilityTest {
     private val row = TransferRecord("t-1", "desktop", "report.bin", 1024L,
         "a".repeat(64), source_node_id = "phone", source_name = "Phone", target_name = "Mac Studio")
 
+    @Test fun serverIceAndLocalizedFailure() {
+        val urls = listOf("turns:turn.example.com:5349?transport=tcp", "turn:turn.example.com:3478?transport=udp")
+        val supplied = json("id" to "t", "ice_servers" to listOf(
+            json("urls" to listOf("stun:example.com")),
+            json("urls" to urls, "username" to "user", "credential" to "fixture")
+        )).decode<TransferRecord>().iceServers(DEFAULT_STUN)
+        assertEquals(2, supplied.size)
+        assertEquals(listOf("stun:example.com"), supplied.first().urls)
+        assertEquals(urls, supplied.last().urls)
+        assertEquals("user", supplied.last().username)
+        assertEquals("fixture", supplied.last().password)
+        assertEquals(DEFAULT_STUN, row.iceServers(DEFAULT_STUN).flatMap { it.urls })
+        assertTrue(row.copy(ice_servers = emptyList()).iceServers(DEFAULT_STUN).isEmpty())
+        for (reason in listOf("connection_failed", "Direct connection failed. Check both networks and retry.")) {
+            val notice = UserNotification.from(json("kind" to "transfer.failed", "message" to reason, "message_en" to "File transfer failed."))
+            assertEquals("点对点连接失败，请检查双方网络后重试。", notice.message(false))
+            assertEquals("File transfer failed.", notice.message(true))
+        }
+    }
+
     @Test fun progressStagesAndBounds() {
         assertEquals("正在建立直连…", transferStage(row, false))
         assertEquals("Connecting directly…", transferStage(row, true))
@@ -42,6 +62,8 @@ class TransferReliabilityTest {
         assertTrue(runCatching { remoteIceCandidate(candidate("candidate:1", "bad")) }.isFailure)
         val valid = "candidate:1 1 udp 1 192.0.2.1 3478 typ host"
         assertEquals(valid, remoteIceCandidate(candidate(valid, "0"))?.sdp)
+        val relay = valid.replace("typ host", "typ relay")
+        assertEquals(relay, remoteIceCandidate(candidate(relay, "0"))?.sdp)
     }
 
     @Test fun signalingFallsBackWithoutSseAndRecoversFromTransientFetchFailure() = runBlocking {

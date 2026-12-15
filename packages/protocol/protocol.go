@@ -96,17 +96,25 @@ type DeviceCapabilities struct {
 	MCPCapabilities       json.RawMessage `json:"mcp_capabilities"`
 }
 
+// ICEServer is scoped to an active transfer, not durable device configuration.
+type ICEServer struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
+}
+
 type Transfer struct {
-	BytesTransferred *int64 `json:"bytes_transferred,omitempty"`
-	SourceNodeID     string `json:"source_node_id,omitempty"`
-	SourceName       string `json:"source_name,omitempty"`
-	TargetNodeID     string `json:"target_node_id,omitempty"`
-	ID               string `json:"id"`
-	FileName         string `json:"file_name"`
-	FileSize         int64  `json:"file_size"`
-	SHA256           string `json:"sha256"`
-	Status           string `json:"status,omitempty"`
-	SavedPath        string `json:"saved_path,omitempty"`
+	ICEServers       []ICEServer `json:"ice_servers,omitzero"`
+	BytesTransferred *int64      `json:"bytes_transferred,omitempty"`
+	SourceNodeID     string      `json:"source_node_id,omitempty"`
+	SourceName       string      `json:"source_name,omitempty"`
+	TargetNodeID     string      `json:"target_node_id,omitempty"`
+	ID               string      `json:"id"`
+	FileName         string      `json:"file_name"`
+	FileSize         int64       `json:"file_size"`
+	SHA256           string      `json:"sha256"`
+	Status           string      `json:"status,omitempty"`
+	SavedPath        string      `json:"saved_path,omitempty"`
 }
 
 // Signal contains only WebRTC handshake data; file bytes travel on the peer data channel.
@@ -117,7 +125,7 @@ type Signal struct {
 }
 
 const (
-	TransferFailure           = "点对点直连失败，请检查双方网络环境后重试"
+	TransferFailure           = "点对点连接失败，请检查双方网络后重试。"
 	TransferPermissionFailure = "目标设备没有写入接收目录的权限，请检查系统文件夹权限或在设置中更改接收目录"
 	TransferStorageFull       = "目标设备磁盘空间不足，请释放空间后重试"
 	TransferFilesystemFailure = "目标设备接收目录不可写或文件系统异常，请检查接收目录和磁盘"

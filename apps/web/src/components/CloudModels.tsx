@@ -2,7 +2,7 @@ import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, Cloud, MessageSquare, Plus, Terminal } from "lucide-react";
 import {
-  cloudEngineNames, cloudErrorCode, isCloudConflict, modelSelection, recommendedCloudSelection, signedInCloudAgents, validCloudSelection,
+  cloudEngineNames, cloudErrorCode, cloudErrorStatus, isCloudConflict, modelSelection, recommendedCloudSelection, signedInCloudAgents, validCloudSelection,
   type CloudAgent, type CloudAgentsApi, type CloudCatalog, type CloudEngine, type CloudRole, type CloudSetup, type PersonalCloudSelection,
 } from "../api/cloudAgents";
 import { thinkingLabel } from "../api/agentModels";
@@ -31,14 +31,21 @@ function useCloudCatalog({client,setup,revision,offline,lang,onModeChange}: Clou
   const [error,setError] = useState("");
   const [generation,reload] = useState(0);
   const target = useRef<CloudEngine | undefined>(undefined);
+  const [refreshing,setRefreshing] = useState(false);
   const serial = useRef(0);
+  const writing = useRef(false);
+  const deferredRead = useRef(false);
   const modeChange = useRef(onModeChange);
   modeChange.current = onModeChange;
   function update(next: CloudCatalog) {
     serial.current++; // An older read cannot overwrite a write receipt.
-    setCatalog(next); setLoading(false); setError("");
+    setCatalog(next); setLoading(false); setRefreshing(false); setError("");
   }
   useEffect(() => {
+    if (writing.current) {
+      deferredRead.current = true;
+      return;
+    }
     const controller = new AbortController();
     const version = ++serial.current;
     const current = () => !controller.signal.aborted && version === serial.current;
@@ -54,18 +61,35 @@ function useCloudCatalog({client,setup,revision,offline,lang,onModeChange}: Clou
         if (!current()) return;
         if (isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) modeChange.current();
         else setError(cloudError(cause,lang));
-      }).finally(() => { if (current()) setLoading(false); });
+      }).finally(() => { if (current()) { setLoading(false); setRefreshing(false); } });
     } else {
-      setLoading(false);
+      setLoading(false); setRefreshing(false);
       setError(cloudText(lang)("网络暂不可用，请连接后重试。","Reconnect to load agents."));
     }
     return () => controller.abort();
   }, [client,setup,revision,offline,generation,lang]);
-  function refreshAgent(engine:CloudEngine) { target.current=engine; reload(value=>value+1); }
-  return {catalog,loading,error,update,refreshAgent,refresh:()=>reload(value=>value+1)};
+  function refreshAgent(engine: CloudEngine) {
+    target.current = engine;
+    setRefreshing(true);
+    reload(value=>value+1);
+  }
+  function beginWrite() {
+    writing.current = true;
+    serial.current++;
+    setLoading(false);
+  }
+  function endWrite() {
+    writing.current = false;
+    if (deferredRead.current) {
+      deferredRead.current = false;
+      reload(value=>value+1);
+    }
+  }
+  return {catalog,loading,error,update,refreshAgent,refreshing,writing,beginWrite,endWrite,refresh:()=>reload(value=>value+1)};
 }
 
-export function CloudModelFields({catalog,role,value,lang,disabled,onChange}: {
+export function CloudModelFields({catalog,role,value,lang,disabled,onChange,switching=false,stable=false}: {
+  switching?: boolean; stable?: boolean;
   catalog: CloudCatalog; role: CloudRole; value: PersonalCloudSelection | null; lang: Lang; disabled?: boolean; onChange: (value: PersonalCloudSelection) => void;
 }) {
   const t = cloudText(lang);
@@ -73,6 +97,10 @@ export function CloudModelFields({catalog,role,value,lang,disabled,onChange}: {
   const agent = agents.find(item => item.engine === value?.engine);
   const model = agent?.models?.find(item => item.id === value?.model);
   const levels = model?.supported_thinking_levels ?? [];
+  const loading = <span className="cloud-model-loading">
+    <select disabled aria-busy="true"><option>{t("加载中…","Loading...")}</option></select>
+    <span className="cloud-spinner" aria-hidden="true"/>
+  </span>;
   return <div className="cloud-model-fields">
     <Field label={t("智能体","Agent")}><select value={agent?.engine ?? ""} disabled={disabled || !agents.some(item=>item.models?.length)} onChange={e=>{
       const next = recommendedCloudSelection(catalog,role,e.target.value as CloudEngine);
@@ -81,16 +109,18 @@ export function CloudModelFields({catalog,role,value,lang,disabled,onChange}: {
       {!agent && <option value="" disabled>{t("选择智能体","Select an agent")}</option>}
       {agents.map(item=><option key={item.engine} value={item.engine} disabled={!item.models?.length}>{item.name}</option>)}
     </select></Field>
-    <Field label={t("模型","Model")}><select value={model?.id ?? ""} disabled={disabled || !agent?.models?.length} onChange={e=>{
+    <Field label={t("模型","Model")}>{switching ? loading : <select value={model?.id ?? ""} disabled={disabled || !agent?.models?.length} onChange={e=>{
       const next = agent?.models.find(item=>item.id===e.target.value);
       if (agent && next) onChange(modelSelection(agent,next));
     }}>
       {!model && <option value="" disabled>{t("无可用模型","No models available")}</option>}
       {agent?.models?.map(item=><option key={item.id} value={item.id}>{item.name || item.id}</option>)}
-    </select></Field>
-    {!!levels.length && agent && model && <Field label={t("思考强度","Thinking level")}><select value={value?.thinking ?? ""} disabled={disabled} onChange={e=>onChange(modelSelection(agent,model,e.target.value))}>
-      {levels.map(level=><option value={level} key={level}>{thinkingLabel(level,lang)}</option>)}
-    </select></Field>}
+    </select>}</Field>
+    {(stable || !!levels.length) && <Field label={t("思考强度","Thinking level")}>
+      {switching ? loading : levels.length && agent && model ? <select value={value?.thinking ?? ""} disabled={disabled} onChange={e=>onChange(modelSelection(agent,model,e.target.value))}>
+        {levels.map(level=><option value={level} key={level}>{thinkingLabel(level,lang)}</option>)}
+      </select> : <select disabled className="cloud-model-fixed"><option>{t("不可调节","Not adjustable")}</option></select>}
+    </Field>}
   </div>;
 }
 
@@ -101,7 +131,7 @@ function roleTitle(role: CloudRole, lang: Lang) {
 function ModelTitle({role,lang}: {role: CloudRole; lang: Lang}) {
   const Icon = role === "chat" ? MessageSquare : Cloud;
   const t = cloudText(lang);
-  return <legend><Icon size={15}/>{roleTitle(role,lang)}<span>{role === "chat" ? t("派派对话","Pai conversations") : t("云电脑执行","Cloud Computer tasks")}</span></legend>;
+  return <legend><Icon size={15}/>{roleTitle(role,lang)}<span>{role === "chat" ? t("派派对话","Pai conversations") : t("派派引擎执行","Pai Engine tasks")}</span></legend>;
 }
 
 export function CloudModelReadOnly({setup,lang}: Pick<CloudPanelProps,"setup"|"lang">) {
@@ -150,7 +180,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       if (!next.user_managed_models) { onModeChange(); return; }
       update(next);
       if (next.setup_required) {
-        show(t("云电脑还未就绪，请重新检查智能体和模型。","Cloud Computer isn’t ready. Check your agents and models."), {tone:"error"});
+        show(t("派派引擎还未就绪，请重新检查智能体和模型。","Pai Engine isn’t ready. Check your agents and models."), {tone:"error"});
         return;
       }
       onProjection(next,"onboarding");
@@ -169,7 +199,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       <AppIcon theme={props.theme}/>
       <h1 tabIndex={-1} ref={heading}>{step===1?t("登录你要使用的智能体","Sign in to the agent you want to use"):step===2?t("选择对话模型","Choose a chat model"):t("选择执行模型","Choose an execution model")}</h1>
       <p className="cloud-wizard-intro">{step===1?t("与派派对话或者云端执行任务时使用","Used for chatting with Pai and running cloud tasks."):step===2?
-        t("对话建议选响应快、性价比均衡的模型，后续随时可在云电脑页修改。","Choose a fast, cost-effective model for chat. You can change it anytime in Cloud Computer."):
+        t("对话建议选响应快、性价比均衡的模型，后续随时可在派派引擎页修改。","Choose a fast, cost-effective model for chat. You can change it anytime in Pai Engine."):
         t("执行工作建议选能力更强的旗舰模型，写代码与长链路任务更稳妥。","Choose a powerful flagship model for more reliable coding and multi-step tasks.")}</p>
       {step===1 ? <CloudLogin mode="onboarding" client={client} lang={lang} catalog={catalog} catalogLoading={loading} catalogError={error} disabled={offline}
         onRefresh={refresh} onModeChange={onModeChange} onActiveChange={setLoginActive}
@@ -201,52 +231,78 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
 export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => void}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
-  const {catalog,loading,error,update,refresh,refreshAgent} = useCloudCatalog(props);
   const [add,setAdd] = useState(false);
   const [remove,setRemove] = useState<{agent: CloudAgent; last: boolean}>();
   const [confirmation,setConfirmation] = useState("");
   const [busy,setBusy] = useState(false);
   const {show} = useToast();
   const [draft,setDraft] = useState<Partial<Record<CloudRole,PersonalCloudSelection>>>();
-  const inFlight = useRef(false);
+  const queue = useRef(new Map<CloudRole, PersonalCloudSelection>());
+  const [pending,setPending] = useState(new Map<CloudRole, PersonalCloudSelection>());
+  const {catalog,loading,error,update,refresh,refreshAgent,refreshing,writing,beginWrite,endWrite} = useCloudCatalog(props);
   const alive = useRef(false);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const agents = signedInCloudAgents(catalog);
-  const chat = draft?.chat ?? (catalog ? validCloudSelection(catalog,catalog.chat_selection) : null);
-  const exec = draft?.exec ?? (catalog ? validCloudSelection(catalog,catalog.exec_selection) : null);
-  const disabled = offline || busy || loading || Boolean(error);
+  const chat = catalog ? validCloudSelection(catalog,draft?.chat) ?? validCloudSelection(catalog,catalog.chat_selection) : null;
+  const exec = catalog ? validCloudSelection(catalog,draft?.exec) ?? validCloudSelection(catalog,catalog.exec_selection) : null;
+  const locked = offline || busy || refreshing || Boolean(error);
+  const disabled = locked || loading || !catalog || pending.size > 0;
   const phrase = t(`移除 ${remove?.agent.name ?? ""}`,`Remove ${remove?.agent.name ?? ""}`);
   const notReady = catalog?.setup_required ?? props.setup.setup_required;
   function closeRemove() { setRemove(undefined);setConfirmation("");}
   async function save(role: CloudRole, value: PersonalCloudSelection) {
-    const next = {chat:role === "chat" ? value : chat,exec:role === "exec" ? value : exec};
-    if (disabled || inFlight.current) return;
-    if (!next.chat || !next.exec) {
-      // A removed model can invalidate both roles. Keep the first choice
-      // locally until the user has explicitly chosen the other one.
-      setDraft({chat:next.chat??undefined,exec:next.exec??undefined});
-      return;
-    }
-    const selections = {chat:next.chat,exec:next.exec};
-    inFlight.current = true; setDraft(selections); setBusy(true);
+    const writes = queue.current;
+    if (!catalog || locked || writes.has(role) || (writing.current && !writes.size)) return;
+    writes.set(role,value);
+    setPending(new Map(writes));
+    if (writing.current) return;
+    beginWrite();
+    // PATCH replaces both roles. Only combine a queued edit with a confirmed
+    // counterpart, including when the preceding write failed.
+    let saved: CloudCatalog = {...catalog,chat_selection:chat,exec_selection:exec};
     try {
-      const result = await client.updateCloudPreferences(selections);
-      if (!alive.current) return;
-      if (!result.user_managed_models) { onModeChange(); return; }
-      update(result); onProjection(result,"preferences");
-      show(t("模型已保存","Model saved"), {tone:"success"});
-    } catch (cause) {
-      if (!alive.current) return;
-      if (isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) onModeChange();
-      else {
-        show(cloudError(cause,lang), {tone:"error"});
-        if (cloudErrorCode(cause) === "INVALID_CLOUD_SELECTION") refresh();
+      while (writes.size && alive.current) {
+        const [key,choice] = writes.entries().next().value!;
+        try {
+          // Check the other role after any preceding write has settled. A
+          // missing pair needs two explicit choices before the first PATCH.
+          if (!(key === "chat" ? saved.exec_selection : saved.chat_selection)) {
+            setDraft({[key]:choice});
+            return;
+          }
+          const chat = validCloudSelection(saved,key === "chat" ? choice : saved.chat_selection);
+          const exec = validCloudSelection(saved,key === "exec" ? choice : saved.exec_selection);
+          if (!chat || !exec) {
+            show(cloudError({code:"INVALID_CLOUD_SELECTION"},lang), {tone:"error"});
+            refresh();
+            return;
+          }
+          const result = await client.updateCloudPreferences({chat,exec});
+          if (!alive.current) return;
+          if (!result.user_managed_models) { onModeChange(); return; }
+          saved = result;
+          setDraft(undefined);
+          update(result); onProjection(result,"preferences");
+          show(t("模型已保存","Model saved"), {tone:"success"});
+        } catch (cause) {
+          if (!alive.current) return;
+          if (isCloudConflict(cause,"CLOUD_MODE_PLATFORM_MANAGED")) { onModeChange(); return; }
+          const message = cloudErrorCode(cause) || cloudErrorStatus(cause)
+            ? cloudError(cause,lang) : t("模型保存失败，请重试。","Couldn’t save the model. Try again.");
+          show(message, {tone:"error"});
+          if (cloudErrorCode(cause) === "INVALID_CLOUD_SELECTION") refresh();
+        }
+        writes.delete(key);
+        if (writes.size) setPending(new Map(writes));
       }
-    } finally { inFlight.current = false; if (alive.current) { setBusy(false);setDraft(undefined); } }
+    } finally {
+      writes.clear();
+      if (alive.current) { endWrite(); setPending(new Map()); }
+    }
   }
   async function deleteAgent() {
-    if (!remove || offline || inFlight.current || (remove.last && confirmation !== phrase)) return;
-    inFlight.current = true; setBusy(true);
+    if (!remove || offline || writing.current || (remove.last && confirmation !== phrase)) return;
+    beginWrite(); setBusy(true);
     try {
       const result = await client.deleteCloudAgent(remove.agent.engine, remove.last || undefined);
       if (!alive.current) return;
@@ -262,15 +318,23 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
         show(cloudError(cause,lang), {tone:"error"});
         if (cloudErrorCode(cause) === "CLOUD_AGENT_NOT_FOUND") refresh();
       }
-    } finally { inFlight.current = false; if (alive.current) setBusy(false); }
+    } finally { if (alive.current) { endWrite(); setBusy(false); } }
   }
   return <>
     {notReady ? <Section title={t("模型","Models")}><div className="cloud-unavailable">
-      <p>{t("对话和云电脑执行暂不可用。","Chat and Cloud Computer tasks are unavailable.")}</p>
+      <p>{t("对话和派派引擎执行暂不可用。","Chat and Pai Engine tasks are unavailable.")}</p>
       <button type="button" className="primary" disabled={offline} onClick={props.onConfigure}>{t("立即配置","Set up now")}</button>
     </div></Section> : catalog ? <div className="cloud-model-cards">
-      <fieldset className="cloud-model-card"><ModelTitle role="chat" lang={lang}/><CloudModelFields catalog={catalog} role="chat" value={chat} lang={lang} disabled={disabled} onChange={value=>void save("chat",value)}/></fieldset>
-      <fieldset className="cloud-model-card"><ModelTitle role="exec" lang={lang}/><CloudModelFields catalog={catalog} role="exec" value={exec} lang={lang} disabled={disabled} onChange={value=>void save("exec",value)}/></fieldset>
+      {(["chat","exec"] as const).map(role=>{
+        const saved = role === "chat" ? chat : exec;
+        const target = pending.get(role);
+        return <fieldset className="cloud-model-card" key={role}>
+          <ModelTitle role={role} lang={lang}/>
+          <CloudModelFields catalog={catalog} role={role} value={target ?? saved} lang={lang} stable
+            switching={!!target && target.engine !== saved?.engine} disabled={locked || !!target}
+            onChange={value=>void save(role,value)}/>
+        </fieldset>;
+      })}
     </div> : null}
     <Section title={t("已登录智能体","Signed-in agents")} action={!notReady && <button type="button" className="secondary cloud-add" disabled={disabled} onClick={()=>{setAdd(true);}}><Plus size={15}/>{t("添加智能体","Add agent")}</button>}>
       {agents.length > 0 ? <ul className="cloud-agent-list cloud-signed-in-list">{agents.map(agent=><li key={agent.engine}>

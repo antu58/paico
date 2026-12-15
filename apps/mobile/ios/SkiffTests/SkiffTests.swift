@@ -22,8 +22,10 @@ final class ChatDeviceFilesTests: XCTestCase {
 
     @MainActor func testStrictReceiptsWindowsAndLocalizedErrors() throws {
         let sid = "0123456789abcdef0123456789abcdef"
-        let file = DeviceFileRef(node_id: "cloud", device_name: "云电脑", name: "Notes (1).txt",
+        let file = DeviceFileRef(node_id: "cloud", device_name: "个人云空间", name: "Notes (1).txt",
                                  path: "/uploads/\(sid)/Notes (1).txt", size_bytes: 12, is_directory: false)
+        XCTAssertEqual(file.displayDevice(chinese: true), "个人云空间")
+        XCTAssertEqual(file.displayDevice(chinese: false), "Personal Cloud Space")
         XCTAssertEqual(try file.validatedCloud(sessionID: sid, size: 12), file)
         XCTAssertThrowsError(try file.validatedCloud(sessionID: sid, size: 13))
         var invalid = file; invalid.name = "../x"
@@ -116,7 +118,7 @@ final class ChatDeviceFilesTests: XCTestCase {
                     XCTAssertTrue(multipart.contains(part))
                 }
                 if status != 201 { return (status, MockProtocol.json(["code": "CLOUD_STORAGE_QUOTA_EXCEEDED"])) }
-                return (201, MockProtocol.json(DeviceFileRef(node_id: "cloud", device_name: "云电脑", name: "Brief.txt",
+                return (201, MockProtocol.json(DeviceFileRef(node_id: "cloud", device_name: "个人云空间", name: "Brief.txt",
                     path: "/uploads/\(sid)/Brief.txt", size_bytes: Int64(bytes.count), is_directory: false).fields))
             default: XCTFail("Unexpected request"); return (500, Data())
             }
@@ -359,7 +361,7 @@ final class CloudPreferencesTests: XCTestCase {
     func testCloudNodeDecodesLegacyExecutionSelection() throws {
         let data = Data("""
         {
-          "node_id":"cloud", "name":"云电脑", "online":true, "engines":["codex"],
+          "node_id":"cloud", "name":"派派引擎", "online":true, "engines":["codex"],
           "default_worker_engine":"codex", "agent_probes":[],
           "agents":[{"id":"0123456789abcdef0123456789abcdef", "engine":"codex", "name":"Codex",
                      "model":"flagship", "thinking":"high", "ready":true, "enabled":true}]
@@ -639,7 +641,9 @@ private final class MockProtocol: URLProtocol {
     }
     private func deliver() {
         do {
-            let (status, data) = try Self.respond!(request)
+            // A background request may arrive after the fixture has been torn down.
+            guard let respond = Self.respond else { throw URLError(.cancelled) }
+            let (status, data) = try respond(request)
             let type = request.url?.path == "/notifications/stream" ? "text/event-stream; charset=utf-8" : "application/json"
             let headers = ["Content-Type": type].merging(Self.responseHeaders) { _, value in value }
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
@@ -1992,11 +1996,34 @@ final class SkiffTests: XCTestCase {
         XCTAssertFalse(session.executingWorkers)
     }
 
+    func testTransferICEAndLegacyNotifications() throws {
+        let urls = ["turns:turn.example.com:5349?transport=tcp", "turn:turn.example.com:3478?transport=udp"]
+        let data = MockProtocol.json(["id": "test", "target_node_id": "device", "file_name": "f", "file_size": 1,
+                                      "sha256": "fixture", "status": "connecting",
+                                      "ice_servers": [["urls": ["stun:example.com"]], ["urls": urls, "username": "user", "credential": "fixture"]]])
+        let record = try JSONDecoder().decode(FileTransfer.self, from: data)
+        let servers = DirectICE.servers(record.ice_servers, fallback: [])
+        XCTAssertEqual(servers.count, 2)
+        XCTAssertEqual(servers.first?.urlStrings, ["stun:example.com"])
+        XCTAssertEqual(servers.last?.urlStrings, urls)
+        XCTAssertEqual(servers.last?.username, "user")
+        XCTAssertEqual(servers.last?.credential, "fixture")
+        XCTAssertTrue(DirectICE.servers([], fallback: DirectICE.defaults).isEmpty)
+        var notice = UserNotification.preview()
+        notice.kind = "transfer.failed"
+        notice.message_en = "File transfer failed."
+        for reason in ["connection_failed", TransferError.connectionFailed.localizedDescription] {
+            notice.message = reason
+            XCTAssertEqual(notice.displayMessage(chinese: true), "点对点连接失败，请检查双方网络后重试。")
+            XCTAssertEqual(notice.displayMessage(chinese: false), notice.message_en)
+        }
+    }
+
     @MainActor func testTransferFailureAPIPayloadAndCandidateTolerance() async throws {
         XCTAssertEqual(DirectICE.defaults, ["stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"])
         XCTAssertFalse(TransferPeer.accepts(""))
         XCTAssertFalse(TransferPeer.accepts("   "))
-        XCTAssertFalse(TransferPeer.accepts("candidate:1 typ relay"))
+        XCTAssertTrue(TransferPeer.accepts("candidate:1 typ relay"))
         let malformed = try JSONDecoder().decode(TransferSignal.self, from: MockProtocol.json(["type": "ice_candidate", "candidate": ["candidate": 1]]))
         XCTAssertNil(malformed.candidate)
         let store = MemoryStore()
@@ -2147,7 +2174,7 @@ final class SkiffTests: XCTestCase {
         window.frame = scene.coordinateSpace.bounds
         let connecting = FileTransfer(id: "connecting", target_node_id: "Mac", file_name: "report.pdf", file_size: 12_000_000)
         let transferring = FileTransfer(id: "transferring", target_node_id: "Mac", file_name: "slides.key", file_size: 12_000_000, status: "transferring", bytes_transferred: 6_000_000)
-        let failure = TransferFailure(record: .init(id: "failed", target_node_id: "Mac", file_name: "archive.zip"), error: TransferError.handshakeTimeout)
+        let failure = TransferFailure(record: .init(id: "failed", target_node_id: "Mac", file_name: "archive.zip"), error: TransferError.remoteFailure(TransferError.connectionFailed.localizedDescription))
         for language in [Language.en, .zh] {
             p.language = language
             for style in [UIUserInterfaceStyle.light, .dark] {
@@ -4789,8 +4816,8 @@ final class SkiffTests: XCTestCase {
         let bundle = Bundle.main
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
-        XCTAssertEqual(DirectICE.servers(["turn:relay.invalid", "stun:fixture.invalid:3478"]), ["stun:fixture.invalid:3478"])
-        XCTAssertEqual(DirectICE.servers(["turn:relay.invalid"]), DirectICE.defaults)
+        XCTAssertEqual(DirectICE.fallback(["stun:fixture.invalid:3478"]), ["stun:fixture.invalid:3478"])
+        XCTAssertEqual(DirectICE.servers(nil, fallback: []).first?.urlStrings, DirectICE.defaults)
     }
     func testStage3AccountRefreshSharesLatestRotationWithoutReplacingBusinessBearer() async throws {
         let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
@@ -6178,12 +6205,12 @@ final class SkiffTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Node.self, from: MockProtocol.json(fields))
         XCTAssertEqual(decoded.displayName, "Desk")
         XCTAssertTrue(decoded.hasDistinctAlias)
-        var cloud = Node(node_id: "cloud", name: "云电脑", online: true, engines: [])
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Cloud Computer")
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "云电脑")
+        var cloud = Node(node_id: "cloud", name: "派派引擎", online: true, engines: [])
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Pai Engine")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "派派引擎")
         cloud.alias = "My Cloud"
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "My Cloud")
-        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "My Cloud")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: false), "Pai Engine")
+        XCTAssertEqual(cloud.localizedDisplayName(chinese: true), "派派引擎")
         XCTAssertEqual(try Node.normalizedAlias("  " + String(repeating: "舟", count: 60) + " "), String(repeating: "舟", count: 60))
         XCTAssertThrowsError(try Node.normalizedAlias(String(repeating: "舟", count: 61)))
         XCTAssertThrowsError(try Node.normalizedAlias("new\nline"))
@@ -9462,11 +9489,12 @@ final class ApprovalContractTests: XCTestCase {
     func testNullableTaskAndActivityProjection() throws {
         let data = MockProtocol.json(["id": "personal", "code": "T-001", "title": "Review", "status": "doing",
             "project_id": NSNull(), "project_name": NSNull(), "project_code": NSNull(),
-            "activities": [["id": "m", "task_id": "personal", "activity_id": "m", "activity_type": "needs_you",
+            "activities": [["id": "m", "task_id": "personal", "activity_id": "m", "activity_type": "needs_you", "message_id": "source",
                 "decision_kind": "agent-approval", "approval_id": "a", "status": "allowed", "expires_at": "2032-01-01T00:00:00Z"]]])
         let row = try JSONDecoder().decode(ProjectTask.self, from: data)
         XCTAssertNil(row.project_id); XCTAssertNil(row.project_name); XCTAssertNil(row.project_code)
         XCTAssertEqual(row.activities.first?.activity_id, "m")
+        XCTAssertEqual(row.activities.first?.message_id, "source")
         XCTAssertEqual(row.activities.first?.approval_id, "a")
         XCTAssertEqual(row.activities.first?.decision_kind, "agent-approval")
         XCTAssertEqual(row.activities.first?.status, "allowed")

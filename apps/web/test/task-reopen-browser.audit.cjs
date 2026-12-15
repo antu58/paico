@@ -57,14 +57,18 @@ async function audit(page,platform,theme,lang,width,height){
   await card(drawer,canceled).waitFor({state:"hidden"});
   await history(drawer).click();
   await status(drawer,canceled,"canceled");
-  const previous=await card(drawer,canceled).locator(".project-task-description").innerText();
-  const activities=await card(drawer,canceled).locator(".project-activity-list").innerText();
+  async function details() {
+    await card(drawer,canceled).locator(".structured-task-link").click();
+    const content=await page.locator(".task-detail").evaluate(el=>[el.querySelector("p")?.textContent,el.querySelector(".task-timeline")?.textContent]);
+    await page.locator(".task-detail header .icon-button").last().click();
+    return content;
+  }
+  const previous=await details();
   actions=await menu(drawer,canceled);assert.equal(await actions.locator("button").count(),1);
   await shot("02-canceled-menu");
   await reopen(actions).click();
   await status(drawer,canceled,"doing");
-  assert.equal(await card(drawer,canceled).locator(".project-task-description").innerText(),previous);
-  assert.equal(await card(drawer,canceled).locator(".project-activity-list").innerText(),activities);
+  assert.deepEqual(await details(),previous);
   await card(drawer,canceled).scrollIntoViewIfNeeded();
   await shot("03-reopened");
   assert.equal(await card(project,canceled).count(),0);

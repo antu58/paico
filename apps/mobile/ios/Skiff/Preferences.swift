@@ -3,6 +3,29 @@ import SwiftUI
 import CryptoKit
 import Network
 
+// Old notifications may contain the sender's English error in the Chinese field.
+func transferFailureMessage(_ reason: String, chinese: Bool) -> String {
+    switch reason {
+    case "connection_failed", "点对点直连失败，请检查双方网络环境后重试", "点对点连接失败，请检查双方网络后重试。",
+         "Direct connection failed. Check both networks and retry.", "Direct connection failed. Check both network connections and try again.":
+        return chinese ? "点对点连接失败，请检查双方网络后重试。" : "Direct connection failed. Check both networks and retry."
+    case "Direct connection timed out.", "Direct connection timed out. Check both networks and try again.":
+        return chinese ? "建立连接超时，请检查双方网络后重试。" : reason
+    case "File SHA-256 verification failed.":
+        return chinese ? "文件校验失败，请重新发送。" : reason
+    case "The file is invalid or has changed.":
+        return chinese ? "文件无效或已被更改。" : reason
+    case "The receive folder is unavailable.":
+        return chinese ? "无法访问接收文件夹，请重新选择。" : reason
+    case "File transfer timed out while waiting for data or acknowledgement.":
+        return chinese ? "文件传输超时，请检查连接后重试。" : reason
+    default:
+        let hasChinese = reason.range(of: "[一-鿿]", options: .regularExpression) != nil
+        if !reason.isEmpty && chinese == hasChinese { return reason }
+        return chinese ? "文件传输失败，请检查目标设备和网络后重试。" : "File transfer failed. Check the target device and network and try again."
+    }
+}
+
 enum Language: String, CaseIterable { case system, zh, en }
 enum Appearance: String, CaseIterable { case system, light, dark
     var scheme: ColorScheme? { self == .system ? nil : (self == .light ? .light : .dark) }
@@ -193,10 +216,10 @@ final class Preferences: ObservableObject {
         }
         return switch error {
         case TransferError.checksum: text("文件校验失败，请重新发送。", "File verification failed. Send the file again.")
-        case TransferError.connectionFailed: text("点对点直连失败，请检查双方网络环境后重试。", "Direct connection failed. Check both networks and retry.")
+        case TransferError.connectionFailed: transferFailureMessage("connection_failed", chinese: chinese)
         case TransferError.handshakeTimeout: text("建立直连超时，请检查双方网络后重试。", "Direct connection timed out. Check both networks and retry.")
         case TransferError.stalled: text("文件传输超时，请检查连接后重试。", "Transfer timed out. Check the connection and try again.")
-        case TransferError.remoteFailure(let reason): reason
+        case TransferError.remoteFailure(let reason): transferFailureMessage(reason, chinese: chinese)
         case TransferError.cancelled, TransferError.remoteCancelled: text("文件传输已取消。", "File transfer cancelled.")
         case TransferError.invalidFile: text("文件无效或已被更改。", "The file is invalid or has changed.")
         case TransferError.folderUnavailable: text("无法访问接收文件夹，请重新选择。", "The receive folder is unavailable. Select it again.")
@@ -209,7 +232,7 @@ final class Preferences: ObservableObject {
         case SkiffError.invalidInput: text("请检查必填字段和选择项。", "Check required fields and selections.")
         case SkiffError.nodeDeletionProtected(let protection): protection.message(self)
         case SkiffError.http(403, _): text("当前账号或派派没有访问权限。", "This account or Pai does not have access.")
-        case SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"): text("云端空间不足。请清理无用项目或会话后重试。", "Cloud storage is full. Delete unused projects or conversations and try again.")
+        case SkiffError.http(413, "CLOUD_STORAGE_QUOTA_EXCEEDED"): text("个人云空间不足。请清理无用项目或会话后重试。", "Personal Cloud Space is full. Delete unused projects or conversations and try again.")
         case SkiffError.http(413, "ATTACHMENT_TOO_LARGE"): text("单个附件必须小于或等于 20 MiB，且不能为空。", "Each attachment must be 1 byte to 20 MiB.")
         case SkiffError.http(413, "CHAT_IMAGE_SIZE_EXCEEDED"): text("每条消息的图片最多 40 MiB。", "Images may total up to 40 MiB per message.")
         case SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED"): text("每条消息最多 5 个附件。", "Up to five attachments per message.")
@@ -228,7 +251,7 @@ final class Preferences: ObservableObject {
         case SkiffError.persistedMessageFailure: text("回复失败，请在原消息中重试。", "Reply failed. Retry from the original message.")
         case SkiffError.http(503, "QUEUE_CANCEL_RETRY"): text("附件暂时无法清理，请重试取消排队。", "Couldn't remove the attachments. Try canceling again.")
         case SkiffError.http(409, "STALE_RELATION"), SkiffError.http(409, "PROJECT_RELATION_EXPIRED"), SkiffError.http(409, "WORKER_DECISION_EXPIRED"): text("此确认已处理或过期。", "This confirmation was already handled or expired.")
-        case CloudFailure.setupRequired: text("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
+        case CloudFailure.setupRequired: text("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
         case SkiffError.workspaceActionExpired: text("配置已变化，确认卡已失效，请重新提出。", "Configuration changed. This request expired; ask again.")
         case SkiffError.http(409, _): text("当前状态不允许此操作，请刷新并检查设备、引用或权限。", "This operation conflicts with the current state. Refresh and check devices, references or permissions.")
         case SkiffError.http(let status, _): text("网关请求失败 (\(status))。", "Gateway request failed (\(status)).")

@@ -381,15 +381,35 @@ internal fun ChatComposer(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(running.workers, key = { "worker-${it.id}" }) { worker ->
-                        Box(Modifier.fillMaxWidth().testTag("running-worker-${worker.id}")) {
-                            WorkerProgressCard(model, worker)
+                        val task = workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
+                        Row(Modifier.fillMaxWidth().testTag("running-worker-${worker.id}").clickable {
+                            showRunning = false
+                            if (task != null) model.taskDetail = task
+                            else model.openActivity(ProjectActivity(worker.id, "device_run", worker.status,
+                                bot_id = conversation.botId, session_id = conversation.id))
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            if (task == null) WorkerProgressCard(model, worker)
+                            else {
+                                Text(task.code, style = LinearTokens.mono, color = linear.secondary)
+                                Text(task.title, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(projectTaskStatusLabel(model, task.status), style = MaterialTheme.typography.labelSmall, color = linear.running)
+                                if (worker.canCancel) LinearTextButton(onClick = { model.cancelWorker(worker.id) },
+                                    enabled = worker.id !in model.cancelingWorkers, modifier = Modifier.testTag("cancel-worker-${worker.id}")) {
+                                    Text(model.t("取消", "Cancel"), color = linear.danger)
+                                }
+                            }
                         }
                     }
                     items(running.collaborations, key = { "collaboration-${it.id}" }) { collaboration ->
+                        val task = workspace.activeTaskRows.find { it.id == collaboration.task_id || it.activities.any { a -> a.id == collaboration.id } }
                         Surface(
                             onClick = {
                                 showRunning = false
-                                model.openChat(collaboration.to_bot_id, collaboration.target_session_id)
+                                if (task != null) model.taskDetail = task
+                                else if (conversation.messages.any { it.question_card?.collaboration?.id == collaboration.id })
+                                    model.openActivity(ProjectActivity(collaboration.id, "collaboration", collaboration.status,
+                                        bot_id = conversation.botId, session_id = conversation.id))
+                                else model.openChat(collaboration.to_bot_id, collaboration.target_session_id)
                             },
                             modifier = Modifier.fillMaxWidth().testTag("running-collaboration-${collaboration.id}"),
                             color = linear.panel, shape = LinearTokens.md, border = linearBorder, tonalElevation = 0.dp
@@ -400,7 +420,7 @@ internal fun ChatComposer(
                                 horizontalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
                                 SidebarStatusGlyph(model, SessionRingState.Running)
-                                Text(collaboration.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                Text(task?.let { it.code + " · " + it.title } ?: collaboration.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                                 LinearChevronRight(color = linear.secondary, size = 14.dp)
                             }

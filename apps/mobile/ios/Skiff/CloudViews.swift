@@ -13,8 +13,8 @@ private extension Preferences {
         case .invalidSelection: text("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
         case .loginMissing: text("登录已过期，请重试。", "Sign-in expired. Try again.")
         case .agentMissing: text("此智能体已退出登录。", "This agent is already signed out.")
-        case .setupRequired: text("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
-        default: text("暂时无法连接云电脑，请重试。", "Cloud Computer isn’t reachable right now. Try again.")
+        case .setupRequired: text("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+        default: text("暂时无法连接派派引擎，请重试。", "Pai Engine isn’t reachable right now. Try again.")
         }
     }
 }
@@ -56,6 +56,7 @@ struct CloudPanel: View {
     @State private var confirm: CloudEngine?
     @State private var refresh = 0
     @State private var mutation = 0
+    @State private var pending: [CloudModelUse: CloudSelection] = [:]
 
     private struct LoginTarget: Identifiable {
         let id = UUID()
@@ -244,9 +245,12 @@ struct CloudPanel: View {
     private func modelCard(_ role: CloudModelUse, _ catalog: CloudCatalog) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             SkiffSectionHeader(p.cloudTitle(role))
-            CloudModelFields(role: role, catalog: catalog, selection: role == .chat ? chat : exec) {
-                if role == .chat { mutate(chat: $0) } else { mutate(exec: $0) }
-            }.disabled(working)
+            let saved = role == .chat ? chat : exec
+            let target = pending[role]
+            CloudModelFields(role: role, catalog: catalog, selection: target ?? saved,
+                             switching: target != nil && target?.engine != saved?.engine) {
+                save(role, $0)
+            }.disabled(target != nil || (working && pending.isEmpty))
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -334,18 +338,65 @@ struct CloudPanel: View {
         }
     }
 
-    private func mutate(chat newChat: CloudSelection? = nil, exec newExec: CloudSelection? = nil,
-                        complete: Bool = false, remove: CloudEngine? = nil, confirmed: Bool = false) {
+    // The endpoint replaces both roles. Queue the other card's edit and pair it
+    // with the last confirmed selection only after the first write settles.
+    private func save(_ role: CloudModelUse, _ selection: CloudSelection) {
+        guard let account = state.workspace.account?.user_id, pending[role] == nil,
+              !working || !pending.isEmpty, selection != (role == .chat ? chat : exec) else { return }
+        // An invalidated pair needs two explicit choices before the first PATCH.
+        func stageIfIncomplete(_ key: CloudModelUse, _ choice: CloudSelection) -> Bool {
+            guard (key == .chat ? exec : chat) == nil else { return false }
+            if key == .chat { chat = choice } else { exec = choice }
+            return true
+        }
+        if !working && stageIfIncomplete(role, selection) { return }
+        pending[role] = selection
+        guard !working else { return }
+        working = true
+        error = nil
+        mutation += 1
+        let version = mutation
+        let client = state.cloudClient
+        Task { @MainActor in
+            defer { pending.removeAll(); working = false; mutation += 1 }
+            while let (key, choice) = pending.first {
+                defer { pending[key] = nil }
+                if stageIfIncomplete(key, choice) { continue }
+                do {
+                    guard let chat = catalog?.validated(key == .chat ? choice : chat),
+                          let exec = catalog?.validated(key == .execution ? choice : exec)
+                    else { throw CloudFailure.invalidSelection }
+                    let next = try await client.saveCloudPreferences(chat: chat, exec: exec, complete: false)
+                    guard account == state.workspace.account?.user_id, mutation == version else { return }
+                    apply(next)
+                    state.applyCloudReceipt(next.setup, account: account)
+                    if !next.setup.user_managed_models || next.setup.needsSetup { return }
+                } catch SkiffError.expired {
+                    if account == state.workspace.account?.user_id { state.cloudSessionExpired() }
+                    return
+                } catch {
+                    guard account == state.workspace.account?.user_id, mutation == version else { return }
+                    let reason = (error as? CloudFailure).map { p.cloudError($0) }
+                    state.showLocalToast(zh: reason ?? "模型保存失败，请重试。",
+                                         en: reason ?? "Couldn’t save the model. Try again.",
+                                         resourceType: "device", resourceID: "cloud", error: true)
+                    switch error as? CloudFailure {
+                    case .platformManaged, .setupRequired: state.refreshCloudWorkspace(); return
+                    case .invalidSelection, .agentMissing: refresh += 1
+                    default: break
+                    }
+                }
+            }
+        }
+    }
+
+    private func mutate(complete: Bool = false, remove: CloudEngine? = nil, confirmed: Bool = false) {
         guard !working, let account = state.workspace.account?.user_id, let catalog else { return }
         if confirmed && (confirm != nil) { confirm = nil }
         let client = state.cloudClient
-        let selectedChat = newChat ?? chat
-        let selectedExec = newExec ?? exec
-        guard remove != nil || (catalog.validated(selectedChat) != nil && catalog.validated(selectedExec) != nil) else {
-            chat = selectedChat
-            exec = selectedExec
-            return
-        }
+        let selectedChat = chat
+        let selectedExec = exec
+        guard remove != nil || (catalog.validated(selectedChat) != nil && catalog.validated(selectedExec) != nil) else { return }
         working = true
         error = nil
         mutation += 1
@@ -393,6 +444,7 @@ private struct CloudModelFields: View {
     let catalog: CloudCatalog
     let selection: CloudSelection?
     var onboarding = false
+    var switching = false
     let change: (CloudSelection) -> Void
 
     var body: some View {
@@ -407,26 +459,32 @@ private struct CloudModelFields: View {
         let prefix = role == .chat ? "cloud-chat" : "cloud-exec"
         option(p.text("智能体", "Agent"), agent?.title, id: prefix + "-engine") {
             ForEach(catalog.selectable) { row in
-                Button(row.title) { if let next = catalog.selection(role, engine: row) { change(next) } }
+                Button(row.title) { if row.engine != agent?.engine, let next = catalog.selection(role, engine: row) { change(next) } }
             }
         }
         if !onboarding { Divider() }
         if let agent {
-            option(p.text("模型", "Model"), model.map { $0.name ?? $0.id }, id: prefix + "-model") {
+            option(p.text("模型", "Model"), model.map { $0.name ?? $0.id }, id: prefix + "-model", loading: switching) {
                 ForEach(agent.models) { row in
                     Button(row.name ?? row.id) { change(agent.selection(for: row, keeping: selection?.thinking)) }
                 }
             }
+        } else if !onboarding {
+            option(p.text("模型", "Model"), nil, id: prefix + "-model", adjustable: false) { EmptyView() }
         }
         if !levels.isEmpty, let selection {
             if !onboarding { Divider() }
-            option(p.text("思考强度", "Thinking"), levelLabel(selection.thinking, in: levels), id: prefix + "-thinking") {
+            option(p.text("思考强度", "Thinking"), levelLabel(selection.thinking, in: levels), id: prefix + "-thinking", loading: switching) {
                 ForEach(levels, id: \.self) { level in
                     Button(levelLabel(level, in: levels)) {
                         var next = selection; next.thinking = level; change(next)
                     }
                 }
             }
+        } else if !onboarding {
+            Divider()
+            option(p.text("思考强度", "Thinking"), p.text("不可调节", "Not adjustable"),
+                   id: prefix + "-thinking", loading: switching, adjustable: false) { EmptyView() }
         }
     }
 
@@ -438,8 +496,10 @@ private struct CloudModelFields: View {
     }
 
     private func option<Options: View>(_ label: String, _ value: String?, id: String,
+                                       loading: Bool = false, adjustable: Bool = true,
                                        @ViewBuilder options: () -> Options) -> some View {
-        Menu(content: options) {
+        let display = loading ? p.text("加载中…", "Loading...") : value ?? p.text("请选择", "Select")
+        return Menu(content: options) {
             VStack(alignment: .leading, spacing: 6) {
                 if onboarding {
                     Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(SkiffTheme.inkMuted)
@@ -449,9 +509,12 @@ private struct CloudModelFields: View {
                         Text(label).foregroundStyle(SkiffTheme.muted).fixedSize()
                         Spacer(minLength: 0)
                     }
-                    Text(value ?? p.text("请选择", "Select")).foregroundStyle(SkiffTheme.ink).lineLimit(1)
+                    if loading { ProgressView().controlSize(.small).tint(SkiffTheme.muted) }
+                    Text(display).foregroundStyle(loading || !adjustable ? SkiffTheme.muted : SkiffTheme.ink).lineLimit(1)
                     if onboarding { Spacer(minLength: 0) }
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.muted)
+                    if !loading && adjustable {
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(SkiffTheme.muted)
+                    }
                 }
                 .font(.system(size: 14)).padding(.horizontal, 12).frame(minHeight: onboarding ? 40 : 44)
                 .background {
@@ -462,7 +525,8 @@ private struct CloudModelFields: View {
                 }
             }.contentShape(Rectangle())
         }
-        .accessibilityLabel(label).accessibilityValue(value ?? "").accessibilityIdentifier(id)
+        .disabled(loading || !adjustable)
+        .accessibilityLabel(label).accessibilityValue(display).accessibilityIdentifier(id)
     }
 }
 

@@ -167,7 +167,27 @@ func (o asyncOperation) complete(ctx context.Context, t *sql.Tx, user string) {
 func transferFailureEnglish(reason string) string {
 	switch reason {
 	case protocol.TransferFailure:
-		return "Direct peer-to-peer connection failed. Check the network connection on both devices and try again."
+		return "Direct connection failed. Check both networks and retry."
+	case "建立连接超时，请检查双方网络后重试。":
+		return "Connection timed out. Check both networks and try again."
+	case "传输超时，请检查双方网络后重试。":
+		return "File transfer timed out. Check both networks and try again."
+	case "连接已中断，请检查双方网络后重试。":
+		return "Connection interrupted. Check both networks and try again."
+	case "设备连接已断开，请重新连接后重试。":
+		return "Device connection lost. Reconnect and try again."
+	case "无法读取所选文件，请重新选择。":
+		return "Cannot read the selected file. Select it again."
+	case "无法保存接收的文件，请检查接收目录和可用空间。":
+		return "Cannot save the received file. Check the receiving folder and available space."
+	case "目标设备不可用，请确认设备在线后重试。":
+		return "Target device unavailable. Check that it is online and retry."
+	case "目标设备暂时无法接收文件，请稍后重试。":
+		return "The target cannot accept the file right now. Try again later."
+	case "对方已结束传输。":
+		return "The other device ended the transfer."
+	case "文件传输中断，请重新发送。":
+		return "File transfer interrupted. Send it again."
 	case protocol.TransferPermissionFailure:
 		return "The target device cannot write to the receive directory. Check folder permissions or change the directory in settings."
 	case protocol.TransferStorageFull:

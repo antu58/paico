@@ -667,6 +667,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
+    internal var taskDetail by mutableStateOf<ProjectTask?>(null)
     var page by mutableStateOf(Page.Bots)
     var loading by mutableStateOf(true)
         private set
@@ -815,10 +816,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun t(zh: String, en: String) = if (display.english()) en else zh
     fun nodeDisplayName(node: Node): String =
-        if (node.isCloud && node.alias.isBlank() && node.name in setOf("云电脑", "Cloud Computer"))
-            t("云电脑", "Cloud Computer") else node.displayName
+        if (node.isCloud)
+            t("派派引擎", "Pai Engine") else node.displayName
     fun nodeDisplayName(id: String?, fallback: String? = null): String? =
-        workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
+        if (id == "cloud") t("派派引擎", "Pai Engine") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
     fun memberName(bot: Bot) = bot.displayName(display.english())
     fun memberName(id: String, fallback: String = "") = workspace.bots.firstOrNull { it.id == id }?.let(::memberName) ?: fallback
     fun changeLanguage(value: Language) {
@@ -835,7 +836,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
         is ApiFailure -> when (e.body.str("code").ifBlank { e.body.str("error") }) {
             "SECRETARY_PROTECTED", "MANAGER_PROTECTED" -> t("艾拉不可删除。", "Ella cannot be deleted.")
-            "CLOUD_STORAGE_QUOTA_EXCEEDED" -> t("云端空间不足。请清理无用项目或会话后重试。", "Cloud storage is full. Remove unneeded projects or conversations and retry.")
+            "CLOUD_STORAGE_QUOTA_EXCEEDED" -> t("个人云空间不足。请清理无用项目或会话后重试。", "Personal Cloud Space is full. Remove unneeded projects or conversations and retry.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
@@ -851,8 +852,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "SESSION_ID_CONFLICT" -> t("原会话已被占用，请在新会话中重新发送。", "This conversation ID is in use. Send again in the new conversation.")
             "INTENT_CONFLICT", "INTENT_CANCELED" -> t("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
             "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
-            "CLOUD_AGENT_SETUP_REQUIRED" -> t("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
-            "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "The cloud computer is protected.")
+            "CLOUD_AGENT_SETUP_REQUIRED" -> t("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+            "CLOUD_NODE_PROTECTED" -> t("派派引擎受保护，不可删除。", "Pai Engine is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
             "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
             "SCHEDULE_LIMIT_REACHED" -> t("已达到活跃定时任务上限，请先暂停其他任务。", "Active schedule limit reached. Pause another task first.")
@@ -1080,7 +1081,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         sessionShelf = SessionShelf()
         memberProfileJobs.values.forEach { it.cancel() }; memberProfileJobs.clear()
         memberProfileDrafts = emptyMap(); memberProfileErrors = emptyMap()
-        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; projectNavigation = null; taskJump = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
@@ -1466,9 +1467,27 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun openActivity(activity: ProjectActivity) {
         val bot = activity.bot_id ?: return
         val session = activity.session_id ?: return
-        openSourceConversation(bot, session)
-        if (activity.activity_type == "needs_you") {
-            searchMessageTarget = SearchMessageTarget(session, activity.activity_id ?: activity.id, ++searchTargetSequence)
+        fun locate() {
+            val chat = book.sessions.find { it.id == session && it.botId == bot } ?: throw ApiFailure(404)
+            val time = runCatching { java.time.Instant.parse(activity.updated_at).toEpochMilli() }.getOrNull()
+            val anchor = activity.message_id ?: chat.messages.lastOrNull { message ->
+                message.id == activity.id || activity.id in message.worker_ids ||
+                    message.workers.any { it.id == activity.id } || message.question_card?.activity_id == activity.id ||
+                    message.question_card?.collaboration?.id == activity.id
+            }?.id ?: time?.let { target ->
+                chat.messages.mapNotNull { message ->
+                    runCatching { kotlin.math.abs(java.time.Instant.parse(message.createdAt).toEpochMilli() - target) to message.id }.getOrNull()
+                }.minByOrNull { it.first }?.second
+            } ?: activity.activity_id ?: activity.id
+            taskDetail = null
+            if (page != Page.Bots || selection.conversation != session) openChat(bot, session)
+            searchMessageTarget = SearchMessageTarget(session, anchor, ++searchTargetSequence)
+        }
+        if (book.sessions.any { it.id == session && it.botId == bot }) locate()
+        else launchAction {
+            val repo = repository ?: return@launchAction
+            syncWorkspace(repo, requestedSessions = setOf(session))
+            if (repository === repo) locate()
         }
     }
     internal fun openSourceConversation(botId: String, sessionId: String) {
@@ -2122,8 +2141,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal suspend fun reopenProjectTask(taskId: String, summary: String? = null): String? =
         runTaskAction(taskId, "任务已重新打开", "Task reopened", reopening = true) { it.reopenProjectTask(taskId, summary) }
 
-    internal suspend fun editProjectTask(taskId: String, title: String, summary: String, status: String? = null): String? =
-        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary, status = status) }
+    internal suspend fun editProjectTask(taskId: String, title: String, summary: String, status: String? = null, description: String? = null): String? =
+        runTaskAction(taskId, "已更新", "Updated") { it.patchTask(taskId, title = title, summary = summary, status = status, description = description) }
 
     private suspend fun runTaskAction(
         key: String, successZh: String, successEn: String, canceling: Boolean = false, reopening: Boolean = false,
@@ -2292,7 +2311,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val account = workspace.account?.user_id
         uploadPreferenceError = null
         launchAction(onFailure = {
-            uploadPreferenceError = t("无法更改接收设备，请重试。", "Could not change the receiving device. Try again.")
+            uploadPreferenceError = t("无法更新保存位置，请重试。", "Could not update the save location. Try again.")
         }) {
             val value = repo.updateUploadTarget(id)
             if (repository === repo && workspace.account?.user_id == account) workspace = workspace.copy(defaultUploadNodeId = value)

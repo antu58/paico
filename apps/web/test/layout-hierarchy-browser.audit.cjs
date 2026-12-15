@@ -114,7 +114,7 @@ async function audit(page,platform,theme,lang,width,height) {
   for(const kind of ["project","group"]){
     if(kind==="project"){
       await loc(".projects-grid .project-card").first().click();
-      await drawer.locator(".project-activity-list").first().waitFor();
+      await drawer.locator(".structured-task").first().waitFor();
       assert.equal(await drawer.locator(".structured-task").count(),4);
       await shot("project-tasks");
       await button(drawer,t("资料","Details")).click();

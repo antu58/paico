@@ -43,7 +43,8 @@ async function run() {
           const title=name.getBoundingClientRect(),end=dot.getBoundingClientRect(),start=icon.getBoundingClientRect(),css=getComputedStyle(name);
           return {text:name.textContent,whiteSpace:css.whiteSpace,overflow:css.overflow,textOverflow:css.textOverflow,scroll:name.scrollWidth,client:name.clientWidth,dotGap:box.right-end.right,center:Math.abs((title.top+title.bottom)/2-(end.top+end.bottom)/2),iconCenter:Math.abs((start.top+start.bottom)/2-(end.top+end.bottom)/2),dotWidth:end.width};
         }));
-        assert.ok(rows.length>=5);
+        assert.ok(rows.length>=4);
+        assert.ok(rows.every(row=>!["派派引擎","Pai Engine","Safari · iPad"].includes(row.text)));
         for(const r of rows){
           assert.equal(r.whiteSpace,"nowrap");assert.equal(r.overflow,"hidden");assert.equal(r.textOverflow,"ellipsis");
           assert.ok(r.dotWidth>0&&r.dotGap>=5&&r.dotGap<=15&&r.center<2&&r.iconCenter<2,JSON.stringify(r));
@@ -143,12 +144,12 @@ async function run() {
       await page.keyboard.press("Escape");
       await page.locator(".detail-inner h1").scrollIntoViewIfNeeded();
       if(!desktop&&width===1440){
-        for(const [device,version,online] of [["Linux Server","Ubuntu 24.04 LTS",false],["Safari · iPad","iPadOS · Safari 18.4",true],["iPhone","iOS 18.4",true],["Android","Android 15",true]]){
+        for(const [device,version,online] of [["Linux Server","Ubuntu 24.04 LTS",false],["iPhone","iOS 18.4",true],["Android","Android 15",true]]){
           await list().locator(".device-node-card").filter({hasText:device}).click();
           assert.equal(await page.locator(".device-runtime .device-os").textContent(),version);
           assert.equal(await page.locator(".device-runtime .device-status").textContent(),online?t("设备在线","Device online"):t("设备离线","Device offline"));
           assert.equal(await page.locator(".hardware-detail").getByText(/^CPU /).count(),0);
-          if(lang==="zh"&&(device==="Linux Server"||device==="Safari · iPad"))await screenshot(device==="Linux Server"?"offline":"browser");
+          if(lang==="zh"&&device==="Linux Server")await screenshot("offline");
         }
       }
       // Persist a normal preview mutation before injecting deliberately oversized

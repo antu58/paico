@@ -77,6 +77,7 @@ class ChatDeviceFilesUiTest {
             openSettings()
             tag("upload-target-picker").performClick()
             tag("upload-target-cloud").assertIsDisplayed()
+            compose.onNodeWithTag("upload-target-cloud").assertTextContains(t("个人云空间", "Personal Cloud Space"))
             tag("upload-target-demo-mac").assertIsDisplayed()
             tag("upload-target-demo-linux").assertIsDisplayed()
             screenshot("choices")
@@ -110,7 +111,7 @@ class ChatDeviceFilesUiTest {
             val user = model.book.sessions.single { it.id == draft }.messages.single { it.role == "user" }
             assertEquals("/uploads/$draft/Brief.txt", user.localFiles.single().path)
             assertEquals("Sample.png", user.attachments.single().filename)
-            tag("chat-history").performScrollToKey(user.id)
+            tag("chat-history").performScrollToKey(user.clientMessageId?.takeIf { it.isNotBlank() }?.let { "intent:$it" } ?: user.id)
             tag("device-file-chip").assertIsDisplayed()
             screenshot("mixed-history")
         } finally { folder.deleteRecursively() }

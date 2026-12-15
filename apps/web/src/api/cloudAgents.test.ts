@@ -18,6 +18,16 @@ it.each(["copilot","cursor","kimi"] as const)("completes %s without a callback a
   expect((await api.updateCloudPreferences({chat,exec,complete_onboarding:true})).setup_required).toBe(false);
 });
 
+it("ignores a recommendation for another engine when switching agents",async()=>{
+  const {api} = createPreviewCloud("personal",()=>{});
+  const login = await api.startCloudLogin("claude");
+  await api.submitCloudLogin(login.session_id,"preview-code");
+  const catalog = (await api.getCloudLogin(login.session_id)).agents!;
+  const claude = signedInCloudAgents(catalog).find(agent=>agent.engine==="claude")!;
+  claude.recommended_chat = catalog.chat_selection;
+  expect(recommendedCloudSelection(catalog,"chat","claude")).toMatchObject({engine:"claude",model:"claude-sonnet"});
+});
+
 function authenticate() {
   const memory = new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(key:string)=>memory.get(key)??null,setItem:(key:string,value:string)=>memory.set(key,value),removeItem:(key:string)=>memory.delete(key)});

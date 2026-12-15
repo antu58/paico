@@ -17,7 +17,7 @@ function LegacyAnimatedSoftAvatar({
   bot, size = 34, mode = "static", state = 0, highResolution = false, picker = false,
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 16 | 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
   mode?: "static" | "live";
   state?: AvatarState;
   highResolution?: boolean;
@@ -66,7 +66,7 @@ export function Avatar({
   bot, size = 34, highResolution = false,
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & {name?: string; kind?: Bot["kind"]};
-  size?: 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
+  size?: 16 | 18 | 19 | 24 | 30 | 32 | 34 | 46 | 54 | 62;
   highResolution?: boolean;
 }) {
   const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");

@@ -311,7 +311,7 @@ extension Repository: CloudClient {
             }
             let native = engine.previewNativeModel
             let models: [AgentModelCatalog.Model] = native.map { [.init(id: $0, is_default: true)] } ?? [
-                .init(id: "preview-fast", name: "Swift", is_default: true, supported_thinking_levels: ["low", "medium"], default_thinking: "low"),
+                .init(id: "preview-fast", name: mode == .managed && engine == .claude ? "Sonnet" : "Swift", is_default: true, supported_thinking_levels: ["low", "medium"], default_thinking: "low"),
                 .init(id: "preview-pro", name: "Pro", supported_thinking_levels: ["high"], default_thinking: "high"),
                 .init(id: "preview-simple", name: "Mini")
             ]
@@ -381,6 +381,10 @@ extension Repository: CloudClient {
     func saveCloudPreferences(chat: CloudSelection, exec: CloudSelection, complete: Bool) async throws -> CloudCatalog {
         guard mode != .platform else { throw CloudFailure.platformManaged }
         guard catalog.validated(chat) != nil, catalog.validated(exec) != nil else { throw CloudFailure.invalidSelection }
+        if ProcessInfo.processInfo.arguments.contains("--preview-cloud-switch") {
+            try await Task.sleep(for: .seconds(5))
+            if chat.engine == "codex" { throw URLError(.notConnectedToInternet) }
+        }
         self.chat = chat; self.exec = exec
         completed = completed || complete
         return catalog

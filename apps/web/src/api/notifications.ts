@@ -8,6 +8,16 @@ import type { Lang } from "../preferences";
 export function notificationCopy(n: NotificationToast, lang: Lang) {
   let title = lang === "zh" ? n.title : n.title_en || n.title;
   let message = lang === "zh" ? n.message : n.message_en || n.message;
+  if (n.kind === "transfer.failed") {
+    if (message === "connection_failed" || message?.startsWith("Direct connection failed.") ||
+        message === "点对点直连失败，请检查双方网络环境后重试" || message === "点对点连接失败，请检查双方网络后重试。") {
+      message = lang === "zh" ? "点对点连接失败，请检查双方网络后重试。" : "Direct connection failed. Check both networks and retry.";
+    } else if (lang === "zh" && !/[一-鿿]/.test(message || "")) {
+      message = message?.startsWith("Direct connection timed out.") ? "建立连接超时，请检查双方网络后重试。" : "文件传输失败，请检查目标设备和网络后重试。";
+    } else if (lang === "en" && /[一-鿿]/.test(message || "")) {
+      message = "File transfer failed. Check the target device and network and try again.";
+    }
+  }
   if (n.kind === "bot.delete") {
     title = title.replace(/^删除成员(?=「.*」失败$|失败$)/, "删除派派").replace(/^Could not delete member(?= |$)/, "Could not delete Pai");
     if (message === "成员及其附件已清理。") message = "派派及其附件已清理。";

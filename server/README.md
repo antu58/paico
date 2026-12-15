@@ -459,9 +459,15 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/c
 | POST /transfers/{id}/fail | 200 Transfer；发送方标记失败，通知目标取消。 |
 | POST /nodes/{nodeId}/session-ticket | `{kind:"terminal"|"desktop"}`；`{ticket,expires_at,ws_path}` 用于浏览器一次升级 |
 
-Transfer: `id,user_id,source_node_id,source_name,target_node_id,target_name,file_name,file_size,sha256,status,saved_path,error_message,created_at,updated_at`。状态 connecting → transferring → completed 或 failed。目标收到服务端 WS `{type:"transfer_signal",transfer:{id,file_name,file_size,sha256},signal:{type,sdp?,candidate?}}`；回传同类型 answer/ICE，及 `{type:"transfer_status",transfer:{id,status,saved_path?},error?}`。只有目标节点可上报转存成功；服务端仅暂存有界信令，处理终态后删除信令。
+Transfer: `id,user_id,source_node_id,source_name,target_node_id,target_name,file_name,file_size,sha256,status,saved_path,error_message,created_at,updated_at,ice_servers?`。状态 connecting → transferring → completed 或 failed。目标收到服务端 WS `{type:"transfer_signal",transfer:{id,file_name,file_size,sha256},signal:{type,sdp?,candidate?}}`；回传同类型 answer/ICE，及 `{type:"transfer_status",transfer:{id,status,saved_path?},error?}`。只有目标节点可上报转存成功；服务端仅暂存有界信令，处理终态后删除信令。
 
-DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:"metadata",file_name,file_size,sha256}`，接着最多 64 KiB 的二进制消息，最后 JSON `{type:"end"}`；接收端流式写本地临时文件，校验大小和 SHA-256 后原子保存并同名防覆盖，回报 JSON `{type:"completed",saved_path}` 与服务端终态。默认 STUN 为 stun.miwifi.com:3478 和 stun.cloudflare.com:3478；25 秒 ICE 建连失败即 failed，无 TURN 或文件流中转。纯 Web 仅作为发起方，目标为真实在线节点；会话状态与信令在内存并发安全存储，终态保留 2 分钟供确认，不使用传输持久化表。`transfer.signal` 唤醒发送端读取新信令，`transfer.updated` 更新活跃状态与字节数。原生 iOS/Android 已实现同一 WS 与 DataChannel 收发契约、自动保存与系统提醒，系统挂起应用时不保证接收。
+创建、列表和详情中的活跃传输以及目标 WS offer 均按次签发 `ice_servers: [{urls: string[], username?, credential?}]`。Core 读取以下变量，不向客户端下发共享密钥，也不将临时凭据写入 SSE 或通知：
+
+- `SKIFF_STUN_URLS`：逗号分隔，默认 `stun:stun.miwifi.com:3478,stun:stun.cloudflare.com:3478`，显式空值禁用 STUN。
+- `SKIFF_TURN_URLS`：示例 `turns:turn.example.com:5349?transport=tcp,turn:turn.example.com:3478?transport=udp`。仅同时设置 `SKIFF_TURN_SECRET` 才启用；与 coturn 的 `static-auth-secret` 保持一致并开启 `use-auth-secret`，双方时钟同步。
+- `SKIFF_TURN_TTL_SECONDS`：默认 600 秒。用户名为 `到期 Unix 秒数:随机标记`，密码为 `base64(HMAC-SHA1(secret, username))`。旧服务端缺少 `ice_servers` 时各端沿用本地 STUN；显式空列表只用 host。
+
+DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:"metadata",file_name,file_size,sha256}`，接着最多 64 KiB 的二进制消息，最后 JSON `{type:"end"}`；接收端流式写本地临时文件，校验大小和 SHA-256 后原子保存并同名防覆盖，回报 JSON `{type:"completed",saved_path}` 与服务端终态。ICE 优先直连，必要时经 TURN 转发加密包；25 秒建连超时，无 HTTP 文件中转。纯 Web 仅作为发起方，目标为真实在线节点；会话状态与信令在内存并发安全存储，终态保留 2 分钟供确认，不使用传输持久化表。`transfer.signal` 唤醒发送端读取新信令，`transfer.updated` 更新活跃状态与字节数。原生 iOS/Android 已实现同一 WS 与 DataChannel 收发契约、自动保存与系统提醒，系统挂起应用时不保证接收。
 
 
 设备可在没有 CLI 时上线并提供已声明的非执行能力。执行前须启用已就绪的外部 CLI。

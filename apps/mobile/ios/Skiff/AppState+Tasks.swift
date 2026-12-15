@@ -36,19 +36,29 @@ extension AppState {
         } catch { self.error = error }
     }
 
-    func openProjectActivity(_ activity: ProjectActivity) async {
+    func openProjectActivity(_ activity: ProjectActivity, returningTo source: String? = nil) async {
         guard let botID = activity.bot_id, !botID.isEmpty, let sessionID = activity.session_id, !sessionID.isEmpty else { return }
         do {
-            try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: nil))
-            let message = conversations.first(where: { $0.id == sessionID })?.realMessages.last { message in
+            try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: activity.message_id))
+            let messages = conversations.first(where: { $0.id == sessionID })?.realMessages ?? []
+            let message = messages.first { $0.id == activity.message_id } ?? messages.last { message in
+                message.id == activity.id ||
                 message.activityID == (activity.activity_id ?? activity.id) ||
                     message.worker_ids?.contains(activity.id) == true ||
                     message.workers?.contains(where: { $0.id == activity.id }) == true ||
                     message.workerDecision?.worker_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
             }
-            searchMessageJump = message.map { .init(sessionID: sessionID, messageID: $0.id) }
-            navigationRequest = Destination(id: botID, conversation: sessionID)
+            let time = Conversation.parseDate(activity.updated_at)
+            var target = message?.id
+            if target == nil, time != .distantPast {
+                target = messages.filter { $0.created_at != nil }.min {
+                    abs(Conversation.parseDate($0.created_at).timeIntervalSince(time)) <
+                    abs(Conversation.parseDate($1.created_at).timeIntervalSince(time))
+                }?.id
+            }
+            searchMessageJump = target.map { .init(sessionID: sessionID, messageID: $0) }
+            if source != sessionID { navigationRequest = Destination(id: botID, conversation: sessionID) }
         } catch { self.error = error }
     }
 
@@ -117,14 +127,14 @@ extension AppState {
         }
     }
 
-    func editProjectTask(_ taskID: String, title: String, summary: String, status: String? = nil) async -> String? {
+    func editProjectTask(_ taskID: String, title: String, summary: String, description: String? = nil, status: String? = nil) async -> String? {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.unicodeScalars.count <= 120, cleanSummary.unicodeScalars.count <= 4000 else {
             return preferences.projectTaskError(SkiffError.invalidInput)
         }
         return await runProjectTaskAction(taskID) {
-            try await endpoint.editTask(self, taskID: taskID, cleanTitle: cleanTitle, cleanSummary: cleanSummary, status: status)
+            try await endpoint.editTask(self, taskID: taskID, cleanTitle: cleanTitle, cleanSummary: cleanSummary, description: description, status: status)
             showLocalToast(zh: "已更新", en: "Updated", resourceType: "task", resourceID: taskID)
         }
     }

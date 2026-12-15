@@ -19,6 +19,12 @@ struct DeviceIdentity {
     }
 }
 
+struct TransferICEServer: Codable, Equatable {
+    var urls: [String]
+    var username: String?
+    var credential: String?
+}
+
 struct FileTransfer: Codable, Identifiable, Equatable {
     var id: String
     var source_node_id: String?
@@ -32,6 +38,7 @@ struct FileTransfer: Codable, Identifiable, Equatable {
     var bytes_transferred: Int64?
     var saved_path: String?
     var error_message: String?
+    var ice_servers: [TransferICEServer]?
     var active: Bool { status == "connecting" || status == "transferring" }
     var progress: Double { file_size == 0 ? (status == "transferring" ? 1 : 0) : min(1, max(0, Double(bytes_transferred ?? 0) / Double(file_size))) }
 }
@@ -286,9 +293,14 @@ struct TransferControl: Codable {
 
 enum DirectICE {
     static let defaults = ["stun:stun.miwifi.com:3478", "stun:stun.cloudflare.com:3478"]
-    static func servers(_ configured: [String]?) -> [String] {
+    static func fallback(_ configured: [String]?) -> [String] {
         let valid = (configured ?? []).filter { $0.hasPrefix("stun:") && !$0.contains("@") }
         return valid.isEmpty ? defaults : valid
+    }
+
+    static func servers(_ supplied: [TransferICEServer]?, fallback stun: [String]) -> [RTCIceServer] {
+        guard let supplied else { return [RTCIceServer(urlStrings: fallback(stun))] }
+        return supplied.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
     }
 }
 
@@ -359,7 +371,7 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
         incoming = source == nil ? try IncomingFile(transfer: record, disk: disk) : nil
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
-        config.iceServers = [RTCIceServer(urlStrings: DirectICE.servers(stun))]
+        config.iceServers = DirectICE.servers(record.ice_servers, fallback: stun)
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let connection = Self.factory.peerConnection(with: config, constraints: constraints, delegate: nil) else { throw TransferError.connectionFailed }
         peer = connection
@@ -415,7 +427,7 @@ final class TransferPeer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDel
         }
     }
     static func accepts(_ candidate: String) -> Bool {
-        !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !candidate.contains(" typ relay")
+        !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private func add(_ candidate: ICECandidate) async {
         // WebRTC may reject a single stale or invalid candidate. Other routes can still connect.
@@ -856,7 +868,7 @@ final class DeviceTransferController: ObservableObject {
     private func addPeer(_ record: FileTransfer, disk: TransferDisk, source: URL?) throws {
         let id = record.id
         guard !terminalIDs.contains(id), peers[id] == nil else { throw TransferError.invalidFile }
-        let peer = try TransferPeer(record: record, disk: disk, source: source, folder: folder, stun: DirectICE.servers(defaults.stringArray(forKey: "transfer.stun")))
+        let peer = try TransferPeer(record: record, disk: disk, source: source, folder: folder, stun: defaults.stringArray(forKey: "transfer.stun") ?? DirectICE.defaults)
         peers[id] = peer
         if let source { outgoingFiles[id] = source }
         update(record)
@@ -1024,6 +1036,7 @@ final class DeviceTransferController: ObservableObject {
         if case TransferError.cancelled = error { canceled = true } else { canceled = false }
         let reason: String
         if case SkiffError.http(_, let message) = error { reason = message }
+        else if case TransferError.connectionFailed = error { reason = "connection_failed" }
         else { reason = error.localizedDescription }
         pendingFailureReports[id] = .init(reason: reason, canceled: canceled)
         flushFailureReports()

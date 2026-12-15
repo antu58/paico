@@ -276,6 +276,7 @@ struct BotChat: View {
     @State private var selected: String?
     @State private var detailsSheet = false
     @State private var closingChannel: Conversation?
+    @State private var runningTask: ProjectTask?
     @State private var showingRunningConversations = false
     @State private var showingAttention = false
     @State private var highlightedMessage: String?
@@ -316,7 +317,7 @@ struct BotChat: View {
     var body: some View {
         VStack(spacing: 0) {
             if let current {
-                if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || current.foregroundBusy || state.liveChatStreams.message(for: current.id) != nil {
+                if !state.outbox(for: current).isEmpty || !current.realMessages.isEmpty || !runningWork.workers.isEmpty || current.foregroundBusy || state.liveChatStreams.message(for: current.id) != nil {
                     messageList(current).id(current.id)
                 } else {
                     CenteredPanel {
@@ -348,6 +349,9 @@ struct BotChat: View {
                         composerFocused = true
                     }
             }
+        }
+        .navigationDestination(isPresented: Binding(get: { runningTask != nil }, set: { if !$0 { runningTask = nil } })) {
+            if let runningTask { ProjectTaskDetail(initial: runningTask, source: current?.id) }
         }
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
@@ -548,7 +552,10 @@ struct BotChat: View {
         let messages = session.messagesWithLiveReply(live ?? placeholder) + outbox.map(\.message)
         let mood = state.softAvatarState(for: session)
         let jump = state.searchMessageJump
-        let jumpReady = jump?.sessionID == session.id && messages.contains(where: { $0.id == jump?.messageID })
+        let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) })
+        let standalone = runningWork.workers.filter { !linked.contains($0.id) }
+        let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
+            standalone.contains { "run-" + $0.id == jump?.messageID })
         return ScrollViewReader { proxy in
             let scroll = {
                 guard selected == session.id, state.searchMessageJump?.sessionID != session.id,
@@ -716,6 +723,11 @@ struct BotChat: View {
                             .id(message.timelineKey)
                         }
                     }
+                    ForEach(standalone) { worker in
+                        SessionWorkerCard(worker: worker)
+                            .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
+                            .id("run-" + worker.id)
+                    }
                     if outbox.isEmpty && live == nil && placeholder == nil && !showsConversationToolbar && mood == .listening &&
                         !session.needs_you && state.sendingConversationIDs.contains(session.id) {
                         HStack(alignment: .top, spacing: 10) {
@@ -766,7 +778,7 @@ struct BotChat: View {
             }
             .task(id: searchHighlight) {
                 guard searchHighlight != nil else { return }
-                do { try await Task.sleep(for: .seconds(1.8)) } catch { return }
+                do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
                 withAnimation(.easeOut(duration: 0.2)) { searchHighlight = nil }
             }
             .onChange(of: scrollRequest) { _, _ in
@@ -1220,10 +1232,19 @@ struct BotChat: View {
         .accessibilityIdentifier("skiff-running-bookmark")
         .popover(isPresented: $showingRunningConversations, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             if let id = current?.id {
-                RunningWorkList(sessionID: id) { collaboration in
+                RunningWorkList(sessionID: id) { task, activity in
                     showingRunningConversations = false
-                    if showsConversationToolbar && collaboration.to_bot_id == bot.id { choose(collaboration.target_session_id) }
-                    else { state.navigationRequest = Destination(id: collaboration.to_bot_id, conversation: collaboration.target_session_id) }
+                    if let task { runningTask = task }
+                    else if let message = current?.realMessages.last(where: {
+                        $0.worker_ids?.contains(activity) == true || $0.workers?.contains(where: { $0.id == activity }) == true ||
+                        $0.question_card?.collaboration?.id == activity || $0.workerDecision?.worker_id == activity
+                    }) {
+                        state.searchMessageJump = .init(sessionID: id, messageID: message.id)
+                    } else if let order = state.workspace.collaborations.first(where: { $0.id == activity }) {
+                        state.navigationRequest = Destination(id: order.to_bot_id, conversation: order.target_session_id)
+                    } else {
+                        state.searchMessageJump = .init(sessionID: id, messageID: "run-" + activity)
+                    }
                 }
                 .presentationDetents([.medium, .large])
             }
@@ -1236,7 +1257,14 @@ private struct RunningWorkList: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     let sessionID: String
-    let choose: (BotCollaboration) -> Void
+    let choose: (ProjectTask?, String) -> Void
+
+    private func linked(_ id: String, _ taskID: String? = nil) -> ProjectTask? {
+        state.workspace.activeTaskRows.first { task in
+            if let taskID { return task.id == taskID }
+            return task.activities.contains { $0.id == id }
+        }
+    }
 
     var body: some View {
         let work = state.chatConversation(sessionID)?.backgroundWork(
@@ -1246,19 +1274,39 @@ private struct RunningWorkList: View {
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(work.workers) { worker in
-                        SessionWorkerCard(worker: worker)
-                            .accessibilityElement(children: .contain)
-                            .accessibilityIdentifier("skiff-running-worker-" + worker.id)
+                        let task = linked(worker.id, worker.task_id)
+                        HStack {
+                            Button { choose(task, worker.id) } label: {
+                                HStack {
+                                    if let task { Text(task.code).font(.caption.monospaced()) }
+                                    Text(task?.title ?? state.workspace.workers.first { $0.id == worker.id }?.task ?? p.text("任务", "Task"))
+                                        .font(.subheadline.weight(.medium)).lineLimit(2)
+                                    Spacer()
+                                    if let task {
+                                        Text(p.taskStatus(task.status)).font(.caption).foregroundStyle(SkiffTheme.muted)
+                                    } else { TaskStatusBadge(status: worker.status) }
+                                }.frame(minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("skiff-running-worker-" + worker.id)
+                            if worker.executing {
+                                Button { Task { _ = await state.cancelWorker(workerID: worker.id) } } label: {
+                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                }.accessibilityLabel(p.text("取消任务", "Cancel"))
+                                .accessibilityIdentifier("skiff-worker-cancel-" + worker.id).disabled(state.busy)
+                            }
+                        }
                     }
                     ForEach(work.collaborations) { collaboration in
-                        Button { choose(collaboration) } label: {
+                        let task = linked(collaboration.id, collaboration.task_id)
+                        Button { choose(task, collaboration.id) } label: {
                             HStack(spacing: 9) {
                                 SessionStatusRing(status: .running)
-                                Text(collaboration.title)
+                                if let task { Text(task.code).font(.caption.monospaced()) }
+                                Text(task?.title ?? collaboration.title)
                                     .font(.system(size: 13.5, weight: .medium))
                                     .foregroundStyle(SkiffTheme.ink)
                                     .lineLimit(1)
                                 Spacer(minLength: 8)
+                                if let task { Text(p.taskStatus(task.status)).font(.caption).foregroundStyle(SkiffTheme.muted) }
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(SkiffTheme.muted)
                             }
                             .padding(.horizontal, 12)
@@ -1829,6 +1877,7 @@ struct WorkerDecisionCard: View {
 
     private var nodeName: String? {
         if let node = state.workspace.nodes.first(where: { $0.id == decision.node_id }) { return node.localizedDisplayName(chinese: p.chinese) }
+        if decision.node_id == "cloud" { return p.text("派派引擎", "Pai Engine") }
         if let name = decision.node_name, !name.isEmpty { return name }
         return nil
     }

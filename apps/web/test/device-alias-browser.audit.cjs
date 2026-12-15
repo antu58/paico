@@ -64,29 +64,30 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   assert.equal(await list().getByRole("button",{name:/筛选|搜索|刷新|Filter|Search|Refresh/}).count(),0);
   assert.equal(await list().locator("input").count(),0);
   if(mobile) await capture("devices-list");
-  const cloud=t("云电脑","Cloud Computer"),alias=t("云端构建机","Cloud build machine");
-  await choose(cloud);await exact(heading,cloud);
+  assert.equal(await row(t("派派引擎","Pai Engine")).count(),0);
+  const server="Linux Server",alias=t("构建机","Build machine");
+  await choose(server);await exact(heading,server);
   await capture("devices");
-  const cloudButton=await more.boundingBox();
+  const serverButton=await more.boundingBox();
   await openMenu();
-  assert.deepEqual(await menu.locator("button").allTextContents(),[t("修改设备名称","Rename device")]);
-  await capture("cloud-menu");
+  assert.deepEqual(await menu.locator("button").allTextContents(),[t("修改设备名称","Rename device"),t("删除设备","Delete device")]);
+  await capture("server-menu");
   await menu.getByRole("button",{name:t("修改设备名称","Rename device")}).click();
   let dialog=page.getByRole("dialog",{name:t("修改设备名称","Rename device")});
   await dialog.waitFor();await inside(page,dialog);
   assert.equal(await input(dialog).inputValue(),"");
-  assert.equal(await input(dialog).getAttribute("placeholder"),"云电脑");
+  assert.equal(await input(dialog).getAttribute("placeholder"),server);
   await input(dialog).fill("🧭".repeat(61));
   await dialog.getByRole("button",{name:t("保存","Save")}).click();
   assert.match(await dialog.getByRole("alert").innerText(),/60/);
   await input(dialog).fill("  "+alias+"  ");
   await capture("rename-dialog");
   await save(dialog);await checkName(alias);
-  assert.deepEqual(await page.locator(".device-original-name > span").allTextContents(),[t("原名称","Original name"),"云电脑"]);
+  assert.deepEqual(await page.locator(".device-original-name > span").allTextContents(),[t("原名称","Original name"),server]);
   await capture("saved");
   if(mobile){await showList();await capture("saved-list");await row(alias).click();}
   dialog=await openRename();assert.equal(await input(dialog).inputValue(),alias);
-  await input(dialog).fill("");await save(dialog);await checkName(cloud);
+  await input(dialog).fill("");await save(dialog);await checkName(server);
   assert.equal(await page.locator(".device-original-name").count(),0);
   await capture("cleared");
 
@@ -96,18 +97,18 @@ async function audit(page, {theme,lang,width,desktop=false}) {
     await page.evaluate(value => {
       const key = "skiff.preview.v2";
       const state = JSON.parse(localStorage.getItem(key));
-      state.nodes.find(n => n.type === "cloud").alias = value;
+      state.nodes.find(n => n.node_id === "node-linux").alias = value;
       localStorage.setItem(key, JSON.stringify(state));
       window.dispatchEvent(new StorageEvent("storage", {key}));
     }, next);
-    await checkName(next || cloud);
+    await checkName(next || server);
   }
 
   await choose(t("研发 Mac","Dev Mac"));
   const desktopButton=await more.boundingBox();
-  assert.ok(cloudButton&&desktopButton);
-  assert.equal(cloudButton.width,desktopButton.width);
-  assert.ok(Math.abs(cloudButton.x-desktopButton.x)<2,JSON.stringify({message:"Cloud and desktop buttons must align",cloudButton,desktopButton}));
+  assert.ok(serverButton&&desktopButton);
+  assert.equal(serverButton.width,desktopButton.width);
+  assert.ok(Math.abs(serverButton.x-desktopButton.x)<2,JSON.stringify({message:"Server and desktop buttons must align",serverButton,desktopButton}));
   await openMenu();
   const items=await menu.locator("button").allTextContents();
   assert.equal(items.at(-2),t("修改设备名称","Rename device"));
@@ -127,7 +128,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
     await dialog.getByRole("button",{name:t("取消","Cancel"),exact:true}).click();
     await dialog.waitFor({state:"hidden"});
   }
-  await choose("Safari · iPad");assert.equal(await more.count(),0);
+  await showList();assert.equal(await row("Safari · iPad").count(),0);
   assert.deepEqual(errors,[]);
   page.off("pageerror",onError);
   console.log("PASS "+name);

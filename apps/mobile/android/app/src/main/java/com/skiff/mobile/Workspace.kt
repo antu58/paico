@@ -127,7 +127,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
-    val isCloud get() = kind == "cloud" || device_type == "cloud"
+    val isCloud get() = kind == "cloud" || device_type == "cloud" || node_id == "cloud"
+    val isPhysical get() = !isCloud && !isTemporary && !node_id.startsWith("browser-") && owned != false
     val isTemporary get() = ephemeral || device_type == "browser"
     val visible get() = !isTemporary || online
     val canTransfer get() = !isTemporary && !isCloud && owned == true && online && supports_file_transfer
@@ -210,6 +211,7 @@ data class ProjectActivity(val id: String, val activity_type: String, val status
                            val session_id: String? = null, val node_id: String? = null, val node_name: String? = null,
                            val node_alias: String? = null, val target_bot_id: String? = null,
                            val target_bot_name: String? = null, val updated_at: String = "",
+                           val message_id: String? = null, val action_title: String? = null,
                            val activity_id: String? = null, val decision_kind: String? = null,
                            val approval_id: String? = null, val expires_at: String? = null) {
     companion object {
@@ -221,6 +223,7 @@ data class ProjectActivity(val id: String, val activity_type: String, val status
             node_name = row.str("node_name").ifBlank { null }, node_alias = row.str("node_alias").ifBlank { null },
             target_bot_id = row.str("target_bot_id").ifBlank { null },
             target_bot_name = row.str("target_bot_name").ifBlank { null }, updated_at = row.str("updated_at"),
+            message_id = row.str("message_id").ifBlank { null }, action_title = row.str("action_title").ifBlank { null },
             activity_id = row.str("activity_id").ifBlank { null }, decision_kind = row.str("decision_kind").ifBlank { null },
             approval_id = row.str("approval_id").ifBlank { null }, expires_at = row.str("expires_at").ifBlank { null }
         )
@@ -370,7 +373,7 @@ data class WorkItem(val id: String, val title: String, val description: String =
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
                   val engine: String, val log_summary: String = "", val model: String? = null, val thinking: String? = null,
-                  val session_id: String? = null)
+                  val session_id: String? = null, val task_id: String? = null)
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,
                      val configured: Boolean, val status: String, val config: JsonObject,
                      val last_tested_at: String?, val last_test_ok: Boolean?, val last_test_error: String?,
@@ -454,13 +457,13 @@ data class WorkerDecision(val worker_id: String, val question_id: String, val ki
 data class BotCollaboration(val id: String, val title: String, val status: String, val to_bot_id: String,
                             val origin_session_id: String, val target_session_id: String,
                             val progress_note: String = "", val result_summary: String = "", val error_message: String = "",
-                            val expect_reply: Boolean = true) {
+                            val expect_reply: Boolean = true, val task_id: String? = null) {
     val active get() = status in setOf("queued", "running", "waiting_user")
     fun affectsSession(id: String) = target_session_id == id || (origin_session_id == id && expect_reply)
     companion object {
         fun from(row: JsonObject) = BotCollaboration(row.str("id"), row.str("title"), row.str("status"), row.str("to_bot_id"),
             row.str("origin_session_id"), row.str("target_session_id"), row.str("progress_note"), row.str("result_summary"), row.str("error_message"),
-            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true)
+            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null })
     }
 }
 data class WorkspaceAction(val proposal_id: String, val action: String, val target_id: String,
@@ -508,12 +511,12 @@ data class ExecutionConfirmation(val node: String, val engine: String? = null, v
 data class Attachment(val id: String, val filename: String, val mime_type: String,
                       val size_bytes: Long, val kind: String, val content_url: String, val deleting: Boolean = false)
 data class SessionWorker(val id: String, val status: String, val summary: String = "",
-                         val error: String = "", val updated_at: String = "") {
+                         val error: String = "", val updated_at: String = "", val task_id: String? = null) {
     val canCancel get() = status == "queued" || status == "running"
     val active get() = canCancel || status == "waiting_user"
     companion object {
         fun from(row: JsonObject) = SessionWorker(row.str("id"), row.str("status"),
-            row.str("summary"), row.str("error"), row.str("updated_at"))
+            row.str("summary"), row.str("error"), row.str("updated_at"), row.str("task_id").ifBlank { null })
     }
 }
 data class MessageSource(val kind: String, val channel: String = "", val bot_name: String = "",
@@ -688,8 +691,8 @@ internal fun Conversation.workerRows(workspaceWorkers: Map<String, Worker>): Map
             val row = workspaceWorkers[id]
             val worker = when {
                 row == null -> snapshot
-                snapshot == null -> SessionWorker(id, row.status, row.log_summary.orEmpty())
-                else -> snapshot.copy(status = row.status, summary = row.log_summary.orEmpty().ifBlank { snapshot.summary })
+                snapshot == null -> SessionWorker(id, row.status, row.log_summary.orEmpty(), task_id = row.task_id)
+                else -> snapshot.copy(task_id = row.task_id ?: snapshot.task_id, status = row.status, summary = row.log_summary.orEmpty().ifBlank { snapshot.summary })
             }
             if (worker != null) put(id, worker)
         }

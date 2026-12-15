@@ -47,28 +47,28 @@ func taskReference(ctx context.Context, q querier, user string, i input, filter 
 // lifecycle. Terminal linked activities remain visible as recent history.
 const taskActivities = `SELECT w.id,w.project_id,w.task_id,w.bot_id,w.session_id,'device_run' AS activity_type,w.status,
 	coalesce(nullif(w.log_summary,''),nullif(w.task_description,''),w.task_title) AS summary,
-	w.node_id,n.name AS node_name,n.alias AS node_alias,NULL::text AS target_bot_id,NULL::text AS target_bot_name,w.updated_at
+	w.node_id,n.name AS node_name,n.alias AS node_alias,NULL::text AS target_bot_id,NULL::text AS target_bot_name,w.updated_at,w.message_id,w.task_title AS action_title
 	FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1
 	UNION ALL SELECT c.id,c.project_id,c.task_id,c.from_bot_id,c.origin_session_id,'collaboration',c.status,
 	coalesce(nullif(c.result_summary,''),nullif(c.error_message,''),nullif(c.progress_note,''),c.title),
-	NULL,NULL,NULL,c.to_bot_id,b.name,c.updated_at FROM bot_collaborations c
+	NULL,NULL,NULL,c.to_bot_id,b.name,c.updated_at,c.origin_message_id,c.title FROM bot_collaborations c
 	JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id) WHERE c.user_id=$1`
 
 const taskSelect = `SELECT i.id,i.code,p.id AS project_id,p.code AS project_code,p.name AS project_name,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (
-	 SELECT id,id AS activity_id,task_id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,
+	 SELECT id,id AS activity_id,task_id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
 	 UNION ALL SELECT m.id,m.id,i.id,'needs_you',coalesce(m.card_status,'needs-you'),
         coalesce(m.question_card->>'description',m.question_card->>'title','需要主人确认'),
-        NULL,NULL,NULL,NULL,NULL,m.created_at,owner.bot_id,m.session_id,
+        NULL,NULL,NULL,NULL,NULL,m.created_at,owner.bot_id,m.session_id,m.id,NULL,
         m.question_card->>'approval_id',m.question_card->>'expires_at',m.question_card->>'kind'
      FROM session_messages m JOIN bot_sessions owner ON owner.id=m.session_id
      WHERE owner.user_id=i.user_id AND m.question_card->>'task_id'=i.id AND m.question_card->>'kind'<>'bot-collaboration'
      UNION ALL SELECT i.id,i.id,i.id,'needs_you','needs-you',coalesce(nullif(i.summary,''),'需要主人确认'),
-        NULL,NULL,NULL,NULL,NULL,i.updated_at,i.bot_id,i.session_id,NULL,NULL,NULL
+        NULL,NULL,NULL,NULL,NULL,i.updated_at,i.bot_id,i.session_id,NULL,NULL,NULL,NULL,NULL
      WHERE i.status='needs-you' AND NOT EXISTS (SELECT 1 FROM session_messages m
          WHERE m.question_card->>'task_id'=i.id AND m.card_status IS NULL AND m.question_card->>'kind'<>'bot-collaboration')
 	 ORDER BY updated_at DESC,id LIMIT 50) a),'[]') AS activities

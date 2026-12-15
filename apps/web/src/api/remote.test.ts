@@ -7,7 +7,7 @@ it("patches the upload preference, preserves it across unrelated deltas and send
   const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
   const file=new File(["hello"],"hello.txt");
-  const ref={node_id:"cloud",device_name:"云电脑",name:file.name,path:"/uploads/session/hello.txt",size_bytes:5,is_directory:false};
+  const ref={node_id:"cloud",device_name:"个人云空间",name:file.name,path:"/uploads/session/hello.txt",size_bytes:5,is_directory:false};
   let patched=false;
   vi.stubGlobal("fetch",async(path:string,init:RequestInit)=>{
     if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
@@ -346,7 +346,7 @@ describe("CLI model and Worker settings wire contract",()=>{
     const memory=new Map([["skiff.auth.session",JSON.stringify({token:"fixture-login",email:"user@example.test",expiresAt:Date.now()+60000})]]);
     vi.stubGlobal("sessionStorage",{getItem:(k:string)=>memory.get(k)||null,setItem:(k:string,v:string)=>memory.set(k,v),removeItem:(k:string)=>memory.delete(k)});
     const quota={scope:"shared",windows:[{group:"Gemini Models",name:"7d",used_percent:11},{group:"Gemini Models",name:"5h",used_percent:4},{group:"Claude and GPT models",name:"7d",used_percent:0},{group:"Claude and GPT models",name:"5h",used_percent:0}]};
-    const node={node_id:"cloud",name:"云电脑",alias:"团队电脑",online:true,device_type:"cloud",supports_agents:true,default_worker_engine:null as string|null,
+    const node={node_id:"cloud",name:"派派引擎",alias:"团队电脑",online:true,device_type:"cloud",supports_agents:true,default_worker_engine:null as string|null,
       agents:[{id:"managed",name:"默认",engine:"codex",enabled:true,ready:true,model:"",thinking:""},{id:"agy record",name:"Agy",engine:"agy",enabled:true,ready:true,model:"",thinking:"",quota}],
       agent_probes:[{engine:"agy",found:true,runnable:true,default_model:"agy/model",default_thinking:"medium",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium",private:"hidden"}]},
         {engine:"codex",found:true,runnable:true,default_model:"codex/model",models:[{id:"codex/model",supported_thinking_levels:["high"],default_thinking:"high"}]}]};
@@ -370,12 +370,12 @@ describe("CLI model and Worker settings wire contract",()=>{
     });
     const {createRemoteApi}=await import("./remote"),api=createRemoteApi("");
     const loaded=(await api.load()).nodes[0];
-    expect(loaded).toMatchObject({type:"cloud",name:"云电脑",alias:"团队电脑",default_worker_engine:null,agents:[{kind:"codex"},{kind:"agy",record_id:"agy record",quota}],agent_probes:[{engine:"agy",default_model:"agy/model",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium"}]},{engine:"codex",default_model:"codex/model"}]});
+    expect(loaded).toMatchObject({type:"cloud",name:"派派引擎",alias:"团队电脑",default_worker_engine:null,agents:[{kind:"codex"},{kind:"agy",record_id:"agy record",quota}],agent_probes:[{engine:"agy",default_model:"agy/model",models:[{id:"agy/model",supported_thinking_levels:["medium","high"],default_thinking:"medium"}]},{engine:"codex",default_model:"codex/model"}]});
     expect(JSON.stringify(loaded.agent_probes)).not.toContain("hidden");
     expect((await api.mutate({type:"node.agent.save",node_id:"cloud",agent:{...loaded.agents[1],model:"agy/model",thinking:"high"}})).nodes[0].agents[1]).toMatchObject({model:"agy/model",thinking:"high",quota});
     expect((await api.mutate({type:"node.default-worker",node_id:"cloud",engine:"agy"})).nodes[0].default_worker_engine).toBe("agy");
-    expect((await api.mutate({type:"node.rename",node_id:"cloud",alias:"构建机"})).nodes[0]).toMatchObject({name:"云电脑",alias:"构建机",default_worker_engine:"agy"});
-    expect((await api.mutate({type:"node.rename",node_id:"cloud",alias:""})).nodes[0]).toMatchObject({name:"云电脑",alias:"",default_worker_engine:"agy"});
+    expect((await api.mutate({type:"node.rename",node_id:"cloud",alias:"构建机"})).nodes[0]).toMatchObject({name:"派派引擎",alias:"构建机",default_worker_engine:"agy"});
+    expect((await api.mutate({type:"node.rename",node_id:"cloud",alias:""})).nodes[0]).toMatchObject({name:"派派引擎",alias:"",default_worker_engine:"agy"});
     expect((await api.mutate({type:"node.default-worker",node_id:"cloud",engine:null})).nodes[0].default_worker_engine).toBeNull();
     expect(calls).toEqual([
       ["PATCH","/api/v1/nodes/cloud/agents/agy%20record",{model:"agy/model",thinking:"high"}],
@@ -473,7 +473,7 @@ describe("chat attachment wire contract",()=>{
     await api.load();const image=await api.uploadAttachment(new File([bytes],"photo.png",{type:"image/png"}),{bot_id:"bot",session_id:"session"});
     expect(image).toEqual(attachment);
     expect(new Uint8Array(await (await api.attachmentContent(image.id)).arrayBuffer())).toEqual(bytes);
-    await expect(api.uploadAttachment(new File(["large"],"photo.png"),{bot_id:"bot",session_id:"session"})).rejects.toThrow("云端空间不足");
+    await expect(api.uploadAttachment(new File(["large"],"photo.png"),{bot_id:"bot",session_id:"session"})).rejects.toThrow("个人云空间不足");
     const state=await api.send({session_id:"session",content:"",agent_id:"",attachment_ids:[image.id]},()=>{});
     expect(state.sessions[0].messages[0].attachments).toEqual([image]);
     const onAccepted=vi.fn();

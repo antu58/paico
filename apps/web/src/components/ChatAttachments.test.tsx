@@ -100,7 +100,7 @@ it("does not leave a draft after quota rejection and shows the concise error",as
     return <><button onClick={()=>void drafts.add([doc],scope)}>upload</button><span>{notice}</span><span>{drafts.drafts.length}</span></>;
   }
   act(()=>root.render(<Harness/>));await act(async()=>host.querySelector("button")!.click());
-  expect(host.textContent).toContain("云端空间不足");expect(host.textContent).toMatch(/0$/);
+  expect(host.textContent).toContain("个人云空间不足");expect(host.textContent).toMatch(/0$/);
 });
 
 it("cancels an in-flight upload by deleting the object once the server returns its ID",async()=>{

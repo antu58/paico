@@ -29,6 +29,7 @@ type Props = {
   accountEmail?: string;
   profile?: UserProfile | null;
   avatarUrl?: string | null;
+  engineEntry?: React.ReactNode;
   nodes?:Node[];
   uploadTarget?:string;
   setUploadTarget?:(target:string)=>Promise<boolean>;
@@ -37,20 +38,20 @@ type Props = {
   onDeleteAvatar?: () => Promise<void>;
 };
 
-export function SettingsDialog({lang, preview, initialTab = "general", close, language, setLanguage, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
+export function SettingsDialog({lang, preview, engineEntry, initialTab = "general", close, language, setLanguage, theme, setTheme, nodes=[], uploadTarget="cloud", setUploadTarget, account, accountName, accountEmail, profile, avatarUrl, offline = false, onUploadAvatar, onDeleteAvatar}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [savingTarget,setSavingTarget]=useState(false);
   const {show} = useToast();
   const computers=nodes.filter(isUploadComputer);
-  const targetLabel=t("文件上传默认接收设备","Default device for file uploads");
+  const targetLabel=t("文件默认保存位置","Default Save Location");
   async function changeTarget(target:string) {
     if(!setUploadTarget||savingTarget)return;
     setSavingTarget(true);
     try {
       if (!await setUploadTarget(target)) throw new Error();
-      show(t("接收设备已更新","Receiving device updated"), {tone:"success"});
+      show(t("保存位置已更新","Save location updated"), {tone:"success"});
     } catch {
-      show(t("无法保存接收设备，请重试。","Could not save the receiving device. Try again."), {tone:"error"});
+      show(t("无法更新保存位置，请重试。","Could not update the save location. Try again."), {tone:"error"});
     }
     finally {setSavingTarget(false);}
   }
@@ -85,13 +86,14 @@ export function SettingsDialog({lang, preview, initialTab = "general", close, la
               onDelete={onDeleteAvatar}
             />
           )}
+          {engineEntry}
           <label className="account-detail-row settings-row"><strong>{t("语言", "Language")}</strong><select aria-label={t("语言", "Language")} value={language} onChange={e=>setLanguage(e.target.value as LanguagePreference)}>{(["system", "zh", "en"] as const).map(value=><option value={value} key={value}>{languageLabel(value,lang)}</option>)}</select></label>
           <label className="account-detail-row settings-row"><strong>{t("主题", "Theme")}</strong><select aria-label={t("主题", "Theme")} value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">{t("跟随系统", "System")}</option><option value="light">{t("浅色", "Light")}</option><option value="dark">{t("深色", "Dark")}</option></select></label>
           {setUploadTarget&&<>
             <label className="account-detail-row settings-row upload-target">
               <strong>{targetLabel}</strong>
               <select aria-label={targetLabel} value={uploadTarget} disabled={offline||savingTarget} onChange={e=>void changeTarget(e.target.value)}>
-                <option value="cloud">{t("云电脑（默认）","Cloud Computer (default)")}</option>
+                <option value="cloud">{t("个人云空间","Personal Cloud Space")}</option>
                 {computers.map(n=><option key={n.node_id} value={n.node_id}>{nodeDisplayName(n,lang)} · {n.online?t("在线","Online"):t("离线","Offline")}</option>)}
                 {uploadTarget!=="cloud"&&!computers.some(n=>n.node_id===uploadTarget)&&<option value={uploadTarget} disabled>{t("设备不可用","Device unavailable")}</option>}
               </select>

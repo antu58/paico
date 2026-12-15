@@ -131,8 +131,7 @@ class EmptyCenterUiTest {
             shot("schedules")
 
             route(Page.Nodes)
-            centered("node-list-empty", text(t("暂无设备", "No devices")))
-            if (wide) centered("resource-detail-empty", text(t("选择一项", "Select an item")))
+            centered("node-list-empty", tag("node-empty-content"))
             shot("nodes")
         }
         compose.runOnIdle { model.openChat("secretary"); model.closeSessionTab(model.selection) }

@@ -49,8 +49,8 @@ private fun AppModel.cloudError(code: CloudCode?) = code?.let { cliHint(it.wire,
     CloudCode.InvalidSelection -> t("可用模型已变化，请重新选择。", "Available models changed. Choose again.")
     CloudCode.LoginMissing -> t("登录已过期，请重试。", "Sign-in expired. Try again.")
     CloudCode.AgentMissing -> t("此智能体已退出登录。", "This agent is already signed out.")
-    CloudCode.SetupRequired -> t("请先完成云电脑设置。", "Finish setting up Cloud Computer first.")
-    else -> t("暂时无法连接云电脑，请重试。", "Cloud Computer isn’t reachable right now. Try again.")
+    CloudCode.SetupRequired -> t("请先完成派派引擎设置。", "Finish setting up Pai Engine first.")
+    else -> t("暂时无法连接派派引擎，请重试。", "Pai Engine isn’t reachable right now. Try again.")
 }
 
 @Composable
@@ -86,6 +86,7 @@ private class CloudDraft {
     var refresh by mutableIntStateOf(0)
     var mutation = 0
     var target by mutableStateOf<CloudEngine?>(null)
+    val pending = mutableStateMapOf<CloudModelUse, CloudSelection>()
 
     class LoginTarget(val engine: CloudEngine? = null, val reauthorizing: Boolean = false)
 
@@ -105,17 +106,63 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     val repo = model.cloudRepository ?: return
     val draft = remember(repo, onboarding) { CloudDraft() }
     fun active() = model.cloudRepository === repo
-    fun mutate(chat: CloudSelection? = null, exec: CloudSelection? = null, complete: Boolean = false,
+    // Each write replaces both roles. Rebase the queued card on the receipt
+    // (or the original selection after failure), never on an optimistic draft.
+    fun save(role: CloudModelUse, selection: CloudSelection) {
+        if (!active() || draft.target != null || role in draft.pending || (draft.saving && draft.pending.isEmpty())) return
+        if (selection == (if (role == CloudModelUse.Chat) draft.chat else draft.exec)) return
+        // Keep the first explicit choice local until both roles are valid.
+        fun stageIfIncomplete(key: CloudModelUse, choice: CloudSelection): Boolean {
+            if ((if (key == CloudModelUse.Chat) draft.exec else draft.chat) != null) return false
+            if (key == CloudModelUse.Chat) draft.chat = choice else draft.exec = choice
+            return true
+        }
+        if (!draft.saving && stageIfIncomplete(role, selection)) return
+        draft.pending[role] = selection
+        if (draft.saving) return
+        draft.saving = true
+        draft.error = null
+        val version = ++draft.mutation
+        model.cloudScope.launch {
+            try {
+                while (draft.pending.isNotEmpty()) {
+                    val (key, choice) = draft.pending.entries.first()
+                    try {
+                        if (stageIfIncomplete(key, choice)) continue
+                        val catalog = draft.catalog ?: return@launch
+                        val chat = catalog.validated(if (key == CloudModelUse.Chat) choice else draft.chat)
+                        val exec = catalog.validated(if (key == CloudModelUse.Execution) choice else draft.exec)
+                        if (chat == null || exec == null) throw CloudFailure(CloudCode.InvalidSelection)
+                        val next = repo.saveCloudPreferences(chat, exec, false)
+                        if (!active() || version != draft.mutation) return@launch
+                        draft.apply(next, false)
+                        model.applyCloudReceipt(repo, next.setup)
+                        if (!next.setup.userManagedModels || next.setup.needsSetup) return@launch
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: SessionExpired) { model.cloudSessionExpired(repo); return@launch }
+                    catch (e: Exception) {
+                        if (!active() || version != draft.mutation) return@launch
+                        val code = CloudCode.from(e)
+                        val reason = code?.let { model.cloudError(it) }
+                        model.showOperationToast(reason ?: "模型保存失败，请重试。",
+                            reason ?: "Couldn’t save the model. Try again.", error = true)
+                        when (code) {
+                            CloudCode.PlatformManaged, CloudCode.SetupRequired -> { model.refreshCloudWorkspace(); return@launch }
+                            CloudCode.InvalidSelection, CloudCode.AgentMissing -> draft.refresh++
+                            else -> Unit
+                        }
+                    } finally { draft.pending.remove(key) }
+                }
+            } finally { draft.pending.clear(); draft.saving = false; draft.mutation++ }
+        }
+    }
+    fun mutate(complete: Boolean = false,
                remove: CloudEngine? = null, confirmed: Boolean = false) {
         if (draft.saving || !active()) return
         val catalog = draft.catalog ?: return
-        val selectedChat = catalog.validated(chat ?: draft.chat)
-        val selectedExec = catalog.validated(exec ?: draft.exec)
-        if (remove == null && (selectedChat == null || selectedExec == null)) {
-            draft.chat = selectedChat
-            draft.exec = selectedExec
-            return
-        }
+        val selectedChat = catalog.validated(draft.chat)
+        val selectedExec = catalog.validated(draft.exec)
+        if (remove == null && (selectedChat == null || selectedExec == null)) return
         draft.confirm = null
         draft.saving = true; draft.error = null; draft.mutation++
         model.cloudScope.launch {
@@ -179,7 +226,7 @@ internal fun CloudPanel(model: AppModel, onboarding: Boolean) {
     }
     if (onboarding) CloudWizard(model, draft) { mutate(complete = true) }
     else CloudManagement(model, draft,
-        save = { role, selection -> if (role == CloudModelUse.Chat) mutate(chat = selection) else mutate(exec = selection) },
+        save = ::save,
         remove = { engine ->
             if (draft.catalog?.needsRemoveConfirmation(engine) == true) draft.confirm = engine else mutate(remove = engine)
         })
@@ -280,7 +327,11 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
                 @Composable fun card(role: CloudModelUse, modifier: Modifier = Modifier) {
                     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Heading(model.cloudTitle(role))
-                        ModelFields(model, role, catalog, if (role == CloudModelUse.Chat) draft.chat else draft.exec, !draft.saving) { save(role, it) }
+                        val saved = if (role == CloudModelUse.Chat) draft.chat else draft.exec
+                        val target = draft.pending[role]
+                        ModelFields(model, role, catalog, target ?: saved,
+                            enabled = target == null && (!draft.saving || draft.pending.isNotEmpty()),
+                            switching = target != null && target.engine != saved?.engine) { save(role, it) }
                     }
                 }
                 if (maxWidth >= 620.dp) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -353,13 +404,14 @@ private fun CloudManagement(model: AppModel, draft: CloudDraft, save: (CloudMode
 
 @Composable
 private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCatalog, selection: CloudSelection?,
-                        enabled: Boolean, onboarding: Boolean = false, change: (CloudSelection) -> Unit) {
+                        enabled: Boolean, onboarding: Boolean = false, switching: Boolean = false, change: (CloudSelection) -> Unit) {
     val agent = catalog.selectable.firstOrNull { it.engine.wire == selection?.engine }
     val variant = agent?.models?.firstOrNull { it.id == selection?.model }
     val levels = variant?.supported_thinking_levels.orEmpty()
     val prefix = if (role == CloudModelUse.Chat) "cloud-chat" else "cloud-exec"
     fun level(value: String): String = thinkingLabel(value, model.display.english()).takeIf { it != "—" }
         ?: model.t("档位 ${levels.indexOf(value) + 1}", "Level ${levels.indexOf(value) + 1}")
+    val loading = if (switching) model.t("加载中…", "Loading...") else null
     val card = if (onboarding) Modifier.testTag("cloud-model-card") else Modifier
     Surface(card.fillMaxWidth(), shape = if (onboarding) RoundedCornerShape(14.dp) else LinearTokens.lg,
         border = linearBorder, color = if (onboarding) linear.cloudCard else linear.panel,
@@ -368,17 +420,25 @@ private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCata
             verticalArrangement = Arrangement.spacedBy(if (onboarding) 14.dp else 0.dp)) {
             ModelOption(model.t("智能体", "Agent"), agent?.name ?: model.t("请选择", "Select"), prefix + "-engine", enabled, onboarding,
                 catalog.selectable.map { it.name to (it.engine.wire == selection?.engine) }) { index ->
-                catalog.selection(role, catalog.selectable[index])?.let(change)
+                if (agent != catalog.selectable[index]) catalog.selection(role, catalog.selectable[index])?.let(change)
             }
             if (agent != null) {
                 if (!onboarding) HorizontalDivider(color = linear.border)
                 ModelOption(model.t("模型", "Model"), variant?.name ?: model.t("请选择", "Select"), prefix + "-model", enabled, onboarding,
-                    agent.models.map { it.name to (it.id == selection?.model) }) { index -> change(agent.selection(agent.models[index], selection?.thinking)) }
+                    agent.models.map { it.name to (it.id == selection?.model) }, loading) { index -> change(agent.selection(agent.models[index], selection?.thinking)) }
+            } else if (!onboarding) {
+                HorizontalDivider(color = linear.border)
+                ModelOption(model.t("模型", "Model"), model.t("请选择", "Select"),
+                    prefix + "-model", false, false, emptyList()) {}
             }
             if (levels.isNotEmpty() && selection != null) {
                 if (!onboarding) HorizontalDivider(color = linear.border)
                 ModelOption(model.t("思考强度", "Thinking"), level(selection.thinking), prefix + "-thinking", enabled, onboarding,
-                    levels.map { level(it) to (it == selection.thinking) }) { index -> change(selection.copy(thinking = levels[index])) }
+                    levels.map { level(it) to (it == selection.thinking) }, loading) { index -> change(selection.copy(thinking = levels[index])) }
+            } else if (!onboarding) {
+                HorizontalDivider(color = linear.border)
+                ModelOption(model.t("思考强度", "Thinking"), model.t("不可调节", "Not adjustable"),
+                    prefix + "-thinking", false, false, emptyList(), loading) {}
             }
         }
     }
@@ -386,22 +446,28 @@ private fun ModelFields(model: AppModel, role: CloudModelUse, catalog: CloudCata
 
 @Composable
 private fun ModelOption(label: String, value: String, tag: String, enabled: Boolean, onboarding: Boolean,
-                        options: List<Pair<String, Boolean>>, choose: (Int) -> Unit) {
+                        options: List<Pair<String, Boolean>>, loading: String? = null, choose: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (onboarding) Text(label, color = linear.muted, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
         val field = if (onboarding) Modifier.background(linear.panel, LinearTokens.md).border(linearBorder, LinearTokens.md) else Modifier
-        Row(Modifier.fillMaxWidth().heightIn(min = if (onboarding) 40.dp else 44.dp).testTag(tag).then(field)
+        Row(Modifier.fillMaxWidth().heightIn(min = if (onboarding) 40.dp else 48.dp).testTag(tag).then(field)
             .semantics { if (onboarding) contentDescription = label }
             .clickable(enabled = enabled, role = Role.Button) { expanded = true }.padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!onboarding) Text(label, color = linear.muted, style = MaterialTheme.typography.bodySmall)
-            Text(value, Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodySmall,
-                fontSize = if (onboarding) 13.5.sp else MaterialTheme.typography.bodySmall.fontSize,
-                textAlign = if (onboarding) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (onboarding) LineIcon("M6 9L12 15L18 9", 14.dp, linear.secondary, 2f)
-            else Text("⌄", color = linear.muted)
+            if (loading != null) {
+                Spacer(Modifier.weight(1f))
+                CircularProgressIndicator(Modifier.size(14.dp), color = linear.muted, strokeWidth = 1.5.dp)
+                Text(loading, color = linear.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            } else {
+                Text(value, Modifier.weight(1f), color = if (options.isEmpty()) linear.muted else linear.ink, style = MaterialTheme.typography.bodySmall,
+                    fontSize = if (onboarding) 13.5.sp else MaterialTheme.typography.bodySmall.fontSize,
+                    textAlign = if (onboarding) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (onboarding) LineIcon("M6 9L12 15L18 9", 14.dp, linear.secondary, 2f)
+                else if (options.isNotEmpty()) Text("⌄", color = linear.muted)
+            }
         }
         LinearDropdownMenu(expanded && enabled, { expanded = false }) {
             options.forEachIndexed { i, (title, selected) ->

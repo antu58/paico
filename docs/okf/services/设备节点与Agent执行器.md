@@ -1,10 +1,13 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "设备执行器、云电脑独立容器、第三方工具登录、设备记忆、决策卡与远程能力。"
+description: "设备执行器、云电脑独立容器、第三方工具登录、设备记忆、决策卡与 WebRTC 文件传输等远程能力。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - id: transfer-ice
+    resource: "本仓库 server/transfer_ice.go、server/transfers.go、server/notifications.go、server/p2p_transfer_test.go、node-runner/transfers.go、apps/web/src/api/nodeCapabilities.ts、apps/mobile/ios/Skiff/DeviceTransfers.swift、apps/mobile/android/app/src/main/java/com/skiff/mobile/P2pPeer.kt"
+    title: "传输 ICE 凭据、信令、客户端配置与中继测试"
   - id: devices
     resource: "https://github.com/antu58/paico/tree/main/server"
     title: "服务端节点、Agent、传输与设备会话实现"
@@ -34,7 +37,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-14T16:53:27Z"
+  at: "2026-12-15T14:11:35Z"
 ---
 
 # 节点体系与生命周期
@@ -173,17 +176,20 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 
 | 优先级 | 能力 | 核心机制 |
 | --- | --- | --- |
-| **1** | **WebRTC 点对点文件传输** | 发送端通过 DataChannel 直传至在线接收节点；云只转发有界 SDP/Trickle ICE 与终态，不占云空间、不做 TURN 或文件中转。默认使用 STUN 组合（`stun.miwifi.com:3478`、`stun.cloudflare.com:3478`），接收端启用 mDNS 查询兼容 Safari `.local` 候选并对单条异常候选容错；25 秒握手超时，自动保存、SHA-256 校验与同名防覆盖，成功推轻量 Toast、非主动取消失败写入持久化通知中心。 |
+| **1** | **WebRTC 点对点文件传输** | 发送端通过 DataChannel 连接在线接收节点，优先直连，必要时经 coturn 转发加密数据包；Core 只处理信令与状态，不占云空间，不提供 HTTP 文件中转。默认使用 STUN 组合（`stun.miwifi.com:3478`、`stun.cloudflare.com:3478`），接收端启用 mDNS 查询兼容 Safari `.local` 候选并对单条异常候选容错；25 秒握手超时，自动保存、SHA-256 校验与同名防覆盖，成功推轻量 Toast、非主动取消失败写入持久化通知中心。 |
 | **2** | **远程交互终端** | 对在线且声明终端能力的自有设备签发单次短效 WebSocket 票据，直连本机 PTY（Go `go-pty`），Web / Electron 采用 `xterm.js`，移动端采用原生实时终端视图。 |
 | **3** | **应急远程桌面** | 按需在目标设备显式开启（`SKIFF_ENABLE_REMOTE_DESKTOP=true`），经认证的二进制 WebSocket 隧道桥接本机回环 VNC 服务，四端统一通过内置 `noVNC` 查看与操控。 |
 
 ## 文件传输协议
 
 - 发送方通过 `POST /api/v1/transfers` 创建会话（file_name、file_size、sha256、target_node_id、可选 source_node_id；Web 来源为空且显示 Web），目标须有在线节点 WS 且声明 supports_file_transfer。
+- 创建、查询活跃会话与接收端 WS offer 的传输记录携带 `ice_servers: [{urls, username?, credential?}]`。各端保留 host、srflx 和 relay 候选，由 ICE 优先选择直连；显式空数组仅使用本机候选，旧服务端缺省该字段时才使用客户端原有 STUN。凭据不进入 SSE、持久化通知或终态记录。[^transfer-ice]
+- Core 的 `SKIFF_STUN_URLS` 默认使用上述两台 STUN，空值禁用 STUN。`SKIFF_TURN_URLS` 为逗号分隔的 `turn:` / `turns:` 地址（如 `turns:turn.example.com:5349?transport=tcp`），须同时设置与 coturn 共用的 `SKIFF_TURN_SECRET`。通过 `use-auth-secret` 验证临时用户名（Unix 到期秒数与随机标记）及 Base64 编码的 HMAC-SHA1；`SKIFF_TURN_TTL_SECONDS` 默认 600 秒。密钥不下发，双方时钟须同步；未启用 TURN 时仍可直连。[^transfer-ice]
 - 发送方 `POST /api/v1/transfers/{id}/signals` 发送 offer 与 ice_candidate（安全忽略空结束候选），目标节点通过 `transfer_signal` WS 消息接收并返回 answer/ICE；发送方由 `transfer.signal` SSE 即时唤醒并辅以 300ms fallback 轮询按 seq 游标 GET 同一路径。DataChannel `skiff-file` 有序可靠：metadata JSON、最大 64 KiB 二进制消息、end JSON；接收端每 250ms 或 256 KiB 回报进度，校验后报告 completed 与 saved_path，或将权限/校验/连接真实原因报 failed。
-- `connecting → transferring → completed/failed` 状态、文件名/大小、方向、进度、保存路径与失败原因由 `transfer.updated` SSE 和会话查询获取；服务端会话及信令仅内存存储，终态最多保留 2 分钟，无持久化传输表。完成时服务端推送 `toast` SSE（`kind=transfer.completed`）；发送方 `POST /api/v1/transfers/{id}/fail` 支持 `canceled` 与 `reason`（主动取消仅收敛不打扰，真实失败/超时/断连持久化写入 `user_notifications` 的 `transfer.failed` 点亮小铃铛红点）。默认 STUN 可配置，本机文件自动保存到系统下载目录或用户在桌面设置中指定的目录。
+- `connecting → transferring → completed/failed` 状态、文件名/大小、方向、进度、保存路径与失败原因由 `transfer.updated` SSE 和会话查询获取；服务端会话及信令仅内存存储，终态最多保留 2 分钟，无持久化传输表。完成时服务端推送 `toast` SSE（`kind=transfer.completed`）；发送方 `POST /api/v1/transfers/{id}/fail` 支持 `canceled` 与 `reason`（主动取消仅收敛不打扰，真实失败/超时/断连持久化写入 `user_notifications` 的 `transfer.failed` 点亮小铃铛红点）。服务端将 `connection_failed` 和旧客户端英文错误归一化为中英双语通知；客户端按当前语言显示。本机文件自动保存到系统下载目录或用户在桌面设置中指定的目录。
 - 原生移动端实现相同 WS 与 DataChannel 契约、自动保存和提醒，iOS 保存到系统「文件」可见的 App Documents（也可选择授权目录），Android 使用公共 Downloads/Skiff 或 SAF 授权目录；系统挂起应用时不保证持续接收。
 
+[^transfer-ice]: `server/transfer_ice.go`、`server/transfers.go`、`server/notifications.go`、`server/p2p_transfer_test.go`、`node-runner/transfers.go` 及各端传输实现。
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/codex_reset_credits.go`、`server/devices.go`、`server/cloud_agents.go`、`server/routing.go`、`server/workers.go`、`server/worker_decisions.go`、`server/activity_transitions.go`、`server/workspace_config.go`、`server/worker_commands.go`、`server/shared_node.go`、`server/transfers.go`、`server/device_sessions.go`、`server/quota.go`、`server/telemetry.go`、`server/node_lookup.go`、`server/migrations/001_initial.sql`、`server/browser_presence.go`、`server/notification/service.go`、`server/README.md`。
 [^container]: `node-runner/user_container.go`、`node-runner/container_turn.go`、`node-runner/shared_workspace.go`、`node-runner/user-sandbox.Dockerfile`、`node-runner/user_container_test.go`。

@@ -562,10 +562,8 @@ private fun Chat(
     LaunchedEffect(highlighted) {
         highlightPulse.snapTo(1f)
         if (highlighted != null) {
-            repeat(2) {
-                highlightPulse.animateTo(0.55f, tween(300))
-                highlightPulse.animateTo(1f, tween(300))
-            }
+            delay(650)
+            highlightPulse.animateTo(0f, tween(850))
         }
     }
     val live = conversation?.id?.let(model.liveChatStreams::message)
@@ -593,14 +591,17 @@ private fun Chat(
     val unlinkedWorkers = workerRows.values.filterNot { it.id in linkedWorkerIds }
     val bottomIndex = messages.size + unlinkedWorkers.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
-    val searchIndex = searchTarget?.let { target -> messages.indexOfFirst { it.id == target.messageId } } ?: -1
+    val searchIndex = searchTarget?.let { target ->
+        messages.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }
+            ?: unlinkedWorkers.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }?.plus(messages.size)
+    } ?: -1
     var followBottom by remember(conversation?.id) { mutableStateOf(searchTarget == null) }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
             list.animateScrollToItem(searchIndex)
             highlighted = searchTarget.messageId
-            delay(1800)
+            delay(1500)
             if (highlighted == searchTarget.messageId) highlighted = null
             model.consumeSearchMessageTarget(searchTarget)
         }
@@ -817,7 +818,8 @@ private fun Chat(
                     }
                 }
                 items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
-                    Column(Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 36.dp),
+                    Column(Modifier.widthIn(max = 756.dp).fillMaxWidth().padding(start = 36.dp)
+                        .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         WorkerProgressCard(model, worker)
                         MessageTimestamp("worker-${worker.id}", worker.updated_at)

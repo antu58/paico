@@ -354,7 +354,7 @@ struct Node: Codable, Identifiable, Equatable {
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
     func localizedDisplayName(chinese: Bool) -> String {
-        if trimmedAlias.isEmpty && isCloud && name == "云电脑" && !chinese { return "Cloud Computer" }
+        if isCloud { return chinese ? "派派引擎" : "Pai Engine" }
         return displayName
     }
     var hasDistinctAlias: Bool { !trimmedAlias.isEmpty && trimmedAlias != name }
@@ -416,7 +416,7 @@ enum NodeDeletionProtection: Equatable {
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
         case .browser: p.text("浏览器临时设备不可删除。", "Temporary browser devices cannot be deleted.")
-        case .cloud: p.text("云电脑受保护，不可删除。", "The cloud computer is protected and cannot be deleted.")
+        case .cloud: p.text("派派引擎受保护，不可删除。", "Pai Engine is protected and cannot be deleted.")
         case .busy: p.text("设备有活动任务或未完成的文件传输，完成后才能删除。", "This device has active tasks or unfinished file transfers. Wait for them to finish before deleting.")
         case .missing: p.text("该设备已不存在。", "This device no longer exists.")
         }
@@ -832,6 +832,8 @@ struct ProjectNodeRelation: Codable, Identifiable, Equatable {
 }
 
 struct ProjectActivity: Codable, Identifiable, Equatable {
+    var message_id: String?
+    var action_title: String?
     var id: String
     var activity_type: String
     var status: String
@@ -867,6 +869,8 @@ struct ProjectActivity: Codable, Identifiable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        message_id = try c.decodeIfPresent(String.self, forKey: .message_id)
+        action_title = try c.decodeIfPresent(String.self, forKey: .action_title)
         activity_type = try c.decode(String.self, forKey: .activity_type)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
@@ -1072,6 +1076,7 @@ struct WorkerDecision: Codable, Equatable {
     }
 }
 struct BotCollaboration: Codable, Identifiable, Equatable {
+    var task_id: String? = nil
     var id: String
     var kind: String
     var from_bot_id: String
@@ -1109,7 +1114,7 @@ extension Conversation {
         let linkedIDs = Set((worker_ids ?? []) + messages.flatMap { $0.worker_ids ?? [] })
         for worker in workspaceWorkers {
             if worker.session_id == id || (worker.session_id == nil && (rows[worker.id] != nil || linkedIDs.contains(worker.id))) {
-                rows[worker.id] = SessionWorker(id: worker.id, status: worker.status,
+                rows[worker.id] = SessionWorker(task_id: worker.task_id ?? rows[worker.id]?.task_id, id: worker.id, status: worker.status,
                     summary: worker.log_summary.isEmpty ? rows[worker.id]?.summary : worker.log_summary, error: nil, updated_at: nil)
             } else {
                 rows.removeValue(forKey: worker.id)
@@ -1189,6 +1194,7 @@ struct Item: Codable, Identifiable, Equatable {
     var code: String? = nil
 }
 struct Worker: Codable, Identifiable, Equatable {
+    var task_id: String? = nil
     var id: String; var bot_id: String; var task: String; var status: String
     var node_id: String; var engine: String; var log_summary: String
     var session_id: String? = nil
@@ -1197,6 +1203,7 @@ struct Worker: Codable, Identifiable, Equatable {
     var active: Bool { SessionWorker.isActive(status) }
 }
 struct SessionWorker: Codable, Identifiable, Equatable {
+    var task_id: String? = nil
     var id: String; var status: String; var summary: String?; var error: String?; var updated_at: String?
     static func isActive(_ status: String) -> Bool { ["queued", "running", "waiting_user"].contains(status) }
     var active: Bool { Self.isActive(status) }
@@ -1455,7 +1462,7 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
          "size_bytes": size_bytes, "is_directory": is_directory]
     }
     func displayDevice(chinese: Bool) -> String {
-        node_id == Self.cloud ? (chinese ? "云电脑" : "Cloud Computer") : device_name
+        node_id == Self.cloud ? (chinese ? "个人云空间" : "Personal Cloud Space") : device_name
     }
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
@@ -1998,6 +2005,7 @@ struct Workspace: Equatable {
     }
     var projectNodes: [Node] { nodes.filter { !$0.isBrowser } }
     func isProjectNodeAllowed(_ id: String) -> Bool { !id.hasPrefix("browser-") && !nodes.contains { $0.id == id && $0.isBrowser } }
+    var physicalNodes: [Node] { nodes.filter { !$0.isCloud && $0.isOwnedPersistentDevice } }
     var visibleNodes: [Node] { nodes.filter(\.visible) }
     func hasStructuredTasks(for project: Project) -> Bool {
         project.tasks != nil || project.activities != nil || tasks != nil || activities != nil
@@ -2062,7 +2070,7 @@ struct Workspace: Equatable {
         ], updated_at: iso.string(from: now))
         var sharedAgyQuota = agyQuota
         sharedAgyQuota.scope = "shared"
-        w.nodes = [.init(node_id: "cloud", name: "云电脑", online: true, engines: ["codex", "agy"],
+        w.nodes = [.init(node_id: "cloud", name: "派派引擎", online: true, engines: ["codex", "agy"],
                          device_type: "cloud", owned: true,
                          agents: [.init(id: "cloud-codex", engine: "codex", name: "Codex", ready: true),
                                   .init(id: "cloud-agy", engine: "agy", name: "Agy", ready: true, quota: sharedAgyQuota, model: "agy-standard", thinking: "medium")],

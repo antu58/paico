@@ -429,7 +429,23 @@ internal fun NodeListCard(model: AppModel, node: Node, selected: Boolean, open: 
 }
 
 @Composable
-fun NodeScreen(model: AppModel, wide: Boolean) {
+private fun PhysicalDevicesEmptyState(model: AppModel) {
+    Box(Modifier.fillMaxSize().testTag("node-list-empty").padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 300.dp).testTag("node-empty-content"),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PageGlyph(Page.Nodes, size = 32.dp, tint = linear.secondary)
+            Text(model.t("还没有绑定的实体设备", "No physical devices linked"),
+                style = MaterialTheme.typography.titleMedium, color = linear.ink)
+            Text(model.t("安装派派协作桌面端并登录，即可让派派直接使用你的电脑",
+                "Install PaiCo on your computer and sign in so Pai can use it directly."),
+                style = MaterialTheme.typography.bodyMedium, color = linear.secondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+fun NodeScreen(model: AppModel, wide: Boolean, closeEngine: (() -> Unit)? = null) {
     if (model.foreground && !model.preview) {
         LaunchedEffect(model) { model.observeDevices() }
     }
@@ -443,7 +459,16 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     var renameNode by remember { mutableStateOf<Node?>(null) }
     var stunDialog by remember { mutableStateOf(false) }
     val ops = model.nodeOperations
-    val node = model.workspace.nodes.find { it.node_id == selected && it.visible }
+    val node = if (closeEngine != null) model.workspace.nodes.firstOrNull { it.isCloud }
+        else model.workspace.nodes.find { it.node_id == selected && it.isPhysical }
+    if (closeEngine != null && node == null) {
+        BackHandler(onBack = closeEngine)
+        Column {
+            PageTopBar(model, model.t("派派引擎", "Pai Engine"), back = closeEngine, bell = false)
+            EmptyState(model.t("派派引擎暂时不可用", "Pai Engine unavailable"))
+        }
+        return
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val target = node
         if (uri != null && target != null && ops != null) {
@@ -480,14 +505,16 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         NodeActionScreen(model, ops, node, action, wide) { operation = null }
         return
     }
-    Split(model, wide, node != null, { selected = "" }, {
+    Split(model, wide, node != null, closeEngine ?: { selected = "" }, {
         val english = model.display.english()
         val nodes = remember(model.workspace.nodes, english) {
             val order = java.text.Collator.getInstance(if (english) java.util.Locale.ENGLISH else java.util.Locale.CHINESE)
             fun label(node: Node) = model.nodeDisplayName(node)
-            model.workspace.nodes.filter { it.visible }.sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
+            model.workspace.nodes.filter { it.isPhysical }.sortedWith(compareBy(order) { node: Node -> label(node) }.thenBy { it.node_id })
         }
-        if (nodes.isEmpty()) EmptyState(model.t("暂无设备", "No devices"), Modifier.testTag("node-list-empty"))
+        if (nodes.isEmpty()) {
+            if (!wide) PhysicalDevicesEmptyState(model)
+        }
         else Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -522,8 +549,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
                                     Panel {
-                                        Heading(model.t("设备信息", "Device Info"))
-                                        if (n.alias.isNotBlank() && n.displayName != n.name) {
+                                        Heading(if (n.isCloud) model.t("个人云空间", "Personal Cloud Space") else model.t("设备信息", "Device Info"))
+                                        if (!n.isCloud && n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(
                                                 model.t("原名称", "Original name") + " · " + n.name,
                                                 style = MaterialTheme.typography.bodySmall, color = linear.secondary,
@@ -709,8 +736,11 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             }
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
-        if (!wide && node != null) NodeMoreMenu(model, node, ops, Modifier.padding(end = 6.dp)) { selectAction(node, it) }
-    }, listWidth = 264.dp)
+        if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 6.dp)) { selectAction(node, it) }
+    }, listWidth = 264.dp, emptyDetail = {
+        if (model.workspace.nodes.none { it.isPhysical }) PhysicalDevicesEmptyState(model)
+        else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+    })
 
     if (stunDialog && ops != null) {
         var stun by remember { mutableStateOf(ops.stunConfig) }

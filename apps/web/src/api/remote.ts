@@ -374,7 +374,7 @@ export function createRemoteApi(base: string): SkiffApi {
       name: String(n.name ?? ""),
       alias: typeof n.alias === "string" ? n.alias : "",
       ephemeral:Boolean(n.ephemeral),
-      type: (n.node_id === "cloud" ? "cloud" : "device") as "cloud" | "device",
+      type: (n.node_id === "cloud" || n.device_type === "cloud" || n.kind === "cloud" ? "cloud" : "device") as "cloud" | "device",
       online: Boolean(n.online),
       local: n.node_id===localNodeId,
       device_type: n.device_type as DeviceType,
@@ -471,6 +471,7 @@ export function createRemoteApi(base: string): SkiffApi {
       })) : snapshot.sessions ? previous.items.map(i=>({...i,bot_id:sessions.find(s=>s.messages.some(m=>m.item_ids?.includes(i.item_id)))?.bot_id||""})) : previous.items,
       workers: workers ? workers.map((w) => ({
         worker_id: w.id,
+        task_id: w.task_id,
         node_id: w.node_id,
         bot_id: w.bot_id,
         title: w.task,

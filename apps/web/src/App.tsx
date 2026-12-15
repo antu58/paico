@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import {
   MessageSquare,
   Box,
-  Clock,
   ChevronRight,
-  Folder, CircleCheck,
+  Cpu,
+  Folder,
   LogOut,
   Monitor,
   PanelLeftOpen,
@@ -14,7 +14,7 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
-import { cloudSetupOf, isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
+import { cloudEngineNames, cloudSetupOf, isCloudConflict, needsCloudSetup } from "./api/cloudAgents";
 import { CloudOnboarding, type CloudProjectionChange } from "./components/CloudModels";
 import { WindowControls } from "./components/WindowControls";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, resolvePushTarget, eventPush, shouldSuppress } from "./api/push";
@@ -46,6 +46,7 @@ import {
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { AccountCenter } from "./components/AccountCenter";
+import { isReadyAgent } from "./api/agentModels";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
@@ -94,15 +95,25 @@ import {
   type SimpleCreation,
 } from "./components/WorkspaceDialogs";
 
-import { WorkspaceTasks } from "./components/ProjectTasks";
+import { Drawer as TaskDrawer } from "./components/overlays";
+import { TaskCard, WorkspaceTasks } from "./components/ProjectTasks";
+
+function NavTasks({size=24}: {size?:number|string}) {
+  return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+<rect x="8.2" y="2.8" width="7.6" height="3" rx="1.2"/><path d="M8.2 4.5H5.8a2.5 2.5 0 0 0-2.5 2.5v11.5A2.5 2.5 0 0 0 5.8 21h12.4a2.5 2.5 0 0 0 2.5-2.5V7a2.5 2.5 0 0 0-2.5-2.5h-2.4M8 11.2h8M8 15.6h5.5"/></svg>;
+}
+function NavSchedules({size=24}: {size?:number|string}) {
+  return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+<path d="M3.6 12a8.4 8.4 0 1 0 2.4-5.9L3.5 8.5M3.5 4.2v4.3h4.3M12 7.8v4.5l3 1.7"/></svg>;
+}
 
 const nav = [
   { id: "bots", zh: "对话", en: "Chats", icon: MessageSquare },
-  { id: "tasks", zh: "任务", en: "Tasks", icon: CircleCheck },
+  { id: "tasks", zh: "任务", en: "Tasks", icon: NavTasks },
   { id: "projects", zh: "项目", en: "Projects", icon: Folder },
   { id: "skills", zh: "技能", en: "Skills", icon: Box },
   { id: "nodes", zh: "设备", en: "Devices", icon: Monitor },
-  { id: "schedules", zh: "定时任务", en: "Schedules", icon: Clock },
+  { id: "schedules", zh: "定时任务", en: "Schedules", icon: NavSchedules },
 ] as const;
 const pageName = (page: Page, lang: Lang) =>
   nav.find((n) => n.id === page)?.[lang] || (lang === "zh" ? "我的" : "Me");
@@ -146,12 +157,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
   const [cloudCatalogRevision,setCloudCatalogRevision] = useState(0);
+  const [engineOpen,setEngineOpen] = useState(false);
   const [cloudDeferredUser,setCloudDeferredUser] = useState<{user:string; workspace:boolean}>();
   const [cloudSuppressedUser,setCloudSuppressedUser] = useState<string>();
   const cloudUser = state?.account?.user_id;
   const cloudSuppressed = !!cloudUser && cloudSuppressedUser === cloudUser;
-  const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || page === "nodes"));
-  useEffect(()=>{setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
+  const showCloudSetup = needsCloudSetup(state?.cloud_setup) && !cloudSuppressed && !(cloudDeferredUser && cloudDeferredUser.user === cloudUser && (cloudDeferredUser.workspace || engineOpen));
+  useEffect(()=>{setEngineOpen(false);setCloudDeferredUser(undefined);setCloudSuppressedUser(undefined);},[cloudUser]);
   useEffect(()=>{if(state?.cloud_setup?.user_managed_models===false)setCloudSuppressedUser(undefined);},[state?.cloud_setup?.user_managed_models]);
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
@@ -330,19 +342,19 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (reason === "onboarding") {
       // Reuse the existing default Ella chat. No message or session write.
       setPage("bots");setDrawer(false);setBotId("");setSessionId(null);
-      setCloudDeferredUser(undefined);clearToasts();
+      setCloudDeferredUser(undefined);setEngineOpen(false);setSettingsTab(undefined);clearToasts();
     }
     void refreshCloudSetup();
   };
   async function handleCloudConflict(error: unknown) {
     if (isCloudConflict(error,"CLOUD_MODE_PLATFORM_MANAGED")) {
       cloudModeChanged();
-      noticeError(lang === "zh" ? "云电脑设置已更新，请重试。" : "Cloud Computer settings changed. Try again.");
+      noticeError(lang === "zh" ? "派派引擎设置已更新，请重试。" : "Pai Engine settings changed. Try again.");
       return true;
     }
     if (!isCloudConflict(error,"CLOUD_AGENT_SETUP_REQUIRED")) return false;
     setCloudDeferredUser(undefined);
-    const hint = lang === "zh" ? "请配置云电脑模型后重试。" : "Set up your Cloud Computer models, then try again.";
+    const hint = lang === "zh" ? "请配置派派引擎模型后重试。" : "Set up your Pai Engine models, then try again.";
     await refreshCloudSetup();
     noticeError(hint);
     return true;
@@ -1183,11 +1195,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const currentSkill = personalSkills.find(s=>s.skill_id===selected.skills);
   const nodesByName = useMemo(() => {
     const collator = new Intl.Collator(lang,{numeric:true});
-    return [...(state?.nodes || [])].sort((a,b) =>
+    return (state?.nodes || []).filter(node => node.type !== "cloud" && node.device_type !== "browser" && !node.ephemeral && node.owned !== false && !node.node_id.startsWith("browser-")).sort((a,b) =>
       collator.compare(nodeListName(a,lang),nodeListName(b,lang)) || a.node_id.localeCompare(b.node_id));
   }, [state?.nodes,lang]);
   const currentNode = nodesByName.find(n => n.node_id === selected.nodes) || nodesByName[0];
-  useEffect(()=>{if(page!=="nodes"||currentNode?.type!=="cloud")setCloudDeferredUser(prev=>prev?.workspace ? prev : undefined);},[page,currentNode?.type]);
+  useEffect(()=>{if(!engineOpen)setCloudDeferredUser(prev=>prev?.workspace ? prev : undefined);},[engineOpen]);
   const closeProject = () => {setTaskFocus(undefined);setGroupId("");setSelected(s=>({...s,projects:undefined}));};
   const switchPage = (p: Page) => {
     setMessageJump(undefined);
@@ -1199,6 +1211,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setAccountPinned(false);
   };
   const select = (p: Page, id: string) => {
+    if (p === "nodes" && state?.nodes.some(n => n.type === "cloud" && n.node_id === id)) { setEngineOpen(true); return; }
     setMessageJump(undefined);
     if (p === "projects") {setGroupId("");setTaskFocus(undefined);}
     setSelected((s) => ({ ...s, [p]: id }));
@@ -1286,11 +1299,26 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (hit.group === "messages") setMessageJump({sessionId:item.session_id, messageId:hit.item.message_id});
     }
   }
-  const openTaskChat = async (owner: string, id: string) => {
+  const [chatTask,setChatTask]=useState<string>();
+  useEffect(()=>setChatTask(undefined),[sessionId,page]);
+  const taskDetail=chatTask&&[...state?.tasks??[],...state?.projects.flatMap(p=>p.tasks??[])??[]].find(t=>t.id===chatTask);
+  const openTaskChat = async (owner: string, id: string, activity?:Partial<import("./api/models").ProjectActivity>) => {
+    const jump=(sessions:Workspace["sessions"])=>{
+      const messages=sessions.find(s=>s.session_id===id)?.messages??[];
+      const match=activity&&messages.find(m=>m.worker_ids?.includes(activity.id!)||m.workers?.some(w=>w.id===activity.id)||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
+      const time=Date.parse(activity?.updated_at??"");
+      const nearby=Number.isFinite(time)&&!activity?.message_id&&!match
+        ? messages.filter(m=>m.created_at).sort((a,b)=>Math.abs(Date.parse(a.created_at)-time)-Math.abs(Date.parse(b.created_at)-time))[0]
+        : undefined;
+      const messageId=activity?.message_id||match?.message_id||nearby?.message_id||activity?.id;
+      setChatTask(undefined);
+      closeProject();
+      if(page!=="bots"||session?.session_id!==id) selectSession(id,owner);
+      if(messageId)setMessageJump({sessionId:id,messageId});
+    };
     pendingTaskChat.current?.abort();
     if (allSessions.some(s => s.session_id === id && s.bot_id === owner)) {
-      closeProject();
-      selectSession(id, owner);
+      jump(allSessions);
       return;
     }
     const request = new AbortController();
@@ -1302,8 +1330,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if (!isCurrent()) return;
       if (!next.sessions.some(s => s.session_id === id && s.bot_id === owner)) throw Error("Missing chat");
       setState(previous => reconcileWorkspace(previous, next));
-      closeProject();
-      selectSession(id, owner);
+      jump(next.sessions);
     } catch {
       if (isCurrent()) noticeError(lang === "zh" ? "会话暂不可用，请稍后重试。" : "Chat unavailable. Try again later.");
     } finally {
@@ -1707,6 +1734,23 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {lang === "zh" ? "退出登录" : "Sign out"}
     </button>
   );
+  const cloudNode = state?.nodes.find(node => node.type === "cloud");
+  const setup = state?.cloud_setup;
+  const activeEngine = setup?.chat_selection?.engine || setup?.exec_selection?.engine;
+  const activeName = activeEngine ? cloudEngineNames[activeEngine] : "";
+  const count = setup?.logged_in_count || 0;
+  const summary = setup
+    ? [activeName, count && (lang==="zh" ? `已登录 ${count} 个` : `${count} signed in`)].filter(Boolean).join(" · ")
+    : cloudNode?.agents.filter(isReadyAgent).map(agent=>agent.name).join(" / ");
+  const engineTitle = lang==="zh" ? "派派引擎" : "Pai Engine";
+  const engineEntry = <button type="button" className="pai-engine-entry" onClick={()=>{
+    setAccountPinned(false);
+    setEngineOpen(true);
+  }}>
+    <Cpu size={18} aria-hidden="true"/>
+    <span><strong>{engineTitle}</strong><small>{summary || (lang==="zh" ? "点击配置引擎" : "Set up Pai Engine")}</small></span>
+    <ChevronRight size={16} aria-hidden="true"/>
+  </button>;
   const accountOptions = (includeLogout: boolean) => (
     <>
       <div className="account-identity">
@@ -1725,6 +1769,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <UserRound size={16} strokeWidth={1.5}/>
           {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
         </button>
+        {includeLogout && engineEntry}
         <button onClick={()=>openSettings()}>
           <Settings2 size={16} strokeWidth={1.5}/>
           {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
@@ -1831,6 +1876,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           removeAttachment={draft=>void attachmentDrafts.remove(draft)}
           attachmentError={noticeError}
           openList={() => setDrawer(true)}
+          openRunning={(id,task)=>{
+            if(task) setChatTask(task.id);
+            else if(session) {
+              const order=state.collaborations?.find(c=>c.id===id);
+              const source=session;
+              if(order&&!order.origin_message_id&&!source?.messages.some(m=>m.question_card?.collaboration?.id===id)) selectSession(order.target_session_id);
+              else void openTaskChat(session.bot_id,session.session_id,{id,message_id:order?.origin_message_id});
+            }
+          }}
           messageJump={searchOpen ? undefined : messageJump}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
@@ -1897,8 +1951,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openList={() => setDrawer(true)}
         />
       ) : (
-        <Empty title={lang === "zh" ? "暂无设备" : "No devices"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
-          <p>{lang === "zh" ? "在电脑上打开派派协作桌面端，登录同一账号即可。" : "Open PaiCo on your computer and sign in with the same account."}</p>
+        <Empty title={lang === "zh" ? "还没有绑定的实体设备" : "No physical devices linked"} icon={<Monitor size={32} strokeWidth={1.4} aria-hidden="true" />}>
+          <p className="device-empty-guide">{lang === "zh" ? "安装派派协作桌面端并登录，即可让派派直接使用你的电脑" : "Install PaiCo on your computer and sign in so Pai can use it directly."}</p>
         </Empty>
       )
     ) : page === "schedules" ? (
@@ -1913,6 +1967,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <div className="profile-page">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1>{mobileNotification}</div>
         <div className="profile-card">{accountOptions(false)}</div>
+        {engineEntry}
         <h2 className="project-task-label">{lang==="zh"?"扩展":"Extensions"}</h2>
         <div className="profile-card">
           {nav
@@ -1931,7 +1986,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 <ChevronRight size={17} />
               </button>
             ))}
-          {notificationCenter(true)}
         </div>
         <div className="profile-card account-options">{logoutButton}</div>
         <p className="muted small">
@@ -2133,7 +2187,19 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         />
       )}
       {accountDialog}
-      {settingsTab && <SettingsDialog uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
+      {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
+        <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat} openProject={id=>select("projects",id)}/>
+      </TaskDrawer>}
+      {engineOpen && <Modal className="pai-engine-dialog" title={engineTitle} close={()=>setEngineOpen(false)} closeLabel={lang==="zh"?"关闭":"Close"}>
+        {cloudNode ? <NodeView key={cloudNode.node_id} node={cloudNode} state={state} lang={lang} titledDialog
+          mutate={mutate} openList={()=>setEngineOpen(false)} cloudRevision={cloudCatalogRevision}
+          cloudSuppressed={cloudSuppressed} onCloudProjection={applyCloudProjection} onCloudModeChange={cloudModeChanged}
+          onCloudConfigure={()=>setCloudDeferredUser(undefined)}/>
+          : <Empty title={lang==="zh"?"派派引擎暂时不可用":"Pai Engine unavailable"}>
+              <button className="secondary" onClick={()=>void load()}>{lang==="zh"?"重试":"Retry"}</button>
+            </Empty>}
+      </Modal>}
+      {settingsTab && !engineOpen && <SettingsDialog engineEntry={mobile ? undefined : engineEntry} uploadTarget={state.default_upload_node_id} nodes={state.nodes} setUploadTarget={node_id=>mutate({type:"account.upload-target",node_id},()=>{})} key={settingsTab} initialTab={settingsTab} lang={lang} preview={api.mode==="preview"} close={()=>setSettingsTab(undefined)} language={language} setLanguage={setLanguage} theme={theme} setTheme={setTheme} account={state.account} accountName={accountProfile?.name||state.account.name} accountEmail={accountProfile?accountProfile.email:state.account.email} profile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
   </>);

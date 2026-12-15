@@ -98,6 +98,14 @@ it("interrupts reconnect sleep and cancels a half-open response reader when fore
   }finally{first.abort();second.abort();third.abort();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();vi.resetModules();}
 });
 
+it("localizes transfer errors independently of the reporting client locale", () => {
+  for (const message of ["connection_failed", "Direct connection failed. Check both networks and retry."]) {
+    const notice = {kind:"transfer.failed", resource_type:"transfer", resource_id:"f", resource_name:"f", title:"发送失败", title_en:"Transfer failed", message, message_en:"File transfer failed."};
+    expect(notificationCopy(notice, "zh").message).toBe("点对点连接失败，请检查双方网络后重试。");
+    expect(notificationCopy(notice, "en").message).toBe(notice.message_en);
+  }
+});
+
 it("renders legacy Pai deletion copy without changing resource names or other notifications", () => {
   const notice = {kind:"bot.delete", resource_type:"bot", resource_id:"b", resource_name:"成员 A", title:"删除成员「成员 A」失败", title_en:'Could not delete member "Member A"', message:"成员及其附件已清理。", message_en:"The member and its attachments have been removed."};
   expect(notificationCopy(notice, "zh")).toEqual({title:"删除派派「成员 A」失败", message:"派派及其附件已清理。"});

@@ -14,6 +14,11 @@ class ChatDeviceFilesTest {
         assertEquals("desk", projectedUploadTarget(json("profile" to json("default_upload_node_id" to "cloud")), "desk", full = false))
         assertEquals("missing", projectedUploadTarget(json("default_upload_node_id" to "missing"), "desk", full = false))
         assertEquals("cloud", projectedUploadTarget(json("default_upload_node_id" to "cloud"), "desk", full = false))
+        assertTrue(computer.isPhysical)
+        assertFalse(computer.copy(node_id = "cloud").isPhysical)
+        assertFalse(computer.copy(node_id = "browser-legacy").isPhysical)
+        assertFalse(computer.copy(owned = false).isPhysical)
+        assertFalse(computer.copy(ephemeral = true).isPhysical)
         assertTrue(computer.isUploadComputer)
         assertFalse(computer.copy(owned = null).isUploadComputer)
         assertFalse(computer.copy(ephemeral = true).isUploadComputer)
@@ -23,7 +28,7 @@ class ChatDeviceFilesTest {
 
     @Test fun validatesBothReceiptsAndPreservesWindowsPaths() {
         val name = "Report (1).pdf"
-        val cloud = json("node_id" to "cloud", "device_name" to "云电脑", "name" to name,
+        val cloud = json("node_id" to "cloud", "device_name" to "个人云空间", "name" to name,
             "path" to "/uploads/$session/$name", "size_bytes" to 8, "is_directory" to false)
         assertEquals(name, cloudFileReceipt(cloud, session, 8).name)
         assertThrows(IllegalArgumentException::class.java) { cloudFileReceipt(cloud, session, 7) }

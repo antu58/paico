@@ -44,7 +44,8 @@ class DeviceToolsUiTest {
             val signedOut = if (english) "Signed out" else "未登录"
             val suffix = "tools-${lang.name}-${theme.name}"
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme) }
-            enter("cloud")
+            compose.runOnIdle { model.page = Page.Me }
+            tag("pai-engine").performScrollTo().performClick()
             tag("device-tool-disconnect").performScrollTo(); assertStatus("@octo-preview")
             captureUxScreenshot("$suffix-cloud")
             disconnect()
@@ -55,6 +56,7 @@ class DeviceToolsUiTest {
             // Restore the preview fixture for the next theme/language pair.
             signIn(); waitTag("device-tool-code"); authorize(); back(english)
 
+            compose.runOnIdle { model.page = Page.Nodes }
             enter("demo-mac")
             tag("device-tool-sign-in").performScrollTo(); assertStatus(signedOut)
             signIn(); waitTag("device-tool-code")
@@ -72,7 +74,7 @@ class DeviceToolsUiTest {
             captureUxScreenshot("$suffix-not-installed")
             back(english)
             enter("demo-ios"); tag("device-tools-heading").assertDoesNotExist(); back(english)
-            enter("browser-preview"); tag("device-tools-heading").assertDoesNotExist(); back(english)
+            tag("node-row-browser-preview").assertDoesNotExist()
         }
         // Exercise the system clipboard/Back last, so the Android clipboard overlay cannot cover matrix screenshots.
         enter("demo-mac"); signIn(); waitTag("device-tool-code")

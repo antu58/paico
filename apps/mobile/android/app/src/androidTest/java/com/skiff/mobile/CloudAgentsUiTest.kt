@@ -18,6 +18,72 @@ class CloudAgentsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun switchLight() = switchAgent(Appearance.light)
+    @Test fun switchDark() = switchAgent(Appearance.dark)
+
+    private fun switchAgent(theme: Appearance) {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        fun tag(id: String) = compose.onNodeWithTag("cloud-$id")
+        fun choose(role: String, name: String) {
+            tag("$role-engine").performClick()
+            compose.onNode(hasText(name) and hasAnyAncestor(isPopup()), useUnmergedTree = true).performClick()
+        }
+        fun shot(state: String) {
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
+            captureUxScreenshot("android-${theme.name}-$state")
+        }
+        val save = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val fail = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val preview = PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed)
+        var writes = 0
+        preview.beforeCloudSave = {
+            when (++writes) {
+                1 -> save.await()
+                2 -> { fail.await(); throw java.io.IOException() }
+            }
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.changeLanguage(Language.zh)
+            model.changeAppearance(theme)
+            model.enterPreview(preview)
+        }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Me }
+        compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
+        compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-chat-model").fetchSemanticsNodes().isNotEmpty() }
+        tag("exec-thinking").performScrollTo()
+        val fields = listOf("chat-engine", "chat-model", "chat-thinking")
+        fun heights() = fields.map { tag(it).fetchSemanticsNode().size.height }
+        val baseline = heights()
+        tag("chat-model").assertTextContains("Swift")
+        shot("before")
+        choose("chat", "Claude Code")
+        tag("chat-engine").assertTextContains("Claude Code")
+        fields.forEach { tag(it).assertIsNotEnabled() }
+        fields.drop(1).forEach { tag(it).assertTextContains("加载中…") }
+        compose.onNodeWithText("Swift").assertDoesNotExist()
+        tag("exec-model").assertIsEnabled().assertTextContains("Pro")
+        assertEquals(baseline, heights())
+        shot("loading")
+        save.complete(Unit)
+        compose.waitUntil(8_000) { model.workspace.cloudSetup?.chat?.engine == "claude" }
+        tag("chat-model").assertIsEnabled().assertTextContains("Sonnet")
+        tag("chat-thinking").assertIsEnabled().assertTextContains("低")
+        assertEquals(baseline, heights())
+        shot("ready")
+        choose("chat", "Codex")
+        tag("chat-model").assertTextContains("加载中…")
+        fail.complete(Unit)
+        compose.waitUntil(8_000) { compose.onAllNodesWithText("模型保存失败，请重试。").fetchSemanticsNodes().isNotEmpty() }
+        tag("chat-engine").assertIsEnabled().assertTextContains("Claude Code")
+        tag("chat-model").assertIsEnabled().assertTextContains("Sonnet")
+        tag("chat-thinking").assertIsEnabled().assertTextContains("低")
+        shot("rollback")
+        assertEquals(2, writes)
+    }
+
     @Test fun addCopilotToManagedCloudWithoutChangingChatOrDeviceDefault() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         fun tag(id: String) = compose.onNodeWithTag(id)
@@ -30,8 +96,8 @@ class CloudAgentsUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         val chat = model.workspace.cloudSetup?.chat
         val worker = model.workspace.nodes.single { it.isCloud }.default_worker_engine
-        compose.runOnIdle { model.page = Page.Nodes }
-        tag("node-row-cloud").performScrollTo().performClick()
+        compose.runOnIdle { model.page = Page.Me }
+        tag("pai-engine").performScrollTo().performClick()
         compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-add-agent").fetchSemanticsNodes().isNotEmpty() }
         tag("cloud-add-agent").performScrollTo().performClick()
         tag("cloud-engine-copilot").performScrollTo().performClick()
@@ -42,7 +108,7 @@ class CloudAgentsUiTest {
         tag("cloud-exec-engine").performScrollTo().performClick()
         compose.onNode(hasText("GitHub Copilot CLI") and hasAnyAncestor(isPopup()), useUnmergedTree = true).performClick()
         compose.waitUntil(8_000) { model.workspace.cloudSetup?.exec == CloudSelection("copilot", "auto", "") }
-        tag("cloud-exec-thinking").assertDoesNotExist()
+        tag("cloud-exec-thinking").assertIsNotEnabled()
         tag("cloud-chat-thinking").assertExists()
         assertEquals(chat, model.workspace.cloudSetup?.chat)
         assertEquals(worker, model.workspace.nodes.single { it.isCloud }.default_worker_engine)
@@ -56,7 +122,7 @@ class CloudAgentsUiTest {
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.enterPreviewIfSignedOut(model)
         compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.page = Page.Nodes }
+        compose.runOnIdle { model.page = Page.Me }
         fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
         fun text(value: String) = compose.onNodeWithText(value)
         fun option(value: String) = compose.onNode(hasText(value) and hasAnyAncestor(isPopup()), useUnmergedTree = true)
@@ -76,9 +142,8 @@ class CloudAgentsUiTest {
         val quota = "agent-quota-cloud-agy"
         val popup = "quota-details-cloud-agy"
         val groups = listOf("Gemini Models", "Claude and GPT models")
-        tag("node-row-cloud").performScrollTo().performClick()
-        val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
-        if (wide) tag("node-row-cloud").assertIsDisplayed() else tag("node-row-cloud").assertDoesNotExist()
+        tag("pai-engine").performScrollTo().performClick()
+        tag("pai-engine").assertDoesNotExist()
 
         for (lang in listOf(Language.zh, Language.en)) for (theme in listOf(Appearance.light, Appearance.dark)) {
             val english = lang == Language.en
@@ -92,7 +157,7 @@ class CloudAgentsUiTest {
             tag(card).performScrollTo().assertIsDisplayed()
             tag("agent-card-cloud-codex").assertIsDisplayed()
             tag("manage-agents").assertDoesNotExist()
-            tag("node-more-menu").assertIsDisplayed()
+            tag("node-more-menu").assertDoesNotExist()
             singleLine(tag("agent-name-cloud-agy"))
             val defaultWorker = t("默认执行", "Default")
             val shared = t("共享额度", "Shared quota")
@@ -182,7 +247,7 @@ class CloudAgentsUiTest {
             option("gemini-3").assertDoesNotExist()
             option("claude-sonnet-4.6").assertDoesNotExist()
             option("codex/standard").performClick()
-            text(t("取消", "Cancel")).performClick()
+            compose.onNodeWithContentDescription(t("取消", "Cancel")).performClick()
             openMenu("cloud-codex")
             text(setDefault).performClick()
             compose.waitUntil(10_000) { !model.busy && cloud().default_worker_engine == "codex" }

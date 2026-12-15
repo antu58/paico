@@ -29,6 +29,17 @@ internal enum class TransferProblem(val zh: String, val en: String) {
     fun text(english: Boolean) = if (english) en else zh
 }
 
+internal fun transferFailureMessage(reason: String, english: Boolean): String {
+    if (reason in listOf("connection_failed", "Direct connection failed. Check both networks and retry.",
+            "Direct connection failed. Check both network connections and try again.",
+            "点对点直连失败，请检查双方网络环境后重试", "点对点连接失败，请检查双方网络后重试。"))
+        return if (english) "Direct connection failed. Check both networks and retry." else "点对点连接失败，请检查双方网络后重试。"
+    TransferProblem.entries.firstOrNull { reason == it.zh || reason == it.en }?.let { return it.text(english) }
+    if (reason == "Direct connection timed out.") return TransferProblem.HandshakeTimeout.text(english)
+    if (reason.isNotBlank() && english != reason.any { it in '一'..'鿿' }) return reason
+    return TransferProblem.Failed.text(english)
+}
+
 internal class TransferException(val problem: TransferProblem, cause: Throwable? = null) : Exception(problem.en, cause)
 
 internal fun transferProblem(error: Throwable, connecting: Boolean): TransferProblem = when (error) {
@@ -47,7 +58,7 @@ internal fun transferProblem(error: Throwable, connecting: Boolean): TransferPro
 
 internal data class TransferIssue(val nodeId: String, val fileName: String, val problem: TransferProblem,
                                   val remoteReason: String? = null, val transferId: String? = null) {
-    fun reason(english: Boolean) = remoteReason?.takeIf(String::isNotBlank) ?: problem.text(english)
+    fun reason(english: Boolean) = remoteReason?.takeIf(String::isNotBlank)?.let { transferFailureMessage(it, english) } ?: problem.text(english)
 }
 
 internal fun List<TransferIssue>.replacing(issue: TransferIssue) = filterNot { it.nodeId == issue.nodeId } + issue

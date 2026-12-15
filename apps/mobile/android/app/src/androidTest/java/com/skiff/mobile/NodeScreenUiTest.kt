@@ -19,6 +19,65 @@ class NodeScreenUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun paiEngineNavigation() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val preview = PreviewEndpoint(false, cloudMode = CloudPreviewMode.Managed)
+        val empty = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fixture = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                val result = preview.request(path, method, body)
+                if (path == "/api/me") result.asJsonObject.getAsJsonObject("cloud_storage").apply {
+                    val quota = 10L * 1024 * 1024 * 1024
+                    addProperty("quota_bytes", quota)
+                    addProperty("free_bytes", quota - get("used_bytes").asLong)
+                }
+                if (path == "/api/v1/workspace" && empty.get()) result.asJsonObject.apply {
+                    val nodes = getAsJsonArray("nodes")
+                    add("nodes", com.google.gson.JsonArray().apply {
+                        nodes.filter { it.asJsonObject.str("node_id") == "cloud" }.forEach { add(it) }
+                    })
+                }
+                return result
+            }
+        }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(fixture) }
+        compose.waitUntil(10_000) { model.preview && model.workspace.cloudSetup != null && !model.busy }
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        fun shot(theme: Appearance, page: String) {
+            compose.waitForIdle()
+            captureUxScreenshot("pai-engine-${theme.name}-$page")
+        }
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme); model.page = Page.Nodes }
+            tag("node-row-demo-mac").assertIsDisplayed()
+            tag("node-row-cloud").assertDoesNotExist()
+            tag("node-row-browser-preview").assertDoesNotExist()
+            shot(theme, "devices")
+            compose.runOnIdle { model.page = Page.Me }
+            tag("pai-engine").assertIsDisplayed()
+            shot(theme, "me")
+            tag("upload-target-picker").performScrollTo().assertTextContains("个人云空间")
+            shot(theme, "preferences")
+            tag("pai-engine").performScrollTo().performClick()
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("cloud-add-agent").fetchSemanticsNodes().isNotEmpty() }
+            tag("storage-breakdown").assertIsDisplayed()
+            shot(theme, "engine")
+            tag("cloud-add-agent").performScrollTo()
+            tag("cloud-refresh-codex").performScrollTo()
+            shot(theme, "models")
+            compose.onNodeWithContentDescription("返回").performClick()
+        }
+        empty.set(true)
+        compose.runOnIdle { model.page = Page.Nodes; model.refresh() }
+        compose.waitUntil(10_000) { !model.busy && model.workspace.nodes.none { it.isPhysical } }
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            tag("node-empty-content").assertIsDisplayed()
+            shot(theme, "empty")
+        }
+    }
+
     @Test fun deviceListHasOnlyNotifications() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -30,7 +89,8 @@ class NodeScreenUiTest {
                 model.changeAppearance(theme)
                 model.page = Page.Nodes
             }
-            compose.onNodeWithTag("node-row-cloud").assertIsDisplayed()
+            compose.onNodeWithTag("node-row-cloud").assertDoesNotExist()
+            compose.onNodeWithTag("node-row-demo-mac").assertIsDisplayed()
             compose.onNodeWithTag("notification-bell").assertIsDisplayed()
             compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
             for (name in listOf("筛选", "过滤", "搜索", "刷新", "Filter", "Search", "Refresh")) {
@@ -82,7 +142,8 @@ class NodeScreenUiTest {
         for ((language, appearance) in listOf(Language.en to Appearance.dark, Language.zh to Appearance.light)) {
             val english = language == Language.en
             compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance); model.page = Page.Nodes }
-            compose.onNodeWithTag("node-row-cloud").performScrollTo().performClick()
+            compose.runOnIdle { model.page = Page.Me }
+            compose.onNodeWithTag("pai-engine").performScrollTo().performClick()
             compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
             compose.onNodeWithText(if (english) "Pais " else "派派 ", substring = true).assertIsDisplayed()
             compose.onNodeWithText(if (english) "Tasks " else "任务 ", substring = true).assertIsDisplayed()
@@ -104,9 +165,10 @@ class NodeScreenUiTest {
         for ((lang,theme) in listOf(Language.en to Appearance.dark, Language.zh to Appearance.light)) {
             val en = lang == Language.en
             compose.runOnIdle { model.changeLanguage(lang); model.changeAppearance(theme); model.page = Page.Nodes }
-            compose.onNodeWithTag("node-row-cloud").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("node-row-cloud").assertDoesNotExist()
             captureUxScreenshot("stage3-${theme.name}-nodes")
-            compose.onNodeWithTag("node-row-cloud").performClick()
+            compose.runOnIdle { model.page = Page.Me }
+            compose.onNodeWithTag("pai-engine").performClick()
             compose.onNodeWithTag("storage-breakdown").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Pais " else "派派 ", substring = true).assertIsDisplayed()
             compose.onNodeWithText(if (en) "Tasks " else "任务 ", substring = true).assertIsDisplayed()
@@ -137,26 +199,21 @@ class NodeScreenUiTest {
         compose.enterPreviewIfSignedOut(model)
         compose.waitUntil(5_000) { model.signedIn && model.preview && !model.busy }
         compose.runOnIdle { model.page = Page.Nodes }
-        compose.onNodeWithText("Cloud Computer").assertIsDisplayed()
+        compose.onNodeWithText("Pai Engine").assertDoesNotExist()
         compose.onNodeWithText("My Devices").assertDoesNotExist()
-        compose.onNodeWithText("Safari · iPad").assertIsDisplayed()
+        compose.onNodeWithText("Safari · iPad").assertDoesNotExist()
         compose.onNodeWithText("Online").assertDoesNotExist()
         compose.onNodeWithText("Offline").assertDoesNotExist()
-        compose.onNodeWithText("Cloud Computer").performClick()
+        compose.runOnIdle { model.page = Page.Me }
+        compose.onNodeWithTag("pai-engine").performClick()
         compose.onNode(hasTestTag("storage-breakdown") and
             hasAnyAncestor(hasTestTag("resource-detail-pane"))).assertIsDisplayed()
         compose.onNodeWithText("CPU", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Delete device").assertDoesNotExist()
-        compose.onNodeWithTag("node-more-menu").assertIsDisplayed()
-        compose.onNodeWithTag("manage-agents").assertDoesNotExist()
-        backToList()
-        compose.onNodeWithText("Safari · iPad").performClick()
-        compose.onNodeWithText("Device online").assertIsDisplayed()
-        compose.onNodeWithText("Capabilities").assertDoesNotExist()
-        compose.onNodeWithText("Delete device").assertDoesNotExist()
         compose.onNodeWithTag("node-more-menu").assertDoesNotExist()
         compose.onNodeWithTag("manage-agents").assertDoesNotExist()
-        backToList()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.runOnIdle { model.page = Page.Nodes }
         compose.onNodeWithText("Linux").performClick()
         compose.onNodeWithText("Device offline").assertIsDisplayed()
         compose.onNodeWithText("CPU", substring = true).assertDoesNotExist()
@@ -277,12 +334,7 @@ class NodeScreenUiTest {
             text("CPU 85%").assertDoesNotExist()
             shot("offline")
             back(english)
-            select("browser-preview")
-            text("iPadOS · Safari").assertIsDisplayed()
-            text(t("设备在线", "Device online")).assertIsDisplayed()
-            text(t("设备能力", "Capabilities")).assertDoesNotExist()
-            shot("browser")
-            back(english)
+            tag("node-row-browser-preview").assertDoesNotExist()
             select("demo-ios")
             text("iOS 18.4").assertIsDisplayed()
             shot("ios")
