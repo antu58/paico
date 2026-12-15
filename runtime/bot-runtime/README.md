@@ -83,9 +83,9 @@ Compose 为 Runtime 和云节点挂载同一 `user-cli-homes` 卷。默认 `SKIF
 
 Core 使用内部 Bearer 调用 `/internal/user-cli` 下的 `POST /probe`、`POST /login/start`、`GET /login/{session_id}`、`POST /login/{session_id}/callback`、`POST /login/{session_id}/cancel`、`DELETE /accounts/{user_id}/{engine}`。所有请求体含主人 `user_id`，包括 GET/DELETE；禁止公开反代。会话有效五分钟、同人同引擎互斥；先在兄弟暂存目录完成授权，成功才替换。仅向登录页返回官方授权信息，不记录链接、设备码、回调或原始诊断。详见[对接契约](../../docs/okf/services/云端模型与受控登录.md)。
 
-`auth_kind=cli_login` 的对话仅从 `<root>/<user_id>/<engine>/` 复制该用户对应的认证文件，在临时 HOME 运行；不使用平台密钥。云节点从同一卷单独复制。能力快照按目录和凭据摘要隔离，最长缓存 60 秒。引擎版本需支持上述非交互接口和文件登录态；没有可用目录时不允许提交偏好，授权过期后重新登录。
+`auth_kind=cli_login` 的对话仅从 `<root>/<user_id>/<engine>/` 复制该用户对应的认证文件，在临时 HOME 运行；不使用平台密钥。云节点从同一卷单独复制。普通 `/probe` 读取本地凭据文件与能力缓存，不启动 CLI；指定 `engine` 才实时刷新该引擎。保存偏好传 `validate:"true"`，如执行引擎不同另传 `exec_engine`。能力缓存按账号、目录、凭据摘要和安装版本隔离，登录探测可复用 60 秒，模型目录绝对期限 30 分钟。对话不调用实时发现，目录冷启动不阻止执行。引擎版本需支持上述非交互接口和文件登录态；没有可用目录时不允许提交偏好，授权过期后重新登录。
 
-Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。每次通过 `login --status` 核验统一登录，探测刷新凭据后重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
+Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `antigravity-oauth-token-unified` 和零字节的 `antigravity-oauth-token-unified-session`。只复制验证过的文件，不补造标记；仍兼容旧版凭据。登录或显式探测时可经 `login --status` 核验统一登录，若凭据轮换则重新核验，派发前复查账号和凭据摘要。登录材料缺失或出现交互授权等待时，返回 `cli_auth_required`，不记录授权链接或原始输出。
 
 ## 服务器对话引擎
 

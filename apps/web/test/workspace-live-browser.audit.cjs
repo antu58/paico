@@ -105,6 +105,13 @@ async function pageFor(browser,origin,options,token){
   },{options,token});
   await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  if(process.env.SKIFF_QA_OUTBOX_ONLY){
+    page.on('response',r=>{if(r.status()>=400)errors.push(String(r.status())+" "+new URL(r.url()).pathname);});
+    page.on('console',m=>{
+      // Only the intentionally disconnected first POST may fail.
+      if(m.type()==='error'&&!m.text().includes('ERR_INTERNET_DISCONNECTED'))errors.push(m.text());
+    });
+  }
   await page.goto(origin);await page.locator('[data-auth-state=signed-in]').waitFor();
   await page.locator('.bot-workspace[data-session-id=chat-live]').waitFor();
   return {context,page,options,errors};
@@ -169,6 +176,56 @@ async function audit(browser,origin,variants){
   }finally{await Promise.all([a.context.close(),b.context.close()]);await eventually(()=>clients.size===0);}
 }
 
+async function auditOutbox(browser,origin,options){
+  reset();
+  const v=await pageFor(browser,origin,options,'fixture-outbox'),{page}=v;
+  try{
+    const zh=options.lang==='zh';
+    const content=zh?'帮我整理一下今天的会议记录。':"Summarize today's meeting notes.";
+    const attempts=[];
+    let disconnect;
+    await page.route('**/bots/member/chat',async route=>{
+      const data=route.request().postDataJSON();
+      attempts.push(data);
+      if(attempts.length===1){
+        await new Promise(resolve=>{disconnect=resolve;});
+        return route.abort('internetdisconnected');
+      }
+      const message={id:'receipt',role:'user',client_message_id:data.client_message_id,content:data.message,created_at:stamp(),status:'sent'};
+      updateSession({messages:[message],last_message_at:stamp(),last_message_preview:data.message});
+      await route.fulfill({json:{queued:true,session_id:'chat-live',message_id:message.id,session:state.sessions[0],message}});
+    });
+    const capture=async stage=>{
+      assert.equal(await page.locator('.user-message').count(),1);
+      assert.equal(await page.locator('.composer textarea').inputValue(),'');
+      assert.equal(await page.locator('.user-message .markdown').innerText(),content);
+      assert.ok(await page.locator('.user-bubble').evaluate(el=>{
+        const rect=el.getBoundingClientRect();
+        return rect.left>=0&&rect.right<=innerWidth&&rect.bottom<=document.querySelector('.composer').getBoundingClientRect().top;
+      }));
+      await page.screenshot({path:join(out,options.name+'-'+stage+'.png'),animations:'disabled'});
+    };
+    await page.locator('.composer textarea').fill(content);
+    await page.locator('.send-button').click();
+    await eventually(()=>!!disconnect);
+    await page.locator('[data-local-send=sending]').waitFor();
+    await capture('sending');
+    disconnect();
+    await page.locator('[data-local-send=failed]').waitFor();
+    assert.equal(await page.locator('.send-feedback button').count(),2);
+    await capture('failed');
+    await page.getByRole('button',{name:zh?'重试':'Retry',exact:true}).click();
+    await page.locator('#message-receipt').waitFor();
+    await eventually(()=>reads.some(r=>r.fields?.includes('sessions')));
+    await page.mouse.move(0,0);
+    await capture('confirmed');
+    assert.equal(attempts.length,2);
+    assert.match(attempts[0].client_message_id,/^[0-9a-f]{32}$/);
+    assert.deepEqual(attempts[1],attempts[0]);
+    assert.deepEqual(v.errors,[]);
+    console.log(options.name,'sending, disconnected, same-key retry + SSE, one confirmed row PASS');
+  }finally{await v.context.close();await eventually(()=>clients.size===0);}
+}
 async function auditLazyChat(browser,origin,options){
   reset();
   const v=await pageFor(browser,origin,options,'fixture-lazy'),page=v.page;
@@ -194,8 +251,9 @@ async function auditLazyChat(browser,origin,options){
     await page.screenshot({path:join(out,options.name+'-lazy-promoted.png'),animations:'disabled'});
     await input.fill('Follow-up on real ID');await page.locator('.send-button').click();
     await eventually(()=>!!followupRequest);assert.equal(followupRequest.session_id,id);
-    await eventually(async()=>await input.inputValue()==='Follow-up on real ID');
-    await page.locator('.send-button').click();await page.locator('[data-message-id=followup-1]').waitFor();
+    await page.locator('[data-local-send=failed]').waitFor();
+    assert.equal(await input.inputValue(),'');
+    await page.locator('.send-feedback button').first().click();await page.locator('[data-message-id=followup-1]').waitFor();
     await input.fill('Follow-up on real ID');await page.locator('.send-button').click();
     await page.locator('[data-message-id=followup-2]').waitFor();assert.equal(receipts.size,2);
     assert.equal(followupKeys[0],followupKeys[1]);assert.notEqual(followupKeys[1],followupKeys[2]);
@@ -268,6 +326,14 @@ async function auditProjectTasks(browser, origin) {
   try{
     await eventually(async()=>{try{return (await fetch(origin)).ok;}catch{return false;}});
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+    if(process.env.SKIFF_QA_OUTBOX_ONLY){
+      for(const variant of [
+        {name:'desktop-dark',width:1240,theme:'dark',lang:'zh',desktop:true},
+        {name:'mobile-light',width:390,theme:'light',lang:'zh'},
+        {name:'mobile-dark',width:360,theme:'dark',lang:'en'},
+      ])await auditOutbox(browser,origin,variant);
+      return;
+    }
     if(process.env.SKIFF_QA_PROJECT_ONLY){await auditProjectTasks(browser,origin);return;}
     if(!process.env.SKIFF_QA_DRAFT_ONLY){
     await audit(browser,origin,[{name:'web-wide-light-zh',width:1440,theme:'light',lang:'zh'},{name:'web-mobile-dark-en',width:390,theme:'dark',lang:'en'}]);

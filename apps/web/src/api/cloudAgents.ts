@@ -57,7 +57,7 @@ export type SaveCloudPreferences = {
   complete_onboarding?: boolean;
 };
 export interface CloudAgentsApi {
-  listCloudAgents(signal?: AbortSignal): Promise<CloudCatalog>;
+  listCloudAgents(signal?: AbortSignal, engine?: CloudEngine): Promise<CloudCatalog>;
   startCloudLogin(engine: CloudEngine): Promise<CloudLoginSession>;
   getCloudLogin(id: string, signal?: AbortSignal): Promise<CloudLoginSession>;
   submitCloudLogin(id: string, callback: string, signal?: AbortSignal): Promise<CloudLoginSession>;

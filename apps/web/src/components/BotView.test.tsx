@@ -67,7 +67,7 @@ it("keeps pure worker cards compact, renders mixed historical messages and retai
   const markup = renderToStaticMarkup(<BotView
     state={state} bot={bot} session={session} sessions={[session]}
     selectSession={noop} newSession={noop} closeSession={noop} mutate={ok}
-    cancelWorker={ok} cancelCollaboration={ok} send={ok} chatOperation={ok}
+    cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} discardLocal={ok} chatOperation={ok}
     attachmentApi={api} attachmentDrafts={[]} draftSessionIds={[]} uploadFiles={async()=>{}} removeAttachment={noop}
     attachmentError={noop} openList={noop} openNode={noop} openProject={noop} openGroup={noop}
     panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}

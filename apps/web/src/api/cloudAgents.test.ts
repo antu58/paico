@@ -47,6 +47,7 @@ it("sends all seven owner requests with exact methods, bodies and no-store handl
   const api = createRemoteApi("");
   const agents = "/api/v1/cloud/agents", login = `${agents}/login/${id}`;
   expect(await api.listCloudAgents()).toEqual(catalog);
+  expect(await api.listCloudAgents(undefined,"codex")).toEqual(catalog);
   expect(await api.startCloudLogin("codex")).toEqual(session);
   await api.getCloudLogin(id);
   await api.submitCloudLogin(id,"synthetic-code");
@@ -55,7 +56,7 @@ it("sends all seven owner requests with exact methods, bodies and no-store handl
   await api.deleteCloudAgent("codex");
   await api.deleteCloudAgent("codex",true);
   expect(requests).toEqual([
-    ["GET",agents,undefined],["POST",`${agents}/codex/login/start`,undefined],["GET",login,undefined],
+    ["GET",agents,undefined],["GET",`${agents}?engine=codex`,undefined],["POST",`${agents}/codex/login/start`,undefined],["GET",login,undefined],
     ["POST",`${login}/callback`,{callback:"synthetic-code"}],["POST",`${login}/cancel`,undefined],
     ["PATCH","/api/v1/cloud/preferences",preferences],["DELETE",`${agents}/codex`,undefined],["DELETE",`${agents}/codex?confirm=true`,undefined],
   ]);

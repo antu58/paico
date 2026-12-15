@@ -137,19 +137,19 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	if calls.Load() != 2 || notifications() != before+1 {
 		t.Fatal("unchanged summary notified")
 	}
-	// A hot summary cannot authorize settings, admission, chat or execution.
+	// Settings require runtime validation. Dispatch only needs saved preferences.
 	unavailable.Store(true)
 	callPlatform(t, a, "GET", "/api/v1/cloud/agents", "listUserCloudAgents", "", false, 503)
 	body := string(mustJSON(map[string]any{"chat": d, "exec": d, "complete_onboarding": true}))
 	callPlatform(t, a, "PATCH", "/api/v1/cloud/preferences", "updateCloudPreferences", body, false, 503)
-	if _, ok := a.cloudPreference(ctx, a.db, user); ok || calls.Load() != 5 {
-		t.Fatal("live validation was bypassed")
+	if _, ok := a.cloudPreference(ctx, a.db, user); !ok || calls.Load() != 4 {
+		t.Fatal("dispatch probed or settings skipped validation")
 	}
 	expire()
 	read("GET", delta, "workspaceDelta", "")
 	queueEventually(t, idle)
 	read("GET", delta, "workspaceDelta", "")
-	if calls.Load() != 6 || notifications() != before+1 {
+	if calls.Load() != 5 || notifications() != before+1 {
 		t.Fatal("probe outage caused retries or a spurious logout")
 	}
 	unavailable.Store(false)
@@ -158,7 +158,7 @@ func TestWorkspaceCLINonblocking(t *testing.T) {
 	read("GET", delta, "workspaceDelta", "")
 	queueEventually(t, idle)
 	read("GET", delta, "workspaceDelta", "")
-	if calls.Load() != 7 || notifications() != before+1 {
+	if calls.Load() != 6 || notifications() != before+1 {
 		t.Fatal("partial catalog was interpreted as a logout")
 	}
 }

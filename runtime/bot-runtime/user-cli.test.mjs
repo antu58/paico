@@ -64,6 +64,39 @@ async function setup(t,ttl){
  return {env,call,start,status,completed,manager};
 }
 
+test("ordinary personal catalog uses files only; one refresh never starts siblings",async t=>{
+ const {env,call}=await setup(t);
+ const marker=join(env.CLOUD_AGENTS_DIR,"calls");
+ for(const engine of ["codex","agy","claude","zcode","kimi","cursor-agent","copilot","gemini"]){
+   await writeFile(join(env.CLOUD_AGENTS_DIR,"bin",engine),`#!${process.execPath}
+   require("fs").appendFileSync(${JSON.stringify(marker)},${JSON.stringify(engine)}+"\\n");
+   console.log("fixture 1.0.0");`,{mode:0o700});
+ }
+ const codex=(await userLocation(alice,"codex",env)).home;
+ await mkdir(join(codex,".codex"));
+ await writeFile(join(codex,".codex/auth.json"),JSON.stringify({tokens:{access_token:"fixture"}}));
+ await writeFile(join(codex,".codex/models_cache.json"),JSON.stringify({models:["mini"]}));
+ const agy=(await userLocation(alice,"agy",env)).home;
+ await mkdir(join(agy,".gemini/antigravity-cli"),{recursive:true});
+ const main=join(agy,".gemini/antigravity-cli/antigravity-oauth-token-unified");
+ await writeFile(main,"fixture");
+ const status=()=>call("POST","/probe");
+ assert.equal((await status()).logged_in_count,1);
+ await writeFile(main+"-session","");
+ const start=performance.now(),view=await status();
+ assert.equal(view.logged_in_count,2);
+ assert.ok(performance.now()-start<200);
+ assert.equal(view.available_engines.length,8);
+ await writeFile(main+"-session","invalid");
+ assert.equal((await status()).logged_in_count,1);
+ await assert.rejects(readFile(marker),{code:"ENOENT"});
+ await assert.rejects(call("POST","/probe",{engine:"bad"}),{status:400});
+ await call("POST","/probe",{engine:"codex"});
+ assert.equal(await readFile(marker,"utf8"),"codex\n");
+ await rm(join(codex,".codex/auth.json"));
+ assert.equal((await status()).logged_in_count,0);
+ assert.equal(await readFile(marker,"utf8"),"codex\n");
+});
 test("isolated device login, exact capabilities, no diagnostic disclosure, delete scope",async t=>{
  const {env,start,call,completed}=await setup(t);
  Object.assign(env,{HTTP_PROXY:"",https_proxy:" \t",HTTPS_PROXY:"http://proxy.invalid",all_proxy:"bad\nproxy",NO_PROXY:"skiff-server"});
@@ -207,7 +240,7 @@ test("Agy rechecks status but reuses only the current owner's versioned models",
  await writeFile(join(home,"version"),"1.6.0");
  assert.equal((await scan()).agent.recommended_chat.model,"gemini-5-flash");
  assert.equal(await scans(),"mm");
- await call("POST","/probe",{refresh:true});
+ await call("POST","/probe",{engine:"agy"});
  assert.equal(await scans(),"mmm");
  await rm(join(home,"alternate-store"));
  assert.equal((await scan()).agent.logged_in,false);

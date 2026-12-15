@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -24,7 +25,9 @@ const (
 	modelEmpty          modelFailure = "empty_reply"
 	runtimeUnavailable  modelFailure = "runtime_unavailable"
 	cliAuthRequired     modelFailure = "cli_auth_required"
-	cliAuthRequiredCode              = "CLI_AUTH_REQUIRED"
+	cliNotFound         modelFailure = "cli_not_found"
+	cliModelUnavailable modelFailure = "cli_model_unavailable"
+	cliQuotaExhausted   modelFailure = "cli_quota_exhausted"
 	modelRejected       modelFailure = "model_rejected"
 	modelQuota          modelFailure = "quota_exceeded"
 )
@@ -35,7 +38,7 @@ func runtimeFailure(status int, body []byte) modelFailure {
 	switch e.Code {
 	case approvalExpiredCode, approvalExpired:
 		return approvalExpired
-	case cliAuthRequired, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
+	case cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted, storageBusy, storageUnavailable, modelTimeout, modelEmpty:
 		return e.Code
 	case "chat_canceled", "chat_engine_unavailable", "chat_session_unrecoverable", sessionUnavailable:
 		return sessionUnavailable
@@ -69,6 +72,14 @@ func failureClass(err error) modelFailure {
 		return modelRejected
 	}
 }
+func (f modelFailure) cliCode() string {
+	switch f {
+	case cliAuthRequired, cliNotFound, cliModelUnavailable, cliQuotaExhausted:
+		return strings.ToUpper(string(f))
+	}
+	return ""
+}
+
 func (f modelFailure) retryable() bool {
 	switch f {
 	case modelTimeout, storageBusy, storageUnavailable, modelEmpty, runtimeUnavailable:
@@ -79,7 +90,13 @@ func (f modelFailure) retryable() bool {
 func (f modelFailure) reason() string {
 	switch f {
 	case cliAuthRequired:
-		return "云端 Agy 登录已失效或未就绪，请重新登录后再试"
+		return "云端智能体登录已失效或未就绪，请重新登录后再试"
+	case cliNotFound:
+		return "云端智能体未安装或无法启动，请切换智能体或联系管理员"
+	case cliModelUnavailable:
+		return "当前模型不可用，请在云端模型设置中切换模型"
+	case cliQuotaExhausted:
+		return "当前模型额度不足，请检查账号额度或切换模型"
 	case approvalExpired:
 		return "审批已超时，请重新发起。"
 	case modelTimeout:

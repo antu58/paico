@@ -43,6 +43,7 @@ type app struct {
 	root, issuer, gatewayIP, runtimeURL, runtimeSecret string
 	nodesMu, callsMu                                   sync.Mutex
 	fileLocks, reportLocks, toolLocks                  accountLocks
+	cliSettingsLocks                                   accountLocks
 	measureFiles                                       func(context.Context, string) (int64, error)
 	preferences                                        preferenceQueue
 	nodes                                              map[string]*nodeConn
@@ -512,6 +513,8 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/me/avatar", "deleteUserAvatar", a.deleteUserAvatar)
 	add("GET", base+"/users/{userId}/avatar/{sha256}", "readUserAvatar", a.userAvatarContent)
 	add("HEAD", base+"/users/{userId}/avatar/{sha256}", "headUserAvatar", a.userAvatarContent)
+	add("GET", base+"/cloud-agents", "getCloudAgents", a.userCloudAPI)
+	add("PATCH", base+"/cloud-agents", "patchCloudAgents", a.userCloudAPI)
 	add("GET", base+"/cloud/agents", "listUserCloudAgents", a.userCloudAPI)
 	add("POST", base+"/cloud/agents/{engine}/login/start", "startCloudLogin", a.userCloudAPI)
 	add("GET", base+"/cloud/agents/login/{session_id}", "getCloudLogin", a.userCloudAPI)

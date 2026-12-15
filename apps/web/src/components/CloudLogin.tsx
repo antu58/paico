@@ -56,6 +56,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
   const [copied,setCopied] = useState(false);
   const [error,setError] = useState("");
   const operation = useRef(0);
+  const replacing = useRef(false);
   const pending = useRef<string | undefined>(undefined);
   const submission = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -111,6 +112,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
   }
   async function start(target: CloudEngine) {
     invalidate();
+    replacing.current = installedCloudAgents(catalog).some(a => a.engine === target && a.logged_in);
     const current = operation.current;
     props.current.onActiveChange?.(true);
     setEngine(target); setStarting(true); setSession(undefined); setError(""); setCallback(""); setCopied(false); setSubmitted(false);
@@ -137,7 +139,7 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
   useEffect(() => {
     if (session?.status !== "pending" || pending.current !== session.session_id || submitting || disabled) return;
     // App already refreshes the catalog on foreground and cloud node updates.
-    if (installedCloudAgents(catalog).some(agent => agent.engine === session.engine && agent.logged_in)) {
+    if (!replacing.current && installedCloudAgents(catalog).some(agent => agent.engine === session.engine && agent.logged_in)) {
       accept({...session,status:"completed",agents:catalog});
     }
   }, [catalog,session,submitting,disabled]);
@@ -246,27 +248,25 @@ export function CloudLogin({client,catalog,catalogLoading,catalogError,lang,disa
       </div>
     </section>;
   }
-  const installed = installedCloudAgents(catalog);
-  const rows = mode === "add" ? installed.filter(agent => !agent.logged_in) : installed;
+  const rows = installedCloudAgents(catalog);
   if (catalogError) return <div className="cloud-empty">
     <p role="alert" className="cloud-error">{catalogError}</p>
     <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>
   </div>;
   if (!rows.length) return <div className="cloud-empty">
-    <p role="status">{catalogLoading ? t("正在加载智能体…","Loading agents…") : installed.length
-      ? t("所有可用智能体均已登录。","All available agents are signed in.") : t("云电脑尚未安装智能体。","No agents are installed on Cloud Computer.")}</p>
+    <p role="status">{catalogLoading ? t("正在加载智能体…","Loading agents…") : t("云电脑尚未安装智能体。","No agents are installed on Cloud Computer.")}</p>
     {!catalogLoading && <button type="button" className="secondary" disabled={disabled} onClick={onRefresh}>{t("刷新","Refresh")}</button>}
   </div>;
 
   const login = (agent: CloudAgent) => ({
     disabled: disabled || catalogLoading,
-    "aria-label": t(`登录 ${agent.name}`,`Sign in to ${agent.name}`),
+    "aria-label": agent.logged_in?t(`重新登录 ${agent.name}`,`Sign in to ${agent.name} again`):t(`登录 ${agent.name}`,`Sign in to ${agent.name}`),
     onClick: () => void start(agent.engine),
   });
   if (!onboarding) return <ul className="cloud-agent-list">{rows.map(agent => <li key={agent.engine}>
     <Terminal size={16} aria-hidden="true"/>
     <strong title={agent.name}>{agent.name}</strong>
-    <button type="button" className="secondary" {...login(agent)}>{t("登录","Sign in")}</button>
+    <button type="button" className="secondary" {...login(agent)}>{agent.logged_in?t("重新登录","Sign in again"):t("登录","Sign in")}</button>
   </li>)}</ul>;
 
   return <AgentTiles count={rows.length} lang={lang}>

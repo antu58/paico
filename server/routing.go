@@ -112,8 +112,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 			nodes[idx].Engines = []string{}
 			nodes[idx].DefaultWorkerEngine = nil
 			if a.userManaged() {
-				pref := readCLI(ctx, q, p.UserID)
-				if pref.Completed {
+				if pref, ok := a.cloudPreference(ctx, q, p.UserID); ok {
 					cloud = pref.Exec
 				}
 			} else {
@@ -162,7 +161,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	if selected.ID == "cloud" && a.cloudPolicy.Load() != nil {
 		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}
 		if a.userManaged() {
-			if _, ok := a.cloudPreference(ctx, q, p.UserID); !ok || cloud == nil {
+			if cloud == nil {
 				route.Status = "cloud_agent_setup_required"
 				route.Message = setupRequired
 				return route

@@ -30,7 +30,8 @@ export function mergeSessionDelta(previous:Session[], rows:Session[]|undefined, 
 /** A receipt is durable, but a later SSE transcript always wins. */
 export function mergeChatReceipt(state:Workspace, authoritative:Session, message?:Message):Workspace {
  const existing=state.sessions.find(s=>s.session_id===authoritative.session_id);
- if(existing&&(existing.messages.some(m=>m.message_id===message?.message_id)||
+ if(existing&&(existing.messages.some(m=>m.message_id===message?.message_id||
+   message?.role==="user"&&message.client_message_id&&m.role==="user"&&m.client_message_id===message.client_message_id)||
    Date.parse(existing.updated_at)>Date.parse(authoritative.updated_at)))return state;
  const row={...existing,...authoritative,
    messages:message?[...(existing?.messages??authoritative.messages).filter(m=>m.message_id!==message.message_id),message]:

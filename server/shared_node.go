@@ -99,8 +99,8 @@ func (a *app) admitCloudAgent(w http.ResponseWriter, r *http.Request) {
 		require(err == nil && (kind == "cli_login") == a.userManaged(), 409, "cloud account changed")
 		if a.userManaged() {
 			require(readInput(w, r).str("auth_kind") == "cli_login", 409, setupRequired)
-			v := a.cloudView(ctx, a.db, user)
-			require(!v.Required && v.valid(&d), 409, setupRequired)
+			p, ok := a.cloudPreference(ctx, a.db, user)
+			require(ok && *p.Exec == d, 409, setupRequired)
 			jsonOut(w, 200, struct{}{})
 			return
 		}

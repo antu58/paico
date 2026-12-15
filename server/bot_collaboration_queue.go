@@ -344,7 +344,7 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 				exec(ctx, t, "DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND id=$2", j.User, j.ID)
 				return
 			}
-			if j.Kind != "request" && (j.EngineErr != nil || failureClass(runErr) == cliAuthRequired || j.Attempts+1 >= receiptMaxAttempts) {
+			if j.Kind != "request" && (j.EngineErr != nil || failureClass(runErr).cliCode() != "" || j.Attempts+1 >= receiptMaxAttempts) {
 				// A blocked login, disabled engine or exhausted budget must not
 				// silently lose a result. Commit the fallback and acknowledge
 				// this exact receipt together, never alongside a model reply.

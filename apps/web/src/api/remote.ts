@@ -824,7 +824,7 @@ export function createRemoteApi(base: string): SkiffApi {
     getDeviceToolLogin: (node,id,signal) => request(toolPath(node)+"/login/"+encodeURIComponent(id),"GET",undefined,signal),
     cancelDeviceToolLogin: (node,id) => request(toolPath(node)+"/login/"+encodeURIComponent(id)+"/cancel","POST"),
     logoutDeviceTool: (node,tool) => request(toolPath(node)+"/"+encodeURIComponent(tool),"DELETE"),
-    listCloudAgents: signal => request("/api/v1/cloud/agents","GET",undefined,signal),
+    listCloudAgents: (signal,engine) => request("/api/v1/cloud/agents"+(engine?"?engine="+encodeURIComponent(engine):""),"GET",undefined,signal),
     startCloudLogin: engine => request(`/api/v1/cloud/agents/${encodeURIComponent(engine)}/login/start`,"POST"),
     getCloudLogin: (id,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}`,"GET",undefined,signal),
     submitCloudLogin: (id,callback,signal) => request(`/api/v1/cloud/agents/login/${encodeURIComponent(id)}/callback`,"POST",{callback},signal),
@@ -1000,7 +1000,7 @@ export function createRemoteApi(base: string): SkiffApi {
         client_message_id:req.client_message_id??=chatID(),
         ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:req.dispatch||false}),
         ...(req.delivery==="interrupt"?{delivery:"interrupt"}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
-        ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal);
+        ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal?AbortSignal.any([req.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000));
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       if(typeof result.queued==="boolean"&&result.message&&result.session) {
         const message=mapMessage(result.message),session=mapSession(result.session);

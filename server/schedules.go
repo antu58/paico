@@ -721,7 +721,7 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 			}
 			// A one-off retry cannot renew the login. Preserve the manual
 			// retry action; recurring tasks keep their regular cadence.
-			if failures >= 3 || s.Kind == "once" && category == cliAuthRequired {
+			if failures >= 3 || s.Kind == "once" && category.cliCode() != "" {
 				status = "paused"
 				enabled = false
 				next = nil

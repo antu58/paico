@@ -29,8 +29,6 @@ export type ChatDraft = {
   text: string;
   submitting: boolean;
   clientMessageId?: string;
-  submittedText?: string;
-  firstSubmittedText?: string;
   // The server shell is not a history row. Keep it only as a reservation
   // for uploads (and conventional sends if an upload fails after creation).
   prepared?: Session;
@@ -45,10 +43,9 @@ export function useChatDrafts(accountScope: string | undefined) {
   // Replacing this map invalidates pending send callbacks even on re-login as the same user.
   const texts = useRef(new Map<string, string | symbol>());
   const fileSlots = useRef(new Map<string, FileSlot>());
-  const intents=useRef(new Map<string,{fingerprint:string;key:string}>());
   const scope = useRef(accountScope);
   if(scope.current!==accountScope) {
-    registry.current.clear();intents.current.clear();
+    registry.current.clear();
     texts.current = new Map();
     fileSlots.current = new Map();
     scope.current=accountScope;
@@ -74,14 +71,6 @@ export function useChatDrafts(accountScope: string | undefined) {
       // Device uploads produce a local reference only once the transfer finishes.
       return draft.uploadingFiles || hasDraftContent(draft.text, attachments, fileSlots.current.get(draft.draftSessionId)?.files ?? []);
     },
-    sendIntent(id:string,fingerprint:string){
-      const previous=intents.current.get(id);
-      if(previous?.fingerprint===fingerprint)return previous.key;
-      const key=chatID();intents.current.set(id,{fingerprint,key});return key;
-    },
-    finishIntent(id:string,key:string) {
-      if(intents.current.get(id)?.key===key)intents.current.delete(id);
-    },
     previews() {
       const result = new Map<string, string>();
       function add(id: string, text: string) {
@@ -96,7 +85,6 @@ export function useChatDrafts(accountScope: string | undefined) {
       const entries=texts.current;
       const setText=(value:string)=>{
         if(entries!==texts.current)return;
-        intents.current.delete(id); // Editing starts a new intent, even if the same words are typed again.
         if(value)entries.set(id,value);else entries.delete(id);
         changed();
       };
@@ -157,7 +145,7 @@ export function useChatDrafts(accountScope: string | undefined) {
       fileSlots.current.delete(from);slot.id=to;fileSlots.current.set(to,slot);
     },
     pruneTexts(ids:Set<string>) {
-      for(const id of texts.current.keys())if(!ids.has(id)){texts.current.delete(id);intents.current.delete(id);}
+      for(const id of texts.current.keys())if(!ids.has(id))texts.current.delete(id);
       for(const id of fileSlots.current.keys())if(!ids.has(id)&&!registry.current.has(id))fileSlots.current.delete(id);
     },
     values:()=>[...registry.current.values()],
@@ -173,6 +161,6 @@ export function useChatDrafts(accountScope: string | undefined) {
       registry.current.set(draftSessionId,draft);changed();return draft;
     },
     clearBot(botId:string) {for(const draft of registry.current.values())if(draft.botId===botId)remove(draft);},
-    clear() {texts.current=new Map();fileSlots.current=new Map();registry.current.clear();intents.current.clear();changed();},
+    clear() {texts.current=new Map();fileSlots.current=new Map();registry.current.clear();changed();},
   };
 }

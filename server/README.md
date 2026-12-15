@@ -94,7 +94,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 ## 云端模型与受控登录
 
-开源默认 `user_managed_models=true`（`user_cli`）。工作台全量和增量的 `cloud_setup` 决定是否引导。主人通过 `GET /api/v1/cloud/agents` 读取服务器已安装的 CLI，受控登录后按个人目录一次提交 `PATCH /api/v1/cloud/preferences` 的 `chat`、`exec` 和 `complete_onboarding:true`。未就绪时聊天与云电脑派工返回 409 `CLOUD_AGENT_SETUP_REQUIRED`。删除最后一个登录须显式确认；个人登录不依赖平台开放策略，保留云空间计量与配额。完整路径、字段、状态、错误和跨端同步见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
+开源默认 `user_managed_models=true`（`user_cli`）。工作台全量和增量的 `cloud_setup` 决定是否引导。主人通过 `GET /api/v1/cloud/agents` 读取服务器已安装的 CLI，受控登录后按个人目录一次提交 `PATCH /api/v1/cloud/preferences` 的 `chat`、`exec` 和 `complete_onboarding:true`。普通查询只读登录文件和缓存；`?engine=codex` 等参数只刷新目标引擎，保存只校验所选引擎。也可用 `GET` / `PATCH /api/v1/cloud-agents`。入库和执行不预扫 CLI；未完成引导或任一引擎缺失时聊天与云电脑派工返回 409 `CLOUD_AGENT_SETUP_REQUIRED`。删除最后一个登录须显式确认；个人登录不依赖平台开放策略，保留云空间计量与配额。完整路径、字段、状态、错误和跨端同步见[云端模型与受控登录](../docs/okf/services/云端模型与受控登录.md)。
 
 `SKIFF_CLOUD_AUTH_MODE` 仅初始化未配置的部署，默认 `user_cli`。首次启动指定 `platform_managed` 但模型不可用时保持个人模式；之后以 `platform_settings` 的持久开关和双模型为准。关闭用户自管前须同时有可用的对话、执行目标。统一模式保护正在使用的模型与云端智能体，拒绝切空（409 `PLATFORM_MODEL_REQUIRED`），普通用户无需引导。
 
@@ -111,7 +111,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 - PATCH `/{engine}`：显式 `{enabled:boolean}`；仅已安装且可用的外部引擎可以开放，否则 409 `CLOUD_AGENT_UNAVAILABLE`。
 - DELETE `/{engine}`：不支持删除。
 
-云节点的 `agents` 与 `default_worker_engine` 只投影执行选择，`set_device_defaults` 不能覆盖云模型。排队任务启动前检查模式、任务归属与所选引擎，个人模式再次校验登录和能力。个人电脑配置不受切换影响。
+云节点的 `agents` 与 `default_worker_engine` 只投影执行选择，`set_device_defaults` 不能覆盖云模型。排队任务启动前检查模式、任务归属与所选引擎，个人模式与已保存的执行选择比对。个人电脑配置不受切换影响。
 
 
 <a id="平台默认-bot-对话配置"></a>
@@ -120,7 +120,7 @@ Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BO
 
 运维台 `/operations/#skiff-cloud-agents-panel` 分别设置平台默认对话和执行目标。`platform_settings` 的 `platform_chat_defaults`、`platform_exec_defaults` 均保存 `{engine,model,thinking}`；无配置时须选择已就绪的 CLI。管理员保存后热更新，只有统一模式采用这些配置。
 
-Agy 对话缺少可交付的登录凭据或 CLI 等待交互授权时，Core 将 Runtime 的 `cli_auth_required` 映射为 HTTP 409 `CLI_AUTH_REQUIRED`。原消息记录重新登录提示，不自动重试。
+同步执行时，登录失效、缺少二进制、模型不可用和额度不足分别返回 HTTP 409 `CLI_AUTH_REQUIRED`、`CLI_NOT_FOUND`、`CLI_MODEL_UNAVAILABLE`、`CLI_QUOTA_EXHAUSTED`。已异步入库的消息通过权威投影显示失败原因，不自动重试。
 
 Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core 在当前对应探测目录存在且支持后缀档位时，将存量和提交的 `gemini-4-neon-high` 规范为 `gemini-4-neon` + `high`（显式指定的其他合法档位保持不变）；配置展示、后台目标解析和设备路由均使用规范化值，已有数据无需迁移。精确匹配仍上报原始 ID 的节点按原目录处理；非法模型/档位及权限校验保持独立。
 
@@ -348,7 +348,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；200 BotSession |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，成功响应为 ChatReply；已成功重试返回已有回复，并发 409 |
-| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；空闲且无队列时默认即时生成（兼容 200 `{text,thinking?,session_id,attachments?,messages?,question_card?,execution_route?}`）。忙碌时默认入队，指定 interrupt 则停止旧轮次并优先执行新消息；均返回 202 `{session_id,message_id,queued,session,message}`。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队返回 202；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
+| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,engine?,model?,thinking?}`；个人模式默认入队返回 200 `{session_id,message_id,queued,session,message}`；平台模式带键、懒创建或忙碌入队返回 202 同结构，无键空闲保留同步 200 ChatReply。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、清除监听与待处理回执、终止本会话接单；对外发单只关闭回执订阅，不中断其他会话的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |

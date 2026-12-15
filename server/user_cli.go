@@ -181,13 +181,13 @@ func (e cliEngine) fallback(exec bool) *platformChatDefaults {
 	return &platformChatDefaults{Engine: e.Engine, Model: best.ID}
 }
 
-func (a *app) cliProbe(ctx context.Context, user string) (cliCatalog, bool) {
+func (a *app) cliProbe(ctx context.Context, user string, targets map[string]string) (cliCatalog, bool) {
 	var wire struct {
 		cliCatalog
 		Incomplete []string `json:"incomplete_engines"`
 	}
 	result := cliCatalog{Engines: []cliEngine{}}
-	if a.cliCall(ctx, user, "POST", "/probe", nil, &wire) != 200 || wire.Engines == nil {
+	if a.cliCall(ctx, user, "POST", "/probe", targets, &wire) != 200 || wire.Engines == nil {
 		return result, false
 	}
 	result.incomplete = wire.Incomplete
@@ -239,15 +239,18 @@ func (c cliCatalog) view(p cliPreferences) cloudAgentsView {
 			s.Count++
 		}
 	}
-	s.Required = !p.Completed || !c.valid(p.Chat) || !c.valid(p.Exec)
+	s.Required = !p.configured()
 	return cloudAgentsView{s, c}
 }
-func (a *app) cloudView(ctx context.Context, q querier, user string) cloudAgentsView {
+func (p cliPreferences) configured() bool {
+	return p.Completed && p.Chat != nil && p.Chat.Engine != "" && p.Exec != nil && p.Exec.Engine != ""
+}
+func (a *app) cloudView(ctx context.Context, q querier, user string, targets map[string]string) cloudAgentsView {
 	if !a.userManaged() {
 		return a.platformView()
 	}
 	p := readCLI(ctx, q, user)
-	c, ok := a.cliProbe(ctx, user)
+	c, ok := a.cliProbe(ctx, user, targets)
 	if !ok {
 		fail(503, cliUnavailable)
 	}
@@ -255,11 +258,7 @@ func (a *app) cloudView(ctx context.Context, q querier, user string) cloudAgents
 }
 func (a *app) cloudPreference(ctx context.Context, q querier, user string) (cliPreferences, bool) {
 	p := readCLI(ctx, q, user)
-	if !p.Completed || p.Chat == nil || p.Exec == nil {
-		return p, false
-	}
-	c, ok := a.cliProbe(ctx, user)
-	return p, ok && c.valid(p.Chat) && c.valid(p.Exec)
+	return p, p.configured()
 }
 func (a *app) accountChat(ctx context.Context, q querier, user string) (cloudChatTarget, error) {
 	if !a.userManaged() {
@@ -285,7 +284,12 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	defer a.cloudAgentSyncMu.RUnlock()
 	if r.Method == "GET" && r.PathValue("session_id") == "" {
 		started := time.Now()
-		view := a.cloudView(ctx, a.db, user)
+		var targets map[string]string
+		if engines, ok := r.URL.Query()["engine"]; ok {
+			require(len(engines) == 1 && slices.Contains(cloudExternalEngines, engines[0]), 400, "invalid engine")
+			targets = map[string]string{"engine": engines[0]}
+		}
+		view := a.cloudView(ctx, a.db, user, targets)
 		projected := time.Now()
 		out := &sizedJSONWriter{ResponseWriter: w}
 		jsonOut(out, 200, view)
@@ -305,20 +309,29 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 			Exec     *platformChatDefaults `json:"exec"`
 			Complete bool                  `json:"complete_onboarding"`
 		}
+		var targets map[string]string
 		if r.Method == "PATCH" {
 			readCLIInput(w, r, &body)
+			require(body.Chat != nil && body.Exec != nil && slices.Contains(cloudExternalEngines, body.Chat.Engine) && slices.Contains(cloudExternalEngines, body.Exec.Engine), 400, invalidSelection)
+			targets = map[string]string{"engine": body.Chat.Engine, "validate": "true"}
+			if body.Exec.Engine != body.Chat.Engine {
+				targets["exec_engine"] = body.Exec.Engine
+			}
 		}
+		// A slow target refresh must not hold the database admission lock.
+		defer a.cliSettingsLocks.lock(user)()
+		c, ok := a.cliProbe(ctx, user, targets)
+		require(ok, 503, cliUnavailable)
 		var result cloudAgentsView
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, user)
-			view := a.cloudView(ctx, t, user)
-			p := view.cliPreferences
-			c := view.cliCatalog
+			p := readCLI(ctx, t, user)
 			if r.Method == "PATCH" {
 				require(c.valid(body.Chat) && c.valid(body.Exec), 400, invalidSelection)
 				p.Chat, p.Exec = body.Chat, body.Exec
 				p.Completed = p.Completed || body.Complete
 			} else {
+				view := c.view(p)
 				e := c.engine(engine)
 				require(e != nil && e.LoggedIn, 404, "CLOUD_AGENT_NOT_FOUND: 智能体未登录")
 				require(view.Count > 1 || r.URL.Query().Get("confirm") == "true", 409, "LAST_CLOUD_AGENT_CONFIRM_REQUIRED: 删除后对话与云端执行功能将不可用")
@@ -394,7 +407,7 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Status == "completed" {
 		a.workspaceCLI.invalidate(user)
-		view := a.cloudView(ctx, a.db, user)
+		view := a.cloudView(ctx, a.db, user, nil)
 		s.cloudAgentsView = &view
 		if _, seen := a.completedLogins.LoadOrStore(s.ID, true); !seen {
 			notifyCLI(ctx, a.db, user)

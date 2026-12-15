@@ -1,5 +1,5 @@
 import test from "node:test";
-import {cliDiagnostics,externalPrompt} from "./external-chat.mjs";
+import {cliDiagnostics,cliFailureCode,externalPrompt} from "./external-chat.mjs";
 import {stageExecutable} from "./external-cli.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -30,6 +30,12 @@ const close=server=>new Promise(resolve=>{server.close(resolve);server.closeAllC
 const exists=path=>access(path).then(()=>true,()=>false);
 const wait=async fn=>{for(let i=0;i<180;i++){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,25))}throw new Error("fixture timed out")};
 const put=async(file,content,mode=0o600)=>{await mkdir(dirname(file),{recursive:true});await writeFile(file,content,{mode})};
+test("native failures map to actionable categories",()=>{
+  assert.equal(cliFailureCode("401 Unauthorized: token expired"),"cli_auth_required");
+  assert.equal(cliFailureCode("Model xyz does not exist"),"cli_model_unavailable");
+  assert.equal(cliFailureCode("insufficient_quota"),"cli_quota_exhausted");
+  assert.equal(cliFailureCode("unrelated diagnostic"),undefined);
+});
 const config={codex:".codex/auth.json",claude:".claude/.credentials.json",agy:".gemini/antigravity-cli/antigravity-oauth-token",zcode:".zcode/auth.json"};
 const histories={codex:".codex/sessions/session.jsonl",claude:".claude/projects/project/session.jsonl",agy:".gemini/antigravity-cli/sessions/session.jsonl",zcode:".zcode/sessions/session.jsonl"};
 const envKeys={codex:"OPENAI_API_KEY",claude:"ANTHROPIC_API_KEY",agy:"GEMINI_API_KEY",zcode:"ZCODE_API_KEY"};
@@ -463,12 +469,16 @@ if(process.argv.at(-1).includes("wait fixture")){
   const denied=async message=>{
     const start=Date.now(),res=await chat(message);
     assert.equal(res.status,422);assert.ok(Date.now()-start<4000);
-    assert.deepEqual(await res.json(),{code:"cli_auth_required",error:"云端 Agy 登录已失效或未就绪，请重新登录后再试"});
+    assert.deepEqual(await res.json(),{code:"cli_auth_required",error:"云端智能体登录已失效或未就绪，请重新登录后再试"});
   };
   await denied("status only");
   await put(source,JSON.stringify({token:{access_token:"fixture-old"}}));
   await denied("missing marker");assert.ok(!await exists(session));
   await put(session,"");await put(join(profile,".gemini/settings.json"),"");
+  // Explicit refresh rotates the staged login and saves raw effort variants.
+  const refresh=await fetch(url+"/internal/user-cli/probe",{method:"POST",headers:{Authorization:"Bearer "+secret},body:JSON.stringify({user_id:user,engine:"agy"})});
+  assert.equal(refresh.status,200);
+  await refresh.json();
   const res=await chat("paired");assert.equal(res.status,200);
   assert.equal((await res.json()).text,"Authentication required is a string. [redacted] [redacted]");
   const dir=join(workspace,user,"bots",bot,"rpc",sha("paired"));
@@ -495,6 +505,7 @@ test("personal Gemini login HTTP contract: one isolated credential for chat, nev
 const fs=require("fs"),path=require("path"),assert=require("assert/strict");
 const home=process.env.HOME,file=path.join(home,".gemini/oauth_creds.json");
 assert(!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY && !process.env.BOT_RUNTIME_SECRET);
+if(fs.existsSync(path.join(home,"no-probe"))){fs.writeFileSync(path.join(home,"prescan"),"1");process.exit(1)}
 if(process.argv[2]==="--version"){console.log("gemini 1.2.3");process.exit(0)}
 if(process.argv[2]==="models"){
   if(fs.existsSync(file)){console.log(JSON.stringify([{modelId:"gemini-3-flash"}]));process.exit(0)}
@@ -507,7 +518,18 @@ if(process.argv[2]==="models"){
 }else{
   assert(fs.readFileSync(file,"utf8").includes("account-only-secret"));
   assert.equal(path.basename(home),"ext-home");
-  assert.equal(process.argv[3],"stream-json");assert.equal(process.argv[5],"gemini-3-flash");
+  assert.equal(process.argv[3],"stream-json");
+  if(process.argv[5]==="expired"){
+    process.stdout.write("Please log in");
+    setTimeout(()=>process.exit(1),60000);return;
+  }
+  if(process.argv[5]==="retired"){
+    console.log(JSON.stringify({type:"error",message:"model not found"}));return;
+  }
+  if(process.argv[5]==="depleted"){
+    console.error("insufficient_quota");process.exitCode=1;return;
+  }
+  assert.equal(process.argv[5],"gemini-3-flash");
   const settings=JSON.parse(fs.readFileSync(path.join(home,".gemini/settings.json")));
   assert.equal(settings.mcpServers.skiff.trust,true);assert(settings.mcpServers.skiff.httpUrl);assert.equal(settings.modelConfigs.overrides[0].modelConfig.generateContentConfig.thinkingConfig.thinkingLevel,"MEDIUM");
   console.log(JSON.stringify({type:"init",session_id:"gemini-test"}));
@@ -535,6 +557,24 @@ if(process.argv[2]==="models"){
     message:"hello",token,turn_id:"1".repeat(32),skills:[]};
   const reply=await send("/chat",body);assert.equal(reply.status,200);
   const result=await reply.json();assert.equal(result.text,"hello [redacted]");
+  // Invalidate the model cache. A chat may only start the actual command:
+  // neither --version nor model discovery is allowed on this cold path.
+  const file=join(agents,"gemini");
+  await writeFile(join(profiles,user,"gemini","no-probe"),"");
+  await writeFile(file,"\n// changed binary\n",{flag:"a"});
+  const run=async(model,code)=>{
+    const start=Date.now();
+    const failed=await send("/chat",{...body,session_key:sha(model),model});
+    assert.equal(failed.status,422);
+    assert.equal((await failed.json()).code,code);
+    assert.ok(Date.now()-start<4000);
+  };
+  await run("expired","cli_auth_required");
+  await run("retired","cli_model_unavailable");
+  await run("depleted","cli_quota_exhausted");
+  assert.equal(await exists(join(profiles,user,"gemini","prescan")),false);
+  await rm(file);
+  await run("missing","cli_not_found");
   assert.notEqual((await send("/chat",{...body,user_id:"e".repeat(32)})).status,200);
   assert.ok(!/private-fixture-state|fixture-once|account-only-secret|synthetic-operator|accounts\.google/.test(log));
 });

@@ -1,5 +1,5 @@
 import { approvalConfig, codexSession } from "./codex-approval.mjs";
-import { currentAgyAccount, personalAgent } from "./user-cli.mjs";
+import { currentAgyAccount, localAgent } from "./user-cli.mjs";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readFile } from "node:fs/promises";
 import { constants, createReadStream } from "node:fs";
@@ -14,7 +14,19 @@ const maxOutput=2<<20;
 const missing=error=>error.code==="ENOENT";
 const stat=path=>lstat(path).catch(error=>{if(missing(error))return null;throw error});
 const failure=()=>Object.assign(new Error("外部智能体未能完成对话，请检查引擎安装、登录与模型配置"),{publicCode:"chat_external_failed"});
-const authRequired=()=>Object.assign(new Error("云端 Agy 登录已失效或未就绪，请重新登录后再试"),{publicCode:"cli_auth_required"});
+const cliReasons={
+  cli_auth_required:"云端智能体登录已失效或未就绪，请重新登录后再试",
+  cli_not_found:"云端智能体未安装或无法启动，请切换智能体或联系管理员",
+  cli_model_unavailable:"当前模型不可用，请在云端模型设置中切换模型",
+  cli_quota_exhausted:"当前模型额度不足，请检查账号额度或切换模型"
+};
+const cliError=publicCode=>Object.assign(new Error(cliReasons[publicCode]),{publicCode});
+// Classify only native errors, never assistant output or tool arguments.
+export function cliFailureCode(text){
+  if(/\b(?:401 unauthorized|not (?:logged in|signed in|authenticated)|please (?:log in|sign in|run [^\n]{0,30}login)|authentication (?:failed|required)|login required|invalid[_ ]grant|invalid[_ ](?:api[_ ]key|token)|(?:token|credentials?) (?:has |have )?(?:expired|revoked)|unauthorized|refresh_token_reused)\b/i.test(text))return "cli_auth_required";
+  if(/\b(?:insufficient[_ ]quota|quota (?:has been )?exceeded|usage limit|credit balance|out of credits|billing hard limit|resource_exhausted)\b/i.test(text))return "cli_quota_exhausted";
+  if(/\b(?:model_not_found|(?:invalid|unknown|unsupported|unavailable) model|model[^\n]{0,120}(?:does not exist|not (?:found|available|supported)|unavailable|deprecated|retired))\b/i.test(text))return "cli_model_unavailable";
+}
 const unrecoverable=()=>Object.assign(new Error("无法恢复原外部智能体会话，请重新发起对话"),{publicCode:"chat_session_unrecoverable"});
 const string=value=>typeof value==="string"?value:"";
 const imageExtensions={"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"};
@@ -124,6 +136,12 @@ class ChatResult {
       return;
     }
     if(!e||typeof e!=="object")return;
+    if(e.type==="error"||e.type==="turn.failed"||e.type==="session.error"||e.is_error===true||
+      e.type==="result"&&e.status==="error"||e.event==="result"&&e.result?.status==="ERROR"||
+      this.rpc&&(e.error||e.params?.turn?.error||e.method==="error")){
+      this.cliFailure??=cliFailureCode(JSON.stringify(e.error??e.params?.turn?.error??e));
+      if(this.cliFailure){this.failed=true;return}
+    }
     if(this.rpc){this.rpc.onMessage(e);return}
     if(this.engine==="codex"){
       if(e.type==="thread.started")this.reference(e.thread_id);
@@ -250,21 +268,26 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
   };
   control.external={stop};
   if(result.interactive)result.rpc=codexSession(result.interactive,result,child,stop);
-  let authFailed=false;
+  let diagnosticTail="";
   const outPrompt=agyAuthWatcher(),errPrompt=agyAuthWatcher();
   const requiresLogin=(watch,chunk)=>{
-    if(result.engine==="agy"&&!stopping&&watch(chunk)){authFailed=true;stop()}
-    return authFailed;
+    if(!stopping&&watch(chunk)){result.cliFailure="cli_auth_required";stop()}
+    return !!result.cliFailure;
   };
   child.stderr.setEncoding("utf8").on("data",chunk=>{
-    if(!requiresLogin(errPrompt,chunk))result.diagnostics.stderr(chunk);
+    if(requiresLogin(errPrompt,chunk))return;
+    result.diagnostics.stderr(chunk);
+    const diagnostic=diagnosticTail+chunk;
+    diagnosticTail=diagnostic.slice(-512);
+    result.cliFailure??=cliFailureCode(diagnostic);
+    if(result.cliFailure)stop();
   }).on("end",result.diagnostics.end);
   child.on("error",error=>{spawnError=true;result.diagnostics.report("cli_spawn_failed",error.errno)});
   child.stdout.setEncoding("utf8").on("data",chunk=>{
     if(requiresLogin(outPrompt,chunk))return;
     const prior=result.text,wasTerminal=result.terminal;
     try{result.feed(chunk)}catch{result.failed=true}
-    if(result.rpc&&result.failed)stop();
+    if(result.cliFailure||result.rpc&&result.failed)stop();
     if(!result.failed&&(prior!==result.text||wasTerminal!==result.terminal))project(result.text,result.terminal);
     if(result.terminal&&!streaming&&!result.failed&&result.text.trim())
       streaming=onTerminal(result.text).catch(()=>{});
@@ -279,15 +302,16 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     await streaming;
     while(projecting)await projecting;
     checkAbort();
-    if(authFailed){
-      result.diagnostics.report("cli_auth_required",undefined,child);
-      throw authRequired();
-    }
     result.finish();
+    if(result.cliFailure){
+      result.diagnostics.report(result.cliFailure,undefined,child);
+      throw cliError(result.cliFailure);
+    }
     if(result.expiredApproval)throw Object.assign(new Error("审批已超时，请重新发起。"),{publicCode:"approval_expired"});
     if(expired)throw Object.assign(new Error("模型响应超时"),{publicCode:"model_timeout"});
     if(spawnError||code!==0||result.failed||result.rpc&&!result.terminal){
       if(!spawnError)result.diagnostics.report(code===125?"cli_launch_failed":"cli_failed");
+      if(spawnError||code===126||code===127)throw cliError("cli_not_found");
       throw failure();
     }
   }finally{clearTimeout(timer);clearTimeout(killer);delete control.external}
@@ -456,18 +480,17 @@ export async function externalChat(body,control,ctx){
     await ensureDescendant(dir,"ext-home");
     if(body.auth_kind&&body.auth_kind!=="cli_login")throw failure();
     const personal=body.auth_kind==="cli_login";
-    const account=personal?await personalAgent(body.user_id,engine):null;
-    const rejectAuth=()=>{diagnostics.report("cli_auth_required");throw authRequired()};
-    if(personal&&!account)throw failure();
+    const account=personal?await localAgent(body.user_id,engine):null;
+    const rejectAuth=()=>{diagnostics.report("cli_auth_required");throw cliError("cli_auth_required")};
+    if(personal&&!account)throw cliError("cli_not_found");
     const sourceEnv=account?.sourceEnv??{...process.env};
     const location=account?.location??await agentLocation(sourceEnv),executable=account?.executable??await resolveAgent(engine,location);
-    if(!executable){diagnostics.report("cli_not_found");throw failure()}
+    if(!executable){diagnostics.report("cli_not_found");throw cliError("cli_not_found")}
     const {files,secrets}=account?.config??await agentConfiguration(engine,location,sourceEnv);
     if(engine==="agy"&&(!hasAgyCredentials(files,sourceEnv)||account?.issue==="login_required"))rejectAuth();
-    if(personal){
-      const cap=account.agent.models.find(m=>m.id===model);
-      if(!account.agent.logged_in||!cap||(cap.supported_thinking_levels.length?!cap.supported_thinking_levels.includes(thinking):!!thinking))throw failure();
-    }
+    // Saved selections were validated at write time. A cold model cache
+    // must never block the actual command.
+    if(personal&&!account.agent.logged_in)rejectAuth();
     const readOnly=[];
     const bin=await stageExecutable(executable,home,{...options,location,readOnly});
     for(const [name,original] of files){

@@ -75,6 +75,7 @@ import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
 import { AllSessions } from "./SessionList";
 import { MemberSkillsDialog, sameSkillSet } from "./MemberSkillsDialog";
 import { Drawer, WebMemberDrawer, useMediaQuery } from "./overlays";
+import type { LocalTurn } from "../api/localChatTurns";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
 import { attachmentErrorMessage, imageMimeTypes, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
@@ -390,6 +391,7 @@ export function BotView({
   cancelWorker,
   cancelCollaboration,
   send,
+  outbox, retryLocal, discardLocal,
   chatOperation,
   attachmentApi,
   connectorApi,
@@ -443,6 +445,9 @@ export function BotView({
     delivery?: "queue" | "interrupt",
     localFiles?: LocalFileRef[],
   ) => Promise<boolean>;
+  outbox: LocalTurn[];
+  retryLocal: (turn:LocalTurn)=>void;
+  discardLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
   attachmentApi: Pick<SkiffApi,"attachmentContent">;
   connectorApi?: MemberConnectorApi;
@@ -464,7 +469,7 @@ export function BotView({
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
   setPanel: (v: boolean) => void;
-  stream?: { session_id: string; turn_id?: string; user?: string; reply: string; attachments?: Attachment[]; local_files?: LocalFileRef[] };
+  stream?: { session_id: string; turn_id?: string; reply: string };
   memorySave?: MemorySaveStatus;
   avatarTurn?: LiveChat;
   userAvatarUrl?: string | null;
@@ -548,13 +553,22 @@ export function BotView({
     const timer = setTimeout(() => refreshAvatar(v => v + 1), Math.max(0, avatarMood.until! - Date.now()) + 1);
     return () => clearTimeout(timer);
   }, [avatarMood.until]);
-  const hasTranscript = Boolean(session && (session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
+  const hasTranscript = Boolean(session && (outbox.length || session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
   const activeTurn = running?.turn_id;
   const liveRow = useMemo<Message | undefined>(() => {
     const parent = activeTurn && session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
     return parent ? {message_id:"live:"+activeTurn,role:"assistant",reply_to_message_id:parent.message_id,content:"",created_at:""} : undefined;
   }, [session?.messages, activeTurn]);
-  const timeline = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
+  const history = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
+  const timeline = outbox.length ? [...history] : history;
+  const localRows = new Map<string,LocalTurn>();
+  for(const turn of outbox) {
+    const message_id="local:"+turn.clientMessageId;
+    localRows.set(message_id,turn);
+    timeline.push({message_id,client_message_id:turn.clientMessageId,role:"user",content:turn.content,
+      attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
+  }
+  const lastLocal = outbox.at(-1);
   const finalAssistant = timeline.filter(m=>m !== liveRow && m.role==="assistant").at(-1);
   // Narrow screens have one animated identity in the header, not duplicates
   // in every streaming bubble. An empty chat uses the larger welcome avatar.
@@ -566,14 +580,14 @@ export function BotView({
         ? finalAssistant
         : undefined;
   const liveHistoryId = chatLive && !mobile && !running ? currentAssistant?.message_id : undefined;
-  const waitingAvatar = chatLive && !mobile && !running && hasTranscript && !liveHistoryId && avatarMood.state !== 0;
+  const waitingAvatar = chatLive && !mobile && !running && !outbox.length && hasTranscript && !liveHistoryId && avatarMood.state !== 0;
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
   useEffect(() => {
     const switched=lastScrollSession.current!==session?.session_id;
     lastScrollSession.current=session?.session_id;
     if(switched)pinned.current=true;
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
-  }, [session?.session_id,session?.messages.length,running?.reply]);
+  }, [session?.session_id,session?.messages.length,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
   // Keep the tail visible as the keyboard, a wrapped draft or a side panel
   // changes the space for messages. Respect a reader browsing older turns.
   useEffect(() => {
@@ -675,7 +689,7 @@ export function BotView({
   const localFiles=localFileDraft?.files??[];
   const selecting=Boolean(uploadingSelections[session?.session_id||""]);
   const hasDraft=hasDraftContent(input,attachmentDrafts,localFiles);
-  const canSend=!composerDisabled&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
+  const canSend=!composerDisabled&&!(composerDraft?.temporary&&outbox.length)&&!selecting&&!attachmentDrafts.some(d=>!d.attachment||d.removing||d.attachment.deleting)&&hasDraft;
   async function runSelection(action:()=>Promise<void>) {
     if(composerDisabled||!session)return;
     const id=session.session_id;
@@ -736,14 +750,6 @@ export function BotView({
   }
   const liveBubble=running&&(
     <>
-      {running.user!==undefined&&<div className="user-message">
-        <div className="user-bubble">
-          <MessageAttachments attachments={running.attachments} api={attachmentApi} onError={attachmentError}/>
-          <MessageLocalFiles files={running.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
-          {running.user&&<Markdown content={running.user} />}
-        </div>
-        <UserAvatar avatarUrl={userAvatarUrl} fallback={lang==="zh"?"我":"Me"} />
-      </div>}
       <div className="assistant-message" data-live-stream="true">
         <Avatar bot={bot} size={30} />
         <div className="message-content">
@@ -832,7 +838,7 @@ export function BotView({
         </header>}
         <div className="chat-scroll" ref={scroll}>
           <div className="chat-inner">
-            {session && (session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running) ? (
+            {session && hasTranscript ? (
               <div className="date-rule">
                 <span>
                   {new Date(session.last_message_at).toLocaleDateString(
@@ -865,14 +871,23 @@ export function BotView({
                 Boolean(m.workers?.length || m.worker_ids?.length) && !m.question_card && !m.execution_route &&
                 !m.item_ids?.length && !m.created_project_id && !m.created_group_id && !m.attachments?.length && !m.local_files?.length &&
                 !m.interrupted;
-              return <Fragment key={m.message_id}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
-                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="user-message">
+              const local=localRows.get(m.message_id);
+              const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
+              return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
+                <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message">
                   <div className="user-content">
                     <div className="user-bubble">
                       {m.source && <MessageSource source={m.source} lang={lang}/>}
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {m.content&&<Markdown content={m.content} />}
+                      {local&&<div className="send-feedback">
+                        {local.failed ? <>
+                          <span role="status">{zh?"发送失败":"Send failed"}</span>
+                          <button type="button" onClick={()=>retryLocal(local)}>{zh?"重试":"Retry"}</button>
+                          <button type="button" onClick={()=>discardLocal(local)}>{zh?"删除":"Delete"}</button>
+                        </> : <span role="status"><Clock3 size={12} aria-hidden/>{zh?"发送中":"Sending"}</span>}
+                      </div>}
                       {m.status==="queued"&&<div className="queued-turn">
                         <small role="status"><Clock3 size={12}/>{lang==="zh"?"排队中":"Queued"}</small>
                         {m.source?.kind !== "collaboration" && <div className="queue-actions">

@@ -30,6 +30,7 @@ function useCloudCatalog({client,setup,revision,offline,lang,onModeChange}: Clou
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState("");
   const [generation,reload] = useState(0);
+  const target = useRef<CloudEngine | undefined>(undefined);
   const serial = useRef(0);
   const modeChange = useRef(onModeChange);
   modeChange.current = onModeChange;
@@ -43,7 +44,9 @@ function useCloudCatalog({client,setup,revision,offline,lang,onModeChange}: Clou
     const current = () => !controller.signal.aborted && version === serial.current;
     if (!offline) {
       setLoading(true); setError("");
-      void client.listCloudAgents(controller.signal).then(next => {
+      const engine = target.current;
+      target.current = undefined;
+      void client.listCloudAgents(controller.signal,engine).then(next => {
         if (!current()) return;
         if (!next.user_managed_models) { modeChange.current(); return; }
         setCatalog(next);
@@ -58,7 +61,8 @@ function useCloudCatalog({client,setup,revision,offline,lang,onModeChange}: Clou
     }
     return () => controller.abort();
   }, [client,setup,revision,offline,generation,lang]);
-  return {catalog,loading,error,update,refresh:()=>reload(value=>value+1)};
+  function refreshAgent(engine:CloudEngine) { target.current=engine; reload(value=>value+1); }
+  return {catalog,loading,error,update,refreshAgent,refresh:()=>reload(value=>value+1)};
 }
 
 export function CloudModelFields({catalog,role,value,lang,disabled,onChange}: {
@@ -115,7 +119,7 @@ export function CloudModelReadOnly({setup,lang}: Pick<CloudPanelProps,"setup"|"l
 export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; chrome?: React.ReactNode; onDefer?: () => void; onSignOut: () => void}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
-  const {catalog,loading,error,update,refresh} = useCloudCatalog(props);
+  const {catalog,loading,error,update,refresh,refreshAgent} = useCloudCatalog(props);
   const [step,setStep] = useState(1);
   const [freshEngine,setFreshEngine] = useState<CloudEngine>();
   const [chat,setChat] = useState<PersonalCloudSelection | null>(null);
@@ -178,7 +182,7 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
       : catalog && <div className="cloud-wizard-fields"><CloudModelFields catalog={catalog} role={step===2?"chat":"exec"} value={step===2?chatModel:execModel} lang={lang} disabled={busy||offline||loading} onChange={step===2?setChat:setExec}/></div>}
       {catalog && !usable && !error && signedInCloudAgents(catalog).length > 0 && <div className="cloud-catalog-feedback">
         <p className="cloud-help" role="status">{t("已登录的智能体未提供可用模型。","The signed-in agents have no available models.")}</p>
-        <button type="button" className="secondary" disabled={offline||loading||loginActive} onClick={refresh}>{t("刷新","Refresh")}</button>
+        {signedInCloudAgents(catalog).map(agent=><button key={agent.engine} type="button" className="secondary" disabled={offline||loading||loginActive} onClick={()=>refreshAgent(agent.engine)}>{t(`刷新 ${agent.name}`,`Refresh ${agent.name}`)}</button>)}
       </div>}
       {step>1 && error && <div className="cloud-catalog-feedback"><p className="cloud-error" role="alert">{error}</p>
         <button type="button" className="secondary" disabled={offline||loading} onClick={refresh}>{t("刷新","Refresh")}</button>
@@ -197,13 +201,13 @@ export function CloudOnboarding(props: CloudPanelProps & {theme: ResolvedTheme; 
 export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => void}) {
   const {client,lang,offline,onProjection,onModeChange} = props;
   const t = cloudText(lang);
-  const {catalog,loading,error,update,refresh} = useCloudCatalog(props);
+  const {catalog,loading,error,update,refresh,refreshAgent} = useCloudCatalog(props);
   const [add,setAdd] = useState(false);
   const [remove,setRemove] = useState<{agent: CloudAgent; last: boolean}>();
   const [confirmation,setConfirmation] = useState("");
   const [busy,setBusy] = useState(false);
   const {show} = useToast();
-  const [draft,setDraft] = useState<{chat: PersonalCloudSelection; exec: PersonalCloudSelection}>();
+  const [draft,setDraft] = useState<Partial<Record<CloudRole,PersonalCloudSelection>>>();
   const inFlight = useRef(false);
   const alive = useRef(false);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -216,7 +220,13 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
   function closeRemove() { setRemove(undefined);setConfirmation("");}
   async function save(role: CloudRole, value: PersonalCloudSelection) {
     const next = {chat:role === "chat" ? value : chat,exec:role === "exec" ? value : exec};
-    if (!next.chat || !next.exec || disabled || inFlight.current) return;
+    if (disabled || inFlight.current) return;
+    if (!next.chat || !next.exec) {
+      // A removed model can invalidate both roles. Keep the first choice
+      // locally until the user has explicitly chosen the other one.
+      setDraft({chat:next.chat??undefined,exec:next.exec??undefined});
+      return;
+    }
     const selections = {chat:next.chat,exec:next.exec};
     inFlight.current = true; setDraft(selections); setBusy(true);
     try {
@@ -241,7 +251,7 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
       const result = await client.deleteCloudAgent(remove.agent.engine, remove.last || undefined);
       if (!alive.current) return;
       if (!result.user_managed_models) { onModeChange(); return; }
-      update(result); closeRemove(); onProjection(result,"removed");
+      setDraft(undefined); update(result); closeRemove(); onProjection(result,"removed");
       show(t("已移除智能体","Agent removed"), {tone:"success"});
     } catch (cause) {
       if (!alive.current) return;
@@ -258,14 +268,15 @@ export function CloudModelSettings(props: CloudPanelProps & {onConfigure: () => 
     {notReady ? <Section title={t("模型","Models")}><div className="cloud-unavailable">
       <p>{t("对话和云电脑执行暂不可用。","Chat and Cloud Computer tasks are unavailable.")}</p>
       <button type="button" className="primary" disabled={offline} onClick={props.onConfigure}>{t("立即配置","Set up now")}</button>
-    </div></Section> : catalog && chat && exec ? <div className="cloud-model-cards">
+    </div></Section> : catalog ? <div className="cloud-model-cards">
       <fieldset className="cloud-model-card"><ModelTitle role="chat" lang={lang}/><CloudModelFields catalog={catalog} role="chat" value={chat} lang={lang} disabled={disabled} onChange={value=>void save("chat",value)}/></fieldset>
       <fieldset className="cloud-model-card"><ModelTitle role="exec" lang={lang}/><CloudModelFields catalog={catalog} role="exec" value={exec} lang={lang} disabled={disabled} onChange={value=>void save("exec",value)}/></fieldset>
-    </div> : catalog && !loading && !error ? <div className="cloud-unavailable"><p>{t("模型已不可用。","The selected models are unavailable.")}</p><button type="button" className="secondary" onClick={refresh}>{t("刷新","Refresh")}</button></div> : null}
+    </div> : null}
     <Section title={t("已登录智能体","Signed-in agents")} action={!notReady && <button type="button" className="secondary cloud-add" disabled={disabled} onClick={()=>{setAdd(true);}}><Plus size={15}/>{t("添加智能体","Add agent")}</button>}>
       {agents.length > 0 ? <ul className="cloud-agent-list cloud-signed-in-list">{agents.map(agent=><li key={agent.engine}>
         <Terminal size={16} aria-hidden="true"/>
         <div className="cloud-agent-name"><strong title={agent.name}>{agent.name}</strong><small>{[agent.version,t(`${agent.models?.length ?? 0} 个模型`,agent.models?.length===1?"1 model":`${agent.models?.length ?? 0} models`)].filter(Boolean).join(" · ")}</small></div>
+        <button type="button" className="secondary ghost" disabled={disabled} aria-label={t(`刷新 ${agent.name}`,`Refresh ${agent.name}`)} onClick={()=>refreshAgent(agent.engine)}>{t("刷新","Refresh")}</button>
         <button type="button" className="secondary ghost" disabled={disabled} aria-label={t(`移除 ${agent.name}`,`Remove ${agent.name}`)} onClick={()=>{setRemove({agent,last:agents.length===1});}}>{t("移除","Remove")}</button>
       </li>)}</ul> : !error && <p className="cloud-help" role="status">{loading?t("正在加载智能体…","Loading agents…"):t("暂无已登录的智能体。","No agents signed in.")}</p>}
       {error && !add && <div className="cloud-unavailable"><p className="cloud-error" role="alert">{error}</p><button type="button" className="secondary" disabled={offline} onClick={refresh}>{t("刷新","Refresh")}</button></div>}

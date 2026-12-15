@@ -49,7 +49,8 @@ export async function agentLocation(env=process.env) {
   const paths=[...(dir?[join(dir,"bin"),join(dir,"home",".local","bin"),join(dir,"home",".npm-global","bin")]:[]),...(env.PATH||"").split(delimiter)].filter(isAbsolute);
   return {dir,home:await realpath(home).catch(()=>home),paths:[...new Set(paths)]};
 }
-export async function resolveAgent(engine,location) {
+const cursorIdentities=new Map();
+export async function resolveAgent(engine,location,localOnly=false) {
   if(!engines.includes(engine))return null;
   const names=engine==="cursor"?["cursor-agent","agent"]:[engine];
   for(const name of names)for(const base of location.paths){
@@ -59,6 +60,9 @@ export async function resolveAgent(engine,location) {
       if(!(await lstat(resolved)).isFile())continue;
       await access(resolved,constants.X_OK);
       if(name==="agent"){
+        const st=await lstat(resolved),identity=[st.dev,st.ino,st.ctimeMs,st.size].join(":");
+        if(cursorIdentities.get(resolved)===identity)return {file,resolved};
+        if(localOnly)continue;
         // Never give an ambiguous binary tenant credentials, cwd or HOME.
         const home=await mkdtemp(join(tmpdir(),"paico-identity-"));
         try{
@@ -66,6 +70,7 @@ export async function resolveAgent(engine,location) {
           const help=await probeCommand(engine,file,isolated,["--help"],redactor(),{});
           if(!/\bcursor(?:-agent| (?:cli|agent)|\.com)\b/i.test(help.output))continue;
         }finally{await rm(home,{recursive:true,force:true})}
+        cursorIdentities.set(resolved,identity);
       }
       return {file,resolved};
     }catch{}
@@ -243,7 +248,7 @@ export function agyAuthWatcher(){
     const text=tail+chunk;
     // Bound overlap for split writes, without inventing a new line start.
     tail=text.length>512?"…"+text.slice(-512):text;
-    return /(?:^|[\r\n])[ \t]*(?:authentication required|waiting for authentication)\b/i.test(stripVTControlCharacters(text));
+    return /(?:^|[\r\n])[ \t]*(?:authentication required|waiting for authentication|not (?:logged in|signed in|authenticated)|please (?:log in|sign in|run [a-z-]+ (?:auth )?login)|login required|sign in required)\b/i.test(stripVTControlCharacters(text));
   };
 }
 const loginError = text=>/not logged in|not signed in|not authenticated|please log in|login required|unauthorized|sign in required/i.test(text);
@@ -387,9 +392,11 @@ async function agyModels(executable,location,files,rescan,clean,env) {
   return value;
 }
 const hasEnv = (engine,env)=>engineKeys[engine].some(key=>!!env[key]?.trim());
-export async function probe(engine,location,rescan,configuration,allSecrets,env,cachedModels) {
+export async function probe(engine,location,rescan,configuration,allSecrets,env,cachedModels,localExecutable) {
   const p={engine,interactive_approval:engine==="codex",found:false,runnable:false,available:false,status:"not_installed",version:"",default_model:"",default_thinking:"",models:[]};
-  const executable=await resolveAgent(engine,location);
+  // A resolved local executable selects the file-only path. Never spawn on
+  // workspace, ordinary settings reads or turn staging, even on cache miss.
+  const executable=localExecutable??await resolveAgent(engine,location);
   if(!executable)return {p};
   p.found=true;p.status="unavailable";
   const {files}=configuration;
@@ -399,11 +406,13 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
   const d=discovery(clean,modelLimit), cfg=name=>object(json(files.get(name)));
   let rawAgyFamilies,issue,fromStatus=false;
   const run=async(args,input)=>{
+    if(localExecutable)throw new Error("Unexpected command in local catalog");
     const result=await probeCommand(engine,executable.file,location,args,clean,env,input);
     if(result.timedOut)issue="probe_timeout";
     return result;
   };
-  const version=run(["--version"]).then(v=>{
+  if(localExecutable)p.version=cachedModels?.version||"";
+  const version=localExecutable?{ok:true}:run(["--version"]).then(v=>{
     const number=v.output.match(/\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b/)?.[0]||"";
     if(number.length<=64&&clean(number)===number)p.version=number;
     return v;
@@ -423,7 +432,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     d.defaultModel=c.model||"";d.defaultThinking=c.model_reasoning_effort||"";
     d.rows(cfg(".codex/models_cache.json").models);
     // A fresh device login need not have warmed the CLI's model cache yet.
-    if(location.personal&&ready&&!d.models.size){
+    if(!localExecutable&&location.personal&&ready&&!d.models.size){
       const hit=await reuseModels();
       if(hit)return hit;
       const requests=[
@@ -442,7 +451,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     if(location.personal){
       // Query the authenticated SDK control channel without a user prompt.
       // "default" is an alias for the account default, not a model ID.
-      if(ready&&!d.models.size){
+      if(!localExecutable&&ready&&!d.models.size){
         const hit=await reuseModels();
         if(hit)return hit;
         const init=JSON.stringify({type:"control_request",request_id:"catalog",request:{subtype:"initialize"}})+"\n";
@@ -461,7 +470,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     d.rows(c.models);
     const list=cfg(".gemini/models.json");
     d.rows(list.models??list);
-    if(ready&&!d.models.size){
+    if(!localExecutable&&ready&&!d.models.size){
       const hit=await reuseModels();
       if(hit)return hit;
       const result=await run(["models","list","--output-format","json"]);
@@ -474,7 +483,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     // let a status-only fallback validate a broken pair or follow its links.
     if(location.personal&&configuration.unified==="invalid"){
       ready=false;issue="login_required";
-    }else if(location.personal&&(!ready||configuration.unified==="paired")){
+    }else if(!localExecutable&&location.personal&&(!ready||configuration.unified==="paired")){
       fromStatus=true;
       ready=(await run(["login","--status"])).ok;
       if(!ready&&!issue&&configuration.unified==="paired")issue="login_required";
@@ -482,11 +491,14 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     // Unified and status-only profiles recheck on every access. For legacy
     // files a stale short-lived login must also be checked
     // before reusing models; older CLIs may only support the live models call.
-    if(location.personal&&ready&&cachedModels&&(fromStatus||(await run(["login","--status"])).ok)){
+    if(!localExecutable&&location.personal&&ready&&cachedModels&&(fromStatus||(await run(["login","--status"])).ok)){
       const hit=await reuseModels();
       if(hit)return hit;
     }
-    const result=location.personal?(ready?await run(["models"]):{output:""}):await agyModels(executable.file,location,files,rescan,clean,env);
+    // The raw effort mapping is also staged for Workers; it is not proof
+    // of login and is never passed through as executable configuration.
+    const result=localExecutable?{output:ready&&!cachedModels?await readAgentFile(location.home,".paico-models.json"):""}:
+      location.personal?(ready?await run(["models"]):{output:""}):await agyModels(executable.file,location,files,rescan,clean,env);
     if(result.login){ready=false;issue="login_required"}
     const data=json(result.output);
     if(data!==null){
@@ -521,7 +533,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
       d.rows(Array.isArray(decoded)?decoded:c.models);
       if(engine==="kimi")for(const id of Object.keys(object(c.models)))d.add(id);
     }
-    if(ready&&engine==="copilot"&&!d.models.size){
+    if(!localExecutable&&ready&&engine==="copilot"&&!d.models.size){
       const hit=await reuseModels();
       if(hit)return hit;
       // Some releases publish their accepted IDs as Commander choices.
@@ -530,7 +542,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
       if(choices)for(const item of choices[1].matchAll(/"([\w.+-]+)"/g))d.add(item[1]);
     }
     // Cursor uses this command for login validation as well as discovery.
-    if(ready&&engine==="cursor"){
+    if(!localExecutable&&ready&&engine==="cursor"){
       const list=await run(["--list-models"]);
       if(list.login)ready=false;
       const data=json(list.output);
@@ -542,7 +554,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     }
     // No invented "models" subcommand: bare words can be billable prompts.
     // Map a missing catalog to the CLI's own default, not a fixed model.
-    if(ready&&!d.models.size){
+    if(!localExecutable&&ready&&!d.models.size){
       d.add(d.defaultModel);
       if(!d.models.size)d.add(engine==="kimi"?"default":"auto");
     }
@@ -554,6 +566,7 @@ export async function probe(engine,location,rescan,configuration,allSecrets,env,
     // models subcommand. Never send a bogus command as a paid prompt.
     if(location.personal&&ready&&!d.models.size)d.rows(cfg(".paico-models.json").models);
   }
+  if(localExecutable&&ready&&cachedModels)return reuseModels();
   const v=await version;
   if(ready&&v.ok){p.available=p.runnable=true;p.status="available"}
   let model=validModel(d.defaultModel)&&clean(d.defaultModel)===d.defaultModel?d.defaultModel:"";

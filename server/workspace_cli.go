@@ -11,7 +11,7 @@ import (
 
 const workspaceCLITTL = time.Minute
 
-// Display only. Admission and settings always probe the live catalog. Entry
+// Display only. Admission uses saved preferences, never this cache. Entry
 // identity is the generation: an invalidated flight cannot publish into a
 // replacement, even after switching away and back to identical preferences.
 type workspaceCLICache struct {
@@ -89,7 +89,7 @@ func (a *app) workspaceCloudSetup(ctx context.Context, t *sql.Tx, user string) c
 	if now.Sub(e.updated) >= workspaceCLITTL {
 		// Count is the last confirmed count (zero if unknown), never a login
 		// gate. Unknown availability does not undo completed onboarding.
-		e.setup.Required = !p.Completed || p.Chat == nil || p.Exec == nil
+		e.setup.Required = !p.configured()
 		if !e.inFlight && !now.Before(e.retryAfter) {
 			onTransactionCommit(t, func() { a.refreshWorkspaceCLI(user, e) })
 		}
@@ -108,7 +108,7 @@ func (a *app) refreshWorkspaceCLI(user string, e *workspaceCLIEntry) {
 	c.mu.Unlock()
 	go func() {
 		// The request can finish immediately. cliHTTP bounds the detached call.
-		catalog, ok := a.cliProbe(context.Background(), user)
+		catalog, ok := a.cliProbe(context.Background(), user, nil)
 		c.mu.Lock()
 		e.inFlight = false
 		if c.users[user] != e {

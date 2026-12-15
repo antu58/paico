@@ -136,8 +136,8 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) {
 			quotaErrorResponse(w, quota)
 			return
 		}
-		if failureClass(err) == cliAuthRequired {
-			jsonOut(w, http.StatusConflict, map[string]string{"code": cliAuthRequiredCode, "error": cliAuthRequired.reason()})
+		if category := failureClass(err); category.cliCode() != "" {
+			jsonOut(w, http.StatusConflict, map[string]string{"code": category.cliCode(), "error": category.reason()})
 			return
 		}
 		jsonOut(w, 503, map[string]string{"error": err.Error()})

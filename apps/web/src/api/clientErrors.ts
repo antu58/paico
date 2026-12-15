@@ -2,8 +2,15 @@ import type { Lang } from "../preferences";
 
 // Electron wraps exceptions raised by the main process on the IPC boundary.
 // Preserve a useful business message, but never expose the IPC channel or wrapper.
+const cliErrors = [
+  ["CLI_AUTH_REQUIRED","云端智能体登录已失效或未就绪，请重新登录后再试","Sign in to your cloud agent again, then retry."],
+  ["CLI_NOT_FOUND","云端智能体未安装或无法启动，请切换智能体或联系管理员","This cloud agent cannot start. Switch agents or contact your administrator."],
+  ["CLI_MODEL_UNAVAILABLE","当前模型不可用，请在云端模型设置中切换模型","This model is unavailable. Choose another cloud model."],
+  ["CLI_QUOTA_EXHAUSTED","当前模型额度不足，请检查账号额度或切换模型","Check your model quota or switch models."],
+];
 export function cleanClientError(error: unknown, lang: Lang): string {
   const code = (error as {code?:string}|null)?.code || (error instanceof Error ? error.message : undefined);
+  for(const [key,zh,en] of cliErrors)if(code===key||error===zh)return lang==="zh"?zh:en;
   if(code==="APPROVAL_EXPIRED" || error==="审批已超时，请重新发起。") return lang==="zh"?"审批已超时，请重新发起。":"Approval timed out. Please request again.";
   if(code==="SESSION_CLOSED") return lang==="zh"?"当前会话已关闭，请新建或选择其他会话。":"This chat is closed. Start a new chat or select another.";
   if(code==="SESSION_ENGINE_UNAVAILABLE") return lang==="zh"?"当前平台默认对话智能体暂不可用，请稍后重试或联系管理员。":"The platform’s default chat agent is temporarily unavailable. Try again later or contact your administrator.";

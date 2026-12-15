@@ -119,6 +119,27 @@ export function currentAgyAccount(user,account,env=process.env){
     return (await snapshot(user,"agy",location,executable,personalEnv(env))).key===account.key;
   });
 }
+function describe(p){
+  const logged_in=p.available;
+  if(!logged_in){p.models=[];p.default_model=p.default_thinking=""}
+  return {...p,auth_kind:"cli_login",logged_in,recommended_chat:recommend(p.engine,p.models),recommended_exec:recommend(p.engine,p.models,true)};
+}
+
+// Do not queue ordinary reads or chat behind a slow interactive discovery.
+// Only the serialized login/refresh path writes catalogs. The immutable
+// snapshot key binds cached models to this installation and login generation.
+export async function localAgent(user,engine,env=process.env){
+  const location=await userLocation(user,engine,env);
+  const executable=await resolveAgent(engine,location,true);
+  if(!executable)return null;
+  const sourceEnv=personalEnv(env);
+  const {config,key}=await snapshot(user,engine,location,executable,sourceEnv);
+  const cached=catalogs.get(location.home);
+  const models=cached?.key===key&&cached.models&&Date.now()-cached.models.at<modelTTL?cached.models:null;
+  const {p,rawAgyFamilies,issue}=await probe(engine,location,false,config,config.secrets,sourceEnv,models,executable);
+  return {agent:describe(p),rawAgyFamilies,location,executable,config,sourceEnv,issue,key};
+}
+
 async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
   const location=stage||await userLocation(user,engine,env);
   const {home}=location;
@@ -153,11 +174,9 @@ async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
       await writeFile(tmp,JSON.stringify({models}),{mode:0o600,flag:"wx"});
       await rename(tmp,join(home,".paico-models.json"));
     }
-    const logged_in=p.available;
-    if(!logged_in){p.models=[];p.default_model=p.default_thinking=""}
-    result={agent:{...p,auth_kind:"cli_login",logged_in,recommended_chat:recommend(engine,p.models),recommended_exec:recommend(engine,p.models,true)},rawAgyFamilies};
+    result={agent:describe(p),rawAgyFamilies};
     entry=undefined;
-    if(!issue&&logged_in&&p.models.length){
+    if(!issue&&p.available&&p.models.length){
       const at=Date.now();
       const login=discovery.fromStatus?null:{at,result};
       // Absolute TTL: a steady stream of status checks cannot extend the catalog.
@@ -171,14 +190,20 @@ async function scanAgent(user,engine,env,refresh,stage,rechecking=false){
   if(!stage)cacheCatalog(home,entry);
   return {...result,location,executable,config,sourceEnv,entry,issue,key};
 }
-export async function probeUser(user,env=process.env,refresh=false){
-  const entries=await Promise.all(engines.map(engine=>personalAgent(user,engine,env,refresh)));
+export async function probeUser(user,env=process.env,targets=[],refresh=false){
+  for(const target of targets)check(user,target);
+  const incomplete=[];
+  const entries=await Promise.all(engines.map(async engine=>{
+    if(targets.includes(engine))return personalAgent(user,engine,env,refresh);
+    try{return await localAgent(user,engine,env)}
+    catch{incomplete.push(engine);return null}
+  }));
   const available_engines=entries.filter(Boolean).map(e=>e.agent);
   const first=available_engines.find(e=>e.logged_in&&e.models.length);
   // An unreachable CLI is not a confirmed logout. Only send engine IDs,
   // never command output or account details, to the workspace projector.
-  const incomplete=entries.filter(e=>e&&(e.issue==="probe_timeout"||e.issue==="version_failed"||
-    e.agent.logged_in&&!e.agent.models.length)).map(e=>e.agent.engine);
+  for(const e of entries)if(e&&(e.issue==="probe_timeout"||e.issue==="version_failed"||
+    e.agent.logged_in&&!e.agent.models.length))incomplete.push(e.agent.engine);
   return {available_engines,...(incomplete.length?{incomplete_engines:incomplete}:{}),logged_in_count:available_engines.filter(e=>e.logged_in).length,
     recommended_chat:first?.recommended_chat??null,recommended_exec:first?.recommended_exec??null};
 }
@@ -445,7 +470,15 @@ export class LoginManager {
   async handle(method,path,body){
     const user=body?.user_id;
     if(typeof user!=="string"||!uid.test(user))reject();
-    if(path==="/probe"&&method==="POST")return probeUser(user,this.env,body.rescan===true||body.refresh===true);
+    if(path==="/probe"&&method==="POST"){
+      const validate=body.validate==="true";
+      const targets=body.engine===undefined?[]:[body.engine];
+      if(body.exec_engine!==undefined){
+        if(!validate||!targets.length)reject();
+        targets.push(body.exec_engine);
+      }
+      return probeUser(user,this.env,targets,!validate);
+    }
     if(path==="/login/start"&&method==="POST")return this.start(user,body.engine);
     const account=path.match(/^\/accounts\/([a-f0-9]{32})\/([a-z]+)$/);
     if(account&&method==="DELETE"&&account[1]===user){

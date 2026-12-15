@@ -487,6 +487,19 @@ describe("personal Cloud Computer", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("does not mistake existing credentials for successful reauthorization",async()=>{
+    const fixture=useCloudFixture("personal");
+    const start=vi.spyOn(fixture,"startCloudLogin");
+    await render();await cloudDevice();await click(button("Add agent"));
+    await signIn("Codex again");
+    expect(start).toHaveBeenCalledWith("codex");
+    expect(document.querySelector("dialog code")).not.toBeNull();
+  });
+  it("refreshes only the chosen cloud agent",async()=>{
+    const list=vi.spyOn(useCloudFixture("personal"),"listCloudAgents");
+    await render();await cloudDevice();await click(titleButton("Refresh Codex"));
+    expect(list.mock.calls.at(-1)?.[1]).toBe("codex");
+  });
   it("saves chat and execution independently, adds another agent, and defers the gate after a confirmed last removal",async()=>{
     const fixture=useCloudFixture("personal"), save=vi.spyOn(fixture,"updateCloudPreferences"), remove=vi.spyOn(fixture,"deleteCloudAgent");
     await render();await cloudDevice();
@@ -3430,7 +3443,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     bridge.apiOverride!.send=send;
     const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
     await typeText(input,"本端问题");await click(host.querySelector<HTMLButtonElement>(".send-button")!);
-    expect(send).toHaveBeenCalledOnce();expect(bubbles()).toHaveLength(1);expect(host.querySelectorAll(".user-message")).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();expect(bubbles()).toHaveLength(0);expect(host.querySelectorAll(".user-message")).toHaveLength(1);
+    expect(host.querySelector('[data-local-send="sending"] [role=status]')?.textContent).toBe("发送中");
     const admitted={...userMessage(),client_message_id:send.mock.calls[0][0].client_message_id,content:"本端问题"};
     f.revise({status:"running",active_turn_id:turn,messages:[admitted]});
     f.activeStreams.mockResolvedValue([{session_id:streamID,bot_id:"bot-orange",turn_id:turn,seq:3,text:"第一段"}]);
@@ -3447,6 +3461,69 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   });
 });
 
+it.each([false,true])("keeps failed sends, retrying the immutable intent or reconciling a lost receipt (%s)",async committed=>{
+  let state=await api.load(),reject!:(e:Error)=>void;
+  const send=vi.fn<SkiffApi["send"]>().mockImplementationOnce(()=>new Promise((_resolve,no)=>{reject=no;}));
+  bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,send};
+  await render();
+  const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  const text="Prepare a weekly summary";
+  await typeText(input,text);await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  const req=send.mock.calls[0][0];
+  const local=host.querySelector('[data-local-send="sending"]');
+  expect(local?.textContent).toContain(text);expect(input.value).toBe("");
+  const admit=()=>{
+    const message={message_id:"confirmed",client_message_id:req.client_message_id,role:"user" as const,content:text,created_at:new Date().toISOString(),status:"sent" as const};
+    const session=state.sessions.find(s=>s.session_id===req.session_id)!;
+    const row={...session,messages:[...session.messages,message]};
+    state={...state,sessions:state.sessions.map(s=>s===session?row:s)};
+    return {message,row};
+  };
+  if(committed)admit();
+  await act(async()=>reject(new RemoteRequestError("Connection closed",499)));
+  if(!committed){
+    expect(local?.getAttribute("data-local-send")).toBe("failed");
+    expect(local?.querySelector("button")?.textContent).toBe("重试");
+    await typeText(input,"new draft");
+    send.mockImplementationOnce(async retry=>{
+      expect(retry.client_message_id).toBe(req.client_message_id);
+      expect(retry.content).toBe(text);
+      const {message,row}=admit();
+      retry.onAccepted!(message,row);
+      return state;
+    });
+    await click(local!.querySelector("button")!);
+    expect(input.value).toBe("new draft");
+  }
+  expect(send).toHaveBeenCalledTimes(committed?1:2);
+  expect(host.querySelector("[data-local-send]")).toBeNull();
+  expect(host.querySelectorAll("#message-confirmed")).toHaveLength(1);
+  expect(host.querySelector("#message-confirmed")).toBe(local);
+});
+it("keeps identical in-flight messages separate behind a live reply and settles only the matching key",async()=>{
+  const state=await api.load();
+  const jobs:Array<(e:Error)=>void>=[];
+  const send=vi.fn<SkiffApi["send"]>(()=>new Promise((_resolve,reject)=>jobs.push(reject)));
+  bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,send};
+  const session=state.sessions.find(s=>s.session_id==="Secretary chat")!;
+  session.active_turn_id="current";
+  await render();
+  const text="same question";
+  for(let i=0;i<2;i++){
+    await typeText(host.querySelector(".composer textarea")!,text);
+    await click(host.querySelector<HTMLButtonElement>(".send-button")!);
+  }
+  const [first,second]=send.mock.calls.map(([req])=>req.client_message_id);
+  expect(first).not.toBe(second);
+  expect(host.querySelectorAll('[data-local-send="sending"]')).toHaveLength(2);
+  await act(async()=>jobs[0](new DOMException("cancelled","AbortError")));
+  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(1);
+  expect(host.querySelectorAll('[data-local-send="sending"]')).toHaveLength(1);
+  await act(async()=>jobs[1](new TypeError("offline")));
+  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(2);
+  await click(host.querySelector<HTMLButtonElement>(".send-feedback button:last-child")!);
+  expect(host.querySelectorAll('[data-local-send="failed"]')).toHaveLength(1);
+});
 it("allows independent foreground turns in different conversations and keeps each in its original transcript", async () => {
   let state: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
   const readers = new Map<string, (v:Workspace) => void>();
@@ -3469,7 +3546,7 @@ it("allows independent foreground turns in different conversations and keeps eac
   };
   await finish("Dev previous");expect(host.querySelector(".chat-scroll")?.textContent).toContain("reply for Dev previous");
   await click(findSession("开发派派","Dev recent"));
-  expect(host.querySelector("[data-live-stream=true]")).not.toBeNull();
+  expect(host.querySelector('[data-local-send="sending"]')).not.toBeNull();
   await finish("Dev recent");expect(host.querySelector(".chat-scroll")?.textContent).toContain("reply for Dev recent");
   expect(host.querySelector(".chat-scroll")?.textContent).not.toContain("reply for Dev previous");
 });
@@ -4358,7 +4435,10 @@ describe("unused chat drafts",()=>{
    await click(member("开发派派"));await click(findSession("开发派派","Dev recent"));
    await typeText(input(),"another session");await act(async()=>fail(new Error("offline")));
    expect(input().value).toBe("another session");await click(findSession("艾拉","Secretary chat"));
-   expect(input().value).toBe(edit==="untouched"?"  first message\n":edit==="edited"?"new text":"");
+   expect(input().value).toBe(edit==="edited"?"new text":"");
+   expect(host.querySelector('[data-local-send="failed"]')?.textContent).toContain("first message");
+   await click(host.querySelector<HTMLButtonElement>(".send-feedback button:last-child")!);
+   expect(host.querySelector("[data-local-send]")).toBeNull();
  });
 
  it("reuses every desktop entrance, preserves one draft per member, keeps previews local, and discards closing or refreshing",async()=>{
@@ -4567,7 +4647,7 @@ describe("unused chat drafts",()=>{
    await click(newChat());expect(selected()).toBe(id);expect(send).toHaveBeenCalledOnce();
    expect(document.activeElement).toBe(input());
    input().blur(); // A later SSE admission must never replay the compose focus.
-   const stamp=new Date().toISOString(),message={message_id:"first-durable",role:"user" as const,content:"First lazy",created_at:stamp,status:"sending" as const,turn_id:"turn-first"};
+   const stamp=new Date().toISOString(),message={message_id:"first-durable",client_message_id:send.mock.calls[0][0].client_message_id,role:"user" as const,content:"First lazy",created_at:stamp,status:"sending" as const,turn_id:"turn-first"};
    const real={...emptySession(id,"bot-secretary","First lazy"),active_turn_id:"turn-first",status:"running" as const,messages:[message],last_message_preview:message.content};
    state={...state,sessions:[...state.sessions,real]};
    await act(async()=>{
@@ -4593,9 +4673,10 @@ describe("unused chat drafts",()=>{
      .mockImplementation(original);
    await render();await click(newChat());const id=selected();
    await typeText(input(),"Retry me");await click(sendButton());
-   expect(input().value).toBe("Retry me");expect(input().readOnly).toBe(false);expect(temporary()).toHaveLength(1);
+   expect(input().value).toBe("");expect(input().readOnly).toBe(false);
+   expect(host.querySelector(".send-feedback")?.textContent).toBe("发送失败重试删除");expect(temporary()).toHaveLength(1);
    const first=send.mock.calls[0][0];
-   await click(newChat());expect(selected()).toBe(id);await click(sendButton());
+   await click(newChat());expect(selected()).toBe(id);await click(host.querySelector<HTMLButtonElement>(".send-feedback button")!);
    expect(send.mock.calls[1][0]).toMatchObject({new_session_id:first.new_session_id,client_message_id:first.client_message_id});
    expect(input().value).toBe("Retry me");expect(storedSessions().some(s=>s.session_id===id)).toBe(false);
    await typeText(input(),"Edited after rejection");await click(sendButton());
@@ -4700,7 +4781,8 @@ it("preserves edits when an uncertain first send is replayed with the original s
  await render();await click(titleButton("新建会话"));
  const input=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
  await typeText(input(),"Initial message");await click(titleButton("发送消息"));
- await typeText(input(),"Edited draft");await click(titleButton("发送消息"));
+ await typeText(input(),"Edited draft");await click(host.querySelector<HTMLButtonElement>(".send-feedback button")!);
+ expect(send.mock.calls[1][0].content).toBe("Initial message");
  expect(send.mock.calls[1][0].new_session_id).toBe(send.mock.calls[0][0].new_session_id);
  expect(send.mock.calls[1][0].client_message_id).toBe(send.mock.calls[0][0].client_message_id);
  expect(host.querySelector(".session-tab[data-temporary=true]")).toBeNull();
@@ -4765,8 +4847,9 @@ describe("desktop local file references", () => {
     await click(titleButton("移除本机文件 assets"));
     expect(titleButton("发送消息").disabled).toBe(false);
     await click(titleButton("发送消息"));
-    expect(host.querySelector(".draft-local-file")?.textContent).toContain(archive.name);
-    await click(titleButton("发送消息"));
+    expect(host.querySelector(".draft-local-file")).toBeNull();
+    expect(host.querySelector('[data-local-send="failed"] .local-file-card')?.textContent).toContain(archive.name);
+    await click(host.querySelector<HTMLButtonElement>(".send-feedback button")!);
     expect(send.mock.calls[1][0]).toMatchObject({new_session_id:id,content:"",local_files:[archive],client_message_id:send.mock.calls[0][0].client_message_id});
     expect(prepare).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();

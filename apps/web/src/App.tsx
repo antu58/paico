@@ -23,9 +23,9 @@ import { GlobalSearch } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
 import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
-import { useLocalChatTurns } from "./api/localChatTurns";
+import { useLocalChatTurns, type LocalTurn } from "./api/localChatTurns";
 import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
-import {chatID,useChatDrafts,type ChatDraft} from "./api/chatDrafts";
+import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
 import {paiCreationMessage} from "./api/paiCreation";
 import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,type LiveChats} from "./api/chatStreams";
 import {createMemorySaveStatusStore,previewMemorySaveMode,previewMemorySaveSample,type MemorySaveStatusStore,type MemorySaveStatuses} from "./api/memorySaveStatus";
@@ -52,6 +52,8 @@ import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar"
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
 import { AuthRequestError, clearDeletedAccount, desktopAuthIdentity, getDesktopAuthState, isDesktopAuthRestoring, retryDesktopAuthRestore, startAuthRefresh, validAuth, authIdentity } from "./api/auth";
 import { cleanClientError, type RunnerNotice } from "./api/clientErrors";
+import { quotaErrorMessage } from "./api/cloudStorage";
+import { attachmentErrorMessage } from "./api/attachments";
 import {
   defaultSession,
   recentSessions,
@@ -157,10 +159,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [chatDefaults,setChatDefaults]=useState<PlatformChatDefaults>();
   function clearDrafts() {setComposerFocus(undefined);drafts.clear();setChatDefaults(undefined);}
   useEffect(()=>{setChatDefaults(undefined);},[state?.account?.user_id]);
-  function promoteDraft(id:string, sent=false) {
+  function promoteDraft(id:string) {
     const draft=drafts.byId(id);
     if(!draft)return;
-    if(!sent&&draft.text)drafts.composer(id).setText(draft.text);
+    if(draft.text)drafts.composer(id).setText(draft.text);
     drafts.remove(draft,true);
   }
   useEffect(()=>{
@@ -171,10 +173,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(!owner){drafts.remove(draft);continue;}
       const durable=state.sessions.find(s=>s.session_id===draft.draftSessionId&&s.bot_id===draft.botId);
       if(durable?.messages.some(m=>m.role==="user")){
-        const message=durable.messages.find(m=>m.role==="user"&&(m.content===draft.submittedText||m.content===draft.firstSubmittedText));
-        const pending=localTurns.pending(draft.draftSessionId);
-        if(message&&pending)localTurns.accepted(pending,message.message_id);
-        promoteDraft(draft.draftSessionId,Boolean(message&&draft.text.trim()===message.content));
+        promoteDraft(draft.draftSessionId);
       }
     }
   },[state]);
@@ -1031,7 +1030,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const attachments = attachmentDrafts.forScope({
       user_id: draft.accountScope, bot_id: draft.botId, session_id: draft.draftSessionId,
     });
-    if (!drafts.hasContent(draft, attachments)) continue;
+    if (!drafts.hasContent(draft, attachments) && !localTurns.has(draft.draftSessionId)) continue;
     validDrafts.add(draft);
     // A separate delegated chat must not replace an earlier unsent draft.
     if (!draftByBot.has(draft.botId)) draftByBot.set(draft.botId, draft);
@@ -1077,10 +1076,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   // Durable transcript rows win over optimistic display immediately, not
   // when the potentially long-running original synchronous POST returns.
   useEffect(()=>{if(state)localTurns.observe(state.sessions);},[state]);
-  const pendingTurn = session && !session.active_turn_id ? localTurns.pending(session.session_id) : undefined;
-  const pendingVisible=pendingTurn&&!session?.messages.some(m=>m.role==="user"&&m.client_message_id===pendingTurn.clientMessageId);
-  const visibleStream=remoteChat ? {...(pendingVisible?pendingTurn:{}),session_id:remoteChat.session_id,turn_id:remoteChat.turn_id,reply:remoteChat.text}
-    : session&&pendingTurn&&pendingVisible ? {...pendingTurn,reply:""}
+  const outbox = session ? localTurns.visible(session) : [];
+  const visibleStream=remoteChat ? {session_id:remoteChat.session_id,turn_id:remoteChat.turn_id,reply:remoteChat.text}
     : session?.active_turn_id&&liveChats.get(session.session_id)?.turn_id!==session.active_turn_id ? {session_id:session.session_id,turn_id:session.active_turn_id,reply:""} : undefined;
   const previewMemoryMode = api.mode === "preview" && typeof window !== "undefined"
     ? previewMemorySaveMode(window.location.search)
@@ -1321,6 +1318,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const closeSessionTab = async (id: string, confirmed = false) => {
     const draft=drafts.byId(id);
     if(draft&&!allSessions.some(s=>s.session_id===id)){
+      localTurns.abort(id);
       drafts.remove(draft);
       setSessionId(current=>current===id?openTabs.at(-1)?.session_id||"":current);
       return;
@@ -1443,13 +1441,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     attachments:Attachment[]=[],
     delivery:"queue"|"interrupt"="queue",
     localFiles:LocalFileRef[]=[],
+    retry?:LocalTurn,
   ) {
     const id = session.session_id;
-    if(draft?.submitting||draft?.preparing)return false;
-    if(draft)drafts.update(draft,{submitting:true,clientMessageId:draft.clientMessageId??chatID(),submittedText:content,firstSubmittedText:draft.firstSubmittedText??content});
-    const clientMessageId=draft?.clientMessageId??drafts.sendIntent(id,JSON.stringify([content,dispatch??false,dispatch?agent_id:null,project_id,delivery,attachments.map(a=>a.id),localFiles]));
-    const turn = localTurns.begin(session, content, attachments,clientMessageId,localFiles);
-    const {controller} = turn;
+    if(draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
+    const turn = localTurns.begin({session_id:id,content,attachments,local_files:localFiles,agent_id,dispatch,project_id,delivery},retry);
+    if(!turn)return false;
+    const {controller,clientMessageId} = turn;
+    const originalText = draft?.text;
+    if(draft)drafts.update(draft,{submitting:true,clientMessageId,...(!retry?{text:""}:{})});
     const epoch = authEpoch.current;
     let receiptRevision=++revision.current,lateFirstReceipt=false;
     try {
@@ -1468,13 +1468,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
                 workspaceRef.current?.account?.user_id!==state?.account?.user_id||!workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at))return;
             lateFirstReceipt=Boolean(draft&&turn.accepted);
             localTurns.accepted(turn,message.message_id);
-            drafts.finishIntent(id,clientMessageId);
             attachmentDrafts.consume(attachments);
             // A snapshot that began before the receipt must not undo it.
             receiptRevision=++revision.current;
-            // An uncertain retry may return the original receipt even if the
-            // text was edited. Keep the new text in the real composer then.
-            if(draft)promoteDraft(id,message.content===content);
+            if(draft)promoteDraft(id);
             const previousStream=liveChatsRef.current.get(id);
             if(delivery==="interrupt"&&message.status==="sending"&&previousStream&&previousStream.turn_id===session.active_turn_id&&
               previousStream.turn_id!==authoritative.active_turn_id) {
@@ -1482,7 +1479,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               next.set(id,{...previousStream,text:"",closed:true,ended:true,gap:false});
               updateLiveChats(next);
             }
-            // A 202 is itself a durable receipt. Merge by its real ID, without
+            // A queue acknowledgement is itself a durable receipt. Merge by its real ID, without
             // discarding older messages, cards, or a later SSE snapshot.
             setState(prev=>{
               if(!prev||prev.account?.user_id!==state?.account?.user_id||!prev.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at))return prev;
@@ -1502,54 +1499,79 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           setState(prev => reconcileWorkspace(prev,sent.offline&&turn.accepted&&prev?{...prev,offline:true}:sent));
           updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),sent));
         }
-        if(draft&&sent.sessions.some(s=>s.session_id===id&&s.messages.some(m=>m.role==="user"&&m.content===content)))promoteDraft(id,true);
+        if(draft&&turn.accepted)promoteDraft(id);
         attachmentDrafts.consume(attachments);
       }
-      drafts.finishIntent(id,clientMessageId);
       return !controller.signal.aborted&&epoch===authEpoch.current;
     } catch (e) {
       if (controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id||
         !workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) return true;
-      if (await handleCloudConflict(e)) return false;
-      // A canceled synchronous request is not a failed user message. Always
-      // consult the durable transcript before considering restoring a draft.
+      const restore=()=>{
+        if(epoch!==authEpoch.current||controller.signal.aborted)return false;
+        if(draft)drafts.update(draft,{clientMessageId:undefined,text:draft.text||originalText||content});
+        if(retry){
+          if(!draft&&!drafts.composer(id).text)drafts.composer(id).setText(content);
+          drafts.localFiles(id).add(localFiles);
+        }
+        return false;
+      };
+      if (turn.accepted) return true;
+      if (await handleCloudConflict(e)) return restore();
+      // A lost response is not evidence of a failed admission. Look for
+      // the exact intent, even if this was the first send in a new session.
       try {
-        const refreshed=await (api.sync?.({sessionIds:[id]})??api.load());
-        if(epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
+        const signal=AbortSignal.timeout(5000);
+        const refreshed=await (api.sync?.({sessionIds:[id],signal})??api.load(signal));
+        if(turn.accepted||controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id)return true;
         localTurns.observe(refreshed.sessions);
         setState(prev => reconcileWorkspace(prev,refreshed.offline&&turn.accepted&&prev?{...prev,offline:true}:refreshed));
         updateLiveChats(settleLiveChats(liveChatsRef.current,new Map(),refreshed));
       } catch { /* preserve last known authoritative state */ }
       const stopped=e instanceof RemoteRequestError&&e.status===409&&/session was reset or deleted|会话已重置或删除/i.test(e.message);
       if(turn.accepted||stopped||(e instanceof RemoteRequestError&&e.message_id)){
-        if(draft&&turn.accepted)promoteDraft(id,true);
-        drafts.finishIntent(id,clientMessageId);
+        if(draft&&turn.accepted)promoteDraft(id);
         attachmentDrafts.consume(attachments);return true;
       }
-      if(draft&&e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429].includes(e.status)){
-        if(e.code==="SESSION_ID_CONFLICT"&&drafts.isCurrent(draft)){
-          const text=draft.text;
-          const replacement=drafts.open(draft.botId,true);
-          if(replacement){
-            drafts.update(replacement,{text});
-            drafts.moveLocalFiles(id,replacement.draftSessionId);
-            setSessionId(current=>current===id?replacement.draftSessionId:current);
-          }
-          drafts.remove(draft);
-        }else drafts.update(draft,{clientMessageId:undefined,submittedText:undefined,firstSubmittedText:undefined});
+      if(controller.signal.aborted||epoch!==authEpoch.current)return true;
+      if(!(e instanceof RemoteRequestError&&e.status>=400&&e.status<500&&![408,429,499].includes(e.status))){
+        localTurns.fail(turn);
+        return true; // The outbox now owns the text and all references.
+      }
+      restore();
+      if(draft&&e.code==="SESSION_ID_CONFLICT"&&drafts.isCurrent(draft)){
+        const text=draft.text;
+        const replacement=drafts.open(draft.botId,true);
+        if(replacement){
+          drafts.update(replacement,{text});
+          drafts.moveLocalFiles(id,replacement.draftSessionId);
+          setSessionId(current=>current===id?replacement.draftSessionId:current);
+        }
+        drafts.remove(draft);
       }
       // Older gateways could reject a busy conversation. Preserve the draft
       // without telling the user that an accepted turn failed.
-      if(e instanceof RemoteRequestError&&e.status===409&&/session (?:is )?busy/i.test(e.message))return false;
-      const code = (e as {code?: string} | undefined)?.code;
-      noticeError(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
+      if(e.status===409&&/session (?:is )?busy/i.test(e.message))return false;
+      const {code}=e;
+      const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
+      noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
-        : (lang === "zh" ? "发送失败，请重试。" : "Could not send. Try again."));
+        : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
       return false;
     } finally {
       if(draft)drafts.update(draft,{submitting:false});
-      localTurns.finish(turn);
+      if(!turn.failed)localTurns.finish(turn);
     }
+  }
+  function retryLocal(turn:LocalTurn) {
+    if(!session||!bot||session.session_id!==turn.session_id||!turn.failed)return;
+    void sendTo({bot,session,draft:drafts.byId(turn.session_id)},turn.content,turn.agent_id,turn.dispatch,turn.project_id,
+      turn.attachments,turn.delivery,turn.local_files,turn);
+  }
+  function discardLocal(turn:LocalTurn) {
+    if(!turn.failed)return;
+    localTurns.finish(turn);
+    const draft=drafts.byId(turn.session_id);
+    if(draft)drafts.update(draft,{clientMessageId:undefined});
   }
   async function chatOperation(action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) {
     if(workspaceRef.current?.offline)return false;
@@ -1791,6 +1813,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           cancelWorker={id => cancelTask(id, "worker")}
           cancelCollaboration={id => cancelTask(id, "collaboration")}
           send={send}
+          outbox={outbox} retryLocal={retryLocal} discardLocal={discardLocal}
           chatOperation={chatOperation}
           attachmentApi={api}
           connectorApi={api}
@@ -1798,7 +1821,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openConnectorSession={openConnectorSession}
           attachmentDrafts={attachmentDrafts.forScope(state.account&&session?{user_id:state.account.user_id,bot_id:bot.bot_id,session_id:session.session_id}:undefined).filter(d=>!session||!localTurns.reservedAttachments(session.session_id).has(d.attachment?.id||""))}
           draftSessionIds={[
-            ...drafts.pendingSessionIds(),
+            ...drafts.pendingSessionIds(), ...localTurns.sessionIds(),
             ...attachmentDrafts.drafts.filter(d => d.user_id === state.account?.user_id && d.bot_id === bot.bot_id).map(d => d.session_id),
           ]}
           uploadFiles={uploadFiles}

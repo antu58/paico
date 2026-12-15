@@ -401,11 +401,11 @@ func (a *app) runPlainChatModel(w http.ResponseWriter, ctx context.Context, p ac
 		}
 		// Publish the failed original message before sending the HTTP response.
 		var reason, code string
-		switch failureClass(err) {
-		case approvalExpired:
+		switch category := failureClass(err); {
+		case category == approvalExpired:
 			reason, code = approvalExpired.reason(), approvalExpiredCode
-		case cliAuthRequired:
-			reason, code = cliAuthRequired.reason(), cliAuthRequiredCode
+		case category.cliCode() != "":
+			reason, code = category.reason(), category.cliCode()
 		}
 		a.finishPlainChat(p, key, turn, "", "", false, reason)
 		completed = true

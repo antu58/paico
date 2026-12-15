@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,6 +169,11 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 		t.Fatal("missing setup delta")
 	}
 	chat(200)
+	jobChat := a.foregroundDispatcher().claim(ctx)
+	if jobChat == nil {
+		t.Fatal("missing admitted chat")
+	}
+	a.runBackgroundForeground(ctx, jobChat)
 	mu.Lock()
 	called := chatCalled
 	mu.Unlock()
@@ -252,6 +258,113 @@ func TestUserCLIOnboardingAndDispatch(t *testing.T) {
 	work(409)
 	if out := platformObject(t, f.call("another-owner", "GET", "/cloud/agents", "listUserCloudAgents", "")); out["logged_in_count"] != float64(0) {
 		t.Fatal("cross-account login")
+	}
+}
+
+func TestPersonalChatAdmissionDoesNotWaitForCLI(t *testing.T) {
+	ctx := t.Context()
+	a := platformTestApp(t)
+	a.loadCloudPolicy(ctx)
+	user := a.initUser(ctx, "platform-owner")
+	var bot, session string
+	must(a.db.QueryRow("SELECT bot_id,id FROM bot_sessions WHERE user_id=$1", user).Scan(&bot, &session))
+	var probes, runs atomic.Int32
+	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat" {
+			probes.Add(1)
+			time.Sleep(5 * time.Second)
+			w.WriteHeader(503)
+			return
+		}
+		runs.Add(1)
+		var b map[string]any
+		must(json.NewDecoder(r.Body).Decode(&b))
+		if b["engine"] != "codex" || b["thinking"] != "medium" || b["model"] != "balanced" {
+			t.Error("wrong saved target")
+		}
+		jsonOut(w, 422, map[string]string{"code": "cli_auth_required", "error": "private"})
+	}))
+	defer rt.Close()
+	a.runtimeURL = rt.URL
+	send := func(key string, status int) map[string]any {
+		t.Helper()
+		request := map[string]any{"session_id": session, "message": "hello"}
+		if key != "" {
+			request["client_message_id"] = key
+		}
+		body := string(mustJSON(request))
+		before := time.Now()
+		result := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots/"+bot+"/chat", "plainChat", body, false, status))
+		elapsed := time.Since(before)
+		t.Logf("admission %d: %v", status, elapsed)
+		if elapsed >= 200*time.Millisecond || probes.Load() != 0 {
+			t.Fatal("admission waited for CLI")
+		}
+		return result
+	}
+	d := &platformChatDefaults{"codex", "balanced", "medium"}
+	set := func(p cliPreferences) {
+		exec(ctx, a.db, "UPDATE users SET cloud_preferences=$2 WHERE id=$1", user, string(mustJSON(p)))
+	}
+	set(cliPreferences{Completed: true, Chat: d, Exec: &platformChatDefaults{}})
+	if send(id(), 409)["code"] != "CLOUD_AGENT_SETUP_REQUIRED" {
+		t.Fatal("incomplete preferences admitted")
+	}
+	set(cliPreferences{Completed: true, Chat: d, Exec: d})
+	for _, key := range []string{"", id()} {
+		mid := send(key, 200)["message_id"]
+		if !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='queued'", mid) {
+			t.Fatal("missing durable message")
+		}
+		if key != "" && send(key, 200)["message_id"] != mid {
+			t.Fatal("duplicate replay")
+		}
+		j := a.foregroundDispatcher().claim(ctx)
+		if j == nil || j.messageID != mid {
+			t.Fatal("not claimable")
+		}
+		a.runBackgroundForeground(ctx, j)
+		if !exists(ctx, a.db, "SELECT FROM session_messages WHERE id=$1 AND status='failed' AND error=$2", mid, cliAuthRequired.reason()) {
+			t.Fatal("missing actionable error")
+		}
+	}
+	if probes.Load() != 0 || runs.Load() != 2 {
+		t.Fatalf("probes=%d runs=%d", probes.Load(), runs.Load())
+	}
+}
+
+func TestCloudAgentRefreshTargets(t *testing.T) {
+	a := platformTestApp(t)
+	a.loadCloudPolicy(t.Context())
+	a.initUser(t.Context(), "platform-owner")
+	calls := make(chan map[string]string, 4)
+	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]string
+		must(json.NewDecoder(r.Body).Decode(&b))
+		calls <- b
+		c := cliCatalog{}
+		for _, engine := range []string{"codex", "claude"} {
+			c.Engines = append(c.Engines, cliEngine{LoggedIn: true, AgentProbeStatus: protocol.AgentProbeStatus{Engine: engine, Found: true, Runnable: true, Available: true, Models: []protocol.AgentModelCapability{{ID: "mini"}}}})
+		}
+		jsonOut(w, 200, c)
+	}))
+	defer rt.Close()
+	a.runtimeURL = rt.URL
+	const path = "/api/v1/cloud-agents"
+	callPlatform(t, a, "GET", path+"?engine=unknown", "getCloudAgents", "", false, 400)
+	callPlatform(t, a, "GET", path+"?engine=codex", "getCloudAgents", "", false, 200)
+	if b := <-calls; b["engine"] != "codex" || b["exec_engine"] != "" || b["validate"] != "" {
+		t.Fatal("wrong refresh")
+	}
+	for _, target := range []string{"codex", "claude"} {
+		body := string(mustJSON(map[string]any{"chat": platformChatDefaults{Engine: "codex", Model: "mini"}, "exec": platformChatDefaults{Engine: target, Model: "mini"}}))
+		callPlatform(t, a, "PATCH", path, "patchCloudAgents", body, false, 200)
+		if target == "codex" {
+			target = ""
+		}
+		if b := <-calls; b["engine"] != "codex" || b["exec_engine"] != target || b["validate"] != "true" {
+			t.Fatal("wrong validation targets")
+		}
 	}
 }
 

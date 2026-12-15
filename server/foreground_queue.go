@@ -81,7 +81,6 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	require((strings.TrimSpace(message) != "" || len(attachmentIDs) > 0 || len(localFiles) > 0) && len(message) <= 32<<10, 400, "invalid message")
 	require(len(attachmentIDs)+len(localFiles) == 0 || !i.yes("execute"), 400, "attachments are supported for conversation messages, not task submission")
 	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
-	a.checkCLI(ctx, a.db, p.UserID)
 	j := &foregroundJob{p: p, bot: bot, session: i.str("session_id"), turn: id(), messageID: id(), message: message, options: foregroundOptions(i)}
 	if j.session != "" {
 		safeID(j.session)
@@ -104,8 +103,11 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	var accepted map[string]any
 	var queued bool
 	a.reportBotFiles(ctx, p.UserID)
+	personal := false
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		personal = a.userManaged()
+		a.checkCLI(ctx, t, p.UserID)
 		if newSessionID != "" {
 			j.session = newSessionID
 			receipt.session = j.session
@@ -150,7 +152,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			j.options["owner_workbench"] = mustJSON(true)
 		}
 		state := lockCloudChatSession(ctx, t, p, j.session)
-		if newSessionID != "" || clientMessageID != "" && delivery == "queue" {
+		if newSessionID != "" || (personal || clientMessageID != "") && delivery == "queue" {
 			// Preserve atomic initial defaults on lazy creation. Existing
 			// conversations resolve and switch only when claimed.
 			if newSessionID != "" {
@@ -214,7 +216,12 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if accepted != nil {
 		a.foregroundDispatcher().signal()
-		jsonOut(w, http.StatusAccepted, accepted)
+		status := http.StatusAccepted
+		// Personal chat acknowledges durable admission, not model completion.
+		if personal && delivery == "queue" {
+			status = http.StatusOK
+		}
+		jsonOut(w, status, accepted)
 		return
 	}
 	a.runForegroundJob(ctx, w, j)

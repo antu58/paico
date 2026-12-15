@@ -29,7 +29,7 @@ func TestAgyAuthModelFailure(t *testing.T) {
 		}
 		failure := runtimeFailure(status, body)
 		wrapped := fmt.Errorf("turn: %w", failure)
-		if failure != cliAuthRequired || failureClass(wrapped).retryable() || chatFailureReason(wrapped, "") != "云端 Agy 登录已失效或未就绪，请重新登录后再试" {
+		if failure != cliAuthRequired || failureClass(wrapped).retryable() || chatFailureReason(wrapped, "") != "云端智能体登录已失效或未就绪，请重新登录后再试" {
 			t.Fatal("unexpected Agy failure classification")
 		}
 	}

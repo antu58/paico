@@ -74,8 +74,8 @@ func (e sessionEngineUnavailable) Error() string {
 // Only fixed readiness errors are safe to surface verbatim in persisted
 // queue failures. Never publish arbitrary runtime diagnostics.
 func chatFailureReason(err error, fallback string) string {
-	if failureClass(err) == cliAuthRequired {
-		return cliAuthRequired.reason()
+	if category := failureClass(err); category.cliCode() != "" {
+		return category.reason()
 	}
 	if unavailable, ok := err.(sessionEngineUnavailable); ok {
 		return unavailable.Error()
