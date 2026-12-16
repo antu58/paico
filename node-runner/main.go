@@ -890,6 +890,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			fail("task login preparation failed")
 			return
 		}
+		if j.Engine == "agy" {
+			defer removeProfile(c.StateDir, j.Engine)
+		}
 		agentEnv = withEnv(localProcessEnv(agentEnv), "HOME", home)
 		agentEnv = withEnv(agentEnv, "TMPDIR", home)
 	}
@@ -981,12 +984,19 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
+	if j.Engine == "agy" && c.shared == nil {
+		home, _ = os.UserHomeDir()
+		if _, err := readAgyProfile(home); err != nil {
+			fail("Agy 登录资料无效")
+			return
+		}
+	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
 	result.paths = paths
 	if home != "" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
 	}
-	if isolatedCLI(j.Engine) {
+	if isolatedCLI(j.Engine) || j.Engine == "agy" {
 		result.profileHome = home
 		if box != nil {
 			result.profileHome = filepath.Join(box.dir, "runtime", "home")
@@ -1029,9 +1039,23 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		_ = conn.send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
 	}
 	conn.liveProgress.phase(j.ID, "launch", "正在启动执行器")
+	var authOut, authErr agyAuthWatch
+	if j.Engine == "agy" {
+		if c.shared != nil && j.AuthKind == "cli_login" && !sameAgyProfile(filepath.Join(cliHomesRoot(), c.UserID, "agy"), home) {
+			fail("Agy 登录资料已变更")
+			return
+		}
+		authOut.stop, authErr.stop = cancel, cancel
+		cmd.Stdout = io.MultiWriter(&authOut, cmd.Stdout)
+		cmd.Stderr = io.MultiWriter(&authErr, &result.outcome)
+	}
 	if err = cmd.Start(); err == nil {
 		conn.liveProgress.running(j.ID)
 		err = cmd.Wait()
+	}
+	if authOut.detected || authErr.detected {
+		fail("Agy 登录已失效，请重新登录")
+		return
 	}
 	result.flush()
 	stderrProgress.flush()
@@ -1068,7 +1092,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	suspend := func(q *protocol.WorkerQuestionPayload) *protocol.WorkerQuestionPayload {
 		if c.shared != nil {
-			if box != nil || j.AuthKind == "cli_login" || isolatedCLI(j.Engine) {
+			if box != nil || j.AuthKind == "cli_login" || isolatedCLI(j.Engine) || j.Engine == "agy" {
 				if err := removeProfile(c.StateDir, j.Engine); err != nil {
 					fail("task login cleanup failed")
 					return nil

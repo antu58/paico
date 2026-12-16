@@ -46,6 +46,11 @@ func memoryQuoted(s string) string {
 }
 
 func (e projectMemoryEntry) line() string {
+	e.Name = textPreview(e.Name, 48)
+	e.Description = textPreview(strings.Join(strings.Fields(e.Description), " "), 80)
+	e.RelationDescription = textPreview(e.RelationDescription, 48)
+	e.Children = textPreview(e.Children, 72)
+	e.GroupName = textPreview(e.GroupName, 48)
 	line := "- [" + e.Code + "] 名称：" + memoryQuoted(e.Name) + "；描述：" + memoryQuoted(e.Description)
 	if e.RelationDescription != "" {
 		line += "；本派派职责：" + memoryQuoted(e.RelationDescription)

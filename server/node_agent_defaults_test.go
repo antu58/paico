@@ -184,9 +184,9 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	}
 	assertRoute(route(""), "ready", "gemini", "fixture/model", "low")
 	call("PATCH", nodePath, "updateNode", `{"default_worker_engine":"codex"}`, 400)
-	createCodex := func() string {
+	createCodex := func(want int) string {
 		t.Helper()
-		a := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"codex","name":"Manual Codex","enabled":true,"model":"configured-model","thinking":"medium"}`, 201))
+		a := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"codex","name":"Manual Codex","enabled":true,"model":"configured-model","thinking":"medium"}`, want))
 		if a["ready"] != true {
 			t.Fatalf("codex not ready: %+v", a)
 		}
@@ -200,7 +200,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	if result := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"agy","name":"Agy"}`, 409)); result["code"] != "AGENT_UNAVAILABLE" {
 		t.Fatalf("wrong adapter error: %v", result)
 	}
-	codexPath := createCodex()
+	codexPath := createCodex(201)
 	// Modern runners can advertise changed readiness and per-model capability
 	// lists without reconnecting, and the server broadcasts the new state.
 	probeHeartbeat := func(available bool) {
@@ -232,7 +232,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	}
 	// Exercise both legacy submissions and stored preferences in device reads
 	// and routing against the new family catalogue.
-	agy := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"agy","model":"gemini-4-neon-high"}`, 201))
+	agy := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"agy","model":"gemini-4-neon-high"}`, 200))
 	if agy["model"] != "gemini-4-neon" || agy["thinking"] != "high" {
 		t.Fatal(agy)
 	}
@@ -310,7 +310,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NULL", user, node) {
 		t.Fatal("delete did not clear node preference")
 	}
-	codexPath = createCodex()
+	codexPath = createCodex(200)
 	setDefault(`"codex"`)
 	// Legacy Bot and turn configuration cannot override node defaults.
 	exec(ctx, db, "UPDATE bots SET default_engine='gemini',worker_model='fixture/second',worker_thinking='high' WHERE user_id=$1 AND id=$2", user, bot)

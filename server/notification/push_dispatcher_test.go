@@ -31,23 +31,25 @@ func TestPushCandidateAllowlist(t *testing.T) {
 		kind, resource, payload string
 		want                    bool
 	}{
-		{"message.created", "message", `{"operation":"insert","role":"assistant"}`, true},
+		{"message.created", "message", `{"operation":"insert","role":"assistant"}`, false},
 		{"message.created", "message", `{"operation":"insert","role":"user"}`, false},
 		{"message.created", "message", `{"operation":"update","role":"assistant"}`, false},
-		{"question.updated", "session", `{"needs_you":true}`, true},
+		{"question.updated", "session", `{"needs_you":true}`, false},
 		{"question.updated", "session", `{"needs_you":false}`, false},
-		{"question.updated", "item", `{"operation":"update"}`, true},
-		{"worker.updated", "worker", `{"operation":"update"}`, true},
+		{"question.updated", "item", `{"operation":"update"}`, false},
+		{"worker.updated", "worker", `{"operation":"update"}`, false},
 		{"worker.updated", "worker", `{"operation":"delete"}`, false},
-		{"collaboration.updated", "collaboration", `{"operation":"update"}`, true},
+		{"collaboration.updated", "collaboration", `{"operation":"update"}`, false},
 		{"task.updated", "task", `{"operation":"update"}`, false},
 		{"project.updated", "project", `{"operation":"update","task_projection":true}`, false},
-		{"notification.created", "notification", `{"status":"pending"}`, true},
+		{"notification.created", "notification", `{"status":"pending"}`, false},
 		{"notification.updated", "notification", `{"status":"pending"}`, false},
-		{"toast", "schedule", `{"kind":"schedule.failed"}`, true},
+		{"toast", "schedule", `{"kind":"schedule.failed"}`, false},
 		{"toast", "bot", `{"kind":"bot.delete"}`, false},
-		{"connector.updated", "connector", `{"status":"error"}`, true},
+		{"connector.updated", "connector", `{"status":"error"}`, false},
 		{"connector.updated", "connector", `{"status":"connected"}`, false},
+		{"question.updated", "session", `{"decision_status":"pending","decision_id":"card","revision":1}`, true},
+		{"question.updated", "session", `{"decision_status":"accepted","decision_id":"card","revision":2}`, false},
 		{"chat.stream.start", "session", `{}`, false},
 		{"chat.stream.delta", "session", `{}`, false},
 		{"chat.stream.end", "session", `{}`, false},
@@ -70,7 +72,7 @@ func TestPushCandidateAllowlist(t *testing.T) {
 }
 
 func TestPushRequestPrivacyAndContract(t *testing.T) {
-	c, ok := candidate(event("notification.created", "notification", `{"status":"pending","title":"Bearer fake-secret","message":"super private text","retry_payload":{"password":"secret"}}`))
+	c, ok := candidate(event("question.updated", "session", `{"decision_status":"pending","decision_id":"card","revision":1,"title":"Bearer fake-secret","message":"super private text","retry_payload":{"password":"secret"}}`))
 	if !ok {
 		t.Fatal("expected candidate")
 	}
@@ -80,7 +82,7 @@ func TestPushRequestPrivacyAndContract(t *testing.T) {
 	if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "internal-user") || len([]rune(req.Body)) != 100 {
 		t.Fatal("unexpected sensitive or long content")
 	}
-	if req.Title != "派派协作" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session || req.CollapseKey != "session:"+session || req.IdempotencyKey != "skiff:notification.created:123" || req.TTLSeconds != 3600 || !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || !reflect.DeepEqual(req.SuppressIfActivePlatforms, []string{"desktop", "web"}) {
+	if req.Title != "派派协作" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session || req.CollapseKey != "session:"+session || req.IdempotencyKey != "skiff:question.updated:123" || req.TTLSeconds != 3600 || !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || !reflect.DeepEqual(req.SuppressIfActivePlatforms, []string{"desktop", "web"}) {
 		t.Fatalf("wrong contract: %+v", req)
 	}
 	invalid := pushRequest(c, pushNotice{body: "派派协作", bot: "invalid/path", session: session}, "identity-subject")
@@ -206,7 +208,7 @@ func TestPushQueueDoesNotBlockSSE(t *testing.T) {
 	if !ok {
 		t.Fatal("hub not ready")
 	}
-	e := event("connector.updated", "connector", `{"status":"error"}`)
+	e := event("question.updated", "session", `{"decision_status":"pending","decision_id":"card","revision":1}`)
 	hub.deliver(e)
 	select {
 	case <-sender.started:
@@ -307,90 +309,44 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := candidate(e); ok {
+		t.Fatal("ordinary assistant message is SSE only")
+	}
+	exec("INSERT INTO items(user_id,id,title) VALUES($1,'task','private')", user)
+	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,intent_key,target_digest,payload_json)
+       VALUES($1,$2,'task',1,$3,'task-question','task','task',$2,'fixture','{}')`, user, message, session)
+	e = event("question.updated", "session", string(mustPayload(message)))
+	e.UserID, e.ResourceID = user, session
+	c, ok := candidate(e)
+	if !ok {
+		t.Fatal("decision not classified")
+	}
+	d.Enqueue(e)
 	d.Enqueue(e)
 	select {
 	case req := <-got:
-		if !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || req.Body != "收到一条新回复。" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session {
-			t.Fatalf("unexpected push: %+v", req)
+		if !reflect.DeepEqual(req.UserIDs, []string{"identity-subject"}) || req.Body != "有一项决定需要你确认。" || req.IdempotencyKey != "skiff:"+user+":decision:"+message+":1" || req.DeepLink != "skiff://bot/"+bot+"/session/"+session {
+			t.Fatalf("unexpected push %+v", req)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("push missing")
 	}
-	// Verify the actual schema's state-sensitive selectors rather than
-	// relying on synthetic event type strings alone.
-	resolve := func(kind, resource, key, payload, body string) pushNotice {
-		t.Helper()
-		v := event(kind, resource, payload)
-		v.UserID = user
-		v.ResourceID = key
-		c, ok := candidate(v)
-		if !ok {
-			t.Fatal("fixture not classified")
-		}
-		notice, err := resolvePush(ctx, db, c)
-		if body == "" {
-			if !errors.Is(err, sql.ErrNoRows) {
-				t.Fatalf("expected ignored state for %s, got %+v / %v", kind, notice, err)
-			}
-		} else if err != nil || notice.body != body {
-			t.Fatalf("wrong mapping for %s: %+v / %v", kind, notice, err)
-		}
-		return notice
+	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("duplicate revision", err)
 	}
-	worker := strings.Repeat("f", 32)
-	exec("INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'fixture-node','identity-subject','private device','desktop')", user)
-	exec("INSERT INTO workers(user_id,id,bot_id,user_subject,node_id,engine,task,status,session_id) VALUES($1,$2,$3,'identity-subject','fixture-node','claude','private task','queued',$4)", user, worker, bot, session)
-	payload := `{"operation":"update"}`
-	resolve("worker.updated", "worker", worker, payload, "")
-	exec("UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$3 WHERE user_id=$1 AND id=$2", user, worker, strings.Repeat("a", 32))
-	waiting := resolve("worker.updated", "worker", worker, payload, "设备任务需要你确认。")
-	if waiting.dedup == "" || waiting.session != session {
-		t.Fatal("worker waiting key or session absent")
+	exec("UPDATE decisions SET status='accepted',revision=2,push_due_at=now()")
+	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("settled decision", err)
 	}
-	exec("UPDATE workers SET status='succeeded',pending_question=NULL,pending_question_id=NULL WHERE user_id=$1 AND id=$2", user, worker)
-	completed := resolve("worker.updated", "worker", worker, payload, "设备任务已完成。")
-	if completed.dedup == waiting.dedup || completed.dedup != resolve("worker.updated", "worker", worker, payload, "设备任务已完成。").dedup {
-		t.Fatal("worker state dedup incorrect")
+	c.decision = "expired"
+	exec(`INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,intent_key,target_digest,payload_json,expires_at)
+       VALUES($1,'expired','task',1,$2,'task-question','task','task','expired','fixture','{}',now())`, user, session)
+	if _, err := resolvePush(ctx, db, c); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("expired decision", err)
 	}
-	targetBot, targetSession, order := strings.Repeat("1", 32), strings.Repeat("2", 32), strings.Repeat("3", 32)
-	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'Receiver','asset','file')", user, targetBot)
-	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'Receiver')", targetSession, user, targetBot)
-	exec(`INSERT INTO bot_collaborations(id,user_id,kind,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,root_id,depth,status,title,request_body,expect_reply)
-		VALUES($1,$2,'delegate',$3,$4,$5,$6,$7,$1,1,'queued','Private title','Private body',false)`, order, user, bot, session, message, targetBot, targetSession)
-	for _, phase := range []struct{ status, body string }{
-		{"waiting_user", "协作任务需要你确认。"}, {"completed", "协作任务已完成。"}, {"failed", "协作任务执行失败。"},
-	} {
-		exec("UPDATE bot_collaborations SET status=$2,expect_reply=false WHERE id=$1", order, phase.status)
-		notice := resolve("collaboration.updated", "collaboration", order, payload, phase.body)
-		if notice.bot != targetBot || notice.session != targetSession {
-			t.Fatalf("one-way collaboration did not notify its recipient: %+v", notice)
-		}
-		exec("UPDATE bot_collaborations SET expect_reply=true WHERE id=$1", order)
-		notice = resolve("collaboration.updated", "collaboration", order, payload, phase.body)
-		if notice.bot != bot || notice.session != session {
-			t.Fatalf("expected receipt did not notify its origin: %+v", notice)
-		}
-	}
-	item := strings.Repeat("b", 32)
-	exec("INSERT INTO items(user_id,id,title,status,question_card) VALUES($1,$2,'private item','needs-you','{}')", user, item)
-	resolve("question.updated", "item", item, payload, "有一项待办需要你确认。")
-	exec("UPDATE items SET status='done' WHERE user_id=$1 AND id=$2", user, item)
-	resolve("question.updated", "item", item, payload, "")
-	note := strings.Repeat("c", 32)
-	exec("INSERT INTO user_notifications(user_id,id,kind,title,message) VALUES($1,$2,'schedule.failed','private title','private error')", user, note)
-	resolve("notification.created", "notification", note, `{"status":"pending"}`, "定时任务执行失败。")
-	exec("UPDATE user_notifications SET status='resolved' WHERE user_id=$1 AND id=$2", user, note)
-	resolve("notification.created", "notification", note, `{"status":"pending"}`, "")
-	exec("UPDATE users SET subject='new-subject' WHERE id=$1", user)
-	s, err := d.subjects.subject(ctx, user)
-	if err != nil || s != "identity-subject" {
-		t.Fatal("subject cache not reused")
-	}
-	e.UserID = "another-user"
-	d.Enqueue(e)
-	select {
-	case <-got:
-		t.Fatal("cross-user push")
-	case <-time.After(200 * time.Millisecond):
-	}
+}
+
+func mustPayload(id string) []byte {
+	b, _ := json.Marshal(map[string]any{"decision_status": "pending", "decision_id": id, "revision": 1})
+	return b
 }

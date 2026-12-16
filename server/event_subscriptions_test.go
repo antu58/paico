@@ -119,8 +119,8 @@ func TestDeviceBusinessEventSubscriptionLifecycle(t *testing.T) {
 		if payload["root_origin"] != "business_event" || payload["workspace_write_mode"] != "none" || strings.Contains(payload["message"].(string), "此消息由本派派从另一会话转达") {
 			t.Error("event grant or prompt incorrect", payload)
 		}
-		if strings.Contains(payload["message"].(string), "device.joined") && (!strings.Contains(payload["message"].(string), "首台桌面电脑") || !strings.Contains(payload["message"].(string), "我是艾拉")) {
-			t.Errorf("missing context: welcome=%t first-desktop=%t", strings.Contains(payload["message"].(string), "我是艾拉"), strings.Contains(payload["message"].(string), "首台桌面电脑"))
+		if strings.Contains(payload["message"].(string), "device.joined") && (!strings.Contains(payload["message"].(string), "我是艾拉") || strings.Contains(payload["message"].(string), "开启 Agent")) {
+			t.Error("welcome context missing or contains setup script")
 		}
 		token := payload["token"].(string)
 		req := httptest.NewRequest("POST", "/internal/tools/create_event_subscription", bytes.NewReader([]byte(`{"event_type":"device.joined"}`)))

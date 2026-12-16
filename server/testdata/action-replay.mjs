@@ -46,9 +46,10 @@ try {
   await invoke("projects.create_group",{name:"Group"},201);
   await invoke("projects.move_to_group",{project_code:project,group_code:"PG-001"});
   await invoke("projects.set_node_note",{project_code:project,device:"desk",relation_description:"build host"});
+  await invoke("admissions.request",{goal:"external only"},403);
   await invoke("tasks.list");
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
-  await invoke("tasks.update",{task_code:task.code,status:"doing"});
+  await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
   await invoke("pais.list");
   await invoke("pais.update_self",{summary:"A summary"});
   await invoke("pais.create",{name:"A",summary:"summary",persona:"fixture"},403);
@@ -87,7 +88,9 @@ try {
   await invoke("items.update",{item_id:missing,status:"doing"},403);
   await invoke("sessions.close",{session_id:missing},403);
   await invoke("projects.propose_relation",{relation_action:"link_existing",code:"P-002"});
-  await invoke("skills.delete",{skill_id},409); // another owner card is already pending
+  const confirmation=await invoke("skills.delete",{skill_id},202);
+  assert.ok(confirmation.question_card?.decision_id); // Another owner's card cannot replace this approval.
+  await invoke("tasks.ask",{task_code:task.code,question:"Continue?",options:["Yes","No"]});
   assert.deepEqual([...seen].sort(),Object.keys(catalog).sort());
   assert.deepEqual(failures,[]);
 } finally {await bridge.close()}

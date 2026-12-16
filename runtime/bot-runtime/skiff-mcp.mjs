@@ -28,8 +28,7 @@ export function allowedTools(grant){
     // and action hints; resolveCall always validates the exact branch too.
     const only=actions.length===1?actions[0]:null;
     const statuses=a=>catalog["tasks."+a].properties.status.enum;
-    const guide=actions.map(a=>a+"("+taskGuide[a]+"):"+
-      (!only&&a==="list"?"any":statuses(a).join("|"))+".").join(" ");
+    const guide=only?only+"("+taskGuide[only]+"):"+statuses(only).join("|")+".":"list(filter); create(title); update(task).";
     const fields={action:choice(...actions)};
     if(only!=="create")fields.task=S;
     if(only!=="list")fields.title=S;
@@ -37,19 +36,19 @@ export function allowedTools(grant){
     fields.project=S;
     add("tasks",guide,fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
-  if(names.has("dispatch_worker"))add("use_device","Auto result",{device:S,goal:S,title:S,task:S,local_path:S},["device","goal"]);
-  if(names.has("send_to_bot"))add("ask_pai","",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
+  if(names.has("dispatch_worker"))add("use_device","Run; result here",{device:S,goal:S,title:S,task:S,local_path:S},["goal"]);
+  if(names.has("send_to_bot"))add("ask_pai","Delegate",{pai:S,message:S,task:S,expect_reply:B,kind:choice("ask","delegate")},["pai","message"]);
   if(Object.values(catalog).some(op=>names.has(op.backend))){
-    add("find_actions","",{query:S},["query"]);
-    add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
+    add("find_actions","Schemas",{query:S},["query"]);
+    add("use_action","Call",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
 }
 
 const domains={
-  memory:"记忆 笔记 长期 偏好 memory facts notes",
+  admissions:"执行 请求 主人 approve",memory:"记忆 笔记 长期 偏好 memory facts notes",
   activities:"活动 进度 执行 设备 activity progress run",
-  tasks:"任务 计划 task plan",devices:"设备 电脑 引擎 device agent engine",
+  tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",devices:"设备 电脑 引擎 device agent engine",
   projects:"项目 项目组 project group",pais:"派派 成员 资料 pai profile",
   collaborations:"协作 委托 回复 转交 collaboration reply handoff",
   schedules:"定时 日程 提醒 schedule timer reminder cron",
@@ -58,7 +57,7 @@ const domains={
   skills:"技能 skill",search:"搜索 检索 历史 search history",webhook:"回调 审核 主人 webhook review",items:"事项 item",
 };
 const aliases={
-  index:"索引 热层 核实 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",save:"保存 记住 更正 遗忘 remember update forget",
+  ask:"提问 决策 选择",request:"申请 执行",index:"索引 热层 核实 全量 MEMORY.md",read_topic:"专题 读取 核实",list_topics:"专题 目录",save:"保存 记住 更正 遗忘 remember update forget",
   list:"列表 查找 查看 查找 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
   cancel:"取消 停止 stop",inspect:"查看 进度",use:"使用 执行",disable_agent:"关闭 停用 禁用",set_defaults:"默认 配置 设置 模型",
   read:"读取 详情",list_library:"库 目录 查找",mount:"挂载 启用",unmount:"卸载",install_recommended:"安装 推荐",
@@ -69,12 +68,14 @@ function schema(grant,op){
   const properties={...op.properties};
   if(grant.memoryAppendOnly)delete properties.replace_topic;
   if(grant.continuation&&op.backend==="save_memory"){
-    properties.save_action=choice("remember");delete properties.previous;
+    properties.save_action=choice("remember");
+    for(const key of ["previous","expected_revision","entry_id","section_id"])delete properties[key];
   }
   if(grant.continuation&&op.backend==="update_project"){
     delete properties.name;delete properties.description;
   }
   const schema=object(properties,op.required);
+  if(op.description)schema.description=op.description;
   for(const group of ["anyOf","oneOf"])if(op[group])schema[group]=op[group].map(required=>({required}));
   if(op.timing)schema.oneOf=Object.entries({once:"run_at",cron:"cron_expr",interval:"interval_seconds"})
     .map(([kind,field])=>({properties:{schedule_kind:{const:kind}},required:[field]}));
@@ -145,8 +146,8 @@ function resolveCall(grant,name,args){
       for(const k of ["title","status"])if(k in args)input[k]=args[k];
       break;
     case "use_device":
-      action="devices.use";input={...task,device:args.device,goal:args.goal};
-      for(const k of ["title","local_path"])if(k in args)input[k]=args[k];
+      action="devices.use";input={...task,goal:args.goal};
+      for(const k of ["device","title","local_path"])if(k in args)input[k]=args[k];
       break;
     case "ask_pai":
       action="collaborations.send";input={...task,pai:args.pai,kind:args.kind??"ask",body:args.message,title:[...args.message].slice(0,120).join(""),expect_reply:args.expect_reply??true};
@@ -183,7 +184,10 @@ export function approvalDigest(action,input){
 export function approvalCall(body,tool,args){
   const grant={allowed_tools:body.allowed_tools,continuation:body.workspace_write_mode==="continuation",memoryAppendOnly:body.memory_append_only===true};
   const call=resolveCall(grant,tool,args);
-  if(call.action)return approvalBinding(call);
+  if(call.action)return {...approvalBinding(call),internal:internalAction(body.workspace_write_mode,call.action)};
+}
+function internalAction(mode,action){
+  return (mode==="direct"||mode==="continuation")&&catalog[action]?.internal===true;
 }
 
 // Only the two opaque destination IDs are sent for Core's own target lookup.
@@ -200,7 +204,7 @@ function approvalBinding({action,args}){
 // exec has no interactive approval bridge. A mixed write-capable grant must
 // not inherit a blanket approval for the generic action dispatcher.
 const execSafe=new Set(["lookup_bots","lookup_projects","list_skills","list_project_tasks","list_recommended_skills",
-  "lookup_nodes","list_projects","list_schedules","list_agents","read_memory_index","read_memory_topic","list_memory_topics","webhook_needs_attention"]);
+  "lookup_nodes","list_projects","list_schedules","list_agents","read_memory_index","read_memory_topic","list_memory_topics","webhook_needs_attention","request_external_admission"]);
 const maintenance=new Set(["remember_fact","forget_fact","demote_fact","update_session_title"]);
 export function execAutoApproval(body,tool){
   const names=grantedNames(body);
@@ -383,7 +387,8 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
         return rejectTool(400,"HTTP 400: 请勿保存凭据或私密路径");
       const headers={Authorization:"Bearer "+turn.serverCallbackToken,"Content-Type":"application/json"};
       const review=turn.review;
-      const proofNeeded=(review?.mode==="prompt"&&(review.native||!execSafe.has(name)))||action==="connectors.send";
+      const internal=internalAction(grant.workspaceWriteMode,action);
+      const proofNeeded=(review?.mode==="prompt"&&!internal&&(review.native||!execSafe.has(name)))||action==="connectors.send";
       if(turn.approve||proofNeeded){
         let proof;
         if(turn.approve){
@@ -412,8 +417,10 @@ export async function startSkiffMCP({callback=process.env.SKIFF_CALLBACK_URL,ttl
           return respond(toolResult("HTTP 409: APPROVAL_EXPIRED",true));
         }
         if(!proof||!active(grant,turn))return rejectTool(403,"HTTP 403: Approval absent or expired");
-        headers["X-Skiff-Approval"]=proof.approval_id;
-        headers["X-Skiff-Item"]=proof.item_digest;
+        if(!internal||!proof.internal){
+          headers["X-Skiff-Approval"]=proof.approval_id;
+          headers["X-Skiff-Item"]=proof.item_digest;
+        }
       }
       if(["send_to_bot","forward_to_session","dispatch_worker","create_project_task"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.

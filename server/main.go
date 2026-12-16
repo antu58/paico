@@ -184,6 +184,8 @@ func recoverHTTP(next http.Handler) http.Handler {
 					jsonOut(w, 409, map[string]string{"code": "SESSION_ENGINE_UNAVAILABLE", "error": e.Error()})
 				case executionRouteError:
 					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route})
+				case versionConflict:
+					jsonOut(w, 409, map[string]any{"code": "VERSION_CONFLICT", "error": "stale " + e.field, e.field: e.current, "current_" + e.field: e.current})
 				case apiError:
 					body := map[string]string{"error": e.message}
 					if code, _, ok := strings.Cut(e.message, ":"); ok && regexp.MustCompile("^[A-Z][A-Z0-9_]+$").MatchString(code) {
@@ -566,7 +568,7 @@ func (a *app) routes() []route {
 	add("PATCH", base+"/tasks/{id}", "updateTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "") })
 	add("POST", base+"/tasks/{id}/complete", "completeTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "done") })
 	add("POST", base+"/tasks/{id}/cancel", "cancelTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "canceled") })
-	add("POST", base+"/tasks/{id}/reopen", "reopenTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "doing") })
+	add("POST", base+"/tasks/{id}/reopen", "reopenTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "reopen") })
 	add("GET", base+"/projects/{id}/active-tasks", "listProjectActiveTasks", a.listProjectActiveTasks)
 	add("GET", base+"/projects/{id}/nodes", "listProjectNodes", a.projectNodes)
 	add("PATCH", base+"/projects/{id}/nodes/{nodeId}", "updateProjectNodeRelation", a.projectNodes)

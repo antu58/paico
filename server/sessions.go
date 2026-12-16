@@ -165,9 +165,7 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		title_customized=title_customized OR $6::text IS NOT NULL,
 		active_turn_id=CASE WHEN $4::text='idle' THEN NULL ELSE active_turn_id END,
 		updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key, patch.Status, patch.HasUnread, patch.Title)
-		if patch.NeedsYou != nil && *patch.NeedsYou {
-			setSessionAttention(ctx, t, p.UserID, key, patch.NeedsYou)
-		} else if patch.NeedsYou != nil {
+		if patch.NeedsYou != nil {
 			refreshSessionNeedsYou(ctx, t, p.UserID, key)
 		}
 		if patch.Status != nil && *patch.Status == "idle" {
@@ -284,7 +282,7 @@ func (a *app) finishForegroundReply(p actor, key, turn, replyID string, reply ch
 			defer cancel()
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent'`, p.UserID, key, turn, replyID) {
+				if succeeded && exists(ctx, t, `SELECT 1 FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.turn_id=$3 AND m.id=$4 AND m.role='assistant' AND m.status='sent' AND m.question_card IS NULL AND NOT m.interrupted`, p.UserID, key, turn, replyID) {
 					stored = true
 					return
 				}
@@ -339,7 +337,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)
-		exec(ctx, t, `UPDATE bot_sessions SET status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),needs_you=needs_you OR skiff_session_pending(id),has_unread=has_unread OR $2::boolean,unread_count=unread_count+CASE WHEN $2::boolean THEN 1 ELSE 0 END WHERE id=$1`, key, count > 0)
+		exec(ctx, t, `UPDATE bot_sessions SET status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,updated_at=now(),needs_you=skiff_session_pending(id),has_unread=has_unread OR $2::boolean,unread_count=unread_count+CASE WHEN $2::boolean THEN 1 ELSE 0 END WHERE id=$1`, key, count > 0)
 		finishWorkspaceClose(ctx, t, p.UserID, key, turn, false)
 		return false
 	}
@@ -353,7 +351,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			WHEN engine_handoff IS NOT NULL AND engine_handoff->>'from_engine'=active_turn_engine
 			AND (engine_handoff->>'previous_engine_generation')::integer=active_turn_generation AND $6<>''
 			THEN jsonb_set(engine_handoff,'{previous_external_session_id}',to_jsonb($6::text))
-			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=needs_you OR skiff_session_pending(id),unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$5,updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
+			ELSE engine_handoff END,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$5,updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160), externalID, reply.historyAudience)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)

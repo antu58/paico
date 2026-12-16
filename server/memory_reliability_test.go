@@ -77,7 +77,8 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	configureTestCLI(a)
 	token := personalUpkeepToken(f, f.origin)
 	for _, cap := range []string{f.sender, token} {
-		for topic, want := range map[string]string{"notes": privateHome, "archive-2026-12": privateQuote} {
+		f.tool(cap, "read_memory_topic", map[string]any{"topic": "archive-2026-12"}, 404)
+		for topic, want := range map[string]string{"notes": privateHome} {
 			if got := f.tool(cap, "read_memory_topic", map[string]any{"topic": topic}, 200); got["content"] != want {
 				t.Fatal("private view unavailable", got)
 			}
@@ -105,7 +106,7 @@ func TestOwnerMemoryViewAndCommittedNotice(t *testing.T) {
 	if compat["memory"] != memory || !strings.Contains(memory, privateHome) || strings.Contains(memory, "超出热层") || strings.Count(memory, "保留在热层") > 149 || len(memory) > memoryHotIndexBytes {
 		t.Fatal("inconsistent hot view")
 	}
-	if reply.memorySeen == 0 || !strings.Contains(normal["message"].(string), "更新主题 memory/notes.md") {
+	if reply.memorySeen == 0 || !strings.Contains(normal["message"].(string), "topic=notes") {
 		t.Fatal("missing same-session topic notification", normal["message"])
 	}
 	check := func(want int64) {
@@ -219,7 +220,7 @@ func TestDaylightPersonalBaseline(t *testing.T) {
 	if !strings.Contains(updated, "周六发布") || !strings.Contains(updated, "desk") {
 		t.Fatal(updated)
 	}
-	must(os.WriteFile(path, []byte(updated+"\n- 2026-12-02 主人补充\n"), 0600))
+	importTestIndex(f,path,updated+"\n- 2026-12-02 主人补充\n")
 	f.tool(token, "forget_fact", map[string]any{"fact": "周六发布"}, 409)
 	f.tool(token, "remember_fact", map[string]any{"fact": "新追加"}, 200)
 	f.tool(token, "demote_fact", map[string]any{"fact": "周六发布", "topic": "notes"}, 409)

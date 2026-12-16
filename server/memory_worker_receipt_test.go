@@ -24,7 +24,7 @@ func memoryDeviceDispatcher(t *testing.T, f *collaborationFixture, mid string) f
 	connect, disconnect := reauditSocket(t, a, f.p, "codex")
 	ws := connect("test-device")
 	t.Cleanup(func() { disconnect(ws, "test-device") })
-	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true)", user, id())
+	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", user, id())
 	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='test-device'", user)
 	exec(ctx, a.db, "UPDATE agent_nodes SET alias='My laptop' WHERE user_id=$1 AND id='test-device'", user)
 	return func(task string) string {

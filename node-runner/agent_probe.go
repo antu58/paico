@@ -286,7 +286,8 @@ const agyModelsTTL = 5 * time.Minute
 // invalidate it immediately; a new executable or home must not reuse results.
 type agyModelKey struct {
 	home, executable string
-	credentials      [5][sha256.Size]byte
+	credentials      [3][sha256.Size]byte
+	invalid          bool
 }
 
 type agyModelsCache struct {
@@ -306,7 +307,7 @@ func agyTokenPresent(data []byte) bool {
 	if json.Unmarshal(data, &decoded) == nil {
 		switch v := decoded.(type) {
 		case map[string]any:
-			return hasAuthFields(v) || field(v, "auth") != ""
+			return hasAuthFields(v) || len(profileSecrets(agyTokenFile, data)) > 0
 		case string:
 			return strings.TrimSpace(v) != ""
 		default:
@@ -321,14 +322,10 @@ func agyTokenPresent(data []byte) bool {
 
 func agyCredentials(home, executable string) (agyModelKey, bool) {
 	key := agyModelKey{home: home, executable: executable}
-	root := filepath.Join(home, ".gemini")
-	token := readProbeFile(filepath.Join(root, "antigravity-cli", "antigravity-oauth-token"))
-	oauth := readProbeFile(filepath.Join(root, "oauth_creds.json"))
-	legacy := readProbeFile(filepath.Join(root, "credentials.json"))
-	for i, data := range [][]byte{token, oauth, legacy, []byte(os.Getenv("GEMINI_API_KEY")), []byte(os.Getenv("GOOGLE_API_KEY"))} {
-		key.credentials[i] = sha256.Sum256(data)
-	}
-	return key, agyTokenPresent(token) || hasAuthFields(probeJSON(oauth)) || hasAuthFields(probeJSON(legacy)) || hasEnv("GEMINI_API_KEY", "GOOGLE_API_KEY")
+	p, err := readAgyProfile(home)
+	key.invalid = err != nil
+	key.credentials = [3][sha256.Size]byte{p.digest, sha256.Sum256([]byte(os.Getenv("GEMINI_API_KEY"))), sha256.Sum256([]byte(os.Getenv("GOOGLE_API_KEY")))}
+	return key, !key.invalid && (p.ready || hasEnv("GEMINI_API_KEY", "GOOGLE_API_KEY"))
 }
 
 // Lookup never holds the cache lock across a CLI invocation, so even a
@@ -673,6 +670,9 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		}
 	case "agy":
 		key, authenticated := agyCredentials(home, e.Executable)
+		if key.invalid {
+			break
+		}
 		ready = authenticated
 		data := cache.discover(ctx, key, localOnly)
 		// Empty output (including timeout or network failure) must not
@@ -690,6 +690,10 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 			d.defaultThinking = thinking
 		}
 		ready = ready || len(d.models) > 0
+		if after, _ := agyCredentials(home, e.Executable); after != key {
+			ready = false
+			d = modelDiscovery{}
+		}
 	case "copilot", "cursor", "kimi":
 		d, ready = probeIsolatedCLI(ctx, home, name, e.Executable, localOnly)
 	case "zcode":
@@ -706,7 +710,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	}
 	if versions && !localOnly {
 		version := string(probeAccountCommand(ctx, e.Executable, name, "--version"))
-		if isolatedCLI(name) {
+		if isolatedCLI(name) || name == "agy" {
 			clean := newWorkerSummary(name, withCLIKeys(nil, name), "")
 			clean.secrets = append(clean.secrets, cliSecrets(home, name)...)
 			version = clean.redactCredentials(version)

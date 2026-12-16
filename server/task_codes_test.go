@@ -66,6 +66,9 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 		t.Fatal(closed)
 	}
 	request("POST", "/tasks/t-001/start", "startTask", "", 409)
+	request("PATCH", "/tasks/T-001", "updateTask", `{"status":"reopen"}`, 409)
+	request("PATCH", "/items/"+plan["id"].(string), "update_items", `{"status":"reopen"}`, 409)
+	request("DELETE", "/items/"+plan["id"].(string), "delete_items", "", 409)
 	hits := request("GET", "/search?q=t-001", "searchWorkspace", "", 200)["projects"].([]any)
 	if len(hits) != 1 || hits[0].(map[string]any)["matched_field"] != "task_code" || hits[0].(map[string]any)["snippet"] != "T-001 Review" {
 		t.Fatal(hits)
@@ -132,7 +135,7 @@ func TestPlannedTaskToolsAndAttachment(t *testing.T) {
 	connect, disconnect := reauditSocket(t, a, p, "codex")
 	ws := connect("queue-device")
 	defer disconnect(ws, "queue-device")
-	exec(ctx, a.db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'queue-device',$2,'codex','Codex',true,true)`, p.UserID, id())
+	f.fact("SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='queue-device' AND engine='codex' AND enabled AND ready", p.UserID)
 	exec(ctx, a.db, `UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='queue-device'`, p.UserID)
 	dispatch := func(code string, want any) {
 		t.Helper()
@@ -155,6 +158,10 @@ func TestPlannedTaskToolsAndAttachment(t *testing.T) {
 		t.Fatal(rows)
 	}
 	for _, status := range []string{"canceled", "planned", "doing"} {
+		if status == "planned" {
+			f.tool(cap, "update_project_task", map[string]any{"task_code": "t-001", "status": status}, 409)
+			callPlatform(t, a, "POST", "/api/v1/tasks/T-001/reopen", "reopenTask", "", false, 200)
+		}
 		updated := f.tool(cap, "update_project_task", map[string]any{"task_code": "t-001", "status": status}, 200)
 		if updated["status"] != status || updated["id"] != plan["id"] || (updated["closed_at"] != nil) != (status == "canceled") {
 			t.Fatal(updated)

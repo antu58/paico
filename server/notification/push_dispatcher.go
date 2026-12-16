@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,140 +96,43 @@ func (c *subjectCache) subject(ctx context.Context, id string) (string, error) {
 }
 
 type pushCandidate struct {
-	eventType, id, user, resource, resourceID, kind, bot string
-	occurred                                             time.Time
+	eventType, id, user, resource, resourceID, decision string
+	revision                                            int64
+	occurred                                            time.Time
 }
 
-// Only committed business event types enter the queue. Never copy arbitrary
-// user text or even the full event payload into the offline worker.
+// Redis and the durable catch-up path carry references only, not lock-screen text.
 func candidate(e eventbus.Event) (pushCandidate, bool) {
 	c := pushCandidate{eventType: e.Type, id: e.ID, user: e.UserID, resource: e.ResourceType, resourceID: e.ResourceID, occurred: e.OccurredAt}
-	// Memory save progress is an ephemeral, same-account SSE hint. No state,
-	// including a successful save, may become an offline notification.
-	if strings.HasPrefix(e.Type, "memory.save.") {
-		return c, false
-	}
-	if e.UserID == "" || e.ResourceID == "" || !eventID.MatchString(e.ID) {
-		return c, false
-	}
-	switch e.Type {
-	// Task and project invalidations are SSE-only; their worker/message/
-	// collaboration events already cover actionable offline notifications.
-	case "message.created", "question.updated", "worker.updated", "collaboration.updated", "notification.created", "toast", "connector.updated":
-	default:
-		return c, false
-	}
-	if len(e.Payload) > 64<<10 {
+	if e.Type != "question.updated" || e.ResourceType != "session" || e.UserID == "" || e.ResourceID == "" || !eventID.MatchString(e.ID) || len(e.Payload) > 4096 {
 		return c, false
 	}
 	var p struct {
-		Operation string `json:"operation"`
-		Role      string `json:"role"`
-		NeedsYou  bool   `json:"needs_you"`
-		Kind      string `json:"kind"`
-		Status    string `json:"status"`
-		Bot       string `json:"bot_id"`
+		Decision string `json:"decision_id"`
+		Status   string `json:"decision_status"`
+		Revision int64  `json:"revision"`
 	}
-	if json.Unmarshal(e.Payload, &p) != nil || p.Operation == "delete" {
+	if json.Unmarshal(e.Payload, &p) != nil || p.Status != "pending" || p.Decision == "" || p.Revision <= 0 {
 		return c, false
 	}
-	switch e.Type {
-	case "message.created":
-		if e.ResourceType != "message" || p.Operation != "insert" || p.Role != "assistant" {
-			return c, false
-		}
-	case "question.updated":
-		if e.ResourceType != "item" && !(e.ResourceType == "session" && p.NeedsYou) {
-			return c, false
-		}
-	case "worker.updated":
-		if e.ResourceType != "worker" {
-			return c, false
-		}
-	case "collaboration.updated":
-		if e.ResourceType != "collaboration" {
-			return c, false
-		}
-	case "notification.created":
-		if e.ResourceType != "notification" || p.Status != "pending" {
-			return c, false
-		}
-	case "toast":
-		if e.ResourceType != "schedule" || p.Kind != "schedule.failed" {
-			return c, false
-		}
-	case "connector.updated":
-		if e.ResourceType != "connector" || p.Status != "error" {
-			return c, false
-		}
-		c.bot = p.Bot
-	}
-	c.kind = p.Kind
+	c.decision, c.revision = p.Decision, p.Revision
 	return c, true
 }
 
 type pushNotice struct{ body, bot, session, dedup string }
 
-// Resolve only status and opaque IDs, never content, titles, provider errors,
-// connection configuration or credentials. Lock screen copy is fixed text.
 func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice, err error) {
-	var status, detail string
-	switch c.eventType {
-	case "message.created":
-		// A final assistant reply has a turn; an actionable card may also
-		// be created outside a turn. Worker/collaboration cards have their own events.
-		err = db.QueryRowContext(ctx, `SELECT s.bot_id,s.id,
-            CASE WHEN m.question_card IS NOT NULL AND m.card_status IS NULL THEN 'question' ELSE 'reply' END
-            FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-            WHERE s.user_id=$1 AND m.id=$2 AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted
-            AND (m.question_card IS NULL OR m.card_status IS NULL)
-            AND (m.turn_id IS NOT NULL OR (m.question_card IS NOT NULL AND m.card_status IS NULL))
-            AND COALESCE(m.question_card->>'kind','') NOT IN ('worker-decision','bot-collaboration')
-            AND m.item_id IS NULL AND m.execution_route IS NULL AND m.worker_ids='[]'::jsonb`, c.user, c.resourceID).Scan(&n.bot, &n.session, &status)
-		if status == "question" {
-			n.body = "有一条消息需要你确认。"
-			n.dedup = "session-question:" + n.session + ":" + c.resourceID
-		} else {
-			n.body = "收到一条新回复。"
-		}
-	case "question.updated":
-		if c.resource == "item" {
-			err = db.QueryRowContext(ctx, `SELECT status FROM items WHERE user_id=$1 AND id=$2 AND status='needs-you'`, c.user, c.resourceID).Scan(&status)
-			n.body = "有一项待办需要你确认。"
-		} else {
-			// Pending message/worker/collaboration cards are handled by
-			// their own more precise events.
-			err = db.QueryRowContext(ctx, `SELECT bot_id,id FROM bot_sessions s WHERE user_id=$1 AND id=$2 AND needs_you
-                AND NOT EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card IS NOT NULL AND m.card_status IS NULL)
-                AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id AND w.status='waiting_user')
-                AND NOT EXISTS(SELECT 1 FROM bot_collaborations b WHERE b.user_id=s.user_id AND b.origin_session_id=s.id AND b.expect_reply AND b.status='waiting_user')`, c.user, c.resourceID).Scan(&n.bot, &n.session)
-			n.body = "有一项会话操作需要你确认。"
-		}
-	case "worker.updated":
-		err = db.QueryRowContext(ctx, `SELECT bot_id,COALESCE(session_id,''),status,COALESCE(pending_question_id,'') FROM workers
-            WHERE user_id=$1 AND id=$2 AND status IN ('waiting_user','succeeded','failed')`, c.user, c.resourceID).Scan(&n.bot, &n.session, &status, &detail)
-		n.body = map[string]string{"waiting_user": "设备任务需要你确认。", "succeeded": "设备任务已完成。", "failed": "设备任务执行失败。"}[status]
-		// The trigger emits worker.updated on progress too, so use the
-		// stable terminal state or pending question, not each update ID.
-		n.dedup = "worker:" + c.resourceID + ":" + status + ":" + detail
-	case "collaboration.updated":
-		err = db.QueryRowContext(ctx, `SELECT CASE WHEN expect_reply THEN from_bot_id ELSE to_bot_id END,
-            CASE WHEN expect_reply THEN origin_session_id ELSE target_session_id END,status FROM bot_collaborations
-            WHERE user_id=$1 AND id=$2 AND status IN ('waiting_user','completed','failed')`, c.user, c.resourceID).Scan(&n.bot, &n.session, &status)
-		n.body = map[string]string{"waiting_user": "协作任务需要你确认。", "completed": "协作任务已完成。", "failed": "协作任务执行失败。"}[status]
-		n.dedup = "collaboration:" + c.resourceID + ":" + status
-	case "notification.created":
-		err = db.QueryRowContext(ctx, `SELECT kind FROM user_notifications WHERE user_id=$1 AND id=$2 AND status='pending'`, c.user, c.resourceID).Scan(&detail)
-		n.body = map[string]string{"schedule.failed": "定时任务执行失败。", "webhook.failed": "入站连接器执行失败。"}[detail]
-		if n.body == "" {
-			n.body = "有一项操作需要你处理。"
-		}
-	case "toast":
-		n.body = "定时任务执行成功。"
-	case "connector.updated":
-		n.body = "连接器需要检查。"
-		n.bot = c.bot
-	}
+	// Claim only the still-current revision. A failed or uncertain delivery
+	// becomes eligible again with the same upstream idempotency key.
+	err = db.QueryRowContext(ctx, `UPDATE decisions d SET push_attempts=push_attempts+1,
+       push_due_at=clock_timestamp()+interval '15 seconds' * least(20,push_attempts+1)
+       FROM bot_sessions s WHERE (d.user_id,d.id,d.revision,d.session_id)=($1,$2,$3,$4)
+       AND (s.user_id,s.id)=(d.user_id,d.session_id) AND s.deleting_at IS NULL
+       AND d.status='pending' AND d.push_due_at<=clock_timestamp()
+       AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.created_at>clock_timestamp()-interval '1 hour'
+       RETURNING s.bot_id,d.session_id`, c.user, c.decision, c.revision, c.resourceID).Scan(&n.bot, &n.session)
+	n.body = "有一项决定需要你确认。"
+	n.dedup = "decision:" + c.decision + ":" + strconv.FormatInt(c.revision, 10)
 	return
 }
 
@@ -241,6 +145,7 @@ func pushRequest(c pushCandidate, n pushNotice, subject string) pushsdk.SendRequ
 	key := c.eventType + ":" + c.id
 	if n.dedup != "" {
 		key = c.user + ":" + n.dedup
+		collapse = n.dedup
 	}
 	// No event payload is included. Fixed text is below 100 characters;
 	// cap anyway to preserve the contract if copy is changed later.
@@ -253,9 +158,10 @@ func pushRequest(c pushCandidate, n pushNotice, subject string) pushsdk.SendRequ
 		SuppressIfActivePlatforms: []string{"desktop", "web"}}
 }
 
-// PushDispatcher is best effort and separate from the SSE stream. Its only
+// PushDispatcher is independent of SSE. Its only
 // caller-side work is classification and a nonblocking bounded channel send.
 type PushDispatcher struct {
+	db        *sql.DB
 	queue     chan pushCandidate
 	subjects  *subjectCache
 	resolve   func(context.Context, pushCandidate) (pushNotice, error)
@@ -264,7 +170,7 @@ type PushDispatcher struct {
 }
 
 func NewPushDispatcher(ctx context.Context, db *sql.DB, sender pushSender) *PushDispatcher {
-	d := &PushDispatcher{queue: make(chan pushCandidate, 256), sender: sender,
+	d := &PushDispatcher{db: db, queue: make(chan pushCandidate, 256), sender: sender,
 		subjects: &subjectCache{entries: make(map[string]subjectEntry), capacity: 4096, ttl: 5 * time.Minute,
 			lookup: func(ctx context.Context, id string) (subject string, err error) {
 				err = db.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", id).Scan(&subject)
@@ -274,7 +180,36 @@ func NewPushDispatcher(ctx context.Context, db *sql.DB, sender pushSender) *Push
 	for range 2 {
 		go d.run(ctx)
 	}
+	go d.catchUp(ctx)
 	return d
+}
+
+func (d *PushDispatcher) catchUp(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		rows, err := d.db.QueryContext(ctx, `SELECT user_id,id,revision,session_id,created_at FROM decisions
+        WHERE status='pending' AND push_due_at<=now() AND (expires_at IS NULL OR expires_at>now())
+        AND created_at>now()-interval '1 hour' ORDER BY push_due_at LIMIT 64`)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			c := pushCandidate{eventType: "question.updated", resource: "session"}
+			if rows.Scan(&c.user, &c.decision, &c.revision, &c.resourceID, &c.occurred) == nil {
+				select {
+				case d.queue <- c:
+				default:
+				}
+			}
+		}
+		rows.Close()
+	}
 }
 func (d *PushDispatcher) Enqueue(e eventbus.Event) {
 	if d == nil {
@@ -316,6 +251,14 @@ func (d *PushDispatcher) dispatch(ctx context.Context, c pushCandidate) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	subject, err := d.subjects.subject(ctx, c.user)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err != nil || subject == "" {
+		failure("recipient_lookup_failed")
+		return
+	}
 	n, err := d.resolve(ctx, c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return
@@ -327,19 +270,18 @@ func (d *PushDispatcher) dispatch(ctx context.Context, c pushCandidate) {
 	if n.body == "" {
 		return
 	}
-	subject, err := d.subjects.subject(ctx, c.user)
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	if err != nil || subject == "" {
-		failure("recipient_lookup_failed")
-		return
-	}
 	req := pushRequest(c, n, subject)
 
 	_, err = d.sender.Send(ctx, req)
 	if err != nil {
 		// Never log upstream error bodies or credentials.
 		failure("delivery_failed")
+		return
+	}
+	if d.db != nil {
+		_, err = d.db.ExecContext(ctx, `UPDATE decisions SET pushed_at=now(),push_due_at=NULL WHERE user_id=$1 AND id=$2 AND revision=$3`, c.user, c.decision, c.revision)
+		if err != nil {
+			failure("receipt_failed")
+		}
 	}
 }

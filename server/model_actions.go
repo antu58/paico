@@ -31,6 +31,7 @@ type actionContract struct {
 	Required     []string
 	AnyOf, OneOf [][]string
 	Timing       bool
+	Internal     bool
 }
 
 var actionCatalog = func() map[string]actionContract {

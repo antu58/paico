@@ -5,6 +5,9 @@ description: "设备执行器、云电脑独立容器、第三方工具登录、
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - id: foundation
+    resource: "本仓库 node-runner/agy_profile.go"
+    title: "Agy 登录对校验与执行隔离"
   - id: transfer-ice
     resource: "本仓库 server/transfer_ice.go、server/transfers.go、server/notifications.go、server/p2p_transfer_test.go、node-runner/transfers.go、apps/web/src/api/nodeCapabilities.ts、apps/mobile/ios/PaiCo/DeviceTransfers.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/P2pPeer.kt"
     title: "传输 ICE 凭据、信令、客户端配置与中继测试"
@@ -37,7 +40,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-15T14:11:35Z"
+  at: "2026-12-16T09:03:32Z"
 ---
 
 # 节点体系与生命周期
@@ -85,11 +88,12 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 - **执行器**：桌面与云宿主运行同一套 `node-runner`，由 Core 统一派工。云端任务卷与派派对话卷物理分离。无 CLI 也可保持设备在线。[^devices][^runner]
 - **本机探测**：`-probe-local-only` 离线检查安装与登录状态，先注册设备。后台并发查询模型与额度，再由心跳上报。桌面完整扫描沿用系统代理，设 15 秒和 1 MiB 上限；单个探针超时不能清空其他结果。对外的 `agent_probes` 剥离本机路径。[^agent-probe]
-- **启用与切换**：Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
+- **启用与切换**：首次上报已验证就绪的个人设备引擎自动登记；重新扫描不会覆盖显式禁用。Electron 管理本机开关，手机根据电脑或服务器上报的探测结果远程管理，不在手机上执行。未安装或未就绪返回 409（`AGENT_NOT_INSTALLED` 或 `AGENT_UNAVAILABLE`）。模型、思考档位变更触发 `node.agent.updated`，从后续派工生效。[^devices]
 - **默认执行选择与容错**：选择目标节点后，`default_worker_engine` 决定执行器，留空时仅有一个就绪引擎才可直接执行。非空须指向登记且启用的 Agent；删除或禁用时自动重置。成功执行记忆设备和引擎；目标不可用时提示用户检查节点配置或选择其他节点，不静默切换。
 - **设备发现与执行解耦**：非云 runner 持续扫描并缓存本机标准 CLI 的可执行路径，显式本机适配器配置优先；经 Core 授权可启用未列入启动配置的标准 CLI，不需要本机重启或改写配置。执行前确认路径仍可执行，未安装、不可执行及非标准名称拒绝；远程不可指定命令、路径或参数。节点注册附加 `probe_agents_supported`，支持后台有界处理 `probe_agents_request` 并以同 `request_id` 回复 `probe_agents_result`（`detected_engines` 和 `agent_probes` 或错误），迟到探测不会覆盖较新心跳清单。Electron 在尚未选择执行器时也保留本机外部 Agent 环境，同一登录身份的开关快照更新不重启 runner；网关直连时仍绕过 Agent 代理。云电脑仅采用共享宿主显式配置的沙箱适配器、保留平台开放校验，不启用个人设备自动回退或远程探测。
 - **Worker 与云端对话的模型和思考强度**：物理节点执行的模型与思考强度由对应节点 `agents[].model` 和 `thinking` 决定（外部引擎由 `agent_probes` 上报能力对照表）；留空继承对应模型默认档位。派派对话与云电脑执行按模式独立选择。节点执行最终值记录到 Worker 并透传至本地执行器；对话配置契约参见[云端大脑与调度服务](云端大脑与调度服务.md)。
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor、Kimi 使用任务私有 HOME、凭据白名单和本任务会话标识。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
+- **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]
 - **Agy 家族模型**：按模型 ID 的 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 后缀（不区分大小写）归并为家族，移除显示名尾部的对应括号；`supported_thinking_levels` 按上述顺序列出探测到的档位。默认变体拆为 `default_model` 与 `default_thinking`；其他家族优先配置的档位，其次 `medium`、`high` 或首个支持档位。无后缀模型支持全档位；`gemini-pro-orchestrator*` 保留原模型和显示名，不传 `--effort`。同账户最新探测缓存用于执行时还原原始 `--model` 与对应 `--effort`；带后缀模型仍可执行及切换到已探测的同族档位，无缓存时透传模型与合法档位。Core 在对应节点目录支持后缀档位时规范化存量设备配置和执行路由。[^agy-models]
 
 ## 执行目录、排队与恢复
@@ -199,3 +203,4 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`runtime/bot-runtime/device-tools.mjs`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
 [^uploads]: `node-runner/cloud_uploads.go`、`node-runner/shared_host.go`、`node-runner/cloud_uploads_test.go`。
+[^foundation]: `node-runner/agy_profile.go`，Agy 登录对校验与执行隔离。

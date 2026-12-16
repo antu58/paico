@@ -22,7 +22,9 @@ func seedPrivateTasks(t *testing.T, a *app, p actor, bot string) func(map[string
 	var code string
 	must(a.db.QueryRow("INSERT INTO items(user_id,id,bot_id,session_id,title,description,status) VALUES($1,$2,$3,$4,'private',$5,'doing') RETURNING code", p.UserID, key, bot, s, rule.Content).Scan(&code))
 	exec(ctx, a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,description,status,project_id) VALUES($1,$2,$3,$4,$5,$5,'doing',$6)", p.UserID, id(), bot, s, privateTaskMark, project)
-	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant','',jsonb_build_object('kind','worker-decision','description',$3::text,'task_id',$4::text))`, id(), s, privateTaskMark, key)
+	tx(ctx, a.db, func(t *sql.Tx) {
+		insertDecision(ctx, t, p.UserID, s, "", key, id(), "", map[string]any{"kind": "worker-decision", "description": privateTaskMark}, nil, nil)
+	})
 	if !strings.Contains(string(a.taskRow(ctx, a.db, p.UserID, key)), "worker-decision") {
 		t.Fatal("missing fixture decision")
 	}
@@ -74,7 +76,10 @@ func TestSharedProjectMinimalProjection(t *testing.T) {
 	c.Actor.Subject = id()
 	c.External = true
 	c.Project = f.project
+	c.SourceMessageID = id()
 	f.a.calls[f.sender] = c
+	f.tool(f.sender, "use_action", map[string]any{"action": "admissions.request", "input": map[string]string{"goal": "核对公开状态"}}, 202)
+	f.fact("SELECT FROM admissions WHERE source_id=$1 AND channel='shared' AND status='pending'", c.SourceMessageID)
 	result := f.tool(f.sender, "list_project_tasks", map[string]any{"status": "all"}, 200)
 	if len(result["tasks"].([]any)) != 1 || len(result["tasks"].([]any)[0].(map[string]any)) != 3 || strings.Contains(string(mustJSON(result)), privateTaskMark) {
 		t.Fatal(result)
@@ -154,7 +159,7 @@ func TestOnceScheduleFailureBoundaries(t *testing.T) {
 					connect, disconnect := reauditSocket(t, a, p, "codex")
 					ws := connect("schedule-device")
 					defer disconnect(ws, "schedule-device")
-					exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'schedule-device',$2,'codex','Codex',true,true)", p.UserID, id())
+					exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'schedule-device',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", p.UserID, id())
 					exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='schedule-device'", p.UserID)
 					token := id() + id()
 					a.callsMu.Lock()

@@ -197,11 +197,10 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	if j.Kind == "worker_receipt" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.status AS task_status,w.id AS activity,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
-   CASE WHEN w.root_origin=$5 AND i.bot_id=w.bot_id AND i.status IN `+taskActive+` THEN format($6::text,i.code) END AS task_hint
+   i.done_means,w.task_epoch
    FROM workers w LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-   WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot, originOwner,
-			`任务目标全部核验完成后，用 tasks(action="update", task="%s", status="done") 结项；仍受阻则标 needs-you。`)
+   WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
 		return string(meta) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
 	}
 	header := one(ctx, t, `SELECT c.id,c.kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.expect_reply
@@ -217,16 +216,15 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		Task        string `json:"task_id"`
 	}
 	must(json.Unmarshal(header, &mode))
-	noReply := "此为单向交办或任务动态（expect_reply=false），无需向发起派派回传结论；处理完直接更新自身任务或向主人说明。"
+	instruction := "需要回执。"
+	if !mode.ExpectReply {
+		instruction = "单向来信，无需回执。"
+	}
 	if mode.Project == "" {
 		// A projectless hand-off is scoped by the order. Never serialize
 		// member-wide work, project assets, memory or another session here.
 		target := firstConfigured(j.TargetTask, mode.Task)
 		task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NULL`, j.User, target)
-		instruction := "请按本任务目标处理来信并回执。"
-		if !mode.ExpectReply {
-			instruction = noReply
-		}
 		return fmt.Sprintf("协作来信 · %s\n任务：%s\n%s\n%s", header, task, instruction, j.Body)
 	}
 	if j.Targeted {
@@ -239,17 +237,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		if j.TargetTask != "" {
 			route += "\n来信关联的项目任务 ID：" + j.TargetTask
 		}
-		instruction := "结合本会话历史与来信，判断是否继续现有任务、补充引导或取消后重新派发"
-		if mode.ExpectReply {
-			instruction += "，处理后向发起派派回执。"
-		} else {
-			instruction += "。" + noReply
-		}
 		return fmt.Sprintf("针对本会话项目活动任务的跨派派协作来信 · %s%s\n本会话的活跃设备任务：%s\n本会话项目任务：%s\n%s\n\n%s", header, route, modelEvent(cards), modelEvent(tasks), instruction, j.Body)
-	}
-	instruction := "请处理其他派派的来信，并结合当前任务与协作情况回执。"
-	if !mode.ExpectReply {
-		instruction = noReply
 	}
 	return fmt.Sprintf("协作来信 · %s\n%s\n%s\n\n%s", header, instruction, d.app.memberActiveWork(ctx, t, j.User, j.Bot), j.Body)
 }

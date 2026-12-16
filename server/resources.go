@@ -183,11 +183,20 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	case "skills":
 		a.createSkill(ctx, p, key, i)
 	case "items":
-		require(i.str("status") != "blocked", 400, "blocked is read-only")
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
-			exec(ctx, t, "INSERT INTO items(user_id,id,project_id,title,description,status,decision,question_card) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", p.UserID, key, i.nullable("project_id"), required(i.str("title")), i.raw("description"), i.def("status", "todo"), i.raw("decision"), validatedQuestion(i))
-			a.syncItemSession(ctx, t, p, key, "", "")
+			status := i.def("status", "todo")
+			if status == "needs-you" {
+				require(i["question_card"] != nil, 400, "question required")
+				delete(i, "status")
+			}
+			key = a.insertTask(ctx, t, p.UserID, i.str("project_id"), "", "", "todo", i)
+			if i["question_card"] != nil {
+				exec(ctx, t, "UPDATE items SET question_card=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, validatedQuestion(i))
+			}
+			if status == "needs-you" {
+				a.changeTask(ctx, t, p, key, "", status, nil)
+			}
 		})
 	}
 	q, args := a.listQuery(r, t, key)
@@ -228,26 +237,14 @@ func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 				require(i.str("task_id") == key && exists(ctx, tx, `SELECT FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
                 WHERE s.user_id=$1 AND m.item_id=$2 AND m.id=$3 AND m.card_status IS NULL`, p.UserID, key, activity), 409, "item decision no longer active")
 			}
-			if i["status"] != nil {
-				a.changeTask(ctx, tx, p, key, "", required(i.str("status")), nil)
+			if i["question_card"] != nil {
+				require(!exists(ctx, tx, "SELECT FROM items WHERE user_id=$1 AND id=$2 AND bot_id<>''", p.UserID, key), 409, "managed task")
+				exec(ctx, tx, "UPDATE items SET question_card=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, validatedQuestion(i))
 			}
-			for _, f := range []string{"title", "description", "decision", "project_id", "question_card"} {
-				if _, ok := i[f]; !ok {
-					continue
-				}
-				var value any = i.raw(f)
-				switch f {
-				case "title":
-					value = required(i.str(f))
-				case "project_id":
-					require(!exists(ctx, tx, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND (bot_id<>'' OR EXISTS(SELECT 1 FROM workers w WHERE (w.user_id,w.task_id)=(items.user_id,items.id)) OR EXISTS(SELECT 1 FROM bot_collaborations c WHERE (c.user_id,c.task_id)=(items.user_id,items.id)))", p.UserID, key), 409, "cannot move a managed task")
-					value = i.nullable(f)
-				case "question_card":
-					value = validatedQuestion(i)
-				}
-				exec(ctx, tx, "UPDATE items SET "+f+"=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, value)
+			a.changeTask(ctx, tx, p, key, "", i.str("status"), i)
+			if activity != "" && i.str("status") == "" {
+				a.syncItemSession(ctx, tx, p, key, "", activity)
 			}
-			a.syncItemSession(ctx, tx, p, key, "", activity)
 		})
 	}
 	q, args := a.listQuery(r, t, key)
@@ -404,23 +401,14 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 			a.syncProjectMemory(ctx, tx, p.UserID, code)
 		default:
 			if t == "items" {
-				// DELETE is for standalone legacy items, never an alternative
-				// to task cancellation or a way to detach activity history.
-				require(!exists(ctx, tx, `SELECT FROM items i WHERE i.user_id=$1 AND i.id=$2 AND
-					(i.bot_id<>'' OR i.session_id<>'' OR i.source_turn_id IS NOT NULL
-					OR EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
-					OR EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND task_id=$2))`, p.UserID, key), 409, "请使用任务操作保留执行和协作记录")
+				require(exists(ctx, tx, `SELECT FROM items i WHERE user_id=$1 AND id=$2 AND bot_id='' AND session_id='' AND source_turn_id IS NULL
+                   AND NOT EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
+                   AND NOT EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND task_id=$2)
+                   AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2)
+                   AND NOT EXISTS(SELECT FROM task_events WHERE user_id=$1 AND task_id=$2
+                     AND (activity_id IS NOT NULL OR event_type='task.imported' OR (event_type='task.created' AND actor_kind IN ('owner','pai')))) FOR UPDATE`, p.UserID, key), 409, "请使用任务操作保留执行和协作记录")
 			}
 			changed(ctx, tx, "DELETE FROM "+t+" WHERE user_id=$1 AND id=$2", p.UserID, key)
-			if t == "items" {
-				var cards []struct{ ID, Session string }
-				must(json.Unmarshal(many(ctx, tx, `SELECT m.id,m.session_id AS session FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-					WHERE s.user_id=$1 AND m.item_id=$2 AND m.card_status IS NULL FOR UPDATE OF m`, p.UserID, key), &cards))
-				for _, card := range cards {
-					changed(ctx, tx, "UPDATE session_messages SET card_status='expired' WHERE session_id=$1 AND id=$2 AND card_status IS NULL", card.Session, card.ID)
-					refreshSessionNeedsYou(ctx, tx, p.UserID, card.Session)
-				}
-			}
 		}
 	})
 	func() {
@@ -500,6 +488,8 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			must(t.QueryRowContext(ctx, "SELECT COALESCE(last_node_id,''),COALESCE(last_engine,'') FROM bots WHERE user_id=$1 AND id=$2", p.UserID, bot).Scan(&node, &engine))
 			content = replaceNodePreference(content, node, engine)
 			content = a.checkedMemoryReplacement(string(b), content)
+			(revisionStore{ctx, t, p.UserID, bot}).apply(memoryChange{"MEMORY.md", memoryFile{body: string(b), exists: true}, memoryFile{body: content, exists: true}}, "owner", "", false, "")
+			exec(ctx, t, "UPDATE bot_memory_events SET summary='个人记忆已变更' WHERE user_id=$1 AND bot_id=$2", p.UserID, bot)
 			// The retained backup replaces the old original's storage.
 			a.checkQuota(ctx, t, p.UserID, int64(len(content)))
 			backup = path + ".backup-" + id()

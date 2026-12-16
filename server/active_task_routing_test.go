@@ -85,7 +85,7 @@ func TestConnectorCannotForwardToOwnerProjectTask(t *testing.T) {
 				t.Setenv("CONNECTOR_ENCRYPTION_KEY", strings.Repeat("k", 32))
 				path := "/api/v1/bots/" + f.bot + "/webhooks"
 				c := protocol.BotWebhookCredential{}
-				must(json.Unmarshal(callPlatform(t, f.a, "POST", path, "createBotWebhook", `{"name":"入口","permission":"auto_dispatch"}`, false, 201).Body.Bytes(), &c))
+				must(json.Unmarshal(callPlatform(t, f.a, "POST", path, "createBotWebhook", `{"name":"入口","permission":"analyze_only"}`, false, 201).Body.Bytes(), &c))
 				submit = func(text string) string {
 					body := mustJSON(map[string]string{"event": text})
 					req := httptest.NewRequest("POST", "/api/v1/webhooks/inbound/"+c.Webhook.PublicID, bytes.NewReader(body))

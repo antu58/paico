@@ -139,8 +139,9 @@ func TestIMDurableBurstAndDelivery(t *testing.T) {
 			}
 			return chatModelReply{Text: "第一轮回复"}, nil
 		}
-		exec(ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant','请确认', '{"kind":"worker-decision"}')`, id(), session)
-		exec(ctx, f.a.db, `UPDATE bot_sessions SET needs_you=skiff_session_pending(id) WHERE id=$1`, session)
+		tx(ctx, f.a.db, func(t *sql.Tx) {
+			fixtureDecision(ctx, t, f.p.UserID, session, id(), map[string]any{"kind": "worker-decision"}, nil)
+		})
 		return chatModelReply{Text: "补充已收到"}, nil
 	}
 	done := make(chan bool, 1)
@@ -244,8 +245,10 @@ func TestIMRedeliveryRecoveryAndAsyncConfirmation(t *testing.T) {
 	}
 	// A node asks for approval after the IM model turn has completed.
 	worker := (&collaborationFixture{t: t, a: f.a, ctx: f.ctx, p: f.p}).worker(session, f.bot, "cloud", "running")
+	decision := id()
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, worker, id())
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, worker, decision)
+		fixtureDecision(f.ctx, t, f.p.UserID, session, decision, map[string]any{"kind": "worker-decision", "target_id": worker}, nil)
 		syncWorker(f.ctx, t, f.p.UserID, worker)
 	})
 	var attention connector.Delivery
@@ -257,6 +260,7 @@ func TestIMRedeliveryRecoveryAndAsyncConfirmation(t *testing.T) {
 		t.Fatal("domain transition must persist current branding at rest")
 	}
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		settleDecision(f.ctx, t, f.p.UserID, session, decision, "confirmed")
 		exec(f.ctx, t, "UPDATE workers SET status='succeeded',pending_question=NULL,pending_question_id=NULL WHERE id=$1", worker)
 		syncWorker(f.ctx, t, f.p.UserID, worker)
 	})

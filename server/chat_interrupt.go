@@ -56,7 +56,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	preview := textPreview(partial, 160)
 
 	changed(ctx, t, `UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status=`+sessionInactiveStatus+`,updated_at=now(),
-		needs_you=needs_you OR skiff_session_pending(id),
+		needs_you=skiff_session_pending(id),
 		last_message_at=CASE WHEN $4<>'' THEN now() ELSE last_message_at END,
 		last_message_preview=CASE WHEN $4<>'' THEN $4 ELSE last_message_preview END,
 		unread_count=unread_count+CASE WHEN $4<>'' THEN 1 ELSE 0 END,

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 // The file is authoritative; only the per-turn projection has a hot budget.
@@ -25,10 +24,11 @@ func (idx personalIndex) hotCount() (count, bytes int) {
 	return
 }
 
-func (idx personalIndex) hotView() string {
+func (idx personalIndex) hotView() string { return idx.view(true) }
+func (idx personalIndex) view(inline bool) string {
 	count, bytes := idx.hotCount()
 	lines := make([]string, 0, count+len(idx.managed)+1)
-	p, m := 0, 0
+	p, m, managedBytes := 0, 0, 0
 	for n, line := range idx.lines {
 		switch {
 		case p < len(idx.personal) && n == idx.personal[p]:
@@ -38,6 +38,10 @@ func (idx personalIndex) hotView() string {
 			}
 		case m < len(idx.managed) && n == idx.managed[m]:
 			m++
+			managedBytes += len(line) + 1
+			if inline && managedBytes > 8<<10 {
+				continue
+			}
 		default:
 			// Imported headings and blank lines cannot bypass the byte budget.
 			if bytes+len(line)+1 > memoryHotIndexBytes {
@@ -48,7 +52,7 @@ func (idx personalIndex) hotView() string {
 		lines = append(lines, line)
 	}
 	if omitted := len(idx.personal) - count; omitted > 0 {
-		lines = append(lines, fmt.Sprintf("（MEMORY.md 中另有 %d 条较早记忆未加载，可按需查阅主题笔记或等待后台整理降级）", omitted))
+		lines = append(lines, fmt.Sprintf("（MEMORY.md 中另有 %d 条较早记忆未加载，可用 memory.index 检索）", omitted))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -264,16 +268,6 @@ func (a *app) upkeepTopicContext(dir *os.Root) string {
 	}
 	if total > shown {
 		fmt.Fprintf(&b, "另有 %d 篇主题未列出，可按需查询。\n", total-shown)
-	}
-	if latest, _ := latestArchive(notes, ""); latest != "" {
-		// Redact the whole volume before cutting a UTF-8-safe tail so a
-		// credential spanning the cut cannot leak in partial form.
-		tail := a.upkeepText(loadMemoryFile(dir, latest+".md", memoryTopicBytes).body)
-		start := max(0, len(tail)-(6<<10))
-		for start < len(tail) && !utf8.RuneStart(tail[start]) {
-			start++
-		}
-		fmt.Fprintf(&b, "以下是已退役归档（%s），仅作去重参考，不要把已退役的事实重新写回 MEMORY.md；若 MEMORY.md 仍有同名条目则以 MEMORY.md 为准：\n%s\n归档摘录结束。\n", topicPath(latest), tail[start:])
 	}
 	return b.String()
 }

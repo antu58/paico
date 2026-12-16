@@ -383,6 +383,11 @@ func (a *app) admitWebhook(ctx context.Context, t *sql.Tx, c webhookConfig, head
 	exec(ctx, t, `INSERT INTO bot_webhook_deliveries(id,webhook_id,user_id,bot_id,delivery_id,event_key,session_id,status,signature_valid,is_sample,payload_preview,created_at,adapter,permission)
 	 VALUES($1,$2,$3,$4,$5,$6,$7,'accepted',true,$8,$9,$10,$11,$12)`, task, c.ID, c.UserID, c.BotID, delivery, event, session, sample, webhookPreview(obj, body, secret), now, c.Adapter, permission)
 	updateWebhookCall(ctx, t, c.ID, task, "accepted", true, session, now)
+	if permission == "auto_dispatch" {
+		a.proposeAdmission(ctx, t, c.UserID, c.BotID, "webhook", task, originWebhook, c.ID, webhookPreview(obj, body, secret))
+		changed(ctx, t, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1", task)
+		webhookFinishDelivery(ctx, t, webhookJob{ID: task, WebhookID: c.ID}, "needs_you", "待主人确认", "")
+	}
 	return webhookAdmission{status: 202, result: protocol.BotWebhookAccepted{TaskID: task, WebhookID: c.ID, SessionID: session, Status: "accepted"}}
 }
 

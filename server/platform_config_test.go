@@ -97,7 +97,7 @@ func TestRefreshProjectBootstrapForExistingUsers(t *testing.T) {
 	packaged, err := os.ReadFile(filepath.Join(root, "project-bootstrap", "SKILL.md"))
 	must(err)
 	current := string(packaged)
-	for _, phrase := range []string{"主动发现项目", "remember_skipped_location", "link_existing", "context_note"} {
+	for _, phrase := range []string{"永久编号", "归属", "已确认", "对应设备"} {
 		if !strings.Contains(current, phrase) {
 			t.Fatalf("packaged project skill missing %q", phrase)
 		}

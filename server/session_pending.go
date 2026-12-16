@@ -9,8 +9,7 @@ import (
 
 const activeWorkersError = "ACTIVE_WORKERS_EXIST: 仍有任务正在执行，请等待完成或停止后再删除"
 
-// The message is the decision record: its primary key is the activity ID,
-// card_status is the sole outcome, decision_payload is private to Core.
+// decisions owns lifecycle and immutable intent; messages project the original card.
 // A standalone owner request gets its own explicit task, never a task inferred
 // from the number of open items in a conversation or turn.
 func (a *app) decisionTask(ctx context.Context, t *sql.Tx, call callContext, title string, card map[string]any) string {
@@ -22,7 +21,10 @@ func (a *app) decisionTask(ctx context.Context, t *sql.Tx, call callContext, tit
 }
 
 func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, activity, content string, card map[string]any, payload any, route any) json.RawMessage {
-	card["task_id"], card["activity_id"] = task, activity
+	card["task_id"], card["activity_id"], card["decision_id"], card["revision"] = task, activity, activity, 1
+	if turn != "" {
+		card["turn_id"] = turn
+	}
 	var body, execution any
 	if payload != nil {
 		body = string(mustJSON(payload))
@@ -33,8 +35,17 @@ func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, a
 		fields["task_id"], fields["activity_id"] = mustJSON(task), mustJSON(activity)
 		execution = string(mustJSON(fields))
 	}
-	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,question_card,decision_payload,execution_route,reply_to_message_id,created_at)
-	 VALUES($1,$2,'assistant',nullif($3,''),$4,$5,$6,$7,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$3 LIMIT 1),clock_timestamp())`, activity, session, turn, content, string(mustJSON(card)), body, execution)
+	display := string(mustJSON(card))
+	// Store the private proposal separately from the public, immutable display.
+	changed(ctx, t, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,intent_key,target_digest,payload_json,expires_at)
+    SELECT $1,$2,i.id,coalesce(w.task_epoch,i.epoch),$4,nullif($5,''),coalesce($6::jsonb->>'decision_kind',$6::jsonb->>'kind'),
+      coalesce($6::jsonb->>'target_kind',$6::jsonb->>'kind'),
+      coalesce($6::jsonb->>'target_id',$6::jsonb#>>'{worker_decision,worker_id}',$6::jsonb->>'approval_id',$2),
+      $2,$7,jsonb_build_object('card',$6::jsonb,'proposal',$8::jsonb),($6::jsonb->>'expires_at')::timestamptz
+    FROM items i LEFT JOIN workers w ON (w.user_id,w.task_id,w.id)=(i.user_id,i.id,$6::jsonb#>>'{worker_decision,worker_id}')
+    WHERE i.user_id=$1 AND i.id=$3`, user, activity, task, session, turn, display, digest(string(mustJSON([]any{card, payload}))), body)
+	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,turn_id,content,question_card,decision_payload,execution_route,created_at)
+     VALUES($1,$2,'assistant',nullif($3,''),$4,$5,$6,$7,clock_timestamp())`, activity, session, turn, content, display, body, execution)
 	decisionChanged(ctx, t, user, session, activity)
 	if execution != nil {
 		return json.RawMessage(execution.(string))
@@ -45,10 +56,11 @@ func insertDecision(ctx context.Context, t *sql.Tx, user, session, turn, task, a
 // Lock the exact payload and session in the transaction that applies it.
 func lockProposal(ctx context.Context, t *sql.Tx, user, session, kind string, i input, dest any) {
 	var raw []byte
-	err := t.QueryRowContext(ctx, `SELECT m.decision_payload FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
-	 WHERE s.user_id=$1 AND s.id=$2 AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
-	 AND m.id=$3 AND m.question_card->>'task_id'=$4 AND m.question_card->>'kind'=$5
-	 AND m.card_status IS NULL AND m.decision_payload IS NOT NULL FOR UPDATE OF s,m`, user, session, safeID(i.str("activity_id")), safeID(i.str("task_id")), kind).Scan(&raw)
+	err := t.QueryRowContext(ctx, `SELECT d.payload_json->'proposal' FROM decisions d JOIN bot_sessions s ON (s.user_id,s.id)=(d.user_id,d.session_id)
+     JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+     WHERE d.user_id=$1 AND s.id=$2 AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
+     AND d.id=$3 AND d.task_id=$4 AND d.kind=$5 AND d.status='pending' AND i.status IN `+taskActive+`
+     AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.payload_json->'proposal'<>'null'::jsonb FOR UPDATE OF s,d,i`, user, session, safeID(i.str("activity_id")), safeID(i.str("task_id")), kind).Scan(&raw)
 	require(err != sql.ErrNoRows, 409, "decision no longer active")
 	must(err)
 	if dest != nil {
@@ -57,6 +69,20 @@ func lockProposal(ctx context.Context, t *sql.Tx, user, session, kind string, i 
 }
 
 func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, status string) {
+	outcome := map[string]string{"allowed": "accepted", "confirmed": "accepted", "denied": "declined", "expired": "expired", "canceled": "declined", "revoked": "revoked"}[status]
+	require(outcome != "", 400, "invalid decision outcome")
+	res, err := t.ExecContext(ctx, `UPDATE decisions d SET status=$4,revision=revision+1,decided_by=CASE WHEN $4 IN ('expired','revoked') THEN 'system' ELSE 'owner:'||$1 END,
+       updated_at=clock_timestamp(),decided_at=clock_timestamp(),push_due_at=NULL
+       FROM items i WHERE (d.user_id,d.session_id,d.id)=($1,$2,$3) AND d.status='pending' AND (i.user_id,i.id)=(d.user_id,d.task_id)
+       AND ($4<>'accepted' OR ((d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND
+        (d.kind='worker-decision' OR d.kind='item-decision' OR (i.epoch=d.task_epoch AND i.status IN `+taskActive+`))))`, user, session, activity, outcome)
+	must(err)
+	n, err := res.RowsAffected()
+	must(err)
+	require(n == 1, 409, "decision no longer active")
+	if status == "revoked" {
+		status = "expired"
+	}
 	changed(ctx, t, `UPDATE session_messages SET card_status=$3,decision_payload=NULL WHERE session_id=$1 AND id=$2 AND card_status IS NULL`, session, activity, status)
 	decisionChanged(ctx, t, user, session, activity)
 }
@@ -77,13 +103,13 @@ func decisionChanged(ctx context.Context, t *sql.Tx, user, session, activity str
 		exec(ctx, t, `UPDATE items SET status=$3 WHERE user_id=$1 AND id=$2 AND status='doing'
 		 AND NOT EXISTS(SELECT FROM workers WHERE user_id=$1 AND task_id=$2)
 		 AND NOT EXISTS(SELECT FROM bot_collaborations WHERE user_id=$1 AND task_id=$2)
-		 AND NOT EXISTS(SELECT FROM session_messages WHERE question_card->>'task_id'=$2 AND card_status IS NULL AND question_card->>'kind'<>'bot-collaboration')`, user, task, outcome)
+		 AND NOT EXISTS(SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending')`, user, task, outcome)
 	} else if !standalone && kind != "worker-decision" {
 		exec(ctx, t, `UPDATE items SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, user, task)
 	}
 	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-	 VALUES('question.updated',$1,'session',$2,jsonb_build_object('task_id',$3::text,'activity_id',$4::text,'status',$5::text))`, user, session, task, activity, status)
-	if kind != "worker-decision" {
+	 SELECT 'question.updated',$1,'session',$2,jsonb_build_object('task_id',$3::text,'activity_id',$4::text,'status',$5::text,'decision_id',$4::text,'revision',d.revision,'decision_status',d.status) FROM decisions d WHERE d.user_id=$1 AND d.id=$4`, user, session, task, activity, status)
+	if kind != "worker-decision" || status != "needs-you" {
 		refreshSessionNeedsYou(ctx, t, user, session)
 	}
 }

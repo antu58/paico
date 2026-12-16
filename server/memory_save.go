@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"regexp"
 	"strings"
@@ -15,6 +16,8 @@ import (
 )
 
 type memorySavePoint struct {
+	Entry, Section                                     string
+	Revision                                           int64
 	SaveID, SourceMessageID, Status, Previous, Summary string
 	Attempts                                           int
 	SessionID, TurnID, Action, Note, Topic             string
@@ -196,6 +199,12 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 	}
 	note := strings.TrimRight(strings.Join(strings.Fields(p.Note), " "), " 。.！!；;")
 	identity := []string{note, p.Topic}
+	if p.Topic != "" {
+		identity[0] = p.Note
+	}
+	if p.Entry != "" || p.Section != "" {
+		identity = append(identity, p.Entry, p.Section, fmt.Sprint(p.Revision))
+	}
 	if p.Previous != "" {
 		identity = append(identity, p.Previous)
 	}

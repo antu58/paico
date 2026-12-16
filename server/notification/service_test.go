@@ -23,10 +23,10 @@ func TestPushFailureLogsNoPrivatePayload(t *testing.T) {
 	prev := log.Writer()
 	log.SetOutput(&b)
 	defer log.SetOutput(prev)
-	d := PushDispatcher{resolve: func(context.Context, pushCandidate) (pushNotice, error) {
+	d := PushDispatcher{subjects: &subjectCache{lookup: func(context.Context, string) (string, error) { return "subject", nil }}, resolve: func(context.Context, pushCandidate) (pushNotice, error) {
 		return pushNotice{}, errors.New("private message Bearer test-secret /data/private")
 	}}
-	d.dispatch(context.Background(), pushCandidate{id: "123", resourceID: "secret", bot: "private message"})
+	d.dispatch(context.Background(), pushCandidate{id: "123", resourceID: "secret", decision: "private message"})
 	if !strings.Contains(b.String(), "event=offline_push class=event_lookup_failed request_id=123") || strings.Contains(b.String(), "private") || strings.Contains(b.String(), "secret") {
 		t.Fatal(b.String())
 	}
@@ -347,11 +347,8 @@ func TestMemorySaveStatusSSEOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		next(other, barrier)
-		if len(push.queue) != 1 {
-			t.Fatalf("offline queue has %d candidates; want only the control message", len(push.queue))
-		}
-		if got := <-push.queue; got.eventType != barrier.Type || got.user != barrier.UserID {
-			t.Fatalf("memory status entered offline queue: %+v", got)
+		if len(push.queue) != 0 {
+			t.Fatalf("SSE-only events queued %d push candidates", len(push.queue))
 		}
 	}
 	t.Run("memory", func(t *testing.T) { run(t, &eventbus.Memory{}) })

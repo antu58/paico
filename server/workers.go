@@ -184,6 +184,9 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 			if n.toolSupported {
 				storeDeviceTools(ctx, t, p.UserID, nid, m.Tools)
 			}
+			if personal && m.AgentProbes != nil {
+				registerReadyAgents(ctx, t, p.UserID, nid, seen)
+			}
 			readyEngines := []string{}
 			for engine := range seen {
 				readyEngines = append(readyEngines, engine)
@@ -534,6 +537,9 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			// Explicit probes replace external readiness; legacy discovery
 			// augments the advertised startup capability on personal devices.
 			next := probeReadyEngines(probes)
+			if personal && m.AgentProbes != nil {
+				registerReadyAgents(ctx, t, user, node, next)
+			}
 			refreshExternalAgentReadiness(ctx, t, user, node, next)
 			a.nodesMu.Lock()
 			n.engines = next
@@ -682,6 +688,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			sourceSession = origins[0].Session
 		}
 		job.TaskID, job.ProjectID = resolveTaskAttachment(ctx, t, p.UserID, bot, job.ProjectID, i)
+		if len(origins) > 0 {
+			consumeAdmission(ctx, t, p.UserID, bot, job.TaskID, job.Task, job.ID, origins[0])
+		}
 		require(projectScope == "" || job.ProjectID == projectScope, 403, "project scope mismatch")
 		route := a.resolveExecution(ctx, t, p, bot, job.ProjectID, i.str("node_id"))
 		if route.Status != "ready" {
@@ -705,8 +714,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		if job.NodeID != "cloud" {
 			path := i.str("local_path")
-			// This is an optional directory hint, not a grant. Local execution
-			// requires an existing scoped authorization or a one-time selection.
+			// A directory hint never overrides device or OS boundaries.
 			if path != "" {
 				clean, ok := deviceDirectoryPath(path)
 				require(ok, 400, "absolute execution directory required")
@@ -738,6 +746,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 			} else {
 				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview='任务已提交',unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn)
+				exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'", origin.Session, origin.Turn)
 				if origin.Activity != "" {
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed")
 				}

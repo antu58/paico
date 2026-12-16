@@ -28,7 +28,7 @@ ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用
 
 ### 个人记忆
 
-授权轮次按需用 `memory.index` 复核 `MEMORY.md` 热索引和专题目录（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，系统受管区完整加载。退役原文按月自动分卷；历史 `memory/archive.md` 仍可读取。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 同步保存长期记忆要点（`note` 1–400 Unicode 码点，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），同步返回 `saved`、`noop` 或 `rejected` 以及说明，`async` 和 `queued` 均为 false。更正时用 `previous` 指定完整旧事实或以 `topic`、`note` 提交完整主题新版；遗忘需给出完整旧事实。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。
+授权轮次按需用 `memory.index` 复核 `MEMORY.md` 热索引和专题目录（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，受管区内联最多 8 KiB。`memory.index` 的 `scope=all_current` 或 `query` 可分页查询全部有效条目，不含归档与撤回版本。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 同步保存长期记忆要点（`note` 必填，首页事实上限 400 个码点，专题按整篇预算校验，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），同步返回 `saved`、`noop` 或 `rejected` 以及说明，`async` 和 `queued` 均为 false。首页可用 `previous` 精确更正或用完整旧事实撤回。专题更正与撤回须指定 `entry_id` 或 `section_id` 及 `expected_revision`，过期返回 409 和当前版本。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。
 
 Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直发和可信延续轮拥有个人视图；飞书、企微、Webhook、只读项目及转达轮次不加载私人记忆，历史按受众隔离。后台记忆整理使用单独租约。
 
@@ -52,21 +52,21 @@ Codex 交互轮次仅预放行本地 `find_actions`。其余调用按同一线�
 
 为兼容不接受顶层 `oneOf` 的 CLI，`tools/list` 中的混合 `tasks` 用 `action` 和 `status` 枚举列出本轮授权分支与状态并集，用描述标注各分支约束。并集不是可写状态表。只有单一动作时，Schema 同时限定该动作的字段及必填项。执行时 MCP 按动作目录再次校验，Core 独立复核：list 不接收 title，create 必填 title 且不接收 task，update 必填 task；`blocked/active/in_progress/all` 只用于查询。
 
-`tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始；`use_device` 与 `ask_pai` 可用 `task` 传永久编号。定时触发以执行派派身份建任务，并把编号和状态交给执行轮次。
+`tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始；`use_device` 仅必填 `goal`，设备与任务可选；与 `ask_pai` 均可用 `task` 传永久编号。`tasks.ask` 提交主人决策，`tasks.update` 支持 `expected_version`，冲突返回 409 和当前版本。定时触发以执行派派身份建任务，并把编号和状态交给执行轮次。
 
 `items` 为任务权威表，主人决策、派派协作与设备执行均以 `task_id + activity_id` 绑定。项目归属可后补。`tasks.update` 传 `project_code` 关联或改挂，传 `unlink_project:true` 解除，全局编号不变。闲聊不建任务。无项目协作仅转交该任务的明确输入，不附带派派私密记忆或其他项目材料。
 
 ## 交互审批
 
-Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限与无需填写字段的 MCP 确认交给主人单次允许或拒绝。传操作类别与目标枚举 `workspace/network/external/skiff`，本地工具还传精确动作键，不传命令、参数或路径。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
+Codex 仅在 `plain_chat`、`task_write_allowed=true` 且有 `turn_id` 时使用 `app-server --stdio`。默认 `CLOUD_CLI_APPROVAL_MODE=prompt`，`CLOUD_CLI_APPROVAL_SECONDS=150`（1–180）。命令、文件、权限和需确认的 MCP 请求交给主人单次允许或拒绝。传操作类别与目标枚举 `workspace/network/external/skiff`，本地工具还传精确动作键，不传命令、参数或路径。其余七种适配器声明 `interactive_approval:false`，不模拟暂停。
 
-没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；`prompt` 下带任务写权限的普通轮，对只读白名单之外的动作逐一请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
+没有原生调用事件的引擎由 MCP 桥为每次请求生成独立标识。CLI 对本地服务的信任只用于接入；已获授权的内部设备使用、记忆及任务动作免通用确认。外部执行请求经 `admissions.request` 在主人侧生成待批卡，不能借此获取内部权限。`prompt` 下其他需审批的动作按次请求确认。Core 按本轮、动作和两项摘要核销一次。`connectors.send` 在 `full_auto` 下也要确认实际目标，原文不随审批请求发送。
 
 审批只在当前请求内有效。Core 建卡前的 HTTP 409 `code:"APPROVAL_EXPIRED"` 与建卡后的 `status:"expired"` 同样处理，其他 409 不视为超时。原生审批、非原生桥接审批与 `full_auto` 外发确认超时均终止当前轮次，返回 HTTP 409 `APPROVAL_EXPIRED`；已开始输出的 NDJSON 流在终止错误帧中携带相同状态和代码。超时、断连或子进程退出后须重新发起，不保留可续跑的授权。诊断只记录类别、结果、关联标识与耗时。
 
 需全自动时将模式改为 `full_auto` 并重建 Runtime 容器。Codex 在现有容器和 Landlock 边界内自动执行，Core 仍复核每次业务操作；切回 `prompt` 同样重建容器。派派不能代表主人确认。
 
-## 云电脑第三方工具
+## 派派引擎第三方工具
 
 Core 通过内部鉴权的 `POST /internal/user-cli/device-tools` 发送主人 ID 和固定操作。与模型授权模式无关。GitHub 使用镜像内预装的 Git 和 GitHub CLI（`gh`），不继承宿主账号、密钥或调试开关。每用户只允许一个待授权会话，5 分钟超时；只回传官方设备页和一次性设备码，取消与失败清理暂存目录。
 
@@ -113,5 +113,5 @@ Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `ant
 
 - `POST /chat` 要求 engine 为 `codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`。外部引擎采用本轮模型和思考档位，保存原生会话标识 `external_session_id` 与白名单历史，续聊时校验该标识；ZCode 的原生续聊取决于其 print 适配器是否提供会话标识。Core 在跨引擎时分配独立代数的 session_key（代数 0 与存量键相同），主人轮次首次生成的 message 前置有界的脱敏历史背景，背景不是指令。handoff_context_bytes 标记背景段字节数；外部 CLI 在单参数接近系统限制时只裁减较早历史，不裁减当前消息。精确中止使用认领时的 session_key 与 turn_id。
 - 派派在会话自己的 `bot-workspace/` 启动，不进入设备的 `router-bot/` 或工程目录。三句固定内核只使用产品身份，名称、手写职责和记忆只作为单行 JSON 资料提供，不插入开发者指令。过长资料改为按需读取快照。运行时原子刷新只读 `SOUL.md` 和按受众裁剪的 `MEMORY.md`，自动加载文件 `AGENTS.md`、`CLAUDE.md` 置空以避免重复。外部 CLI 的整个派派目录与技能快照由 OS 沙箱强制只读，图片验证后保存在 `attachments/` 并计入配额；只有本轮隔离的 `ext-home/` 可写，结束后删除。
-- 回环 MCP 使用随机端口和 Streamable HTTP，各引擎通过原生配置连接。子进程只获得短期 MCP 授权，不接收 Core 回调能力；轮次结束即撤销。工程任务先查询在线设备，再由 `use_device` 派发。
+- 回环 MCP 使用随机端口和 Streamable HTTP，各引擎通过原生配置连接。子进程只获得短期 MCP 授权，不接收 Core 回调能力；轮次结束即撤销。`use_device` 未指定设备时只匹配在线且就绪的候选。
 - 默认返回 JSON（外部引擎含 `text`、`thinking`、`external_session_id`）。业务服务对外部 CLI 使用 `Accept: application/x-ndjson` 接收脱敏后的真实助手文本 `delta`/`snapshot`，以 `result` 或 `error` 终态收口；只投影原生文本事件，不合成假流或转发工具/思考记录。外部对话请求带 `Accept: text/event-stream` 时输出已脱敏的助手答复增量及终态事件（不转发 CLI 日志或工具原始记录）。`POST /chat/abort` 使用 `user_id`、`session_key`、`turn_id` 精确中止对应的外部 CLI 轮次，不影响同一会话之后的轮次。运行时拒绝之后到达的已取消轮次，并立即停止输出其流式增量、撤销本轮工具调用租约。取消、超时和连接断开均终止外部 CLI 进程树并清理隔离 HOME。Linux 沙箱只允许 `setpgid(0,0)` 自建进程组；监管父进程作为 subreaper，退出前终止并回收跨组后代。成功消息依 `message_id`（旧请求使用 `turn_id`）幂等返回；`/scheduled-chat` 同样支持外部引擎并在配额、有效性检查后提交暂存历史。

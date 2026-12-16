@@ -508,19 +508,22 @@ func (s *workerSummary) event(line []byte) {
 }
 
 type agyProgressStep struct {
-	Index                             int    `json:"step_index"`
+	Index                             *int   `json:"step_index"`
 	StepType                          string `json:"step_type"`
 	TextDelta                         string `json:"text_delta"`
 	Status, Command, Tool, Name, Text string
 	ToolName                          string `json:"tool_name"`
 }
 
-// Agy 1.5.25 stream-json emits an init envelope with conversation_id and
+// Agy 1.5.x stream-json emits an init envelope with conversation_id and
 // a terminal result envelope with status/response. Step updates may include
 // tool output or partial text; they must never become the final answer.
 func (s *workerSummary) agyEvent(line []byte) {
 	var event struct {
 		Event                                   string
+		Index                                   *int             `json:"step_index"`
+		StepType                                string           `json:"step_type"`
+		Denied                                  any              `json:"denied_actions"`
 		ConversationID                          string           `json:"conversation_id"`
 		StepUpdate                              *agyProgressStep `json:"step_update"`
 		Step                                    *agyProgressStep `json:"step"`
@@ -530,12 +533,29 @@ func (s *workerSummary) agyEvent(line []byte) {
 			Status         string
 			Response       string
 			Error          string
-			Denied         []json.RawMessage `json:"denied_actions"`
+			Denied         any `json:"denied_actions"`
 		}
 	}
 	if json.Unmarshal(line, &event) != nil {
 		s.observeText(line)
 		return
+	}
+	if s.profileHome != "" && event.Event == "result" {
+		s.secrets = append(s.secrets, cliSecrets(s.profileHome, s.engine)...)
+	}
+	denied := event.Result.Denied
+	if denied == nil {
+		denied = event.Denied
+	}
+	switch v := denied.(type) {
+	case []any:
+		if len(v) > 0 {
+			s.outcome.tool("agy", "approval denied", true)
+		}
+	case map[string]any:
+		if len(v) > 0 {
+			s.outcome.tool("agy", "approval denied", true)
+		}
 	}
 	switch event.Event {
 	case "step_update", "step":
@@ -546,13 +566,19 @@ func (s *workerSummary) agyEvent(line []byte) {
 		if step == nil {
 			break
 		}
-		if step.Index != s.agyStepIndex {
+		if step.Index == nil {
+			step.Index = event.Index
+		}
+		if step.StepType == "" {
+			step.StepType = event.StepType
+		}
+		if step.Index != nil && *step.Index != s.agyStepIndex {
 			s.live.finishDelta()
-			s.agyStepIndex = step.Index
+			s.agyStepIndex = *step.Index
 			s.agyStepType = ""
 		}
 		if step.StepType != "" {
-			s.agyStepType = strings.ToLower(strings.TrimPrefix(strings.ToUpper(step.StepType), "CORTEX_STEP_TYPE_"))
+			s.agyStepType = strings.ToLower(strings.TrimPrefix(strings.ToUpper(strings.ReplaceAll(step.StepType, "-", "_")), "CORTEX_STEP_TYPE_"))
 		}
 		switch {
 		case step.Command != "":
@@ -565,7 +591,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 			s.live.event("tool", "正在调用工具", "")
 		case strings.Contains(s.agyStepType, "file"):
 			s.live.event("file", "正在处理文件", "")
-		case s.agyStepType == "notify_user" || s.agyStepType == "assistant" || s.agyStepType == "assistant_message" || s.agyStepType == "planner_response" || s.agyStepType == "response" || s.agyStepType == "text" || s.agyStepType == "answer":
+		case s.agyStepType == "agent_response" || s.agyStepType == "notify_user" || s.agyStepType == "assistant" || s.agyStepType == "assistant_message" || s.agyStepType == "planner_response" || s.agyStepType == "response" || s.agyStepType == "text" || s.agyStepType == "answer":
 			if step.Text != "" {
 				s.live.event("message", "", step.Text)
 			} else {
@@ -590,9 +616,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 		s.summary = ""
 		s.question = nil
 		s.failed = event.Result.Status != "SUCCESS"
-		if len(event.Result.Denied) > 0 {
-			s.outcome.tool("agy", "approval denied", true)
-		}
+
 		if sessionIDPattern.MatchString(ref) {
 			if s.sessionRef != "" && s.sessionRef != ref {
 				s.failed = true

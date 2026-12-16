@@ -298,7 +298,7 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if r.Method == "DELETE" {
-			changed(ctx, t, "DELETE FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key)
+			changed(ctx, t, "UPDATE node_agents SET enabled=false,ready=false,quota=NULL WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key)
 			return
 		}
 		i := readInput(w, r)
@@ -390,6 +390,22 @@ func (a *app) updateNodeAgentPreferencesTx(ctx context.Context, t *sql.Tx, p act
 	if modelChanged || thinkingChanged {
 		model, thinking = a.nodeAgentPreferences(ctx, t, p.UserID, node, currentEngine, model, thinking, i)
 		exec(ctx, t, "UPDATE node_agents SET model=$4,thinking=$5 WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, model, thinking)
+	}
+}
+
+// Only explicit ready probes from paired personal hardware qualify. A user's
+// previous selection, including an explicit disable, always wins.
+func registerReadyAgents(ctx context.Context, t *sql.Tx, user, node string, ready map[string]bool) {
+	if node == "cloud" {
+		return
+	}
+	for engine, available := range ready {
+		if !available || !allowedEngine[engine] {
+			continue
+		}
+		exec(ctx, t, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready)
+        SELECT user_id,id,$3,$4,$5,true,true FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online AND supports_agents AND device_type IN ('desktop','server')
+        ON CONFLICT(user_id,node_id,engine) DO NOTHING`, user, node, id(), engine, externalAgentNames[engine])
 	}
 }
 

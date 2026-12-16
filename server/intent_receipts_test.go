@@ -182,7 +182,7 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	connect, disconnect := reauditSocket(t, f.a, f.p, "codex")
 	ws := connect("test-device")
 	defer disconnect(ws, "test-device")
-	exec(f.ctx, f.a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true)", f.p.UserID, id())
+	exec(f.ctx, f.a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", f.p.UserID, id())
 	exec(f.ctx, f.a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='test-device'", f.p.UserID)
 	dispatch := func(op string) any {
 		return post("dispatch_worker", op, map[string]string{"node_id": "test-device", "task": "fixture"}, 202)["worker_id"]

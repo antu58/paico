@@ -144,9 +144,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 	put := func(name, body string) { must(os.WriteFile(filepath.Join(base, name+".md"), []byte(body), 0600)) }
 	month := "archive-" + time.Now().In(memoryZone).Format("2006-01")
 	put("archive", "历史归档可检索")
-	if got := f.tool(f.sender, "read_memory_topic", map[string]any{"topic": "archive"}, 200); got["content"] != "历史归档可检索" {
-		t.Fatal(got)
-	}
+	f.tool(f.sender, "read_memory_topic", map[string]any{"topic": "archive"}, 404)
 	setupNightlyScheduleFixture(t, f)
 	put(month, strings.Repeat("x", memoryTopicBytes))
 	body := strings.Repeat("界", memoryTopicBytes/3) + "x"
@@ -178,12 +176,12 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 		t.Fatal(claim)
 	}
 	prompt := attempt.payload["message"].(string)
-	for _, want := range []string{"NEWEST_TAIL", "仅作去重参考", "以 MEMORY.md 为准", "主题预览", "另有 36 篇主题未列出", "个人记忆共 155 条", "细节-154", "优先用 memory.demote"} {
+	for _, want := range []string{"主题预览", "另有 36 篇主题未列出", "个人记忆共 155 条", "细节-154", "memory.demote 保留原行"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q", want)
 		}
 	}
-	for _, not := range []string{"WRONG_VOLUME", "绝不加载的旧归档头"} {
+	for _, not := range []string{"NEWEST_TAIL", "WRONG_VOLUME", "绝不加载的旧归档头"} {
 		if strings.Contains(prompt, not) {
 			t.Fatal(not)
 		}

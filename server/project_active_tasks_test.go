@@ -28,7 +28,7 @@ func TestProjectActiveTaskLifecycle(t *testing.T) {
 	connect, closeSocket := reauditSocket(t, a, p, "codex")
 	ws := connect("device-a")
 	defer closeSocket(ws, "device-a")
-	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'device-a',$2,'codex','Codex',true,true)", p.UserID, id())
+	f.fact("SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id='device-a' AND engine='codex' AND enabled AND ready", p.UserID)
 	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='device-a'", p.UserID)
 
 	get := func(path, op string) map[string]any {

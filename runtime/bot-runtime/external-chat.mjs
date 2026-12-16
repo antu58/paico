@@ -330,7 +330,7 @@ async function run(program,args,env,workspace,control,checkAbort,timeout,result,
     result.finish();
     // Kimi, Copilot and plain ZCode can legitimately finish at EOF.
     const incomplete=!result.terminal&&(result.rpc||["agy","codex","claude","gemini","cursor"].includes(result.engine));
-    if(result.engine==="agy"||incomplete)result.diagnostics.report("cli_result",undefined,child,result);
+    if(!result.cliFailure&&(result.engine==="agy"||incomplete))result.diagnostics.report("cli_result",undefined,child,result);
     if(result.cliFailure){
       result.diagnostics.report(result.cliFailure,undefined,child);
       throw cliError(result.cliFailure);

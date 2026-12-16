@@ -54,6 +54,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
     const proof=await review("tool","skiff",entry);
     if(proof.status==="expired"){expire();return proof}
     if(!live(entry))return;
+    if(entry.internal&&proof.status==="allowed")return {internal:true};
     if(proof.status==="allowed"&&proof.approval_id)
       return {approval_id:proof.approval_id,item_digest:entry.item_digest};
   });
@@ -66,7 +67,7 @@ export function codexSession({mode,seconds,model,thinking,prompt,cwd,token,callb
   let turn,thread,step=1,item;
   const log=(event,fields)=>console.error(JSON.stringify({event,correlation_id:correlationID,...fields}));
   function review(operation,target,entry){
-    if(auto)return {status:"allowed"};
+    if(auto||entry?.internal)return {status:"allowed"};
     if(entry?.review)return entry.review;
     const task=(async()=>{
       log("approval_requested",{operation});

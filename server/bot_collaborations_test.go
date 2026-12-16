@@ -111,8 +111,24 @@ func (f *collaborationFixture) fact(query string, args ...any) {
 	}
 }
 
+func fixtureDecision(ctx context.Context, t *sql.Tx, user, session, key string, card map[string]any, payload any) {
+	task := id()
+	changed(ctx, t, `INSERT INTO items(user_id,id,title,bot_id,session_id,status) SELECT user_id,$3,'fixture decision',bot_id,id,'doing' FROM bot_sessions WHERE user_id=$1 AND id=$2`, user, session, task)
+	insertDecision(ctx, t, user, session, "", task, key, "请确认", card, payload, nil)
+	refreshSessionNeedsYou(ctx, t, user, session)
+}
+
 func (f *collaborationFixture) attention(session string, waiting bool) {
-	tx(f.ctx, f.a.db, func(t *sql.Tx) { setSessionAttention(f.ctx, t, f.p.UserID, session, &waiting) })
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		userLock(f.ctx, t, f.p.UserID)
+		if waiting {
+			fixtureDecision(f.ctx, t, f.p.UserID, session, id(), map[string]any{"kind": "workspace-action", "decision_only": true}, nil)
+			return
+		}
+		var key string
+		must(t.QueryRowContext(f.ctx, "SELECT id FROM decisions WHERE session_id=$1 AND kind='workspace-action' AND status='pending'", session).Scan(&key))
+		settleDecision(f.ctx, t, f.p.UserID, session, key, "confirmed")
+	})
 }
 
 func (f *collaborationFixture) worker(session, bot, node, status string) string {
@@ -255,8 +271,10 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	if row["worker_id"] != local || row["node_name"] != "Desk" || row["elapsed_seconds"] == nil {
 		t.Fatal(row)
 	}
+	decision := id()
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, local, id())
+		exec(f.ctx, t, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, local, decision)
+		fixtureDecision(f.ctx, t, f.p.UserID, j.Session, decision, map[string]any{"kind": "worker-decision", "target_id": local}, nil)
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
 	f.fact(`SELECT 1 FROM bot_sessions o JOIN session_messages m ON m.session_id=o.id WHERE o.id=$1 AND o.needs_you AND m.id=$2 AND m.question_card->'collaboration'->>'status'='waiting_user' AND m.question_card->'collaboration'->>'target_session_id'=$3`, f.origin, x["origin_message_id"], j.Session)
@@ -266,6 +284,7 @@ func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	f.fact(`SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='waiting_user' AND fallback_summary='等待处理中'`, key)
 	f.send(f.sender, j.Bot, map[string]any{"collaboration_id": key, "body": "补充说明"}, 202)
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		settleDecision(f.ctx, t, f.p.UserID, j.Session, decision, "confirmed")
 		exec(f.ctx, t, `UPDATE workers SET status='running',pending_question=NULL,pending_question_id=NULL WHERE id=$1`, local)
 		syncWorker(f.ctx, t, f.p.UserID, local)
 	})
@@ -321,8 +340,10 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	qid, proposal, card := id(), id(), id()
 	exec(f.ctx, f.a.db, `UPDATE workers SET status='waiting_user',pending_question='{}',pending_question_id=$2 WHERE id=$1`, waiting, qid)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='running',needs_you=true WHERE id=$1", f.origin)
-	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant','pending',jsonb_build_object('kind','project-relation','relation',jsonb_build_object('proposal_id',$3::text)))`, card, f.origin, proposal)
-	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,question_card) VALUES($1,$2,'assistant','confirm',jsonb_build_object('kind','worker-decision','worker_decision',jsonb_build_object('question_id',$3::text,'worker_id',$4::text)))`, id(), f.origin, qid, waiting)
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, card, map[string]any{"kind": "project-relation", "relation": map[string]string{"proposal_id": proposal}}, nil)
+		fixtureDecision(f.ctx, t, f.p.UserID, f.origin, id(), map[string]any{"kind": "worker-decision", "worker_decision": map[string]string{"question_id": qid, "worker_id": waiting}}, nil)
+	})
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
@@ -548,7 +569,7 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	worker := f.worker(parent.Session, parent.Bot, "desk", "running")
 	pending := id()
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, `INSERT INTO session_messages(id,session_id,role,content,question_card,decision_payload) VALUES($1,$2,'assistant','','{"kind":"execution-route"}','{"task":"等待确认"}')`, pending, parent.Session)
+		fixtureDecision(f.ctx, t, f.p.UserID, parent.Session, pending, map[string]any{"kind": "execution-route"}, map[string]string{"task": "等待确认"})
 		refreshSessionNeedsYou(f.ctx, t, f.p.UserID, parent.Session)
 	})
 	d.saveOutcome(parent, chatModelReply{Text: "等待确认后继续"}, nil)
@@ -586,7 +607,7 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 		t.Fatal("follow-up bypassed pending confirmation")
 	}
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		exec(f.ctx, t, "UPDATE session_messages SET decision_payload=NULL,card_status='canceled' WHERE id=$1", pending)
+		settleDecision(f.ctx, t, f.p.UserID, parent.Session, pending, "canceled")
 		refreshSessionNeedsYou(f.ctx, t, f.p.UserID, parent.Session)
 	})
 	follow, _ := f.claim()

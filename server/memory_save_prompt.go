@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const memoryPartialCorrectionInstruction = "当主人只要求局部更正某条事实中的部分字段（如数值、端口、时长、分支名）时，调用 memory.forget 传 replacement 必须完整保留原条目中未被更正的其他全部信息（尤其是工程目录路径、接口路径、环境与规则约定），严禁只写改动后的半句而把同条其余信息删丢；更正时直接写出当前生效的新事实，不要在正文中保留已作废的旧值（如「原为」「不再是」）；指定专题的 update 必须先读取原文，保留未修改章节，以 memory.remember（topic=原专题名, replace_topic=true） 一次提交完整新版 detail 和当前索引 fact。系统同时冷归档旧版，禁止删除或另行归档当前专题。"
+const memoryPartialCorrectionInstruction = "更正只影响指定事实或小节，未变更字段保持原文。旧值不是当前事实。"
 
 func (a *app) saveAssistantExcerpt(ctx context.Context, q querier, user, bot string, point memorySavePoint) string {
 	assistant := point.AssistantExcerpt

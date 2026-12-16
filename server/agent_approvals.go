@@ -122,7 +122,7 @@ func (a *app) consumeApproval(ctx context.Context, c callContext, i input, r *ht
 	approval, item := r.Header.Get("X-Skiff-Approval"), r.Header.Get("X-Skiff-Item")
 	if approval == "" && item == "" {
 		require(i.raw("action") != "connectors.send", 403, "destination approval required")
-		if c.ChatEngine == "codex" || !readOnlyCollaborationTool(actionCatalog[i.raw("action")].Backend) {
+		if !actionCatalog[i.raw("action")].Internal && (c.ChatEngine == "codex" || !readOnlyCollaborationTool(actionCatalog[i.raw("action")].Backend)) {
 			require(!exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input ? 'approval_item' AND question_card->>'action_key'<>'connectors.send'`, c.Session, c.Turn), 403, "approval required")
 		}
 		return ""
@@ -134,6 +134,7 @@ func (a *app) consumeApproval(ctx context.Context, c callContext, i input, r *ht
 	err := a.db.QueryRowContext(ctx, `UPDATE session_messages m SET queue_input=m.queue_input||'{"approval_spent":true}'::jsonb
 	FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.deleting_at IS NULL
 	AND m.session_id=s.id AND m.turn_id=s.active_turn_id AND m.card_status='allowed'
+    AND EXISTS(SELECT FROM decisions d WHERE d.user_id=$1 AND d.id=m.id AND d.status='accepted' AND d.kind='agent-approval')
 	AND m.question_card->>'kind'='agent-approval' AND m.question_card->>'approval_id'=$5
 	AND m.question_card->>'action_key'=$6 AND (m.question_card->>'expires_at')::timestamptz>clock_timestamp()
 	AND m.queue_input->>'approval_item'=$7 AND m.queue_input->>'approval_digest'=$8 AND NOT m.queue_input ? 'approval_spent' RETURNING m.queue_input->>'approval_destination'`,
@@ -153,20 +154,23 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 	status := map[string]string{"allow": "allowed", "deny": "denied"}[i.str("decision")]
 	require(status != "", 400, "invalid decision")
 	waiter, ok := a.approvals.Load(activity)
-	require(ok, 409, "approval no longer active")
+	if !ok {
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			a.chatSessionBot(ctx, t, p, session)
+			decideAdmission(ctx, t, p, session, task, activity, approval, status)
+		})
+		a.foregroundDispatcher().signal()
+		jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
+		return
+	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
-		res, err := t.ExecContext(ctx, `UPDATE session_messages m SET card_status=$6 FROM bot_sessions s
-   WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL AND m.session_id=s.id AND m.turn_id=s.active_turn_id
-   AND m.id=$3 AND m.question_card->>'task_id'=$4 AND m.question_card->>'approval_id'=$5
-   AND m.question_card->>'kind'='agent-approval' AND m.card_status IS NULL
-   AND (m.question_card->>'expires_at')::timestamptz>clock_timestamp()`, p.UserID, session, activity, task, approval, status)
-		must(err)
-		n, err := res.RowsAffected()
-		must(err)
-		require(n == 1, 409, "approval no longer active")
-		decisionChanged(ctx, t, p.UserID, session, activity)
+		require(exists(ctx, t, `SELECT FROM decisions d JOIN bot_sessions s ON (d.user_id,d.session_id,d.turn_id)=(s.user_id,s.id,s.active_turn_id)
+        WHERE d.user_id=$1 AND s.id=$2 AND d.id=$3 AND d.task_id=$4 AND d.payload_json#>>'{card,approval_id}'=$5
+        AND d.kind='agent-approval' AND d.status='pending' AND d.expires_at>clock_timestamp() FOR UPDATE OF d`, p.UserID, session, activity, task, approval), 409, "approval no longer active")
+		settleDecision(ctx, t, p.UserID, session, activity, status)
 	})
 	waiter.(chan string) <- status
 	jsonOut(w, 200, map[string]string{"status": status, "task_id": task, "activity_id": activity, "approval_id": approval})
@@ -174,8 +178,8 @@ func (a *app) answerApproval(w http.ResponseWriter, r *http.Request) {
 
 // On restart there are no live callbacks. A stop only revokes that turn.
 func expireApprovals(ctx context.Context, t *sql.Tx, session, turn string) {
-	rows, err := t.QueryContext(ctx, `SELECT s.user_id,m.session_id,m.id FROM session_messages m JOIN bot_sessions s ON m.session_id=s.id
-	WHERE ($1='' OR (m.session_id=$1 AND m.turn_id=$2)) AND m.question_card->>'kind'='agent-approval' AND m.card_status IS NULL FOR UPDATE OF m`, session, turn)
+	rows, err := t.QueryContext(ctx, `SELECT m.user_id,m.session_id,m.id FROM decisions m
+	WHERE ($1='' OR (m.session_id=$1 AND m.turn_id=$2)) AND m.kind='agent-approval' AND m.status='pending' FOR UPDATE OF m`, session, turn)
 	must(err)
 	var pending [][3]string
 	for rows.Next() {

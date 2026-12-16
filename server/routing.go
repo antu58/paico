@@ -73,8 +73,14 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 		}
 		for _, n := range nodes {
 			if strings.EqualFold(n.Name, explicit) {
-				return n, "ready"
+				matches = append(matches, n)
 			}
+		}
+		if len(matches) == 1 {
+			return matches[0], "ready"
+		}
+		if len(matches) > 1 {
+			return executionNode{}, "select_node"
 		}
 		for _, n := range nodes {
 			if strings.Contains(strings.ToLower(n.Name), strings.ToLower(explicit)) {
@@ -154,7 +160,18 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 			}
 		}
 	}
-	selected, status := selectExecutionNode(nodes, explicit, last.String)
+	candidates := nodes
+	if explicit == "" {
+		candidates = options
+		if len(options) == 0 {
+			if len(nodes) == 1 {
+				candidates = nodes
+			} else {
+				return executionRoute{Status: "agent_unavailable", Message: "当前没有在线且执行引擎就绪的设备。", Options: options}
+			}
+		}
+	}
+	selected, status := selectExecutionNode(candidates, explicit, last.String)
 	if status != "ready" {
 		return executionRoute{Status: status, Message: "请选择本次设备；成功执行后将记住该选择。", Options: options}
 	}
@@ -169,7 +186,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		}
 		if !selected.Online {
 			route.Status = "node_offline"
-			route.Message = "云电脑不在线"
+			route.Message = "派派引擎不在线"
 			return route
 		}
 		ready := cloud != nil && slices.Contains(selected.Engines, cloud.Engine)
@@ -178,7 +195,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		}
 		if !ready {
 			route.Status = "agent_unavailable"
-			route.Message = "云电脑执行智能体不可用"
+			route.Message = "派派引擎暂不可用"
 			return route
 		}
 		route.Options = nil
@@ -221,7 +238,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		route.Status = "agent_unavailable"
 		route.Options = options
 		if len(selected.Engines) == 0 {
-			route.Message = "设备 " + selected.Name + " 未启用可用智能体，请先在设备页添加智能体。"
+			route.Message = "设备 " + selected.Name + " 没有已启用且就绪的执行引擎。"
 		} else if selectedEngine == "" {
 			route.Message = "设备 " + selected.Name + " 尚未配置默认智能体，请先配置设备。"
 		} else {
@@ -264,14 +281,22 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	if explicit == "" {
 		var options []questionOption
 		must(json.Unmarshal(many(ctx, a.db, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS label,n.name AS original_name FROM agent_nodes n JOIN bots b ON b.user_id=n.user_id WHERE b.user_id=$1 AND b.id=$2 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server')`, p.UserID, bot), &options))
-		if matched := matchNodes(message, options); len(matched) == 1 {
+		matched := matchNodes(message, options)
+		require(len(matched) <= 1, 409, "设备名称不唯一")
+		if len(matched) == 1 {
 			explicit = matched[0]
 		}
 	}
 	route := a.resolveExecution(ctx, a.db, p, bot, "", explicit)
 	content := route.Message
 	if route.Status == "ready" {
-		content += "。请确认提交本次任务。"
+		args := input{"task": mustJSON(message), "node_id": mustJSON(route.NodeID)}
+		job := a.dispatch(context.WithValue(ctx, workspaceOriginContextKey{}, originOwner), p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
+		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": "已提交任务，设备：" + route.NodeName + "。"}
+	}
+	if route.Status != "select_node" || len(route.Options) == 0 {
+		a.finishPlainChat(p, key, turn, content, "", true)
+		return true, map[string]any{"session_id": key, "text": content, "execution_route": route}
 	}
 	state := executionState{Task: message, Route: route}
 	var routeJSON json.RawMessage

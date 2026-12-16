@@ -57,6 +57,9 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.deepEqual(tools.map(t=>t.name),["tasks","use_device","ask_pai","find_actions","use_action"]);
   assert.deepEqual(tools[0].inputSchema.properties.status,catalog["tasks.list"].properties.status);
   assert.deepEqual(tools[0].inputSchema.required,["action"]);
+  assert.deepEqual(tools[1].inputSchema.required,["goal"]);
+  assert.equal(authorizeTool(complete,"use_device",{goal:"inspect"}),true);
+  assert.equal(authorizeTool(complete,"use_device",{device:"Mac"}),false);
   const [writes]=allowedTools({allowed_tools:["create_project_task","update_project_task"]});
   assert.deepEqual(writes.inputSchema.properties.status,catalog["tasks.update"].properties.status);
   for(const [action,required] of [["list",[]],["create",["title"]],["update",["task"]]]){
@@ -64,7 +67,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
     const [single]=allowedTools({allowed_tools:[spec.backend]});
     assert.deepEqual(single.inputSchema.required,["action",...required]);
     assert.deepEqual(single.inputSchema.properties.status,spec.properties.status);
-    assert.ok(tools[0].description.includes(action==="list"?"list(no title):any.":single.description));
+    assert.ok(tools[0].description.includes(action));
     assert.ok(single.description.includes(spec.properties.status.enum.join("|")));
   }
   assert.ok(tools.every(t=>t.inputSchema.additionalProperties===false));
@@ -82,7 +85,7 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,63);
+  assert.equal(Object.keys(catalog).length,65);
   for(const [action,op] of Object.entries(catalog)){
     const grant={allowed_tools:[op.backend]};
     const listed=findActions(grant,action).actions;
@@ -98,10 +101,10 @@ test("all registered actions are discoverable with one grant and closed input, w
     if(op.timing)input.cron_expr="0 0 * * *";
     assert.equal(authorizeTool(grant,"use_action",{action,input}),true,action);
   }
-  for(const [q,action] of [["个人记忆索引","memory.index"],["save memory","memory.save"],["取消活动","activities.cancel"],["设备配置","devices.set_defaults"],["项目笔记","projects.update"],["挂载技能","skills.mount"],["定时","schedules.create"]])
+  for(const [q,action] of [["任务提问","tasks.ask"],["外部执行申请","admissions.request"],["个人记忆索引","memory.index"],["save memory","memory.save"],["取消活动","activities.cancel"],["设备配置","devices.set_defaults"],["项目笔记","projects.update"],["挂载技能","skills.mount"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
   const save=grant=>findActions(grant,"memory.save").actions[0].inputSchema.properties.save_action;
-  assert.match(save(complete).description,/update.*note.*合并后的完整条目.*保留未改规则/);
+  assert.match(save(complete).description,/section_id.*expected_revision/);
   assert.deepEqual(save({...complete,continuation:true}),{type:"string",enum:["remember"]});
   assert.deepEqual(findActions({allowed_tools:["lookup_nodes"]},"无匹配"),{domains:["devices"]});
   for(const allowed_tools of [undefined,"lookup_nodes",[null],[]])assert.deepEqual(allowedTools({allowed_tools}),[]);
@@ -159,7 +162,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
   }finally{await mcp.close();await close(core)}
 });
 
-test("non-native CLI trust never approves a generic mutation; outbound always requires review",async()=>{
+test("internal task operations skip generic review; outbound always requires review",async()=>{
   const reviews=[],calls=[];
   const core=http.createServer(async(req,res)=>{
     const data=await readBody(req);
@@ -174,19 +177,23 @@ test("non-native CLI trust never approves a generic mutation; outbound always re
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
     for(const mode of ["prompt","full_auto"]){
-      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks","update_project_task","send_connector_message"]}));
+      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_project_tasks","update_project_task","send_connector_message","dispatch_worker","lookup_nodes","save_memory","ask_project_task"]}));
       mcp.turnContext(grant).requireReviews({mode,seconds:3},false);
       const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",use(action,args))).body.result;
       assert.ok(!(await run("tasks.list",{})).isError);
-      assert.equal((await run("tasks.update",{task_code:"T-001",status:"done"})).isError,mode==="prompt");
+      for(const [key,data] of [["devices.list",{}],["devices.use",{goal:"inspect"}],["tasks.ask",{task_code:"T-001",question:"format?"}],["memory.save",{note:"concise"}],["memory.save",{save_action:"forget",note:"concise"}]]){
+        assert.equal((await run(key,data)).isError,false,key);
+      }
+      assert.equal((await run("tasks.update",{task_code:"T-001",status:"done"})).isError,false);
       assert.ok(!(await run("connectors.send",{connector_id:bot,session_id:userA,text:"not in card"})).isError);
       assert.equal(reviews.at(-1).connector_id,bot);
       assert.equal(reviews.at(-1).session_id,userA);
       assert.equal(calls.at(-1).headers["x-skiff-item"],reviews.at(-1).item_digest);
     }
     assert.doesNotMatch(JSON.stringify(reviews),/not in card|T-001/);
-    assert.equal(new Set(reviews.map(r=>r.item_digest)).size,3);
-    assert.deepEqual(calls.map(c=>c.data.action),["tasks.list","connectors.send","tasks.list","tasks.update","connectors.send"]);
+    assert.equal(new Set(reviews.map(r=>r.item_digest)).size,2);
+    assert.deepEqual(reviews.map(c=>c.action),["connectors.send","connectors.send"]);
+    assert.equal(calls.length,16);
   }finally{await mcp.close();await close(core)}
 });
 

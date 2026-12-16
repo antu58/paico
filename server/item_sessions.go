@@ -17,14 +17,14 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		return
 	}
 	var session, activity string
-	err := t.QueryRowContext(ctx, `SELECT s.id,m.id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.user_id=$1 AND m.item_id=$2 AND ($3='' OR m.id=$3) ORDER BY m.created_at DESC,m.id DESC LIMIT 1 FOR UPDATE OF m`, p.UserID, key, requested).Scan(&session, &activity)
+	err := t.QueryRowContext(ctx, `SELECT s.id,m.id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.user_id=$1 AND m.item_id=$2 AND m.card_status IS NULL AND ($3='' OR m.id=$3) ORDER BY m.created_at DESC,m.id DESC LIMIT 1 FOR UPDATE OF m`, p.UserID, key, requested).Scan(&session, &activity)
 	if err != sql.ErrNoRows {
 		must(err)
 	} else {
 		require(requested == "", 409, "item decision no longer active")
 	}
-	if activity != "" {
-		exec(ctx, t, `UPDATE session_messages SET card_status=CASE WHEN $2::text IN ('needs-you','blocked') THEN NULL ELSE 'confirmed' END WHERE id=$1`, activity, state)
+	if activity != "" && state != "needs-you" && state != "blocked" {
+		settleDecision(ctx, t, p.UserID, session, activity, "confirmed")
 	}
 	if state != "needs-you" && state != "blocked" {
 		if session != "" {
@@ -38,8 +38,8 @@ func (a *app) syncItemSession(ctx context.Context, t *sql.Tx, p actor, key, call
 		}
 		session = a.createChatSession(ctx, t, p, caller, textPreview(title, 120))
 		activity = id()
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,item_id,created_at,question_card)
-		VALUES($1,$2,'assistant','请确认以下事项。',$3,clock_timestamp(),jsonb_build_object('kind','item-decision','title','请确认以下事项。','task_id',$3::text,'activity_id',$1::text))`, activity, session, key)
+		insertDecision(ctx, t, p.UserID, session, "", key, activity, title, map[string]any{"kind": "item-decision", "title": title}, nil, nil)
+		changed(ctx, t, "UPDATE session_messages SET item_id=$2 WHERE id=$1", activity, key)
 	}
 	refreshSessionNeedsYou(ctx, t, p.UserID, session)
 	exec(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, session, textPreview(title, 160))

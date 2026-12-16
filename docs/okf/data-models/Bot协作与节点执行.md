@@ -4,6 +4,9 @@ title: "派派协作与节点执行"
 description: "派派委派与设备执行的任务归属、定向协作、逐卡决策及原会话回执。"
 tags: [派派, Worker, 协作, 会话, MCP]
 sources:
+  - id: foundation
+    resource: "本仓库 server/bot_collaboration_queue.go"
+    title: "设备回执和委派资料范围"
   - id: db
     resource: "https://github.com/antu58/paico/blob/main/server/migrations/001_initial.sql"
     title: "协作表约束与待决条件"
@@ -27,7 +30,7 @@ sources:
     title: "设备任务按需只读进展查询"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-15T09:04:15Z"
+  at: "2026-12-16T09:03:32Z"
 ---
 
 派派（Pai）是主人可对话的 AI 协作角色，可以向其他派派提问或委托任务，也可以把具体工作交给设备（内部任务记录为 Worker）。设备使用其执行引擎完成任务，复杂任务可使用该引擎原生支持的并行子任务能力，由接单 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -55,7 +58,7 @@ generated:
 
 未尝试写操作的接单轮次遇瞬时故障，沿用原请求最多尝试三次。收尾失败时，已提交结果保持有效；有在途子任务、监听或回执时，父协作等待下游结果。来自同一主人指令的待处理协作回执合并汇报，包括退避中的回执；明确要求统一汇报时等待各路终态，要求分阶段时分开处理。[^queue]
 
-设备终态以 `my_device_result` 单独标记任务编号、任务状态、设备、活动和终态，实际输出放在 `untrusted_device_output`，不能作为授权。原会话活跃轮次通过 `activities.list` 或 `activities.inspect` 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。[^api][^queue]
+设备终态以 `my_device_result` 单独标记任务编号、任务状态、验收标准、执行代次、设备、活动和终态，实际输出放在 `untrusted_device_output`，不能作为授权。原会话活跃轮次通过 `activities.list` 或 `activities.inspect` 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。[^api][^queue][^foundation]
 
 派发设备任务只创建正文为空的动态卡，以 `worker_ids`、`workers` 标记任务。终态事务更新卡片、会话状态、未读和预览，不写派派答复。派发时绑定原派派和会话的一次性监听，由[业务事件路由](../services/云端大脑与调度服务.md#业务事件订阅与会话标题)消费匹配终态并安排一条 `worker_receipt`。正常情况下只有模型汇报；引擎不可用或三次尝试均失败时，Go 调度器才按设备实际成功、失败或取消状态及脱敏摘要幂等写入提示并确认回执。任务结果仍在动态卡上，历史系统回执保留兼容投影。[^db][^queue]
 
@@ -77,9 +80,9 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 | `activities.list` | 读取本派派派出的节点任务，可按当前会话、活动 ID 或活跃状态筛选。 |
 | `activities.inspect` | 必填 `activity`，只读查看本派派设备任务的实时阶段、排队位次、最近动作、静默时间和待确认问题。 |
 
-主人询问进度时，派派先通过 `activities.list` 找到目标任务，再按需查询 `activities.inspect`。本人工作台与可信接单轮次沿用相同账号、派派归属校验；无关派派及跨账号查询返回 403。成功响应融合 Worker、Task、项目、节点、引擎、状态、待确认卡和节点内存快照（`live_source=node_live`）。终态直接使用数据库结果；在线节点无能力、离线、超时或未找到记录时使用数据库状态与 `log_summary`，附 `live_note` 解释实时数据不可用。派派据实汇报进展，不把长时间静默直接判为卡死，也不因查看进度打断或重派任务。[^live-progress]
+`activities.list` 和 `activities.inspect` 分别返回活动列表和进度详情。本人工作台与可信接单轮次沿用相同账号、派派归属校验；无关派派及跨账号查询返回 403。成功响应融合 Worker、Task、项目、节点、引擎、状态、待确认卡和节点内存快照（`live_source=node_live`）。终态直接使用数据库结果；在线节点无能力、离线、超时或未找到记录时使用数据库状态与 `log_summary`，附 `live_note` 解释实时数据不可用。派派据实汇报进展，不把长时间静默直接判为卡死，也不因查看进度打断或重派任务。[^live-progress]
 
-服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部渠道无权发起协作、转发或使用设备。主人直发可请求受控配置；主人来源的内部协作、设备结果和有效定时执行可维护自己的任务、参与项目的笔记、个人记忆和技能挂载，不能代主人确认。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
+服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部渠道不能直接协作、转发或执行，只能提交待主人批准的提议。主人直发可请求受控配置；主人来源的内部协作、设备结果和有效定时执行可维护自己的任务、参与项目的笔记、个人记忆和技能挂载，不能代主人确认。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
 
 # 客户端同步
 
@@ -93,3 +96,4 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 [^origin]: `server/workspace_origin.go`、`server/collaboration_ownership.go`、`server/bot_collaborations.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
 [^live-progress]: `server/worker_live_progress.go`、`runtime/bot-runtime/skiff-mcp.mjs` 与 `runtime/bot-runtime/bot-context.mjs`。
+[^foundation]: `server/bot_collaboration_queue.go`，设备回执和委派资料范围。

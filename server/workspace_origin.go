@@ -141,6 +141,11 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 	if call.RootOrigin != originOwner {
 		return
 	}
+	// An original question, unlike the free text of an answer, binds the task.
+	errAnswer := t.QueryRowContext(ctx, `SELECT d.task_id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+      WHERE d.user_id=$1 AND d.session_id=$2 AND d.result_ref=$3 AND d.kind='task-question' AND d.status='accepted' AND i.bot_id=$4 AND i.status IN `+taskActive, call.Actor.UserID, call.Session, call.SourceMessageID, call.Bot).Scan(&call.SourceTaskID)
+	mustUnlessNoRows(errAnswer)
+	call.TaskID = call.SourceTaskID
 	// The source of a forwarded input is stored independently of its text.
 	// It is never promoted just because the destination was an owner session.
 	var forwarded, webhook bool

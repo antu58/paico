@@ -43,7 +43,7 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 			t.Fatal(row)
 		}
 	}
-	for _, s := range []string{"planned", "todo", "doing", "needs-you", "done", "doing", "canceled"} {
+	for _, s := range []string{"planned", "todo", "doing", "needs-you", "done"} {
 		row := use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 200)
 		if row["code"] != "T-001" || row["status"] != s {
 			t.Fatal(row)
@@ -58,6 +58,9 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 			}
 		}
 	}
+	use("tasks.update", map[string]any{"task_code": "T-001", "status": "doing"}, 409)
+	callPlatform(t, a, "POST", "/api/v1/tasks/T-001/reopen", "reopenTask", "{}", false, 200)
+	use("tasks.update", map[string]any{"task_code": "T-001", "status": "canceled"}, 200)
 	// Existing blocked rows remain individually filterable but are not a new planning state.
 	callPlatform(t, a, "PATCH", "/api/v1/tasks/T-002", "updateTask", `{"status":"blocked"}`, false, 400)
 	use("tasks.update", map[string]any{"task_code": "T-002", "status": "blocked"}, 400)

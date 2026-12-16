@@ -102,6 +102,9 @@ func profileSecrets(rel string, b []byte) []string {
 }
 
 func copyCLIProfile(src, home, engine string) error {
+	if engine == "agy" {
+		return stageAgyProfile(src, home, false)
+	}
 	for _, rel := range cliProfiles[engine] {
 		data, err := readPrivateState(src, filepath.Join(src, rel), 2<<20)
 		if os.IsNotExist(err) {

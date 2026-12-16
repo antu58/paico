@@ -98,9 +98,6 @@ func (d *webhookDispatcher) run(ctx context.Context) {
 const webhookJobColumns = `d.id,d.webhook_id,d.user_id,d.bot_id,d.event_key,d.session_id,d.adapter,d.permission,d.payload_preview,d.is_sample,COALESCE(d.message_id,'') AS message_id`
 
 func webhookFailure(ctx context.Context, t *sql.Tx, j webhookJob, reason string) {
-	if j.SessionID != "" {
-		exec(ctx, t, `UPDATE bot_sessions SET needs_you=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND deleting_at IS NULL`, j.UserID, j.SessionID, j.BotID)
-	}
 	notificationLock(ctx, t, j.UserID)
 	op := asyncOperation{kind: "webhook.failed", resourceType: "webhook", resourceID: j.WebhookID, resourceName: j.Name}
 	op.recordFailure(ctx, t, j.UserID, asyncFailure{"WEBHOOK_EXECUTION_FAILED", "外部入站 Webhook 执行失败：" + reason, "Inbound webhook execution failed. See the conversation for details."})
@@ -328,7 +325,9 @@ func (d *webhookDispatcher) finish(ctx context.Context, j webhookJob, reply chat
 		} else {
 			if attention || exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you`, j.SessionID) {
 				status = "needs_you"
-				exec(ctx, t, `UPDATE bot_sessions SET needs_you=true,updated_at=now() WHERE id=$1 AND user_id=$2`, j.SessionID, j.UserID)
+				if attention && !j.IsSample && !exists(ctx, t, "SELECT FROM admissions WHERE user_id=$1 AND channel='webhook' AND source_id=$2", j.UserID, j.ID) {
+					d.app.proposeAdmission(ctx, t, j.UserID, j.BotID, "webhook", j.ID, originWebhook, j.WebhookID, j.Preview)
+				}
 			}
 			summary = textPreview(text, 500)
 		}

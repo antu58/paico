@@ -582,10 +582,14 @@ func TestBotWebhooksPostgres(t *testing.T) {
 	if exists(ctx, db, "SELECT 1 FROM workers WHERE session_id IN ($1,$2)", analysis.SessionID, automatic.SessionID) {
 		t.Fatal("analyze_only created a worker")
 	}
-	for _, r := range []protocol.BotWebhookAccepted{analysis, automatic, failure} {
-		if !exists(ctx, db, "SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you", r.SessionID) {
-			t.Fatalf("session not marked needs_you: %s", r.SessionID)
+	for _, delivery := range []protocol.BotWebhookAccepted{analysis, automatic} {
+		if !exists(ctx, db, `SELECT FROM admissions a JOIN decisions d ON (d.user_id,d.id)=(a.user_id,a.decision_id) JOIN bot_sessions s ON (s.user_id,s.id)=(a.user_id,a.session_id)
+        WHERE a.source_id=$1 AND a.channel='webhook' AND a.status='pending' AND d.status='pending' AND s.needs_you AND s.id<>$2`, delivery.TaskID, delivery.SessionID) {
+			t.Fatal("missing owner-only external approval")
 		}
+	}
+	if exists(ctx, db, "SELECT FROM bot_sessions WHERE id=$1 AND needs_you", failure.SessionID) {
+		t.Fatal("failed delivery is not a pending decision")
 	}
 	if !exists(ctx, db, "SELECT 1 FROM user_notifications WHERE user_id=$1 AND kind='webhook.failed' AND resource_id=$2 AND status='pending'", p.UserID, failed.Webhook.ID) {
 		t.Fatal("missing durable failure notification")

@@ -55,9 +55,12 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		require(oldTurn.Valid, 409, "该消息不是可重试的对话请求")
 		require(len(selected) == expectedAttachments, 409, "原附件正在删除，请完成会话删除")
 		if messageStatus == "sent" {
-			must(t.QueryRowContext(ctx, `SELECT id,content,thinking FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND role='assistant'`, key, messageID).Scan(&replyID, &reply, &thinking))
+			err := t.QueryRowContext(ctx, `SELECT id,content,thinking FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND role='assistant' AND status='sent' AND question_card IS NULL AND NOT interrupted`, key, messageID).Scan(&replyID, &reply, &thinking)
+			require(err != sql.ErrNoRows, 409, "此消息没有可重放的正式回复，请查看原任务")
+			must(err)
 			return
 		}
+		require(!exists(ctx, t, "SELECT FROM admissions WHERE user_id=$1 AND id=$2 AND channel='internal'", p.UserID, messageID), 409, "请核对原任务结果")
 		require(!collaborationOrigin, 409, "请通过原协作单重新发送")
 		require(!exists(ctx, t, `SELECT 1 FROM connector_inbox WHERE session_id=$1 AND turn_id=$2`, key, oldTurn.String), 409, "请在原连接器对话重新发送消息")
 		require(messageStatus == "failed" && !state.ActiveTurn, 409, "当前回复仍在处理中")

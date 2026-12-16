@@ -189,7 +189,7 @@ func (r DomainEventRouter) routeDevice(ctx context.Context, t *sql.Tx, e DomainE
 			title := map[string]string{"device.joined": "新设备加入", "device.online": "设备上线", "device.offline": "设备离线"}[e.Type]
 			session = r.app.createBackgroundChatSession(ctx, t, p, bot, title)
 		} else {
-			prompt += "\n刚欢迎过主人，这是首台桌面电脑接入。沿用欢迎消息的语言，不重复自我介绍；简短报出电脑名称和实际发现的 Agent，提示目录预授权、在设备页开启 Agent 和选择模型，等主人愿意上手时可以一起配置。"
+			prompt += "\n本会话已有欢迎消息。设备发现不代表执行就绪。"
 		}
 		prompt = r.app.runtimeLiteralsText(prompt, "")
 		exec(ctx, t, `UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$2,updated_at=now() WHERE id=$1`, session, textPreview(prompt, 160))

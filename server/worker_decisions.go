@@ -99,6 +99,11 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 	require(len(note) <= 4096 && !strings.ContainsRune(note, 0), 400, "invalid custom input")
 	activity := safeID(i.str("activity_id"))
 	safeID(i.str("task_id"))
+	if worker == activity {
+		a.answerTaskQuestion(ctx, p, session, activity, qid, i.str("task_id"), option, note)
+		jsonOut(w, 200, map[string]string{"worker_id": worker, "session_id": session, "status": "running"})
+		return
+	}
 	var job workerJob
 	var cancel bool
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -142,9 +147,10 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		if cancel {
 			cardStatus = "canceled"
 		}
-		require(exists(ctx, t, `SELECT FROM session_messages WHERE id=$1 AND session_id=$2 AND card_status IS NULL
-		  AND question_card->>'kind'='worker-decision' AND question_card->>'task_id'=$3
-		  AND question_card#>>'{worker_decision,worker_id}'=$4 AND question_card#>>'{worker_decision,question_id}'=$5 FOR UPDATE`, activity, session, job.TaskID, worker, qid), 409, "question card is no longer pending")
+		require(exists(ctx, t, `SELECT FROM decisions d JOIN workers w ON (w.user_id,w.id,w.task_id,w.task_epoch)=(d.user_id,d.target_id,d.task_id,d.task_epoch)
+          WHERE d.id=$1 AND d.session_id=$2 AND d.status='pending' AND d.kind='worker-decision'
+          AND d.task_id=$3 AND d.target_id=$4 AND d.payload_json#>>'{card,worker_decision,question_id}'=$5
+          AND d.user_id=$6 FOR UPDATE OF d`, activity, session, job.TaskID, worker, qid, p.UserID), 409, "question card is no longer pending")
 		if !cancel {
 			answer := map[string]string{"option_label": chosen.Label, "custom_input": note}
 			if option == "" {

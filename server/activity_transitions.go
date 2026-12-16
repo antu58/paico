@@ -9,15 +9,11 @@ import (
 // Only a real edge propagates attention. Dedicated sessions follow their
 // order; shared sessions must never forward unrelated decisions upstream.
 func refreshSessionNeedsYou(ctx context.Context, t *sql.Tx, user, session string) {
-	setSessionAttention(ctx, t, user, session, nil)
-}
-
-func setSessionAttention(ctx context.Context, t *sql.Tx, user, session string, override *bool) {
 	var waiting bool
 	var order string
-	err := t.QueryRowContext(ctx, `WITH desired AS (SELECT coalesce($3::boolean,skiff_session_pending($2)) AS waiting)
+	err := t.QueryRowContext(ctx, `WITH desired AS (SELECT skiff_session_pending($2) AS waiting)
 	 UPDATE bot_sessions SET needs_you=waiting,updated_at=now() FROM desired
-	 WHERE user_id=$1 AND id=$2 AND needs_you<>waiting RETURNING needs_you,coalesce(collaboration_id,'')`, user, session, override).Scan(&waiting, &order)
+	 WHERE user_id=$1 AND id=$2 AND needs_you<>waiting RETURNING needs_you,coalesce(collaboration_id,'')`, user, session).Scan(&waiting, &order)
 	if err == sql.ErrNoRows {
 		return
 	}

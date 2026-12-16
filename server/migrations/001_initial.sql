@@ -364,6 +364,7 @@ CREATE UNIQUE INDEX collaboration_session_scope ON bot_sessions(user_id, bot_id,
 CREATE UNIQUE INDEX collaboration_message_scope ON session_messages(session_id, id);
 
 CREATE TABLE bot_collaborations (
+    task_epoch bigint,
     user_id text NOT NULL,
     id text NOT NULL,
     kind text NOT NULL CHECK (kind IN ('ask','delegate')),
@@ -477,12 +478,123 @@ CREATE TABLE items (
     closed_at timestamptz,
     code text NOT NULL,
     source_turn_id text,
+    done_means text NOT NULL DEFAULT '',
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    epoch bigint NOT NULL DEFAULT 1 CHECK (epoch > 0),
+    completion_note text NOT NULL DEFAULT '',
+    cancel_reason text NOT NULL DEFAULT '',
+    last_activity_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT items_code_key UNIQUE (code),
     CONSTRAINT items_status_check CHECK (status IN ('planned','todo','doing','needs-you','done','canceled','blocked')),
     CONSTRAINT items_pkey PRIMARY KEY (user_id, id)
 );
 
+-- Decisions own the outcome. Message cards are backwards-compatible views.
+CREATE UNIQUE INDEX session_account ON bot_sessions(user_id,id);
+CREATE TABLE decisions (
+    user_id text NOT NULL,
+    id text NOT NULL,
+    task_id text NOT NULL,
+    task_epoch bigint NOT NULL CHECK (task_epoch>0),
+    session_id text NOT NULL,
+    turn_id text,
+    kind text NOT NULL,
+    target_kind text NOT NULL,
+    target_id text NOT NULL,
+    intent_key text NOT NULL,
+    target_digest text NOT NULL,
+    payload_json jsonb NOT NULL CHECK (jsonb_typeof(payload_json)='object'),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','declined','expired','revoked')),
+    revision bigint NOT NULL DEFAULT 1 CHECK (revision>0),
+    expires_at timestamptz,
+    decided_by text,
+    decided_at timestamptz,
+    result_ref text,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- A pending revision is its own durable notification intent. Redis is only a wakeup.
+    push_due_at timestamptz DEFAULT clock_timestamp(),
+    push_attempts integer NOT NULL DEFAULT 0,
+    pushed_at timestamptz,
+    PRIMARY KEY (user_id,id),
+    UNIQUE (user_id,intent_key),
+    FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX decisions_task ON decisions(user_id,task_id,status,created_at DESC);
+CREATE INDEX decisions_session ON decisions(user_id,session_id) WHERE status='pending';
+CREATE INDEX decisions_due ON decisions(push_due_at) WHERE status='pending' AND push_due_at IS NOT NULL;
+
+CREATE TABLE admissions (
+    user_id text NOT NULL,
+    id text NOT NULL,
+    channel text NOT NULL,
+    origin text NOT NULL,
+    source_id text NOT NULL,
+    parent_admission_id text,
+    actor text NOT NULL,
+    audience text NOT NULL,
+    bot_id text NOT NULL,
+    session_id text NOT NULL,
+    task_id text NOT NULL,
+    task_epoch bigint NOT NULL CHECK (task_epoch>0),
+    decision_id text NOT NULL,
+    scope_json jsonb NOT NULL CHECK (jsonb_typeof(scope_json)='object'),
+    policy_version integer NOT NULL DEFAULT 1,
+    status text NOT NULL CHECK (status IN ('pending','active','declined','expired','revoked','approved')),
+    expires_at timestamptz,
+    revoked_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (user_id,id),
+    UNIQUE (user_id,channel,source_id),
+    UNIQUE (user_id,parent_admission_id),
+    FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,bot_id,session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,decision_id) REFERENCES decisions(user_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,parent_admission_id) REFERENCES admissions(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX admissions_task ON admissions(user_id,task_id,task_epoch);
+
+CREATE TABLE task_events (
+    user_id text NOT NULL,
+    task_id text NOT NULL,
+    seq bigint GENERATED ALWAYS AS IDENTITY,
+    epoch bigint NOT NULL,
+    activity_id text,
+    activity_type text,
+    actor_kind text NOT NULL,
+    actor_id text NOT NULL DEFAULT '',
+    event_type text NOT NULL,
+    summary text NOT NULL DEFAULT '',
+    evidence_ref text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (user_id,task_id,seq),
+    FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE
+);
+
+CREATE TABLE memory_revisions (
+    user_id text NOT NULL,
+    bot_id text NOT NULL,
+    entry_id text NOT NULL,
+    revision bigint NOT NULL CHECK (revision>0),
+    topic text NOT NULL DEFAULT '',
+    section_id text NOT NULL DEFAULT '',
+    position integer NOT NULL DEFAULT 0,
+    body text NOT NULL,
+    source_kind text NOT NULL,
+    evidence_ref text NOT NULL DEFAULT '',
+    owner_locked boolean NOT NULL DEFAULT false,
+    status text NOT NULL CHECK (status IN ('current','superseded','retracted')),
+    retract_reason text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (user_id,bot_id,entry_id,revision),
+    FOREIGN KEY (user_id,bot_id) REFERENCES bots(user_id,id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX memory_current ON memory_revisions(user_id,bot_id,entry_id) WHERE status='current';
+CREATE INDEX memory_topics ON memory_revisions(user_id,bot_id,topic,position) WHERE status='current';
+
 CREATE TABLE workers (
+    task_epoch bigint,
     user_id text NOT NULL,
     id text NOT NULL,
     bot_id text NOT NULL,
@@ -1203,13 +1315,21 @@ BEGIN
 END $$;
 
 CREATE FUNCTION skiff_session_pending(session_key text) RETURNS boolean LANGUAGE sql STABLE AS $$
+ -- A sender may show the existing link to the receiving conversation, but a
+ -- waiting collaboration by itself is not a second decision or push intent.
+ WITH RECURSIVE scope(user_id,session_id,order_id) AS (
+    SELECT user_id,id,NULL::text FROM bot_sessions WHERE id=session_key
+    UNION
+    SELECT c.user_id,c.target_session_id,c.id FROM scope s JOIN bot_collaborations c
+    ON (c.user_id,c.origin_session_id)=(s.user_id,s.session_id)
+    WHERE c.expect_reply AND c.status='waiting_user' AND (s.order_id IS NULL OR c.parent_id=s.order_id)
+ )
  SELECT EXISTS (
-   SELECT 1 FROM bot_sessions s WHERE s.id=session_key AND
-     (EXISTS (SELECT 1 FROM bot_collaborations c WHERE c.user_id=s.user_id AND c.origin_session_id=s.id AND c.expect_reply AND c.status='waiting_user')
-      OR EXISTS (SELECT 1 FROM workers w WHERE w.user_id=s.user_id AND w.session_id=s.id AND w.status='waiting_user')
-      OR EXISTS (SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.question_card->>'kind' IN ('worker-decision','agent-approval','project-relation','group-bootstrap','execution-route','workspace-action') AND m.card_status IS NULL)
-      OR EXISTS (SELECT 1 FROM session_messages m JOIN items i ON i.user_id=s.user_id AND i.id=m.item_id
-                 WHERE m.session_id=s.id AND i.status IN ('needs-you','blocked')))
+    SELECT FROM scope s JOIN decisions d ON (d.user_id,d.session_id)=(s.user_id,s.session_id)
+    JOIN bot_sessions b ON b.id=d.session_id
+    WHERE d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())
+    AND (s.order_id IS NULL OR b.collaboration_id=s.order_id OR EXISTS(
+        SELECT FROM workers w WHERE w.user_id=d.user_id AND w.id=d.target_id AND w.collaboration_id=s.order_id))
  );
 $$;
 
@@ -1457,14 +1577,95 @@ CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
 CREATE INDEX workers_task ON workers(user_id,task_id,updated_at DESC);
 CREATE INDEX collaborations_task ON bot_collaborations(user_id,task_id,updated_at DESC);
 
+CREATE FUNCTION protect_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.session_id,NEW.turn_id,NEW.kind,
+        NEW.target_kind,NEW.target_id,NEW.intent_key,NEW.target_digest,NEW.payload_json,NEW.expires_at)
+       IS DISTINCT FROM
+       (OLD.user_id,OLD.id,OLD.task_id,OLD.task_epoch,OLD.session_id,OLD.turn_id,OLD.kind,
+        OLD.target_kind,OLD.target_id,OLD.intent_key,OLD.target_digest,OLD.payload_json,OLD.expires_at)
+       OR (OLD.result_ref IS NOT NULL AND NEW.result_ref IS DISTINCT FROM OLD.result_ref)
+       OR (NEW.status<>OLD.status AND (OLD.status<>'pending' OR NEW.revision<>OLD.revision+1))
+       OR (NEW.status=OLD.status AND NEW.revision<>OLD.revision) THEN
+        RAISE EXCEPTION 'immutable decision or invalid transition' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER immutable_decision BEFORE UPDATE ON decisions FOR EACH ROW EXECUTE FUNCTION protect_decision();
+
 CREATE FUNCTION skiff_task_timestamps() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF TG_OP='UPDATE' THEN NEW.updated_at := clock_timestamp(); END IF;
+    IF TG_OP='UPDATE' THEN
+        NEW.updated_at := clock_timestamp();
+        NEW.last_activity_at := NEW.updated_at;
+        NEW.version := OLD.version;
+        IF (NEW.title,NEW.description,NEW.done_means,NEW.status,NEW.project_id,NEW.bot_id,NEW.session_id,
+            NEW.epoch,NEW.completion_note,NEW.cancel_reason,NEW.decision)
+            IS DISTINCT FROM
+           (OLD.title,OLD.description,OLD.done_means,OLD.status,OLD.project_id,OLD.bot_id,OLD.session_id,
+            OLD.epoch,OLD.completion_note,OLD.cancel_reason,OLD.decision) THEN
+            NEW.version := OLD.version+1;
+        END IF;
+        IF (OLD.status IN ('done','canceled') AND NEW.status NOT IN ('done','canceled')) IS DISTINCT FROM
+           (NEW.epoch=OLD.epoch+1) OR NEW.epoch NOT IN (OLD.epoch,OLD.epoch+1) THEN
+            RAISE EXCEPTION 'invalid task generation' USING ERRCODE='23514';
+        END IF;
+    END IF;
     IF NEW.status IN ('done','canceled') THEN
         NEW.closed_at := coalesce(NEW.closed_at,clock_timestamp());
     ELSE NEW.closed_at := NULL; END IF;
     RETURN NEW;
 END $$;
+
+CREATE FUNCTION record_task_event() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    event text;
+    parent text;
+    generation bigint;
+    ref text;
+    actor text;
+    activity text;
+BEGIN
+    IF TG_TABLE_NAME='items' THEN
+        IF TG_OP='UPDATE' AND NEW.version=OLD.version AND NEW.summary=OLD.summary THEN RETURN NEW; END IF;
+        event := CASE WHEN TG_OP='INSERT' THEN 'task.created' WHEN NEW.epoch<>OLD.epoch THEN 'task.reopened'
+                 WHEN NEW.status<>OLD.status THEN 'task.'||NEW.status ELSE 'task.updated' END;
+        parent := NEW.id;
+        generation := NEW.epoch;
+        actor := coalesce(nullif(current_setting('paico.task_actor',true),''),'system');
+    ELSE
+        IF NEW.task_id IS NULL OR (TG_OP='UPDATE' AND OLD.status=NEW.status) THEN RETURN NEW; END IF;
+        parent := NEW.task_id;
+        ref := NEW.id;
+        activity := CASE TG_TABLE_NAME WHEN 'decisions' THEN 'decision' WHEN 'workers' THEN 'device_run' ELSE 'collaboration' END;
+        event := activity||'.'||NEW.status;
+        -- Serialize allocation before taking a sequence value, including progress-only updates.
+        UPDATE items SET last_activity_at=clock_timestamp() WHERE user_id=NEW.user_id AND id=parent RETURNING epoch INTO generation;
+        IF NOT FOUND THEN RETURN NEW; END IF;
+        generation := coalesce(NEW.task_epoch,generation);
+        actor := 'system';
+        IF TG_TABLE_NAME='decisions' THEN
+            IF NEW.decided_by IS NOT NULL THEN actor := NEW.decided_by; END IF;
+        END IF;
+    END IF;
+    INSERT INTO task_events(user_id,task_id,epoch,activity_id,activity_type,actor_kind,actor_id,event_type,summary,evidence_ref)
+    VALUES(NEW.user_id,parent,generation,ref,activity,split_part(actor,':',1),split_part(actor,':',2),event,NEW.status,coalesce(ref,parent));
+    RETURN NEW;
+END $$;
+CREATE TRIGGER task_history AFTER INSERT OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION record_task_event();
+CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION record_task_event();
+CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON bot_collaborations FOR EACH ROW EXECUTE FUNCTION record_task_event();
+CREATE TRIGGER task_history AFTER INSERT OR UPDATE OF status ON decisions FOR EACH ROW EXECUTE FUNCTION record_task_event();
+
+CREATE FUNCTION bind_task_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.task_id IS NOT NULL THEN
+        SELECT epoch INTO NEW.task_epoch FROM items WHERE user_id=NEW.user_id AND id=NEW.task_id FOR UPDATE;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER task_generation BEFORE INSERT OR UPDATE OF task_id ON workers FOR EACH ROW EXECUTE FUNCTION bind_task_epoch();
+CREATE TRIGGER task_generation BEFORE INSERT OR UPDATE OF task_id ON bot_collaborations FOR EACH ROW EXECUTE FUNCTION bind_task_epoch();
 CREATE TRIGGER task_timestamps BEFORE INSERT OR UPDATE ON items
     FOR EACH ROW EXECUTE FUNCTION skiff_task_timestamps();
 
@@ -1720,8 +1921,7 @@ CREATE TABLE bot_memory_save_requests (
 CREATE INDEX bot_memory_save_pending ON bot_memory_save_requests(user_id,bot_id,created_at,id)
     WHERE status IN ('queued','processing');
 
--- A decision has one status: the message's card_status. The activity
--- projection follows its task, never the session's aggregate attention flag.
+-- Legacy card lookup for clients opening a message by task.
 CREATE INDEX decision_task ON session_messages ((question_card->>'task_id'),created_at DESC)
     WHERE question_card IS NOT NULL;
 

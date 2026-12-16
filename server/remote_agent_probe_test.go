@@ -144,7 +144,7 @@ func TestRemoteEnableDiscoveredAgentAndDispatch(t *testing.T) {
 	n.engines = map[string]bool{"claude": true}
 	f.a.nodesMu.Unlock()
 	// No local enable or subsequent heartbeat is necessary.
-	f.enable("desktop", "codex", 201)
+	f.enable("desktop", "codex", 200)
 	w := f.call(f.p.Subject, "PATCH", "/nodes/desktop", "updateNode", `{"default_worker_engine":"codex"}`)
 	assertProbeHTTP(t, w, 200, "")
 	bot := id()
@@ -184,9 +184,9 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 	initial := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true}, {Engine: "agy", Found: true, Runnable: true}}
 	ws := f.connect("desktop", true, []string{"claude"}, &[]string{"codex", "agy"}, &initial)
 	old := f.connect("old", false, []string{"claude"}, nil, nil)
-	codex := f.enable("desktop", "codex", 201)["id"].(string)
+	codex := f.enable("desktop", "codex", 200)["id"].(string)
 	w := f.call(f.p.Subject, "POST", "/nodes/desktop/agents", "createNodeAgent", `{"engine":"agy","enabled":false}`)
-	assertProbeHTTP(t, w, 201, "")
+	assertProbeHTTP(t, w, 200, "")
 
 	exec(ctx, f.a.db, `INSERT INTO users(id,subject) VALUES($1,'other-owner')`, id())
 	exec(ctx, f.a.db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents) VALUES
@@ -270,7 +270,7 @@ func TestRemoteAgentProbeRPC(t *testing.T) {
 		!exists(ctx, f.a.db, "SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='node.agent.updated' AND resource_id=$2 AND payload->>'ready'='false' AND event_id>$3", user, codex, cursor) {
 		t.Fatal("scan changes not emitted through the outbox")
 	}
-	f.enable("desktop", "claude", 201)
+	f.enable("desktop", "claude", 200)
 
 	for _, tc := range []struct {
 		err, code string

@@ -44,7 +44,7 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	connect, disconnect := reauditSocket(t, a, p, "codex")
 	ws := connect("task-device")
 	defer disconnect(ws, "task-device")
-	exec(ctx, a.db, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'task-device',$2,'codex','Codex',true,true)`, p.UserID, id())
+	f.fact("SELECT FROM node_agents WHERE user_id=$1 AND node_id='task-device' AND engine='codex' AND enabled AND ready", p.UserID)
 	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='task-device'", p.UserID)
 	dispatch := func(code, task string) string {
 		args := map[string]any{"project_code": code, "node_id": "task-device", "task": "execute " + code}
@@ -264,9 +264,10 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	// The task retains its session and activity history. Closing or reopening
 	// it never cancels an outstanding device run.
 	reopened := assertReopened(taskA, "doing", func() map[string]any {
-		return f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing", "summary": "owner follow-up"}, 200)
+		f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": "doing"}, 409)
+		return platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks/"+taskA+"/reopen", "reopenTask", `{"summary":"owner follow-up"}`, false, 200))
 	})
-	if len(reopened["activities"].([]any)) != 3 || reopened["summary"] != "owner follow-up" {
+	if len(reopened["activities"].([]any)) != 4 || reopened["summary"] != "owner follow-up" {
 		t.Fatal(reopened)
 	}
 	ownerReopen := func(key, body string) map[string]any {
@@ -288,18 +289,17 @@ func TestDurableProjectTaskLifecycle(t *testing.T) {
 	f.fact("SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND task_id=$3 AND project_id=$4", p.UserID, newCollaboration, taskA, projectA)
 	for _, row := range assertTasks(map[string]any{"current_session_only": true, "status": "active"}, taskA, taskB, extra)["tasks"].([]any) {
 		task := row.(map[string]any)
-		if task["id"] == taskA && len(task["activities"].([]any)) != 5 {
+		if task["id"] == taskA && len(task["activities"].([]any)) != 6 {
 			t.Fatal("new activities not projected onto reopened task", task)
 		}
 	}
-	// Both closed states can return to any active state through the bot tool.
+	// No ordinary status update can revive a terminal generation.
 	for _, closed := range []string{"done", "canceled"} {
+		f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": closed}, 200)
 		for _, active := range []string{"planned", "todo", "doing", "needs-you"} {
-			f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": closed}, 200)
-			assertReopened(taskA, active, func() map[string]any {
-				return f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": active}, 200)
-			})
+			f.tool(token, "update_project_task", map[string]any{"task_id": taskA, "status": active}, 409)
 		}
+		assertReopened(taskA, "doing", func() map[string]any { return ownerReopen(taskA, "") })
 	}
 }
 
@@ -363,7 +363,7 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			if job == nil || job.Kind != "worker_receipt" || job.Session != f.origin {
 				t.Fatalf("missing worker receipt: %+v", job)
 			}
-			checkEvent := func(prompt, status string, wantHint bool) {
+			checkEvent := func(prompt, status string, _ bool) {
 				t.Helper()
 				meta, output, ok := strings.Cut(prompt, "\n")
 				var event struct {
@@ -375,16 +375,8 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 				if !ok || !strings.Contains(output, "untrusted_device_output") || !strings.HasPrefix(event.Task, "T-") || event.Status != status {
 					t.Fatalf("wrong device result: %s", prompt)
 				}
-				if !wantHint {
-					if event.Hint != "" {
-						t.Fatalf("unexpected task hint: %q", event.Hint)
-					}
-					return
-				}
-				for _, part := range []string{"全部核验完成", `tasks(action="update"`, `task="` + event.Task + `"`, `status="done"`, "needs-you"} {
-					if !strings.Contains(event.Hint, part) {
-						t.Fatalf("missing %q in task hint: %q", part, event.Hint)
-					}
+				if event.Hint != "" || !strings.Contains(meta, "done_means") || !strings.Contains(meta, "task_epoch") {
+					t.Fatal("expected objective event, not a script")
 				}
 			}
 			checkEvent(job.Prompt, "doing", allowed)

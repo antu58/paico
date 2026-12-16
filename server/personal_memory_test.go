@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -104,7 +105,7 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	// Imported duplicates retain their individual dates. A full dated match
 	// removes one row, while a partial match still asks for clarification.
 	old := memoryContents(t, path) + "- 2020-01-01 重复偏好\n- 2021-01-01 重复偏好\n"
-	must(os.WriteFile(path, []byte(old), 0600))
+	importTestIndex(f, path, old)
 	exec(f.ctx, f.a.db, "DELETE FROM bot_memory_upkeep_leases WHERE user_id=$1", f.p.UserID)
 	token = personalUpkeepToken(f, f.origin)
 	if got := forget("重复偏好", nil, 200); got["matched"] != float64(2) {
@@ -175,20 +176,30 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 		t.Fatal("member deletion left memory")
 	}
 }
+
+// Simulate an explicit import; out-of-band edits to a versioned snapshot are rejected.
+func importTestIndex(f *collaborationFixture, path, next string) {
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		userLock(f.ctx, t, f.p.UserID)
+		(revisionStore{f.ctx, t, f.p.UserID, f.bots[0]}).apply(memoryChange{"MEMORY.md", memoryFile{body: memoryContents(f.t, path)}, memoryFile{body: next}}, "markdown_import", "", false, "")
+		must(os.WriteFile(path, []byte(next), 0600))
+	})
+}
 func TestPersonalMemoryLimitsAndProvenance(t *testing.T) {
 	f, dir, mid := personalFixture(t)
 	token := personalUpkeepToken(f, "")
 	path := filepath.Join(dir, "MEMORY.md")
 	raw := "# Memory\n" + strings.Repeat("- 2020-01-01 历史\n", memoryHotFactLimit+1)
 	writes := map[string]any{"fact": "新事实"}
-	for _, fixture := range []string{raw, "# Memory\n" + strings.Repeat("汉", memoryHotIndexBytes/3) + "\n"} {
-		must(os.WriteFile(path, []byte(fixture), 0600))
+	for n, fixture := range []string{raw, "# Memory\n" + strings.Repeat("汉", memoryHotIndexBytes/3) + "\n"} {
+		writes["fact"] = fmt.Sprintf("新事实%d", n)
+		importTestIndex(f, path, fixture)
 		f.tool(token, "remember_fact", writes, 200)
 		if !strings.Contains(memoryContents(t, path), "新事实") {
 			t.Fatal("over-target write lost")
 		}
 	}
-	must(os.WriteFile(path, []byte("# Memory\n"), 0600))
+	importTestIndex(f, path, "# Memory\n")
 	denyWrites := func(key string) {
 		for _, tool := range []string{"remember_fact", "forget_fact", "demote_fact"} {
 			f.tool(key, tool, writes, 403)
@@ -265,14 +276,13 @@ func TestSaveMemoryValidationAndDirectWriteBoundary(t *testing.T) {
 	f.tool(f.sender, "forget_fact", map[string]any{"fact": "事实"}, 403)
 	f.tool(token, "save_memory", map[string]any{"note": "事实"}, 403)
 	exec(ctx, a.db, "UPDATE users SET memory_upkeep_enabled=false WHERE id=$1", f.p.UserID)
-	f.tool(f.sender, "save_memory", map[string]any{"note": "事实"}, 403)
+	f.tool(f.sender, "save_memory", map[string]any{"note": "事实"}, 200)
 	exec(ctx, a.db, "UPDATE users SET memory_upkeep_enabled=true WHERE id=$1", f.p.UserID)
 	t.Setenv("MEMORY_UPKEEP_ENABLED", "false")
-	f.tool(f.sender, "save_memory", map[string]any{"note": "事实"}, 403)
+	f.tool(f.sender, "save_memory", map[string]any{"note": "事实"}, 200)
 	t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
 	for _, args := range []map[string]any{
 		{"note": strings.Repeat("🙂", 400)},
-		{"note": "更正偏好", "action": "update", "topic": "preferences"},
 		{"note": "忘记旧偏好", "action": "forget"},
 		{"note": `跨工程 /Users/alice/work ~/demo D:\Projects\demo /api/v1/tasks api_key=环境变量 token 有效期 12 小时`},
 	} {
@@ -327,7 +337,7 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 			t.Error("invalid background path or scope")
 		}
 		msg := body["message"].(string)
-		if !strings.Contains(msg, "调用 memory.forget 传 replacement 必须完整保留原条目中未被更正的其他全部信息（尤其是工程目录路径、接口路径、环境与规则约定）") {
+		if !strings.Contains(msg, "未变更字段保持原文") {
 			t.Error("nightly upkeep prompt lacks partial-correction preservation rule")
 		}
 		if !strings.Contains(msg, "用简体中文") || strings.Contains(msg, "EXCLUDED") || strings.Contains(msg, "fixture-sensitive-literal") {

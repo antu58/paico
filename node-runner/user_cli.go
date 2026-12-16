@@ -19,12 +19,16 @@ var cliProfiles = map[string][]string{
 	"codex":   {".codex/auth.json", ".codex/config.toml"},
 	"claude":  {".claude/.credentials.json", ".claude.json"},
 	"gemini":  {".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json"},
-	"agy":     {".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/oauth_creds.json", ".gemini/credentials.json", ".paico-models.json"},
+	"agy":     agyFiles,
 	"zcode":   {".zcode/auth.json", ".zcode/v2/credentials.json", ".zcode/v2/credential-source", ".zcode/v2/credential-secret", ".zcode/v2/selection.json", ".zcode/config.json", ".zcode/settings.json", ".config/zcode/config.json"},
 }
 
 func removeProfile(state, engine string) error {
-	for _, rel := range cliProfiles[engine] {
+	paths := cliProfiles[engine]
+	if engine == "agy" {
+		paths = append(append([]string(nil), paths...), ".gemini/settings.json")
+	}
+	for _, rel := range paths {
 		file, err := privateStatePath(state, filepath.Join(state, "home", rel), false)
 		if os.IsNotExist(err) {
 			continue
@@ -39,15 +43,19 @@ func removeProfile(state, engine string) error {
 	return nil
 }
 
+func cliHomesRoot() string {
+	if root := os.Getenv("SKIFF_USER_CLI_HOMES_DIR"); root != "" {
+		return root
+	}
+	return "/data/user-cli-homes"
+}
+
 func prepareUserHome(c config, j protocol.Job) (string, error) {
 	invalid := errors.New("invalid CLI profile")
 	if c.shared == nil || j.AuthKind != "cli_login" || !validID.MatchString(c.UserID) || j.UserID != c.UserID || cliProfiles[j.Engine] == nil {
 		return "", invalid
 	}
-	root := os.Getenv("SKIFF_USER_CLI_HOMES_DIR")
-	if root == "" {
-		root = "/data/user-cli-homes"
-	}
+	root := cliHomesRoot()
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
 		return "", invalid
 	}
@@ -65,6 +73,16 @@ func prepareUserHome(c config, j protocol.Job) (string, error) {
 		return "", invalid
 	}
 	home := filepath.Join(c.StateDir, "home")
+	if j.Engine == "agy" {
+		if _, err := privateStatePath(c.StateDir, filepath.Join(home, agyUnified), true); err != nil {
+			return "", invalid
+		}
+		if err := stageAgyProfile(src, home, true); err != nil {
+			_ = removeProfile(c.StateDir, j.Engine)
+			return "", invalid
+		}
+		return home, nil
+	}
 	found := false
 	for _, rel := range cliProfiles[j.Engine] {
 		b, err := readPrivateState(src, filepath.Join(src, rel), 2<<20)
@@ -123,7 +141,16 @@ func cliSecrets(home, engine string) []string {
 			secrets = append(secrets, profileSecrets(rel, b)...)
 			continue
 		}
-		if strings.HasSuffix(rel, "oauth-token") || strings.HasSuffix(rel, "/credential-secret") {
+		if engine == "agy" {
+			secrets = append(secrets, profileSecrets(rel, b)...)
+			if rel == agyUnified || strings.HasSuffix(rel, "oauth-token") {
+				var raw string
+				if json.Unmarshal(b, &raw) == nil {
+					secrets = append(secrets, strings.TrimSpace(raw))
+				}
+			}
+		}
+		if rel == agyUnified || strings.HasSuffix(rel, "oauth-token") || strings.HasSuffix(rel, "/credential-secret") {
 			secrets = append(secrets, strings.TrimSpace(string(b)))
 		}
 		dec := json.NewDecoder(strings.NewReader(string(b)))

@@ -1,0 +1,198 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFoundationTwoCardsOneReply(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	configureTestCLI(a)
+	session, turn, u := a.createChatSession(ctx, a.db, p, bot, "双卡"), id(), id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','U','sending',$3,'{"owner_workbench":true}')`, u, session, turn)
+	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
+	token := f.cap(p, bot, session, turn)
+	call := a.calls[token]
+	call.ChatEngine = "claude"
+	call.SourceMessageID = u
+	a.calls[token] = call
+	for _, choice := range []string{"allow", "deny"} {
+		r := httptest.NewRequest("POST", "/internal/v1/approvals", strings.NewReader(`{"operation":"command","target":"workspace","timeout_seconds":3}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() { defer close(done); a.handler().ServeHTTP(w, r) }()
+		var activity, task, approval string
+		for n := 0; n < 200; n++ {
+			err := a.db.QueryRow(`SELECT d.id,d.task_id,d.target_id FROM decisions d JOIN session_messages m ON m.id=d.id WHERE d.turn_id=$1 AND d.status='pending' AND m.reply_to_message_id IS NULL AND m.question_card->>'decision_id'=d.id`, turn).Scan(&activity, &task, &approval)
+			if err == nil {
+				break
+			}
+			if err != sql.ErrNoRows {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Millisecond * 5)
+		}
+		if activity == "" {
+			<-done
+			t.Fatalf("approval missing %d", w.Code)
+		}
+		callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": choice})), false, 200)
+		<-done
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+	}
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND question_card IS NOT NULL AND reply_to_message_id IS NULL HAVING count(*)=2`, session)
+	if !a.finishPlainChat(p, session, turn, "R-real-reply", "", true) {
+		t.Fatal("reply not committed")
+	}
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2,active_turn_expires_at=now()-interval '1 second' WHERE id=$1", session, turn)
+	a.recoverForegroundTurn(ctx, expiredForeground{p, session, turn})
+	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND NOT needs_you`, session)
+	r := callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/retry", "retryChatSession", `{"message_id":"`+u+`"}`, false, 200)
+	if !strings.Contains(r.Body.String(), "R-real-reply") {
+		t.Fatal("retry returned a card")
+	}
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND content='R-real-reply' HAVING count(*)=1`, session, u)
+}
+
+func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	configureTestCLI(a)
+	a.nodes = map[string]*nodeConn{}
+	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
+	connect, disconnect := reauditSocket(t, a, p, "agy")
+	offline := connect("offline")
+	disconnect(offline, "offline")
+	ws := connect("local-agy")
+	defer disconnect(ws, "local-agy")
+	route := a.resolveExecution(ctx, a.db, p, bot, "", "")
+	if route.Status != "ready" || route.NodeID != "local-agy" || route.Engine != "agy" {
+		t.Fatal(route)
+	}
+	source := id()
+	for range 2 {
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			a.proposeAdmission(ctx, t, p.UserID, bot, "shared", source, originIM, "guest", "核对公开资料")
+		})
+	}
+	var session, task, activity, approval string
+	must(a.db.QueryRow(`SELECT session_id,task_id,decision_id,id FROM admissions WHERE source_id=$1 AND status='pending'`, source).Scan(&session, &task, &activity, &approval))
+	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND needs_you`, session)
+	f.fact(`SELECT FROM event_outbox WHERE type='question.updated' AND payload->>'decision_id'=$1 AND payload->>'decision_status'='pending'`, activity)
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE task_id=$1)`, task)
+	for _, want := range []int{200, 409} {
+		callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"})), false, want)
+	}
+	f.fact(`SELECT FROM admissions WHERE parent_admission_id=$1 AND status='active' HAVING count(*)=1`, approval)
+	j := a.foregroundDispatcher().claimAccount(ctx, p.UserID)
+	if j == nil || j.session != session || !a.runAdmission(ctx, j) {
+		t.Fatal("approved grant not dispatched")
+	}
+	f.fact(`SELECT FROM workers w JOIN decisions d ON w.id=d.result_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
+	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
+}
+
+func TestFoundationDirectForm(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	configureTestCLI(a)
+	a.nodes = map[string]*nodeConn{}
+	connect, disconnect := reauditSocket(t, a, p, "agy")
+	ws := connect("local-agy")
+	defer disconnect(ws, "local-agy")
+	session, turn, message := a.createChatSession(ctx, a.db, p, bot, "提交执行"), id(), id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input) VALUES($1,$2,'user','检查','sending',$3,'{"owner_workbench":true,"execute":true}')`, message, session, turn)
+	ok, out := a.executionTurn(ctx, p, bot, session, turn, "检查", input{"execute": mustJSON(true), "node_id": mustJSON("local-agy")})
+	if !ok || out["worker_id"] == nil {
+		t.Fatal("unique target did not run")
+	}
+	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
+	f.fact(`SELECT FROM workers w JOIN bot_sessions s ON s.id=w.session_id WHERE w.session_id=$1 AND w.engine='agy' AND w.root_origin='owner_workbench' AND s.active_turn_id IS NULL AND NOT s.needs_you AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1)`, session)
+	callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/retry", "retryChatSession", string(mustJSON(map[string]string{"message_id": message})), false, 409)
+	f.fact("SELECT FROM workers WHERE session_id=$1 HAVING count(*)=1", session)
+}
+
+func TestFoundationIMAdmissionScope(t *testing.T) {
+	im := newIMFixture(t)
+	event := im.external("feishu", "group")
+	_, session := im.submit(event, "请求设备执行")
+	job := im.a.imDispatcher().claim(im.ctx)
+	if job == nil {
+		t.Fatal("missing IM claim")
+	}
+	f := collaborationFixture{t: t, a: im.a, p: im.p, ctx: im.ctx}
+	token := f.cap(im.p, im.bot, session, job.turn)
+	call := im.a.calls[token]
+	call.External = true
+	call.IM = true
+	call.SourceMessageID = job.messageID
+	im.a.calls[token] = call
+	f.tool(token, "dispatch_worker", map[string]any{"task": "拒绝直达"}, 403)
+	f.tool(token, "read_memory_index", nil, 403)
+	args := map[string]any{"action": "admissions.request", "input": map[string]string{"goal": "查看公开发布信息"}}
+	for range 2 {
+		out := f.tool(token, "use_action", args, 202)
+		if len(out) != 1 || out["status"] != "pending" {
+			t.Fatal("private response")
+		}
+	}
+	f.fact(`SELECT FROM admissions WHERE user_id=$1 AND channel='im' AND actor=$2 AND status='pending' AND session_id<>$3 HAVING count(*)=1`, im.p.UserID, event.ConnectorID, session)
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE user_id=$1)`, im.p.UserID)
+	exec(im.ctx, im.a.db, "UPDATE admissions SET expires_at=now() WHERE user_id=$1", im.p.UserID)
+	im.a.expireAdmissions(im.ctx)
+	f.fact(`SELECT FROM decisions WHERE user_id=$1 AND kind='admission' AND status='expired'`, im.p.UserID)
+}
+
+func TestFoundationTaskCASQuestionEpoch(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	session, turn := a.createChatSession(ctx, a.db, p, bot, "验收"), id()
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", session, turn)
+	f := collaborationFixture{t: t, ctx: ctx, p: p, a: a}
+	token := f.cap(p, bot, session, turn)
+	row := f.tool(token, "create_project_task", map[string]any{"title": "版本", "done_means": "检查通过"}, 201)
+	task := row["id"].(string)
+	path := "/api/v1/tasks/" + task
+	if row["version"] != float64(1) || row["done_means"] != "检查通过" {
+		t.Fatal("initial version")
+	}
+	f.tool(token, "ask_project_task", map[string]any{"task_id": task, "expected_version": 1, "question": "哪种格式？", "options": []string{"文档", "表格"}}, 200)
+	var activity string
+	must(a.db.QueryRow(`SELECT id FROM decisions WHERE task_id=$1 AND kind='task-question' AND status='pending'`, task).Scan(&activity))
+	if _, err := a.db.Exec("UPDATE decisions SET payload_json='{}' WHERE id=$1", activity); err == nil {
+		t.Fatal("mutable decision intent")
+	}
+	if v := platformObject(t, callPlatform(t, a, "PATCH", path, "updateTask", `{"summary":"进度","expected_version":2}`, false, 200)); v["version"] != float64(2) {
+		t.Fatal("progress invalidated semantic version")
+	}
+	if v := platformObject(t, callPlatform(t, a, "PATCH", path, "updateTask", `{"title":"过期","expected_version":1}`, false, 409)); v["current_version"] != float64(2) {
+		t.Fatal(v)
+	}
+	callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/worker-decision", "answerWorkerDecision", string(mustJSON(map[string]string{"worker_id": activity, "task_id": task, "activity_id": activity, "question_id": activity, "option_id": "choice-0"})), false, 200)
+	callPlatform(t, a, "POST", path+"/done", "doneTask", `{"completion_note":"已核对"}`, false, 200)
+	callPlatform(t, a, "PATCH", path, "updateTask", `{"status":"doing"}`, false, 409)
+	callPlatform(t, a, "POST", path+"/reopen", "reopenTask", "", false, 200)
+	f.fact(`SELECT FROM items WHERE id=$1 AND epoch=2 AND code='T-001' AND done_means='检查通过' AND last_activity_at IS NOT NULL`, task)
+	var seq int64
+	must(a.db.QueryRow(`SELECT min(seq) FROM task_events WHERE task_id=$1`, task).Scan(&seq))
+	events := platformObject(t, callPlatform(t, a, "GET", fmt.Sprintf("/api/v1/tasks?task_id=%s&after=%d", task, seq), "listTasks", "", false, 200))["events"].([]any)
+	if len(events) < 4 || events[0].(map[string]any)["seq"].(float64) <= float64(seq) {
+		t.Fatal("cursor or events lost")
+	}
+}

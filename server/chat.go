@@ -289,6 +289,11 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if tool == "request_external_admission" {
+		a.requestExternalAdmission(ctx, call, i)
+		jsonOut(w, 202, map[string]string{"status": "pending"})
+		return
+	}
 	if isMemoryTool(tool) {
 		a.memoryTool(w, r, call, tool, token, i)
 		return
@@ -311,6 +316,12 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 		return
 	case "list_project_tasks":
 		jsonOut(w, 200, a.listTasksTool(ctx, call, i))
+		return
+	case "ask_project_task":
+		scheduleFields(i, "task_id", "task_code", "question", "options", "expected_version")
+		required(i.str("question"))
+		i["status"] = mustJSON("needs-you")
+		jsonOut(w, 200, a.updateTaskTool(ctx, call, i))
 		return
 	case "create_project_task", "update_project_task":
 		var result json.RawMessage
@@ -508,11 +519,7 @@ func (a *app) internalTool(w http.ResponseWriter, r *http.Request) {
 			} else {
 				require(call.Project == "" && a.owner(ctx, t, p), 403, "item access denied")
 			}
-			a.changeTask(ctx, t, p, key, "", status, nil)
-			if i.raw("decision") != "" {
-				changed(ctx, t, "UPDATE items SET decision=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, i.raw("decision"))
-			}
-			a.syncItemSession(ctx, t, p, key, bot, "")
+			a.changeTask(ctx, t, p, key, "", status, input{"decision": i["decision"], "status": i["status"]})
 		})
 		jsonOut(w, 200, one(ctx, a.db, "SELECT * FROM items WHERE user_id=$1 AND id=$2", p.UserID, key))
 	default:

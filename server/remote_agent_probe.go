@@ -191,6 +191,7 @@ func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n
 			return
 		}
 		storeDeviceTools(ctx, t, p.UserID, node, tools)
+		registerReadyAgents(ctx, t, p.UserID, node, next)
 		refreshExternalAgentReadiness(ctx, t, p.UserID, node, next)
 		notifyDeviceJoined(ctx, t, p.UserID, node)
 		updated = true
