@@ -49,7 +49,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 ## MCP 领域工具与 Core 回调
 
-模型使用[按轮裁剪的五个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；另四个入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。外部 IM、Webhook 和只读项目查询推荐技能只返回公开字段，不含账号 `installed` 位。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
+模型使用[按轮裁剪的六个入口](../runtime/bot-runtime/README.md#mcp-工具契约)。下文 `域.动作` 是已注册的公开动作键。`find_actions` 在本地按本轮授权发现独立 Schema；其余入口都经 `/internal/tools/use_action` 传 `{action,input}`。Core 用[共用合同](../runtime/bot-runtime/actions/catalog.json)拒绝未知键、字段、类型和无效组合，解析账号内名称，再进入原有业务处理器。下表使用兼容回调字段，模型侧用 `activity`、`device`、`pai` 等公开词汇。
 
 Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生成本轮 `allowed_tools: string[]`（后端操作名）。Runtime 按此白名单投影 MCP 工具及动作，缺失或格式错误时不开放工具。Core 回调再按同一策略校验，并复核资源归属与轮次租约。`has_connectors` 和 `has_received_collaborations` 是策略输入，不能单独授权。
 
@@ -59,30 +59,30 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 | Core 记忆接口 | 契约 |
 | --- | --- |
-| `save_memory` | 主人直发轮次提交记忆要点：`note` 必填，首页事实最多 400 个 Unicode 码点，专题每篇最多 64 KiB；`action` 为 `remember`（默认）、`update` 或 `forget`；`topic` 可选主题 slug。同步返回 `{saved,async:false,queued:false,save_id,status,topic,count,summary}`，重放相同写入返回原 ID 与 `noop`，不重复变更。 |
+| `save_memory` | 主人直发轮次提交记忆要点：`note` 必填，首页事实最多 400 个 Unicode 码点，专题每篇最多 64 KiB；`action` 为 `remember`（默认）、`update` 或 `forget`；`topic` 可选主题 slug，`old_text` 在专题内精确替换。同步返回 `{saved,async:false,queued:false,save_id,status,topic,count,summary,id?,rev?}`，重放相同写入返回原 ID 与 `noop`，不重复变更。 |
 | `remember_fact` | `fact` 必填。保留传入的有效日期，缺省按 UTC+8 当日将单行事实置顶，忽略日期、空白及英文大小写去重，无变化返回 `deduplicated:true`。可用 `topic,detail` 追加日期小节，后台 `replace_topic:true` 仅适用于原稿不超过 400 字节且未锁定的短主题，覆盖前写入月度归档。新主题省略正文时使用事实本身。索引自动关联主题。 |
 | `demote_fact` | `fact` 或非空 `facts` 数组精确匹配个人原行或去日期文本，批量无损移入 `topic`，保留原日期；任一行无匹配或不唯一则整批不改。目标不能是 `archive` 或 `archive-*`。无现有指针时自动添加；`keep_pointer:true` 可保留一条简短指针。 |
 | `forget_fact` | `fact` 精确匹配整行或完整去日期文本，子串只用于多条候选提示。`matched:0` 表示未命中，多条返回 `matched,candidates` 等待选择。后台整理退役与 `replacement` 更正写入冷归档；与主人主动 `save_memory` 撤回分开。传 `topic` 和 `delete_topic:true` 或 `archive_to:"archive"` 退役主题（均留档），并移除或改写相关索引指针。归档卷只读。 |
 | `list_memory_topics` | 按更新时间倒序返回 `topics`，`offset` 分页，归档除外。 |
 | `update_session_title` | 仅后台整理且来源会话符合当轮列表时开放；参数 `session_id,title`，标题 1–60 字，建议 6–18 字简洁概括主题。 |
 | `read_memory_index` | 默认返回 `MEMORY.md` 热索引和专题目录；`scope=all_current` 或 `query` 按 `offset` 查询全部有效条目，每页 20 项；受当前轮次的私人记忆权限约束 |
-| `read_memory_topic` | 接受 slug 或 `memory/<topic>.md`，返回 `{topic,path,bytes,updated_at,content,sections}`。快照与当前版本不一致时返回 409。 |
+| `read_memory_topic` | `topic` 单独使用返回小节目录；`query` 返回命中摘录，`section_id` 取单节。每页最多 12 节，按 `next_offset` 续查，快照与版本不一致返回 409。 |
 
 `MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目可按需检索，受管区内联上限 8 KiB。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧卷和新卷都不参与常规检索或读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
 
-主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory.save` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。授权限于完整肯定句（如“请记录失败教训。”或“Save failure lessons”），否定或附加条件不授予例外。
+主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory(op=add)` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。授权限于完整肯定句（如“请记录失败教训。”或“Save failure lessons”），否定或附加条件不授予例外。
 
-直发、定时和协作来信轮在输入消息的 `queue_input.memory_devices` 绑定活动 ID；设备和协作回执轮没有用户输入消息，绑定在当前认领的队列行。派发、消费终态监听或未认领回执与绑定同事务提交，不能唯一定位本轮输入则回滚。`memory.save` 按账号、派派和会话逐项核实回执本身及本轮新增关联；缺失、未决、取消或未获授权的失败均拒绝。未消费的其他回执不影响独立成功回执。拒绝时记录设备状态，不占用后续成功的保存键。
+直发、定时和协作来信轮在输入消息的 `queue_input.memory_devices` 绑定活动 ID；设备和协作回执轮没有用户输入消息，绑定在当前认领的队列行。派发、消费终态监听或未认领回执与绑定同事务提交，不能唯一定位本轮输入则回滚。`save_memory` 按账号、派派和会话逐项核实回执本身及本轮新增关联；缺失、未决、取消或未获授权的失败均拒绝。未消费的其他回执不影响独立成功回执。拒绝时记录设备状态，不占用后续成功的保存键。
 
 设备关联轮仅为主人直发的独立、无条件偏好单句保留追加例外。原话须明确要求记住，事实须逐字匹配限定声明（如“请记住我喜欢喝茶。”）；条件、否定、括号、混合指令和不确定表达均不豁免，也不能借此更正、遗忘或写专题。没有设备关联的普通直发不受这项句式限制。
 
-`memory.index` 通过 `content_offset` 分页索引正文，和 `memory.list_topics` 一样通过 `offset` 分页专题。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，原生历史与跨引擎交接按受众隔离。
+常驻 `memory` 支持 `find/add/update/forget`。`find` 可取专题目录、用 `query` 查所有有效条目或按 `topic` 定向查阅。独立 `memory_upkeep` 租约允许后台整理。外部 IM、Webhook、只读项目和转达不加载私人记忆，历史按受众隔离；已批准的内部设备回执须另验任务代次、原卡及活跃子准入，只允许核实与按成功证据追加。
 
-按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，`forget` 用 `note` 精确匹配旧事实。专题局部修改与撤回使用 `read_memory_topic` 返回的 `section_id` 或 `entry_id` 和 `expected_revision`，冲突返回 409 及当前修订号。`memory_revisions` 按条目保留单一 current 版本，撤回仅留标记，不向其他会话复述旧文。主动保存与后台整理开关独立。`bot_memory_save_requests` 同事务记录脱敏依据与终态，只有实际变更写入 `bot_memory_events`。新请求不进入整理队列，不调用第二个模型；仅升级前未完成的请求继续按旧租约处理。
+按需保存由 Core 在用户写锁和存储租约内执行。事实按日期置顶；有 `topic` 时先写主题正文，再维护首页短索引。`update` 用 `previous` 精确匹配完整旧事实，`forget` 用 `note` 精确匹配旧事实。专题局部替换允许单节内的唯一 `old_text` 匹配。按版本更正或撤回使用 `read_memory_topic` 返回的 `section_id` 或 `entry_id` 和 `expected_revision`，冲突返回 409 及当前修订号。`memory_revisions` 按条目保留单一 current 版本，被替换或撤回的旧内容登记规范化指纹，重新记入要求更晚的主人明确原话。逻辑遗忘不删除既有审计和备份。普通直发不自动锁定，明确锁定的条目不可由后台改动。主动保存与后台整理开关独立。`bot_memory_save_requests` 同事务记录脱敏依据与终态，只有实际变更写入 `bot_memory_events`。新请求不进入整理队列，不调用第二个模型；仅升级前未完成的请求继续按旧租约处理。
 
 定期整理校验个人正文摘要。受管区单独变化不影响整理。个人正文已更新时，允许重新去重后追加，拒绝更正、删除、降级和整篇覆盖。每轮退役上限为 `max(1, floor(启动个人条数/4))`。先同步归档及主题，再原子替换首页，最后移除旧主题。提交确认丢失时核对变更记录再决定是否恢复文件，加载缺失主题时显示暂不可用。
 
-每次实际变更写入 `bot_memory_events`，每派派保留最近 100 条。按需保存的各个要点分别关联来源会话。旧会话最多收到 10 条未读摘要，包括本会话仅修改主题正文的变更。正式回复与 `memory_seen_seq` 同事务提交，新会话从当前序号起步。
+`bot_memory_events` 每派派保留最近 100 条。`memory_seen_seq` 与检查点随正式回复提交，事件摘要不作为模型补丁。首次全量投影热层；原生历史、受众、模型、代次与已确认检查点都匹配时，只发送热层变化，无变化不传正文。历史缺失、压缩、游标缺口、逻辑遗忘或不可靠恢复均重建。详见[运行时](../runtime/bot-runtime/README.md#个人记忆)。
 
 主人通过 `GET /api/v1/me/memory-upkeep` 查询有效设置，通过 `PATCH` 提交 `{"enabled":false}` 或 `{"enabled":true}`。响应保留 `enabled`、`interval_minutes`（巡检周期，分钟）和 `active_bots_eligible`（开启整理时未删除、未进入删除流程的派派数），并返回 `schedule_mode:"nightly"`、`nightly_hour`、`timezone`。
 
@@ -95,7 +95,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | `MEMORY_UPKEEP_COOLDOWN` | 6h | 模型失败退避与容量压力提前整理的冷却期。 |
 | `MEMORY_UPKEEP_PRESSURE_RATIO` | 0.85 | 个人区条数或字节压力阈值。 |
 
-定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且消息游标之后存在新的可信主人工作台对话时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。没有新对话且无容量压力直接跳过。任一前台活动轮次或按需记忆保存占用该派派时延后检查。资料仅采样可靠主人直发的已发送消息及对应回复，热索引、主题预览与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘按实际纳入摘录的最新主人消息所属会话选择模型，无有效来源配置时依次使用派派和平台默认。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）和 `sessions.rename` 手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
+定期复盘以最近一次已到达的每日指定小时为窗口起点。派派最近复盘早于窗口（或从未复盘）且存在未消费的可信主人对话或最近 30 天的结项、取消摘要时，空闲巡检自动认领并补跑；个人区达到压力阈值且冷却期结束也可提前整理。同一压力指纹没有新资料时不重复整理。任一前台活动轮次或按需记忆保存占用该派派时延后检查。任务事件按代次取最多 16 条、4 KiB 摘要，成功时推进独立游标，不写日志文件。对话只采样可靠主人直发的已发送消息及对应回复，热索引、主题预览与摘录合计目标为 48 KiB，受管区较大时仍保留对话证据空间，按时间从最早未处理的消息开始，时间戳相同的消息同组处理，仅推进实际纳入的游标。后台回复不进入会话；复盘成功推进 `last_memory_upkeep_at` 与 `last_memory_upkeep_message_at`，调用失败后退避。定期复盘按实际纳入摘录的最新主人消息所属会话选择模型，无有效来源配置时依次使用派派和平台默认。后台整理可顺手优化关联会话的泛化标题；`PATCH /api/v1/sessions/{id}`（兼容 `/state`）手动改名在事务内设置 `title_customized=true`，后台工具仅能修改认领时列出的当前账户和派派的未删除会话，并在写入时再次确认未手动改名与租约有效。自动改名不改变标记，经现有 session.updated/SSE 增量同步。旧基线无法追溯是否手动改名，升级保护已有使用或编辑历史的标题，仅原始空壳和升级后未手动改名的会话参与优化。定期复盘不新增会话消息；按需保存的状态见下文 [SSE 事件契约](#派派个人记忆保存轻提示)。
 
 Core 使用 `BOT_RUNTIME_URL`（默认 `http://skiff-bot-runtime:8090`）与 `BOT_RUNTIME_SECRET` 调用独立的派派运行时。每轮指定外部 CLI，模型能力来自对应探针。
 
@@ -275,12 +275,12 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/none`�
 
 | 来源 | 可用工作台写操作（Core 独立复核，越权 403；MCP 同步隐藏） |
 | --- | --- |
-| `owner_workbench` 主人直发 | 全套受控配置，危险操作由主人确认；仅艾拉额外开放 `pais.create` |
-| 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新参与项目笔记、挂载或移除自己的技能 |
+| `owner_workbench` 主人直发 | 任务、记忆、设备执行、协作、项目查询与维护、定时任务和事件订阅、搜索、连接器；危险操作由主人确认 |
+| 主人来源的设备、跨派派协作或有效定时执行 | 管理自己的任务、核实与追加记忆、更新参与项目笔记 |
 | `external_im/external_webhook/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
 | 转达、无有效认领的定时来源 | 不授予工作台写权限 |
 
-| Core 配置接口 | 参数与效果 |
+| Core 兼容业务处理器（非模型工具） | 参数与效果 |
 | --- | --- |
 | `list_skill_library` | `query?`，查询个人库已有技能和普通可挂载内置技能（不要求已挂载） |
 | `read_skill` | `skill_id`，按账号读取个人库可见技能的当前版本和正文 |
@@ -294,13 +294,13 @@ Core 签发 `root_origin`、`workspace_write_mode`（`direct/continuation/none`�
 | `create_project_group/move_project_to_group` | 创建：`name,description?,context_note?`；移动：`project_code,group_code?`，省略/空组编号移出项目组 |
 | `list_project_node_relations/update_project_node_relation` | `project_code` 查询；写入需 `node_id,relation_description`；200 Unicode 码点内、单行、拒绝凭据。项目必须为当前派派已关联项目（艾拉沿用账户项目访问范围） |
 
-自身资料、技能挂载、派派-项目职责强绑定授权的派派；传入他人派派 ID 返回 403。需要他人调整，用 `collaborations.send` 交由对方自主处理。账号安全操作、危险不可逆删除和后台记忆整理开关不开放给派派。
+资料、技能挂载、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
 
 ### 艾拉创建派派
 
-`pais.create` 仅允许系统受保护派派（`bots.kind=secretary` / `is_protected=true`）在有活动会话的 `plain_chat` 主人工作台直发写轮次（`root_origin=owner_workbench`、`workspace_write_mode=direct`）调用。Core 在账户事务锁内独立复核身份、授权和活动输入；普通派派、外部 IM、Webhook、项目范围、定时任务、记忆整理、跨派派协作以及转达链统一拒绝（403），运行时同样隐藏工具。艾拉按主人明确描述直接创建；仅角色方向无法确定时追问。
+四端「新建派派」使用中英文固定前缀向受保护的艾拉提交主人直发委托。Core 核实原始消息，使用没有历史、记忆或工具的独立轮次草拟 `name/summary/persona`，在账户事务锁内再验身份和活跃输入，按来源消息去重。普通聊天回复不触发建档；其他来源、派派和通用模型回调无创建权限。
 
-名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。可选已有 `project_id` 必须属于当前账户，创建时关联项目并同步 `MEMORY.md`。与 REST 创建共用 `insertBot`，在建档短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。201 返回新派派的完整结构化 Bot（含 `id,name,summary,persona,role_type,avatar,project_relations`）。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台 change log；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
+名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona` 及 `SOUL.md`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。REST 建档的可选已有 `project_id` 必须属于当前账户，创建时关联项目并同步 `MEMORY.md`。与 REST 创建共用 `insertBot`，在建档短写入租约和账户事务锁内检查配额、挂载适用技能、创建文件；失败回滚新行及文件。事务触发器发布用户级 `bot.created`（关联项目另有 `project.updated`）并记录工作台 change log；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 
 ### 配置确认卡
 
@@ -337,7 +337,7 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 ## 系统头像文件契约
 
-`avatar` 为逻辑预设 ID `mascot:<id>`，24 个普通扁平派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，新账号默认分配。目录返回 25 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 24 取模轮询。POST/PATCH 与 `pais.update_self` 接受规范 ID 和 [20 个旧 ID 别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID，非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
+`avatar` 为逻辑预设 ID `mascot:<id>`，24 个普通扁平派派头像及顺序以 [权威资产清单](../packages/flat-avatars/manifest.json) 为准，艾拉专属 `mascot:ella` 单列，新账号默认分配。目录返回 25 款，专属项标记 `exclusive_to: "ella"`；仅受保护默认派派可选择该 ID，普通派派提交该 ID 返回 400。新派派优先使用当前账号首个未用头像，用尽后按未删除派派数对 24 取模轮询。POST/PATCH 接受规范 ID 和 [20 个旧 ID 别名](../packages/soft-avatars/legacy-mapping.json)，写入时统一为规范 ID，非法值返回 400。派派同时保存 `avatar_file_id`（File Platform UUID）与 `avatar_filename`（`<id>-<64位小写sha256>.png`，如 `cloudlet-<sha256>.png`），不保存真实磁盘路径或签名 URL。
 
 | 方法/路径 | 契约 |
 | --- | --- |
@@ -402,7 +402,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 消息 `question_card.kind=bot-collaboration` 的 `collaboration` 对象包含目标派派、`target_session_id`、标题、状态、进度、结果和 `expect_reply`。新接单会话携带 `source_bot_id` 和 `collaboration_id`。待确认时从原卡进入接单会话。工作台增量中的 `collaborations` 是该账号此域的完整投影。变化触发 `collaboration.updated` 和相应会话或消息事件。
 
-本人工作台会话可发起、查询、取消协作，并查询和旁路观察设备任务。有活跃接单或本轮接单时，`collaborations` 才加入 reply/progress。派派通过 `activities.list` 定位设备任务，再用 `activities.inspect` 只读获取本派派任务的实时进展；支持主人直发和可信延续轮次。服务端校验账号、派派、来源会话和活跃轮次，需要回执的协作及 Worker 终态回到各自的原会话串行处理。设备结果自动送达。原会话活跃轮次通过 `activities.list` 或 `inspect` 读到终态时，与路由器共用账户锁消费对应 Worker 的监听或未认领回执。派发占位是正文为空的动态卡；路由器按一次性监听排入 `worker_receipt`，模型收到 `my_device_result` 元数据与独立的 `untrusted_device_output`，模型答复失败且无法重试时由 Go 调度器幂等兜底。普通消息仅与同会话活跃模型轮次互斥，运行中的任务及未处理的确认卡均允许继续聊天。工具字段和状态见[协作契约](../docs/okf/data-models/Bot协作与节点执行.md)。
+本人工作台会话可发起与查询协作。有活跃接单或本轮接单时可通过 `collaborations.reply` 提交结果；设备进度和终态使用任务动态与原会话回执。独立活动管理、转达和取消操作不向模型签发。
 
 ### 会话附件
 
@@ -554,7 +554,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 `memory.save.status` 为同账户瞬态 SSE，`resource_type:"session"`、`resource_id:session_id`，payload 为 `{bot_id,session_id,status,changed,count,summary}`。`saved` 表示变更已提交（`changed:true,count:1`）；`noop` 无变化，`rejected` 未满足条件（均为 `changed:false,count:0`），`summary` 给出短说明。旧批次兼容 `saving` 和 `idle`，定期复盘静默。
 
-轻提示直接通过 Redis Pub/Sub 发布，不进入 `event_outbox`、增量索引或通知中心，不触发手机或桌面离线推送。记忆文件更新由权威持久变更及跨会话摘要同步。轻提示无离线回放，前端按会话短时展示即可。
+轻提示直接通过 Redis Pub/Sub 发布，不进入 `event_outbox`、增量索引或通知中心，不触发手机或桌面离线推送。记忆文件更新由持久变更和会话检查点同步。轻提示无离线回放，前端按会话短时展示即可。
 
 事件范例（空行结束帧）：
 

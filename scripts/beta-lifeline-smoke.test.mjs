@@ -215,12 +215,12 @@ async function fixture({ failMemory = false } = {}) {
           const user=msg(s,'user',text);
           let reply='fixture response',question_card;
           if(text.startsWith('请长期记住')){
-            const fact=text.split('保留原文：')[1]; emit('memory.save.status',s.id,{session_id:s.id,status:'saving',changed:false});
+            const fact=text.split('保留原文：')[1];
             if(!failMemory)b.memory=fact;
-            emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:fact});
+            emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:'已保存长期记忆'});
           } else if(text.startsWith('我之前让你'))reply=b.memory;
           else if(text.startsWith('请查询共享项目'))reply=all(state.projects).find(p=>text.includes(p.code)).context_note;
-          else if(text.startsWith('更正 ')){emit('memory.save.status',s.id,{session_id:s.id,status:'saving',changed:false});b.memory=b.memory.replace('12 小时','18 小时');emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:b.memory});}
+          else if(text.startsWith('更正 ')){b.memory=b.memory.replace('12 小时','18 小时');emit('memory.save.status',s.id,{session_id:s.id,status:'saved',changed:true,count:1,summary:'已更新长期记忆'});}
           else if(text.startsWith('这是明确的全新')){
             const name=text.match(/名称必须为「([^」]+)」/)[1];const c=name.match(/ C([1256]) /)[1];
             const p=project({name,bot_ids:[key]});const t=task(s,p);

@@ -40,7 +40,7 @@ sources:
     title: "云节点上传、隔离与落盘测试"
 generated:
   by: "pi/gpt-6.3-astra"
-  at: "2026-12-16T09:03:32Z"
+  at: "2026-12-16T17:24:00Z"
 ---
 
 # 节点体系与生命周期
@@ -76,7 +76,7 @@ Core 向编排器发送 `POST /internal/cloud-uploads`，使用 `CLOUD_NODE_SECR
 
 ## 对话式设备配置
 
-主人直发可用 `devices.rename` 设置别名，并用 `devices.set_defaults`（Core `set_device_defaults`）配置个人电脑或服务器后续执行的引擎、模型和思考档位。云电脑拒绝该配置（409 `CLOUD_AGENT_ADMIN_MANAGED`），按[云端执行选择](云端模型与受控登录.md)派工。`devices.disable_agent` 拒绝云电脑和仍有 `queued/running/waiting_user` 执行的智能体；其他情况须经[工作台配置卡](云端大脑与调度服务.md#对话式工作台配置与自治)确认，并再次检查在途执行。[^devices]
+主人可在设备详情修改设备别名、个人设备的默认执行引擎、模型和思考档位。云电脑按[云端执行选择](云端模型与受控登录.md)派工。派派可以查看和使用设备，不能通过模型工具改配置或停用引擎。
 
 ## 设备别名
 

@@ -12,35 +12,33 @@ Core 校验会话和所有权后传入图片或文本附件，运行时按外部
 
 ### MCP 工具契约
 
-常驻入口最多五个：`tasks` 管理任务，`use_device` 使用设备，`ask_pai` 提问、委托或通知，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。例如 `find_actions({"query":"记忆索引"})` 返回 `memory.index`，再用 `use_action({"action":"memory.index","input":{}})` 核实。发现不调用模型或 CLI。
+常驻入口最多六个：`tasks` 管理任务，`use_device` 使用设备，`ask_pai` 提问、委托或通知，`memory` 直接读写个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。
 
 工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
 
 发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 needs-you、done、canceled。历史 blocked 只读。
 
-Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托及转达按原始消息去重。
+Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托按原始消息去重。
 
 ZCode 在独立临时 HOME 的 `.zcode/cli/config.json` 启用 HTTP MCP，使用 `guarded` 模式，将本轮获准工具映射为 `mcp__skiff__*` 下的具体名称。它与其他适配器使用同一套授权工具和动作，不依赖引擎交互审批。
 
-主人接受上手引导时，派派用 `skills.list_library` 查找个人库中的 `user-onboarding`，按需挂载。所有可挂载技能都在 `skills.mount` 成功时返回最新正文，当轮即可使用；下一轮读取原生挂载。完成引导或主人跳过时用 `skills.unmount` 移除，不影响个人技能库，也不改变工具授权。 `project-bootstrap` 按需查找、读取或挂载，既有挂载关系保留；新设备引导仅在相关事件轮次提供。
+技能库与挂载由客户端管理。Runtime 按本轮快照只读加载技能，技能内容不能改变授权。
 
-设备终态自动送回 `my_device_result`，任务编号、设备、活动和任务状态与 `untrusted_device_output` 分开。原会话活跃轮次通过 `activities.list` 或 `activities.inspect` 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。
+设备终态自动送回 `my_device_result`，任务编号、设备、活动和任务状态与 `untrusted_device_output` 分开。原会话活跃轮次通过 定向任务查询 实际读到 `succeeded`、`failed`、`canceled` 时，Core 与路由器共用账号锁，消费该 Worker 的一次性监听或未认领回执。未读终态、其他会话观察和已认领回执不受影响。
 
 ### 个人记忆
 
-授权轮次按需用 `memory.index` 复核 `MEMORY.md` 热索引和专题目录（个人事实从最新起最多 150 条、24 KiB，每条最多 400 Unicode 码点），只读快照权限为 `0400`；主题笔记 `memory/<topic>.md` 不限篇数、每篇 64 KiB，受管区内联最多 8 KiB。`memory.index` 的 `scope=all_current` 或 `query` 可分页查询全部有效条目，不含归档与撤回版本。项目档案保存在共享 `context_note`。主人工作台直发轮次通过 `memory.save` 同步保存长期记忆要点（`note` 必填，首页事实上限 400 个码点，专题按整篇预算校验，`save_action` 默认 `remember`，可选 `update`、`forget`；`topic` 为可选主题 slug），同步返回 `saved`、`noop` 或 `rejected` 以及说明，`async` 和 `queued` 均为 false。首页可用 `previous` 精确更正或用完整旧事实撤回。专题更正与撤回须指定 `entry_id` 或 `section_id` 及 `expected_revision`，过期返回 409 和当前版本。用 `memory.list_topics` 和 `memory.read_topic` 按需取回较长笔记。普通工程路径、API 路由与 token/api_key 等技术约定照实保留；记忆工具拒绝平台受管标记、NUL、当轮回调凭据、运行时服务密钥和平台私有根目录；脱敏已知服务凭据值，不以一般技术词或普通工程路径判定凭据。禁止主动保存真实凭据。工具通过同一回环 MCP 调用 Core。外部通道与检索仍执行各自脱敏规则。
+首轮传个人热层（最多 150 条、24 KiB，另有 8 KiB 受管区）；每轮重新同步 `0400` 的只读快照。原生历史发布与 Core 成功回复都确认后，Codex 和 Claude 可以省略未变化的正文。小变化通过 `memory_delta.previous_lines` 指定上版的 1 起始行号、删除行数和插入行，不包含被移除内容。基线只存散列与水位，不能用会话 ID 代替原生历史证明。历史不连续、压缩、换引擎或受众、事件缺口、超预算和其他无法验证的引擎均回退全量。
 
-Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直发和可信延续轮拥有个人视图；飞书、企微、Webhook、只读项目及转达轮次不加载私人记忆，历史按受众隔离。后台记忆整理使用单独租约。
+`memory` 的 `op` 为 `find/add/update/forget`。无参查专题目录，`query` 查有效条目，`topic` 查小节目录，配合 `query` 取摘录或 `section_id` 取单节，按 `next_offset` 续查。首页事实最多 400 码点，专题最多 64 KiB。追加用 `text`，更正用唯一 `old_text` 或指定版本；指定 `id` 或 `section_id` 时必须有 `rev`。专题局部替换不能跨节。写入结果为精简的状态、标识与版本或拒绝原因。
 
-主人来源的设备结果、内部协作与有效定时执行采用 `continuation`：可更新自己的任务、追加记忆、维护参与项目的笔记和挂载自己的技能。失败、取消或证据断链默认不保存，只有派发原话明确单独授权的失败教训例外。`memory.index` 每页最多 32,768 个码点，按 `next_content_offset` 续取；专题目录和 `memory.list_topics` 每页 20 项，按 `next_offset` 续取。外部轮次不能借设备、委托或转发建任务或提升权限。
+Core 用 `memory_audience`、根来源、会话与租约区分受众。主人直发和可信延续轮拥有个人视图；飞书、企微、Webhook、只读项目及转达轮次不加载私人记忆，历史按受众隔离。经批准的内部设备终态回执另验子准入，限核实与追加。后台整理使用单独租约和专用动作。
+
+主人来源的设备结果、内部协作与有效定时执行采用 `continuation`：可更新自己的任务、追加记忆、维护参与项目的笔记。失败、取消或证据断链默认不保存，只有派发原话明确单独授权的失败教训例外。外部轮次不能借设备、委托或转发建任务或提升权限。
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 
-主人直发可用 `event_subscriptions` 的 list/create/update/delete 动作管理自身业务事件订阅（列表附支持类型和 filters）；来源是业务事件、定时、外部或协作时隐藏写订阅工具。业务事件会话走普通 `/chat`，沿用统一记忆、技能和未读机制。定时任务沿用绑定会话的模型，只续接相同受众的原生历史。主人直发可查询个人技能库、创建/编辑/删除个人技能、管理自身名称/自我介绍/工作方式/预设头像、设备别名与个人设备执行默认配置、关闭个人设备智能体、管理自身会话、建组与移动项目，以及设置设备-项目用途备注；共享技能修改、任何技能删除与关闭智能体先等待会话确认卡。禁止代他人修改自身配置；通过 `collaborations.send` 交由目标派派自主处理。项目派派关系加入/离开采用 `projects.propose_relation` 确认，可信延续轮只修改已参与项目的笔记与本人职责。项目共享事实存 `context_note`，派派职责描述投影受管记忆，设备用途为结构化短备注，不建立额外 Markdown。账号安全操作、不可逆删除和记忆整理开关不提供派派工具。完整参数、确认与 SSE 契约见 [Core 对话式工作台配置](../../server/README.md#对话式工作台配置)。
-
-`pais.create` 仅向受保护派派的主人工作台直发轮次开放：须有活动会话和轮次，且 `is_secretary=true`、`permission=plain_chat`、`root_origin=owner_workbench`、`workspace_write_mode=direct`；外部 IM、Webhook、定时任务、记忆整理、协作及转达轮次均不可发现或调用。艾拉根据主人明确的创建要求或新建派派入口委托直接拟定名称、120 字内自然完整的第一人称自我介绍及职责边界、工作习惯、表达风格（`persona`），调用工具后汇报结果，不重复要求确认。普通派派引导主人直接找艾拉。详见 [Core 创建契约](../../server/README.md#艾拉创建派派)。
-
-`pais.update_self` 调整自己的名字、自我介绍、工作方式或头像；派派始终以第一人称「我」与主人交流，调整后自然说明（如「我把自己的介绍整理了一下」），不将自己当成外部配置对象。
+主人直发可管理定时任务和自身业务事件订阅，按授权查询、创建和更新项目。可信延续轮仅维护参与项目的笔记和本人职责。连接器发送与外部准入保留原目标和审批约束。资料、设备配置、技能、会话管理与项目关系通过客户端维护。「新建派派」委托使用独立无工具资料草拟轮。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
 
 在仓库根目录运行 `bash runtime/bot-runtime/test-linux.sh`，构建一次性 Linux 镜像并在禁用外网的容器中运行全套 Node 测试和沙箱探针。需要 Docker、Landlock ABI 3 及以上和可用的 `/proc/thread-self/children`。脚本结束时清理测试容器和镜像。已有本机沙箱时可直接运行 `node --test runtime/bot-runtime/*.test.mjs`。
 
@@ -107,7 +105,7 @@ Agy 1.5.31 个人对话从 `.gemini/antigravity-cli/` 成对读取非空的 `ant
 
 ## 云上派派对话
 
-- 主人工作台及可信延续轮可用 `ask_pai` 发起协作。`collaborations.list`、`activities.list` 定位在途工作，`activities.inspect` 按 `activity` 查询设备进展。接单派派用 `collaborations.progress` 更新进展、`collaborations.reply` 提交结果。
+- 主人工作台及可信延续轮可用 `ask_pai` 发起协作，用 `collaborations.list` 查看在途协作，接单派派用 `collaborations.reply` 提交结果。
 - 协作轮次走内部 `POST /collaboration-chat`。运行时在独立暂存目录推理，开始和提交时回调 `collaboration_turn_valid` 校验当前会话轮次，在短写入租约内发布结果。其他会话可以同时响应主人。取消可向 `/chat/abort` 传 `user_id`、`session_key` 和精确的 `turn_id`。
 - 已校验 Skill 正文及参考文件来自本用户本轮授权的只读版本缓存。云端 Codex、Agy、Claude 在临时 `ext-home/` 中分别通过 `.codex/skills/`、`.gemini/skills/`、`.claude/skills/` 读取指向缓存的链接，派派运行时按本轮技能快照装载；设备执行器另按设备侧契约装载技能。链接随本轮结束或中止清理，用户项目目录不写入任何技能文件。
 

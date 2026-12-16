@@ -312,7 +312,6 @@ export class Smoke {
   async memorySave(bot, session, message) {
     const start = this.stream.events.length;
     await this.chat(bot, session, message);
-    await this.stream.wait(sidFrame(session, 'memory.save.status', 'saving'), start);
     const saved = await this.stream.wait(sidFrame(session, 'memory.save.status', 'saved'), start);
     assert.equal(payload(saved).changed, true);
     assert.ok(payload(saved).count > 0, 'saved must describe committed memory');
@@ -331,8 +330,7 @@ export class Smoke {
       contains(recalled.text ?? '', this.memoryParts, 'M1 two-layer memory recall');
     } else {
       contains(core, this.memoryParts, 'M1 durable core memory');
-      // The summary is bounded; verify paths survive, not merely the event status.
-      contains(payload(saved).summary ?? '', this.memoryParts.slice(0, 4), 'M1 saved summary');
+      assert.ok(!this.memoryParts.some(part => (payload(saved).summary ?? '').includes(part)), 'SSE summary must not echo private memory');
     }
     this.memoryBot = bot; this.memorySession = session;
   }
