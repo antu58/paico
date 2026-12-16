@@ -4,12 +4,74 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/lib/pq"
 )
+
+const paicoDesignSeedSlug = "paico-design"
+const previousDesignSeedSlug = "skiff" + "-design"
+
+func loadRecommendedSeed(slug string) (string, map[string][]byte) {
+	dir := filepath.Join(env("SKIFF_SKILLS_DIR", "skills"), "recommended-seeds", slug)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		dir = filepath.Join("..", dir)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	must(err)
+	files := map[string][]byte{}
+	for _, sub := range []string{"references", "scripts"} {
+		if _, err := os.Stat(filepath.Join(dir, sub)); os.IsNotExist(err) {
+			continue
+		}
+		must(filepath.WalkDir(filepath.Join(dir, sub), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			require(d.Type().IsRegular(), 500, "invalid packaged skill file")
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			files[filepath.ToSlash(rel)] = b
+			return nil
+		}))
+	}
+	return string(body), files
+}
+
+func (a *app) upgradeDesignSeed(ctx context.Context, t *sql.Tx, description string) func() {
+	var key, hash string
+	var raw []byte
+	err := t.QueryRowContext(ctx, `SELECT id,content_hash,references_manifest FROM recommended_skills
+		WHERE slug=$1 AND source_type='builtin_seed' AND source_ref=$1 FOR UPDATE`, previousDesignSeedSlug).Scan(&key, &hash, &raw)
+	if err == sql.ErrNoRows {
+		// Carry the seed registration forward even if an administrator deleted the entry.
+		return nil
+	}
+	must(err)
+	// Keep the catalog ID so installed copies and their version snapshots stay linked.
+	exec(ctx, t, `UPDATE recommended_skills SET slug=$2,source_ref=$2,
+		description=CASE WHEN description='跨平台界面设计规范' THEN $3 ELSE description END,updated_at=now() WHERE id=$1`, key, paicoDesignSeedSlug, description)
+	var refs []protocol.SkillReference
+	must(json.Unmarshal(raw, &refs))
+	// Published v1 packages had two manifests. Refresh only the stock text and files.
+	switch digest(hash + string(mustJSON(refs))) {
+	case "e3d55598925eeb571b50c706f49475078b4f36de9350d90c00016af7ec73f114",
+		"fc8a859e0c8b3ffde3076ac82e9ecf925b3b492436e841fd07207b02882385f9":
+		body, files := loadRecommendedSeed(paicoDesignSeedSlug)
+		return a.saveRecommended(ctx, t, key, input{"content": mustJSON(body)}, files, "", "", false)
+	}
+	return nil
+}
 
 type builtinSpec struct {
 	name, description    string

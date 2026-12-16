@@ -48,15 +48,15 @@ class MilestoneAndroidUiTest {
             compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
             tag("resource-empty-skill").assertIsDisplayed()
             tag("skill-recommendations").assertIsDisplayed()
-            tag("install-skiff-design").assertIsDisplayed()
+            tag("install-paico-design").assertIsDisplayed()
             shot("skills-empty-${language.name}-${appearance.name}")
         }
-        tag("install-skiff-design").performClick()
+        tag("install-paico-design").performClick()
         ready { model.workspace.userSkills.size == 1 }
         val skill = model.workspace.userSkills.single()
-        assertEquals("skiff-design", skill.recommendedSkillId)
+        assertEquals("paico-design", skill.recommendedSkillId)
         tag("personal-skill-${skill.id}").assertIsDisplayed()
-        if (wide) tag("installed-skiff-design").assertIsDisplayed()
+        if (wide) tag("installed-paico-design").assertIsDisplayed()
         shot("skills-added")
         page(Page.Bots)
         tag("member-row-secretary").assertTextContains("Ella")

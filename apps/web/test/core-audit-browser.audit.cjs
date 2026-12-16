@@ -54,7 +54,7 @@ async function run() {
         await page.evaluate(async lang=>{
           const {previewSeed}=await import("/src/api/seed.ts");
           const state=previewSeed(lang);
-          state.skills=[{...state.skills[0],name:"skiff-design",content:"# Personal skill"}];
+          state.skills=[{...state.skills[0],name:"paico-design",content:"# Personal skill"}];
           const first=state.sessions.find(s=>s.session_id==="session-preview-permission");
           const second=state.sessions.find(s=>s.session_id==="session-preview-decision");
           const message=second.messages[1], decision=message.question_card.worker_decision;
@@ -73,7 +73,7 @@ async function run() {
         } else await nav(t("技能","Skills"));
         await page.locator(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
         const catalog=page.locator(".add-skill-modal[open]");
-        const row=catalog.locator(".recommended-row").filter({has:page.getByRole("button",{name:"skiff-design",exact:true})});
+        const row=catalog.locator(".recommended-row").filter({has:page.getByRole("button",{name:"paico-design",exact:true})});
         const add=row.locator(".recommended-add");
         await add.waitFor();
         assert.equal(await row.locator(".recommended-installed").count(),0);
@@ -81,7 +81,7 @@ async function run() {
         await add.click();
         await row.locator(".recommended-installed").waitFor();
         assert.equal((await stored()).skills.length,2);
-        assert.equal((await stored()).skills[1].recommended_skill_id,"recommended-skiff-design");
+        assert.equal((await stored()).skills[1].recommended_skill_id,"recommended-paico-design");
         await close(catalog);
 
         // Both questions are independently actionable; the absent cancellation is synthesized.

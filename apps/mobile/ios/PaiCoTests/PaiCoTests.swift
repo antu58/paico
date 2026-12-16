@@ -1678,8 +1678,8 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(source.label(p), chinese ? "来自 其他派派" : "From another Pai")
             XCTAssertEqual(notification.displayTitle(chinese: chinese),
                            chinese ? "删除派派「QA」失败" : "Could not delete Pai QA")
-            let recommendation = try XCTUnwrap(RecommendedSkill.preview(chinese: chinese).first { $0.id == "skiff-design" })
-            XCTAssertEqual(recommendation.name, "skiff-design")
+            let recommendation = try XCTUnwrap(RecommendedSkill.preview(chinese: chinese).first { $0.id == "paico-design" })
+            XCTAssertEqual(recommendation.name, "paico-design")
             XCTAssertTrue(recommendation.content?.hasPrefix(chinese ? "# 派派协作设计规范" : "# PaiCo design system") == true)
         }
     }
@@ -3663,7 +3663,7 @@ final class PaiCoTests: XCTestCase {
         let recommended = RecommendedSkill.preview(chinese: true)
         XCTAssertEqual(recommended.map { $0.tags ?? [] }, [["界面", "设计"], ["文档", "知识库"], ["知识库", "检索"], ["文档", "审查"], ["测试", "界面"], ["流程", "验收"]])
         XCTAssertEqual(recommended.map(\.tags), RecommendedSkill.preview(chinese: false).map(\.tags))
-        XCTAssertEqual(recommended.filter { $0.matches("界面") }.map(\.slug), ["skiff-design", "ui-auto-test"])
+        XCTAssertEqual(recommended.filter { $0.matches("界面") }.map(\.slug), ["paico-design", "ui-auto-test"])
         XCTAssertEqual(NativeMarkdown.blocks("> **Note**\n> Use `code`"), [.quote("**Note**\nUse `code`")])
     }
 
@@ -3743,7 +3743,7 @@ final class PaiCoTests: XCTestCase {
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
         }
         func catalog(detail: Bool) -> RecommendedSkill {
-            .init(id: "rec-1", slug: "skiff-design", name: "Design", description: "Design apps",
+            .init(id: "rec-1", slug: "paico-design", name: "Design", description: "Design apps",
                   scope: "both", tags: ["design"], recommendedRoles: ["design"], contentHash: "abc", referenceCount: 1,
                   references: [ref], content: detail ? "# Design" : nil, installed: serverInstalled, installedSkillId: serverInstalled ? personal?.id : nil)
         }
@@ -3771,7 +3771,7 @@ final class PaiCoTests: XCTestCase {
                 calls.append("install")
                 XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], [:])
                 copies += 1
-                let skill = Skill(id: "copy-\(copies)", name: "Design", source_ref: "recommended:skiff-design", source_type: "recommended", builtin: false,
+                let skill = Skill(id: "copy-\(copies)", name: "Design", source_ref: "recommended:paico-design", source_type: "recommended", builtin: false,
                                   content: "# Design", referenceCount: 1, references: [ref], recommendedSkillID: "rec-1", tags: ["design"])
                 personal = skill
                 var response = skill; response.content = nil
@@ -3896,7 +3896,7 @@ final class PaiCoTests: XCTestCase {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
-        XCTAssertEqual(app.recommendedSkills.map(\.slug), ["skiff-design", "okf-generate", "okf-consume", "okf-audit", "ui-auto-test", "flow-closure-audit"])
+        XCTAssertEqual(app.recommendedSkills.map(\.slug), ["paico-design", "okf-generate", "okf-consume", "okf-audit", "ui-auto-test", "flow-closure-audit"])
         XCTAssertTrue(app.workspace.skills.allSatisfy(\.isPersonal))
         let recommendation = try XCTUnwrap(app.recommendedSkills.first)
         let manual = Skill(name: recommendation.name)

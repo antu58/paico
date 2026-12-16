@@ -3386,11 +3386,11 @@ final class PaiCoUITests: XCTestCase {
         let search = app.textFields["skiff-recommended-skill-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap()
-        search.typeText("skiff")
-        let install = app.buttons["skiff-recommended-install-skiff-design"]
+        search.typeText("paico")
+        let install = app.buttons["skiff-recommended-install-paico-design"]
         XCTAssertTrue(install.waitForExistence(timeout: 8))
         install.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["skiff-recommended-added-skiff-design"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["skiff-recommended-added-paico-design"].firstMatch.waitForExistence(timeout: 8))
         app.buttons["skiff-add-skill-done"].tap()
         let installed = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "skiff-personal-skill-", "skiff-personal-skill-preview-skill")).firstMatch
         XCTAssertTrue(installed.waitForExistence(timeout: 8))
@@ -3402,7 +3402,7 @@ final class PaiCoUITests: XCTestCase {
         installed.tap()
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         XCTAssertFalse(name.exists, "Selecting a different skill must discard the old edit presentation")
-        XCTAssertEqual(title.label, "skiff-design")
+        XCTAssertEqual(title.label, "paico-design")
         let reference = app.buttons["skiff-skill-reference-references/guide.md"]
         if !reference.isHittable { app.swipeUp() }
         XCTAssertTrue(reference.waitForExistence(timeout: 8))
@@ -3446,14 +3446,14 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["project-bootstrap"].exists)
             let empty = app.buttons["skiff-add-skill"]
             XCTAssertTrue(empty.waitForExistence(timeout: 8))
-            XCTAssertTrue(app.buttons["skiff-home-recommended-install-skiff-design"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["skiff-home-recommended-install-paico-design"].waitForExistence(timeout: 8))
             XCTAssertTrue(app.staticTexts[zh ? "暂无技能" : "No skills"].exists)
             screenshot("Skills empty " + suffix)
             empty.tap()
             XCTAssertTrue(app.staticTexts[catalogTitle].firstMatch.waitForExistence(timeout: 8))
             let search = app.textFields["skiff-recommended-skill-search"]
             XCTAssertTrue(search.waitForExistence(timeout: 8))
-            let install = app.buttons["skiff-recommended-install-skiff-design"]
+            let install = app.buttons["skiff-recommended-install-paico-design"]
             XCTAssertTrue(install.waitForExistence(timeout: 8))
             XCTAssertFalse(app.staticTexts["project-bootstrap"].exists)
             screenshot("Skills recommendations " + suffix)
@@ -3472,19 +3472,19 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(install.waitForExistence(timeout: 8))
 
             search.tap()
-            search.typeText("skiff")
+            search.typeText("paico")
             XCTAssertTrue(install.waitForExistence(timeout: 8))
             XCTAssertFalse(app.buttons["skiff-recommended-install-okf-audit"].exists)
-            let detail = app.descendants(matching: .any)["skiff-recommended-detail-skiff-design"].firstMatch
+            let detail = app.descendants(matching: .any)["skiff-recommended-detail-paico-design"].firstMatch
             XCTAssertTrue(detail.waitForExistence(timeout: 8))
             detail.tap()
-            XCTAssertTrue(app.staticTexts["skiff-design"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["paico-design"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertTrue(app.staticTexts["SKILL.md"].exists)
             XCTAssertTrue(app.descendants(matching: .any)["skiff-skill-reference-references/guide.md"].exists)
             screenshot("Skills preview " + suffix)
             XCTAssertTrue(install.waitForExistence(timeout: 8))
             install.tap()
-            let added = app.descendants(matching: .any)["skiff-recommended-added-skiff-design"].firstMatch
+            let added = app.descendants(matching: .any)["skiff-recommended-added-paico-design"].firstMatch
             XCTAssertTrue(added.waitForExistence(timeout: 8))
             screenshot("Skills added preview " + suffix)
             app.navigationBars.buttons.firstMatch.tap()
@@ -3510,7 +3510,7 @@ final class PaiCoUITests: XCTestCase {
             screenshot("Skills personal menu " + suffix)
             app.buttons[zh ? "编辑" : "Edit"].tap()
             XCTAssertTrue(app.textFields["skiff-skill-name"].waitForExistence(timeout: 8))
-            XCTAssertEqual(app.textFields["skiff-skill-name"].value as? String, "skiff-design")
+            XCTAssertEqual(app.textFields["skiff-skill-name"].value as? String, "paico-design")
             screenshot("Skills personal editor " + suffix)
             app.buttons[zh ? "公开链接" : "Public link"].tap()
             let publicLink = app.textFields["skiff-skill-source"]
@@ -3538,7 +3538,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(plus.waitForExistence(timeout: 8))
             XCTAssertFalse(personal.exists)
             // Empty library recommends direct copy without re-opening the add sheet.
-            let directInstall = app.buttons["skiff-home-recommended-install-skiff-design"]
+            let directInstall = app.buttons["skiff-home-recommended-install-paico-design"]
             XCTAssertTrue(directInstall.waitForExistence(timeout: 8))
             directInstall.tap()
             XCTAssertTrue(personal.waitForExistence(timeout: 8))

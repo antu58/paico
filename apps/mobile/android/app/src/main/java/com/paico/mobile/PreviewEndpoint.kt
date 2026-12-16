@@ -119,7 +119,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private val mounts = mutableMapOf("bot-1" to mutableSetOf("skill-1"))
     private val content = mutableMapOf("skill-1" to "# Review\n" + t("检查边界、验证结果并汇报。", "Check scope, validate results and report."))
     private val recommended = listOf(
-        recommendation("skiff-design", t("派派协作设计规范", "PaiCo Design"),
+        recommendation("paico-design", t("派派协作设计规范", "PaiCo Design"),
             t("统一深浅主题、紧凑布局与跨端界面体验。", "Consistent themes, compact layouts and cross-platform UI craft."),
             listOf("references/DESIGN.md", "references/cross-platform-craft.md"), listOf("design"), listOf("设计", "UI", "通用")),
         recommendation("okf-generate", "OKF Generate",

@@ -230,6 +230,77 @@ func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 	})
 }
 
+func TestPaicoDesignSeedUpgrade(t *testing.T) {
+	ctx := context.Background()
+	createPrevious := func(a *app, fields input, files map[string][]byte) string {
+		key := id()
+		fields["slug"] = mustJSON(previousDesignSeedSlug)
+		var cleanup func()
+		tx(ctx, a.db, func(tr *sql.Tx) {
+			exec(ctx, tr, "INSERT INTO recommended_skill_seeds(slug) VALUES($1)", previousDesignSeedSlug)
+			cleanup = a.saveRecommended(ctx, tr, key, fields, files, "builtin_seed", previousDesignSeedSlug, true)
+		})
+		cleanup()
+		return key
+	}
+	t.Run("refresh stock package and keep personal copy", func(t *testing.T) {
+		a := platformTestApp(t)
+		const original = "# Original personal version"
+		key := createPrevious(a, input{"name": mustJSON("派派协作设计规范"), "content": mustJSON(original)}, nil)
+		const installPath = "/api/v1/recommended-skills/"
+		copyID := platformObject(t, callPlatform(t, a, "POST", installPath+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
+		// The previous release's stored fingerprint identifies the pristine catalog package.
+		const oldHash = "ef206c83e6fba367bd1abc33e1f9df80ec73fd09574f5000deda0a27a33698eb"
+		manifest := []protocol.SkillReference{
+			{Path: "references/DESIGN.md", Size: 24354, Hash: "30bd30e72c48a16e4bdbd010f2d1c85fab657c6fae3cc85389399aab10f9cb5f"},
+			{Path: "references/cross-platform-craft.md", Size: 14738, Hash: "f3d27e6e7537d5995a7335171774da9bc7fe4c88153e3f0b4f7a057f4d498449"},
+		}
+		exec(ctx, a.db, "UPDATE recommended_skills SET content_hash=$2,references_manifest=$3 WHERE id=$1", key, oldHash, string(mustJSON(manifest)))
+		a.initRecommendedSkills(ctx)
+		a.initRecommendedSkills(ctx)
+		body, files := loadRecommendedSeed(paicoDesignSeedSlug)
+		got := platformObject(t, callPlatform(t, a, "GET", installPath+key, "getRecommendedSkill", "", false, 200))
+		if got["slug"] != paicoDesignSeedSlug || got["content"] != body || got["content_hash"] != digest(body) || got["installed_skill_id"] != copyID || got["reference_count"] != float64(4) {
+			t.Fatal("upgrade did not refresh the existing catalog entry and retain its installed copy")
+		}
+		var packaged recommendedSkill
+		must(json.Unmarshal(mustJSON(got), &packaged))
+		stored := readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", key, "files"), packaged.References)
+		for name, want := range files {
+			if !bytes.Equal(stored[name], want) {
+				t.Errorf("reference differs after upgrade: %s", name)
+			}
+		}
+		copied := platformObject(t, callPlatform(t, a, "POST", installPath+key+"/install", "installRecommendedSkill", "", false, 200))
+		version := platformObject(t, callPlatform(t, a, "GET", "/api/v1/skills/"+copyID+"/versions/1", "getSkillVersion", "", false, 200))
+		if copied["id"] != copyID || version["content"] != original || version["source_ref"] != "recommended:"+previousDesignSeedSlug {
+			t.Fatal("upgrade changed the existing personal copy")
+		}
+	})
+	t.Run("keep administrator edits and disabled state", func(t *testing.T) {
+		a := platformTestApp(t)
+		key := createPrevious(a, input{"name": mustJSON("Custom design"), "description": mustJSON("Custom description"), "content": mustJSON("# Custom"), "enabled": mustJSON(false)}, map[string][]byte{"references/custom.md": []byte("Custom reference")})
+		a.initRecommendedSkills(ctx)
+		got := platformObject(t, callPlatform(t, a, "GET", "/api/v1/admin/recommended-skills/"+key, "", "", true, 200))
+		if got["slug"] != paicoDesignSeedSlug || got["name"] != "Custom design" || got["description"] != "Custom description" || got["content"] != "# Custom" || got["enabled"] != false || got["reference_count"] != float64(1) {
+			t.Fatal("upgrade changed the administrator's catalog edits")
+		}
+		ref := got["files"].([]any)[0].(map[string]any)
+		if ref["path"] != "references/custom.md" || ref["content"] != "Custom reference" {
+			t.Fatal("upgrade changed the administrator's reference")
+		}
+	})
+	t.Run("keep deleted seed absent", func(t *testing.T) {
+		a := platformTestApp(t)
+		exec(ctx, a.db, "INSERT INTO recommended_skill_seeds(slug) VALUES($1)", previousDesignSeedSlug)
+		a.initRecommendedSkills(ctx)
+		a.initRecommendedSkills(ctx)
+		if exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE slug=$1", paicoDesignSeedSlug) {
+			t.Fatal("upgrade restored an administrator-deleted seed")
+		}
+	})
+}
+
 func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	a := platformTestApp(t)
 	configureTestCLI(a)
@@ -287,7 +358,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	if len(recs) != seedCount {
 		t.Fatalf("seeds=%d want %d", len(recs), seedCount)
 	}
-	if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE slug='skiff-design' AND name='派派协作设计规范'") {
+	if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE slug='paico-design' AND name='派派协作设计规范'") {
 		t.Fatal("recommended design seed must use the PaiCo display name and retain its technical slug")
 	}
 	seedID := recs[0]["id"].(string)

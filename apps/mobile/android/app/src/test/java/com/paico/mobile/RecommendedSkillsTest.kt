@@ -18,11 +18,11 @@ class RecommendedSkillsTest {
         }
         val repository = Repository(fixture, "preview")
         val catalog = repository.recommendedSkills()
-        assertEquals(setOf("skiff-design", "okf-generate", "okf-consume", "okf-audit", "ui-auto-test", "flow-closure-audit"),
+        assertEquals(setOf("paico-design", "okf-generate", "okf-consume", "okf-audit", "ui-auto-test", "flow-closure-audit"),
             catalog.map { it.slug }.toSet())
         assertTrue(catalog.all { !it.installed && it.content == null })
-        val selected = catalog.single { it.slug == "skiff-design" }
-        assertTrue(selected.matches(" skiff-design "))
+        val selected = catalog.single { it.slug == "paico-design" }
+        assertTrue(selected.matches(" paico-design "))
         assertTrue(selected.matches("THEMES"))
         assertFalse(selected.matches("missing"))
         val detail = repository.recommendedSkill(selected.id)
@@ -33,7 +33,7 @@ class RecommendedSkillsTest {
         assertFalse(saved.builtin)
         assertEquals(selected.id, saved.recommendedSkillId)
         assertEquals(detail.references, saved.references)
-        assertEquals("recommended:skiff-design", saved.source_ref)
+        assertEquals("recommended:paico-design", saved.source_ref)
         val personal = repository.load().skills.single { it.id == saved.id }
         assertEquals(detail.content, personal.content)
         assertEquals(saved.id, repository.recommendedSkill(selected.id).installedSkillId)
@@ -58,7 +58,7 @@ class RecommendedSkillsTest {
     }
 
     @Test fun installedStateUsesImmutableIdOrServerFlagOnly() {
-        val recommendation = RecommendedSkill("rec-123", "skiff-design", "PaiCo Design")
+        val recommendation = RecommendedSkill("rec-123", "paico-design", "PaiCo Design")
         val unrelated = Skill("own", recommendation.name, source_ref = "recommended:${recommendation.slug}")
         assertFalse(recommendation.reconcile(listOf(unrelated)).installed)
         assertFalse(recommendation.copy(installedSkillId = unrelated.id).reconcile(listOf(unrelated)).installed)

@@ -6,7 +6,7 @@
 - Apple 全端 Bundle ID 默认 `com.paico.app`（iOS 单测 `.tests`、UI 测试 `.uitests`），Android 默认 `applicationId=com.paico.app`（隔离 UI 测试 `.uitest`、Instrumentation `.test`），FileProvider 使用 `${applicationId}.attachments`。iOS/iPadOS 通过 TestFlight/App Store 分发；macOS 通过 Developer ID 签名和公证分发，保留本机节点执行能力，不启用 App Sandbox。逻辑推送 `app_id="skiff"`、OIDC `/skiff/callback`、`skiff://` 深链不改；正式切新包推送在 `/operations/#push-panel` 安排切换窗口。
 - 以 `skiff.config.example.json` 为模板，网关、安装标识与部署地址只在忽略的 `skiff.local.json` 或构建参数中覆盖。iOS 用可选 `apps/mobile/ios/Config/Local.xcconfig`，额外反代用 `deploy/dev/nginx.extra.conf`。不得提交私有域名、内网地址、签名身份、Team 或凭据。
 
-## UI 极简与文案红线（搭配 skiff-design）
+## UI 极简与文案红线（搭配 `paico-design`）
 
 - 开发或评审 UI／UE 前先读根目录 [DESIGN.md](DESIGN.md)，复用各端 Design Tokens。界面只展示用户需要的状态、数据和操作。
 - 禁止将后台实现规则、路由优先级、权限限制或数据级联细节作为常驻灰色说明；禁止「即将支持 / Coming soon」空区块和开发者内部状态枚举的堆叠。

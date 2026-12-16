@@ -2,6 +2,8 @@
 
 这份规范适用于 Web、Electron、iOS／iPadOS 和 Android。开发、设计评审和 AI 协作先查这里，按语义复用主题令牌（Design Tokens）。同一语义在各端保持同一视觉层级，尺寸使用平台对应的 CSS px、pt 或 dp。
 
+平台推荐技能 [`paico-design`](skills/recommended-seeds/paico-design/SKILL.md) 提供跨端设计参考。在本仓库实现和评审时，以这份规范为准。
+
 ## 颜色预算 · Color budget
 
 - 约 90% 的可见面积使用黑、白和中性灰。品牌色点睛控制在 10% 以内，界面通过明度、字重和留白组织层级。

@@ -24,7 +24,7 @@ class SkillDetailUiTest {
         val preview = PreviewEndpoint(false)
         val installed = runBlocking {
             val repository = Repository(preview, "preview")
-            val copy = repository.installRecommendedSkill("skiff-design")
+            val copy = repository.installRecommendedSkill("paico-design")
             val original = repository.load().skills.single { it.id == copy.id }
             repository.saveSkill(original.copy(content = """# 阅读指南
 

@@ -207,7 +207,7 @@ it("separates the six recommendations from the personal library and migrates old
   expect((await api.load()).skills).toHaveLength(2);
   expect((await api.load()).bots[0].skill_ids).toEqual(["skill-review","skill-docs"]);
   const list=await api.listRecommendedSkills();
-  expect(list.map(s=>s.slug)).toEqual(["skiff-design","okf-generate","okf-consume","okf-audit","ui-auto-test","flow-closure-audit"]);
+  expect(list.map(s=>s.slug)).toEqual(["paico-design","okf-generate","okf-consume","okf-audit","ui-auto-test","flow-closure-audit"]);
   expect(list.every(s=>!s.installed && s.content===undefined)).toBe(true);
   const id=list[0].id, detail=await api.getRecommendedSkill(id);
   expect(detail.references).toHaveLength(2);

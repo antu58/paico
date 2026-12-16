@@ -197,7 +197,7 @@ it("filters internal skills and bindings; calls the recommended catalog, detail 
   const mem=new Map([["skiff.auth.session",JSON.stringify({token:"fixture-skills",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const references=[{path:"references/layout.md",size:21,content_hash:"fixture"}];
-  const rec={id:"catalog id",slug:"skiff-design",name:"skiff-design",description:"Design",scope:"both",tags:["UI"],recommended_roles:["design"],content_hash:"fixture",reference_count:1,installed:false};
+  const rec={id:"catalog id",slug:"paico-design",name:"paico-design",description:"Design",scope:"both",tags:["UI"],recommended_roles:["design"],content_hash:"fixture",reference_count:1,installed:false};
   const personal={id:"personal",name:rec.name,recommended_skill_id:null as string|null,description:"",version:1,source_type:"manual",source_ref:"",content:"# Personal"};
   const copy={...personal,id:"copied",name:rec.name,recommended_skill_id:rec.id,content:"# Design",reference_count:1,references};
   const snapshot={bots:[{id:"member",name:"Member",skill_ids:["personal","hidden","not-returned"]}],skills:[personal,{...personal,id:"hidden",name:"project-bootstrap",builtin:true}],projects:[],groups:[],items:[],nodes:[],workers:[],connectors:[],sessions:[]};
@@ -225,7 +225,7 @@ it("filters internal skills and bindings; calls the recommended catalog, detail 
   expect(loaded.bots[0].skill_ids).toEqual(["personal"]);
   expect(await api.listRecommendedSkills()).toEqual([rec]);
   expect(await api.getRecommendedSkill(rec.id)).toMatchObject({content:"# Design",references});
-  expect(await api.installRecommendedSkill(rec.id)).toMatchObject({skill_id:"copied",recommended_skill_id:rec.id,name:"skiff-design",version:"1",content:"# Design",reference_count:1,references});
+  expect(await api.installRecommendedSkill(rec.id)).toMatchObject({skill_id:"copied",recommended_skill_id:rec.id,name:"paico-design",version:"1",content:"# Design",reference_count:1,references});
   expect((await api.load()).skills[1]).toMatchObject({skill_id:"copied",recommended_skill_id:rec.id,references});
   expect(calls).toEqual(["GET /api/v1/recommended-skills","GET /api/v1/recommended-skills/catalog%20id","POST /api/v1/recommended-skills/catalog%20id/install"]);
 });

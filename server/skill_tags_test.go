@@ -21,7 +21,7 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 	ctx := context.Background()
 	a.initRecommendedSkills(ctx)
 	defaults := map[string][]string{
-		"skiff-design":       {"设计", "UI", "通用"},
+		"paico-design":       {"设计", "UI", "通用"},
 		"okf-generate":       {"文档", "开发", "通用"},
 		"okf-consume":        {"文档", "通用"},
 		"okf-audit":          {"文档", "审查", "开发"},
@@ -41,7 +41,7 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 	}
 	user := a.initUser(ctx, "platform-owner")
 	copies := map[string]string{}
-	for _, slug := range []string{"skiff-design", "okf-generate", "okf-audit", "ui-auto-test"} {
+	for _, slug := range []string{"paico-design", "okf-generate", "okf-audit", "ui-auto-test"} {
 		got := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+ids[slug]+"/install", "installRecommendedSkill", "", false, 201))
 		copies[slug] = got["id"].(string)
 	}
@@ -54,8 +54,8 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 		}
 	}
 	reset := func() {
-		exec(ctx, a.db, "UPDATE recommended_skills SET tags='{}' WHERE id=$1", ids["skiff-design"])
-		exec(ctx, a.db, "UPDATE skills SET tags='{}' WHERE id=$1", copies["skiff-design"])
+		exec(ctx, a.db, "UPDATE recommended_skills SET tags='{}' WHERE id=$1", ids["paico-design"])
+		exec(ctx, a.db, "UPDATE skills SET tags='{}' WHERE id=$1", copies["paico-design"])
 		exec(ctx, a.db, "UPDATE recommended_skills SET tags=ARRAY['自定义'] WHERE id IN ($1,$2)", ids["okf-generate"], ids["okf-audit"])
 		exec(ctx, a.db, "UPDATE skills SET tags=ARRAY['我的标签'] WHERE id=$1", copies["okf-generate"])
 		exec(ctx, a.db, "UPDATE skills SET tags='{}' WHERE id=$1", copies["okf-audit"])
@@ -65,8 +65,8 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 	verify := func() {
 		const recQuery = "SELECT tags FROM recommended_skills WHERE id=$1"
 		const copyQuery = "SELECT tags FROM skills WHERE id=$1"
-		assertTags(recQuery, ids["skiff-design"], defaults["skiff-design"])
-		assertTags(copyQuery, copies["skiff-design"], defaults["skiff-design"])
+		assertTags(recQuery, ids["paico-design"], defaults["paico-design"])
+		assertTags(copyQuery, copies["paico-design"], defaults["paico-design"])
 		assertTags(recQuery, ids["okf-generate"], []string{"自定义"})
 		assertTags(copyQuery, copies["okf-generate"], []string{"我的标签"})
 		assertTags(recQuery, ids["okf-audit"], []string{"自定义"})
@@ -108,12 +108,12 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 		want  []string
 	}{
 		{"自动化", []string{"ui-auto-test"}},
-		{"UI", []string{"skiff-design", "ui-auto-test"}},
-		{"ui", []string{"skiff-design", "ui-auto-test"}},
+		{"UI", []string{"paico-design", "ui-auto-test"}},
+		{"ui", []string{"paico-design", "ui-auto-test"}},
 		{"文档", []string{"okf-audit", "okf-consume", "okf-generate"}},
-		{"通用", []string{"flow-closure-audit", "okf-consume", "okf-generate", "skiff-design"}},
+		{"通用", []string{"flow-closure-audit", "okf-consume", "okf-generate", "paico-design"}},
 		{"视频", []string{"video-shotcraft"}},
-		{"设计", []string{"skiff-design", "video-shotcraft"}},
+		{"设计", []string{"paico-design", "video-shotcraft"}},
 		{"not-found", []string{}},
 	} {
 		path := "/api/v1/recommended-skills?query=" + url.QueryEscape(test.query)

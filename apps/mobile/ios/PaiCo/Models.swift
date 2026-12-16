@@ -280,7 +280,7 @@ struct RecommendedSkill: Codable, Identifiable, Equatable {
     static func preview(chinese: Bool) -> [Self] {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         let entries: [(String, String, String, [String])] = [
-            ("skiff-design", t("派派协作设计规范", "PaiCo design system"), t("设计清晰、紧凑的跨端界面。", "Design clear, compact interfaces across platforms."), ["界面", "设计"]),
+            ("paico-design", t("派派协作设计规范", "PaiCo design system"), t("设计清晰、紧凑的跨端界面。", "Design clear, compact interfaces across platforms."), ["界面", "设计"]),
             ("okf-generate", t("知识文档生成", "Knowledge documentation"), t("创建并维护结构化知识文档。", "Create and maintain structured knowledge documents."), ["文档", "知识库"]),
             ("okf-consume", t("知识文档检索", "Knowledge retrieval"), t("查阅知识文档并核对来源。", "Search knowledge documents and verify sources."), ["知识库", "检索"]),
             ("okf-audit", t("知识文档审计", "Documentation audit"), t("核对知识文档与代码的一致性。", "Check documentation against the implementation."), ["文档", "审查"]),

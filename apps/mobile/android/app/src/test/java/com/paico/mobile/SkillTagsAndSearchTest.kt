@@ -63,7 +63,7 @@ class SkillTagsAndSearchTest {
 
     @Test fun defaultTagsAndInstalledCopiesMatchServerSeeds() = runBlocking {
         val expected = mapOf(
-            "skiff-design" to listOf("设计", "UI", "通用"),
+            "paico-design" to listOf("设计", "UI", "通用"),
             "okf-generate" to listOf("文档", "开发", "通用"),
             "okf-consume" to listOf("文档", "通用"),
             "okf-audit" to listOf("文档", "审查", "开发"),
@@ -85,7 +85,7 @@ class SkillTagsAndSearchTest {
 
     @Test fun installedReferenceContentIsReadOnlyAndLimitedToManifest() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
-        val installed = repo.installRecommendedSkill("skiff-design")
+        val installed = repo.installRecommendedSkill("paico-design")
         val path = installed.references.first().path
         val content = repo.skillReferenceContent(installed.id, path)
         assertEquals(path, content.path)

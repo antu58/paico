@@ -589,7 +589,7 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 		slug, name, description, role string
 		tags                          []string
 	}{
-		{"skiff-design", "派派协作设计规范", "跨平台界面设计规范", "design", []string{"设计", "UI", "通用"}},
+		{paicoDesignSeedSlug, "派派协作设计规范", "面向 Web、Electron、iOS／iPadOS 和 Android 的跨端界面设计规范", "design", []string{"设计", "UI", "通用"}},
 		{"okf-generate", "OKF 文档生成", "生成与维护 OKF 知识文档", "developer", []string{"文档", "开发", "通用"}},
 		{"okf-consume", "OKF 文档消费", "查询与理解 OKF 知识文档", "general", []string{"文档", "通用"}},
 		{"okf-audit", "OKF 文档审查", "检查文档质量与代码一致性", "developer", []string{"文档", "审查", "开发"}},
@@ -606,42 +606,17 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 			must(err)
 			n, err := res.RowsAffected()
 			must(err)
-			if n == 0 || exists(ctx, t, "SELECT 1 FROM recommended_skills WHERE slug=$1", seed.slug) {
+			skipImport := n == 0 || exists(ctx, t, "SELECT 1 FROM recommended_skills WHERE slug=$1", seed.slug)
+			if !skipImport && seed.slug == paicoDesignSeedSlug && exists(ctx, t, "SELECT 1 FROM recommended_skill_seeds WHERE slug=$1", previousDesignSeedSlug) {
+				cleanup = a.upgradeDesignSeed(ctx, t, seed.description)
+				skipImport = true
+			}
+			if skipImport {
 				exec(ctx, t, "UPDATE recommended_skills SET tags=$2,updated_at=now() WHERE source_type='builtin_seed' AND slug=$1 AND COALESCE(array_length(tags,1),0)=0", seed.slug, pq.Array(seed.tags))
 				return
 			}
-			dir := filepath.Join(env("SKIFF_SKILLS_DIR", "skills"), "recommended-seeds", seed.slug)
-			if _, err := os.Stat(dir); os.IsNotExist(err) {
-				dir = filepath.Join("..", dir)
-			}
-			body, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-			must(err)
-			files := map[string][]byte{}
-			for _, sub := range []string{"references", "scripts"} {
-				if _, err := os.Stat(filepath.Join(dir, sub)); os.IsNotExist(err) {
-					continue
-				}
-				must(filepath.WalkDir(filepath.Join(dir, sub), func(p string, d fs.DirEntry, e error) error {
-					if e != nil {
-						return e
-					}
-					if d.IsDir() {
-						return nil
-					}
-					require(d.Type().IsRegular(), 500, "invalid packaged skill file")
-					rel, e := filepath.Rel(dir, p)
-					if e != nil {
-						return e
-					}
-					b, e := os.ReadFile(p)
-					if e != nil {
-						return e
-					}
-					files[filepath.ToSlash(rel)] = b
-					return nil
-				}))
-			}
-			i := input{"slug": mustJSON(seed.slug), "name": mustJSON(seed.name), "description": mustJSON(seed.description), "content": mustJSON(string(body)), "recommended_roles": mustJSON([]string{seed.role}), "tags": mustJSON(seed.tags), "sort_order": mustJSON((idx + 1) * 10)}
+			body, files := loadRecommendedSeed(seed.slug)
+			i := input{"slug": mustJSON(seed.slug), "name": mustJSON(seed.name), "description": mustJSON(seed.description), "content": mustJSON(body), "recommended_roles": mustJSON([]string{seed.role}), "tags": mustJSON(seed.tags), "sort_order": mustJSON((idx + 1) * 10)}
 			cleanup = a.saveRecommended(ctx, t, id(), i, files, "builtin_seed", seed.slug, true)
 		})
 		if cleanup != nil {
