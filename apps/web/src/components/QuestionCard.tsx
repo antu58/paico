@@ -1,3 +1,5 @@
+import { Check, GitBranch } from "lucide-react";
+import { DecisionOption } from "./WorkerDecisionQuestion";
 import { memberDisplayName } from "../api/memberNames";
 import { useState } from "react";
 import {
@@ -176,72 +178,53 @@ export function GroupDialog({lang="zh",state,close,submit}: {lang?:"zh"|"en";sta
  <Field label={zh?"描述（可选）":"Description (optional)"}><textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></Field>
  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={busy||(mode==="merge"?!ids.length:!name.trim())}>{zh?"创建":"Create"}</button></DialogActions></Modal>;
 }
-export function ItemQuestion({
-  card,
-  lang = "zh",
-  submit,
-}: {
-  lang?: "zh" | "en";
-  card: Card;
-  submit: (decision: string) => Promise<boolean>;
+export function ItemQuestion({title, description, fields, status, resolution, source, lang, submit}: {
+  title:string; description:string; fields:QuestionField[]; status:string; resolution?:string;
+  source?:string; lang:"zh"|"en"; submit:(decision:string, cancel:boolean)=>Promise<boolean>;
 }) {
-  const [answers, setAnswers] = useState<Record<string, string[]>>(
-      Object.fromEntries((card.fields || []).map((f) => [f.id, f.default || []])),
-    ),
-    [custom, setCustom] = useState<Record<string, string>>({}),
-    [busy, setBusy] = useState(false);
-  return (
-    <div className="question-card">
-      <h3>{card.title}</h3>
-      <p>{card.description}</p>
-      {(card.fields || []).map((f) => (
-        <QuestionOptions
-          key={f.id}
-          field={f}
-          lang={lang}
-          selected={answers[f.id] || []}
-          setSelected={(v) => setAnswers((a) => ({ ...a, [f.id]: v }))}
-          custom={custom[f.id] || ""}
-          setCustom={(v) => setCustom((c) => ({ ...c, [f.id]: v }))}
-        />
-      ))}
-      <button
-        className="primary"
-        disabled={
-          busy ||
-          !(card.fields || []).some(
-            (f) => answers[f.id]?.length || custom[f.id]?.trim(),
-          )
-        }
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await submit(
-              (card.fields || [])
-                .map(
-                  (f) =>
-                    f.label +
-                    "：" +
-                    [
-                      ...(answers[f.id] || []).map(
-                        (id) => f.options.find((o) => o.id === id)?.label || id,
-                      ),
-                      custom[f.id],
-                    ]
-                      .filter(Boolean)
-                      .join("、"),
-                )
-                .join("\n"),
-            );
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {lang==="zh"?"确认":"Confirm"}
-      </button>
-    </div>
-  );
+  const [answers,setAnswers] = useState<Record<string,string[]>>(
+    () => Object.fromEntries(fields.map(f=>[f.id,f.default ?? []])));
+  const [note,setNote] = useState("");
+  const [busy,setBusy] = useState(false);
+  const zh = lang==="zh", active = status==="needs-you", done = status==="completed";
+  const text = fields.flatMap(f=>{
+    const labels = answers[f.id]?.map(id=>f.options.find(o=>o.id===id)?.label).filter(Boolean);
+    return labels?.length ? [(f.label ? f.label+(zh?"：":": ") : "")+labels.join(zh?"、":", ")] : [];
+  }).concat(note.trim()).filter(Boolean).join("\n");
+  async function send(cancel:boolean) {
+    if (busy || !active) return;
+    setBusy(true);
+    try { await submit(cancel?"":text,cancel); } finally { setBusy(false); }
+  }
+  const placeholder=zh?"补充说明，或直接输入你的决定（可选）…":"Add a note or enter your own decision…";
+  return <div className="question-card worker-decision-card">
+    <header className="worker-decision-header">
+      <span className={"worker-decision-badge"+(done?" completed":"")}>
+        {done?<Check size={15}/>:<GitBranch size={15}/>}
+        {done?(zh?"已完成决策":"Decision submitted"):active?(zh?"需要决策":"Decision needed"):(zh?"已取消":"Canceled")}
+      </span>
+      <span className="worker-decision-node">{source}</span>
+    </header>
+    <div className="worker-decision-body"><h3>{title}</h3><p>{active?description:resolution}</p></div>
+    {active && <>
+      {fields.map(f=><div className="decision-field" key={f.id}>
+        {f.label && <strong>{f.label}</strong>}
+        {f.options.map((o,index)=>{
+          const selected=answers[f.id]?.includes(o.id) ?? false;
+          return <DecisionOption key={o.id} index={index} label={o.label} zh={zh}
+            description={o.reason} recommended={o.recommended} selected={selected} disabled={busy || o.online===false}
+            toggle={()=>setAnswers(old=>({...old,[f.id]:selected?old[f.id].filter(id=>id!==o.id):
+              f.mode==="multiple"?[...(old[f.id]??[]),o.id]:[o.id]}))}/>;
+        })}
+      </div>)}
+      <input className="worker-decision-note" aria-label={placeholder} placeholder={placeholder} value={note}
+        disabled={busy} onChange={event=>setNote(event.target.value)}/>
+      <div className="worker-decision-actions">
+        <button type="button" className="worker-decision-cancel" disabled={busy} onClick={()=>void send(true)}>{zh?"取消任务":"Cancel task"}</button>
+        <button type="button" className="primary" disabled={!text || busy} onClick={()=>void send(false)}>{zh?"确认提交":"Confirm"}</button>
+      </div>
+    </>}
+  </div>;
 }
 
 export function ProjectRelationQuestion({card,disabled,lang="zh",submit}:{card:Card;disabled:boolean;lang?:"zh"|"en";submit:(id:string,choice:RelationChoice)=>Promise<boolean>}) {

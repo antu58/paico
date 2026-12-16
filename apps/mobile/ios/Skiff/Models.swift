@@ -1054,8 +1054,11 @@ struct RelationProposal: Codable, Equatable {
     var name: String?; var description: String?; var context_note: String?; var relation_description: String
 }
 struct WorkerDecision: Codable, Equatable {
+    struct Answer: Codable, Equatable { var option_label: String; var custom_input: String }
+    var answer: Answer? = nil
     struct Option: Codable, Identifiable, Equatable {
         var id: String; var label: String; var style: String? = nil
+        var description: String? = nil; var recommended: Bool? = nil
 
         // Match the worker-decision cancellation contract, not the localized label.
         var isCancellation: Bool {
@@ -1184,6 +1187,8 @@ struct ExecutionRoute: Codable, Equatable {
     var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
 }
 struct Item: Codable, Identifiable, Equatable {
+    var question_card: QuestionCard? = nil
+    var options: [String]? = nil
     var id = UUID().uuidString
     var title = ""
     var description = ""

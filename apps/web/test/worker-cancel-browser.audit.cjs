@@ -85,7 +85,7 @@ async function run() {
         await checkBounds(running);
         await screenshot("cards");
         await page.locator(".running-bookmark").click();
-        const popover=page.locator(".running-sessions-popover");
+        const popover=page.locator(".runtime-panel");
         const rows=popover.locator(".running-worker-row");
         await rows.nth(1).waitFor();
         assert.equal(await rows.count(),2);
@@ -93,14 +93,14 @@ async function run() {
         await checkBounds(rows.nth(0));
         await checkBounds(rows.nth(1));
         await screenshot("bookmark");
-        const stops=rows.getByRole("button",{name:t("停止","Stop"),exact:true});
+        const stops=rows.getByRole("button",{name:t("停止设备任务","Stop device task"),exact:true});
         assert.equal(await stops.count(),2);
         await checkBounds(stops.first());
         if(mobile) assert.ok((await stops.first().boundingBox()).height>=44);
         await stops.first().click();
-        await popover.waitFor({state:"detached"});
+        await rows.nth(1).waitFor({state:"detached"});
         await cards.filter({hasText:t("已取消","Canceled")}).waitFor();
-        await page.locator(".session-runtime").getByRole("button",{name:t("停止","Stop"),exact:true}).click();
+        await page.locator(".session-runtime").getByRole("button",{name:t("停止设备任务","Stop device task"),exact:true}).click();
         await page.locator(".session-runtime").waitFor({state:"detached"});
         assert.equal(await page.locator(".worker-card .worker-cancel").count(),0);
         assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-preview-decision");

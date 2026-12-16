@@ -24,7 +24,10 @@ async function seed(page, lang, theme, mode) {
 }
 
 async function projects(page, lang) {
-  await page.getByRole("navigation").getByRole("button", {
+  const mobile = page.locator(".mobile-nav");
+  const phone = await mobile.isVisible();
+  if (phone) await mobile.getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
+  await page.locator(phone?".profile-page":".rail").getByRole("button", {
     name: lang === "zh" ? "项目" : "Projects", exact: true,
   }).click();
   await page.locator(".projects-grid").waitFor();
@@ -45,24 +48,21 @@ async function inside(page, locator) {
 }
 
 async function checkPills(page, count) {
-  const pills = page.locator(".activity-bookmarks > button");
+  const tabs = page.locator(".runtime-tabs button");
   const composer = await frame(page.locator(".composer"));
-  assert.equal(await pills.count(), count);
-  const bounds = [];
-  for (const pill of await pills.all()) {
-    bounds.push(await inside(page, pill));
-    const style = await pill.evaluate(el => {
+  const panel = await inside(page,page.locator(".runtime-panel"));
+  assert.equal(panel.width,composer.width);
+  assert.equal(panel.x,composer.x);
+  assert.equal(await page.locator(".attention-bookmark").count(),count - 1);
+  assert.ok(await tabs.count() > 0);
+  for (const tab of await tabs.all()) {
+    await inside(page, tab);
+    const style = await tab.evaluate(el => {
       const s = getComputedStyle(el);
-      return { radius: parseFloat(s.borderBottomLeftRadius), edge: parseFloat(s.borderBottomWidth), shadow: s.boxShadow };
+      return [s.borderBottomLeftRadius, s.borderBottomWidth, s.boxShadow, s.backgroundColor];
     });
-    assert.ok(style.radius >= bounds.at(-1).height / 2, "Rounded lower corners");
-    assert.ok(style.edge === 0 && style.shadow === "none", "Pills use a semantic fill without a border or shadow");
-  }
-  const first = bounds[0], last = bounds.at(-1);
-  assert.ok(Math.abs((first.x + last.right) - (composer.x + composer.right)) <= 3, "Pills centered over the composer");
-  assert.ok(composer.y - first.bottom >= 6 && composer.y - first.bottom <= 12, "Clearance above composer");
-  if (count === 2) {
-    assert.ok(last.x - first.right >= 4 && Math.abs(first.y - last.y) <= 1, "Pills sit side by side");
+    assert.deepEqual(style.slice(0,3),["7px","0px","none"]);
+    assert.notEqual(style[3],"rgba(0, 0, 0, 0)");
   }
 }
 
@@ -117,21 +117,23 @@ async function flow(page, platform, lang, theme, width) {
     const collaboration = page.locator('[data-message-id="release-collaboration"]');
     const forward = page.locator('[data-message-id="release-forward"]');
     for (const message of [collaboration, forward]) {
-      assert.equal(await message.getAttribute("data-message-status"), "queued");
+      assert.equal(await message.evaluate(el=>el.classList.contains("queued-turn")),true);
       assert.ok((await message.locator(".message-source").innerText()).trim().length > 0);
     }
     assert.equal(await collaboration.getByRole("button").count(), 0);
     assert.equal(await collaboration.locator(".message-source").innerText(), lang === "zh" ? "来自 项目经理" : "From Project lead");
     assert.equal(await forward.locator(".message-source").innerText(), lang === "zh" ? "来自飞书" : "From Feishu");
-    assert.equal(await forward.getByRole("button", { name: lang === "zh" ? "立即发送" : "Send now", exact: true }).count(), 1);
-    assert.equal(await forward.getByRole("button", { name: lang === "zh" ? "取消" : "Cancel", exact: true }).count(), 1);
+    assert.equal(await forward.getByRole("button", { name: lang === "zh" ? "引导" : "Steer", exact: true }).count(), 1);
+    assert.equal(await forward.getByRole("button", { name: lang === "zh" ? "取消排队" : "Cancel queued message", exact: true }).count(), 1);
     await forward.scrollIntoViewIfNeeded();
     await inside(page, collaboration.locator(".message-source"));
     await inside(page, forward.locator(".message-source"));
     await checkPills(page, 2);
     await capture("conversation-dual");
     await checkPopup(page, ".attention-bookmark", ".attention-popover", () => capture("needs-you"));
-    await checkPopup(page, ".running-bookmark", ".running-sessions-popover", () => capture("running"));
+    await page.locator(".runtime-tabs [data-kind=device]").click();
+    await page.locator(".runtime-panel .runtime-stop").first().waitFor();
+    await capture("running");
     await seed(page, lang, theme, "single");
     await projects(page, lang);
     await card.locator(".project-card-open").click();
@@ -139,7 +141,7 @@ async function flow(page, platform, lang, theme, width) {
     await page.locator(target).waitFor();
     await checkPills(page, 1);
     await capture("conversation-single");
-    const running = page.locator(".running-bookmark");
+    const running = page.locator(".runtime-tabs [data-kind=reply]");
     const pillColors = () => running.evaluate(el => {
       const style = getComputedStyle(el);
       return [style.backgroundColor, style.color];
@@ -148,9 +150,9 @@ async function flow(page, platform, lang, theme, width) {
     await page.locator(".composer textarea").focus();
     assert.deepEqual(await pillColors(), unfocused, "Composer focus preserves the independent pill colors");
     await checkPills(page, 1);
-    await forward.getByRole("button", { name: lang === "zh" ? "取消" : "Cancel", exact: true }).click();
+    await forward.getByRole("button", { name: lang === "zh" ? "取消排队" : "Cancel queued message", exact: true }).click();
     await forward.waitFor({ state: "detached" });
-    assert.equal(await collaboration.getAttribute("data-message-status"), "queued");
+    assert.equal(await collaboration.evaluate(el=>el.classList.contains("queued-turn")),true);
     assert.deepEqual(errors, []);
     console.log(platform, theme, lang, width, "PASS");
   } finally {

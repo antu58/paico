@@ -636,7 +636,7 @@ extension PreviewRepository {
             let reply = scene == "reply" || scene == "multi"
             if reply { request.turn_id = id; chat.active_turn_id = id }
             chat.messages = [request]
-            if scene == "reply" {
+            if reply {
                 var queued = ChatMessage(id: "next", user: true, content: "再加上下一周的安排。")
                 queued.status = "queued"
                 chat.messages.append(queued)
@@ -805,12 +805,12 @@ extension PreviewRepository {
                   node_id: "preview-mac", node_name: state.workspace.nodes.first { $0.id == "preview-mac" }?.displayName,
                   title: p.text("选择报告格式", "Choose the report format"),
                   summary: p.text("你希望将本次分析整理为哪种格式？", "Which format should be used for this analysis?"),
-                  options: [.init(id: "markdown", label: "Markdown", style: "primary"),
-                            .init(id: "pdf", label: "PDF", style: "secondary")])
+                  options: [.init(id: "markdown", label: p.text("生成一份适合团队阅读的完整报告，按优先级列出每项进展和下周计划", "Create a full report with priorities and next steps"), style: "primary", recommended: true),
+                            .init(id: "pdf", label: "PDF", style: "secondary")], allow_custom_input: true)
         ]
         for decision in decisions {
             let sessionID = decision.question_id
-            var conversation = Conversation(id: sessionID, botID: bot.id, title: decision.title, needsYou: true)
+            var conversation = Conversation(id: sessionID, botID: bot.id, title: decision.title, needsYou: true, lastMessageAt: Conversation.now())
             var message = ChatMessage(id: sessionID + "-message", user: false, content: "")
             message.question_card = .init(kind: "worker-decision", title: decision.title, name: "", description: decision.summary,
                                           fields: [], selections: nil, worker_decision: decision)

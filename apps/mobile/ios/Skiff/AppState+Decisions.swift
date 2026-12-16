@@ -181,16 +181,17 @@ extension AppState {
                   let message = conversations[c].pendingWorkerDecisions.first(where: { $0.id == messageID }),
                   let current = message.workerDecision,
                   current == decision, !current.worker_id.isEmpty, !current.question_id.isEmpty else { throw SkiffError.http(409, "WORKER_DECISION_EXPIRED") }
-            guard let chosen = current.optionsIncludingCancellation(cancelLabel: preferences.text("取消任务", "Cancel task"))
-                .first(where: { $0.id == optionID }) else { throw SkiffError.invalidInput }
+            let chosen = current.optionsIncludingCancellation(cancelLabel: preferences.text("取消任务", "Cancel task"))
+                .first(where: { $0.id == optionID })
+            guard chosen != nil || (optionID.isEmpty && current.kind == "decision" && current.allow_custom_input == true && !customInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else { throw SkiffError.invalidInput }
             var fields = ["worker_id": current.worker_id, "question_id": current.question_id, "option_id": optionID]
             let input = current.allow_custom_input == true ? customInput.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             if !input.isEmpty { fields["custom_input"] = input }
             let payload = try message.decisionFields(fields)
             let account = session
-            try await endpoint.answerWorker(self, sessionID: sessionID, fields: payload, canceled: chosen.isCancellation, input: input)
+            try await endpoint.answerWorker(self, sessionID: sessionID, fields: payload, canceled: chosen?.isCancellation == true, input: input)
             guard session == account, let task = message.decisionTaskID else { return }
-            settleDecision(sessionID: sessionID, task: task, activity: messageID, status: chosen.isCancellation ? "canceled" : "confirmed")
+            settleDecision(sessionID: sessionID, task: task, activity: messageID, status: chosen?.isCancellation == true ? "canceled" : "confirmed")
             try await reload()
         }
     }

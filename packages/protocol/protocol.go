@@ -173,9 +173,11 @@ func ValidSkillReferencePath(p string) bool {
 }
 
 type WorkerOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Style string `json:"style,omitempty"`
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Style       string `json:"style,omitempty"`
+	Description string `json:"description,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
 }
 type WorkerQuestionPayload struct {
 	SessionRef       string         `json:"session_ref,omitempty"`

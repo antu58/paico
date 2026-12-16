@@ -45,10 +45,6 @@ class ChatQueueUiTest {
             send.assertIsEnabled().performClick()
         }
         fun messageId(text: String) = session().messages.single { it.role == "user" && it.text == text }.id
-        fun scrollToUser(id: String) {
-            val client = session().messages.single { it.id == id }.clientMessageId
-            history.performScrollToKey(if (client.isNullOrBlank()) id else "intent:$client")
-        }
         val first = t("请整理这份设计方案", "Review this design")
         val canceled = t("这条先取消", "Cancel this message")
         val jump = t("先给出简短结论", "Start with a short conclusion")
@@ -65,7 +61,7 @@ class ChatQueueUiTest {
         assertEquals("running", session().status)
         assertNull(session().activeTurnId)
         stop.assertDoesNotExist()
-        compose.onNodeWithTag("running-bookmark").assertIsDisplayed()
+        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
         submit(first)
         compose.waitUntil(10_000) { session().activeTurnId != null }
         val firstTurn = requireNotNull(session().activeTurnId)
@@ -75,7 +71,7 @@ class ChatQueueUiTest {
         interrupt.assertDoesNotExist()
         compose.onNodeWithContentDescription(t("添加附件", "Add attachments")).assertIsEnabled()
         shot("generating")
-        send.performClick()
+        compose.onNodeWithTag("composer-queue").performClick()
         compose.waitUntil(10_000) { session().messages.any { it.text == canceled && it.status == "queued" } }
         // Simulate another device adding two drafts while generation continues.
         // Remove one through the real composer, send the other with the queue item.
@@ -90,21 +86,22 @@ class ChatQueueUiTest {
         compose.onNodeWithContentDescription(t("移除附件 discard.txt", "Remove attachment discard.txt"))
             .assertIsEnabled().performClick()
         compose.waitUntil(10_000) { model.drafts("s-3").size == 1 }
-        submit(jump)
+        input.performTextInput(jump)
+        compose.onNodeWithTag("composer-queue").performClick()
         compose.waitUntil(10_000) { session().messages.any { it.text == jump && it.status == "queued" } }
         val canceledId = messageId(canceled)
         val jumpId = messageId(jump)
         assertEquals("brief.txt", session().messages.single { it.id == jumpId }.attachments.single().filename)
         assertTrue(model.drafts("s-3").isEmpty())
-        scrollToUser(jumpId)
-        compose.onNodeWithTag("queue-send-now-$jumpId").assertIsDisplayed().assertTextEquals(t("立即发送", "Send now"))
-        compose.onNodeWithTag("queue-cancel-$jumpId").assertIsDisplayed().assertTextEquals(t("取消", "Cancel"))
+        compose.onNodeWithTag("message-$jumpId").assertDoesNotExist()
+        compose.onNodeWithTag("queue-send-now-$jumpId").assertIsDisplayed().assertTextEquals(t("引导", "Steer"))
+        compose.onNodeWithTag("queue-cancel-$jumpId").assertIsDisplayed().assertContentDescriptionEquals(t("取消排队", "Cancel queued message"))
         shot("queued")
 
-        scrollToUser(canceledId)
+        compose.onNodeWithTag("message-$canceledId").assertDoesNotExist()
         compose.onNodeWithTag("queue-cancel-$canceledId").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { session().messages.none { it.id == canceledId } }
-        scrollToUser(jumpId)
+        compose.onNodeWithTag("message-$jumpId").assertDoesNotExist()
         compose.onNodeWithTag("queue-send-now-$jumpId").performClick()
         compose.waitUntil(10_000) {
             session().activeTurnId != null && session().activeTurnId != firstTurn &&
@@ -118,24 +115,20 @@ class ChatQueueUiTest {
         val secondTurn = requireNotNull(session().activeTurnId)
         input.performTextInput(direct)
         send.assertIsEnabled().performClick()
-        compose.waitUntil(10_000) { session().messages.any { it.text == direct && it.status == "queued" } }
-        val directId = messageId(direct)
-        scrollToUser(directId)
-        compose.onNodeWithTag("queue-send-now-$directId").performClick()
         compose.waitUntil(10_000) { session().activeTurnId != null && session().activeTurnId != secondTurn &&
             session().messages.any { it.text == direct && it.status == "sending" } }
         val active = requireNotNull(session().activeTurnId)
-        compose.onNodeWithTag("running-bookmark").performClick()
+        shot("steered")
         compose.onNodeWithTag("stop-$active").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { session().activeTurnId == null &&
             session().messages.count { it.interrupted } == 3 }
         stop.assertDoesNotExist()
-        androidx.test.espresso.Espresso.pressBack()
+
         val stopped = session().messages.last { it.interrupted }
         assertTrue(stopped.text.isNotBlank())
         history.performScrollToKey(stopped.id)
         compose.onNodeWithTag("stopped-${stopped.id}").assertIsDisplayed()
-        compose.onNodeWithTag("running-bookmark").assertIsDisplayed()
+        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
         assertEquals("running", session().status)
         assertTrue(session().workers.any { it.canCancel })
         shot("stopped")

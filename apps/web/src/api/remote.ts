@@ -602,7 +602,7 @@ export function createRemoteApi(base: string): SkiffApi {
         break;
       case "item.update": {
         const i = a.item;
-        if (i.status === "cancelled")
+        if (i.status === "cancelled" && !a.activity_id)
           await write("/items/" + i.item_id, "PATCH", {status:wireStatus[i.status]});
         else {
           await write("/items/" + i.item_id, "PATCH", {

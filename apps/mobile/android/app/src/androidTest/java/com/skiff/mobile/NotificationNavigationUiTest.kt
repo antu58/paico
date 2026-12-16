@@ -110,12 +110,12 @@ class NotificationNavigationUiTest {
             if (!wide) { primary(); shot("$name-chats") }
             openChat("bot-1", "s-1")
             phoneDetail()
-            compose.onNodeWithTag("running-bookmark").assertDoesNotExist()
+            compose.onNodeWithTag("runtime-device").assertDoesNotExist()
             compose.onNodeWithTag("composer-send").assertIsNotEnabled()
             val circle = compose.onNodeWithTag("composer-send-circle", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals(circle.width, circle.height, 1f)
             openChat("bot-1", "s-3")
-            compose.onNodeWithTag("running-bookmark").assertIsDisplayed()
+            compose.onNodeWithTag("runtime-device").assertIsDisplayed()
             shot("$name-current-running")
             openChat("bot-1", "s-1")
             compose.onNodeWithTag("composer-input").performTextInput("测试")
@@ -224,7 +224,7 @@ class NotificationNavigationUiTest {
         openChat("bot-1", "s-1")
         for ((name, appearance) in listOf("light" to Appearance.light, "dark" to Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(appearance) }
-            compose.onNodeWithTag("running-bookmark").assertDoesNotExist()
+            compose.onNodeWithTag("runtime-device").assertDoesNotExist()
             compose.onNodeWithTag("composer-send").assertIsNotEnabled()
             shot("$name-composer-idle")
         }

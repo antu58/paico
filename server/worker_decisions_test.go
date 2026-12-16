@@ -244,6 +244,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	a.nodes[nodeKey(user, "device")] = stale
 	a.nodesMu.Unlock()
 	decision(session, worker, qid, "retry", "补充说明", 200)
+	wait(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card#>>'{worker_decision,question_id}'=$2 AND question_card#>>'{worker_decision,answer,option_label}'='继续' AND question_card#>>'{worker_decision,answer,custom_input}'='补充说明'`, session, qid)
 	wait("SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2 AND delivered_at IS NULL", worker, qid)
 	wait("SELECT 1 FROM workers WHERE id=$1 AND status='running'", worker)
 	ws = connect()
@@ -338,7 +339,9 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	must(cloud.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker}, Question: &workerQuestionWire{WorkerQuestionPayload: question, SessionRef: "cloud-engine-session"}}))
 	wait("SELECT 1 FROM workers WHERE id=$1 AND status='waiting_user'", worker)
 	qid = qidFor(worker)
-	decision(session, worker, qid, "retry", "云端确认", 200)
+	decision(session, worker, qid, "", "  ", 400)
+	decision(session, worker, qid, "", "云端确认", 200)
+	wait(`SELECT 1 FROM session_messages WHERE session_id=$1 AND question_card#>>'{worker_decision,question_id}'=$2 AND question_card#>>'{worker_decision,answer,custom_input}'='云端确认' AND card_status='confirmed'`, session, qid)
 	command := reauditReadCommand(t, cloud, protocol.WorkerResume)
 	cloudJob := command.Job
 	if cloudJob.SessionRef != "cloud-engine-session" || len(cloudJob.ResumeHistory) != 1 || cloudJob.ResumeHistory[0].CustomInput != "云端确认" || cloudJob.ResumeHistory[0].QuestionTitle != question.Title {

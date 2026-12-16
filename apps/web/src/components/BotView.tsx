@@ -20,7 +20,6 @@ import {
   MoreHorizontal,
   Square,
   PanelLeftOpen,
-  CircleCheck,
   Clock3,
   Forward,
   ListTodo,
@@ -222,8 +221,9 @@ export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSumm
 export function ItemCard({
   item, activityID, lang="zh",
   mutate,
-  author,
+  author, source,
 }: {
+  source?: string;
   item: Item;
   activityID?: string;
   lang?: "zh"|"en";
@@ -231,6 +231,16 @@ export function ItemCard({
   author: string;
   open: () => void;
 }) {
+  if (item.status === "needs-you" || item.status === "cancelled" || item.resolution) {
+    const card=item.question_card;
+    return <div id={"item-"+item.item_id} tabIndex={-1}>
+      <ItemQuestion title={item.title} description={[...new Set([item.description,card?.title!==item.title && card?.title,card?.description].filter(Boolean))].join("\n")}
+        source={source} lang={lang} status={item.status} resolution={item.resolution}
+        fields={card?.fields?.length?card.fields:[{id:"item",label:"",mode:"single",options:item.options.map((label,i)=>({id:String(i),label}))}]}
+        submit={(decision,cancel)=>mutate({type:"item.update",activity_id:activityID,
+          item:cancel?{...item,status:"cancelled"}:resolveItem(item,decision,author)})}/>
+    </div>;
+  }
   return (
     <div id={"item-" + item.item_id} tabIndex={-1} className={"embed item-card " + item.status}>
       <div className="embed-head">
@@ -243,43 +253,6 @@ export function ItemCard({
         </div>
       </div>
       <p>{item.description}</p>
-      {item.status === "needs-you" ? (
-        item.question_card ? (
-          <ItemQuestion
-            lang={lang}
-            card={item.question_card}
-            submit={(decision) =>
-              mutate({
-                type: "item.update", activity_id: activityID,
-                item: resolveItem(item, decision, author),
-              })
-            }
-          />
-        ) : (
-          <div className="actions">
-            {item.options.map((v, i) => (
-              <button
-                key={v}
-                className={i === 0 ? "primary" : "secondary"}
-                onClick={() =>
-                  void mutate({
-                    type: "item.update", activity_id: activityID,
-                    item: resolveItem(item, v, author),
-                  })
-                }
-              >
-                {v}
-              </button>
-            ))}
-          </div>
-        )
-      ) : (
-        item.resolution && (
-          <p className="resolved">
-            <CircleCheck size={15} /> {item.resolution}
-          </p>
-        )
-      )}
     </div>
   );
 }
@@ -552,7 +525,8 @@ export function BotView({
     return parent ? {message_id:"live:"+activeTurn,role:"assistant",reply_to_message_id:parent.message_id,content:"",created_at:""} : undefined;
   }, [session?.messages, activeTurn]);
   const history = useMemo(() => chatMessages(session?.messages ?? [],liveRow),[session?.messages,liveRow]);
-  const timeline = outbox.length ? [...history] : history;
+  const queued = history.filter(m => m.role === "user" && m.status === "queued");
+  const timeline = history.filter(m => m.role !== "user" || m.status !== "queued");
   const localRows = new Map<string,LocalTurn>();
   for(const turn of outbox) {
     const message_id="local:"+turn.clientMessageId;
@@ -747,7 +721,7 @@ export function BotView({
     if(!desktop){void addFiles(files);return;}
     if(bridge?.inspectLocalPaths)void addNativeFiles(()=>bridge.inspectLocalPaths!(files),indices=>indices.map(index=>files[index]).filter(Boolean));
   }
-  async function submit(delivery:"queue"|"interrupt"="queue") {
+  async function submit(delivery:"queue"|"interrupt"=turn ? "interrupt" : "queue") {
     if (!canSend) return;
     const content = input.trim();
     const attachments=attachmentDrafts.flatMap(d=>d.attachment?[d.attachment]:[]);
@@ -912,14 +886,7 @@ export function BotView({
                         }}>{lang === "zh" ? "重试" : "Retry"}</button>}
                       </div>}
                     </div>
-                      {m.status==="queued"&&<div className="queued-turn">
-                        <small role="status"><Clock3 size={12}/>{lang==="zh"?"排队中":"Queued"}</small>
-                        {m.source?.kind !== "collaboration" && <div className="queue-actions">
-                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.interrupt",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"立即发送":"Send now"}</button>
-                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.cancel",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"取消":"Cancel"}</button>
-                        </div>}
-                      </div>}
-                    {m.status!=="queued" && <MessageTimestamp value={m.created_at} lang={lang}/>}
+                    <MessageTimestamp value={m.created_at} lang={lang}/>
                   </div>
                   {m.source ? (
                     <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
@@ -942,13 +909,13 @@ export function BotView({
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
                           lang={lang} select={selectSession}/>
-                      : text.trim() ? <Markdown content={text} /> : null}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                      : text.trim() && text.trim()!==m.question_card?.worker_decision?.summary ? <Markdown content={text} /> : null}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&!m.item_ids?.length&&m.question_card?.kind!=="worker-decision"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={!ref||disabled||Boolean(running)||!session.needs_you}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,choice},onError)}/>}
-                    {m.question_card?.kind==="worker-decision" && m.question_card.worker_decision && !m.card_status &&
-                      <WorkerDecisionQuestion key={m.question_card.worker_decision.question_id}
+                    {m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&
+                      <WorkerDecisionQuestion status={m.card_status} key={m.question_card.worker_decision.question_id}
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={!ref || disabled || Boolean(running)}
                         submit={(option_id,custom_input)=>mutate({...ref!,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
@@ -1015,7 +982,7 @@ export function BotView({
                         i && (
                           <ItemCard
                             key={id}
-                            item={i} activityID={m.message_id} lang={lang}
+                            item={i} activityID={m.message_id} lang={lang} source={memberDisplayName(bot,lang)}
                             mutate={mutate}
                             author={state.account?.name || "我"}
                             open={()=>{}}
@@ -1049,9 +1016,11 @@ export function BotView({
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
           </div>}
-          {activities.length > 0 && <ActivityBar key={session.session_id}
-            items={activities} lang={lang} disabled={state.offline === true}
-            stopAll={() => runChatAction(session.session_id,{type:"session.stop",session_id:session.session_id,scope:"all"})}/>}
+          {(activities.length > 0 || queued.length > 0) && <ActivityBar key={session.session_id}
+            items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
+              id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
+              action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
+            }))}/>}
           <form
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}
@@ -1087,7 +1056,7 @@ export function BotView({
                   !e.nativeEvent.isComposing
                 ) {
                   e.preventDefault();
-                  void submit();
+                  void submit(turn && e.altKey ? "queue" : undefined);
                 }
               }}
             />
@@ -1095,6 +1064,9 @@ export function BotView({
               {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
               <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
+                {turn && <button type="button" className="composer-queue" disabled={!canSend} onClick={()=>void submit("queue")}>
+                  {zh?"排队":"Queue"}{!mobile && " ⌥⏎"}
+                </button>}
                 <button type="submit" className="send-button" aria-label={zh?"发送消息":"Send message"} title={zh?"发送消息":"Send message"} disabled={!canSend}>
                   <ArrowUp size={17} strokeWidth={1.8} />
                 </button>

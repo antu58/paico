@@ -48,8 +48,8 @@ class TaskCodesUiTest {
             fun await(id: String) = compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            await("running-bookmark")
-            tag("running-bookmark").performClick()
+            await("runtime-device")
+            tag("runtime-device").performClick()
             await("running-worker-w-stage2-run")
             shot("running", theme)
             tag("running-worker-w-stage2-run").performClick()

@@ -11,6 +11,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -108,6 +113,8 @@ internal fun ChatComposer(
     val draft = model.sessionDraft(Selection(conversation.botId, conversation.id))
     val submitting = draft != null && model.outbox.has(conversation.id)
     val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
+    val replying = draft == null && (!conversation.activeTurnId.isNullOrBlank() ||
+        model.liveChatStreams.entries[conversation.id]?.ended == false)
     val canSend = hasContent && !submitting && !preparing && model.canSendAttachments(conversation.id)
     val target = Selection(conversation.botId, conversation.id)
     val focusRequester = remember(target) { FocusRequester() }
@@ -169,10 +176,10 @@ internal fun ChatComposer(
             if (draft == null) ActivityBar(model, conversation, running)
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame").shadow(
-                    3.dp, LinearTokens.xl, clip = false,
+                    3.dp, RoundedCornerShape(12.dp), clip = false,
                     ambientColor = linear.composerShadow, spotColor = linear.composerShadow
                 ),
-                shape = LinearTokens.xl,
+                shape = RoundedCornerShape(12.dp),
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -212,8 +219,12 @@ internal fun ChatComposer(
                                 }
                             )
                         }
+                        if (replying) TextButton(onClick = { send(false) }, enabled = canSend,
+                            modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
+                            Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+                        }
                         IconButton(
-                            onClick = { send(false) },
+                            onClick = { send(replying) },
                             enabled = canSend,
                             modifier = Modifier.size(48.dp).testTag("composer-send")
                                 .semantics { contentDescription = model.t("发送", "Send") }
@@ -334,14 +345,15 @@ private fun ActivityPill(
 private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationBackgroundWork) {
     val live = model.liveChatStreams.entries[chat.id]?.takeUnless { it.ended }?.stream
     val turn = live?.turnId ?: chat.activeTurnId?.takeIf { it.isNotBlank() }
-    val count = work.size + if (turn == null) 0 else 1
-    if (count == 0) return
-    var expanded by remember(chat.id, count > 1, model.pushNavigationVersion) { mutableStateOf(false) }
+    val queue = chat.messages.filter { it.role == "user" && it.status == "queued" }
+    val thinking = turn != null || queue.isNotEmpty()
+    if (!thinking && work.isEmpty()) return
+    var active by remember(chat.id, thinking) { mutableStateOf(if (thinking) "reply" else "") }
     val items = buildList {
         if (turn != null) {
             val name = model.workspace.bots.find { it.id == chat.botId }?.let(model::memberName) ?: model.t("派派", "Pai")
             val label = if (live?.text.isNullOrEmpty()) model.t("正在思考…", " is thinking…") else model.t("正在回复…", " is replying…")
-            add(ActivityControl(turn, model.t("回复", "Reply"), name + label, pending = "stop:$turn" in model.chatControlsInFlight) {
+            add(ActivityControl(turn, "reply", name + label, pending = "stop:$turn" in model.chatControlsInFlight) {
                 model.stopChat(chat.id, turn)
             })
         }
@@ -350,7 +362,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             val device = model.workspace.nodes.find { it.node_id == record?.node_id }?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
             val task = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
             val title = task?.title ?: record?.task ?: worker.summary.ifBlank { model.t("设备任务", "Device task") }
-            add(ActivityControl(worker.id, model.t("设备", "Device"), "$device · $title", pending = worker.id in model.cancelingWorkers, open = {
+            add(ActivityControl(worker.id, "device", "$device · $title", pending = worker.id in model.cancelingWorkers, open = {
                 if (task != null) model.taskDetail = task
                 else model.openActivity(ProjectActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
             }) { model.cancelWorker(worker.id) })
@@ -358,25 +370,81 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
         work.collaborations.forEach { order ->
             val name = model.workspace.bots.find { it.id == order.to_bot_id }?.let(model::memberName) ?: model.t("派派", "Pai")
             val label = name + model.t("协作中 · ", " collaborating · ") + order.title
-            add(ActivityControl(order.id, model.t("协作", "Collaboration"), label, collaboration = true, open = {
+            add(ActivityControl(order.id, "collaboration", label, open = {
                 if (chat.messages.any { it.question_card?.collaboration?.id == order.id })
                     model.openActivity(ProjectActivity(order.id, "collaboration", order.status, bot_id = chat.botId, session_id = chat.id))
                 else model.openChat(order.to_bot_id, order.target_session_id)
             }) { model.cancelCollaboration(order.id) })
         }
     }
-    val all = ActivityControl(chat.id, "", model.t("$count 项活动进行中", "$count activities") + "  ▴",
-        pending = "all:${chat.id}" in model.chatControlsInFlight, open = { expanded = true }) { model.stopAll(chat.id) }
-    Row(Modifier.fillMaxWidth().testTag("session-runtime"), verticalAlignment = Alignment.CenterVertically) {
-        SidebarStatusGlyph(model, SessionRingState.Running, Modifier.size(14.dp))
-        ControlRow(model, items.singleOrNull() ?: all, false)
+    val rows = items.filter { it.kind == active }
+    val queued = if (active == "reply") queue else emptyList()
+    LaunchedEffect(active, rows.isEmpty(), queued.isEmpty()) {
+        if (active.isNotEmpty() && rows.isEmpty() && queued.isEmpty()) active = if (thinking) "reply" else ""
     }
-    if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
-        containerColor = linear.floating, tonalElevation = 0.dp) {
-        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(items, key = { it.kind + it.id }) { item ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ControlRow(model, item, true) { expanded = false }
+    val dark = linear.dark
+    Column(Modifier.fillMaxWidth().testTag("session-runtime"), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (rows.isNotEmpty() || queued.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 192.dp).clip(RoundedCornerShape(10.dp))
+                .background(if (dark) Color(0xFF171A21) else Color(0xFFF5F6F9))
+                .verticalScroll(rememberScrollState()).padding(start = 12.dp)) {
+                val line = if (dark) Color.White.copy(alpha = .075f) else Color(0xFF0F172A).copy(alpha = .07f)
+                rows.forEachIndexed { index, item ->
+                    if (index > 0) HorizontalDivider(Modifier.padding(end = 12.dp), thickness = .5.dp, color = line)
+                    ControlRow(model, item)
+                }
+                queued.forEachIndexed { index, message ->
+                    if (rows.isNotEmpty() || index > 0) HorizontalDivider(Modifier.padding(end = 12.dp), thickness = .5.dp, color = line)
+                    val enabled = message.id !in model.chatControlsInFlight
+                    Row(Modifier.heightIn(min = 48.dp).testTag("queued-${message.id}"), verticalAlignment = Alignment.CenterVertically) {
+                        Text("↳  ", color = linear.secondary)
+                        message.source?.label(model.display.english())?.let {
+                            Text(it, Modifier.widthIn(max = 94.dp).padding(end = 4.dp), color = linear.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(message.text.ifBlank { model.t("附件", "Attachment") }, Modifier.weight(1f), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                        if (message.canManageQueue) {
+                            TextButton(onClick = { model.interruptQueuedMessage(chat.id, message.id) }, enabled = enabled,
+                                modifier = Modifier.testTag("queue-send-now-${message.id}"), contentPadding = PaddingValues(4.dp)) {
+                                Text(model.t("引导", "Steer"), color = linear.link)
+                            }
+                            val cancel = model.t("取消排队", "Cancel queued message")
+                            IconButton(onClick = { model.cancelQueuedMessage(chat.id, message.id) }, enabled = enabled,
+                                modifier = Modifier.testTag("queue-cancel-${message.id}").semantics { contentDescription = cancel }) {
+                                Text("×", color = linear.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val count = queue.size
+            val tabs = buildMap {
+                if (thinking) put("reply", if (turn == null) model.t("队列 · $count", "Queue · $count")
+                    else model.t("思考中", "Thinking") + if (count > 0) model.t(" · $count 排队", " · $count queued") else "")
+                if (work.workers.isNotEmpty()) put("device", model.t("设备 ", "Devices ") + work.workers.size)
+                if (work.collaborations.isNotEmpty()) put("collaboration", model.t("协作 ", "Pais ") + work.collaborations.size)
+            }
+            tabs.forEach { (kind, title) ->
+                val selected = active == kind
+                val color = when {
+                    !selected -> linear.secondary
+                    kind == "device" -> linear.warning
+                    kind == "collaboration" -> linear.link
+                    else -> linear.ink
+                }
+                val fill = when {
+                    !selected -> if (dark) Color(0xFF1C2029) else Color(0xFFF1F2F6)
+                    kind == "reply" -> if (dark) Color(0xFF303542) else Color(0xFFE1E4EC)
+                    else -> color.copy(alpha = .13f)
+                }
+                Row(Modifier.testTag("runtime-$kind").clickable { active = if (selected) "" else kind }
+                    .padding(vertical = 3.dp).background(fill, RoundedCornerShape(7.dp)).padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (kind != "reply" || turn != null) CircularProgressIndicator(Modifier.size(12.dp), color, strokeWidth = 1.5.dp)
+                    Text(title, color = color, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -384,30 +452,36 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
 }
 
 private data class ActivityControl(
-    val id: String, val kind: String, val title: String, val collaboration: Boolean = false,
+    val id: String, val kind: String, val title: String,
     val pending: Boolean = false, val open: (() -> Unit)? = null, val stop: () -> Unit
 )
 
 @Composable
-private fun RowScope.ControlRow(model: AppModel, item: ActivityControl, detail: Boolean, dismiss: () -> Unit = {}) {
-    val all = item.kind.isEmpty()
-    if (detail) Text(item.kind, Modifier.background(linear.navigation, LinearTokens.sm).padding(6.dp, 3.dp),
-        style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-    Box(Modifier.weight(1f).heightIn(min = 48.dp).then(if (item.open != null)
-        Modifier.testTag("running-bookmark").clickable { dismiss(); item.open.invoke() } else Modifier).padding(horizontal = 6.dp),
-        contentAlignment = Alignment.CenterStart) {
-        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.secondary)
-    }
-    TextButton(onClick = item.stop, enabled = !item.pending,
-        modifier = Modifier.heightIn(min = 48.dp).testTag(if (all) "stop-all" else "stop-${item.id}"),
-        contentPadding = PaddingValues(horizontal = 6.dp), colors = ButtonDefaults.textButtonColors(contentColor = linear.ink)) {
-        Box(Modifier.size(9.dp).background(linear.ink, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.width(5.dp))
-        Text(when {
-            all -> model.t("全部停止", "Stop all")
-            item.collaboration -> model.t("发送终止", "Send stop")
-            else -> model.t("停止", "Stop")
-        }, style = MaterialTheme.typography.labelMedium)
+private fun ControlRow(model: AppModel, item: ActivityControl) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).heightIn(min = 48.dp).then(if (item.open != null)
+            Modifier.testTag(if (item.kind == "device") "running-worker-${item.id}" else "running-collaboration-${item.id}").clickable { item.open.invoke() } else Modifier),
+            contentAlignment = Alignment.CenterStart) {
+            Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+        }
+        val label = when (item.kind) {
+            "device" -> model.t("停止设备任务", "Stop device task")
+            "collaboration" -> model.t("向对端派派发送终止指令", "Send stop request to the other Pai")
+            else -> model.t("停止回复", "Stop reply")
+        }
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val red = if (linear.dark) Color(0xFFE06C6C) else Color(0xFFC84B4B)
+        val tint = if (pressed) red else if (linear.dark) Color(0xFF687082) else Color(0xFF959CAA)
+        IconButton(onClick = item.stop, enabled = !item.pending, interactionSource = interaction,
+            modifier = Modifier.testTag("stop-${item.id}").semantics { contentDescription = label }
+                .background(red.copy(alpha = if (pressed) .09f else 0f), RoundedCornerShape(7.dp))) {
+            Canvas(Modifier.size(14.dp)) {
+                drawCircle(tint, size.minDimension / 2 - .6.dp.toPx(), style = Stroke(1.2.dp.toPx()))
+                val side = 5.dp.toPx()
+                drawRoundRect(tint, center - Offset(side / 2, side / 2), Size(side, side), CornerRadius(1.dp.toPx()))
+            }
+        }
     }
 }
 

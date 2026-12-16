@@ -427,23 +427,27 @@ data class ProjectRelationProposal(val proposal_id: String, val action: String, 
             row.str("existing_name"), row.str("name"), row.str("description"), row.str("context_note"), row.str("relation_description"))
     }
 }
-data class WorkerDecisionOption(val id: String, val label: String, val style: String? = null) {
+data class WorkerDecisionOption(val id: String, val label: String, val style: String? = null,
+    val description: String? = null, val recommended: Boolean = false) {
     // Match the server's cancellation contract rather than the translated label.
     val isCancellation get() = id.lowercase().let {
         it == "cancel" || it == "reject" || (style == "danger" &&
             listOf("cancel", "reject", "deny").any(it::contains))
     }
 }
+data class WorkerAnswer(val option_label: String, val custom_input: String)
 data class WorkerDecision(val worker_id: String, val question_id: String, val kind: String,
                           val title: String, val summary: String, val node_id: String? = null,
                           val node_name: String? = null, val guide: String? = null, val blocked_path: String? = null,
-                          val options: List<WorkerDecisionOption> = emptyList(), val allow_custom_input: Boolean = false) {
+                          val options: List<WorkerDecisionOption> = emptyList(), val allow_custom_input: Boolean = false,
+                          val answer: WorkerAnswer? = null) {
     companion object {
         fun from(row: JsonObject) = WorkerDecision(row.str("worker_id"), row.str("question_id"), row.str("kind"),
             row.str("title"), row.str("summary"), row.str("node_id").ifBlank { null }, row.str("node_name").ifBlank { null },
             row.str("guide").ifBlank { null }, row.str("blocked_path").ifBlank { null },
-            row.rows("options").map { WorkerDecisionOption(it.str("id"), it.str("label"), it.str("style").ifBlank { null }) },
-            row.str("allow_custom_input") == "true")
+            row.rows("options").map { WorkerDecisionOption(it.str("id"), it.str("label"), it.str("style").ifBlank { null },
+                it.str("description").ifBlank { null }, it.str("recommended") == "true") },
+            row.str("allow_custom_input") == "true", row.obj("answer")?.let { WorkerAnswer(it.str("option_label"), it.str("custom_input")) })
     }
     val actionable get() = worker_id.isNotBlank() && question_id.isNotBlank() && kind in setOf("permission", "decision")
     fun optionsWithCancellation(cancelLabel: String): List<WorkerDecisionOption> {
@@ -452,7 +456,8 @@ data class WorkerDecision(val worker_id: String, val question_id: String, val ki
     }
     fun submission(optionId: String, customInput: String = "") = json("worker_id" to worker_id,
         "question_id" to question_id, "option_id" to optionId).apply {
-        require(actionable && optionsWithCancellation("").any { it.id == optionId })
+        require(actionable && (optionsWithCancellation("").any { it.id == optionId } ||
+            (optionId.isEmpty() && kind == "decision" && allow_custom_input && customInput.isNotBlank())))
         if (allow_custom_input && customInput.isNotBlank()) addProperty("custom_input", customInput.trim())
     }
 }

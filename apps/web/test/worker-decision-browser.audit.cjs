@@ -53,18 +53,22 @@ async function run() {
       };
       await page.goto(url);
       await page.locator('[data-auth-state="signed-in"]').waitFor();
-      if (mobile) await nav(t("我的","Me"));
-      else await page.locator(".account-button").click();
-      await page.locator(".account-options:visible").getByRole("button",{name:t("设置","Settings"),exact:true}).click();
-      const settings=page.locator(".settings-dialog");
-      await settings.getByRole("button",{name:t("本机设备","Local Device"),exact:true}).click();
-      await settings.getByText(t("防止电脑休眠","Prevent computer sleep"),{exact:true}).waitFor();
-      await settings.getByText(t("文件接收目录","Incoming files directory"),{exact:true}).waitFor();
-      assert.equal(await settings.locator(".settings-block").filter({hasText:t("文件接收目录","Incoming files directory")}).count(),1);
-      assert.equal(await settings.getByText(/授权工作目录|Authorized working directories|添加目录|Add directory|Legacy/).count(),0);
-      await checkBounds(settings);
-      await screenshot("settings");
-      await page.keyboard.press("Escape");
+      if (mobile) {
+        await nav(t("我的","Me"));
+        await checkBounds(page.locator(".profile-page"));
+      } else {
+        await page.locator(".account-button").click();
+        await page.locator(".account-options:visible").getByRole("button",{name:t("设置","Settings"),exact:true}).click();
+        const settings=page.locator(".settings-dialog");
+        await settings.getByRole("button",{name:t("本机设备","Local Device"),exact:true}).click();
+        await settings.getByText(t("防止电脑休眠","Prevent computer sleep"),{exact:true}).waitFor();
+        await settings.getByText(t("文件接收目录","Incoming files directory"),{exact:true}).waitFor();
+        assert.equal(await settings.locator(".settings-block").filter({hasText:t("文件接收目录","Incoming files directory")}).count(),1);
+        assert.equal(await settings.getByText(/授权工作目录|Authorized working directories|添加目录|Add directory|Legacy/).count(),0);
+        await checkBounds(settings);
+        await screenshot("settings");
+        await page.keyboard.press("Escape");
+      }
       await nav(t("设备","Devices"));
       await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
       const sections=page.locator(".detail-inner .section-heading h3");
@@ -93,20 +97,22 @@ async function run() {
       assert.equal(await card.locator("code").textContent(),"/Users/demo/Documents/Skiff/Project Notes");
       assert.ok((await card.innerText()).includes(t("派派协作","PaiCo")));
       assert.equal(await card.getByText(t("系统权限受阻","Permission needed"),{exact:true}).count(),1);
-      assert.equal(await card.locator("button").count(),2);
+      assert.equal(await card.locator(".decision-option").count(),1);
       await card.scrollIntoViewIfNeeded();
       await checkBounds(card);
       assert.equal(await card.locator(".worker-decision-guide").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
       await screenshot("permission");
+      assert.ok(await card.locator("button.primary").isDisabled());
+      await card.locator(".decision-option").click();
       await card.locator("button.primary").click();
-      await card.waitFor({state:"detached"});
-      await page.locator(".card-status").getByText(t("已确认","Confirmed"),{exact:true}).waitFor();
+      await card.getByText(t("已完成决策","Decision submitted"),{exact:true}).waitFor();
+      assert.equal(await card.locator("button").count(),0);
       await page.locator(".chat-scroll").getByText(t("已收到你的确认，任务已恢复并模拟完成。","Decision received. The task resumed and completed (preview)."),{exact:true}).waitFor();
       await screenshot("permission-handled");
       await select(t("文档整理方案","Document organization"));
       await card.waitFor();
       assert.equal(await card.getByText(t("需要决策","Decision needed"),{exact:true}).count(),1);
-      assert.equal(await card.locator("button").count(),3);
+      assert.equal(await card.locator(".decision-option").count(),2);
       await card.scrollIntoViewIfNeeded();
       await checkBounds(card);
       for (const action of await card.locator("button").all()) {
@@ -114,17 +120,18 @@ async function run() {
         assert.ok((await action.boundingBox()).height >= (mobile ? 44 : 34));
       }
       await page.mouse.move(1,1);
-      const actions = await card.locator(".secondary, .danger").evaluateAll(buttons => buttons.map(el => {
-        const css = getComputedStyle(el);
-        return [css.borderTopWidth, css.backgroundColor !== "rgba(0, 0, 0, 0)"];
-      }));
-      assert.deepEqual(actions, [["0px", true], ["0px", false]], "Filled alternative and ghost cancellation");
-      assert.equal(await card.locator("input").evaluate(el => getComputedStyle(el).borderTopWidth), "1px");
+      const first = card.locator(".decision-option").first();
+      assert.ok((await first.boundingBox()).height >= 44);
+      await first.click();
+      assert.equal(await first.getAttribute("aria-pressed"), "true");
+      await first.click();
+      assert.ok(await card.locator("button.primary").isDisabled());
+      assert.equal(await card.locator(".worker-decision-cancel").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
       await screenshot("decision");
       await card.locator("input").fill(t("保留文档日期","Keep document dates"));
-      await card.locator("button.danger").click();
-      await card.waitFor({state:"detached"});
-      await page.locator(".card-status").getByText(t("已取消","Canceled"),{exact:true}).waitFor();
+      assert.ok(await card.locator("button.primary").isEnabled());
+      await card.locator(".worker-decision-cancel").click();
+      await card.getByText(t("已取消","Canceled"),{exact:true}).waitFor();
       await screenshot("decision-handled");
       assert.deepEqual(errors,[],prefix);
       results.push({prefix,passed:true});

@@ -45,7 +45,7 @@ class WorkerCancellationUiTest {
         try {
             compose.runOnIdle { model.openChat("bot-1", "s-3") }
             compose.waitUntil(10_000) { model.busy && historyStarted.isCompleted }
-            compose.onNodeWithTag("running-bookmark").performClick()
+            compose.onNodeWithTag("runtime-device").performClick()
             compose.onNodeWithTag("stop-w-queued").assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(10_000) { cancelReceived.isCompleted }
             assertTrue(model.busy)
@@ -64,7 +64,7 @@ class WorkerCancellationUiTest {
         assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val english = language == Language.en
-        val label = if (english) "Stop" else "停止"
+        val label = if (english) "Stop device task" else "停止设备任务"
         fun shot(scene: String) {
             compose.waitForIdle()
             captureUxScreenshot("worker-cancel-${appearance.name}-$scene")
@@ -98,9 +98,9 @@ class WorkerCancellationUiTest {
             }
         }
         shot("active")
-        compose.onNodeWithTag("running-bookmark").performClick()
-        queued.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
-        running.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
+        compose.onNodeWithTag("runtime-device").performClick()
+        queued.assertIsDisplayed().assertIsEnabled().assertContentDescriptionEquals(label)
+        running.assertIsDisplayed().assertIsEnabled().assertContentDescriptionEquals(label)
         queued.performClick()
         compose.waitUntil(10_000) { session().workers.single { it.id == "w-queued" }.status == "canceled" }
         queued.assertDoesNotExist()
@@ -115,7 +115,7 @@ class WorkerCancellationUiTest {
 
         compose.runOnIdle { model.openChat("bot-3", "s-audit-worker") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-audit-worker" && !model.busy }
-        compose.onAllNodesWithText(label).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription(label).assertCountEquals(0)
         compose.onNodeWithText(if (english) "Review complete." else "检查完成。").assertIsDisplayed()
         shot("legacy")
     }

@@ -6771,6 +6771,35 @@ final class SkiffTests: XCTestCase {
         XCTAssertEqual(app.workspace.workers.first { $0.id == workerID }?.status, "canceled")
     }
 
+    @MainActor func testTabletComposerReturnCommands() throws {
+        let editor = TabletComposer.Editor()
+        var actions: [Bool] = []
+        editor.onSubmit = { actions.append($0) }
+        let commands = try XCTUnwrap(editor.keyCommands)
+        for flags in [UIKeyModifierFlags.alternate, []] {
+            let command = try XCTUnwrap(commands.first { $0.input == "\r" && $0.modifierFlags == flags })
+            XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
+            XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(command.action), to: editor, from: command, for: nil))
+        }
+        XCTAssertEqual(actions, [true, false])
+        XCTAssertFalse(commands.contains { $0.modifierFlags.contains(.shift) })
+    }
+
+    @MainActor func testTextOnlyDecisionPreview() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview(includeWorkerDecisions: true)
+        let id = "preview-decision"
+        let message = try XCTUnwrap(app.conversations.first { $0.id == id }?.pendingCard)
+        let decision = try XCTUnwrap(message.workerDecision)
+        let ok = await app.answerWorkerDecision(sessionID: id, messageID: message.id, decision: decision,
+                                                optionID: "", customInput: "  Include dates  ")
+        XCTAssertTrue(ok)
+        let result = app.conversations.first { $0.id == id }?.messages.first?.workerDecision?.answer
+        XCTAssertEqual(result?.option_label, "")
+        XCTAssertEqual(result?.custom_input, "Include dates")
+    }
+
     @MainActor func testOfflineWorkerDecisionPreview() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -8289,6 +8318,10 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertEqual(try session().status, "running")
         XCTAssertEqual(app.chatConversation(id)?.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: app.workspace.collaborations).workers.count, 2)
         XCTAssertEqual(try session().messages.filter { $0.interrupted == true }.count, 4)
+        let timeline = try session().messagesWithLiveReply(nil)
+        let lastOwner = try XCTUnwrap(timeline.firstIndex { $0.user && $0.turn_id == finalTurn })
+        let reply = try XCTUnwrap(timeline.firstIndex { $0.interrupted == true && $0.turn_id == finalTurn })
+        XCTAssertLessThan(lastOwner, reply)
     }
 
     @MainActor func testQueueRESTAdmissionCancellationConflictAndStop() async throws {

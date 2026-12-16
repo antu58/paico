@@ -31,7 +31,7 @@ async function prepare(page, theme, lang) {
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
 }
 async function review(page,theme,prefix) {
-  for(const scene of ["reply","device","collab","multi","decision"]) {
+  for(const scene of ["multi","decision"]) {
     await page.evaluate(async scene=>{
       const {previewSeed}=await import("/src/api/seed.ts");
       const s=previewSeed("zh"), stamp=new Date().toISOString();
@@ -41,10 +41,16 @@ async function review(page,theme,prefix) {
       const order={id:"review",kind:"delegate",status:"running",origin_session_id:"qa-queue",target_session_id:"receiver",
         title:"复核发布说明",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
       const messages=[{message_id:"ask",role:"user",content:({reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理项目报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
-      if(scene==="reply")messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
+      if(reply)messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
       if(device)messages.push({message_id:"work",role:"assistant",content:"",worker_ids:[w.worker_id],created_at:stamp});
       if(collab)messages.push({message_id:"order",role:"assistant",content:"",question_card:{kind:"bot-collaboration",collaboration:order},created_at:stamp});
-      if(scene==="decision")messages.push({...decision,created_at:stamp});
+      if(scene==="decision"){
+        Object.assign(decision.question_card.worker_decision.options[0],{
+          label:"合并为一份完整的项目报告，按优先级列出本周进展、需要团队确认的风险和下周计划",
+          recommended:true,description:"保留每项工作的负责人和时间安排。"
+        });
+        messages.push({...decision,created_at:stamp});
+      }
       s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:scene==="decision"?"idle":"running",
         active_turn_id:reply?"turn":null,last_message_at:stamp,updated_at:stamp,needs_you:scene==="decision",messages}];
       s.collaborations=collab?[order]:[];
@@ -57,7 +63,7 @@ async function review(page,theme,prefix) {
     await page.locator(".composer").waitFor();
     const wide=await page.evaluate(()=>innerWidth>=768);
     const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
-    if(scene==="reply"){
+    if(scene==="multi"){
       await page.locator(".composer textarea").fill("按优先级排序");
       assert.equal(await page.locator(".composer .send-button").isEnabled(),true);
       assert.equal(await page.locator(".stream-thinking i").count(),3);
@@ -73,19 +79,32 @@ async function review(page,theme,prefix) {
       }
     }
     if(scene==="multi"){
-      await page.locator(".running-bookmark").click();
-      await page.locator(".running-sessions-popover").waitFor();
-      assert.equal(await page.locator(".running-worker-row").count(),3);
-    }
-    if(scene==="decision")await page.locator(".worker-decision-card").waitFor();
-    assert.equal(await page.locator(".worker-cancel,.collaboration-cancel,.composer-stop,.stop-button").count(),0);
-    await page.evaluate(()=>document.fonts.ready);await capture(scene);
-    if(scene==="multi"){
-      await page.locator('[data-kind="collaboration"] .runtime-stop').click();
-      await page.locator('[data-kind="collaboration"]').waitFor({state:"detached"});
-      await page.locator('[data-kind="device"] .runtime-stop').click();
-      await page.locator(".running-sessions-popover").waitFor({state:"detached"});
-      assert.match(await page.locator(".session-runtime").innerText(),/正在思考/);
+      const tab=kind=>page.locator(".runtime-tabs [data-kind="+kind+"]");
+      const panel=page.locator(".runtime-panel");
+      const check=async()=>{
+        const [top,bottom]=await Promise.all([panel.boundingBox(),page.locator(".composer").boundingBox()]);
+        assert.equal(top.x,bottom.x);assert.equal(top.width,bottom.width);
+        assert.equal((await panel.locator(".runtime-stop svg").boundingBox()).width,14);
+      };
+      await check();assert.equal(await page.locator(".user-message").count(),1);
+      await capture("reply");
+      await tab("reply").click();await panel.waitFor({state:"detached"});
+      for(const kind of ["device","collaboration"]){
+        await tab(kind).click();await check();await capture(kind);
+      }
+      await panel.locator(".runtime-stop").click();
+      await tab("collaboration").waitFor({state:"detached"});
+      await tab("device").click();await panel.locator(".runtime-stop").click();
+      await tab("device").waitFor({state:"detached"});
+    } else {
+      const card=page.locator(".worker-decision-card");
+      const choice=card.locator(".decision-option").first(), confirm=card.locator("button.primary");
+      assert.equal(await confirm.isEnabled(),false);
+      await choice.click();await choice.click();assert.equal(await confirm.isEnabled(),false);
+      await choice.click();await capture("decision");
+      await card.locator("input").fill("请按周一到周五的顺序整理。");
+      await confirm.click();await card.locator(".completed").waitFor();
+      assert.match(await card.innerText(),/周一到周五/);await capture("done");
     }
   }
 }
@@ -95,13 +114,13 @@ async function flow(page,theme,lang,prefix) {
   const input=page.locator(".composer textarea");
   const bar=page.locator(".composer-bar");
   const stop=()=>page.locator('[data-kind="reply"] .runtime-stop');
-  const stopReply=async()=>{await task.click();await stop().click();};
+  const stopReply=async()=>{await stop().click();};
   const interrupt=()=>bar.getByRole("button",{name:t("打断并发送","Interrupt"),exact:true});
   const send=()=>bar.getByRole("button",{name:t("发送消息","Send message"),exact:true});
-  const queued=text=>page.locator('[data-message-status=queued]').filter({hasText:text});
+  const queued=text=>page.locator('.queued-turn').filter({hasText:text});
   const live=page.locator("[data-live-stream=true]");
   const stopped=page.locator(".stopped-turn");
-  const task=page.locator(".running-bookmark");
+  const task=page.locator(".runtime-tabs [data-kind=device]");
   const snap=async(name)=>{await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});};
   const inside=async(locator)=>{
     const box=await locator.boundingBox(),viewport=await page.evaluate(()=>({w:innerWidth,h:innerHeight}));
@@ -123,18 +142,18 @@ async function flow(page,theme,lang,prefix) {
   assert.equal(await input.isEnabled(),true);assert.equal(await send().isEnabled(),true);assert.equal(await interrupt().count(),0);
   assert.equal(await bar.getByRole("button",{name:t("添加附件","Add attachment")}).isEnabled(),true);
   await inside(page.locator(".session-runtime .runtime-stop"));await inside(send());await snap("active-compose");
-  await input.press("Enter");
+  await input.press("Alt+Enter");
   await queued(cancelText).waitFor();
   if (prefix.startsWith("electron")) await page.locator(".composer-attach").click();
   else await page.locator('.composer input[type=file]').setInputFiles({name:"release-notes.txt",mimeType:"text/plain",buffer:Buffer.from("Local UI audit fixture")});
   await page.locator(".composer").getByText("release-notes.txt",{exact:true}).waitFor();
-  await sendText(nextText);await queued(nextText).waitFor();
+  await input.fill(nextText);await bar.locator(".composer-queue").click();await queued(nextText).waitFor();
   const nextId=await queued(nextText).getAttribute("data-message-id");
   assert.equal((await current()).messages.find(m=>m.content===nextText).message_id,nextId);
-  assert.equal(await page.locator(".user-message").count(),3);
+  assert.equal(await page.locator(".user-message").count(),1);
   assert.equal(await input.inputValue(),"");
   await queued(nextText).scrollIntoViewIfNeeded();
-  await inside(queued(nextText));await inside(queued(nextText).getByRole("button",{name:t("立即发送","Send now")}));
+  await inside(queued(nextText));await inside(queued(nextText).getByRole("button",{name:t("引导","Steer")}));
   const actions = queued(nextText).locator(".queue-actions button");
   const minHeight = await page.evaluate(() => matchMedia("(pointer: coarse), (max-width: 767px)").matches ? 44 : 30);
   for (const button of await actions.all()) {
@@ -142,9 +161,9 @@ async function flow(page,theme,lang,prefix) {
     assert.ok(box.width >= 44 && box.height >= minHeight, JSON.stringify(box));
   }
   await snap("queued");
-  await queued(cancelText).getByRole("button",{name:t("取消","Cancel"),exact:true}).click();
+  await queued(cancelText).getByRole("button",{name:t("取消排队","Cancel queued message"),exact:true}).click();
   await queued(cancelText).waitFor({state:"detached"});
-  await queued(nextText).getByRole("button",{name:t("立即发送","Send now"),exact:true}).click();
+  await queued(nextText).getByRole("button",{name:t("引导","Steer"),exact:true}).click();
   await stopped.first().waitFor();await waitPartial();
   const secondTurn=(await current()).active_turn_id;
   assert.notEqual(firstTurn,secondTurn);
@@ -158,13 +177,16 @@ async function flow(page,theme,lang,prefix) {
   await sendText(t("复核方案","Review the plan"));
   await waitPartial();
   await input.fill(t("改成简报","Switch to a brief"));await send().click();
-  await queued(t("改成简报","Switch to a brief")).waitFor();
+  await page.locator(".user-message").filter({hasText:t("改成简报","Switch to a brief")}).waitFor();
+  await stopped.nth(2).waitFor();
+  assert.equal(await page.locator(".queued-turn").count(),0);
+  await snap("steered");
   await page.locator(".session-runtime .runtime-stop").click();
-  await page.locator(".session-runtime").waitFor({state:"detached"});
+  await stop().waitFor({state:"detached"});
   assert.equal((await current()).active_turn_id,null);
   assert.equal((await current()).messages.some(m=>m.status==="failed"),false);
   assert.equal(await page.getByText(/发送失败|Could not send:/).count(),0);
-  assert.equal(await task.isVisible(),false);assert.deepEqual(errors,[]);
+  assert.equal(await task.isVisible(),true);assert.deepEqual(errors,[]);
   console.log(prefix,"PASS");
 }
 (async()=>{

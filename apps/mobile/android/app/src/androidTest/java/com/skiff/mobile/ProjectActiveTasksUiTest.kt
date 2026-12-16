@@ -91,7 +91,7 @@ class ProjectActiveTasksUiTest {
             captureUxScreenshot("active-tasks-${language.name}-${appearance.name}-$scene")
         }
         fun task(id: String) = compose.onNodeWithTag("active-task-$id", useUnmergedTree = true)
-        val running = compose.onNodeWithTag("running-bookmark")
+        val running = compose.onNodeWithTag("runtime-device")
         val attention = compose.onNodeWithTag("attention-bookmark")
         val frame = compose.onNodeWithTag("composer-frame")
         val density = compose.activity.resources.displayMetrics.density
@@ -116,13 +116,13 @@ class ProjectActiveTasksUiTest {
         attention.assertDoesNotExist()
         val single = running.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val input = frame.fetchSemanticsNode().boundsInRoot
-        assertEquals(input.center.x, single.center.x, 1f)
+        assertEquals(input.left, single.left, 1f)
         assertEquals(8 * density, input.top - single.bottom, 1f)
         shot("single")
         running.performClick()
         compose.onNodeWithTag("running-worker-w-running").assertIsDisplayed()
         shot("running-list")
-        Espresso.pressBack()
+        running.performClick()
         compose.runOnIdle { model.page = Page.Projects }
         if (compose.onAllNodesWithTag("project-tile-p-3").fetchSemanticsNodes().isNotEmpty()) tile.performClick()
         compose.onNodeWithText(t("任务", "Tasks")).assertIsDisplayed()
@@ -135,12 +135,10 @@ class ProjectActiveTasksUiTest {
         val left = attention.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         running.assertDoesNotExist()
         assertEquals(frame.fetchSemanticsNode().boundsInRoot.center.x, left.center.x, 1f)
-        val history = compose.onNodeWithTag("chat-history")
-        history.performScrollToKey("m-project-collab")
+        compose.onNodeWithTag("runtime-reply").assertIsDisplayed()
         compose.onNodeWithText(t("来自 项目协调员", "From Project lead")).assertIsDisplayed()
         compose.onNodeWithTag("queue-send-now-m-project-collab").assertDoesNotExist()
         compose.onNodeWithTag("queue-cancel-m-project-collab").assertDoesNotExist()
-        history.performScrollToKey("m-project-forward")
         compose.onNodeWithText(t("来自飞书", "From Feishu")).assertIsDisplayed()
         compose.onNodeWithTag("queue-send-now-m-project-forward").assertIsEnabled()
         compose.onNodeWithTag("queue-cancel-m-project-forward").assertIsEnabled()
@@ -150,10 +148,8 @@ class ProjectActiveTasksUiTest {
         shot("attention-list")
         compose.onNodeWithTag("attention-m-project-question").performClick()
         compose.onNodeWithTag("worker-decision-q-project-review").assertIsDisplayed()
-        history.performScrollToKey("m-project-forward")
         compose.onNodeWithTag("queue-cancel-m-project-forward").performClick()
         ready { model.book.sessions.single { it.id == "s-project-review" }.messages.none { it.id == "m-project-forward" } }
-        history.performScrollToKey("m-project-collab")
         compose.onNodeWithTag("queued-m-project-collab").assertIsDisplayed()
 
         compose.runOnIdle { model.cancelWorker("w-project-review") }

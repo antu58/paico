@@ -364,7 +364,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             t("确认交付方式", "Choose delivery method"),
             t("资料检查已完成。请选择生成报告的方式。", "The review is complete. Choose how to deliver the report."),
             "demo-mac", "Mac Studio", options = listOf(
-                WorkerDecisionOption("summary", t("生成摘要", "Create summary"), "primary"),
+                WorkerDecisionOption("summary", t("生成适合团队阅读的摘要，按优先级列出本周进展、风险和下一步计划", "Create summary"), "primary", recommended = true),
                 WorkerDecisionOption("full", t("完整报告", "Full report"), "secondary")), allow_custom_input = true)
         conversations = conversations.copy(sessions = conversations.sessions + listOf(permission, decision).map { question ->
             val worker = SessionWorker(question.worker_id, "waiting_user", updated_at = old(8))
@@ -1002,7 +1002,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val id = "controls-$scene"
             val turn = id.takeIf { scene == "reply" || scene == "multi" }
             val rows = mutableListOf(Message("user", if (scene == "reply") "帮我梳理一下本周的工作重点。" else "请帮我$title。", "ask-$scene", turnId = turn))
-            if (scene == "reply") rows += Message("user", "再加上下一周的安排。", "next", status = "queued")
+            if (turn != null) rows += Message("user", "再加上下一周的安排。", "next", status = "queued")
             val workers = mutableListOf<SessionWorker>()
             if (scene == "device" || scene == "multi") {
                 val worker = SessionWorker("work-$id", "running", "正在生成任务结果")
@@ -1682,7 +1682,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         } != true) throw ApiFailure(409)
                     val question = requireNotNull(message.question_card?.worker_decision)
                     val option = question.optionsWithCancellation(t("取消任务", "Cancel task"))
-                        .find { it.id == input.str("option_id") } ?: throw ApiFailure(400)
+                        .find { it.id == input.str("option_id") }
+                        ?: if (input.str("option_id").isEmpty() && question.kind == "decision" && question.allow_custom_input &&
+                            input.str("custom_input").isNotBlank()) WorkerDecisionOption("", "") else throw ApiFailure(400)
                     if (!question.allow_custom_input && input.str("custom_input").isNotBlank()) throw ApiFailure(400)
                     if (option.isCancellation) {
                         cancelWorker(question.worker_id)
@@ -1695,6 +1697,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     settleCard(id, message, cardStatus)
                     conversations = conversations.copy(sessions = conversations.sessions.map { s ->
                         if (s.id != id) s else s.copy(
+                            messages = s.messages.map { if (it.id != message.id) it else it.copy(question_card = it.question_card?.copy(
+                                worker_decision = question.copy(answer = WorkerAnswer(option.label, input.str("custom_input"))))) },
                             workers = s.workers.map { if (it.id == question.worker_id) it.copy(status = workerStatus, updated_at = Instant.now().toString()) else it },
                             lastMessageAt = Instant.now().toString(), preview = reply)
                     })

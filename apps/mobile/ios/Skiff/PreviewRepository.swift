@@ -500,10 +500,14 @@ final class PreviewRepository: WorkspaceRepository {
         let (c, message, _) = try pending(state, sessionID, fields, kind: "worker-decision")
         guard let current = message.workerDecision, fields["worker_id"] as? String == current.worker_id,
               fields["question_id"] as? String == current.question_id else { throw SkiffError.invalidInput }
+        if let m = state.conversations[c].messages.firstIndex(where: { $0.id == message.id }) {
+            let label = current.options.first { $0.id == fields["option_id"] as? String }?.label ?? ""
+            state.conversations[c].messages[m].question_card?.worker_decision?.answer = .init(option_label: label, custom_input: input)
+        }
         // Offline preview acknowledges the choice only; it never runs a task.
         let status = canceled ? "canceled" : "succeeded"
         let result = SessionWorker(id: current.worker_id, status: status,
-                                   summary: input.isEmpty ? nil : input, error: nil, updated_at: Conversation.now())
+                                   summary: nil, error: nil, updated_at: Conversation.now())
         state.conversations[c].workers?.upsert(result)
         for m in state.conversations[c].messages.indices where state.conversations[c].messages[m].workers?.contains(where: { $0.id == result.id }) == true {
             state.conversations[c].messages[m].workers?.upsert(result)
@@ -1108,6 +1112,7 @@ final class PreviewRepository: WorkspaceRepository {
                 state.conversations[i].receive(reply, isVisible: state.activeConversation == sessionID)
             }
             let last = state.conversations[i].messages.count - 1
+            state.conversations[i].messages[last].created_at = Conversation.now()
             state.conversations[i].messages[last].turn_id = turn
             state.conversations[i].messages[last].reply_to_message_id = messageID
             state.conversations[i].status = state.hasBackgroundWork(sessionID) ? "running" : "idle"
@@ -1140,6 +1145,7 @@ final class PreviewRepository: WorkspaceRepository {
         }
         if let partial, !partial.isEmpty {
             var reply = ChatMessage(user: false, content: partial)
+            reply.created_at = Conversation.now()
             reply.turn_id = turn; reply.interrupted = true
             if let user { reply.reply_to_message_id = state.conversations[i].messages[user].id }
             state.conversations[i].messages.append(reply)

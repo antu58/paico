@@ -126,6 +126,10 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		if chosen.ID == "" && option == "cancel" {
 			chosen = protocol.WorkerOption{ID: "cancel", Label: "取消", Style: "danger"}
 		}
+		// An empty option is a free-form decision, never an implicit approval.
+		if option == "" && q.Kind == "decision" && q.AllowCustomInput && strings.TrimSpace(note) != "" {
+			chosen = protocol.WorkerOption{ID: "custom", Label: "自定义决定"}
+		}
 		require(chosen.ID != "", 400, "invalid option")
 		if chosen.ID == "choose_task_directory" {
 			path, ok := deviceDirectoryPath(strings.TrimSpace(note))
@@ -141,6 +145,14 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 		require(exists(ctx, t, `SELECT FROM session_messages WHERE id=$1 AND session_id=$2 AND card_status IS NULL
 		  AND question_card->>'kind'='worker-decision' AND question_card->>'task_id'=$3
 		  AND question_card#>>'{worker_decision,worker_id}'=$4 AND question_card#>>'{worker_decision,question_id}'=$5 FOR UPDATE`, activity, session, job.TaskID, worker, qid), 409, "question card is no longer pending")
+		if !cancel {
+			answer := map[string]string{"option_label": chosen.Label, "custom_input": note}
+			if option == "" {
+				answer["option_label"] = ""
+			}
+			changed(ctx, t, `UPDATE session_messages SET question_card=jsonb_set(question_card,'{worker_decision,answer}',$3::jsonb)
+              WHERE session_id=$1 AND id=$2`, session, activity, string(mustJSON(answer)))
+		}
 		settleDecision(ctx, t, p.UserID, session, activity, cardStatus)
 		decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
 		if cancel {

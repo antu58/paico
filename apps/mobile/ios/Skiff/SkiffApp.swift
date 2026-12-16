@@ -772,9 +772,17 @@ struct Workbench: View {
         }
         .onChange(of: defaultTabs, initial: true) { _, visible in
             guard let botID = currentBotID else { return }
-            tabs.select(botID: botID, visible: visible, activeDraft: tabs.active.flatMap {
-                state.newChatDraft(for: $0.sessionID) != nil ? $0 : nil
-            })
+            // A submitted decision can immediately fall out of the four recent
+            // chats. Keep its open tab until the reader switches away.
+            let retained = tabs.active.flatMap { tab -> SessionTab? in
+                if state.newChatDraft(for: tab.sessionID) != nil { return tab }
+                guard let chat = state.conversations.first(where: { $0.id == tab.sessionID }),
+                      chat.closed_at == nil, chat.deleting_at == nil,
+                      chat.messages.contains(where: { ($0.workerDecision != nil || $0.item_id != nil) && $0.settledCardStatus != nil })
+                else { return nil }
+                return tab
+            }
+            tabs.select(botID: botID, visible: visible, activeDraft: retained)
         }
         .onChange(of: validTabs) { _, valid in
             tabs.retain(valid)

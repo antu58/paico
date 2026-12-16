@@ -8,7 +8,7 @@ import (
 )
 
 func TestWorkerQuestionTransportAndValidation(t *testing.T) {
-	q := WorkerQuestionPayload{Kind: "decision", Title: "选择", Summary: strings.Repeat("你", 1600), Options: []WorkerOption{{ID: "yes", Label: "继续", Style: "primary"}}, AllowCustomInput: true}
+	q := WorkerQuestionPayload{Kind: "decision", Title: "选择", Summary: strings.Repeat("你", 1600), Options: []WorkerOption{{ID: "yes", Label: strings.Repeat("继续", 50), Style: "primary", Description: "  可保留原文  ", Recommended: true}}, AllowCustomInput: true}
 	clean, ok := CleanWorkerQuestion(q)
 	if !ok || len(clean.Summary) > 4096 || !utf8.ValidString(clean.Summary) {
 		t.Fatal("invalid bounded question")
@@ -26,6 +26,9 @@ func TestWorkerQuestionTransportAndValidation(t *testing.T) {
 	var out Message
 	if err = json.Unmarshal(b, &out); err != nil || out.Decision == nil || out.Job == nil || out.Job.ResumeHistory[0] != decision || out.Question == nil || out.Question.Kind != "decision" || out.SessionRef != "session" || out.Job.SessionRef != "session" || out.Question.SessionRef != "session" {
 		t.Fatalf("transport: %+v %v", out, err)
+	}
+	if got := out.Question.Options[0]; got.Label != q.Options[0].Label || got.Description != "可保留原文" || !got.Recommended {
+		t.Fatalf("option details lost: %+v", got)
 	}
 	for _, bad := range []WorkerQuestionPayload{
 		{Kind: "unknown", Title: "t", Summary: "s", Options: q.Options},

@@ -34,7 +34,8 @@ func CleanWorkerQuestion(q WorkerQuestionPayload) (WorkerQuestionPayload, bool) 
 	seen := map[string]bool{}
 	for i := range q.Options {
 		o := &q.Options[i]
-		o.ID, o.Label = strings.TrimSpace(o.ID), clean(o.Label, 240)
+		o.ID, o.Label = strings.TrimSpace(o.ID), clean(o.Label, 2048)
+		o.Description = clean(o.Description, 1024)
 		if !workerOptionID.MatchString(o.ID) || seen[o.ID] || o.Label == "" {
 			return q, false
 		}

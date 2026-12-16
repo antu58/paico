@@ -27,7 +27,7 @@ class MemorySaveHintUiTest {
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
-            for (scene in listOf("reply", "device", "collab", "multi", "decision")) {
+            for (scene in listOf("reply", "multi", "decision")) {
                 val decision = scene == "decision"
                 val id = if (decision) "s-worker-decision" else "controls-$scene"
                 compose.runOnIdle {
@@ -47,8 +47,21 @@ class MemorySaveHintUiTest {
                 }
                 if (!decision) compose.onNodeWithTag("session-runtime").assertIsDisplayed()
                 if (scene == "multi") {
-                    compose.onNodeWithTag("running-bookmark").performClick()
+                    compose.onNodeWithTag("queued-next").assertIsDisplayed()
+                    compose.onNodeWithTag("message-next").assertDoesNotExist()
+                    captureUxScreenshot("${theme.name}-thinking")
+                    compose.onNodeWithTag("runtime-reply").performClick()
+                    compose.onNodeWithTag("queued-next").assertDoesNotExist()
+                    compose.onNodeWithTag("runtime-device").performClick()
+                    compose.onNodeWithTag("stop-work-controls-multi").assertIsDisplayed()
+                    captureUxScreenshot("${theme.name}-device")
+                    compose.onNodeWithTag("runtime-collaboration").performClick()
                     compose.onNodeWithTag("stop-order-controls-multi").assertIsDisplayed()
+                }
+                if (decision) {
+                    compose.onNodeWithTag("worker-decision-submit").assertIsNotEnabled()
+                    compose.onNodeWithTag("worker-decision-option-summary").performClick()
+                    compose.onNodeWithTag("worker-decision-submit").assertIsEnabled()
                 }
                 compose.waitForIdle()
                 captureUxScreenshot("${theme.name}-$scene")
@@ -70,15 +83,29 @@ class MemorySaveHintUiTest {
                     if (theme == Appearance.dark) {
                         compose.onNodeWithTag("stop-order-controls-multi").performClick()
                         compose.waitUntil(6_000) { model.workspace.collaborations.none { it.id == "order-controls-multi" && it.active } }
+                        compose.onNodeWithTag("runtime-device").performClick()
                         compose.onNodeWithTag("stop-work-controls-multi").performClick()
-                        compose.waitUntil(6_000) { compose.onAllNodesWithTag("stop-all").fetchSemanticsNodes().isEmpty() }
-                    } else androidx.test.espresso.Espresso.pressBack()
+                        compose.waitUntil(6_000) { compose.onAllNodesWithTag("runtime-device").fetchSemanticsNodes().isEmpty() }
+                    }
+                }
+                if (decision) {
+                    if (theme == Appearance.light) compose.onNodeWithTag("worker-decision-option-summary").performClick()
+                    else {
+                        compose.onNodeWithTag("worker-decision-input").performTextInput("请保留附件。")
+                        compose.onNodeWithTag("worker-decision-submit").performScrollTo().performClick()
+                        compose.waitUntil(6000) { compose.onAllNodesWithTag("worker-decision-submit").fetchSemanticsNodes().isEmpty() }
+                        compose.onNodeWithText("请保留附件。").assertIsDisplayed()
+                        captureUxScreenshot("dark-done")
+                        compose.runOnIdle { model.changeAppearance(Appearance.light) }
+                        compose.waitForIdle()
+                        captureUxScreenshot("light-done")
+                    }
                 }
             }
         }
     }
 
-    @Test fun timelineAndStopAll() {
+    @Test fun timelineAndStopActivities() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(english = false).apply { seedTimeline() }
@@ -96,7 +123,7 @@ class MemorySaveHintUiTest {
                 model.viewedConversation == "preview-timeline" && !model.busy &&
                     model.book.sessions.single { it.id == "preview-timeline" }.workers.any { it.active }
             }
-            compose.onNodeWithTag("stop-all").assertIsDisplayed()
+            compose.onNodeWithTag("stop-follow-up").assertIsDisplayed()
             compose.runOnIdle {
                 repeat(14) { preview.emitMemorySaveStatus("preview-timeline", "saved", count = 1, summary = "已保存长期记忆") }
             }
@@ -111,7 +138,10 @@ class MemorySaveHintUiTest {
                 captureUxScreenshot("timeline-rejected-light")
                 compose.runOnIdle { preview.emitMemorySaveStatus("preview-timeline", "idle") }
             }
-            compose.onNodeWithTag("stop-all").performClick()
+            compose.onNodeWithTag("stop-follow-up").performClick()
+            compose.waitUntil(6_000) { compose.onAllNodesWithTag("runtime-reply").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("runtime-device").performClick()
+            compose.onNodeWithTag("stop-timeline-running").performClick()
             compose.waitUntil(8_000) {
                 val chat = model.book.sessions.single { it.id == "preview-timeline" }
                 chat.runtimeActivity?.running == false && chat.workers.map { it.status } == listOf("succeeded", "canceled")

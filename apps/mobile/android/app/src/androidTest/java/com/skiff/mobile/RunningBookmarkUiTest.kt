@@ -34,7 +34,7 @@ class RunningBookmarkUiTest {
             compose.waitUntil(10_000) { model.viewedConversation == id && !model.busy }
         }
         val name = "mobile-ux-${appearance.name}-${language.name}"
-        val bookmark = compose.onNodeWithTag("running-bookmark")
+        val bookmark = compose.onNodeWithTag("runtime-device")
         val sheet = compose.onNodeWithTag("stop-w-running")
         val input = compose.onNodeWithTag("composer-input")
         fun imeVisible() = compose.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
@@ -45,12 +45,12 @@ class RunningBookmarkUiTest {
         open("s-5", "bot-2")
         bookmark.assertDoesNotExist()
         open("s-3")
-        val label = if (language == Language.en) "2 activities" else "2 项活动进行中"
+        val label = if (language == Language.en) "Devices 2" else "设备 2"
         bookmark.assertIsDisplayed().assertTextContains(label, substring = true).performClick()
         sheet.assertIsDisplayed()
         compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()
-        shot("sheet")
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        shot("panel")
+        bookmark.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-w-running").fetchSemanticsNodes().isEmpty() }
         sheet.assertDoesNotExist()
         open("s-1")

@@ -123,11 +123,13 @@ class BotCollaborationUiTest {
         compose.waitUntil(10000) { model.viewedConversation == "s-1" && !model.busy }
         compose.runOnIdle { status = "queued"; model.refresh() }
         compose.waitUntil(10000) { !model.busy }
-        compose.onNodeWithTag("running-bookmark").performClick()
+        compose.onNodeWithTag("runtime-device").performClick()
         compose.onNodeWithTag("running-worker-w").assertIsDisplayed()
         compose.onNodeWithTag("running-worker-other").assertDoesNotExist()
         capture("bookmark")
+        compose.onNodeWithTag("runtime-collaboration").performClick()
         compose.onNodeWithTag("running-collaboration-c").performClick()
+        compose.onNodeWithTag("collaboration-c").assertIsDisplayed().performClick()
         compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
         compose.runOnIdle { status = "waiting_user"; model.openChat("bot-1", "s-1"); model.refresh() }
         compose.waitUntil(10000) { !model.busy && model.viewedConversation == "s-1" && model.workspace.collaborations.single().status == "waiting_user" }

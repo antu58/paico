@@ -2881,7 +2881,7 @@ describe("project activity and directed messages", () => {
 
 describe("composer activity bookmark", () => {
   const bookmark = () => host.querySelector<HTMLButtonElement>(".running-bookmark");
-  const popover = () => document.querySelector(".running-sessions-popover");
+  const popover = () => document.querySelector(".runtime-panel");
 
   it("hides other chats' work in an idle chat and in a new chat draft", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -2910,7 +2910,7 @@ describe("composer activity bookmark", () => {
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
     await click(bookmark()!);
-    expect(popover()).toBeNull();
+    await click(popover()!.querySelector<HTMLButtonElement>(".runtime-title")!);
     expect(selected()).toBe(origin.session_id);
     expect(document.querySelector(".task-detail")).toBeNull();
     expect(document.querySelector("#message-standalone.search-message-highlight")).toBeTruthy();
@@ -2930,12 +2930,12 @@ describe("composer activity bookmark", () => {
     fixture.collaborations = [order,{...order,id:"one-way",title:"One-way notice",expect_reply:false}];
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
-    expect(host.querySelector(".runtime-stop")?.textContent).toBe("全部停止");
-    expect(bookmark()?.textContent).toBe("2 项活动进行中");
+    expect(host.querySelectorAll(".runtime-tabs button")).toHaveLength(2);
+    expect(bookmark()?.textContent).toBe("设备 1");
     expect(bookmark()?.querySelector("svg")).not.toBeNull();
-    await click(bookmark()!);
-    expect(popover()?.querySelectorAll(".running-worker-row")).toHaveLength(2);
-    const link = popover()?.querySelector<HTMLButtonElement>('[data-kind="collaboration"] button.running-session-text')!;
+    await click(host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="collaboration"]')!);
+    expect(popover()?.querySelectorAll(".running-worker-row")).toHaveLength(1);
+    const link = popover()?.querySelector<HTMLButtonElement>('[data-kind="collaboration"] button.runtime-title')!;
     expect(link.textContent).toContain(order.title);
     expect(link.textContent).toContain("开发派派");
     expect(link.textContent).toContain("协作中");
@@ -2945,11 +2945,11 @@ describe("composer activity bookmark", () => {
     expect(bookmark()?.textContent).toContain("设备");
     expect(popover()).toBeNull();
     await click(bookmark()!);
-    expect(popover()).toBeNull();
+    expect(popover()?.textContent).toContain("设备");
     await click(titleButton("展开派派详情"));
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
     expect(selected()).toBe("Dev previous");
-    expect(bookmark()?.hasAttribute("aria-expanded")).toBe(false);
+    expect(bookmark()?.getAttribute("aria-expanded")).toBe("false");
     expect(popover()).toBeNull();
   });
 
@@ -2964,13 +2964,14 @@ describe("composer activity bookmark", () => {
     expect(host.querySelector(".send-button")).not.toBeNull();
     const css = readFileSync(stylesPath,"utf8");
     expect(css).toMatch(/\.send-button\s*\{[^}]*width: 30px;[^}]*height: 30px;[^}]*border-radius: 9999px;/);
-    const pill = css.match(/\.attention-bookmark,\s*\.running-bookmark\s*\{([^}]*)\}/)?.[1];
-    expect(pill).toContain("border-radius: 999px;");
-    expect(pill).toContain("background: var(--running-bookmark-bg);");
-    expect(pill).not.toMatch(/\bborder:|box-shadow:/);
-    const runtime = css.match(/\.session-runtime\s+\.running-bookmark\s*\{([^}]*)\}/)?.[1];
-    expect(runtime).toContain("border: 0;");
-    expect(runtime).toContain("background: none;");
+    const pill = css.match(/\.runtime-tabs\s+\.running-bookmark\s*\{([^}]*)\}/)?.[1];
+    expect(pill).toContain("border-radius:7px;");
+    expect(pill).toContain("background:var(--chat-tab);");
+    expect(pill).toContain("border:0;");
+    expect(pill).not.toContain("box-shadow:");
+    const runtime = css.match(/\.runtime-panel\s*\{([^}]*)\}/)?.[1];
+    expect(runtime).toContain("border-radius:10px;");
+    expect(runtime).toContain("background:var(--chat-panel);");
     expect(runtime).not.toContain("box-shadow:");
   });
 });
@@ -3205,17 +3206,18 @@ it("resolves both preview worker questions in the conversation and replaces the 
   const card = () => host.querySelector<HTMLElement>(".worker-decision-card")!;
   expect(card().textContent).toContain("系统权限受阻");
   expect((host.querySelector(".composer-attach") as HTMLButtonElement).disabled).toBe(false);
+  await click(host.querySelector<HTMLButtonElement>(".decision-option")!);
   await click(card().querySelector("button.primary")!);
-  expect(card()).toBeNull();
-  expect(host.querySelector(".card-status")?.textContent).toBe("已确认");
+  expect(card().querySelector("button")).toBeNull();
+  expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("已完成决策");
   expect(host.textContent).toContain("任务已恢复并模拟完成");
   expect(storedSessions().find(s=>s.session_id==="session-preview-permission")?.needs_you).toBe(false);
   await click(findSession("开发派派","文档整理方案"));
   expect(card().textContent).toContain("需要决策");
   await typeText(card().querySelector("input")!, "保留文档日期");
-  await click(card().querySelector("button.danger")!);
-  expect(card()).toBeNull();
-  expect(host.querySelector(".card-status")?.textContent).toBe("已取消");
+  await click(card().querySelector(".worker-decision-cancel")!);
+  expect(card().querySelector("button")).toBeNull();
+  expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("已取消");
   expect(host.textContent).toContain("任务已取消");
 });
 
@@ -3231,21 +3233,22 @@ it("resolves two waiting worker cards independently, including the earlier card 
   await render();
   await click(member("开发派派"));
   await click(findSession("开发派派","文档访问权限"));
-  const cards=()=>[...host.querySelectorAll<HTMLElement>(".worker-decision-card")];
+  const cards=()=>[...host.querySelectorAll<HTMLElement>(".worker-decision-card:has(button)")];
   const primary=()=>cards().map(c=>c.querySelector<HTMLButtonElement>("button.primary")!);
   expect(cards()).toHaveLength(2);
-  expect(primary().every(b=>!b.disabled)).toBe(true);
+  expect(primary().every(b=>b.disabled)).toBe(true);
   const mutate=vi.spyOn(api,"mutate");
+  await click(host.querySelector<HTMLButtonElement>(".decision-option")!);
   await click(primary()[0]);
   expect(mutate).toHaveBeenCalledWith(expect.objectContaining({type:"worker.decision",worker_id:first.messages[1].question_card!.worker_decision!.worker_id}));
   expect(cards()).toHaveLength(1);
-  expect(host.querySelector(".card-status")?.textContent).toBe("已确认");
-  expect(primary()[0].disabled).toBe(false);
+  expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("已完成决策");
+  expect(primary()[0].disabled).toBe(true);
   expect((host.querySelector(".composer-attach") as HTMLButtonElement).disabled).toBe(false);
   await click(cards()[0].querySelector<HTMLButtonElement>(".worker-decision-cancel")!);
   expect(mutate).toHaveBeenCalledWith(expect.objectContaining({type:"worker.decision",worker_id:decision.worker_id,question_id:decision.question_id,option_id:"cancel"}));
   expect(cards()).toHaveLength(0);
-  expect([...host.querySelectorAll(".card-status")].map(c=>c.textContent)).toEqual(["已确认","已取消"]);
+  expect([...host.querySelectorAll(".worker-decision-badge")].map(c=>c.textContent)).toEqual(["已完成决策","已取消"]);
   expect((host.querySelector(".composer-attach") as HTMLButtonElement).disabled).toBe(false);
 });
 
@@ -3273,8 +3276,8 @@ it("renders an expired worker decision as status rather than offering another an
   await render();
   await click(member("开发派派"));
   await click(findSession("开发派派","文档访问权限"));
-  expect(host.querySelector(".worker-decision-card")).toBeNull();
-  expect(host.querySelector(".card-status")?.textContent).toBe("已失效");
+  expect(host.querySelector(".worker-decision-card button")).toBeNull();
+  expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("已失效");
   expect((host.querySelector(".composer-attach") as HTMLButtonElement).disabled).toBe(false);
 });
 
@@ -3294,8 +3297,9 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     await click(member("开发派派"));
     await click(findSession("开发派派","文档整理方案"));
     const card = host.querySelector<HTMLElement>(".worker-card")!;
+    await click(host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="device"]')!);
     const cancel = host.querySelector<HTMLButtonElement>(".runtime-stop")!;
-    expect(cancel.textContent).toBe("停止");
+    expect(cancel.title).toBe("停止设备任务");
     expect(cancel.disabled).toBe(false);
     expect(card.querySelector(".task-status, .worker-detail")).toBeTruthy();
     expect(host.querySelectorAll(".worker-card .worker-cancel")).toHaveLength(0);
@@ -3304,7 +3308,7 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     expect(spy).toHaveBeenCalledExactlyOnceWith(id);
     expect(card.textContent).toContain("已取消");
     expect(host.querySelectorAll(".worker-card .worker-cancel")).toHaveLength(0);
-    expect(host.querySelector(".card-status")?.textContent).toBe("已确认");
+    expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("已完成决策");
     expect(storedSessions().find(s=>s.session_id===session.session_id)).toMatchObject({status:"idle",needs_you:false});
   });
 
@@ -3317,23 +3321,23 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     await render();
     const before = selected();
     const bookmark = host.querySelector<HTMLButtonElement>(".running-bookmark")!;
-    expect(bookmark.textContent).toContain("2 activities");
+    expect(bookmark.textContent).toContain("Devices 2");
     await click(bookmark);
-    const popover = document.querySelector(".running-sessions-popover")!;
+    const popover = document.querySelector(".runtime-panel")!;
     const rows = [...popover.querySelectorAll(".running-worker-row")];
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("Device");
-    expect(rows[1].textContent).toContain("Stop");
+    expect(rows[1].querySelector(".runtime-stop")?.getAttribute("title")).toBe("Stop device task");
     const spy = vi.spyOn(api,"cancelWorker");
     await click(rows[0].querySelector<HTMLButtonElement>(".runtime-stop")!);
     expect(spy).toHaveBeenCalledExactlyOnceWith("queue-id");
     expect(selected()).toBe(before);
     expect(storedSessions().find(s=>s.session_id===session.session_id)?.workers).toMatchObject([{id:"queue-id",status:"canceled"},{id:"running-id",status:"running"},{id:"finished",status:"succeeded"}]);
-    expect(document.querySelector(".running-sessions-popover")).toBeNull();
+    expect(host.querySelectorAll(".runtime-panel .running-worker-row")).toHaveLength(1);
     await click(host.querySelector<HTMLButtonElement>(".session-runtime .runtime-stop")!);
     expect(spy).toHaveBeenLastCalledWith("running-id");
     expect(selected()).toBe(before);
-    expect(document.querySelector(".running-sessions-popover")).toBeNull();
+    expect(document.querySelector(".runtime-panel")).toBeNull();
     expect(host.querySelector(".running-bookmark")).toBeNull();
   });
 
@@ -3359,10 +3363,12 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     await render();
     await click(member("开发派派"));
     await click(findSession("开发派派","文档整理方案"));
+    await click(host.querySelector<HTMLButtonElement>(".decision-option")!);
     await click(host.querySelector<HTMLButtonElement>(".worker-decision-card button.primary")!);
-    expect(host.querySelector(".worker-decision-card")).toBeNull();
+    expect(host.querySelector(".worker-decision-card button")).toBeNull();
     const card=host.querySelector<HTMLElement>(".worker-card")!;
     expect(card.querySelector(".worker-cancel")).toBeNull();
+    await click(host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="device"]')!);
     const cancel=host.querySelector<HTMLButtonElement>(".session-runtime .runtime-stop")!;
     const original=api.cancelWorker;
     let reject!: (reason: Error)=>void;
@@ -3461,7 +3467,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await click(findSession("开发派派",streamID));
     expect(bubbles()).toHaveLength(1);expect(bubbles()[0].textContent).toContain("第一段");
     expect(host.querySelector(".session-runtime")?.textContent).toContain("正在回复");
-    expect(host.querySelector(".running-bookmark")).toBeNull();
+    expect(host.querySelector(".running-bookmark")).toBeTruthy();
     const history=host.querySelector<HTMLDivElement>(".chat-scroll")!;
     Object.defineProperties(history,{scrollHeight:{value:1200,configurable:true},clientHeight:{value:500,configurable:true},scrollTop:{value:0,writable:true}});
     await act(async()=>history.dispatchEvent(new Event("scroll",{bubbles:true})));
@@ -3626,39 +3632,39 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
   const textSend=async(content:string)=>{await typeText(input(),content);await click(button("发送消息"));};
   const advance=async(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
   const stored=()=>storedSessions().find(s=>s.session_id===session_id)!;
-  const queued=(text:string)=>[...host.querySelectorAll<HTMLElement>('[data-message-status="queued"]')].find(el=>el.textContent?.includes(text))!;
-  const rowAction=(text:string,label:string)=>[...queued(text).querySelectorAll("button")].find(b=>b.textContent===label)!;
+  const queued=(text:string)=>[...host.querySelectorAll<HTMLElement>('.queued-turn')].find(el=>el.textContent?.includes(text))!;
+  const rowAction=(text:string,label:string)=>[...queued(text).querySelectorAll("button")].find(b=>b.textContent===label || b.ariaLabel===label)!;
   await textSend("First reply");await advance(300);
   const first=stored().active_turn_id!;
   expect(first).toBeTruthy();expect(button("停止生成")).toBeNull();expect(button("添加附件").disabled).toBe(false);
   await typeText(input(),"Cancel this");expect(button("发送消息").disabled).toBe(false);expect(button("打断并发送")).toBeNull();
-  await click(button("发送消息"));expect(input().value).toBe("");
-  await textSend("Send now");
+  await click(host.querySelector<HTMLButtonElement>(".composer-queue")!);expect(input().value).toBe("");
+  await typeText(input(),"Send now");await click(host.querySelector<HTMLButtonElement>(".composer-queue")!);
   const realId=stored().messages.find(m=>m.content==="Send now")!.message_id;
   expect(queued("Send now").dataset.messageId).toBe(realId);
-  expect(host.querySelectorAll('[data-message-status="queued"]')).toHaveLength(2);
-  expect(host.querySelectorAll(".user-message")).toHaveLength(3);
+  expect(host.querySelectorAll('.queued-turn')).toHaveLength(2);
+  expect(host.querySelectorAll(".user-message")).toHaveLength(1);
   const perform=api.mutate.bind(api);
   vi.spyOn(api,"mutate").mockImplementationOnce(async action=>{
     expect(action.type).toBe("session.queue.cancel");
     throw new RemoteRequestError("Attachment cleanup failed",503);
   }).mockImplementation(perform);
-  await click(rowAction("Cancel this","取消"));expect(queued("Cancel this")).toBeTruthy();
+  await click(rowAction("Cancel this","取消排队"));expect(queued("Cancel this")).toBeTruthy();
   expect(document.body.textContent).toContain("附件暂时无法清理，请重试取消");
-  await click(rowAction("Cancel this","取消"));expect(queued("Cancel this")).toBeUndefined();
-  await click(rowAction("Send now","立即发送"));await advance(250);
+  await click(rowAction("Cancel this","取消排队"));expect(queued("Cancel this")).toBeUndefined();
+  await click(rowAction("Send now","引导"));await advance(250);
   expect(stored().active_turn_id).not.toBe(first);
   expect(stored().messages.find(m=>m.message_id===realId)).toMatchObject({status:"sending"});
   expect(host.querySelector(".stopped-turn")?.textContent).toBe("已停止");
   expect(input().value).toBe("");expect(host.textContent).not.toContain("发送失败");
   const second=stored().active_turn_id;
   await typeText(input(),"Another queued message");
-  await click(button("发送消息"));await advance(250);
+  await click(host.querySelector<HTMLButtonElement>(".composer-queue")!);await advance(250);
   expect(stored().active_turn_id).toBe(second);
-  expect(queued("Another queued message").querySelector(".user-bubble + .queued-turn")).toBeTruthy();
+  expect(queued("Another queued message").closest(".runtime-panel")).toBeTruthy();
   expect(queued("Another queued message").querySelector("time")).toBeNull();
-  await click(rowAction("Another queued message","取消"));
-  await click(host.querySelector<HTMLButtonElement>(".running-bookmark")!);
+  await click(rowAction("Another queued message","取消排队"));
+  expect(host.querySelector(".user-message .queued-turn")).toBeNull();
   await click(document.querySelector<HTMLButtonElement>('[data-kind="reply"] .runtime-stop')!);await advance(250);
   expect(stored().active_turn_id).toBeNull();expect(stored().status).toBe("running");
   expect(host.querySelector(".running-bookmark")).toBeTruthy();
@@ -4709,7 +4715,7 @@ describe("unused chat drafts",()=>{
      new_session_id:selected(),client_message_id:expect.stringMatching(/^[a-f0-9]{32}$/),
    }}]);
    expect(heading()).toBe("艾拉");
-   expect(host.querySelector(".user-message")?.textContent).toContain("负责设计");
+   expect(host.querySelector(".queued-turn")?.textContent).toContain("负责设计");
    const id=selected();
    bots.push({...bots[0],id:"new-designer",name:"设计派派"});
    await act(async()=>{
@@ -4750,7 +4756,7 @@ describe("unused chat drafts",()=>{
    expect(input().value).toBe("");expect(host.querySelectorAll(".user-message")).toHaveLength(1);
    expect(findSession("艾拉","First lazy")).toBeTruthy();
    await typeText(input(),"Follow-up");await click(titleButton("发送消息"));
-   expect(send.mock.calls[1][0]).toMatchObject({session_id:id,delivery:"queue",content:"Follow-up"});
+   expect(send.mock.calls[1][0]).toMatchObject({session_id:id,delivery:"interrupt",content:"Follow-up"});
    expect(send.mock.calls[1][0].new_session_id).toBeUndefined();
    await click(findSession("艾拉","Secretary chat"));
    await act(async()=>{acceptFirst(message,real);finishFirst(state);});
@@ -4877,7 +4883,7 @@ it("preserves edits when an uncertain first send is replayed with the original s
  expect(send.mock.calls[1][0].new_session_id).toBe(send.mock.calls[0][0].new_session_id);
  expect(send.mock.calls[1][0].client_message_id).toBe(send.mock.calls[0][0].client_message_id);
  expect(host.querySelector(".session-tab[data-temporary=true]")).toBeNull();
- expect(input().value).toBe("Edited draft");expect(host.querySelector(".user-message")?.textContent).toContain("Initial message");
+ expect(input().value).toBe("Edited draft");expect(host.querySelector(".queued-turn")?.textContent).toContain("Initial message");
 });
 
 function mockImageUrls(){

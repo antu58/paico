@@ -547,7 +547,7 @@ struct BotChat: View {
             return row
         }
         let outbox = state.outbox(for: session)
-        let messages = session.messagesWithLiveReply(live ?? placeholder) + outbox.map(\.message)
+        let messages = session.messagesWithLiveReply(live ?? placeholder).filter { !$0.user || $0.status != "queued" } + outbox.map(\.message)
         let mood = state.softAvatarState(for: session)
         let jump = state.searchMessageJump
         let linked = Set(messages.flatMap { ($0.worker_ids ?? []) + ($0.workers ?? []).map(\.id) })
@@ -610,7 +610,7 @@ struct BotChat: View {
                                     if message.id == placeholder?.id {
                                         ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
                                     }
-                                    if !message.isApproval && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    if !message.isApproval && message.content != message.workerDecision?.summary && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                         MarkdownText(content: message.content)
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
@@ -654,39 +654,14 @@ struct BotChat: View {
                                         LocalSendActions(send: local)
                                     } else if message.user && message.status == "failed" {
                                         FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
-                                    } else if message.allowsQueuedActions {
-                                        MessageActions {
-                                            Button {
-                                                Task {
-                                                    await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id)
-                                                    if selected == session.id { revealLatestReply() }
-                                                }
-                                            } label: {
-                                                HStack(spacing: 5) {
-                                                    Image(systemName: "bolt").imageScale(.small)
-                                                    Text(p.text("立即发送", "Send now"))
-                                                }
-                                            }
-                                            .buttonStyle(MessageActionStyle(.accent))
-                                            .accessibilityIdentifier("skiff-queue-interrupt-" + message.id)
-
-                                            Button {
-                                                Task { await state.cancelQueuedMessage(sessionID: session.id, messageID: message.id) }
-                                            } label: {
-                                                Text(p.text("取消", "Cancel"))
-                                            }
-                                            .buttonStyle(MessageActionStyle(.secondary))
-                                            .accessibilityIdentifier("skiff-queue-cancel-" + message.id)
-                                        }
-                                        .disabled(state.queueActions.contains(message.id))
                                     }
-                                    if message.settledCardStatus == nil, let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }), ["needs-you", "blocked"].contains(item.status) {
-                                        PendingItemCard(item: item, messageID: message.id)
+                                    if let id = message.item_id, let item = state.workspace.items.first(where: { $0.id == id }) {
+                                        PendingItemCard(item: item, messageID: message.id, status: message.settledCardStatus, source: bot.displayName(chinese: p.chinese))
                                     }
                                 }
                                 .padding(.horizontal, message.user ? 14 : 0)
                                 .padding(.top, message.user ? 11 : 0)
-                                .padding(.bottom, message.user ? (message.allowsQueuedActions ? 6 : 11) : 0)
+                                .padding(.bottom, message.user ? 11 : 0)
                                 .background(message.user ? SkiffTheme.userBubble : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 .overlay {
@@ -704,7 +679,6 @@ struct BotChat: View {
                                             .allowsHitTesting(false)
                                     }
                                 }
-                                .opacity(message.user && message.status == "queued" ? 0.82 : 1)
                                 .animation(.easeInOut(duration: 0.16), value: message.status)
                                 .modifier(MessageTimestamp(message: message))
                                 .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
@@ -863,6 +837,34 @@ struct BotChat: View {
             ?? ConversationBackgroundWork()
     }
 
+    private var replying: Bool { current.flatMap { state.activeReply(in: $0) } != nil }
+
+    private var composerField: some View {
+        let prompt = p.text("发送消息", "Message")
+        return Group {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                TabletComposer(text: draft, focused: $composerFocused, prompt: prompt) { submit(queue: $0) }
+                    .background(alignment: .topLeading) {
+                        if draft.wrappedValue.isEmpty {
+                            Text(prompt).font(.callout).foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
+                        }
+                    }
+            } else {
+                TextField(prompt, text: draft, prompt: Text(prompt).foregroundStyle(SkiffTheme.weak), axis: .vertical)
+                    .font(.callout)
+                    .foregroundStyle(SkiffTheme.ink)
+                    .tint(SkiffTheme.ink)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.plain)
+                    .focused($composerFocused)
+                    .accessibilityIdentifier("skiff-chat-composer")
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.leading, 46)
+        .padding(.trailing, replying ? 104 : 46)
+    }
+
     private var composer: some View {
         return VStack(spacing: 0) {
             if !attention.isEmpty { attentionBookmark }
@@ -876,21 +878,7 @@ struct BotChat: View {
                     .id(current.id)
             }
             ZStack(alignment: .bottom) {
-                TextField(p.text("发送消息", "Message"), text: draft,
-                          prompt: Text(p.text("发送消息", "Message")).foregroundStyle(SkiffTheme.weak),
-                          axis: .vertical)
-                    .font(.callout)
-                    .foregroundStyle(SkiffTheme.ink)
-                    .tint(SkiffTheme.ink)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .padding(.top, 12)
-                    .padding(.bottom, 12)
-                    .padding(.leading, 46)
-                    .padding(.trailing, 46)
-                    .accessibilityIdentifier("skiff-chat-composer")
-
+                composerField
                 HStack(alignment: .bottom, spacing: 2) {
                     Menu {
                         Button(p.text("相册选图", "Choose photos"), systemImage: "photo.on.rectangle") {
@@ -935,6 +923,14 @@ struct BotChat: View {
 
                     Spacer(minLength: 0)
 
+                    if replying {
+                        Button { submit(queue: true) } label: {
+                            Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                                .frame(width: 54, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(!canSend)
+                        .accessibilityIdentifier("skiff-queue-message")
+                    }
                     Button { submit() } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 14.5, weight: .semibold))
@@ -950,18 +946,18 @@ struct BotChat: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canSend)
-                    .accessibilityLabel(current?.foregroundBusy == true ? p.text("排队发送", "Queue message") : p.text("发送", "Send"))
+                    .accessibilityLabel(replying ? p.text("引导发送", "Steer reply") : p.text("发送", "Send"))
                     .accessibilityIdentifier("skiff-send-message")
                 }
             }
             .padding(4)
             .background {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(SkiffTheme.composerBg)
                     .shadow(color: SkiffTheme.composerShadow, radius: 5, y: 3)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
                     .allowsHitTesting(false)
             }
@@ -1005,12 +1001,12 @@ struct BotChat: View {
         importing = true
     }
 
-    private func submit() {
+    private func submit(queue: Bool = false) {
         guard canSend, let id = current?.id else { return }
         let member = bot, text = draft.wrappedValue
         let attachments = drafts.compactMap { $0.attachment?.id }
         guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
-                                         agent: nil, attachmentIDs: attachments, interrupt: false) else { return }
+                                         agent: nil, attachmentIDs: attachments, interrupt: replying && !queue) else { return }
         revealLatestReply()
         Task {
             await state.deliver(send)
@@ -1150,7 +1146,23 @@ struct BotChat: View {
     }
 }
 
+private struct RuntimeStopStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let red = LinearStyle.adaptive(dark: 0xE06C6C, light: 0xC84B4B)
+        configuration.label.foregroundStyle(configuration.isPressed ? red : LinearStyle.adaptive(dark: 0x687082, light: 0x959CAA))
+            .background(red.opacity(configuration.isPressed ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 7))
+    }
+}
+
 enum ChatActivity: Identifiable {
+    enum Kind: String, CaseIterable { case reply, device, collaboration }
+    var kind: Kind {
+        switch self {
+        case .reply: .reply
+        case .device: .device
+        case .collaboration: .collaboration
+        }
+    }
     case reply(String), device(SessionWorker), collaboration(BotCollaboration)
     var id: String {
         switch self {
@@ -1169,7 +1181,7 @@ enum ChatActivity: Identifiable {
 private struct ChatActivityBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @State private var expanded = false
+    @State private var active: ChatActivity.Kind?
     let session: Conversation
     let bot: Bot
     let work: ConversationBackgroundWork
@@ -1194,91 +1206,143 @@ private struct ChatActivityBar: View {
         }
     }
 
-    @ViewBuilder private func control(_ item: ChatActivity?, count: Int) -> some View {
-        if let item {
-            let info = description(item)
+    private func control(_ item: ChatActivity) -> some View {
+        HStack(spacing: 6) {
+            let title = description(item).title
             if case .reply = item {
-                Text(info.title).lineLimit(1)
+                Text(title).lineLimit(1)
             } else {
                 Button {
-                    expanded = false
                     switch item {
                     case .device(let worker): select(worker.id, worker.task_id)
                     case .collaboration(let order): select(order.id, nil)
                     case .reply: break
                     }
                 } label: {
-                    Text(info.title).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    Text(title).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("skiff-activity-" + item.id)
             }
-        } else {
-            Button { expanded = true } label: {
-                HStack(spacing: 4) {
-                    Text(p.text("\(count) 项活动进行中", "\(count) activities"))
-                    Image(systemName: "chevron.up").font(.caption2)
+            Spacer(minLength: 0)
+            let label = switch item {
+            case .reply: p.text("停止回复", "Stop reply")
+            case .device: p.text("停止设备任务", "Stop device task")
+            case .collaboration: p.text("向对端派派发送终止指令", "Send stop request to the other Pai")
+            }
+            Button {
+                Task {
+                    switch item {
+                    case .reply(let turn): await state.stopChat(sessionID: session.id, turnID: turn)
+                    case .device(let worker): _ = await state.cancelWorker(workerID: worker.id)
+                    case .collaboration(let order): await state.cancelCollaboration(order)
+                    }
                 }
-                .frame(minHeight: 44)
+            } label: {
+                Circle().strokeBorder(lineWidth: 1.2).frame(width: 14, height: 14)
+                    .overlay { RoundedRectangle(cornerRadius: 1).frame(width: 5, height: 5) }
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .accessibilityIdentifier("skiff-running-bookmark")
+            .buttonStyle(RuntimeStopStyle())
+            .disabled(state.stoppingSessions.contains(session.id) || state.busy)
+            .accessibilityLabel(label).accessibilityIdentifier("skiff-stop-" + item.id)
         }
-        Spacer(minLength: 0)
-        let stop = p.text("停止", "Stop")
-        let label = if case .collaboration = item { p.text("发送终止", "Send stop") }
-                    else { item == nil ? p.text("全部停止", "Stop all") : stop }
-        Button {
-            Task {
-                switch item {
-                case .reply(let turn): await state.stopChat(sessionID: session.id, turnID: turn)
-                case .device(let worker): _ = await state.cancelWorker(workerID: worker.id)
-                case .collaboration(let order): await state.cancelCollaboration(order)
-                case nil: await state.stopAll(sessionID: session.id, fromActivityBar: true)
-                }
+    }
+
+    private func queuedRow(_ message: ChatMessage) -> some View {
+        HStack(spacing: 4) {
+            Text("↳")
+            if let source = message.source?.label(p) {
+                Text(source).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                    .accessibilityIdentifier("skiff-message-source-" + message.id)
             }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "stop.fill").font(.system(size: 9))
-                Text(label)
+            Text(message.content.isEmpty ? p.text("附件", "Attachment") : message.content)
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if message.allowsQueuedActions {
+                Button { Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id) } } label: {
+                    Text(p.text("引导", "Steer")).foregroundStyle(SkiffTheme.accentText)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityIdentifier("skiff-queue-interrupt-" + message.id)
+                Button { Task { await state.cancelQueuedMessage(sessionID: session.id, messageID: message.id) } } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(p.text("取消排队", "Cancel queued message"))
+                    .accessibilityIdentifier("skiff-queue-cancel-" + message.id)
             }
-            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.disabled(state.queueActions.contains(message.id))
+    }
+
+    private func tab(_ kind: ChatActivity.Kind, count: Int, queued: Int) -> some View {
+        let selected = active == kind
+        let suffix = queued == 0 ? "" : p.text(" · \(queued) 排队", " · \(queued) queued")
+        let title = switch kind {
+        case .reply: count > 0 ? p.text("思考中", "Thinking") + suffix : p.text("队列 · \(queued)", "Queue · \(queued)")
+        case .device: p.text("设备 \(count)", "Devices \(count)")
+        case .collaboration: p.text("协作 \(count)", "Pais \(count)")
         }
-        .fixedSize()
-        .disabled(state.stoppingSessions.contains(session.id) || state.busy)
-        .accessibilityIdentifier(item.map { "skiff-stop-" + $0.id } ?? "skiff-stop-all")
+        let tint = kind == .device ? SkiffTheme.amber : kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
+        let fill = kind == .reply ? LinearStyle.adaptive(dark: 0x303542, light: 0xE1E4EC) : tint.opacity(0.13)
+        return Button { active = selected ? nil : kind } label: {
+            HStack(spacing: 4) {
+                if count > 0 { ProgressView().controlSize(.mini).tint(selected ? tint : SkiffTheme.muted) }
+                Text(title).lineLimit(1)
+            }.foregroundStyle(selected ? tint : SkiffTheme.inkMuted)
+                .padding(.horizontal, 8).frame(height: 31)
+                .background(selected ? fill : LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6), in: RoundedRectangle(cornerRadius: 7))
+                .frame(minHeight: 38).contentShape(Rectangle())
+        }.accessibilityIdentifier("skiff-runtime-" + kind.rawValue)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     var body: some View {
         let rows = ChatActivity.rows(turn: state.activeReply(in: session), work: work)
-        if !rows.isEmpty {
-            HStack(spacing: 7) {
-                SessionStatusRing(status: .running).accessibilityHidden(true)
-                control(rows.count == 1 ? rows.first : nil, count: rows.count)
-            }
-            .frame(maxWidth: 740)
-            .popover(isPresented: $expanded, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(rows) { item in
-                            HStack(spacing: 8) {
-                                Text(description(item).type).font(.caption2).fixedSize()
-                                    .padding(.horizontal, 7).padding(.vertical, 4)
-                                    .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 6))
-                                control(item, count: rows.count)
-                            }
-                        }
-                    }.padding(14)
-                }
-                .frame(idealWidth: 360, idealHeight: min(360, 28 + 44 * CGFloat(rows.count)))
-                .presentationDetents([.height(min(420, 60 + 44 * CGFloat(rows.count)))])
-                .font(.system(size: 12, weight: .medium)).buttonStyle(.plain)
-            }
-            .onDisappear { expanded = false }
-            .onChange(of: rows.count) { _, count in if count < 2 { expanded = false } }
-            .font(.system(size: 12, weight: .medium))
-            .buttonStyle(.plain)
-            .foregroundStyle(SkiffTheme.inkMuted)
+        let queue = session.messages.filter { $0.user && $0.status == "queued" }
+        let kinds = ChatActivity.Kind.allCases.filter { kind in
+            (kind == .reply && !queue.isEmpty) || rows.contains { $0.kind == kind }
         }
+        let visible = rows.filter { $0.kind == active }
+        let entries = active == .reply ? queue : []
+        let ids = visible.map(\.id) + entries.map(\.id)
+        if !kinds.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                if !ids.isEmpty {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(visible) { item in control(item).modifier(RuntimeRow(first: item.id == ids.first)) }
+                            ForEach(entries) { message in queuedRow(message).modifier(RuntimeRow(first: message.id == ids.first)) }
+                        }
+                    }.scrollBounceBehavior(.basedOnSize)
+                        .frame(height: CGFloat(min(ids.count, 4) * 44))
+                        .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF5F6F9), in: RoundedRectangle(cornerRadius: 10))
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(kinds, id: \.self) { kind in
+                            tab(kind, count: rows.filter { $0.kind == kind }.count, queued: queue.count)
+                        }
+                    }
+                }
+            }
+            .onChange(of: kinds.contains(.reply), initial: true) { _, thinking in
+                if thinking { active = .reply }
+            }
+            .onChange(of: kinds) { _, next in
+                if let current = active, !next.contains(current) { active = next.contains(.reply) ? .reply : nil }
+            }
+            .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
+            .frame(maxWidth: 740).padding(.bottom, 4)
+        }
+    }
+}
+
+private struct RuntimeRow: ViewModifier {
+    let first: Bool
+    func body(content: Content) -> some View {
+        content.frame(height: 44).overlay(alignment: .top) {
+            if !first {
+                LinearStyle.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.075, lightAlpha: 0.07)
+                    .frame(height: SkiffTheme.hairline).padding(.trailing, 10)
+            }
+        }.padding(.leading, 12)
     }
 }
 
@@ -1814,6 +1878,40 @@ struct WorkspaceActionCard: View {
     }
 }
 
+private struct DecisionOptionRow: View {
+    @EnvironmentObject private var p: Preferences
+    let index: Int
+    let label: String
+    let detail: String?
+    let recommended: Bool?
+    let selected: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(selected ? SkiffTheme.accent : SkiffTheme.hover)
+                    if selected { Image(systemName: "checkmark").foregroundStyle(.white) }
+                    else { Text(String(index + 1)).foregroundStyle(SkiffTheme.muted) }
+                }.frame(width: 20, height: 20).font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(label).foregroundStyle(SkiffTheme.ink)
+                    if let detail = detail { Text(detail).font(.caption).foregroundStyle(SkiffTheme.muted) }
+                }.font(.subheadline).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if recommended == true {
+                    Text(p.text("推荐", "Recommended")).font(.caption2).fixedSize().foregroundStyle(SkiffTheme.accentText)
+                        .padding(4).background(SkiffTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
+                }
+            }.padding(11).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(selected ? SkiffTheme.accent.opacity(0.1) : LinearStyle.adaptive(dark: 0x1E222C, light: 0xFFFFFF), in: RoundedRectangle(cornerRadius: 11))
+                .overlay { if selected { RoundedRectangle(cornerRadius: 11).strokeBorder(SkiffTheme.accent, lineWidth: 1.5) } }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 struct WorkerDecisionCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -1830,35 +1928,33 @@ struct WorkerDecisionCard: View {
         if let name = decision.node_name, !name.isEmpty { return name }
         return nil
     }
+    @State private var choice = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: decision.isPermission ? "lock.shield" : "questionmark.circle")
-                    .foregroundStyle(decision.isPermission ? SkiffTheme.amber : SkiffTheme.accentText)
-                Text(decision.isPermission
-                     ? (status == nil ? p.text("权限受阻", "Permission blocked") : p.text("设备权限", "Device permission"))
-                     : (status == nil ? p.text("需要决策", "Decision needed") : p.text("设备决策", "Device decision")))
-                    .fontWeight(.medium)
-                    .foregroundStyle(decision.isPermission ? SkiffTheme.amber : SkiffTheme.accentText)
-                if let nodeName {
-                    Text("·").foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
-                    Text(nodeName).foregroundStyle(SkiffTheme.muted).fixedSize(horizontal: false, vertical: true)
+                if let status {
+                    let done = status == "confirmed"
+                    Label(done ? p.text("已完成决策", "Decision submitted") : p.status(status),
+                          systemImage: done ? "checkmark.circle" : "minus.circle")
+                        .foregroundStyle(done ? SkiffTheme.success : SkiffTheme.muted)
+                        .accessibilityIdentifier("skiff-worker-decision-status-" + decision.question_id)
+                } else {
+                    Label(decision.isPermission ? p.text("系统权限受阻", "Permission needed") : p.text("需要决策", "Decision needed"),
+                          systemImage: decision.isPermission ? "lock.shield" : "questionmark.circle")
+                        .foregroundStyle(decision.isPermission ? SkiffTheme.amber : SkiffTheme.accentText)
                 }
-            }
-            .font(.system(size: 12))
+                Spacer()
+                if let nodeName { Text(nodeName).foregroundStyle(SkiffTheme.muted) }
+            }.font(.system(size: 12))
             Text(decision.title)
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(SkiffTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            if let status {
-                let title = status == "expired" ? p.text("已失效", "Expired") : p.status(status)
-                Label(title,
-                      systemImage: status == "confirmed" ? "checkmark.circle" : ["canceled", "cancelled"].contains(status) ? "xmark.circle" : "clock")
-                    .font(.system(size: 13))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(title)
-                    .accessibilityIdentifier("skiff-worker-decision-status-" + decision.question_id)
+            if status != nil {
+                if let answer = decision.answer, status == "confirmed" {
+                    if !answer.option_label.isEmpty { Text(answer.option_label).font(.subheadline) }
+                    if !answer.custom_input.isEmpty { Text(answer.custom_input).font(.subheadline).foregroundStyle(SkiffTheme.inkMuted) }
+                }
             } else {
                 Text(decision.summary)
                     .font(.system(size: 13.5))
@@ -1872,8 +1968,9 @@ struct WorkerDecisionCard: View {
                         detailBlock(p.text("放行指引", "How to proceed"), value: guide)
                     }
                 }
+                options.disabled(submitting || state.busy)
                 if decision.allow_custom_input == true {
-                    let placeholder = p.text("补充说明（可选）", "Additional note (optional)")
+                    let placeholder = decision.isPermission ? p.text("补充说明（可选）", "Additional note (optional)") : p.text("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…")
                     SkiffInputFrame(minHeight: 44, fill: SkiffTheme.canvas) {
                         TextField(placeholder, text: $customInput, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
                             .font(.system(size: 13.5))
@@ -1883,13 +1980,23 @@ struct WorkerDecisionCard: View {
                             .accessibilityIdentifier("skiff-worker-decision-input-" + decision.question_id)
                     }
                 }
-                MessageActions { options }
+                HStack {
+                    Button(p.text("取消任务", "Cancel task")) {
+                        submit(decision.options.first(where: \.isCancellation)?.id ?? "cancel", cancel: true)
+                    }.buttonStyle(.plain).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                        .frame(minHeight: 44).accessibilityIdentifier("skiff-worker-decision-cancel-" + decision.question_id)
+                    Spacer()
+                    Button(p.text("确认提交", "Confirm")) { submit(choice) }
+                        .buttonStyle(MessageActionStyle(.primary))
+                        .disabled(choice.isEmpty && (decision.isPermission || customInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                        .accessibilityIdentifier("skiff-worker-decision-submit-" + decision.question_id)
+                }
                     .disabled(submitting || state.busy)
             }
         }
         .padding(14)
-        .frame(maxWidth: 520, alignment: .leading)
-        .linearPanel(SkiffTheme.card, radius: 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF8F9FB), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func detailBlock(_ title: String, value: String, monospaced: Bool = false) -> some View {
@@ -1905,31 +2012,23 @@ struct WorkerDecisionCard: View {
         .background(SkiffTheme.amberBg, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    @ViewBuilder private var options: some View {
-        ForEach(decision.optionsIncludingCancellation(cancelLabel: p.text("取消任务", "Cancel task"))) { option in
-            if option.style == "primary" {
-                optionButton(option).buttonStyle(MessageActionStyle(.primary))
-            } else if option.style == "danger" {
-                optionButton(option).buttonStyle(MessageActionStyle(.destructive))
-            } else {
-                optionButton(option).buttonStyle(MessageActionStyle(.secondary))
-            }
+    private var options: some View {
+        ForEach(Array(decision.options.filter { !$0.isCancellation }.enumerated()), id: \.element.id) { index, option in
+            let selected = choice == option.id
+            DecisionOptionRow(index: index, label: option.label, detail: option.description,
+                              recommended: option.recommended, selected: selected) { choice = selected ? "" : option.id }
+                .accessibilityIdentifier("skiff-worker-decision-option-" + decision.question_id + "-" + option.id)
         }
     }
 
-    private func optionButton(_ option: WorkerDecision.Option) -> some View {
-        Button(role: option.style == "danger" ? .destructive : nil) {
-            guard !submitting, !state.busy else { return }
-            submitting = true
-            Task {
-                defer { submitting = false }
-                _ = await state.answerWorkerDecision(sessionID: sessionID, messageID: messageID, decision: decision,
-                                                     optionID: option.id, customInput: customInput)
-            }
-        } label: {
-            Text(option.label).fixedSize(horizontal: false, vertical: true)
+    private func submit(_ id: String, cancel: Bool = false) {
+        guard !submitting, !state.busy else { return }
+        submitting = true
+        Task {
+            defer { submitting = false }
+            _ = await state.answerWorkerDecision(sessionID: sessionID, messageID: messageID, decision: decision,
+                                                  optionID: id, customInput: cancel ? "" : customInput)
         }
-        .accessibilityIdentifier("skiff-worker-decision-option-" + decision.question_id + "-" + option.id)
     }
 }
 
@@ -2115,11 +2214,7 @@ private struct MessageTimestamp: ViewModifier {
                     }
                 }
                 #endif
-            if message.user && message.status == "queued" {
-                Label(p.text("排队中", "Queued"), systemImage: "clock")
-                    .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
-                    .accessibilityIdentifier("skiff-queued-" + message.id)
-            } else if let date = message.timestamp {
+            if let date = message.timestamp {
                 Text(date, format: .dateTime.hour().minute().locale(locale))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(SkiffTheme.weak)
@@ -2251,26 +2346,86 @@ private struct PendingItemCard: View {
     @EnvironmentObject private var state: AppState
     let item: Item
     let messageID: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
-            if !item.description.isEmpty { Text(item.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
-            MessageActions {
-                Button(p.text("确认", "Confirm")) {
-                    Task { _ = await state.updateItem(item, status: "done", decision: p.text("确认", "Confirmed"), messageID: messageID) }
-                }
-                .buttonStyle(MessageActionStyle(.primary))
-                .disabled(state.busy)
-                NavigationLink { ItemDetail(item: item) } label: {
-                    Text(p.text("查看详情", "View details"))
-                }
-                .buttonStyle(MessageActionStyle(.secondary))
-                .accessibilityIdentifier("skiff-pending-item-details-" + item.id)
+    let status: String?
+    let source: String
+    @State private var selections: [String: [String]] = [:]
+    @State private var note = ""
+    private var fields: [QuestionField] {
+        if let fields = item.question_card?.fields, !fields.isEmpty { return fields }
+        let labels = item.options ?? [p.text("确认", "Confirm")]
+        return [QuestionField(id: "item", label: "", mode: "single", options: labels.enumerated().map {
+            QuestionOption(id: String($0.offset), label: $0.element)
+        })]
+    }
+
+    private func selected(_ field: QuestionField) -> [String] {
+        selections[field.id] ?? field.default ?? []
+    }
+
+    private var answer: String {
+        var lines: [String] = []
+        for field in fields {
+            let labels = field.options.filter { selected(field).contains($0.id) }.map(\.label)
+            if !labels.isEmpty {
+                let prefix = field.label.isEmpty ? "" : field.label + p.text("：", ": ")
+                lines.append(prefix + labels.joined(separator: p.text("、", ", ")))
             }
         }
-        .padding([.top, .horizontal], 14)
-        .padding(.bottom, 8)
-        .linearPanel(SkiffTheme.card, radius: 12)
+        lines.append(note.trimmingCharacters(in: .whitespacesAndNewlines))
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func submit(_ cancel: Bool) {
+        Task {
+            _ = await state.updateItem(item, status: cancel ? "canceled" : "done",
+                                       decision: cancel ? "" : answer, messageID: messageID)
+        }
+    }
+
+    var body: some View {
+        let pending = status == nil && ["needs-you", "blocked"].contains(item.status)
+        let done = item.status == "done"
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(pending ? p.text("需要决策", "Decision needed") : done ? p.text("已完成决策", "Decision submitted") : p.status(item.status),
+                      systemImage: pending ? "questionmark.circle" : done ? "checkmark.circle" : "minus.circle")
+                    .foregroundStyle(done ? SkiffTheme.success : SkiffTheme.accentText)
+                Spacer()
+                NavigationLink { ItemDetail(item: item) } label: {
+                    Text(source).foregroundStyle(SkiffTheme.muted)
+                }.accessibilityIdentifier("skiff-pending-item-details-" + item.id)
+            }.font(.caption)
+            Text(item.title).font(.callout.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
+            if pending {
+                if !item.description.isEmpty { Text(item.description).font(.subheadline).foregroundStyle(SkiffTheme.muted) }
+                if let context = item.question_card?.description, !context.isEmpty && context != item.description {
+                    Text(context).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                }
+                ForEach(fields) { field in
+                    if !field.label.isEmpty { Text(field.label).font(.subheadline.weight(.medium)) }
+                    ForEach(Array(field.options.enumerated()), id: \.element.id) { index, option in
+                        let ids = selected(field)
+                        let checked = ids.contains(option.id)
+                        DecisionOptionRow(index: index, label: option.label, detail: option.reason, recommended: option.recommended, selected: checked) {
+                            selections[field.id] = checked ? ids.filter { $0 != option.id } : field.mode == "multiple" ? ids + [option.id] : [option.id]
+                        }.disabled(option.online == false)
+                    }
+                }
+                SkiffInputFrame(minHeight: 44, fill: SkiffTheme.canvas) {
+                    TextField(p.text("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…"), text: $note)
+                        .font(.system(size: 13.5)).textFieldStyle(.plain)
+                }
+                HStack {
+                    Button(p.text("取消任务", "Cancel task")) { submit(true) }.buttonStyle(.plain).foregroundStyle(SkiffTheme.muted)
+                    Spacer()
+                    Button(p.text("确认提交", "Confirm")) { submit(false) }.buttonStyle(MessageActionStyle(.primary)).disabled(answer.isEmpty)
+                }.font(.subheadline)
+            } else if !item.decision.isEmpty {
+                Text(item.decision).font(.subheadline)
+            }
+        }.disabled(state.busy).padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LinearStyle.adaptive(dark: 0x171A21, light: 0xF8F9FB), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -3138,5 +3293,78 @@ private struct MemberProfileDialog: View {
             if await state.saveBotProfile(changed, baseline: current) { dismiss() }
             saving = false
         }
+    }
+}
+
+// Keep hardware Return distinct from the iPad software keyboard's newline.
+struct TabletComposer: UIViewRepresentable {
+    @Binding var text: String
+    let focused: FocusState<Bool>.Binding
+    let prompt: String
+    let submit: (Bool) -> Void
+
+    final class Editor: UITextView, UITextViewDelegate {
+        var onSubmit: ((Bool) -> Void)?
+        var onTextChange: ((String) -> Void)?
+        var onFocusChange: ((Bool) -> Void)?
+        override var keyCommands: [UIKeyCommand]? {
+            guard markedTextRange == nil else { return super.keyCommands }
+            return [UIKeyModifierFlags(), .alternate].map { flags in
+                let key = UIKeyCommand(input: "\r", modifierFlags: flags, action: #selector(send(_:)))
+                key.wantsPriorityOverSystemBehavior = true
+                return key
+            }
+        }
+
+        @objc private func send(_ command: UIKeyCommand) {
+            if markedTextRange == nil { onSubmit?(command.modifierFlags.contains(.alternate)) }
+        }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if markedTextRange == nil, let key = presses.first?.key,
+               key.keyCode == .keyboardReturnOrEnter,
+               key.modifierFlags.intersection([.command, .control, .shift]).isEmpty {
+                onSubmit?(key.modifierFlags.contains(.alternate))
+                return
+            }
+            super.pressesBegan(presses, with: event)
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            onTextChange?(textView.text)
+            invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) { onFocusChange?(true) }
+        func textViewDidEndEditing(_ textView: UITextView) { onFocusChange?(false) }
+    }
+
+    func makeUIView(context: Context) -> Editor {
+        let editor = Editor()
+        editor.delegate = editor
+        editor.font = .preferredFont(forTextStyle: .callout)
+        editor.adjustsFontForContentSizeCategory = true
+        editor.backgroundColor = .clear
+        editor.textContainerInset = .zero
+        editor.textContainer.lineFragmentPadding = 0
+        editor.accessibilityIdentifier = "skiff-chat-composer"
+        return editor
+    }
+
+    func updateUIView(_ editor: Editor, context: Context) {
+        editor.onSubmit = submit
+        editor.onTextChange = { text = $0 }
+        editor.onFocusChange = { focused.wrappedValue = $0 }
+        editor.textColor = UIColor(SkiffTheme.ink)
+        editor.tintColor = editor.textColor
+        editor.accessibilityLabel = prompt
+        if editor.text != text && editor.markedTextRange == nil { editor.text = text }
+        if focused.wrappedValue && !editor.isFirstResponder { editor.becomeFirstResponder() }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
+        guard let width = proposal.width, let font = uiView.font else { return nil }
+        let natural = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(min(font.lineHeight * 5, max(font.lineHeight, natural.height))))
     }
 }

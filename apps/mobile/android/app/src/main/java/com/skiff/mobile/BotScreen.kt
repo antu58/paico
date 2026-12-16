@@ -13,6 +13,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -589,7 +591,7 @@ private fun Chat(
         ?.let { Message("assistant", "", "stream-$it", turnId = it) }
     val local = conversation?.let(model::localSends).orEmpty()
     val messages = remember(conversation?.messages, live, placeholder) {
-        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder)
+        chatTimeline(conversation?.messages.orEmpty(), live ?: placeholder).filterNot { it.role == "user" && it.status == "queued" }
     }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
     val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
@@ -782,7 +784,7 @@ private fun Chat(
                                         color = linear.ink
                                     )
                                     if (message.id == placeholder?.id) ChatThinkingLabel(model.t("正在思考", "Thinking"))
-                                    if (!message.isApproval && message.text.isNotBlank()) SharedMarkdown(message.text)
+                                    if (!message.isApproval && message.text != message.question_card?.worker_decision?.summary && message.text.isNotBlank()) SharedMarkdown(message.text)
                                     MessageAttachments(model, conversation.id, message.attachments)
                                     message.localFiles.forEach { DeviceFileChip(model, it) }
                                     MessageStatusFooter(model, conversation, message, user = false)
@@ -812,7 +814,7 @@ private fun Chat(
                                     }
                                     message.item_id?.let { itemId ->
                                         val item = model.workspace.items.find { it.id == itemId }
-                                        if (item != null) DecisionCard(model, item, message, conversation.pendingItem(message, item), message.card_status)
+                                        if (item != null) DecisionCard(model, item, message, conversation.botId, conversation.pendingItem(message, item), message.card_status)
                                         else LinearStatus(cardStatusText(model, message.card_status ?: "expired"))
                                     }
                                     message.linkedWorkerIds.mapNotNull(workerRows::get).forEach { worker ->
@@ -898,15 +900,13 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
         message.source?.label(model.display.english())?.let { src ->
             Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
         }
-        val queued = message.status == "queued"
-        val weight by animateFloatAsState(if (queued) .82f else 1f, label = "queue")
         Surface(
             shape = LinearTokens.lg,
             color = linear.userBubble,
             border = if (highlighted) BorderStroke(1.5.dp, linear.link.copy(alpha = pulse))
-            else if (queued) null else BorderStroke(1.dp, linear.hairline),
+            else BorderStroke(1.dp, linear.hairline),
             tonalElevation = 0.dp,
-            modifier = Modifier.alpha(weight).widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
+            modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
         ) {
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -916,11 +916,10 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                 MessageAttachments(model, conversation.id, message.attachments)
                 message.localFiles.forEach { DeviceFileChip(model, it) }
                 if (turn != null) LocalSendFooter(model, turn)
-                else if (!queued) MessageStatusFooter(model, conversation, message, user = true)
+                else MessageStatusFooter(model, conversation, message, user = true)
             }
         }
-        if (queued) MessageStatusFooter(model, conversation, message, user = true)
-        else MessageTimestamp(message.id, message.createdAt)
+        MessageTimestamp(message.id, message.createdAt)
     }
 }
 
@@ -955,37 +954,6 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
                     modifier = Modifier.testTag("retry-${message.id}"),
                     enabled = !model.isGenerating(conversation) && message.id.isNotBlank()
                 ) { Text(model.t("重试", "Retry")) }
-            }
-        }
-    } else if (user && message.status == "queued") {
-        val enabled = message.id !in model.chatControlsInFlight
-        FlowRow(
-            Modifier.testTag("queued-${message.id}"),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            itemVerticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                val tint = linear.secondary
-                Canvas(Modifier.size(14.dp)) {
-                    val stroke = 1.4.dp.toPx()
-                    drawCircle(tint, size.minDimension / 2 - stroke, style = Stroke(stroke))
-                    drawLine(tint, center, Offset(center.x, size.height * 0.28f), stroke, StrokeCap.Round)
-                    drawLine(tint, center, Offset(size.width * 0.66f, size.height * 0.6f), stroke, StrokeCap.Round)
-                }
-                Text(model.t("排队中", "Queued"), style = MaterialTheme.typography.bodySmall, color = tint)
-            }
-            if (message.canManageQueue) Row {
-                LinearTextButton(
-                    onClick = { model.interruptQueuedMessage(conversation.id, message.id) },
-                    enabled = enabled, modifier = Modifier.testTag("queue-send-now-${message.id}"),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = linear.link, disabledContentColor = linear.weak)
-                ) { Text(model.t("立即发送", "Send now")) }
-                LinearTextButton(
-                    onClick = { model.cancelQueuedMessage(conversation.id, message.id) },
-                    enabled = enabled, modifier = Modifier.testTag("queue-cancel-${message.id}"),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text(model.t("取消", "Cancel")) }
             }
         }
     } else if (message.status == "sending" && message.turnId.isNullOrBlank()) {
@@ -1324,30 +1292,70 @@ private fun <T> MessageChoices(
 private val messageButtonPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
 
 @Composable
+private fun DecisionNote(
+    value: String, onChange: (String) -> Unit, hint: String, enabled: Boolean,
+    modifier: Modifier = Modifier.fillMaxWidth()
+) {
+    LinearInput(value, onChange, modifier = modifier, enabled = enabled, singleLine = true,
+        placeholder = {
+            Text(hint, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        })
+}
+
+@Composable
+private fun DecisionOptionRow(
+    model: AppModel, index: Int, label: String, description: String?, recommended: Boolean, selected: Boolean,
+    enabled: Boolean, modifier: Modifier = Modifier, toggle: (Boolean) -> Unit
+) {
+    val accent = linear.composerSendBg
+    val shape = RoundedCornerShape(11.dp)
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+        .background(if (selected) accent.copy(alpha = .12f) else if (linear.dark) Color(0xFF1E222C) else Color.White)
+        .then(if (selected) Modifier.border(1.5.dp, accent, shape) else Modifier)
+        .toggleable(selected, enabled = enabled, onValueChange = toggle)
+        .padding(11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Box(Modifier.size(20.dp).background(if (selected) accent else linear.navigation, CircleShape), contentAlignment = Alignment.Center) {
+            Text(if (selected) "✓" else (index + 1).toString(), color = if (selected) Color.White else linear.secondary,
+                style = MaterialTheme.typography.labelSmall)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(label, color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+            description?.let { Text(it, color = linear.secondary, style = MaterialTheme.typography.bodySmall) }
+        }
+        if (recommended) Text(model.t("推荐", "Recommended"),
+            Modifier.background(accent.copy(alpha = .1f), RoundedCornerShape(5.dp)).padding(4.dp),
+            color = linear.link, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
 private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Message, decision: WorkerDecision, active: Boolean, status: String?) {
     val permission = decision.kind == "permission"
     var customInput by rememberSaveable(sessionId, decision.worker_id, decision.question_id) { mutableStateOf("") }
     val enabled = active && !model.busy
-    Panel {
-        Column(Modifier.fillMaxWidth().testTag("worker-decision-${decision.question_id}"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
-            ) {
-                val badge = if (active) {
-                    if (permission) model.t("权限受阻", "Permission blocked") else model.t("需要决策", "Decision required")
-                } else if (permission) model.t("设备权限", "Device permission") else model.t("决策", "Decision")
+    var selection by rememberSaveable(sessionId, decision.question_id) { mutableStateOf("") }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+        color = if (linear.dark) Color(0xFF171A21) else Color(0xFFF8F9FB)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp).testTag("worker-decision-${decision.question_id}"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val done = status == "confirmed"
+                val badge = when {
+                    done -> model.t("✓  已完成决策", "✓  Decision submitted")
+                    !active -> cardStatusText(model, status?.takeUnless { it == "pending" } ?: "expired")
+                    permission -> model.t("权限受阻", "Permission blocked")
+                    else -> model.t("？ 需要决策", "?  Decision required")
+                }
                 Text(badge, style = MaterialTheme.typography.labelMedium,
-                    color = if (!active) linear.secondary else if (permission) linear.warning else linear.link)
+                    color = if (done) linear.success else if (!active) linear.secondary else if (permission) linear.warning else linear.link)
+                Spacer(Modifier.weight(1f))
                 val node = model.nodeDisplayName(decision.node_id, decision.node_name)
                 if (!node.isNullOrBlank()) Text(node, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
             if (decision.title.isNotBlank()) Text(decision.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (decision.summary.isNotBlank() && decision.summary != decision.title) {
+            if (active && decision.summary.isNotBlank() && decision.summary != decision.title) {
                 Text(decision.summary, color = linear.muted, style = MaterialTheme.typography.bodyMedium)
             }
-            if (permission && (decision.blocked_path != null || decision.guide != null)) {
+            if (active && permission && (decision.blocked_path != null || decision.guide != null)) {
                 Surface(
                     Modifier.fillMaxWidth(), shape = LinearTokens.sm,
                     color = linear.warningSurface, tonalElevation = 0.dp
@@ -1362,30 +1370,35 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
                 }
             }
             if (active) {
-                if (decision.allow_custom_input) Field(
-                    customInput, { customInput = it }, model.t("补充说明（选填）", "Additional note (optional)"),
+                val options = decision.optionsWithCancellation(model.t("取消任务", "Cancel task"))
+                options.filterNot { it.isCancellation }.forEachIndexed { index, option ->
+                    DecisionOptionRow(model, index, option.label, option.description, option.recommended, selection == option.id,
+                        enabled, Modifier.testTag("worker-decision-option-${option.id}")) { selection = if (it) option.id else "" }
+                }
+                if (decision.allow_custom_input) DecisionNote(
+                    customInput, { customInput = it }, if (permission) model.t("补充说明（选填）", "Additional note (optional)")
+                        else model.t("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…"),
                     enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("worker-decision-input")
                 )
-                val options = decision.optionsWithCancellation(model.t("取消任务", "Cancel task"))
-                MessageChoices(options) { option, slot ->
-                    val submit = { model.submitWorkerDecision(sessionId, message, option.id, customInput) }
-                    val modifier = slot.testTag("worker-decision-option-${option.id}")
-                    val canSubmit = enabled && option.id.isNotBlank()
-                    when (option.style) {
-                        "primary" -> LinearPrimaryButton(submit, modifier, canSubmit, messageButtonPadding) {
-                            Text(option.label, textAlign = TextAlign.Center)
-                        }
-                        "danger" -> LinearTextButton(
-                            submit, modifier, canSubmit,
-                            colors = ButtonDefaults.textButtonColors(contentColor = linear.danger, disabledContentColor = linear.weak),
-                            contentPadding = messageButtonPadding
-                        ) { Text(option.label, textAlign = TextAlign.Center) }
-                        else -> LinearSecondaryButton(submit, modifier, canSubmit, messageButtonPadding) {
-                            Text(option.label, textAlign = TextAlign.Center)
-                        }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val cancel = options.first { it.isCancellation }
+                    TextButton({ model.submitWorkerDecision(sessionId, message, cancel.id) },
+                        modifier = Modifier.testTag("worker-decision-option-${cancel.id}"), enabled = enabled) {
+                        Text(model.t("取消任务", "Cancel task"), color = linear.secondary)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    LinearPrimaryButton({ model.submitWorkerDecision(sessionId, message, selection, customInput) },
+                        modifier = Modifier.testTag("worker-decision-submit"),
+                        enabled = enabled && (selection.isNotBlank() || !permission && decision.allow_custom_input && customInput.isNotBlank())) {
+                        Text(model.t("确认提交", "Confirm"))
                     }
                 }
-            } else LinearStatus(cardStatusText(model, status?.takeUnless { it == "pending" } ?: "expired"))
+            } else if (status == "confirmed") {
+                decision.answer?.let { answer ->
+                    if (answer.option_label.isNotBlank()) Text(answer.option_label)
+                    if (answer.custom_input.isNotBlank()) Text(answer.custom_input, color = linear.secondary)
+                }
+            }
         }
     }
 }
@@ -1513,71 +1526,64 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
 }
 
 @Composable
-private fun DecisionCard(model: AppModel, item: WorkItem, message: Message, active: Boolean, status: String?) {
-    var decision by remember(item.id, item.decision) { mutableStateOf(item.decision) }
-    Panel {
-        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        if (item.description.isNotBlank()) Text(item.description, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-        if (active && item.status in setOf("needs-you", "blocked")) {
-            val card = item.question_card
-            if (card != null && card.fields.isNotEmpty()) {
-                val answers = remember(item.id, card) {
-                    mutableStateMapOf<String, List<String>>().apply { card.fields.forEach { put(it.id, it.default) } }
-                }
-                val custom = remember(item.id, card) { mutableStateMapOf<String, String>() }
-                if (card.title.isNotBlank() && card.title != item.title) Text(card.title, fontWeight = FontWeight.Medium)
-                if (card.description.isNotBlank() && card.description != item.description) Text(card.description, style = MaterialTheme.typography.bodySmall)
-                card.fields.forEach { field ->
-                    Text(field.label, style = MaterialTheme.typography.labelMedium)
-                    field.options.forEach { option ->
-                        val selected = option.id in answers[field.id].orEmpty()
-                        val single = field.mode == "single"
-                        val choice = if (single) Modifier.selectable(selected, enabled = !model.busy, role = Role.RadioButton) {
-                            answers[field.id] = listOf(option.id)
-                        } else Modifier.toggleable(selected, enabled = !model.busy, role = Role.Checkbox) { checked ->
-                            answers[field.id] = if (checked) answers[field.id].orEmpty() + option.id else answers[field.id].orEmpty() - option.id
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
-                                .background(if (selected) linear.selected else Color.Transparent)
-                                .then(choice).padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (single) RadioButton(selected, onClick = null, enabled = !model.busy)
-                            else Checkbox(selected, onCheckedChange = null, enabled = !model.busy)
-                            Text(option.label, Modifier.weight(1f))
-                        }
-                    }
-                    if (field.custom_input) Field(
-                        custom[field.id].orEmpty(), { custom[field.id] = it },
-                        model.t("其他（选填）", "Other (optional)"), enabled = !model.busy
-                    )
-                }
-                val hasAnswer = card.fields.any { answers[it.id].orEmpty().isNotEmpty() || custom[it.id].orEmpty().isNotBlank() }
-                LinearPrimaryButton(onClick = {
-                    val text = card.fields.joinToString("\n") { field ->
-                        val selected = answers[field.id].orEmpty().map { id -> field.options.firstOrNull { it.id == id }?.label ?: id }
-                        field.label + ": " + (selected + custom[field.id].orEmpty()).filter(String::isNotBlank).joinToString(model.t("、", ", "))
-                    }
-                    model.updateItem(item, "done", text, message)
-                }, enabled = !model.busy && hasAnswer) { Text(model.t("确认决策", "Confirm decision")) }
-            } else if (item.options.isNotEmpty()) {
-                item.options.forEach { option ->
-                    LinearSecondaryButton(
-                        onClick = { model.updateItem(item, "done", option, message) }, enabled = !model.busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(option) }
-                }
-            } else {
-                Field(decision, { decision = it }, model.t("决策", "Decision"), 2, enabled = !model.busy)
-                LinearPrimaryButton(onClick = { model.updateItem(item, "done", decision.trim(), message) }, enabled = !model.busy && decision.isNotBlank()) {
-                    Text(model.t("确认决策", "Confirm decision"))
-                }
+private fun DecisionCard(model: AppModel, item: WorkItem, message: Message, botId: String, active: Boolean, status: String?) {
+    val done = item.status == "done"
+    val bot = model.workspace.bots.find { it.id == botId }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+        color = if (linear.dark) Color(0xFF171A21) else Color(0xFFF8F9FB)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(when {
+                    active -> model.t("？ 需要决策", "?  Decision required")
+                    done -> model.t("✓  已完成决策", "✓  Decision submitted")
+                    else -> cardStatusText(model, if (item.status == "canceled") "canceled" else status)
+                }, color = if (done) linear.success else linear.link, style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.weight(1f))
+                if (bot != null) Text(model.memberName(bot), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
             }
-        } else {
-            if (item.decision.isNotBlank()) Text(item.decision)
-            LinearStatus(cardStatusText(model, status))
+            Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (active) {
+                val card = item.question_card
+                listOfNotNull(item.description, card?.title, card?.description).distinct().filter { it.isNotBlank() && it != item.title }.forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                }
+                val fields = card?.fields.orEmpty().ifEmpty {
+                    listOf(QuestionField("item", "", "single", item.options.mapIndexed { index, label -> QuestionOption(index.toString(), label) }))
+                }
+                val answers = remember(item.id, fields) {
+                    mutableStateMapOf<String, List<String>>().apply { fields.forEach { put(it.id, it.default) } }
+                }
+                var note by rememberSaveable(message.id) { mutableStateOf("") }
+                fields.forEach { field ->
+                    if (field.label.isNotBlank()) Text(field.label, style = MaterialTheme.typography.labelMedium)
+                    field.options.forEachIndexed { index, option ->
+                        val ids = answers[field.id].orEmpty()
+                        DecisionOptionRow(model, index, option.label, option.reason, option.recommended, option.id in ids,
+                            !model.busy && option.online != false) { checked ->
+                            answers[field.id] = when {
+                                !checked -> ids - option.id
+                                field.mode == "multiple" -> ids + option.id
+                                else -> listOf(option.id)
+                            }
+                        }
+                    }
+                }
+                DecisionNote(note, { note = it }, model.t("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…"), enabled = !model.busy)
+                val text = (fields.mapNotNull { field ->
+                    val labels = field.options.filter { it.id in answers[field.id].orEmpty() }.map { it.label }
+                    if (labels.isEmpty()) null else (if (field.label.isBlank()) "" else field.label + model.t("：", ": ")) +
+                        labels.joinToString(model.t("、", ", "))
+                } + note.trim()).filter(String::isNotBlank).joinToString("\n")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ model.updateItem(item, "canceled", "", message) }, enabled = !model.busy) {
+                        Text(model.t("取消任务", "Cancel task"), color = linear.secondary)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    LinearPrimaryButton({ model.updateItem(item, "done", text, message) }, enabled = !model.busy && text.isNotBlank()) {
+                        Text(model.t("确认提交", "Confirm"))
+                    }
+                }
+            } else if (item.decision.isNotBlank()) Text(item.decision)
         }
     }
 }

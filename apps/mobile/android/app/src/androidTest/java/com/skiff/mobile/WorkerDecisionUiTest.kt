@@ -70,7 +70,7 @@ class WorkerDecisionUiTest {
             ready { model.viewedConversation == id && model.selection.conversation == id }
             val card = compose.onNodeWithTag("worker-decision-q-$kind-preview")
             card.assertIsDisplayed()
-            compose.onNodeWithText(if (kind == "permission") t("权限受阻", "Permission blocked") else t("需要决策", "Decision required")).assertIsDisplayed()
+            compose.onNodeWithText(if (kind == "permission") t("权限受阻", "Permission blocked") else t("？ 需要决策", "?  Decision required")).assertIsDisplayed()
             compose.onNode(hasText("Mac Studio") and hasAnyAncestor(hasTestTag("worker-decision-q-$kind-preview")))
                 .assertIsDisplayed()
             if (kind == "permission") {
@@ -102,10 +102,11 @@ class WorkerDecisionUiTest {
                 }
             }
             option.performClick()
+            if (!cancelTask) compose.onNodeWithTag("worker-decision-submit").performScrollTo().performClick()
             val status = if (cancelTask) "canceled" else "confirmed"
             ready { model.book.sessions.single { it.id == id }.messages.single().card_status == status }
             option.assertDoesNotExist()
-            compose.onNodeWithText(if (cancelTask) t("已取消", "Canceled") else t("已确认", "Confirmed")).assertIsDisplayed()
+            compose.onNodeWithText(if (cancelTask) t("已取消", "Canceled") else t("✓  已完成决策", "✓  Decision submitted")).assertIsDisplayed()
             shot("$kind-settled")
         }
     }

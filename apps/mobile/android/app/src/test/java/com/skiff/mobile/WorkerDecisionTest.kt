@@ -41,6 +41,16 @@ class WorkerDecisionTest {
         assertTrue(optional.actionable)
     }
 
+    @Test fun customDecisionRequiresTextAndCannotBypassPermissions() {
+        val question = WorkerDecision("w", "q", "decision", "Choose", "Choose now",
+            options = listOf(WorkerDecisionOption("yes", "Continue")), allow_custom_input = true)
+        assertEquals(json("worker_id" to "w", "question_id" to "q", "option_id" to "", "custom_input" to "Alternative"),
+            question.submission("", " Alternative "))
+        assertThrows(IllegalArgumentException::class.java) { question.submission("", " ") }
+        assertThrows(IllegalArgumentException::class.java) { question.copy(kind = "permission").submission("", "Allow") }
+        assertThrows(IllegalArgumentException::class.java) { question.copy(allow_custom_input = false).submission("", "Other") }
+    }
+
     @Test fun everyActionableCardOffersCancellationWithoutDuplicateOrLabelHeuristics() {
         val question = WorkerDecision("w", "q", "decision", "Choose", "Choose now",
             options = listOf(WorkerDecisionOption("yes", "Continue", "primary")))

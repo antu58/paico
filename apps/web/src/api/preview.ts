@@ -402,7 +402,8 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const card = message?.question_card?.kind === "worker-decision" ? message.question_card.worker_decision : undefined;
       if (!session || !card) throw Error("No pending task question");
       const option = card.options.find(o => o.id === a.option_id);
-      if ((!option && a.option_id !== "cancel") || (a.custom_input && !card.allow_custom_input)) throw Error("Invalid task decision");
+      const custom = card.kind==="decision" && !a.option_id && a.custom_input?.trim();
+      if ((!option && !custom && a.option_id !== "cancel") || (a.custom_input && !card.allow_custom_input)) throw Error("Invalid task decision");
       const canceled = a.option_id === "cancel" || (option !== undefined && isWorkerCancellation(option));
       const content = canceled
         ? (lang === "zh" ? "任务已取消（本地预览）。" : "Task canceled (preview).")
@@ -410,7 +411,9 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
           (card.allow_custom_input && a.custom_input?.trim()
             ? "\n\n" + (lang === "zh" ? "补充说明：" : "Note: ") + a.custom_input.trim() : "");
       const ts = now();
-      const messages = session.messages.map(m => m === message ? {...m, card_status: canceled ? "canceled" as const : "confirmed" as const} : m);
+      const messages = session.messages.map(m => m === message ? {...m,
+        question_card: {...m.question_card!, worker_decision:{...card,answer:{option_label:option?.label??"",custom_input:a.custom_input??""}}},
+        card_status: canceled ? "canceled" as const : "confirmed" as const} : m);
       const needs_you = needsAttention(messages, s.items);
       return {...s, workers: s.workers.map(w => w.worker_id === a.worker_id ? {...w, status: canceled ? "canceled" : "completed",
         progress: canceled ? w.progress : 100, progress_known: !canceled, detail: content} : w),

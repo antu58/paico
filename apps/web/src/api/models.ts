@@ -206,6 +206,8 @@ export type QuestionField = { id: string; label: string; mode: "single" | "multi
 export type RelationChoice="link_existing"|"create_and_link"|"unlink"|"skip";
 export type RelationProposal={proposal_id:string;action:Exclude<RelationChoice,"skip">;code?:string;existing_name?:string;name?:string;description?:string;context_note?:string;relation_description:string};
 export type WorkerDecisionOption = {
+  description?: string;
+  recommended?: boolean;
   id: string;
   label: string;
   style?: "primary" | "secondary" | "danger";
@@ -227,6 +229,7 @@ export type WorkerDecisionCard = {
   guide?: string;
   blocked_path?: string;
   options: WorkerDecisionOption[];
+  answer?: {option_label:string; custom_input:string};
   allow_custom_input?: boolean;
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"; target_id:string; affected_members?:string[]|null};

@@ -89,6 +89,7 @@ func cleanWorkerQuestionText(q protocol.WorkerQuestionPayload, clean func(string
 	q.BlockedPath = clean(q.BlockedPath)
 	for i := range q.Options {
 		q.Options[i].Label = clean(q.Options[i].Label)
+		q.Options[i].Description = clean(q.Options[i].Description)
 	}
 	return q
 }

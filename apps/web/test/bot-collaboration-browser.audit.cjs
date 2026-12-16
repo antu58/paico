@@ -144,9 +144,9 @@ async function audit(browser,origin,v) {
       await item.screenshot({path:join(out,prefix+"-card-"+status+".png"),animations:"disabled"});
     }
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
-    const bookmark=page.locator(".running-bookmark");
-    const pop=page.locator(".running-sessions-popover");
-    const label=n=>t(`${n} 项活动进行中`,`${n} activities`);
+    const bookmark=page.locator(".runtime-tabs [data-kind=collaboration]");
+    const pop=page.locator(".runtime-panel");
+    const label=n=>t(`协作 ${n}`,`Pais ${n}`);
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
       await openList();
@@ -165,7 +165,7 @@ async function audit(browser,origin,v) {
     const thinking=bubble.locator(".stream-thinking");
     const author=bubble.locator(".message-author");
     await thinking.waitFor();await bookmark.waitFor({state:"detached"});
-    await page.locator(".session-runtime").getByRole("button",{name:t("停止","Stop"),exact:true}).waitFor();
+    await page.locator(".session-runtime").getByRole("button",{name:t("停止回复","Stop reply"),exact:true}).waitFor();
     assert.equal(await author.innerText(),t("艾拉","Ella"));
     assert.equal(await author.locator("*").count(),0);
     assert.equal(await thinking.innerText(),"");
@@ -202,7 +202,7 @@ async function audit(browser,origin,v) {
     await bubble.waitFor({state:"detached"});
     await openOrigin();
 
-    assert.equal(await bookmark.innerText(),label(3));
+    assert.equal(await bookmark.innerText(),label(2));
     const attention=page.locator(".attention-bookmark");
     assert.equal(await attention.innerText(),t("2 项待处理","2 awaiting action"));
     await attention.click();const questions=page.locator(".attention-popover");await bounds(questions);
@@ -210,13 +210,12 @@ async function audit(browser,origin,v) {
     await questions.getByText(t("选择发布窗口","Choose a release window"),{exact:true}).click();
     await page.locator("#message-local-decision.attention-highlight").waitFor();
     await bounds(bookmark);await bookmark.click();await bounds(pop);
-    const workerRow=pop.locator('[data-kind="device"]');
+    const workerRow=page.locator(".runtime-tabs [data-kind=device]");
     assert.equal(await workerRow.count(),1);
     assert.equal(await pop.locator('[data-kind="collaboration"]').count(),2);
-    const targetLink=pop.locator('[data-kind="collaboration"] .running-session-text').filter({hasText:state.collaborations[1].title});
+    const targetLink=pop.locator('[data-kind="collaboration"] .runtime-title').filter({hasText:state.collaborations[1].title});
     await capture("bookmark");
     await targetLink.click();
-    await pop.waitFor({state:"detached"});
     await page.locator("#message-card-1.search-message-highlight").waitFor();
     await card("running").locator(".collaboration-open").click();await chat("target-1").waitFor();
     await openList();const source=page.locator(".context-sidebar:visible .session-source").first();
@@ -231,22 +230,25 @@ async function audit(browser,origin,v) {
     await page.locator(".send-button").click();await page.getByText("Reply in the origin.",{exact:true}).waitFor();
     // Both cards remain actionable after an unrelated reply. Resolving the
     // local one leaves only the cross-Bot target. Resolving that hides the tab.
+    await page.locator("#message-local-decision .decision-option").first().click();
     await page.locator("#message-local-decision .primary").click();
     await page.getByRole("button",{name:t("1 项待处理","1 awaiting action")}).click();
     await page.locator(".attention-popover .running-session-item").click();await chat("target-2").waitFor();
-    await page.locator("#message-remote-decision.attention-highlight .primary").click();
+    await page.locator("#message-remote-decision.attention-highlight .decision-option").first().click();
+    await page.locator("#message-remote-decision .primary").click();
     await attention.waitFor({state:"detached"});await openOrigin();
     state.sessions[2].status="idle";state.collaborations[1].status="completed";state.collaborations[1].result_summary=t("平板排版已核对。","Tablet layout checked.");
     state.sessions[0].messages.push({id:"receipt",role:"assistant",content:t("排版检查已完成。","The layout review is complete."),created_at:now()});
     changed("collaboration.updated","order-1");
     await page.getByText(state.collaborations[1].result_summary,{exact:true}).waitFor();
     await page.getByText(state.sessions[0].messages.at(-1).content,{exact:true}).waitFor();
-    assert.equal(await bookmark.innerText(),label(2));
+    assert.equal(await bookmark.innerText(),label(1));
     await bookmark.click();
     await pop.locator('[data-kind="collaboration"] .runtime-stop').click();
     await card("queued").waitFor({state:"detached"});
     await pop.waitFor({state:"detached"});
-    await page.locator(".session-runtime").getByRole("button",{name:t("停止","Stop"),exact:true}).click();
+    await workerRow.click();
+    await page.locator(".session-runtime").getByRole("button",{name:t("停止设备任务","Stop device task"),exact:true}).click();
     await pop.waitFor({state:"detached"});await bookmark.waitFor({state:"detached"});await chat("origin").waitFor();
     assert.equal(state.workers[1].status,"queued");
     const oneWay = state.collaborations[1];
