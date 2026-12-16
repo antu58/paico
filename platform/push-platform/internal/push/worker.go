@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -83,6 +84,25 @@ func (s *Service) ProcessBatch(ctx context.Context, limit int) (int, error) {
 		s.executeDelivery(ctx, dlv)
 	}
 	return len(claimed), nil
+}
+
+// Non-template messages may carry one bilingual pair. Resolve it before
+// dispatch, never forward the alternatives to a vendor or mutate shared data.
+func deliveryMessage(msg Message, locale string) Message {
+	v := msg.TemplateVars
+	if msg.TemplateCode != "" || len(v) != 4 || v["locale.zh.title"] == "" || v["locale.en.title"] == "" || v["locale.en.body"] == "" || v["locale.zh.body"] == "" {
+		return msg
+	}
+	msg.TemplateVars = nil
+	base, _, _ := strings.Cut(strings.ReplaceAll(locale, "_", "-"), "-")
+	if base != "" {
+		prefix := "locale.en."
+		if strings.EqualFold(base, "zh") {
+			prefix = "locale.zh."
+		}
+		msg.Title, msg.Body = v[prefix+"title"], v[prefix+"body"]
+	}
+	return msg
 }
 
 func (s *Service) executeDelivery(ctx context.Context, dlv Delivery) {
@@ -180,7 +200,7 @@ func (s *Service) executeDelivery(ctx context.Context, dlv Delivery) {
 	result := provider.Send(ctx, ProviderSendRequest{
 		AppChannel:  appChannel,
 		Credentials: creds,
-		Message:     msg,
+		Message:     deliveryMessage(msg, dlv.DeviceLocale),
 		Delivery:    dlv,
 		Template:    tpl,
 	})

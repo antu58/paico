@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/server/eventbus"
+	"github.com/antu58/paico/server/internal/region"
 	pushsdk "github.com/antu58/paico/third_party/network-base-push-sdk"
 )
 
@@ -119,21 +120,33 @@ func candidate(e eventbus.Event) (pushCandidate, bool) {
 	return c, true
 }
 
-type pushNotice struct{ body, bot, session, dedup string }
+type pushNotice struct {
+	title, body, bot, session, dedup string
+	deviceLocale                     bool
+}
 
 func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice, err error) {
 	// Claim only the still-current revision. A failed or uncertain delivery
 	// becomes eligible again with the same upstream idempotency key.
+	var preferred string
 	err = db.QueryRowContext(ctx, `UPDATE decisions d SET push_attempts=push_attempts+1,
        push_due_at=clock_timestamp()+interval '15 seconds' * least(20,push_attempts+1)
-       FROM bot_sessions s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL WHERE (d.user_id,d.id,d.revision,d.session_id)=($1,$2,$3,$4)
+       FROM bot_sessions s JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL LEFT JOIN user_profiles p ON p.user_id=u.id WHERE (d.user_id,d.id,d.revision,d.session_id)=($1,$2,$3,$4)
        AND (s.user_id,s.id)=(d.user_id,d.session_id) AND s.deleting_at IS NULL
        AND d.status='pending' AND d.push_due_at<=clock_timestamp()
        AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp()) AND d.created_at>clock_timestamp()-interval '1 hour'
-       RETURNING s.bot_id,d.session_id`, c.user, c.decision, c.revision, c.resourceID).Scan(&n.bot, &n.session)
-	n.body = "有一项决定需要你确认。"
+       RETURNING s.bot_id,d.session_id,coalesce(p.preferred_locale,'')`, c.user, c.decision, c.revision, c.resourceID).Scan(&n.bot, &n.session, &preferred)
+	n.title, n.body = decisionCopy(preferred)
+	n.deviceLocale = preferred == ""
 	n.dedup = "decision:" + c.decision + ":" + strconv.FormatInt(c.revision, 10)
 	return
+}
+
+func decisionCopy(preferred string) (string, string) {
+	if region.Language(preferred) == region.Chinese {
+		return "派派协作", "有一项决定需要你确认。"
+	}
+	return "PaiCo", "A decision needs your attention."
 }
 
 func pushRequest(c pushCandidate, n pushNotice, subject string) pushsdk.SendRequest {
@@ -149,11 +162,22 @@ func pushRequest(c pushCandidate, n pushNotice, subject string) pushsdk.SendRequ
 	}
 	// No event payload is included. Fixed text is below 100 characters;
 	// cap anyway to preserve the contract if copy is changed later.
+	if n.title == "" {
+		n.title, _ = decisionCopy("")
+	}
 	body := []rune(n.body)
 	if len(body) > 100 {
 		body = body[:100]
 	}
-	return pushsdk.SendRequest{UserIDs: []string{subject}, Title: "派派协作", Body: string(body),
+	// No account override: each delivery may select the registered device's
+	// language. Older push servers still have a complete deployment fallback.
+	var variants map[string]string
+	if n.deviceLocale {
+		zhTitle, zhBody := decisionCopy(region.Chinese)
+		enTitle, enBody := decisionCopy(region.English)
+		variants = map[string]string{"locale.zh.title": zhTitle, "locale.zh.body": zhBody, "locale.en.title": enTitle, "locale.en.body": enBody}
+	}
+	return pushsdk.SendRequest{UserIDs: []string{subject}, Title: n.title, Body: string(body), TemplateVars: variants,
 		DeepLink: link, CollapseKey: collapse, IdempotencyKey: "skiff:" + key, TTLSeconds: pushTTL,
 		SuppressIfActivePlatforms: []string{"desktop", "web"}}
 }

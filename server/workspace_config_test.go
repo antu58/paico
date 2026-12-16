@@ -45,7 +45,7 @@ func TestManagedProfileBrandPreservesCustomPersona(t *testing.T) {
 	custom := "\n我曾是轻舟成员。用户提供的旧人设不应被改写。\n"
 	old := profileStart + "当前权威名称：\"旧名称\"\n" + profileEnd + custom
 	got := profileSoul("艾拉", "默认派派", old)
-	if !strings.HasPrefix(got, profileStart) || strings.Count(got, profileStart) != 1 || !strings.Contains(got, "派派协作（PaiCo）") || !strings.Contains(got, "派派（Pai / Pais）") || !strings.HasSuffix(got, profileEnd+custom) {
+	if !strings.HasPrefix(got, profileStart) || strings.Count(got, profileStart) != 1 || !strings.Contains(got, "PaiCo Pai.") || !strings.Contains(got, `Name: "艾拉"`) || !strings.Contains(got, `Bio: "默认派派"`) || !strings.HasSuffix(got, profileEnd+custom) {
 		t.Fatal(got)
 	}
 	if again := profileSoul("艾拉", "默认派派", got); again != got {
@@ -105,7 +105,7 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 			t.Fatal(payload)
 		}
 		prompt := payload["message"].(string)
-		if strings.Contains(prompt, "名称或简介已更新") != (n == 0) || strings.Contains(prompt, "新名称") || strings.Contains(prompt, "最新简介") ||
+		if strings.Contains(prompt, "Name or bio updated") != (n == 0) || strings.Contains(prompt, "新名称") || strings.Contains(prompt, "最新简介") ||
 			payload["name"] != "新名称" || !strings.Contains(payload["profile_notes"].(string), "最新简介") {
 			t.Fatal(prompt)
 		}

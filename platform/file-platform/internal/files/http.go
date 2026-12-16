@@ -45,19 +45,19 @@ func (s *HTTPServer) SplitControlHandlers() (workload, gateway http.Handler) {
 		for name := range r.Header {
 			header := strings.ToLower(name)
 			if strings.HasPrefix(header, "x-gateway-") || strings.HasPrefix(header, "x-user-") || strings.HasPrefix(header, "x-workload-") {
-				writeError(w, &Fault{Status: http.StatusUnauthorized, Code: "wrong_control_listener", Message: "identity context is not accepted on the workload listener"})
+				writeError(w, r, &Fault{Status: http.StatusUnauthorized, Code: "wrong_control_listener", Message: "identity context is not accepted on the workload listener"})
 				return
 			}
 		}
 		if len(r.Header.Values("Authorization")) == 0 && !healthRequest(r) {
-			writeError(w, &Fault{Status: http.StatusUnauthorized, Code: "service_credential_required", Message: "a workload credential is required"})
+			writeError(w, r, &Fault{Status: http.StatusUnauthorized, Code: "service_credential_required", Message: "a workload credential is required"})
 			return
 		}
 		control.ServeHTTP(w, r)
 	})
 	gateway = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(r.Header.Values("Authorization")) != 0 {
-			writeError(w, &Fault{Status: http.StatusUnauthorized, Code: "wrong_control_listener", Message: "workload credentials are not accepted on the Gateway listener"})
+			writeError(w, r, &Fault{Status: http.StatusUnauthorized, Code: "wrong_control_listener", Message: "workload credentials are not accepted on the Gateway listener"})
 			return
 		}
 		control.ServeHTTP(w, r)
@@ -115,7 +115,7 @@ func (s *HTTPServer) control(operation string, handler controlHandler) http.Hand
 			err = handler(w, r, principal)
 		}
 		if err != nil {
-			writeError(w, err)
+			writeError(w, r, err)
 		}
 	})
 }
@@ -131,12 +131,12 @@ func (s *HTTPServer) healthReady(operation string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Operation-ID", operation)
 		if s.Service == nil {
-			writeError(w, &Fault{Status: http.StatusServiceUnavailable, Code: "service_not_ready", Message: "file service is not initialized"})
+			writeError(w, r, &Fault{Status: http.StatusServiceUnavailable, Code: "service_not_ready", Message: "file service is not initialized"})
 			return
 		}
 		if err := s.Service.Ready(r.Context()); err != nil {
 			log.Printf("WARN readiness check failed operation=%s: %v", operation, err)
-			writeError(w, &Fault{Status: http.StatusServiceUnavailable, Code: "service_not_ready", Message: "storage or metadata backend is not ready"})
+			writeError(w, r, &Fault{Status: http.StatusServiceUnavailable, Code: "service_not_ready", Message: "storage or metadata backend is not ready"})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"service": "file-service", "status": "ok"})
@@ -383,12 +383,12 @@ func (s *HTTPServer) deleteFile(w http.ResponseWriter, r *http.Request, actor Pr
 func (s *HTTPServer) putChunk(w http.ResponseWriter, r *http.Request) {
 	index, err := strconv.Atoi(r.PathValue("chunkIndex"))
 	if err != nil {
-		writeError(w, invalid("invalid_chunk_index", "chunk index must be an integer"))
+		writeError(w, r, invalid("invalid_chunk_index", "chunk index must be an integer"))
 		return
 	}
 	receipt, created, err := s.Service.PutChunk(bearerToken(r), r.PathValue("uploadId"), index, singleHeader(r, "X-Chunk-SHA256"), r.Body)
 	if err != nil {
-		writeError(w, err)
+		writeError(w, r, err)
 		return
 	}
 	status := http.StatusOK
@@ -401,7 +401,7 @@ func (s *HTTPServer) putChunk(w http.ResponseWriter, r *http.Request) {
 func (s *HTTPServer) finalizeUpload(w http.ResponseWriter, r *http.Request) {
 	upload, started, err := s.Service.FinalizeUpload(bearerToken(r), r.PathValue("uploadId"))
 	if err != nil {
-		writeError(w, err)
+		writeError(w, r, err)
 		return
 	}
 	status := http.StatusOK
@@ -430,13 +430,13 @@ func (s *HTTPServer) readContent(w http.ResponseWriter, r *http.Request) {
 	bearer, signed := bearerToken(r), r.URL.Query().Get("capability")
 	if pathCapability := r.PathValue("downloadCapability"); pathCapability != "" {
 		if signed != "" {
-			writeError(w, invalid("ambiguous_capability", "provide only one download capability"))
+			writeError(w, r, invalid("ambiguous_capability", "provide only one download capability"))
 			return
 		}
 		signed = pathCapability
 	}
 	if bearer != "" && signed != "" {
-		writeError(w, invalid("ambiguous_capability", "provide either an Authorization capability or a signed URL capability"))
+		writeError(w, r, invalid("ambiguous_capability", "provide either an Authorization capability or a signed URL capability"))
 		return
 	}
 	var content *os.File
@@ -448,12 +448,12 @@ func (s *HTTPServer) readContent(w http.ResponseWriter, r *http.Request) {
 		content, metadata, err = s.Service.OpenContent(bearer, r.PathValue("fileId"))
 	}
 	if err != nil {
-		writeError(w, err)
+		writeError(w, r, err)
 		return
 	}
 	defer content.Close()
 	if filename := r.PathValue("filename"); filename != "" && filename != metadata.OriginalName {
-		writeError(w, notFound("file_not_found", "download filename does not match the file"))
+		writeError(w, r, notFound("file_not_found", "download filename does not match the file"))
 		return
 	}
 	forceDownload := r.URL.Query().Get("download") == "1" || strings.EqualFold(r.URL.Query().Get("download"), "true")
@@ -479,7 +479,7 @@ func (s *HTTPServer) cors(next http.Handler) http.Handler {
 		}
 		if r.Method == http.MethodOptions {
 			if origin == "" || !s.AllowedOrigins[origin] {
-				writeError(w, &Fault{Status: http.StatusForbidden, Code: "origin_forbidden", Message: "origin is not allowed"})
+				writeError(w, r, &Fault{Status: http.StatusForbidden, Code: "origin_forbidden", Message: "origin is not allowed"})
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -494,7 +494,7 @@ func (s *HTTPServer) recover(next http.Handler) http.Handler {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				log.Printf("request panic method=%s path=%s error=%v", r.Method, r.URL.Path, recovered)
-				writeError(w, errors.New("internal request failure"))
+				writeError(w, r, errors.New("internal request failure"))
 			}
 		}()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -541,7 +541,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func writeError(w http.ResponseWriter, err error) {
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	fault := &Fault{Status: http.StatusInternalServerError, Code: "internal_error", Message: "internal service error"}
 	if errors.As(err, &fault) {
 		// Keep the typed and deliberately bounded public failure.
@@ -551,7 +551,10 @@ func writeError(w http.ResponseWriter, err error) {
 	if fault.Status < 400 || fault.Status > 599 {
 		fault.Status = http.StatusInternalServerError
 	}
-	writeJSON(w, fault.Status, map[string]any{"error": map[string]any{"code": fault.Code, "message": fault.Message}})
+	lang, message := fileErrorCopy(r, *fault)
+	w.Header().Set("Content-Language", lang)
+	w.Header().Add("Vary", "Accept-Language")
+	writeJSON(w, fault.Status, map[string]any{"error": map[string]any{"code": fault.Code, "message": message}})
 }
 
 func ParseOrigins(raw string) map[string]bool {

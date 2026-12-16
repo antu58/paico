@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/internal/region"
 )
 
 // Only the node currently assigned to a running worker can suspend it. The
@@ -45,9 +46,9 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		must(err)
 		markWorkerResumeStarted(ctx, t, user, node, worker, "", "")
 		if !session.Valid || rounds >= 32 {
-			summary := "任务需要用户确认，请从对话中重新提交。"
+			summary := localized(userLanguage(ctx, t, user), "任务需要用户确认，请从对话中重新提交。", "This task needs confirmation. Resubmit it in chat.")
 			if rounds >= 32 {
-				summary = "交互确认次数已达上限，任务已自动结束"
+				summary = localized(userLanguage(ctx, t, user), "交互确认次数已达上限，任务已自动结束", "The confirmation limit was reached. The task has ended.")
 			}
 			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,pending_question=NULL,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef)
 			syncWorker(ctx, t, user, worker)
@@ -59,6 +60,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			terminal = true
 			return
 		}
+		localizeDeviceQuestion(userLanguage(ctx, t, user), &q)
 		if task == "" {
 			task = a.insertTask(ctx, t, user, "", bot, session.String, "doing", input{"title": mustJSON(textPreview(q.Title, 120))})
 			changed(ctx, t, "UPDATE workers SET task_id=$3 WHERE user_id=$1 AND id=$2 AND task_id IS NULL", user, worker, task)
@@ -82,6 +84,45 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 	return stored
 }
 
+// Only translate built-in device prompts. Model and owner text stays verbatim.
+func localizeDeviceQuestion(lang string, q *protocol.WorkerQuestionPayload) {
+	if region.Language(lang) != region.English {
+		return
+	}
+	switch q.Title {
+	case "确认本次工作目录":
+		q.Title = "Confirm working directory"
+		_, hint, _ := strings.Cut(q.Summary, " 建议目录：")
+		q.Summary = "Choose a working directory for this task."
+		if hint != "" {
+			q.Summary += " Suggested: " + hint
+		}
+		q.Guide = "Enter the absolute path allowed for this task only."
+	case "需要本机目录访问权限":
+		q.Title = "Folder access required"
+		q.Summary = "The operating system blocked access to the selected folder."
+		q.Guide = "Allow PaiCo to access the folder in system settings, then retry."
+	case "云电脑访问受限":
+		q.Title = "Cloud Computer access restricted"
+		q.Summary = "The destination is restricted or requires additional permission."
+		q.Guide = "Check the destination in the working directory and retry."
+	case "待执行任务过多":
+		q.Title = "Task queue full"
+		q.Summary = "This device has too many pending tasks. Try again later."
+	default:
+		return
+	}
+	for i, o := range q.Options {
+		switch o.ID {
+		case "cancel":
+			q.Options[i].Label = "Cancel task"
+		case "retry":
+			q.Options[i].Label = "Retry"
+		case "choose_task_directory":
+			q.Options[i].Label = "Use this directory"
+		}
+	}
+}
 func isWorkerCancellation(o protocol.WorkerOption) bool {
 	k := strings.ToLower(o.ID)
 	return k == "cancel" || k == "reject" || (o.Style == "danger" && (strings.Contains(k, "cancel") || strings.Contains(k, "reject") || strings.Contains(k, "deny")))
@@ -129,11 +170,11 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if chosen.ID == "" && option == "cancel" {
-			chosen = protocol.WorkerOption{ID: "cancel", Label: "取消", Style: "danger"}
+			chosen = protocol.WorkerOption{ID: "cancel", Label: localized(userLanguage(ctx, t, p.UserID), "取消", "Cancel"), Style: "danger"}
 		}
 		// An empty option is a free-form decision, never an implicit approval.
 		if option == "" && q.Kind == "decision" && q.AllowCustomInput && strings.TrimSpace(note) != "" {
-			chosen = protocol.WorkerOption{ID: "custom", Label: "自定义决定"}
+			chosen = protocol.WorkerOption{ID: "custom", Label: localized(userLanguage(ctx, t, p.UserID), "自定义决定", "Custom decision")}
 		}
 		require(chosen.ID != "", 400, "invalid option")
 		if chosen.ID == "choose_task_directory" {
@@ -217,8 +258,8 @@ func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, deci
 			settleDecision(ctx, t, job.UserID, session, activity, "canceled")
 		}
 	}
-	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question=NULL,pending_question_id=NULL,log_summary='用户取消任务',updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID)
+	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question=NULL,pending_question_id=NULL,log_summary=$3,updated_at=now()
+        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, localized(userLanguage(ctx, t, job.UserID), "用户取消任务", "Task canceled by user"))
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
 }

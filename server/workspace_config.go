@@ -20,9 +20,9 @@ type workspaceAction struct {
 	Affected    []string `json:"affected_members,omitempty"`
 }
 
-func (p workspaceAction) card() map[string]any {
+func (p workspaceAction) card(title string) map[string]any {
 	return map[string]any{
-		"kind": "workspace-action", "title": "确认工作台配置", "description": p.Summary,
+		"kind": "workspace-action", "title": title, "description": p.Summary,
 		"workspace_action": map[string]any{"proposal_id": p.ID, "action": p.Action, "target_id": p.Target, "affected_members": p.Affected},
 	}
 }
@@ -43,10 +43,11 @@ func (a *app) proposeWorkspaceAction(ctx context.Context, t *sql.Tx, call callCo
 	require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id=$3 AND close_after_turn_id IS NULL`,
 		call.Actor.UserID, call.Session, call.Turn), 409, "请先处理当前待确认事项")
 	p.ID = id()
-	card := p.card()
+	title := localized(userLanguage(ctx, t, call.Actor.UserID), "确认工作台配置", "Confirm workspace changes")
+	card := p.card(title)
 	a.checkQuota(ctx, t, call.Actor.UserID, int64(len(mustJSON(p))))
 	changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3 WHERE user_id=$1 AND id=$2`, call.Actor.UserID, call.Session, textPreview(p.Summary, 160))
-	task := a.decisionTask(ctx, t, call, "确认工作台配置", card)
+	task := a.decisionTask(ctx, t, call, title, card)
 	bound := insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, task, id(), p.Summary, card, p, nil)
 	return map[string]any{"status": "needs_you", "proposal_id": p.ID, "question_card": bound}
 }
@@ -138,16 +139,17 @@ func (a *app) workspaceSkillTool(ctx context.Context, call callContext, tool str
 			}
 		}
 		if tool == "delete_skill" || len(others) > 0 {
-			verb := "修改"
+			lang := userLanguage(ctx, t, call.Actor.UserID)
+			verb := localized(lang, "修改", "Update")
 			if tool == "delete_skill" {
-				verb = "删除"
+				verb = localized(lang, "删除", "Remove")
 			}
-			summary := "确认" + verb + "技能「" + name + "」？"
+			summary := localized(lang, "确认"+verb+"技能「"+name+"」？", verb+" skill “"+name+"”?")
 			if len(others) > 0 {
-				summary += "该技能同时挂载在 " + strings.Join(others, "、") + " 上。"
+				summary += localized(lang, "该技能同时挂载在 "+strings.Join(others, "、")+" 上。", " Also used by "+strings.Join(others, ", ")+".")
 			}
 			if tool == "delete_skill" {
-				summary += "删除后将从所有派派移除，已开始的任务保留其版本。"
+				summary += localized(lang, "删除后将从所有派派移除，已开始的任务保留其版本。", " All Pais will lose this skill. Running tasks keep their version.")
 			}
 			result = a.proposeWorkspaceAction(ctx, t, call, workspaceAction{Action: tool, Target: key, Summary: summary, Fingerprint: fp, Args: i, Affected: others})
 			status = 202
@@ -214,7 +216,7 @@ func (a *app) workspaceDeviceTool(ctx context.Context, call callContext, tool st
 			}
 			var device string
 			must(t.QueryRowContext(ctx, "SELECT coalesce(nullif(alias,''),name) FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&device))
-			result = a.proposeWorkspaceAction(ctx, t, call, workspaceAction{Action: tool, Target: key, Node: node, Engine: engine, Fingerprint: key, Summary: "确认关闭设备「" + device + "」上的「" + name + "」？关闭可能影响其他派派或定时任务在该设备上使用此智能体。"})
+			result = a.proposeWorkspaceAction(ctx, t, call, workspaceAction{Action: tool, Target: key, Node: node, Engine: engine, Fingerprint: key, Summary: localized(userLanguage(ctx, t, call.Actor.UserID), "确认关闭设备「"+device+"」上的「"+name+"」？关闭可能影响其他派派或定时任务在该设备上使用此智能体。", "Disable "+name+" on "+device+"? Other Pais and schedules may use it.")})
 			status = 202
 			return
 		}
@@ -259,7 +261,7 @@ func (a *app) workspaceSessionTool(ctx context.Context, call callContext, tool s
 			var title string
 			scheduleString(i, "title", &title)
 			require(title != "", 400, "title required")
-			changed(ctx, t, "UPDATE bot_sessions SET title=$3,title_customized=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, sessionTitle(title))
+			changed(ctx, t, "UPDATE bot_sessions SET title=$3,title_customized=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, localizedSessionTitle(ctx, t, p.UserID, title))
 			status = "renamed"
 			return
 		}
@@ -292,7 +294,7 @@ func finishWorkspaceClose(ctx context.Context, t *sql.Tx, user, session, turn st
 	if sessionCanClose(ctx, t, user, session, "") {
 		closeSessionTx(ctx, t, user, session)
 	} else {
-		const notice = "会话出现新的在途任务或待处理事项，未关闭。"
+		notice := localized(userLanguage(ctx, t, user), "会话出现新的在途任务或待处理事项，未关闭。", "This chat stayed open because it has new tasks or pending decisions.")
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, notice)
 		exec(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", user, session, notice)
 	}
@@ -400,7 +402,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 	var cleanup func()
 	var action workspaceAction
 	var stale bool
-	result := "已取消工作台配置变更。"
+	result := localized(userLanguage(ctx, a.db, p.UserID), "已取消工作台配置变更。", "Workspace changes canceled.")
 	cardStatus := "canceled"
 	a.cloudAgentTx(ctx, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -409,7 +411,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 		require(action.ID == proposalID, 409, "workspace action changed")
 		if choice == "confirm" {
 			cardStatus = "confirmed"
-			result = "已完成工作台配置变更。"
+			result = localized(userLanguage(ctx, t, p.UserID), "已完成工作台配置变更。", "Workspace settings updated.")
 			switch action.Action {
 			case "update_skill", "delete_skill":
 				if !exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND NOT builtin", p.UserID, action.Target) {
@@ -447,7 +449,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 			}
 			if stale {
 				cardStatus = "expired"
-				result = "配置或受影响派派已变化，原确认已失效，请重新提出。"
+				result = localized(userLanguage(ctx, t, p.UserID), "配置或受影响派派已变化，原确认已失效，请重新提出。", "Settings or affected Pais changed. Submit a new request.")
 			}
 		}
 		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), cardStatus)

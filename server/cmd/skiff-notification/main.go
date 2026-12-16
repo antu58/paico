@@ -10,11 +10,15 @@ import (
 	"time"
 
 	"github.com/antu58/paico/server/eventbus"
+	"github.com/antu58/paico/server/internal/region"
 	"github.com/antu58/paico/server/notification"
 	_ "github.com/lib/pq"
 )
 
 func main() {
+	if err := region.Validate(); err != nil {
+		log.Fatal(err)
+	}
 	issuer, gatewayIP, redisAddr := os.Getenv("IDENTITY_ISSUER"), os.Getenv("GATEWAY_IP"), os.Getenv("REDIS_ADDR")
 	if issuer == "" || net.ParseIP(gatewayIP) == nil || redisAddr == "" {
 		log.Fatal("missing notification gateway or Redis configuration")

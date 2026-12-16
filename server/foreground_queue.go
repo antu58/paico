@@ -194,7 +194,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			changed(ctx, t, `UPDATE bot_sessions SET status='running',chat_engine=COALESCE(chat_engine,$3),active_turn_id=$4,active_turn_expires_at=clock_timestamp()+interval '90 seconds',
 				needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, p.UserID, j.session, j.target.Engine, j.turn)
 		}
-		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title='新会话' AND NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=$2 AND role IN ('user','assistant')) THEN $3 ELSE title END,
+		exec(ctx, t, `UPDATE bot_sessions SET title=CASE WHEN NOT title_customized AND title IN ('新会话','New chat') AND NOT EXISTS(SELECT 1 FROM session_messages WHERE session_id=$2 AND role IN ('user','assistant')) THEN $3 ELSE title END,
 			last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, j.session, textPreview(preview, 24), textPreview(preview, 160))
 		status, turn := "sending", any(j.turn)
 		if queued {

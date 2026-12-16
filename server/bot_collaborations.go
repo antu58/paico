@@ -28,8 +28,8 @@ var collabSecretPattern = regexp.MustCompile(`(?i)\b(?:sk-[a-z0-9_-]{12,}|gh[pou
 var collabCredentialField = regexp.MustCompile(`(?i)(["']?\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|token|password|passwd|secret|authorization|cookie)\b["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)`)
 
 func (a *app) receiptSafeText(s string) string {
-	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.runtimeSecret), "[已脱敏]")
-	return collabCredentialField.ReplaceAllString(s, "${1}[已脱敏]")
+	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.runtimeSecret), "[redacted]")
+	return collabCredentialField.ReplaceAllString(s, "${1}[redacted]")
 }
 
 func (a *app) collaborationSummary(s string, limit int) string {
@@ -389,6 +389,6 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 	must(err)
 	syncCollaboration(ctx, t, user, key, orderReceipt)
 	if expectReply {
-		enqueueCollaborationTurn(ctx, t, user, key, session, "receipt", "协作回执 · "+title+" ("+status+")\n"+summary, "")
+		enqueueCollaborationTurn(ctx, t, user, key, session, "receipt", localized(userLanguage(ctx, t, user), "协作回执 · ", "Collaboration result · ")+title+" ("+status+")\n"+summary, "")
 	}
 }

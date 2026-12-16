@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -149,7 +150,16 @@ func (r workerProgressRow) active() bool {
 	return r.Status == "queued" || r.Status == "running" || r.Status == "waiting_user"
 }
 
+func progressText(lang, text string) string {
+	for zh, en := range map[string]string{"执行命令: ": "Command: ", "调用工具: ": "Tool: ", "修改文件: ": "Editing file: "} {
+		if suffix, ok := strings.CutPrefix(text, zh); ok {
+			return localized(lang, zh, en) + suffix
+		}
+	}
+	return deviceFailure(lang, text)
+}
 func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, call callContext, worker string) {
+	lang := userLanguage(ctx, a.db, call.Actor.UserID)
 	row := a.workerProgressRow(ctx, call, worker)
 	if !row.active() {
 		a.consumeObservedWorkers(ctx, call, []string{worker})
@@ -160,7 +170,7 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 	n := a.nodes[nodeKey(call.Actor.UserID, row.NodeID)]
 	a.nodesMu.Unlock()
 	if !row.online || n == nil || n.generation != row.generation || time.Unix(0, n.expiresAt.Load()).Before(time.Now()) {
-		row.LiveNote = "设备离线，以下为最近记录"
+		row.LiveNote = localized(lang, "设备离线，以下为最近记录", "Device offline. Showing the last update.")
 		jsonOut(w, 200, row)
 		return
 	}
@@ -177,11 +187,16 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 		if progress != nil && row.online && row.generation == n.generation {
 			progress.Engine = row.Engine
 			row.LiveSource = "node_live"
-			row.LiveProgress = progress
+			progress.CurrentActivity = progressText(lang, progress.CurrentActivity)
+			for i, e := range progress.RecentEvents {
+				progress.RecentEvents[i].Summary = progressText(lang, e.Summary)
+			}
+			bounded := protocol.BoundWorkerLiveProgress(*progress)
+			row.LiveProgress = &bounded
 		} else if note != "" {
-			row.LiveNote = note + "，显示最近记录。查询不会中断任务。"
+			row.LiveNote = localized(lang, note+"，显示最近记录。查询不会中断任务。", systemMessage(lang, note)+" Showing the last update. The task is unaffected.")
 		} else {
-			row.LiveNote = "设备连接已变更，以下为最近记录"
+			row.LiveNote = localized(lang, "设备连接已变更，以下为最近记录", "Device connection changed. Showing the last update.")
 		}
 	} else {
 		a.consumeObservedWorkers(ctx, call, []string{worker})

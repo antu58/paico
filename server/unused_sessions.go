@@ -44,8 +44,8 @@ func (a *app) insertChatSession(ctx context.Context, q querier, p actor, bot, ke
 	require(exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL", p.UserID, bot), 409, deletionInProgress)
 	d := a.platformChatDefaults()
 	result, err := q.ExecContext(ctx, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking,activated_at)
-		SELECT $4,$1,$3,$5,$6,$7,$8,CASE WHEN $5='新会话' THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2 ON CONFLICT(id) DO NOTHING`,
-		p.UserID, p.Subject, bot, key, sessionTitle(title), d.Engine, d.Model, d.Thinking)
+		SELECT $4,$1,$3,$5,$6,$7,$8,CASE WHEN $5 IN ('新会话','New chat') THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2 ON CONFLICT(id) DO NOTHING`,
+		p.UserID, p.Subject, bot, key, localizedSessionTitle(ctx, q, p.UserID, title), d.Engine, d.Model, d.Thinking)
 	must(err)
 	n, err := result.RowsAffected()
 	must(err)

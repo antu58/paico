@@ -120,17 +120,18 @@ func (a *app) insertBot(ctx context.Context, t *sql.Tx, p actor, key, project st
 	if persona == "" {
 		persona = i.raw("description")
 	}
+	lang := userLanguage(ctx, t, p.UserID)
 	roleType := i.def("role_type", inferRole(name+" "+persona))
 	if name == "" {
-		name = map[string]string{"developer": "开发派派", "project_manager": "项目派派", "group_manager": "协调派派", "design": "设计派派", "product": "产品派派", "qa": "测试派派", "ops": "运维派派", "growth": "增长派派"}[roleType]
+		name = map[string]string{"developer": localized(lang, "开发派派", "Developer Pai"), "project_manager": localized(lang, "项目派派", "Project Pai"), "group_manager": localized(lang, "协调派派", "Coordinator Pai"), "design": localized(lang, "设计派派", "Design Pai"), "product": localized(lang, "产品派派", "Product Pai"), "qa": localized(lang, "测试派派", "QA Pai"), "ops": localized(lang, "运维派派", "Operations Pai"), "growth": localized(lang, "增长派派", "Growth Pai")}[roleType]
 		if name == "" {
 			name = textPreview(strings.TrimSpace(persona), 16)
 		}
 	}
 	require(name != "" && len([]rune(name)) <= 60, 400, "invalid Pai name")
-	summary := memberSummary(i.str("summary"), roleType, persona)
+	summary := memberSummaryIn(lang, i.str("summary"), roleType, persona)
 	if persona == "" {
-		persona = "我是派派协作（PaiCo）中的一位派派（Pai）。" + summary
+		persona = localized(lang, "我是派派协作（PaiCo）中的一位派派（Pai）。", "I’m a Pai in PaiCo. ") + summary
 	}
 	requestedAvatar := i.str("avatar")
 	if _, supplied := i["avatar"]; supplied {
@@ -447,7 +448,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			content = i.raw("content")
 			require(len(content) > 0 && len(content) < 1<<20, 400, "non-empty memory content required")
 			if r.Method == "POST" {
-				require(!strings.Contains(content, nodePreferencePrefix) && !strings.Contains(content, legacyNodePreferencePrefix) && !strings.Contains(content, devicePreferencePrefix), 400, "受控记忆由服务端维护")
+				require(!strings.Contains(content, nodePreferencePrefix) && !strings.Contains(content, legacyNodePreferencePrefix) && !strings.Contains(content, devicePreferencePrefix) && !strings.Contains(content, devicePreferenceEnglish), 400, "受控记忆由服务端维护")
 				content = a.appendPersonalMemoryTx(ctx, t, p.UserID, bot, "", func(m *memoryEdit) {
 					m.remember(a.safeMemoryText(content, ""), "", "", false)
 				})
@@ -475,7 +476,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 			content = replaceNodePreference(content, node, engine)
 			content = a.checkedMemoryReplacement(string(b), content)
 			(revisionStore{ctx, t, p.UserID, bot}).apply(memoryChange{"MEMORY.md", memoryFile{body: string(b), exists: true}, memoryFile{body: content, exists: true}}, "owner", "", false, "")
-			exec(ctx, t, "UPDATE bot_memory_events SET summary='个人记忆已变更' WHERE user_id=$1 AND bot_id=$2", p.UserID, bot)
+			exec(ctx, t, "UPDATE bot_memory_events SET summary=$3 WHERE user_id=$1 AND bot_id=$2", p.UserID, bot, systemMessage(userLanguage(ctx, t, p.UserID), "个人记忆已变更"))
 			// The retained backup replaces the old original's storage.
 			a.checkQuota(ctx, t, p.UserID, int64(len(content)))
 			backup = path + ".backup-" + id()
@@ -490,7 +491,7 @@ func (a *app) memory(w http.ResponseWriter, r *http.Request) {
 					_ = os.Remove(backup)
 				}
 			})
-			a.recordMemoryEvent(ctx, t, p.UserID, bot, "", "replace", "主人更新了核心记忆")
+			a.recordMemoryEvent(ctx, t, p.UserID, bot, "", "replace", localized(userLanguage(ctx, t, p.UserID), "主人更新了核心记忆", "The owner updated core memory."))
 		})
 		jsonOut(w, 200, map[string]string{"content": content, "content_hash": digest(content)})
 		return

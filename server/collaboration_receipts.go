@@ -74,6 +74,6 @@ func (j *collaborationJob) gatherReceipts(ctx context.Context, t *sql.Tx) {
 	}
 	must(rows.Err())
 	if len(j.batch) > 1 {
-		j.Body += "\n以上为同一条主人指令的多路回执，请只汇总一次。"
+		j.Body += "\nOne owner request; combine these receipts into one summary."
 	}
 }

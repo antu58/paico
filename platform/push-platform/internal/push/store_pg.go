@@ -697,7 +697,7 @@ func (p *PGStore) GetMessageWithDeliveries(ctx context.Context, messageID string
 		return MessageResponse{}, err
 	}
 	defer rows.Close()
-	deliveries, err := scanDeliveries(rows)
+	deliveries, err := scanDeliveries(rows, false)
 	if err != nil {
 		return MessageResponse{}, err
 	}
@@ -723,7 +723,7 @@ func loadMessageResponseTx(ctx context.Context, tx pgx.Tx, messageID string) (Me
 		return MessageResponse{}, err
 	}
 	defer rows.Close()
-	deliveries, err := scanDeliveries(rows)
+	deliveries, err := scanDeliveries(rows, false)
 	if err != nil {
 		return MessageResponse{}, err
 	}
@@ -773,17 +773,21 @@ func queryMessage(ctx context.Context, q pgQuerier, messageID string) (Message, 
 	return msg, nil
 }
 
-func scanDeliveries(rows pgx.Rows) ([]Delivery, error) {
+func scanDeliveries(rows pgx.Rows, withLocale bool) ([]Delivery, error) {
 	out := []Delivery{}
 	for rows.Next() {
 		var d Delivery
 		var platform, vendor, channel, status string
-		if err := rows.Scan(
+		fields := []any{
 			&d.DeliveryID, &d.MessageID, &d.AppID, &d.UserID, &d.DeviceID, &platform, &vendor, &channel,
 			&d.PushToken, &d.Sandbox, &status, &d.Attempt, &d.MaxAttempts, &d.NextRetryAt,
 			&d.ProviderMessageID, &d.ErrorCode, &d.ErrorSummary, &d.SuppressedReason,
 			&d.CreatedAt, &d.UpdatedAt, &d.SentAt,
-		); err != nil {
+		}
+		if withLocale {
+			fields = append(fields, &d.DeviceLocale)
+		}
+		if err := rows.Scan(fields...); err != nil {
 			return nil, err
 		}
 		d.Platform = Platform(platform)
@@ -823,13 +827,13 @@ func (p *PGStore) ClaimPendingDeliveries(ctx context.Context, now time.Time, lim
 		RETURNING d.delivery_id, d.message_id, d.app_id, d.user_id, d.device_id, d.platform, d.vendor, d.channel,
 			d.push_token, d.sandbox, d.status, d.attempt, d.max_attempts, d.next_retry_at,
 			d.provider_message_id, d.error_code, d.error_summary, d.suppressed_reason,
-			d.created_at, d.updated_at, d.sent_at`,
+			d.created_at, d.updated_at, d.sent_at,coalesce((SELECT locale FROM push_devices v WHERE (v.app_id,v.user_id,v.device_id,v.channel,v.push_token)=(d.app_id,d.user_id,d.device_id,d.channel,d.push_token) AND v.active),'')`,
 		now, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
-	deliveries, err := scanDeliveries(rows)
+	deliveries, err := scanDeliveries(rows, true)
 	rows.Close()
 	if err != nil {
 		return nil, err
@@ -912,5 +916,5 @@ func (p *PGStore) ListDeliveries(ctx context.Context, filter DeliveryListFilter)
 		return nil, err
 	}
 	defer rows.Close()
-	return scanDeliveries(rows)
+	return scanDeliveries(rows, false)
 }

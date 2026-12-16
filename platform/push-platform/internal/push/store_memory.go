@@ -54,9 +54,9 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-func (m *MemoryStore) Backend() string           { return "memory" }
+func (m *MemoryStore) Backend() string            { return "memory" }
 func (m *MemoryStore) Ping(context.Context) error { return nil }
-func (m *MemoryStore) Close() error              { return nil }
+func (m *MemoryStore) Close() error               { return nil }
 
 func (m *MemoryStore) CreateApp(_ context.Context, app App) (App, error) {
 	m.mu.Lock()
@@ -472,6 +472,9 @@ func (m *MemoryStore) ClaimPendingDeliveries(_ context.Context, now time.Time, l
 		d.Status = DeliverySending
 		d.UpdatedAt = now
 		m.deliveries[d.DeliveryID] = d
+		if dev, ok := m.devices[deviceKey{appID: d.AppID, deviceID: d.DeviceID, channel: d.Channel}]; ok && dev.UserID == d.UserID && dev.PushToken == d.PushToken && dev.Active {
+			d.DeviceLocale = dev.Locale
+		}
 		claimed[i] = d
 	}
 	return claimed, nil

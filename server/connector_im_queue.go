@@ -36,6 +36,10 @@ type imDispatcher struct {
 
 const imAttentionText = "需要你在派派协作工作台确认，请打开此会话处理。"
 
+func imAttention(lang string) string {
+	return localized(lang, imAttentionText, "A decision needs your attention. Open this chat in PaiCo.")
+}
+
 func (a *app) imDispatcher() *imDispatcher {
 	a.imOnce.Do(func() {
 		a.imQueue = &imDispatcher{app: a, wakeModel: make(chan struct{}, 1), wakeReply: make(chan struct{}, 1), execute: a.executeIM,
@@ -218,13 +222,14 @@ func (d *imDispatcher) persistOutcome(j *imJob, r chatModelReply, runErr error) 
 			exec(ctx, t, `UPDATE connector_inbox SET state='done' WHERE seq=$1 AND state='running' AND turn_id=$2`, j.seq, j.turn)
 			return
 		}
-		text := chatFailureReason(runErr, "这条消息处理失败，请到派派协作工作台查看会话后重试。")
+		lang := userLanguage(ctx, t, j.user)
+		text := systemMessage(lang, chatFailureReason(runErr, localized(lang, "这条消息处理失败，请到派派协作工作台查看会话后重试。", "Message processing failed. Check the chat in PaiCo before retrying.")))
 		if stored {
 			streamStatus = "completed"
 			text = r.Text
 		}
 		if exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you`, j.session) {
-			text += "\n" + imAttentionText
+			text += "\n" + imAttention(lang)
 		}
 		exec(ctx, t, `UPDATE connector_inbox SET state='reply',reply_text=$2 WHERE seq=$1 AND turn_id=$3`, j.seq, text, j.turn)
 	})
@@ -292,6 +297,8 @@ func (d *imDispatcher) workReply(ctx context.Context) bool {
 func (a *app) recoverIMTurns(ctx context.Context) {
 	// An interrupted model might already have dispatched a task. Keep history
 	// and tell the sender to inspect it, while replaying only safe queued work.
-	exec(ctx, a.db, `UPDATE connector_inbox SET state='reply',reply_text='处理消息时服务已重启，请到派派协作工作台查看已有任务后重试。' WHERE state='running'`)
+	exec(ctx, a.db, `UPDATE connector_inbox i SET state='reply',reply_text=CASE WHEN `+recoveryChinese+`
+ THEN '处理消息时服务已重启，请到派派协作工作台查看已有任务后重试。' ELSE 'The service restarted. Check existing tasks in PaiCo before retrying.' END
+ FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=i.user_id AND i.state='running'`, recoveryLocale())
 	exec(ctx, a.db, `UPDATE connector_inbox SET state='reply' WHERE state='sending'`)
 }

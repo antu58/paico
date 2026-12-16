@@ -143,8 +143,11 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 		err = rows.Err()
 		rows.Close()
 		must(err)
-		exec(ctx, t, `UPDATE session_messages SET status='failed',error='回复中断，请重试' WHERE status='sending';
-			UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,close_after_turn_id=NULL,updated_at=now()
+		exec(ctx, t, `UPDATE session_messages m SET status='failed',
+ error=CASE WHEN `+recoveryChinese+` THEN '回复中断，请重试' ELSE 'Reply interrupted. Try again.' END
+ FROM bot_sessions s LEFT JOIN user_profiles p ON s.user_id=p.user_id
+ WHERE s.id=m.session_id AND m.status='sending'`, recoveryLocale())
+		exec(ctx, t, `UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,close_after_turn_id=NULL,updated_at=now()
 			WHERE active_turn_id IS NOT NULL OR (status='running' AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.session_id=bot_sessions.id AND w.status IN ('queued','running')));
 			UPDATE bot_sessions SET needs_you=skiff_session_pending(id) WHERE needs_you IS DISTINCT FROM skiff_session_pending(id)`)
 	})

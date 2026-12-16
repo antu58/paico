@@ -76,7 +76,7 @@ func (a *app) uploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	// commit without holding a SQL transaction across the network.
 	receipt := intentReceipt{user: p.UserID, bot: ownerBot, session: session, scope: "cloud-upload", key: uploadID}
 	respond := func(name string) {
-		jsonOut(w, 201, localFileRef{NodeID: "cloud", DeviceName: "云电脑", Name: name, Path: "/uploads/" + session + "/" + name, SizeBytes: f.Size})
+		jsonOut(w, 201, localFileRef{NodeID: "cloud", DeviceName: localized(userLanguage(ctx, a.db, p.UserID), "云电脑", "Cloud Computer"), Name: name, Path: "/uploads/" + session + "/" + name, SizeBytes: f.Size})
 	}
 	if uploadID != "" {
 		h := sha256.New()

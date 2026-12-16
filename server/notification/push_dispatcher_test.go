@@ -71,7 +71,27 @@ func TestPushCandidateAllowlist(t *testing.T) {
 	}
 }
 
+func TestDecisionCopy(t *testing.T) {
+	for _, tc := range []struct{ deployment, preferred, title, body string }{
+		{"zh-CN", "", "派派协作", "有一项决定需要你确认。"},
+		{"en-US", "", "PaiCo", "A decision needs your attention."},
+		{"en-US", "zh-Hans", "派派协作", "有一项决定需要你确认。"},
+		{"zh-CN", "en-GB", "PaiCo", "A decision needs your attention."},
+	} {
+		t.Setenv("PAICO_DEFAULT_LOCALE", tc.deployment)
+		title, body := decisionCopy(tc.preferred)
+		req := pushRequest(pushCandidate{}, pushNotice{title: title, body: body, deviceLocale: tc.preferred == ""}, "")
+		if (len(req.TemplateVars) > 0) != (tc.preferred == "") || req.Title != tc.title || req.Body != tc.body {
+			t.Fatal("account override must be final")
+		}
+		if title != tc.title || body != tc.body {
+			t.Fatalf("incorrect decision copy %s %s", tc.deployment, tc.preferred)
+		}
+	}
+}
+
 func TestPushRequestPrivacyAndContract(t *testing.T) {
+	t.Setenv("PAICO_DEFAULT_LOCALE", "zh-CN")
 	c, ok := candidate(event("question.updated", "session", `{"decision_status":"pending","decision_id":"card","revision":1,"title":"Bearer fake-secret","message":"super private text","retry_payload":{"password":"secret"}}`))
 	if !ok {
 		t.Fatal("expected candidate")
@@ -243,6 +263,7 @@ func TestPushQueueDoesNotBlockSSE(t *testing.T) {
 }
 
 func TestPushDispatchPostgresMapping(t *testing.T) {
+	t.Setenv("PAICO_DEFAULT_LOCALE", "en-US")
 	dsn := os.Getenv("SKIFF_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set SKIFF_TEST_DATABASE_URL")
@@ -284,6 +305,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 		}
 	}
 	exec("INSERT INTO users(id,subject) VALUES($1,'identity-subject')", user)
+	exec("INSERT INTO user_profiles(user_id,preferred_locale) VALUES($1,'zh-CN')", user)
 	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'private name','asset','file')", user, bot)
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'private title')", session, user, bot)
 	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','Bearer private token',$3)", message, session, strings.Repeat("e", 32))

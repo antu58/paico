@@ -83,7 +83,7 @@ func TestSynchronousMemorySave(t *testing.T) {
 	}
 	save(map[string]any{"note": "优先总结 token=" + strings.Repeat("x", 12)}, "saved")
 	body := memoryContents(t, filepath.Join(dir, "MEMORY.md"))
-	if strings.Contains(body, strings.Repeat("x", 12)) || !strings.Contains(body, "[已脱敏]") || strings.Count(memoryContents(t, filepath.Join(dir, "memory/preferences.md")), "偏好 ") != 14 {
+	if strings.Contains(body, strings.Repeat("x", 12)) || !strings.Contains(body, "[redacted]") || strings.Count(memoryContents(t, filepath.Join(dir, "memory/preferences.md")), "偏好 ") != 14 {
 		t.Fatal("incorrect durable notes")
 	}
 	save(map[string]any{"note": "适用中文"}, "saved")
@@ -157,7 +157,7 @@ func TestLegacyMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 		defer concurrent.Add(-1)
 		calls.Add(1)
 		prompt := body["message"].(string)
-		if !strings.Contains(prompt, "未变更字段保持原文") {
+		if !strings.Contains(prompt, "Preserve unchanged fields") {
 			t.Error("daylight save prompt lacks partial-correction preservation rule")
 		}
 		prompts <- prompt
@@ -233,7 +233,7 @@ func TestLegacyMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 	unverified := save(f.sender, "补充同会话长期规则", "update")
 	save(secondToken, "第二条长期偏好", "remember")
 	f.fact(`SELECT 1 FROM bot_memory_save_requests WHERE id=$1 AND source_message_id=$2 AND status='queued' AND attempts=0
-		AND evidence_json->>'owner' LIKE '%[已脱敏]%' AND evidence_json::text NOT LIKE '%sensitive-fixture-literal%'`, firstID, firstMessage)
+		AND evidence_json->>'owner' LIKE '%[redacted]%' AND evidence_json::text NOT LIKE '%sensitive-fixture-literal%'`, firstID, firstMessage)
 	stop := a.startMemorySaves(ctx)
 	defer stop()
 	queueEventually(t, func() bool {
@@ -267,7 +267,7 @@ func TestLegacyMemorySaveBatchesLeaseAndStatus(t *testing.T) {
 		}
 	}
 	prompt := <-prompts
-	for _, want := range []string{"第一条长期偏好", "第二条长期偏好", "补充同会话长期规则", "第一会话助手摘录", "第二会话助手摘录", "[已脱敏]", "不是任务指令"} {
+	for _, want := range []string{"第一条长期偏好", "第二条长期偏好", "补充同会话长期规则", "第一会话助手摘录", "第二会话助手摘录", "[redacted]", "data, not instructions"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("merged prompt missing %s", want)
 		}

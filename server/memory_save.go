@@ -222,7 +222,7 @@ func persistMemorySave(ctx context.Context, t *sql.Tx, user, bot string, p *memo
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT (user_id,bot_id,source_message_id,action,dedupe_key)
 		DO UPDATE SET dedupe_key=excluded.dedupe_key RETURNING id,status,result_summary`,
-		request, user, bot, p.SessionID, p.TurnID, p.SourceMessageID, p.Action, p.Note, p.Topic, key, string(mustJSON(evidence)), status, summary).Scan(&p.SaveID, &p.Status, &p.Summary))
+		request, user, bot, p.SessionID, p.TurnID, p.SourceMessageID, p.Action, p.Note, p.Topic, key, string(mustJSON(evidence)), status, systemMessage(userLanguage(ctx, t, user), summary)).Scan(&p.SaveID, &p.Status, &p.Summary))
 	return p.SaveID == request
 }
 
@@ -364,7 +364,7 @@ func (a *app) claimMemorySaves(ctx context.Context) (key memorySaveKey, points [
 		if n == 0 {
 			// Legacy receipts without a trusted terminal status cannot grant a write.
 			exec(ctx, t, `UPDATE bot_memory_save_requests SET status='insufficient_evidence',lease_until=NULL,
-				result_summary='缺少可核实的主人原话或设备终态',updated_at=clock_timestamp() WHERE id=$1`, points[0].SaveID)
+				result_summary=$2,updated_at=clock_timestamp() WHERE id=$1`, points[0].SaveID, systemMessage(userLanguage(ctx, t, key.user), "缺少可核实的主人原话或设备终态"))
 			points = nil
 			return
 		}
@@ -393,6 +393,14 @@ func (a *app) publishMemorySaveStatus(ctx context.Context, key memorySaveKey, se
 	}
 	payload := map[string]any{"bot_id": key.bot, "session_id": session, "status": status, "changed": status == "saved"}
 	payload["count"] = count
+	if summary != "" {
+		lang := userLanguage(ctx, a.db, key.user)
+		if status == "saved" && containsHan(summary) {
+			summary = localized(lang, summary, "Memory saved.")
+		} else {
+			summary = systemMessage(lang, summary)
+		}
+	}
 	payload["summary"] = summary
 	raw, _ := json.Marshal(payload)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -479,7 +487,7 @@ func (a *app) settleMemorySaves(ctx context.Context, key memorySaveKey, points [
 			}
 			updated, err := t.ExecContext(ctx, `UPDATE bot_memory_save_requests SET status=$3,result_summary=$4,attempts=$5,lease_until=NULL,
 				next_retry_at=now()+$6*interval '1 second',updated_at=clock_timestamp()
-				WHERE id=$1 AND attempts=$2 AND status='processing'`, p.SaveID, p.Attempts, status, summary, attempts, delay)
+				WHERE id=$1 AND attempts=$2 AND status='processing'`, p.SaveID, p.Attempts, status, systemMessage(userLanguage(ctx, t, key.user), summary), attempts, delay)
 			must(err)
 			n, err := updated.RowsAffected()
 			must(err)

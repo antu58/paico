@@ -63,7 +63,7 @@ const taskSelect = `SELECT i.id,i.code,p.id AS project_id,p.code AS project_code
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
 	 UNION ALL SELECT d.id,d.id,i.id,'needs_you',CASE WHEN d.status='pending' THEN 'needs-you' ELSE coalesce(m.card_status,d.status) END,
-        coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}','需要主人确认'),
+        coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
         NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
@@ -101,12 +101,12 @@ func (a *app) filteredTasks(ctx context.Context, q querier, user, project, bot, 
 			safeID(key)
 		}
 	}
-	return many(ctx, q, taskSelect+` AND ($2='' OR i.project_id=$2) AND ($3='' OR i.bot_id=$3)
-	 AND ($4='' OR i.session_id=$4) AND ($5='' OR i.id=$5 OR i.code=$5)`+taskStatusFilter(status)+` ORDER BY i.updated_at DESC,i.id`, user, project, bot, session, ref)
+	return many(ctx, q, taskSelect+` AND ($3='' OR i.project_id=$3) AND ($4='' OR i.bot_id=$4)
+	 AND ($5='' OR i.session_id=$5) AND ($6='' OR i.id=$6 OR i.code=$6)`+taskStatusFilter(status)+` ORDER BY i.updated_at DESC,i.id`, user, localized(userLanguage(ctx, q, user), "需要主人确认", "Owner approval required"), project, bot, session, ref)
 }
 
 func (a *app) taskRow(ctx context.Context, q querier, user, key string) json.RawMessage {
-	return one(ctx, q, taskSelect+" AND i.id=$2", user, key)
+	return one(ctx, q, taskSelect+" AND i.id=$3", user, localized(userLanguage(ctx, q, user), "需要主人确认", "Owner approval required"), key)
 }
 
 func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {

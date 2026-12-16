@@ -24,7 +24,8 @@ func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channe
 	p := actor{UserID: user}
 	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", user).Scan(&p.Subject))
 	a.checkQuota(ctx, t, user, int64(len(goal)))
-	title := map[string]string{"webhook": "Webhook 执行请求", "im": "外部消息执行请求", "shared": "共享访客执行请求"}[channel]
+	lang := userLanguage(ctx, t, user)
+	title := map[string]string{"webhook": localized(lang, "Webhook 执行请求", "Webhook execution request"), "im": localized(lang, "外部消息执行请求", "External message execution request"), "shared": localized(lang, "共享访客执行请求", "Guest execution request")}[channel]
 	session := a.createChatSession(ctx, t, p, bot, title)
 	task := a.insertTask(ctx, t, user, "", bot, session, "doing", input{"title": mustJSON(title)})
 	changed(ctx, t, `UPDATE items SET status='needs-you' WHERE user_id=$1 AND id=$2`, user, task)
@@ -32,7 +33,7 @@ func (a *app) proposeAdmission(ctx context.Context, t *sql.Tx, user, bot, channe
 	expires := time.Now().UTC().Add(24 * time.Hour)
 	scope := map[string]string{"action": "devices.use", "goal": goal}
 	card := map[string]any{"kind": "agent-approval", "decision_kind": "admission", "approval_id": key, "title": title, "description": goal,
-		"engine_name": "派派", "operation": "tool", "target": "skiff", "target_kind": "admission", "target_id": key, "action_key": "devices.use", "action_label": title, "action_label_en": "External device request", "options": []string{"allow", "deny"}, "expires_at": expires}
+		"engine_name": localized(lang, "派派", "Pai"), "operation": "tool", "target": "skiff", "target_kind": "admission", "target_id": key, "action_key": "devices.use", "action_label": title, "action_label_en": "External device request", "options": []string{"allow", "deny"}, "expires_at": expires}
 	insertDecision(ctx, t, user, session, "", task, activity, title+"\n"+goal, card, scope, nil)
 	exec(ctx, t, `INSERT INTO admissions(user_id,id,channel,origin,source_id,actor,audience,bot_id,session_id,task_id,task_epoch,decision_id,scope_json,status,expires_at)
  VALUES($1,$2,$3,$4,$5,$6,'external',$7,$8,$9,1,$10,$11,'pending',$12)`, user, key, channel, origin, source, actorID, bot, session, task, activity, string(mustJSON(scope)), expires)
@@ -107,7 +108,7 @@ func (a *app) runAdmission(ctx context.Context, j *foregroundJob) bool {
 	}
 	args["node_id"] = mustJSON(route.NodeID)
 	a.dispatch(ctx, j.p, j.bot, args, "plain_chat", "", dispatchOrigin{Session: j.session, Turn: j.turn})
-	a.finishPlainChat(j.p, j.session, j.turn, "已提交设备执行。", "", true)
+	a.finishPlainChat(j.p, j.session, j.turn, localized(userLanguage(ctx, a.db, j.p.UserID), "已提交设备执行。", "Submitted for device execution."), "", true)
 	return true
 }
 
@@ -146,7 +147,7 @@ func (a *app) expireAdmissions(ctx context.Context) {
 			}
 			settleDecision(ctx, t, d.User, d.Session, d.Decision, "expired")
 			exec(ctx, t, `UPDATE admissions SET status='expired' WHERE user_id=$1 AND decision_id=$2`, d.User, d.Decision)
-			exec(ctx, t, `UPDATE items SET status='canceled',cancel_reason='请求已过期' WHERE user_id=$1 AND id=$2 AND status='needs-you'`, d.User, d.Task)
+			exec(ctx, t, `UPDATE items SET status='canceled',cancel_reason=$3 WHERE user_id=$1 AND id=$2 AND status='needs-you'`, d.User, d.Task, localized(userLanguage(ctx, t, d.User), "请求已过期", "Request expired"))
 		})
 	}
 }

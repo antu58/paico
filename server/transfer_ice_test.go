@@ -63,14 +63,15 @@ func TestTransferICEConfiguration(t *testing.T) {
 
 func TestTransferFailureLocalization(t *testing.T) {
 	for _, reason := range []string{"connection_failed", "Direct connection failed. Check both networks and retry.", "点对点直连失败，请检查双方网络环境后重试"} {
-		zh := cleanTransferReason(reason)
-		if zh != "点对点连接失败，请检查双方网络后重试。" || transferFailureEnglish(zh) != "Direct connection failed. Check both networks and retry." {
+		code := transferCode(reason)
+		zh := transferReasons[code].zh
+		if zh != "点对点连接失败，请检查双方网络后重试。" || transferReasons[code].en != "Direct connection failed. Check both networks and retry." {
 			t.Fatal("connection failure not localized")
 		}
 	}
-	if cleanTransferReason("File SHA-256 verification failed.") != protocol.TransferChecksumFailure ||
-		cleanTransferReason("Direct connection timed out.") != "建立连接超时，请检查双方网络后重试。" ||
-		cleanTransferReason("unrecognized client exception") != "文件传输中断，请重新发送。" {
+	if transferReasons[transferCode("File SHA-256 verification failed.")].zh != protocol.TransferChecksumFailure ||
+		transferCode("Direct connection timed out.") != "connection_timeout" ||
+		transferCode("unrecognized client exception") != "incomplete" {
 		t.Fatal("untranslated failure")
 	}
 	offer := &protocol.Signal{Type: "offer", SDP: "v=0\r\na=candidate:1 1 udp 1 127.0.0.1 5000 typ relay\r\n"}

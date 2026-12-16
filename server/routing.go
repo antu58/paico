@@ -103,6 +103,7 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	return executionNode{}, "select_node"
 }
 func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, project, explicit string) executionRoute {
+	lang := userLanguage(ctx, q, p.UserID)
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
 	if project != "" {
@@ -167,13 +168,13 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 			if len(nodes) == 1 {
 				candidates = nodes
 			} else {
-				return executionRoute{Status: "agent_unavailable", Message: "当前没有在线且执行引擎就绪的设备。", Options: options}
+				return executionRoute{Status: "agent_unavailable", Message: localized(lang, "当前没有在线且执行引擎就绪的设备。", "No device is online with a ready execution engine."), Options: options}
 			}
 		}
 	}
 	selected, status := selectExecutionNode(candidates, explicit, last.String)
 	if status != "ready" {
-		return executionRoute{Status: status, Message: "请选择本次设备；成功执行后将记住该选择。", Options: options}
+		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备；成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
 	}
 	if selected.ID == "cloud" && a.cloudPolicy.Load() != nil {
 		route := executionRoute{NodeID: selected.ID, NodeName: selected.Name, Options: options}
@@ -186,7 +187,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		}
 		if !selected.Online {
 			route.Status = "node_offline"
-			route.Message = "派派引擎不在线"
+			route.Message = localized(lang, "派派引擎不在线", "Pai Engine is offline.")
 			return route
 		}
 		ready := cloud != nil && slices.Contains(selected.Engines, cloud.Engine)
@@ -195,12 +196,12 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		}
 		if !ready {
 			route.Status = "agent_unavailable"
-			route.Message = "派派引擎暂不可用"
+			route.Message = localized(lang, "派派引擎暂不可用", "Pai Engine is unavailable.")
 			return route
 		}
 		route.Options = nil
 		route.Status = "ready"
-		route.Message = "已锁定设备 " + selected.Name + " · " + route.Engine
+		route.Message = localized(lang, "已锁定设备 ", "Selected device: ") + selected.Name + " · " + route.Engine
 		return route
 	}
 	selectedEngine := readyExecutionEngine(selected)
@@ -208,7 +209,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 	if !selected.Online {
 		route.Status = "node_offline"
 		route.Options = options
-		route.Message = "设备 " + selected.Name + " 不在线；请检查设备或明确选择其他设备。"
+		route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 不在线；请检查设备或明确选择其他设备。", " is offline. Check the device or choose another.")
 		return route
 	}
 	var agents []struct {
@@ -238,14 +239,14 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		route.Status = "agent_unavailable"
 		route.Options = options
 		if len(selected.Engines) == 0 {
-			route.Message = "设备 " + selected.Name + " 没有已启用且就绪的执行引擎。"
+			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 没有已启用且就绪的执行引擎。", " has no enabled and ready execution engine.")
 		} else if selectedEngine == "" {
-			route.Message = "设备 " + selected.Name + " 尚未配置默认智能体，请先配置设备。"
+			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 尚未配置默认智能体，请先配置设备。", " has no default agent. Configure one first.")
 		} else {
 			if selectedName != selectedEngine {
 				selectedName += "（" + selectedEngine + "）"
 			}
-			route.Message = "设备 " + selected.Name + " 的目标智能体 " + selectedName + " 不可用。请选择其他设备，或检查当前设备配置。"
+			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 的目标智能体 ", ": agent ") + selectedName + localized(lang, " 不可用。请选择其他设备，或检查当前设备配置。", " is unavailable. Check settings or choose another device.")
 		}
 		return route
 	}
@@ -255,7 +256,7 @@ func (a *app) resolveExecution(ctx context.Context, q querier, p actor, bot, pro
 		route.Model, route.Thinking = normalizeNodePreference(ctx, q, p.UserID, selected.ID, selectedEngine, route.Model, route.Thinking)
 	}
 	route.Candidates = nil
-	route.Message = "已锁定设备 " + selected.Name + " · " + route.Engine
+	route.Message = localized(lang, "已锁定设备 ", "Selected device: ") + selected.Name + " · " + route.Engine
 	return route
 }
 
@@ -271,6 +272,7 @@ type executionState struct {
 }
 
 func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, message string, i input) (bool, map[string]any) {
+	lang := userLanguage(ctx, a.db, p.UserID)
 	if !i.yes("execute") {
 		return false, nil
 	}
@@ -292,7 +294,7 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	if route.Status == "ready" {
 		args := input{"task": mustJSON(message), "node_id": mustJSON(route.NodeID)}
 		job := a.dispatch(context.WithValue(ctx, workspaceOriginContextKey{}, originOwner), p, bot, args, "full", "", dispatchOrigin{Session: key, Turn: turn})
-		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": "已提交任务，设备：" + route.NodeName + "。"}
+		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")}
 	}
 	if route.Status != "select_node" || len(route.Options) == 0 {
 		a.finishPlainChat(p, key, turn, content, "", true)
@@ -304,17 +306,18 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 		userLock(ctx, t, p.UserID)
 		changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, content)
 		exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND status='sending'", key, turn)
-		card := map[string]any{"kind": "execution-route", "title": "确认执行设备"}
-		task := a.decisionTask(ctx, t, callContext{Actor: p, Bot: bot, Session: key, Turn: turn}, "确认执行设备", card)
+		card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device")}
+		task := a.decisionTask(ctx, t, callContext{Actor: p, Bot: bot, Session: key, Turn: turn}, localized(lang, "确认执行设备", "Confirm device"), card)
 		routeJSON = insertDecision(ctx, t, p.UserID, key, turn, task, id(), content, card, state, route)
 	})
 	return true, map[string]any{"text": content, "session_id": key, "execution_route": json.RawMessage(routeJSON)}
 }
 func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
+	lang := userLanguage(ctx, a.db, p.UserID)
 	i := readInput(w, r)
 	if cancelConfirmation(i) {
-		a.cancelSessionConfirmation(w, r, p, key, "execution-route", "已取消本次执行。", i)
+		a.cancelSessionConfirmation(w, r, p, key, "execution-route", localized(lang, "已取消本次执行。", "Execution canceled."), i)
 		return
 	}
 	require(i.yes("confirm"), 400, "explicit execution confirmation required")
@@ -362,7 +365,7 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 			changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, route.Message)
 			var standalone bool
 			must(t.QueryRowContext(ctx, `SELECT coalesce(question_card->>'decision_only'='true',false) FROM session_messages WHERE id=$1 AND session_id=$2`, i.str("activity_id"), key).Scan(&standalone))
-			card := map[string]any{"kind": "execution-route", "title": "确认执行设备", "decision_only": standalone}
+			card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device"), "decision_only": standalone}
 			routeJSON = insertDecision(ctx, t, p.UserID, key, turn, i.str("task_id"), id(), route.Message, card, state, route)
 			settleDecision(ctx, t, p.UserID, key, i.str("activity_id"), "expired")
 		})
@@ -371,5 +374,5 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finished = true
-	jsonOut(w, 202, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": "已提交任务，设备：" + route.NodeName + "。"})
+	jsonOut(w, 202, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")})
 }

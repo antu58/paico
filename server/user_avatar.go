@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/server/internal/region"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
@@ -111,10 +112,14 @@ func normalizeUserAvatar(ctx context.Context, b []byte) ([]byte, error) {
 }
 
 type userProfile struct {
-	UserID          string     `json:"user_id"`
-	AvatarURL       *string    `json:"avatar_url"`
-	AvatarSHA256    *string    `json:"avatar_sha256"`
-	AvatarUpdatedAt *time.Time `json:"avatar_updated_at"`
+	PreferredLocale   *string    `json:"preferred_locale"`
+	PreferredTimezone *string    `json:"preferred_timezone"`
+	DefaultLocale     string     `json:"default_locale"`
+	DefaultTimezone   string     `json:"default_timezone"`
+	UserID            string     `json:"user_id"`
+	AvatarURL         *string    `json:"avatar_url"`
+	AvatarSHA256      *string    `json:"avatar_sha256"`
+	AvatarUpdatedAt   *time.Time `json:"avatar_updated_at"`
 }
 
 type userAvatarRecord struct {
@@ -124,12 +129,12 @@ type userAvatarRecord struct {
 }
 
 func readUserProfile(ctx context.Context, q querier, user string) userAvatarRecord {
-	record := userAvatarRecord{profile: userProfile{UserID: user}}
+	record := userAvatarRecord{profile: userProfile{UserID: user, DefaultLocale: region.DefaultLocale(), DefaultTimezone: region.DefaultZone().String()}}
 	var updated sql.NullTime
 	var hash string
 	err := q.QueryRowContext(ctx, `SELECT coalesce(avatar_file_id,''),coalesce(avatar_sha256,''),coalesce(avatar_mime,''),avatar_updated_at,
-		coalesce(avatar_batch_id,''),coalesce(avatar_upload_id,'') FROM user_profiles WHERE user_id=$1`, user).
-		Scan(&record.object.ID, &hash, &record.mime, &updated, &record.object.BatchID, &record.object.UploadID)
+		coalesce(avatar_batch_id,''),coalesce(avatar_upload_id,''),preferred_locale,preferred_timezone FROM user_profiles WHERE user_id=$1`, user).
+		Scan(&record.object.ID, &hash, &record.mime, &updated, &record.object.BatchID, &record.object.UploadID, &record.profile.PreferredLocale, &record.profile.PreferredTimezone)
 	if err == sql.ErrNoRows {
 		return record
 	}

@@ -458,7 +458,7 @@ func TestBotWebhooksPostgres(t *testing.T) {
 		message, _ := payload["message"].(string)
 		token, _ := payload["token"].(string)
 		permission, _ := payload["webhook_permission"].(string)
-		if !strings.Contains(message, "外部入站 Webhook 触发") || !strings.Contains(message, "不可信数据") || strings.Contains(message, "never-store-this") {
+		if !strings.Contains(message, "Inbound webhook") || !strings.Contains(message, "Untrusted data") || strings.Contains(message, "never-store-this") {
 			t.Error("unsafe or missing webhook prompt boundary")
 		}
 		tool := func(name string, raw []byte) *httptest.ResponseRecorder {

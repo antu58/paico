@@ -59,6 +59,7 @@ def _verify_skiff_operations(contract, expected, error):
 def verify_user_avatar_contract(contract):
     expected = {
         ("GET", "/api/v1/me/profile", "getUserProfile"),
+        ("PATCH", "/api/v1/me/profile", "updateUserProfile"),
         ("PUT", "/api/v1/me/avatar", "putUserAvatar"),
         ("DELETE", "/api/v1/me/avatar", "deleteUserAvatar"),
         ("GET", "/api/v1/users/{userId}/avatar/{sha256}", "readUserAvatar"),

@@ -93,6 +93,20 @@ var builtinSkills = []builtinSpec{
 	{"user-onboarding", "新用户上手引导", []string{"secretary"}, true, false},
 }
 
+var builtinEnglish = map[string]string{
+	"device-onboarding":  "Set up a new device",
+	"project-bootstrap":  "Manage shared projects by permanent code",
+	"project-management": "Manage project goals, plans and progress",
+	"group-management":   "Coordinate project groups and summarize memory",
+	"development":        "Engineering requirements, design and validation",
+	"design":             "Design requirements and usability reviews",
+	"product":            "Product goals and requirements",
+	"quality-assurance":  "Test plans and acceptance",
+	"operations":         "Operations and change records",
+	"growth":             "Growth goals and experiment reviews",
+	"user-onboarding":    "Get started with PaiCo",
+}
+
 func templateRole(role string) string {
 	switch role {
 	case "manager":
@@ -171,10 +185,19 @@ func (a *app) mountRecommended(ctx context.Context, t *sql.Tx, user, bot, role, 
 	exec(ctx, t, `INSERT INTO bot_skills(user_id,bot_id,skill_id) SELECT user_id,$2,id FROM skills s WHERE s.user_id=$1 AND s.id <> ALL($5) AND s.deleted_at IS NULL AND s.scope IN ('bot','both') AND ($3=ANY(s.recommended_roles) OR 'general'=ANY(s.recommended_roles) OR EXISTS(SELECT 1 FROM unnest(s.tags) tag WHERE strpos(lower($4),lower(tag))>0)) ON CONFLICT DO NOTHING`, user, bot, role, description, pq.Array(onDemand))
 }
 func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
+	a.syncBuiltinTemplates(ctx, t, user, userLanguage(ctx, t, user), false)
+}
+
+// Preferences can publish a packaged translation but never change assignments,
+// restore removed skills or modify a user's personal copies.
+func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang string, languageOnly bool) {
 	root := env("SKIFF_SKILLS_DIR", "skills")
 	for _, spec := range builtinSkills {
 		key := digest(user + ":" + spec.name)[:32]
-		path := filepath.Join(root, spec.name, "SKILL.md")
+		if languageOnly && !exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND builtin AND deleted_at IS NULL", user, key) {
+			continue
+		}
+		path := filepath.Join(root, spec.name, localized(lang, "SKILL.md", "SKILL.en.md"))
 		body, err := os.ReadFile(path)
 		if os.IsNotExist(err) {
 			body, err = os.ReadFile(filepath.Join("..", path))
@@ -187,6 +210,10 @@ func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
 			if hash != digest(string(body)) {
 				exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content) VALUES($1,$2,$3,$4,'manual',$5)", user, key, version+1, digest(string(body)), string(body))
 			}
+			exec(ctx, t, "UPDATE skills SET description=$3 WHERE user_id=$1 AND id=$2 AND builtin AND description IS DISTINCT FROM $3", user, key, localized(lang, spec.description, builtinEnglish[spec.name]))
+			if languageOnly {
+				continue
+			}
 			// Earlier clients could unmount internal skills. Restore the
 			// system role assignments on upgrade without adding user skills.
 			exec(ctx, t, "UPDATE skills SET builtin=true,scope='bot',deleted_at=NULL,builtin_mountable=$3 WHERE user_id=$1 AND id=$2 AND (NOT builtin OR scope<>'bot' OR deleted_at IS NOT NULL OR builtin_mountable IS DISTINCT FROM $3)", user, key, spec.mountable)
@@ -195,7 +222,7 @@ func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
 			}
 			continue
 		}
-		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,builtin,recommended_roles,builtin_mountable) VALUES($1,$2,$3,$4,'bot',true,$5,$6)", user, key, spec.name, spec.description, pq.Array(spec.roles), spec.mountable)
+		exec(ctx, t, "INSERT INTO skills(user_id,id,name,description,scope,builtin,recommended_roles,builtin_mountable) VALUES($1,$2,$3,$4,'bot',true,$5,$6)", user, key, spec.name, localized(lang, spec.description, builtinEnglish[spec.name]), pq.Array(spec.roles), spec.mountable)
 		exec(ctx, t, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content) VALUES($1,$2,1,$3,'manual',$4)", user, key, digest(string(body)), string(body))
 		if spec.autoMount {
 			exec(ctx, t, "INSERT INTO bot_skills SELECT user_id,id,$2 FROM bots WHERE user_id=$1 AND (role_type=ANY($3) OR (kind='secretary' AND 'secretary'=ANY($3))) AND deleted_at IS NULL ON CONFLICT DO NOTHING", user, key, pq.Array(spec.roles))

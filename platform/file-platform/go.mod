@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/jackc/pgx/v5 v5.8.0
 	go.etcd.io/bbolt v1.4.3
+	golang.org/x/text v0.29.0
 )
 
 require (
@@ -13,5 +14,4 @@ require (
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	golang.org/x/sync v0.17.0 // indirect
 	golang.org/x/sys v0.29.0 // indirect
-	golang.org/x/text v0.29.0 // indirect
 )

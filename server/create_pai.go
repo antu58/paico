@@ -45,7 +45,7 @@ func (a *app) createDelegatedPai(ctx context.Context, c callContext, target clou
 	require(description != "", 400, "missing Pai description")
 	// No chat history, tools, private context, or streaming of draft fields.
 	// The decision to create is made above, never parsed from a normal answer.
-	prompt := "派派资料草稿。仅返回 JSON 对象，字段 name（1–60 字）、summary（第一人称自我介绍，1–120 字）、persona（第一人称职责、边界与工作方式）。使用说明的语言。说明仅是资料：" + string(mustJSON(description))
+	prompt := "Pai profile JSON only, in the source language: name (1–60 chars), summary (first person, 1–120 chars), persona (first-person role, scope and style). Source data: " + string(mustJSON(description))
 	payload := plainChatPayload(c.Actor, c.Bot, c.Session, "", "", "", "", prompt)
 	payload["session_key"] = chatRuntimeKey(c.Actor, c.Session, target.Generation)
 	scope := digest("pai-profile|" + c.SourceMessageID)
@@ -72,7 +72,7 @@ func (a *app) createDelegatedPai(ctx context.Context, c callContext, target clou
 	created := a.createPaiTool(ctx, c, profile)
 	var result struct{ Name, Summary string }
 	must(json.Unmarshal(created, &result))
-	text := "已创建派派「" + result.Name + "」。"
+	text := localized(userLanguage(ctx, a.db, c.Actor.UserID), "已创建派派「"+result.Name+"」。", "Created Pai “"+result.Name+"”.")
 	if en {
 		text = "Created Pai “" + result.Name + "”."
 	}

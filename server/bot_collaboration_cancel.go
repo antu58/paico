@@ -74,9 +74,9 @@ func (stops *collaborationStops) cancelTree(ctx context.Context, t *sql.Tx, p ac
 		syncCollaboration(ctx, t, p.UserID, c.ID, orderCanceled)
 		exec(ctx, t, `WITH removed AS (DELETE FROM bot_collaboration_turns q USING bot_sessions s
 				WHERE (s.user_id,s.id)=(q.user_id,q.session_id) AND q.user_id=$1 AND q.session_id=$2 AND `+queueCollaborationOwner+`=$3 RETURNING q.id)
-				UPDATE session_messages SET status='failed',error='协作已取消' WHERE session_id=$2 AND id IN (SELECT id FROM removed) AND status IN ('sending','queued')`, p.UserID, s.ID, c.ID)
+				UPDATE session_messages SET status='failed',error=$4 WHERE session_id=$2 AND id IN (SELECT id FROM removed) AND status IN ('sending','queued')`, p.UserID, s.ID, c.ID, localized(userLanguage(ctx, t, p.UserID), "协作已取消", "Collaboration canceled."))
 		if ownsTurn {
-			exec(ctx, t, `UPDATE session_messages SET status='failed',error='协作已取消' WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, s.ID, s.Turn)
+			exec(ctx, t, `UPDATE session_messages SET status='failed',error=$3 WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, s.ID, s.Turn, localized(userLanguage(ctx, t, p.UserID), "协作已取消", "Collaboration canceled."))
 			changed(ctx, t, `UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status=`+sessionInactiveStatus+`,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3`, p.UserID, s.ID, s.Turn)
 		}
 		if ownsTurn {

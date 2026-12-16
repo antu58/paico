@@ -20,21 +20,22 @@ type projectRelationProposal struct {
 	RelationDescription     string `json:"relation_description"`
 }
 
-func (p projectRelationProposal) card() questionCard {
+func (p projectRelationProposal) card() questionCard { return p.localizedCard("") }
+func (p projectRelationProposal) localizedCard(lang string) questionCard {
 	options := []questionOption{}
 	if p.Action == "link_existing" {
-		options = append(options, questionOption{ID: "link_existing", Label: "加入已有项目 [" + p.Code + "] " + p.ExistingName})
+		options = append(options, questionOption{ID: "link_existing", Label: localized(lang, "加入已有项目 [", "Join existing project [") + p.Code + "] " + p.ExistingName})
 	}
 	if p.Action != "unlink" {
-		options = append(options, questionOption{ID: "create_and_link", Label: "新建并加入"})
+		options = append(options, questionOption{ID: "create_and_link", Label: localized(lang, "新建并加入", "Create and join")})
 	} else {
-		options = append(options, questionOption{ID: "unlink", Label: "确认退出项目 [" + p.Code + "] " + p.ExistingName})
+		options = append(options, questionOption{ID: "unlink", Label: localized(lang, "确认退出项目 [", "Leave project [") + p.Code + "] " + p.ExistingName})
 	}
-	options = append(options, questionOption{ID: "skip", Label: "暂不加入"})
+	options = append(options, questionOption{ID: "skip", Label: localized(lang, "暂不加入", "Not now")})
 	if p.Action == "unlink" {
-		options[len(options)-1].Label = "取消"
+		options[len(options)-1].Label = localized(lang, "取消", "Cancel")
 	}
-	return questionCard{Kind: "project-relation", Title: "确认加入或退出项目", Name: firstConfigured(p.ExistingName, p.Name), Description: p.RelationDescription, Fields: []questionField{{ID: "choice", Label: "确认项目参与", Mode: "single", Options: options}}, Relation: &p}
+	return questionCard{Kind: "project-relation", Title: localized(lang, "确认加入或退出项目", "Confirm project membership"), Name: firstConfigured(p.ExistingName, p.Name), Description: p.RelationDescription, Fields: []questionField{{ID: "choice", Label: localized(lang, "确认项目参与", "Project membership"), Mode: "single", Options: options}}, Relation: &p}
 }
 
 func resolveProjectCode(ctx context.Context, q querier, user, code string) (key, name string, group bool) {
@@ -68,6 +69,7 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 	var result questionCard
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
+		lang := userLanguage(ctx, t, call.Actor.UserID)
 		require(a.botAccess(ctx, t, call.Actor, call.Bot), 403, "Pai access denied")
 		if p.Action != "create_and_link" {
 			require(p.Code != "", 400, "project code required")
@@ -88,11 +90,11 @@ func (a *app) proposeProjectRelation(ctx context.Context, call callContext, i in
 			p.Code = ""
 		}
 		workspaceSessionTurn(ctx, t, call)
-		content := "请确认以下项目关系。"
+		content := localized(lang, "请确认以下项目关系。", "Confirm the project membership below.")
 		changed(ctx, t, `UPDATE bot_sessions SET updated_at=now(),last_message_at=now(),last_message_preview=$5,has_unread=true,unread_count=unread_count+1
 		 WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND status='running' AND close_after_turn_id IS NULL`, call.Actor.UserID, call.Session, call.Bot, call.Turn, content)
 		var card map[string]any
-		result = p.card()
+		result = p.localizedCard(lang)
 		result.Description = a.collaborationSummary(result.Description, 1200)
 		must(json.Unmarshal(mustJSON(result), &card))
 		result.TaskID = a.decisionTask(ctx, t, call, result.Title, card)
@@ -135,6 +137,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 	group := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		lang := userLanguage(ctx, t, p.UserID)
 		bot := a.chatSessionBot(ctx, t, p, session)
 		var proposal projectRelationProposal
 		lockProposal(ctx, t, p.UserID, session, "project-relation", i, &proposal)
@@ -153,7 +156,7 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			}
 			if !exists(ctx, t, "SELECT 1 FROM "+table+" WHERE user_id=$1 AND code=$2", p.UserID, proposal.Code) {
 				stale = true
-				resultText = "原项目已删除，此次项目确认已失效。"
+				resultText = localized(lang, "原项目已删除，此次项目确认已失效。", "The project was deleted. This confirmation has expired.")
 				changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, resultText)
 				settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "expired")
 				exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", id(), session, resultText)
@@ -165,12 +168,12 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 			if proposal.RememberSkippedLocation {
 				a.rememberSkippedProjectLocation(ctx, t, p.UserID, bot, session, proposal.ContextNote)
 			}
-			resultText = "已取消此次项目调整。"
+			resultText = localized(lang, "已取消此次项目调整。", "Project change canceled.")
 		case "create_and_link":
 			resultID = id()
 			a.insertProject(ctx, t, p, resultID, bootstrapData{Name: proposal.Name, Description: proposal.Description, ContextNote: proposal.ContextNote, MemberRelations: []memberRelation{{BotID: bot, RelationDescription: proposal.RelationDescription}}})
 			must(t.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, resultID).Scan(&resultCode))
-			resultText = "已创建并加入 [" + resultCode + "] " + proposal.Name + "。"
+			resultText = localized(lang, "已创建并加入 ["+resultCode+"] "+proposal.Name+"。", "Created and joined ["+resultCode+"] "+proposal.Name+".")
 		case "link_existing", "unlink":
 			var name string
 			resultID, name, group = resolveProjectCode(ctx, t, p.UserID, proposal.Code)
@@ -180,12 +183,12 @@ func (a *app) answerProjectRelation(w http.ResponseWriter, r *http.Request) {
 					appendProjectContextNote(ctx, t, p.UserID, resultID, proposal.ContextNote)
 				}
 				a.changeProjectMembers(ctx, t, p, resultID, group, input{"member_relations": relationPayload([]memberRelation{{BotID: bot, RelationDescription: proposal.RelationDescription}})})
-				resultText = "已加入 [" + resultCode + "] " + name + "。"
+				resultText = localized(lang, "已加入 ["+resultCode+"] "+name+"。", "Joined ["+resultCode+"] "+name+".")
 			} else {
 				b, err := json.Marshal([]string{bot})
 				must(err)
 				a.changeProjectMembers(ctx, t, p, resultID, group, input{"unlink_bot_ids": b})
-				resultText = "已退出 [" + resultCode + "] " + name + "。"
+				resultText = localized(lang, "已退出 ["+resultCode+"] "+name+"。", "Left ["+resultCode+"] "+name+".")
 			}
 			a.syncProjectMemory(ctx, t, p.UserID, "")
 		}

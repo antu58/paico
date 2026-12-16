@@ -146,7 +146,7 @@ func readAvatarProfile(t *testing.T, w *httptest.ResponseRecorder) userProfile {
 	must(json.Unmarshal(w.Body.Bytes(), &result))
 	var fields map[string]any
 	must(json.Unmarshal(w.Body.Bytes(), &fields))
-	if len(fields) != 4 || result.UserID == "" {
+	if len(fields) != 8 || result.UserID == "" || result.DefaultLocale == "" || result.DefaultTimezone == "" {
 		t.Fatalf("unexpected profile fields: %s", w.Body.String())
 	}
 	return result

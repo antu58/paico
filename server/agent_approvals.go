@@ -24,11 +24,12 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	i := readInputLimit(w, r, 2048)
 	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id")
+	lang := userLanguage(ctx, a.db, call.Actor.UserID)
 	op := i.str("operation")
-	label := map[string]string{"command": "执行命令", "file": "修改文件", "permissions": "扩大访问权限", "tool": "调用外部工具"}[op]
+	label := map[string]string{"command": localized(lang, "执行命令", "run a command"), "file": localized(lang, "修改文件", "modify files"), "permissions": localized(lang, "扩大访问权限", "expand access"), "tool": localized(lang, "调用外部工具", "use an external tool")}[op]
 	require(label != "", 400, "invalid operation")
 	target := i.str("target")
-	targetLabel := map[string]string{"workspace": "当前工作区", "network": "网络资源", "external": "外部服务", "skiff": "派派协作工具"}[target]
+	targetLabel := map[string]string{"workspace": localized(lang, "当前工作区", "current workspace"), "network": localized(lang, "网络资源", "network"), "external": localized(lang, "外部服务", "external service"), "skiff": localized(lang, "派派协作工具", "PaiCo tools")}[target]
 	require(targetLabel != "", 400, "invalid target")
 	var suffix, destination string
 	if i.raw("action") != "connectors.send" {
@@ -44,7 +45,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 			name, fingerprint := connectorDestination(ctx, a.db, call, i)
 			suffix, destination = " → "+name, fingerprint
 		}
-		targetLabel += " · " + spec.Label + suffix
+		targetLabel += " · " + localized(lang, spec.Label, spec.LabelEN) + suffix
 	} else {
 		require(i["action"] == nil && i["item_digest"] == nil && i["args_digest"] == nil, 400, "invalid action target")
 	}
@@ -61,13 +62,14 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 	answer := make(chan string, 1)
 	a.approvals.Store(activity, answer)
 	defer a.approvals.Delete(activity)
-	engine := firstConfigured(externalAgentNames[call.ChatEngine], "智能体")
-	summary := engine + " 请求" + label + " · " + targetLabel
-	card := map[string]any{"kind": "agent-approval", "title": "权限申请", "description": summary, "engine_name": engine, "approval_id": approval, "operation": op, "target": target, "expires_at": deadline.UTC(), "options": []string{"allow", "deny"}}
+	engine := firstConfigured(externalAgentNames[call.ChatEngine], localized(lang, "智能体", "Agent"))
+	summary := engine + localized(lang, " 请求", " requests permission to ") + label + " · " + targetLabel
+	title := localized(lang, "权限申请", "Permission request")
+	card := map[string]any{"kind": "agent-approval", "title": title, "description": summary, "engine_name": engine, "approval_id": approval, "operation": op, "target": target, "expires_at": deadline.UTC(), "options": []string{"allow", "deny"}}
 	if target == "skiff" {
 		action := i.raw("action")
 		card["action_key"] = action
-		card["action_label"] = actionCatalog[action].Label + suffix
+		card["action_label"] = localized(lang, actionCatalog[action].Label, actionCatalog[action].LabelEN) + suffix
 		card["action_label_en"] = actionCatalog[action].LabelEN + suffix
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -77,7 +79,7 @@ func (a *app) requestApproval(w http.ResponseWriter, r *http.Request) {
 		if target == "skiff" {
 			require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input->>'approval_item'=$3`, call.Session, call.Turn, i.raw("item_digest")), 409, "duplicate approval item")
 		}
-		task := a.decisionTask(ctx, t, call, "权限申请", card)
+		task := a.decisionTask(ctx, t, call, title, card)
 		insertDecision(ctx, t, call.Actor.UserID, call.Session, call.Turn, task, activity, summary, card, nil, nil)
 		if target == "skiff" {
 			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('approval_item',$2::text,'approval_digest',$3::text,'approval_destination',$4::text) WHERE id=$1`, activity, i.raw("item_digest"), i.raw("args_digest"), destination)

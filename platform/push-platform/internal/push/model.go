@@ -159,12 +159,12 @@ func ValidateIdentifier(field, value string) error {
 
 // Principal describes an authenticated caller (end user, backend service, or admin).
 type Principal struct {
-	Type           string // "USER", "SERVICE", "ADMIN"
-	ID             string
-	Issuer         string
-	AllowedApps    map[string]bool // nil or {"*": true} means wildcard for internal services
-	IsAdmin        bool
-	CanAdminWrite  bool
+	Type          string // "USER", "SERVICE", "ADMIN"
+	ID            string
+	Issuer        string
+	AllowedApps   map[string]bool // nil or {"*": true} means wildcard for internal services
+	IsAdmin       bool
+	CanAdminWrite bool
 }
 
 func (p Principal) AllowsApp(appID string) bool {
@@ -262,6 +262,7 @@ type Message struct {
 
 // Delivery tracks delivery to a single registered device.
 type Delivery struct {
+	DeviceLocale      string         `json:"-"` // transient, joined at claim time
 	DeliveryID        string         `json:"delivery_id"`
 	MessageID         string         `json:"message_id"`
 	AppID             string         `json:"app_id"`

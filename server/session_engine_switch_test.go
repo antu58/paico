@@ -173,7 +173,7 @@ func TestSessionEngineSwitchHandoff(t *testing.T) {
 	fail.Store(true)
 	retry := f.send("first new turn", "queue", nil, 503)
 	req = next("agy")
-	assertContext(req, "first new turn", "real user history", "reply claude", "[已脱敏]")
+	assertContext(req, "first new turn", "real user history", "reply claude", "[redacted]")
 	if req.Ref != "" || req.Key != chatRuntimeKey(p, f.session, 1) {
 		t.Fatal(req)
 	}

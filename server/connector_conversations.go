@@ -83,7 +83,7 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 			session = id()
 			title := textPreview(body, 24)
 			if title == "" {
-				title = "新会话"
+				title = localizedSessionTitle(ctx, t, m.UserID, "")
 			}
 			d := a.platformChatDefaults()
 			exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,connector_id,connector_kind,external_chat_id,title,chat_engine,chat_model,chat_thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, session, m.UserID, m.BotID, m.ConnectorID, m.Kind, m.ChatID, title, d.Engine, d.Model, d.Thinking)
@@ -93,7 +93,7 @@ func (a *app) SubmitIM(ctx context.Context, m connector.Inbound) (err error) {
 			m.UserID, m.BotID, m.ConnectorID, m.ChatID, m.ChatType, session)
 		state, reply := "queued", ""
 		if fresh && body == "" {
-			state, reply = "reply", newIMConfirmation
+			state, reply = "reply", localized(userLanguage(ctx, t, m.UserID), newIMConfirmation, "New chat started. Send a message anytime.")
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)`, id(), session, reply)
 			exec(ctx, t, `UPDATE bot_sessions SET last_message_preview=$2 WHERE id=$1`, session, reply)
 		}

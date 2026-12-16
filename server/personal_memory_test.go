@@ -138,7 +138,7 @@ func TestPersonalMemoryFactsAndTopics(t *testing.T) {
 	}
 	t.Setenv("MEMORY_TEST_SECRET", "private-fixture-literal")
 	remember("引用 private-fixture-literal 完成", nil, 200)
-	if s := memoryContents(t, path); strings.Contains(s, "private-fixture-literal") || !strings.Contains(s, "[已脱敏]") {
+	if s := memoryContents(t, path); strings.Contains(s, "private-fixture-literal") || !strings.Contains(s, "[redacted]") {
 		t.Fatal("configured credential not scrubbed")
 	}
 	before = memoryContents(t, path)
@@ -337,7 +337,7 @@ func TestPersonalMemoryUpkeep(t *testing.T) {
 			t.Error("invalid background path or scope")
 		}
 		msg := body["message"].(string)
-		if !strings.Contains(msg, "未变更字段保持原文") {
+		if !strings.Contains(msg, "Preserve unchanged fields") {
 			t.Error("nightly upkeep prompt lacks partial-correction preservation rule")
 		}
 		if !strings.Contains(msg, "用简体中文") || strings.Contains(msg, "EXCLUDED") || strings.Contains(msg, "fixture-sensitive-literal") {

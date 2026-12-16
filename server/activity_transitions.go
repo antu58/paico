@@ -20,12 +20,12 @@ func refreshSessionNeedsYou(ctx context.Context, t *sql.Tx, user, session string
 	must(err)
 	if waiting {
 		exec(ctx, t, `INSERT INTO connector_inbox(user_id,bot_id,connector_id,session_id,external_chat_id,external_message_id,source_app_id,reply_id,sender_id,body,state,reply_text)
-		 SELECT c.user_id,c.bot_id,c.id,s.id,v.external_chat_id,'skiff.attention.'||gen_random_uuid(),c.app_id,'','','','reply','需要你在派派协作工作台确认，请打开此会话处理。'
+		 SELECT c.user_id,c.bot_id,c.id,s.id,v.external_chat_id,'skiff.attention.'||gen_random_uuid(),c.app_id,'','','','reply',$3
 		 FROM connector_conversations v JOIN connectors c ON (c.user_id,c.id,c.bot_id)=(v.user_id,v.connector_id,v.bot_id)
 		 JOIN bot_sessions s ON s.id=v.session_id AND s.user_id=c.user_id
 		 WHERE s.user_id=$1 AND s.id=$2 AND c.enabled AND s.deleting_at IS NULL AND s.closed_at IS NULL
 		 AND v.last_activity_at>clock_timestamp()-interval '12 hours'
-		 AND NOT EXISTS(SELECT FROM connector_inbox i WHERE i.session_id=s.id AND i.state='running')`, user, session)
+		 AND NOT EXISTS(SELECT FROM connector_inbox i WHERE i.session_id=s.id AND i.state='running')`, user, session, imAttention(userLanguage(ctx, t, user)))
 	}
 	if order != "" {
 		changeOrderAttention(ctx, t, user, order, session, waiting)
@@ -124,7 +124,8 @@ func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
 	 'error',CASE WHEN w.status='failed' THEN w.log_summary ELSE '' END,'updated_at',w.updated_at)) FROM workers w
 	 WHERE w.user_id=$1 AND w.id=$2 AND (m.id,m.session_id)=(w.message_id,w.session_id)`, user, worker)
 	if terminal || status == "waiting_user" {
-		preview := map[string]string{"succeeded": "任务已完成", "failed": "任务执行失败", "canceled": "任务已取消", "waiting_user": "任务执行需要你确认"}[status]
+		lang := userLanguage(ctx, t, user)
+		preview := map[string]string{"succeeded": localized(lang, "任务已完成", "Task completed"), "failed": localized(lang, "任务执行失败", "Task failed"), "canceled": localized(lang, "任务已取消", "Task canceled"), "waiting_user": localized(lang, "任务执行需要你确认", "Task needs your confirmation")}[status]
 		exec(ctx, t, `UPDATE bot_sessions s SET status=CASE WHEN active_turn_id IS NOT NULL OR EXISTS(
 		 SELECT FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN ('queued','running')) THEN 'running' ELSE 'idle' END,
 		 unread_count=unread_count+1,has_unread=true,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, session, preview)

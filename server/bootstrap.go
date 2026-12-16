@@ -131,7 +131,7 @@ func (a *app) projectResult(ctx context.Context, t *sql.Tx, p actor, key, sessio
 	a.insertProject(ctx, t, p, key, data)
 	var code string
 	must(t.QueryRowContext(ctx, "SELECT code FROM projects WHERE user_id=$1 AND id=$2", p.UserID, key).Scan(&code))
-	content := "已创建项目：" + code + " " + data.Name + "。"
+	content := localized(userLanguage(ctx, t, p.UserID), "已创建项目："+code+" "+data.Name+"。", "Created project: "+code+" "+data.Name+".")
 	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_project_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
 	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 	return content

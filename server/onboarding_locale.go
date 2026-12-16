@@ -1,41 +1,12 @@
 package main
 
 import (
-	"regexp"
-	"strconv"
 	"strings"
+
+	"github.com/antu58/paico/server/internal/region"
 )
 
-// RFC 9110 §12.5.4 uses RFC 4647 basic language ranges and the qvalue
-// grammar from §12.4.2. A wildcard expresses no particular language choice.
-var weightedLanguage = regexp.MustCompile(`^([A-Za-z]{1,8})(?:-[A-Za-z0-9]{1,8})*(?:[ \t]*;[ \t]*[qQ]=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?$`)
-
-func onboardingChinese(fields []string) bool {
-	chinese, best := true, 0.0
-	chineseExcluded := false
-	for _, field := range fields {
-		for _, value := range strings.Split(field, ",") {
-			m := weightedLanguage.FindStringSubmatch(strings.Trim(value, " \t"))
-			if m == nil {
-				continue
-			}
-			weight := 1.0
-			if m[2] != "" {
-				weight, _ = strconv.ParseFloat(m[2], 64)
-			}
-			if weight == 0 && strings.EqualFold(m[1], "zh") {
-				chineseExcluded = true
-			}
-			if weight > best { // stable header order on ties; never select q=0
-				best, chinese = weight, strings.EqualFold(m[1], "zh")
-			}
-		}
-	}
-	if best == 0 {
-		return !chineseExcluded // Do not use the Chinese fallback when explicitly rejected.
-	}
-	return chinese
-}
+func onboardingChinese(fields []string) bool { return region.Negotiate(fields, "") == region.Chinese }
 
 // The message ID survives copy/title changes and cannot be recreated by renaming a chat.
 func welcomeMessageID(user string) string { return digest(user + ":initial-welcome")[:32] }

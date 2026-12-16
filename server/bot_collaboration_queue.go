@@ -70,8 +70,9 @@ func (a *app) recoverCollaborationTurns(ctx context.Context) {
 		), acknowledged AS (
 			UPDATE session_messages m SET status='sent',error='' FROM accepted a WHERE m.id=a.id AND m.turn_id=a.turn_id
 		)
-		UPDATE bot_collaborations c SET fallback_summary='等待后续结果' FROM accepted a
-		 WHERE c.id=a.collaboration_id AND c.status IN ('running','waiting_user')`)
+		UPDATE bot_collaborations c SET fallback_summary=CASE WHEN `+recoveryChinese+` THEN '等待后续结果' ELSE 'Awaiting further results' END
+ FROM accepted a,users u LEFT JOIN user_profiles p ON p.user_id=u.id
+ WHERE c.user_id=u.id AND c.id=a.collaboration_id AND c.status IN ('running','waiting_user')`, recoveryLocale())
 		exec(ctx, t, `DELETE FROM bot_collaboration_turns q USING bot_collaborations c WHERE (c.user_id,c.id)=(q.user_id,q.collaboration_id)
 			AND ((q.kind='request' AND c.status IN ('completed','failed','canceled')) OR (q.kind='receipt' AND NOT c.expect_reply))`)
 		// Do not repeat a write whose result was lost at process exit.
@@ -82,7 +83,7 @@ func (a *app) recoverCollaborationTurns(ctx context.Context) {
 			WHERE q.kind='request' AND q.turn_id IS NOT NULL AND m.queue_input ? 'effect_attempted'`), &fenced))
 		for _, r := range fenced {
 			changed(ctx, t, "DELETE FROM bot_collaboration_turns WHERE user_id=$1 AND id=$2", r.User, r.Request)
-			completeCollaboration(ctx, t, r.User, r.ID, "failed", "接收处理已中断，请先核对操作结果")
+			completeCollaboration(ctx, t, r.User, r.ID, "failed", localized(userLanguage(ctx, t, r.User), "接收处理已中断，请先核对操作结果", "Processing interrupted. Check the result before retrying."))
 		}
 		exec(ctx, t, `UPDATE session_messages m SET status='queued',turn_id=NULL,error='' FROM bot_collaboration_turns q
 			WHERE q.id=m.id AND q.session_id=m.session_id AND q.kind='request' AND q.turn_id IS NOT NULL AND NOT (`+foregroundOwned+`)`)
@@ -216,30 +217,30 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		Task        string `json:"task_id"`
 	}
 	must(json.Unmarshal(header, &mode))
-	instruction := "需要回执。"
+	instruction := "Reply expected."
 	if !mode.ExpectReply {
-		instruction = "单向来信，无需回执。"
+		instruction = "One way. No reply expected."
 	}
 	if mode.Project == "" {
 		// A projectless hand-off is scoped by the order. Never serialize
 		// member-wide work, project assets, memory or another session here.
 		target := firstConfigured(j.TargetTask, mode.Task)
 		task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2 AND project_id IS NULL`, j.User, target)
-		return fmt.Sprintf("协作来信 · %s\n任务：%s\n%s\n%s", header, task, instruction, j.Body)
+		return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s\n%s", header, task, instruction, j.Body)
 	}
 	if j.Targeted {
 		cards := d.app.projectActiveTasks(ctx, t, j.User, "", j.Bot, j.Session)
 		tasks := d.app.projectTasks(ctx, t, j.User, "", j.Bot, j.Session, "active")
 		route := ""
 		if j.TargetWorker != "" {
-			route = "\n来信关联的设备任务：" + j.TargetWorker
+			route = "\nDevice task: " + j.TargetWorker
 		}
 		if j.TargetTask != "" {
-			route += "\n来信关联的项目任务 ID：" + j.TargetTask
+			route += "\nProject task ID: " + j.TargetTask
 		}
-		return fmt.Sprintf("针对本会话项目活动任务的跨派派协作来信 · %s%s\n本会话的活跃设备任务：%s\n本会话项目任务：%s\n%s\n\n%s", header, route, modelEvent(cards), modelEvent(tasks), instruction, j.Body)
+		return fmt.Sprintf("Project collaboration · %s%s\nActive device tasks: %s\nProject tasks: %s\n%s\n\n%s", header, route, modelEvent(cards), modelEvent(tasks), instruction, j.Body)
 	}
-	return fmt.Sprintf("协作来信 · %s\n%s\n%s\n\n%s", header, instruction, d.app.memberActiveWork(ctx, t, j.User, j.Bot), j.Body)
+	return fmt.Sprintf("Collaboration · %s\n%s\n%s\n\n%s", header, instruction, d.app.memberActiveWork(ctx, t, j.User, j.Bot), j.Body)
 }
 
 func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string) string {
@@ -247,7 +248,7 @@ func (a *app) memberActiveWork(ctx context.Context, q querier, user, bot string)
 		LEFT JOIN projects p ON (p.user_id,p.id)=(c.user_id,c.project_id) WHERE c.user_id=$1 AND (c.to_bot_id=$2 OR c.from_bot_id=$2)
 		AND c.status IN `+collaborationActive+` ORDER BY c.created_at,c.id`, user, bot)
 	workers := many(ctx, q, `SELECT id AS activity,node_id AS device,session_id,status,left(task,160) AS goal FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN `+collaborationActive+` ORDER BY created_at,id`, user, bot)
-	return fmt.Sprintf("当前在途协作：%s\n活跃设备任务：%s", a.connectorText(string(active), ""), a.connectorText(string(workers), ""))
+	return fmt.Sprintf("Current collaborations: %s\nActive device tasks: %s", a.connectorText(string(active), ""), a.connectorText(string(workers), ""))
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {
@@ -322,9 +323,9 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 				terminal := exists(ctx, t, "SELECT 1 FROM bot_collaborations WHERE user_id=$1 AND id=$2 AND status IN ('completed','failed')", j.User, j.Collaboration)
 				blocked := collaborationBlocked(ctx, t, j.User, j.Collaboration, j.Session)
 				if terminal || blocked {
-					text := "协作结果已提交。"
+					text := localized(userLanguage(ctx, t, j.User), "协作结果已提交。", "Collaboration result submitted.")
 					if !terminal {
-						text = "已接收，等待后续结果。"
+						text = localized(userLanguage(ctx, t, j.User), "已接收，等待后续结果。", "Received. Awaiting further results.")
 					}
 					reply = chatModelReply{Text: text}
 					runErr = nil
@@ -367,10 +368,10 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 			// An accepted follow-up owns its own turn and must survive a
 			// failure in the preceding round, including after an explicit reply.
 			if collaborationBlocked(ctx, t, j.User, j.Collaboration, j.Session) {
-				exec(ctx, t, "UPDATE bot_collaborations SET fallback_summary='等待后续结果' WHERE user_id=$1 AND id=$2 AND status IN ('running','waiting_user')", j.User, j.Collaboration)
+				exec(ctx, t, "UPDATE bot_collaborations SET fallback_summary=$3 WHERE user_id=$1 AND id=$2 AND status IN ('running','waiting_user')", j.User, j.Collaboration, localized(userLanguage(ctx, t, j.User), "等待后续结果", "Awaiting further results"))
 				return
 			}
-			completeCollaboration(ctx, t, j.User, j.Collaboration, "failed", chatFailureReason(runErr, "已发出，接收处理失败"))
+			completeCollaboration(ctx, t, j.User, j.Collaboration, "failed", systemMessage(userLanguage(ctx, t, j.User), chatFailureReason(runErr, "已发出，接收处理失败")))
 			return
 		}
 		d.app.finishCollaborationResponse(ctx, t, j.User, j.Session, owner, reply.Text)
@@ -391,23 +392,24 @@ func (j *collaborationJob) ack(ctx context.Context, t *sql.Tx) {
 
 func (d *collaborationDispatcher) storeReceiptFallback(ctx context.Context, t *sql.Tx, j *collaborationJob) (string, string) {
 	final := "failed"
-	content, key := "派派暂时未能汇总回执，请查看协作卡片。", j.ID+":collaboration-fallback"
+	lang := userLanguage(ctx, t, j.User)
+	content, key := localized(lang, "派派暂时未能汇总回执，请查看协作卡片。", "Could not summarize the replies. Check the collaboration card."), j.ID+":collaboration-fallback"
 	if j.Kind == "worker_receipt" {
 		var status, summary string
 		err := t.QueryRowContext(ctx, "SELECT status,coalesce(log_summary,'') FROM workers WHERE user_id=$1 AND id=$2 AND session_id=$3", j.User, j.WorkerID, j.Session).Scan(&status, &summary)
 		if err != sql.ErrNoRows {
 			must(err)
 		}
-		label := map[string]string{"succeeded": "设备任务执行成功", "failed": "设备任务执行失败", "canceled": "设备任务已取消"}[status]
+		label := map[string]string{"succeeded": localized(lang, "设备任务执行成功", "Device task completed"), "failed": localized(lang, "设备任务执行失败", "Device task failed"), "canceled": localized(lang, "设备任务已取消", "Device task canceled")}[status]
 		if label == "" {
-			label = "设备任务状态待核实"
+			label = localized(lang, "设备任务状态待核实", "Check the device task status")
 		}
 		if status == "succeeded" {
 			final = "completed"
 		}
-		content, key = label+"。", j.WorkerID+":worker-fallback"
+		content, key = label+localized(lang, "。", "."), j.WorkerID+":worker-fallback"
 		if result := d.app.collaborationSummary(summary, 600); result != "" {
-			content += "设备摘要：" + result
+			content += localized(lang, "设备摘要：", " Summary: ") + result
 		}
 	}
 	// Existing historical trigger receipts are already visible; don't append

@@ -44,7 +44,7 @@ func TestHotMemoryTurnProjection(t *testing.T) {
 		must(os.WriteFile(path, []byte(source.String()), 0600))
 		api.send("加载记忆", "queue", nil, 200)
 		got := <-payloads
-		if !strings.Contains(got, managed) || !strings.Contains(got, "row-000") || !strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded-1)) || strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded)) || !strings.Contains(got, fmt.Sprintf("另有 %d 条较早记忆未加载", tc.total-tc.loaded)) {
+		if !strings.Contains(got, managed) || !strings.Contains(got, "row-000") || !strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded-1)) || strings.Contains(got, fmt.Sprintf("row-%03d", tc.loaded)) || !strings.Contains(got, fmt.Sprintf("%d older entries omitted", tc.total-tc.loaded)) {
 			t.Fatal("incorrect bounded turn projection")
 		}
 		if source.String() != memoryContents(t, path) {
@@ -180,7 +180,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 		t.Fatal(claim)
 	}
 	prompt := attempt.payload["message"].(string)
-	for _, want := range []string{"主题预览", "另有 36 篇主题未列出", "个人记忆共 155 条", "细节-154", "memory.demote 保留原行"} {
+	for _, want := range []string{"主题预览", "36 other topics available", "Personal entries: 155.", "细节-154", "memory.demote preserves original lines"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -190,7 +190,7 @@ func TestMonthlyArchiveRolloverAndPrompt(t *testing.T) {
 			t.Fatal(not)
 		}
 	}
-	if !utf8.ValidString(prompt) || len(prompt) > 20<<10 || !strings.Contains(attempt.payload["memory"].(string), "另有 5 条较早记忆未加载") {
+	if !utf8.ValidString(prompt) || len(prompt) > 20<<10 || !strings.Contains(attempt.payload["memory"].(string), "5 older entries omitted") {
 		t.Fatal("unbounded or incomplete tier context")
 	}
 }

@@ -57,7 +57,7 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 			if j.Collaboration != key || d.claim(f.ctx) != nil {
 				t.Fatal("dependency ran before its prerequisite")
 			}
-			if !strings.Contains(j.Prompt, `"expect_reply":`+string(mustJSON(scenario.reply))) || strings.Contains(j.Prompt, "单向来信，无需回执") == scenario.reply {
+			if !strings.Contains(j.Prompt, `"expect_reply":`+string(mustJSON(scenario.reply))) || strings.Contains(j.Prompt, "One way. No reply expected") == scenario.reply {
 				t.Fatal(j.Prompt)
 			}
 			// Receiving-session attention must not leak to the origin.
@@ -219,7 +219,7 @@ func TestOneWayCollaborationTargetsAnActiveTask(t *testing.T) {
 	run := func() {
 		t.Helper()
 		j, _ := f.claim()
-		if !j.Targeted || j.Session != target || j.TargetTask != task || !strings.Contains(j.Prompt, task) || !strings.Contains(j.Prompt, "单向来信，无需回执") {
+		if !j.Targeted || j.Session != target || j.TargetTask != task || !strings.Contains(j.Prompt, task) || !strings.Contains(j.Prompt, "One way. No reply expected") {
 			t.Fatal(j.Prompt)
 		}
 		if !d.saveOutcome(j, chatModelReply{Text: "Updated the task context"}, nil) {

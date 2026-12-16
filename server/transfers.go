@@ -30,6 +30,7 @@ type transferEntry struct {
 	TargetNodeID string           `json:"target_node_id"`
 	SourceName   string           `json:"source_name"`
 	TargetName   string           `json:"target_name"`
+	ReasonCode   string           `json:"reason_code,omitempty"`
 	ErrorMessage string           `json:"error_message"`
 	CreatedAt    time.Time        `json:"created_at"`
 	UpdatedAt    time.Time        `json:"updated_at"`
@@ -50,7 +51,7 @@ func (a *app) transferFor(p actor, key string) transferEntry {
 }
 func (a *app) transferRecord(ctx context.Context, p actor, key string) json.RawMessage {
 	t := a.transferFor(p, key)
-	raw, err := json.Marshal(t.withICE())
+	raw, err := json.Marshal(t.translated(userLanguage(ctx, a.db, p.UserID)).withICE())
 	must(err)
 	return raw
 }
@@ -69,8 +70,9 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 		}
 		a.transferMu.Unlock()
 		sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt.After(list[j].CreatedAt) })
+		lang := userLanguage(ctx, a.db, p.UserID)
 		for i := range list {
-			list[i] = list[i].withICE()
+			list[i] = list[i].translated(lang).withICE()
 		}
 		jsonOut(w, 200, list)
 		return
@@ -119,7 +121,7 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) getTransfer(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
-	jsonOut(w, 200, a.transferFor(who(r), safeID(r.PathValue("id"))).withICE())
+	jsonOut(w, 200, a.transferFor(who(r), safeID(r.PathValue("id"))).translated(userLanguage(r.Context(), a.db, who(r).UserID)).withICE())
 }
 func (i input) integer(key string) int64 {
 	var number int64
@@ -212,57 +214,92 @@ func (a *app) transferSignals(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 func (a *app) emitTransfer(t transferEntry) {
+	if t.ReasonCode != "" && a.db != nil {
+		t = t.translated(userLanguage(context.Background(), a.db, t.UserID))
+	}
 	a.emitLive(t.UserID, "transfer.updated", "transfer", t.ID, map[string]any{
 		"id": t.ID, "source_node_id": t.SourceNodeID, "target_node_id": t.TargetNodeID,
 		"source_name": t.SourceName, "target_name": t.TargetName, "file_name": t.FileName, "file_size": t.FileSize,
 		"status": t.Status, "bytes_transferred": t.BytesTransferred, "saved_path": t.SavedPath,
-		"error_message": t.ErrorMessage, "created_at": t.CreatedAt, "updated_at": t.UpdatedAt,
+		"reason_code": t.ReasonCode, "error_message": t.ErrorMessage, "created_at": t.CreatedAt, "updated_at": t.UpdatedAt,
 	})
 }
-func cleanTransferReason(reason string) string {
+
+type transferCopy struct{ zh, en string }
+
+var transferReasons = map[string]transferCopy{
+	"connection_failed":  {protocol.TransferFailure, "Direct connection failed. Check both networks and retry."},
+	"connection_timeout": {"建立连接超时，请检查双方网络后重试。", "Connection timed out. Check both networks and try again."},
+	"transfer_timeout":   {"传输超时，请检查双方网络后重试。", "File transfer timed out. Check both networks and try again."},
+	"interrupted":        {"连接已中断，请检查双方网络后重试。", "Connection interrupted. Check both networks and try again."},
+	"disconnected":       {"设备连接已断开，请重新连接后重试。", "Device connection lost. Reconnect and try again."},
+	"read_failed":        {"无法读取所选文件，请重新选择。", "Cannot read the selected file. Select it again."},
+	"save_failed":        {"无法保存接收的文件，请检查接收目录和可用空间。", "Cannot save the received file. Check the receiving folder and available space."},
+	"unavailable":        {"目标设备不可用，请确认设备在线后重试。", "Target device unavailable. Check that it is online and retry."},
+	"rejected":           {"目标设备暂时无法接收文件，请稍后重试。", "The target cannot accept the file right now. Try again later."},
+	"ended":              {"对方已结束传输。", "The other device ended the transfer."},
+	"incomplete":         {"文件传输中断，请重新发送。", "File transfer interrupted. Send it again."},
+	"permission_denied":  {protocol.TransferPermissionFailure, "The target device cannot write to the receive directory. Check folder permissions or change the directory in settings."},
+	"storage_full":       {protocol.TransferStorageFull, "The target device is out of disk space. Free up space and try again."},
+	"filesystem_failed":  {protocol.TransferFilesystemFailure, "The receive directory is not writable or the filesystem failed. Check the folder and disk."},
+	"checksum_failed":    {protocol.TransferChecksumFailure, "File size or SHA-256 verification failed."},
+	"invalid_data":       {protocol.TransferDataFailure, "The file data is incomplete or invalid. Send the file again."},
+	"filename_failed":    {protocol.TransferFilenameFailure, "Could not choose an available filename. Clean up the receive directory and try again."},
+	"busy":               {protocol.TransferBusy, "The target device is receiving other files."},
+	"canceled":           {"已取消传输", "Transfer canceled."},
+}
+
+func transferCode(reason string) string {
 	if !utf8.ValidString(reason) || strings.ContainsFunc(reason, unicode.IsControl) {
-		return protocol.TransferFailure
+		return "connection_failed"
 	}
 	reason = strings.TrimSpace(reason)
-	// The primary notification field is Chinese regardless of the sender's
-	// locale. Never persist an unrecognized English exception as user copy.
+	// Accept legacy device messages only here. New clients send a reason code.
+	if _, ok := transferReasons[reason]; ok && reason != "canceled" {
+		return reason
+	}
+	for code, copy := range transferReasons {
+		if code != "canceled" && (reason == copy.zh || reason == copy.en) {
+			return code
+		}
+	}
 	switch reason {
-	case "", "connection_failed", "点对点直连失败，请检查双方网络环境后重试",
+	case "", "点对点直连失败，请检查双方网络环境后重试",
 		"Direct connection failed. Check both networks and retry.", "Direct connection failed. Check both network connections and try again.",
 		"Could not establish a direct connection. Check both networks and try again.", "无法建立直连，请检查双方网络后重试。":
-		return protocol.TransferFailure
+		return "connection_failed"
 	case "Direct connection timed out.", "Direct connection timed out. Check both networks and try again.", "建立直连超时，请检查双方网络后重试。":
-		return "建立连接超时，请检查双方网络后重试。"
+		return "connection_timeout"
 	case "File transfer timed out while waiting for data or acknowledgement.", "File transfer timed out. Check both networks and try again.":
-		return "传输超时，请检查双方网络后重试。"
+		return "transfer_timeout"
 	case "Direct connection interrupted. Check both networks and try again.", "直连已中断，请检查双方网络后重试。":
-		return "连接已中断，请检查双方网络后重试。"
+		return "interrupted"
 	case "Device connection lost. Reconnect and try again.":
-		return "设备连接已断开，请重新连接后重试。"
+		return "disconnected"
 	case "File SHA-256 verification failed.", "File verification failed. Send it again.", "文件校验失败，请重新发送。":
-		return protocol.TransferChecksumFailure
+		return "checksum_failed"
 	case "The file is invalid or has changed.", "Cannot read the selected file. Select it again.":
-		return "无法读取所选文件，请重新选择。"
+		return "read_failed"
 	case "The receive folder is unavailable.", "Cannot save the received file. Check the receiving folder and available space.":
-		return "无法保存接收的文件，请检查接收目录和可用空间。"
+		return "save_failed"
 	case "Target device unavailable. Check that it is online and retry.":
-		return "目标设备不可用，请确认设备在线后重试。"
+		return "unavailable"
 	case "The target cannot accept the file right now. Try again later.":
-		return "目标设备暂时无法接收文件，请稍后重试。"
+		return "rejected"
 	case "The other device ended the transfer.":
-		return "对方已结束传输。"
+		return "ended"
 	}
-	if strings.IndexFunc(reason, func(r rune) bool { return unicode.Is(unicode.Han, r) }) < 0 {
-		return "文件传输中断，请重新发送。"
+	return "incomplete"
+}
+func (t transferEntry) translated(lang string) transferEntry {
+	if reason, ok := transferReasons[t.ReasonCode]; ok {
+		t.ErrorMessage = localized(lang, reason.zh, reason.en)
 	}
-	if len(reason) > 512 {
-		end := 512
-		for !utf8.RuneStart(reason[end]) {
-			end--
-		}
-		reason = reason[:end]
-	}
-	return reason
+	return t
+}
+func (t *transferEntry) setFailure(reason string) {
+	t.ReasonCode = transferCode(reason)
+	t.ErrorMessage = transferReasons[t.ReasonCode].zh
 }
 func (a *app) failTransfer(ctx context.Context, user, key, reason string) {
 	a.finishTransferFailure(ctx, user, key, reason, false)
@@ -273,9 +310,10 @@ func (a *app) finishTransferFailure(ctx context.Context, user, key, reason strin
 	changed := ok && t.UserID == user && t.active()
 	if changed {
 		t.Status = "failed"
-		t.ErrorMessage = cleanTransferReason(reason)
+		t.setFailure(reason)
 		if canceled {
-			t.ErrorMessage = "已取消传输"
+			t.ReasonCode = "canceled"
+			t.ErrorMessage = transferReasons[t.ReasonCode].zh
 		}
 		t.UpdatedAt = time.Now().UTC()
 		t.Signals = nil
@@ -295,8 +333,9 @@ func (a *app) cancelTransfer(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	t := a.transferFor(p, key)
 	var input struct {
-		Reason   string `json:"reason"`
-		Canceled bool   `json:"canceled"`
+		Reason     string `json:"reason"`
+		ReasonCode string `json:"reason_code"`
+		Canceled   bool   `json:"canceled"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
@@ -304,6 +343,11 @@ func (a *app) cancelTransfer(w http.ResponseWriter, r *http.Request) {
 	require(err == io.EOF || err == nil, 400, "invalid transfer failure")
 	if err == nil {
 		require(dec.Decode(new(any)) == io.EOF, 400, "invalid transfer failure")
+	}
+	if input.ReasonCode != "" {
+		_, ok := transferReasons[input.ReasonCode]
+		require(ok && input.ReasonCode != "canceled", 400, "invalid transfer failure")
+		input.Reason = input.ReasonCode
 	}
 	if a.finishTransferFailure(ctx, p.UserID, key, input.Reason, input.Canceled) {
 		a.nodesMu.Lock()
@@ -313,7 +357,7 @@ func (a *app) cancelTransfer(w http.ResponseWriter, r *http.Request) {
 			_ = n.send(protocol.Message{Type: "transfer_signal", Transfer: &protocol.Transfer{ID: key}, Signal: &protocol.Signal{Type: "cancel"}})
 		}
 	}
-	jsonOut(w, 200, a.transferFor(p, key))
+	jsonOut(w, 200, a.transferFor(p, key).translated(userLanguage(ctx, a.db, p.UserID)))
 }
 func (a *app) nodeTransferMessage(ctx context.Context, user, node string, m protocol.Message) {
 	if m.Transfer == nil || !validID.MatchString(m.Transfer.ID) {
@@ -365,7 +409,7 @@ func (a *app) nodeTransferMessage(ctx context.Context, user, node string, m prot
 				t.Signals = nil
 			case "failed":
 				t.Status = "failed"
-				t.ErrorMessage = cleanTransferReason(m.Error)
+				t.setFailure(m.Error)
 				t.Signals = nil
 			default:
 				return
@@ -384,7 +428,7 @@ func (a *app) nodeTransferMessage(ctx context.Context, user, node string, m prot
 			case "completed":
 				a.emitLive(t.UserID, "toast", "transfer", t.ID, map[string]any{
 					"kind": "transfer.completed", "resource_type": "transfer", "resource_id": t.ID,
-					"resource_name": t.FileName, "title": "已发送「" + t.FileName + "」到 " + t.TargetName,
+					"resource_name": t.FileName, "title": localized(userLanguage(ctx, a.db, t.UserID), "已发送「"+t.FileName+"」到 "+t.TargetName, "Sent \""+t.FileName+"\" to "+t.TargetName),
 					"title_en": "Sent \"" + t.FileName + "\" to " + t.TargetName, "saved_path": t.SavedPath,
 					"target_node_id": t.TargetNodeID, "target_name": t.TargetName,
 				})
@@ -429,7 +473,7 @@ func (a *app) cleanTransfers(now time.Time) {
 		}
 		if (t.Status == "connecting" && now.Sub(t.CreatedAt) >= 45*time.Second) || (t.Status == "transferring" && now.Sub(t.UpdatedAt) >= 24*time.Hour) {
 			t.Status = "failed"
-			t.ErrorMessage = protocol.TransferFailure
+			t.setFailure("connection_failed")
 			t.UpdatedAt = now
 			t.Signals = nil
 			a.transferEntries[k] = t

@@ -45,28 +45,28 @@ func memoryQuoted(s string) string {
 	return string(b)
 }
 
-func (e projectMemoryEntry) line() string {
+func (e projectMemoryEntry) line(lang string) string {
 	e.Name = textPreview(e.Name, 48)
 	e.Description = textPreview(strings.Join(strings.Fields(e.Description), " "), 80)
 	e.RelationDescription = textPreview(e.RelationDescription, 48)
 	e.Children = textPreview(e.Children, 72)
 	e.GroupName = textPreview(e.GroupName, 48)
-	line := "- [" + e.Code + "] 名称：" + memoryQuoted(e.Name) + "；描述：" + memoryQuoted(e.Description)
+	line := "- [" + e.Code + localized(lang, "] 名称：", "] Name: ") + memoryQuoted(e.Name) + localized(lang, "；描述：", "; description: ") + memoryQuoted(e.Description)
 	if e.RelationDescription != "" {
-		line += "；本派派职责：" + memoryQuoted(e.RelationDescription)
+		line += localized(lang, "；本派派职责：", "; role: ") + memoryQuoted(e.RelationDescription)
 	}
 	if strings.HasPrefix(e.Code, "PG-") {
-		return line + "；子项目：" + e.Children
+		return line + localized(lang, "；子项目：", "; projects: ") + e.Children
 	}
 	if e.GroupCode != "" {
-		return line + "；所属项目组：[" + e.GroupCode + "] " + memoryQuoted(e.GroupName)
+		return line + localized(lang, "；所属项目组：[", "; group: [") + e.GroupCode + "] " + memoryQuoted(e.GroupName)
 	}
-	return line + "；当前独立项目"
+	return line + localized(lang, "；当前独立项目", "; independent project")
 }
 
 // replaceProjectMemory only rewrites the server-owned block. Ordinary notes,
 // even ones mentioning a project code, are retained byte for byte.
-func replaceProjectMemory(old string, active map[string]string, deleted string) string {
+func replaceProjectMemory(lang, old string, active map[string]string, deleted string) string {
 	entries := map[string]string{}
 	start := strings.Index(old, projectMemoryStart)
 	end := -1
@@ -84,13 +84,13 @@ func replaceProjectMemory(old string, active map[string]string, deleted string) 
 	}
 	if deleted != "" {
 		if _, ok := entries[deleted]; ok {
-			entries[deleted] = "- [" + deleted + "] 已删除（历史归档，不再有效）"
+			entries[deleted] = "- [" + deleted + localized(lang, "] 已删除（历史归档，不再有效）", "] Deleted (archived)")
 			delete(active, deleted)
 		}
 	}
 	for code, line := range entries {
-		if _, ok := active[code]; !ok && line != "- ["+code+"] 已删除（历史归档，不再有效）" {
-			entries[code] = "- [" + code + "] 已不再参与"
+		if _, ok := active[code]; !ok && line != "- ["+code+"] 已删除（历史归档，不再有效）" && line != "- ["+code+"] Deleted (archived)" {
+			entries[code] = "- [" + code + localized(lang, "] 已不再参与", "] No longer participating")
 		}
 	}
 	for code, line := range active {
@@ -120,6 +120,7 @@ func replaceProjectMemory(old string, active map[string]string, deleted string) 
 // member memories. A group summary includes its direct and aggregated members.
 // Call with deleted set after deleting the entity, retaining the history.
 func (a *app) syncProjectMemory(ctx context.Context, t *sql.Tx, user, deleted string) {
+	lang := userLanguage(ctx, t, user)
 	var entries []projectMemoryEntry
 	must(json.Unmarshal(many(ctx, t, `SELECT p.code,p.name,p.description,COALESCE(g.code,'') AS group_code,COALESCE(g.name,'') AS group_name,pb.bot_id,'' AS children,pb.relation_description
 	 FROM projects p JOIN project_bots pb ON (pb.user_id,pb.project_id)=(p.user_id,p.id) LEFT JOIN project_groups g ON (g.user_id,g.id)=(p.user_id,p.group_id) WHERE p.user_id=$1
@@ -131,7 +132,7 @@ func (a *app) syncProjectMemory(ctx context.Context, t *sql.Tx, user, deleted st
 		if byBot[e.BotID] == nil {
 			byBot[e.BotID] = map[string]string{}
 		}
-		byBot[e.BotID][e.Code] = e.line()
+		byBot[e.BotID][e.Code] = e.line(lang)
 	}
 	var bots []struct {
 		ID      string `json:"id"`
@@ -165,7 +166,7 @@ func (a *app) syncProjectMemory(ctx context.Context, t *sql.Tx, user, deleted st
 		} else {
 			must(err)
 		}
-		next := replaceProjectMemory(base, byBot[b.ID], deleted)
+		next := replaceProjectMemory(lang, base, byBot[b.ID], deleted)
 		if !missing && next == string(old) {
 			continue
 		}

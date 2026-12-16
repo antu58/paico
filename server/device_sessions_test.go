@@ -87,14 +87,14 @@ func TestTransferSignalsAndFailureReasons(t *testing.T) {
 		}
 	}
 	for _, reason := range []string{"", "invalid\nreason", "nul\x00reason", "tab\treason"} {
-		if got := cleanTransferReason(reason); got != protocol.TransferFailure {
+		if got := transferReasons[transferCode(reason)].zh; got != protocol.TransferFailure {
 			t.Fatalf("bad reason preserved: %q", got)
 		}
 	}
-	if got := cleanTransferReason(strings.Repeat("中文", 200)); len(got) > 512 || !utf8.ValidString(got) {
+	if got := transferReasons[transferCode(strings.Repeat("中文", 200))].zh; len(got) > 512 || !utf8.ValidString(got) {
 		t.Fatalf("reason length=%d", len(got))
 	}
-	if got := cleanTransferReason(protocol.TransferPermissionFailure); got != protocol.TransferPermissionFailure {
+	if got := transferReasons[transferCode(protocol.TransferPermissionFailure)].zh; got != protocol.TransferPermissionFailure {
 		t.Fatal(got)
 	}
 	// No database is needed to expire or report a transfer in isolated unit tests.

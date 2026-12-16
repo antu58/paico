@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/internal/region"
 	"github.com/lib/pq"
 )
 
@@ -596,6 +597,27 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 		{"ui-auto-test", "UI 自动化测试", "跨平台界面自动化测试", "qa", []string{"测试", "自动化", "UI"}},
 		{"flow-closure-audit", "业务逻辑闭环审查", "审查业务流程闭环与跨端一致性", "qa", []string{"测试", "审查", "通用"}},
 		{"video-shotcraft", "产品宣传视频制作（Video Shotcraft）", "用真实页面、Remotion、镜头卡与 Ink Press 模板制作产品宣传片，支持配乐与音效对齐。", "design", []string{"视频", "宣传片", "设计"}},
+	}
+	// Only localize metadata on first import. The packaged documents and any
+	// later edits belong to the catalog, not the interface.
+	if region.Language("") == region.English {
+		labels := map[string]struct {
+			name, description string
+			tags              []string
+		}{
+			paicoDesignSeedSlug:  {"PaiCo design", "Interface guidelines for Web, Electron, iOS, iPadOS and Android", []string{"Design", "UI", "General"}},
+			"okf-generate":       {"Write OKF docs", "Create and maintain OKF knowledge bundles", []string{"Docs", "Development", "General"}},
+			"okf-consume":        {"Read OKF docs", "Find and understand OKF knowledge", []string{"Docs", "General"}},
+			"okf-audit":          {"Audit OKF docs", "Check document quality and consistency with code", []string{"Docs", "Review", "Development"}},
+			"ui-auto-test":       {"UI automation", "Cross-platform UI testing and visual review", []string{"Testing", "Automation", "UI"}},
+			"flow-closure-audit": {"Workflow audit", "Review workflows and cross-platform consistency", []string{"Testing", "Review", "General"}},
+			"video-shotcraft":    {"Video Shotcraft", "Make product videos from real pages with Remotion, shot cards, music and sound effects", []string{"Video", "Marketing", "Design"}},
+		}
+		for i, seed := range seeds {
+			if copy, ok := labels[seed.slug]; ok {
+				seeds[i].name, seeds[i].description, seeds[i].tags = copy.name, copy.description, copy.tags
+			}
+		}
 	}
 	a.platformSkillMu.Lock()
 	defer a.platformSkillMu.Unlock()

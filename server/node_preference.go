@@ -13,7 +13,12 @@ const nodePreferencePrefix = "<!-- skiff:node-preference --> "
 const legacyNodePreferencePrefix = "- 最近成功执行任务的工作节点："
 const devicePreferencePrefix = "- 最近成功执行任务的设备："
 
+const devicePreferenceEnglish = "- Last successful device: "
+
 func replaceNodePreference(old, node, engine string) string {
+	return localizedNodePreference("", old, node, engine)
+}
+func localizedNodePreference(lang, old, node, engine string) string {
 	// Legacy server-authored lines had this exact shape. Preserve ordinary
 	// user notes even when they mention the same device elsewhere.
 	lines := strings.Split(old, "\n")
@@ -34,7 +39,7 @@ func replaceNodePreference(old, node, engine string) string {
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
-		content += nodePreferencePrefix + devicePreferencePrefix + node + "；Agent：" + engine + "\n"
+		content += nodePreferencePrefix + localized(lang, devicePreferencePrefix, devicePreferenceEnglish) + node + localized(lang, "；Agent：", "; Agent: ") + engine + "\n"
 	}
 	return content
 }
@@ -47,7 +52,7 @@ func (a *app) writeNodePreference(ctx context.Context, t *sql.Tx, user, bot, nod
 		return
 	}
 	must(err)
-	content := replaceNodePreference(string(old), node, engine)
+	content := localizedNodePreference(userLanguage(ctx, t, user), string(old), node, engine)
 	if content == string(old) {
 		return
 	}

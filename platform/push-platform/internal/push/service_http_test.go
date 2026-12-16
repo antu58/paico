@@ -250,6 +250,7 @@ func runCoreFlowSuite(t *testing.T, store Store) {
 		"vendor":     "apple",
 		"channel":    "apns",
 		"push_token": "tok_shared_iphone",
+		"locale":     "en_US",
 	}, userHeaders("user-B"))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("rebind user-B device failed: %d", resp.StatusCode)
@@ -300,6 +301,7 @@ func runCoreFlowSuite(t *testing.T, store Store) {
 		"user_ids":        []string{"user-B"},
 		"title":           "新消息",
 		"body":            "你好 B",
+		"template_vars":   map[string]string{"locale.en.title": "Notification", "locale.en.body": "Hello", "locale.zh.title": "新消息", "locale.zh.body": "你好"},
 		"deep_link":       "skiff://dm/1",
 	}
 	resp, raw = h.doJSON(t, http.MethodPost, "/v1/messages", msgPayload, map[string]string{"Authorization": "Kubernetes valid-skiff-sa-token"})
@@ -335,6 +337,10 @@ func runCoreFlowSuite(t *testing.T, store Store) {
 	n, err := h.service.ProcessBatch(context.Background(), 10)
 	if err != nil || n != 1 {
 		t.Fatalf("expected 1 processed delivery, got %d (err=%v)", n, err)
+	}
+	delivered := h.apnsStub.calls[0].Message
+	if delivered.Title != "Notification" || delivered.Body != "Hello" || delivered.TemplateVars != nil {
+		t.Fatal("provider received unlocalized content")
 	}
 	resp, raw = h.doJSON(t, http.MethodGet, "/v1/messages/"+firstResp.Message.MessageID, nil, map[string]string{"X-Push-App-Key": skiffCreated.ServiceKey})
 	if resp.StatusCode != http.StatusOK {
@@ -470,6 +476,19 @@ func runCoreFlowSuite(t *testing.T, store Store) {
 	resp, raw = h.doJSON(t, http.MethodDelete, "/v1/devices/android-c-1?app_id=skiff", nil, userHeaders("user-C"))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"unregistered":1`) {
 		t.Fatalf("expected 1 unregistered when owner calls DELETE: %s", raw)
+	}
+}
+
+func TestDeliveryLocale(t *testing.T) {
+	m := Message{Title: "Default", TemplateVars: map[string]string{"locale.en.title": "Alert", "locale.en.body": "Check", "locale.zh.title": "通知", "locale.zh.body": "请查看"}}
+	for _, tc := range []struct{ locale, title string }{{"zh-Hans", "通知"}, {"en_US", "Alert"}, {"", "Default"}, {"fr-FR", "Alert"}} {
+		if got := deliveryMessage(m, tc.locale); got.Title != tc.title || got.TemplateVars != nil {
+			t.Error(tc)
+		}
+	}
+	m.TemplateCode = "other"
+	if deliveryMessage(m, "en").Title != "Default" {
+		t.Fatal("vendor template changed")
 	}
 }
 

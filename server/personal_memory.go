@@ -26,9 +26,21 @@ const (
 )
 
 var topicSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
-var memoryTopicPointer = regexp.MustCompile(`\s*\(详见 memory/[a-z0-9][a-z0-9_-]{0,47}\.md\)$`)
+var memoryTopicPointer = regexp.MustCompile(`\s*\((?:详见|see) memory/([a-z0-9][a-z0-9_-]{0,47}\.md)\)$`)
 var memoryDate = regexp.MustCompile(`^- [0-9]{4}-[0-9]{2}-[0-9]{2}\s+`)
-var memoryZone = time.FixedZone("UTC+8", 8*60*60)
+
+func skippedLocation(s string) bool {
+	return strings.HasPrefix(s, "暂不关联的项目位置：") || strings.HasPrefix(s, "Unlinked project location: ")
+}
+
+func topicReference(lang, topic string) string {
+	return localized(lang, "(详见 ", "(see ") + topicPath(topic) + ")"
+}
+
+func hasTopicReference(line, topic string) bool {
+	match := memoryTopicPointer.FindStringSubmatch(line)
+	return match != nil && match[1] == topic+".md"
+}
 
 func memoryName(raw string, acceptPath bool) string {
 	if acceptPath && strings.HasPrefix(raw, "memory/") && strings.HasSuffix(raw, ".md") {
@@ -52,22 +64,22 @@ func (a *app) safeMemoryText(s, token string) string {
 // Only known platform runtime values are scrubbed, never a guessed credential
 // shape, project path or technical word. Excerpts are untrusted data.
 func (a *app) memoryRuntimeText(s, token string) string {
-	return strings.ReplaceAll(a.runtimeLiteralsText(s, token), "<!-- skiff:", "[已脱敏]")
+	return strings.ReplaceAll(a.runtimeLiteralsText(s, token), "<!-- skiff:", "[redacted]")
 }
 func (a *app) runtimeLiteralsText(s, token string) string {
 	for _, literal := range []string{token, a.runtimeSecret} {
 		if literal != "" {
-			s = strings.ReplaceAll(s, literal, "[已脱敏]")
+			s = strings.ReplaceAll(s, literal, "[redacted]")
 		}
 	}
 	if a.root != "" {
-		s = strings.ReplaceAll(s, a.root+"/", "[已脱敏]/")
+		s = strings.ReplaceAll(s, a.root+"/", "[redacted]/")
 	}
 	// Keep exact configured service credentials out of memory as well.
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
 		if len(value) >= 8 && (strings.HasSuffix(key, "_TOKEN") || strings.HasSuffix(key, "_SECRET") || strings.HasSuffix(key, "_KEY") || strings.HasSuffix(key, "_PASSWORD")) {
-			s = strings.ReplaceAll(s, value, "[已脱敏]")
+			s = strings.ReplaceAll(s, value, "[redacted]")
 		}
 	}
 	return strings.ReplaceAll(s, "\x00", "")
@@ -76,11 +88,13 @@ func factText(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.TrimSpace(strings.TrimPrefix(memoryDate.ReplaceAllString(s, ""), "- "))
 }
-func factKey(s string) string { return strings.ToLower(factText(s)) }
+func factKey(s string) string {
+	return strings.ToLower(memoryTopicPointer.ReplaceAllString(factText(s), " (see memory/$1)"))
+}
 func datedFact(s, date string) string {
 	s = factText(s)
 	require(s != "" && utf8.RuneCountInString(s) <= memoryFactChars, 400, "事实须为 1 至 400 个字符")
-	require(!strings.HasPrefix(s, "暂不关联的项目位置："), 400, "跳过的项目位置由平台维护")
+	require(!skippedLocation(s), 400, "跳过的项目位置由平台维护")
 	return "- " + date + " " + s
 }
 
@@ -99,8 +113,8 @@ func parsePersonalIndex(s string) personalIndex {
 		if strings.Contains(v, strings.TrimSpace(projectMemoryStart)) {
 			inBlock = true
 		}
-		protected := inBlock || strings.Contains(v, "<!-- skiff:") || strings.HasPrefix(v, legacyNodePreferencePrefix) || strings.HasPrefix(v, devicePreferencePrefix) ||
-			(memoryDate.MatchString(v) && strings.HasPrefix(factText(v), "暂不关联的项目位置："))
+		protected := inBlock || strings.Contains(v, "<!-- skiff:") || strings.HasPrefix(v, legacyNodePreferencePrefix) || strings.HasPrefix(v, devicePreferencePrefix) || strings.HasPrefix(v, devicePreferenceEnglish) ||
+			(memoryDate.MatchString(v) && skippedLocation(factText(v)))
 		if strings.Contains(v, projectMemoryEnd) {
 			inBlock = false
 		}
@@ -368,7 +382,7 @@ type memoryEdit struct {
 	core                     memoryFile
 	idx                      personalIndex
 	topics                   *os.Root
-	date                     string
+	date, lang               string
 	changes                  []memoryChange
 	retired                  int
 	safeArchiveText          func(string) string
@@ -401,7 +415,7 @@ func (m *memoryEdit) setTopic(topic, detail string, replace bool) {
 	}
 	require(len(body) <= memoryTopicBytes, 400, "主题笔记已达 64 KiB")
 	if replace && old.exists && old.body != "" && old.body != body {
-		m.archive("替换前 " + topicPath(topic) + "\n\n" + old.body)
+		m.archive(localized(m.lang, "替换前 ", "Before replacement: ") + topicPath(topic) + "\n\n" + old.body)
 	}
 	m.change(topicPath(topic), old, body, true)
 }
@@ -414,7 +428,7 @@ func (a *app) appendPersonalMemoryTx(ctx context.Context, t *sql.Tx, user, bot, 
 	defer root.Close()
 	old := loadMemoryFile(root, "MEMORY.md", 0)
 	require(old.exists, 409, "核心记忆不存在")
-	m := memoryEdit{core: old, idx: parsePersonalIndex(old.body), date: time.Now().In(memoryZone).Format("2006-01-02")}
+	m := memoryEdit{lang: userLanguage(ctx, t, user), core: old, idx: parsePersonalIndex(old.body), date: time.Now().In(userZone(ctx, t, user)).Format("2006-01-02")}
 	edit(&m)
 	if len(m.changes) == 0 {
 		return old.body
@@ -437,7 +451,7 @@ func (a *app) appendPersonalMemoryTx(ctx context.Context, t *sql.Tx, user, bot, 
 
 // Only Core can add this managed preference. It is not a user-editable fact.
 func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, user, bot, session, note string) {
-	entry := "暂不关联的项目位置：" + memoryQuoted(strings.TrimSpace(a.memoryRuntimeText(note, "")))
+	entry := localized(userLanguage(ctx, t, user), "暂不关联的项目位置：", "Unlinked project location: ") + memoryQuoted(strings.TrimSpace(a.memoryRuntimeText(note, "")))
 	a.appendPersonalMemoryTx(ctx, t, user, bot, session, func(m *memoryEdit) {
 		for _, n := range m.idx.managed {
 			if strings.HasSuffix(m.idx.lines[n], " "+entry) {
@@ -445,7 +459,7 @@ func (a *app) rememberSkippedProjectLocation(ctx context.Context, t *sql.Tx, use
 			}
 		}
 		m.index(m.idx.prepend("- " + m.date + " " + entry))
-		m.action, m.summary = "remember", "新增："+entry
+		m.action, m.summary = "remember", localized(m.lang, "新增：", "Added: ")+entry
 	})
 }
 
@@ -462,8 +476,8 @@ func (m *memoryEdit) remember(fact, topic, detail string, replace bool) map[stri
 	if topic != "" {
 		memoryName(topic, false)
 		require(!reservedMemoryTopic(topic), 400, "归档卷只读")
-		suffix := "(详见 " + topicPath(topic) + ")"
-		if !strings.HasSuffix(line, suffix) {
+		suffix := topicReference(m.lang, topic)
+		if !hasTopicReference(line, topic) {
 			line += " " + suffix
 		}
 		if detail == "" && !loadMemoryFile(m.topics, topic+".md", memoryTopicBytes).exists {
@@ -481,11 +495,11 @@ func (m *memoryEdit) remember(fact, topic, detail string, replace bool) map[stri
 	}
 	if len(matches) == 0 {
 		m.index(m.idx.prepend(line))
-		m.action, m.summary = "remember", "新增："+factText(line)
+		m.action, m.summary = "remember", localized(m.lang, "新增：", "Added: ")+factText(line)
 	}
 	if detail != "" {
 		m.setTopic(topic, detail, replace)
-		m.action, m.summary = "topic_update", "更新主题 "+topicPath(topic)+" · "+factText(line)
+		m.action, m.summary = "topic_update", localized(m.lang, "更新主题 ", "Updated topic: ")+topicPath(topic)+" · "+factText(line)
 	}
 	return map[string]any{"deduplicated": len(matches) > 0 && len(m.changes) == 0}
 }
@@ -527,10 +541,10 @@ func (m *memoryEdit) forget(fact, replacement, topic, archive string, del bool) 
 		n := matches[0]
 		old := factText(m.idx.lines[n])
 		lines := slices.Clone(m.idx.lines)
-		m.action, m.summary = "forget", "遗忘："+old
+		m.action, m.summary = "forget", localized(m.lang, "遗忘：", "Forgot: ")+old
 		if replacement != "" {
 			line := datedFact(replacement, m.date)
-			m.action, m.summary = "replace", "更正："+old+" → "+factText(line)
+			m.action, m.summary = "replace", localized(m.lang, "更正：", "Corrected: ")+old+" → "+factText(line)
 			dup := m.idx.matches(line, false)
 			if len(dup) == 0 || len(dup) == 1 && dup[0] == n {
 				lines[n] = line
@@ -552,26 +566,25 @@ func (m *memoryEdit) forget(fact, replacement, topic, archive string, del bool) 
 		require(!reservedMemoryTopic(topic), 400, "归档卷只读")
 		old := loadMemoryFile(m.topics, topic+".md", memoryTopicBytes)
 		require(old.exists, 404, "主题笔记不存在")
-		suffix := " (详见 " + topicPath(topic) + ")"
 		newSuffix := ""
-		retiring = append(retiring, "归档 "+topicPath(topic)+"\n\n"+old.body)
+		retiring = append(retiring, localized(m.lang, "归档 ", "Archived: ")+topicPath(topic)+"\n\n"+old.body)
 		volumeName := m.archive(strings.Join(retiring, "\n\n"))
 		// Install all cold copies before removing their source topic.
 		m.change(topicPath(topic), old, "", false)
 		if archive != "" {
-			newSuffix = " (详见 " + topicPath(volumeName) + ")"
+			newSuffix = " " + topicReference(m.lang, volumeName)
 		}
 		idx := parsePersonalIndex(body)
 		for _, n := range idx.personal {
-			if prefix, ok := strings.CutSuffix(idx.lines[n], suffix); ok {
-				idx.lines[n] = prefix + newSuffix
+			if hasTopicReference(idx.lines[n], topic) {
+				idx.lines[n] = memoryTopicPointer.ReplaceAllString(idx.lines[n], "") + newSuffix
 			}
 		}
 		body = strings.Join(idx.lines, "\n")
 		if m.summary != "" {
-			m.summary += "；"
+			m.summary += localized(m.lang, "；", "; ")
 		}
-		m.summary += "移除主题 " + topicPath(topic)
+		m.summary += localized(m.lang, "移除主题 ", "Removed topic: ") + topicPath(topic)
 		m.action = "topic_delete"
 	} else if len(retiring) != 0 && !m.retract {
 		m.archive(retiring[0])
@@ -759,7 +772,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		}
 		core := loadMemoryFile(root, "MEMORY.md", 0)
 		require(core.exists, 409, "核心记忆文件缺失")
-		m := memoryEdit{core: core, idx: parsePersonalIndex(core.body), topics: topics, date: time.Now().In(memoryZone).Format("2006-01-02"), safeArchiveText: func(s string) string { return a.safeMemoryText(s, token) }}
+		m := memoryEdit{lang: userLanguage(ctx, t, user), core: core, idx: parsePersonalIndex(core.body), topics: topics, date: time.Now().In(userZone(ctx, t, user)).Format("2006-01-02"), safeArchiveText: func(s string) string { return a.safeMemoryText(s, token) }}
 		m.source, m.evidence, m.retract = "owner_dialog", point.SourceMessageID, point.Action == "forget"
 		if point.directOwner && lockInstruction.MatchString(strings.TrimSpace(point.OwnerExcerpt)) && strings.Contains(point.OwnerExcerpt, point.Note) && point.Note != "" {
 			m.source = "owner_pinned"
@@ -777,7 +790,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 		if status == "noop" && m.source == "owner_pinned" && point.Action == "remember" && point.Topic == "" {
 			if saved := (revisionStore{ctx, t, user, bot}).pinExisting(core.body, point.Note, point.SourceMessageID); saved {
 				status, summary = "saved", "已锁定长期记忆"
-				m.action, m.summary = "remember", summary
+				m.action, m.summary = "remember", systemMessage(m.lang, summary)
 			}
 		}
 		auditStatus := status
@@ -800,6 +813,7 @@ func (a *app) saveMemoryTool(w http.ResponseWriter, r *http.Request, call callCo
 			}
 			count = 1
 		}
+		summary = systemMessage(userLanguage(ctx, t, user), summary)
 		exec(ctx, t, "UPDATE bot_memory_save_requests SET status=$2,result_summary=$3,updated_at=clock_timestamp() WHERE id=$1", point.SaveID, auditStatus, summary)
 	})
 	release()
@@ -872,9 +886,9 @@ func (a *app) publishPersonalEdit(ctx context.Context, t *sql.Tx, root *os.Root,
 	}
 	if m.retract || m.action == "replace" || m.action == "forget" || m.action == "topic_delete" || strings.HasPrefix(m.summary, "superseded ") {
 		// Older unread notices may themselves contain the withdrawn value.
-		exec(ctx, t, "UPDATE bot_memory_events SET summary='个人记忆已变更' WHERE user_id=$1 AND bot_id=$2", user, bot)
+		exec(ctx, t, "UPDATE bot_memory_events SET summary=$3 WHERE user_id=$1 AND bot_id=$2", user, bot, systemMessage(m.lang, "个人记忆已变更"))
 		if !strings.HasPrefix(m.summary, "retracted ") && !strings.HasPrefix(m.summary, "superseded ") {
-			m.summary = "个人记忆已变更"
+			m.summary = systemMessage(m.lang, "个人记忆已变更")
 		}
 	}
 	orderMemoryChanges(m.changes)
@@ -997,7 +1011,7 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		appendOnly := tool == "remember_fact" && !scheduleBool(i, "replace_topic", false)
 		require(!guard.stale || appendOnly, 409, "UPKEEP_MEMORY_CHANGED: 首页已由其他轮次更新，请结束本轮整理")
-		m := memoryEdit{core: core, idx: idx, topics: topics, date: time.Now().In(memoryZone).Format("2006-01-02"), safeArchiveText: func(s string) string { return a.safeMemoryText(s, token) }}
+		m := memoryEdit{lang: userLanguage(ctx, t, user), core: core, idx: idx, topics: topics, date: time.Now().In(userZone(ctx, t, user)).Format("2006-01-02"), safeArchiveText: func(s string) string { return a.safeMemoryText(s, token) }}
 
 		scheduleString(i, "fact", &fact)
 		if tool == "remember_fact" {
@@ -1051,6 +1065,9 @@ func (a *app) memoryTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		a.recordMemoryEvent(ctx, t, user, bot, source, action, m.summary)
 		summary := textPreview(a.upkeepText(m.summary), 300)
+		if containsHan(summary) {
+			summary = localized(m.lang, summary, "Memory saved.")
+		}
 		point.finish(ctx, t, "saved", summary)
 		onTransactionCommit(t, func() {
 			guard.expectedHash = nextHash
@@ -1071,7 +1088,7 @@ func verifyCurrentTopic(root *os.Root, topic string) {
 	require(current.exists && strings.TrimSpace(current.body) != "", 409, "当前专题内容缺失")
 	idx := parsePersonalIndex(loadMemoryFile(root, "MEMORY.md", 0).body)
 	for _, n := range idx.personal {
-		if strings.HasSuffix(strings.TrimSpace(idx.lines[n]), "(详见 "+topicPath(topic)+")") {
+		if hasTopicReference(strings.TrimSpace(idx.lines[n]), topic) {
 			return
 		}
 	}

@@ -109,19 +109,23 @@ var searchCredentials = regexp.MustCompile(`(?i)((?:authorization\s*[:=]\s*(?:ba
 var searchCredentialURL = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s"<>?#]+@`)
 
 func (a *app) searchRedact(s string) string {
-	s = searchPrivateKey.ReplaceAllString(s, "[已脱敏]")
-	s = searchCredentials.ReplaceAllString(s, "${1}[已脱敏]")
-	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.runtimeSecret), "[已脱敏]")
-	s = collabCredentialField.ReplaceAllString(s, "${1}[已脱敏]")
-	s = searchCredentialURL.ReplaceAllString(s, "${1}[已脱敏]@")
-	return searchToken.ReplaceAllString(s, "[已脱敏]")
+	s = searchPrivateKey.ReplaceAllString(s, "[redacted]")
+	s = searchCredentials.ReplaceAllString(s, "${1}[redacted]")
+	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.runtimeSecret), "[redacted]")
+	s = collabCredentialField.ReplaceAllString(s, "${1}[redacted]")
+	s = searchCredentialURL.ReplaceAllString(s, "${1}[redacted]@")
+	return searchToken.ReplaceAllString(s, "[redacted]")
 }
 
 // Redaction markers are presentation text, never searchable data. Preserve
 // their code point width for offset calculations while excluding them from
 // ranking and matches (query validation rejects NUL).
 func searchFold(s string) string {
-	return strings.ToLower(strings.ReplaceAll(s, "[已脱敏]", "\x00\x00\x00\x00\x00"))
+	// Mask both current and historical placeholders without shifting rune offsets.
+	for _, marker := range []string{"[redacted]", "[已脱敏]"} {
+		s = strings.ReplaceAll(s, marker, strings.Repeat("\x00", len([]rune(marker))))
+	}
+	return strings.ToLower(s)
 }
 
 func matchesSearch(text string, terms []string) bool {

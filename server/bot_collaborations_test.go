@@ -159,7 +159,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 		t.Fatal(res)
 	}
 	j, b := f.claim()
-	if j.Session != target || !strings.Contains(j.Prompt, "协作来信") || !strings.Contains(j.Prompt, f.code) || !strings.Contains(j.Prompt, "活跃设备任务") || d.claim(f.ctx) != nil {
+	if j.Session != target || !strings.Contains(j.Prompt, "Collaboration") || !strings.Contains(j.Prompt, f.code) || !strings.Contains(j.Prompt, "Active device tasks") || d.claim(f.ctx) != nil {
 		t.Fatal("dependency started early or missing radar")
 	}
 	f.tool(b, "update_collaboration_progress", map[string]any{"collaboration_id": key, "progress_note": strings.Repeat("字", 241)}, 400)

@@ -163,7 +163,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	dir := filepath.Join(a.root, f.p.UserID, "bots", key)
 	soul, err := os.ReadFile(filepath.Join(dir, "SOUL.md"))
 	must(err)
-	if string(soul) != profileSoul(args["name"].(string), args["summary"].(string), "\n"+args["persona"].(string)+"\n") || !strings.Contains(string(soul), "我的自我介绍：") {
+	if string(soul) != profileSoul(args["name"].(string), args["summary"].(string), "\n"+args["persona"].(string)+"\n") || !strings.Contains(string(soul), "Bio: ") {
 		t.Fatal("SOUL.md not preserved", string(soul))
 	}
 	memory, err := os.ReadFile(filepath.Join(dir, "MEMORY.md"))

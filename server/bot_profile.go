@@ -24,8 +24,8 @@ func profileSoul(name, summary, old string) string {
 		// JSON quoting also escapes newlines and HTML comment delimiters.
 		return memoryQuoted(s)
 	}
-	return profileStart + "我是派派协作（PaiCo）中的派派（Pai / Pais）。\n我的名字：" + quoted(name) + "\n我的自我介绍：" + quoted(summary) +
-		"\n若下方的工作方式与这里的名称或自我介绍冲突，以这里的最新名称和自我介绍为准。\n" + profileEnd + old
+	return profileStart + "PaiCo Pai.\nName: " + quoted(name) + "\nBio: " + quoted(summary) +
+		"\nThis name and bio supersede conflicting notes below.\n" + profileEnd + old
 }
 
 // Compact only exact product defaults. Custom Markdown (even if the

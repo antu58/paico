@@ -642,7 +642,7 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
     WITH lines AS (
         SELECT n, lower(regexp_replace(regexp_replace(regexp_replace(
             v, '^[[:space:]]*([-*][[:space:]]+)?([0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]+)?', ''),
-            '[[:space:]]*\(详见 memory/[-_a-z0-9]+\.md\)[[:space:]]*$', ''),
+            '[[:space:]]*\((?:详见|see) memory/[-_a-z0-9]+\.md\)[[:space:]]*$', ''),
             '[[:space:]　]+', '', 'g')) AS value
         FROM regexp_split_to_table(body, E'\n') WITH ORDINALITY AS l(v,n)
         WHERE v !~ '^#{1,6}[[:space:]]'
@@ -1810,6 +1810,8 @@ CREATE TABLE user_profiles (
     avatar_batch_id text,
     avatar_upload_id text,
     updated_at timestamptz NOT NULL DEFAULT now(),
+    preferred_locale text,
+    preferred_timezone text,
     CONSTRAINT user_profiles_avatar_complete CHECK (
         (avatar_file_id IS NULL AND avatar_sha256 IS NULL AND avatar_mime IS NULL AND avatar_updated_at IS NULL AND avatar_batch_id IS NULL AND avatar_upload_id IS NULL)
         OR (avatar_file_id IS NOT NULL AND avatar_sha256 IS NOT NULL AND avatar_mime IS NOT NULL AND avatar_updated_at IS NOT NULL AND avatar_batch_id IS NOT NULL AND avatar_upload_id IS NOT NULL)),

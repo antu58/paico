@@ -167,13 +167,13 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	expect(missing, "running", "") // require consecutive explicit reports
 	eventCount = events(missing)
 	heartbeat(&empty)
-	expect(missing, "failed", "task no longer reported by the device")
+	expect(missing, "failed", "设备已不再报告该任务的状态")
 	if events(missing) != eventCount+1 {
 		t.Fatal("missing Worker did not emit a single committed update")
 	}
 	write(protocol.Message{Type: protocol.WorkerResult, WorkerID: missing, Status: "succeeded", Log: "late"})
 	heartbeat(&empty)
-	expect(missing, "failed", "task no longer reported by the device")
+	expect(missing, "failed", "设备已不再报告该任务的状态")
 
 	offline := newWorker(node)
 	write(protocol.Message{Type: protocol.WorkerRunning, WorkerID: offline})
@@ -196,7 +196,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	expect(offline, "failed", "device disconnected or connection timed out")
+	expect(offline, "failed", "设备已断开连接或连接超时")
 	if events(offline) != eventCount+1 || exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", user, node) {
 		t.Fatal("heartbeat timeout did not commit offline and failed events")
 	}

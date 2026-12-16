@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/internal/region"
 )
 
 // asyncOperation describes an account-scoped job independently of HTTP and
@@ -63,10 +63,14 @@ func operationFailure(v any) asyncFailure {
 	return asyncFailure{"INTERNAL_ERROR", "操作未完成，请稍后重试。", "The operation could not be completed. Please retry later."}
 }
 
-const notificationsQuery = `SELECT * FROM user_notifications WHERE user_id=$1 AND ($2='all' OR status='pending') ORDER BY updated_at DESC,id`
+// Keep the English aliases for existing clients. Do not send Chinese
+// fallback copy in the primary fields to English devices.
+const localizedNotification = `SELECT user_id,id,kind,CASE WHEN $3 THEN title_en ELSE title END AS title,title_en,
+CASE WHEN $3 THEN message_en ELSE message END AS message,message_en,error_code,resource_type,resource_id,resource_name,retry_action,retry_payload,status,attempts,created_at,updated_at,resolved_at FROM user_notifications `
+const notificationsQuery = localizedNotification + `WHERE user_id=$1 AND ($2='all' OR status='pending') ORDER BY updated_at DESC,id`
 
 func pendingNotifications(ctx context.Context, q querier, user string) json.RawMessage {
-	return many(ctx, q, notificationsQuery, user, "pending")
+	return many(ctx, q, notificationsQuery, user, "pending", userLanguage(ctx, q, user) == region.English)
 }
 
 func (a *app) listNotifications(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +85,7 @@ func (a *app) listNotifications(w http.ResponseWriter, r *http.Request) {
 	// capped. A single statement keeps the count and list on the same snapshot.
 	jsonOut(w, 200, one(ctx, a.db, `SELECT
 		(SELECT COALESCE(json_agg(n),'[]') FROM (`+notificationsQuery+` LIMIT CASE WHEN $2='all' THEN 100 END) n) AS notifications,
-		(SELECT count(*) FROM user_notifications WHERE user_id=$1 AND status='pending') AS pending_count`, user, status))
+		(SELECT count(*) FROM user_notifications WHERE user_id=$1 AND status='pending') AS pending_count`, user, status, userLanguage(ctx, a.db, user) == region.English))
 }
 
 // Serialize notification transitions and claims without holding the account
@@ -92,7 +96,7 @@ func notificationLock(ctx context.Context, t *sql.Tx, user string) {
 
 func emitNotification(ctx context.Context, t *sql.Tx, user, key, eventType string) {
 	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
-		SELECT $3,user_id,'notification',id,to_jsonb(n) FROM user_notifications n WHERE user_id=$1 AND id=$2`, user, key, eventType)
+		SELECT $4,user_id,'notification',id,to_jsonb(n) FROM (`+localizedNotification+`WHERE user_id=$1 AND id=$2) n`, user, key, userLanguage(ctx, t, user) == region.English, eventType)
 }
 
 func (o asyncOperation) pendingID(ctx context.Context, t *sql.Tx, user string) string {
@@ -151,6 +155,9 @@ func (o asyncOperation) complete(ctx context.Context, t *sql.Tx, user string) {
 		title, titleEN = "项目记忆已同步", "Project memory synced"
 		message, messageEN = title, titleEN
 	}
+	if userLanguage(ctx, t, user) == region.English {
+		title, message = titleEN, messageEN
+	}
 	payload := map[string]string{"kind": o.kind, "title": title, "title_en": titleEN,
 		"message": message, "message_en": messageEN, "resource_type": o.resourceType, "resource_id": o.resourceID, "resource_name": o.resourceName}
 	if key := o.pendingID(ctx, t, user); key != "" {
@@ -165,49 +172,6 @@ func (o asyncOperation) complete(ctx context.Context, t *sql.Tx, user string) {
 
 // Transfer failures are separate non-retryable notifications; the original
 // file stays on the sending device, so the server cannot automatically retry.
-func transferFailureEnglish(reason string) string {
-	switch reason {
-	case protocol.TransferFailure:
-		return "Direct connection failed. Check both networks and retry."
-	case "建立连接超时，请检查双方网络后重试。":
-		return "Connection timed out. Check both networks and try again."
-	case "传输超时，请检查双方网络后重试。":
-		return "File transfer timed out. Check both networks and try again."
-	case "连接已中断，请检查双方网络后重试。":
-		return "Connection interrupted. Check both networks and try again."
-	case "设备连接已断开，请重新连接后重试。":
-		return "Device connection lost. Reconnect and try again."
-	case "无法读取所选文件，请重新选择。":
-		return "Cannot read the selected file. Select it again."
-	case "无法保存接收的文件，请检查接收目录和可用空间。":
-		return "Cannot save the received file. Check the receiving folder and available space."
-	case "目标设备不可用，请确认设备在线后重试。":
-		return "Target device unavailable. Check that it is online and retry."
-	case "目标设备暂时无法接收文件，请稍后重试。":
-		return "The target cannot accept the file right now. Try again later."
-	case "对方已结束传输。":
-		return "The other device ended the transfer."
-	case "文件传输中断，请重新发送。":
-		return "File transfer interrupted. Send it again."
-	case protocol.TransferPermissionFailure:
-		return "The target device cannot write to the receive directory. Check folder permissions or change the directory in settings."
-	case protocol.TransferStorageFull:
-		return "The target device is out of disk space. Free up space and try again."
-	case protocol.TransferFilesystemFailure:
-		return "The receive directory is not writable or the filesystem failed. Check the folder and disk."
-	case protocol.TransferChecksumFailure:
-		return "File size or SHA-256 verification failed."
-	case protocol.TransferDataFailure:
-		return "The file data is incomplete or invalid. Send the file again."
-	case protocol.TransferFilenameFailure:
-		return "Could not choose an available filename. Clean up the receive directory and try again."
-	case protocol.TransferBusy:
-		return "The target device is receiving other files."
-	default:
-		return "The transfer failed. Check the target device and connection, then send the file again."
-	}
-}
-
 func (a *app) recordTransferFailure(ctx context.Context, transfer transferEntry) {
 	if a.db == nil {
 		return
@@ -236,7 +200,7 @@ func (a *app) tryRecordTransferFailure(ctx context.Context, transfer transferEnt
 		res, err := t.ExecContext(ctx, `INSERT INTO user_notifications(user_id,id,kind,title,title_en,message,message_en,error_code,resource_type,resource_id,resource_name,retry_action,retry_payload)
 			VALUES($1,$2,'transfer.failed',$3,$4,$5,$6,'TRANSFER_FAILED','transfer',$2,$7,'','{}'::jsonb) ON CONFLICT(user_id,id) DO NOTHING`,
 			transfer.UserID, transfer.ID, "发送「"+transfer.FileName+"」到 "+transfer.TargetName+" 失败",
-			"Failed to send \""+transfer.FileName+"\" to "+transfer.TargetName, transfer.ErrorMessage, transferFailureEnglish(transfer.ErrorMessage), transfer.FileName)
+			"Failed to send \""+transfer.FileName+"\" to "+transfer.TargetName, transferReasons[transfer.ReasonCode].zh, transferReasons[transfer.ReasonCode].en, transfer.FileName)
 		must(err)
 		count, err := res.RowsAffected()
 		must(err)
@@ -368,7 +332,7 @@ func (a *app) dismissNotification(w http.ResponseWriter, r *http.Request) {
 		require(status == "pending", 409, "notification is no longer pending")
 		exec(ctx, t, `UPDATE user_notifications SET status='dismissed',resolved_at=now(),updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, key)
 		emitNotification(ctx, t, p.UserID, key, "notification.updated")
-		notification = one(ctx, t, `SELECT * FROM user_notifications WHERE user_id=$1 AND id=$2`, p.UserID, key)
+		notification = one(ctx, t, localizedNotification+`WHERE user_id=$1 AND id=$2`, p.UserID, key, userLanguage(ctx, t, p.UserID) == region.English)
 	})
 	jsonOut(w, 200, notification)
 }

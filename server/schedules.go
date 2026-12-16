@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/server/internal/region"
 	"github.com/lib/pq"
 )
 
@@ -144,9 +145,8 @@ func applyScheduleInput(s *scheduledTask, i input) {
 
 func validateSchedule(s scheduledTask, config scheduleConfig, now time.Time, validateOnce bool) {
 	require(len([]rune(s.Content)) > 0 && len([]rune(s.Content)) <= 4000, 400, "content must contain 1–4000 characters")
-	require(s.Timezone != "" && s.Timezone != "Local" && len(s.Timezone) <= 128, 400, "invalid IANA timezone")
-	loc, err := time.LoadLocation(s.Timezone)
-	require(err == nil, 400, "invalid IANA timezone")
+	loc, ok := region.Zone(s.Timezone)
+	require(ok, 400, "INVALID_TIMEZONE: invalid IANA timezone")
 	minInterval := time.Duration(config.MinIntervalHours) * time.Hour
 	intervalError := fmt.Sprintf("SCHEDULE_INTERVAL_TOO_SHORT: 重复定时任务相邻两次执行间隔不能少于 %d 小时", config.MinIntervalHours)
 	switch s.Kind {
@@ -213,12 +213,15 @@ func (a *app) createSchedule(ctx context.Context, p actor, creator string, i inp
 	// The creator is always taken from the authenticated turn, never the tool arguments.
 	scheduleFields(i, "executor_bot_id", "executor_bot_name", "schedule_kind", "cron_expr", "interval_seconds", "timezone", "run_at", "content")
 	d := a.scheduler()
-	s := scheduledTask{ID: id(), UserID: p.UserID, CreatorBotID: &creator, Timezone: "Asia/Shanghai", Enabled: true, Status: "active"}
+	s := scheduledTask{ID: id(), UserID: p.UserID, CreatorBotID: &creator, Enabled: true, Status: "active"}
 	scheduleString(i, "executor_bot_id", &s.ExecutorBotID)
 	applyScheduleInput(&s, i)
-	validateSchedule(s, d.config, d.now(), true)
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		if i["timezone"] == nil {
+			s.Timezone = userZone(ctx, t, p.UserID).String()
+		}
+		validateSchedule(s, d.config, d.now(), true)
 		recheckWorkspaceTurn(ctx, t)
 		require(a.owner(ctx, t, p), 403, "owner conversation required")
 		must(t.QueryRowContext(ctx, `SELECT name FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, creator).Scan(&s.CreatorBotName))
@@ -441,8 +444,8 @@ func (a *app) recoverRunningSchedules(ctx context.Context) {
 					next = d.config.next(s, d.now())
 				}
 			}
-			exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,last_run_status='failed',last_error='执行中断，请重试 / Execution interrupted',
-				next_run_at=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, c.UserID, c.ID, next)
+			exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,last_run_status='failed',last_error=$4,
+				next_run_at=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, c.UserID, c.ID, next, localized(userLanguage(ctx, t, c.UserID), "执行中断，请重试", "Execution interrupted. Try again."))
 		})
 	}
 }
@@ -678,7 +681,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 			return
 		}
 		if session == "" {
-			session = d.app.createBackgroundChatSession(ctx, t, p, s.ExecutorBotID, "定时任务 · "+textPreview(s.Content, 24))
+			session = d.app.createBackgroundChatSession(ctx, t, p, s.ExecutorBotID, localized(userLanguage(ctx, t, s.UserID), "定时任务 · ", "Scheduled task · ")+textPreview(s.Content, 24))
 			exec(ctx, t, `UPDATE scheduled_tasks SET session_id=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, session)
 		}
 		state := lockCloudChatSession(ctx, t, p, session)
@@ -698,7 +701,7 @@ func (d *scheduleDispatcher) runJob(parent context.Context, j scheduleJob) {
 			changed(ctx, t, "UPDATE items SET status='doing',source_turn_id=$3 WHERE user_id=$1 AND id=$2 AND status='needs-you'", s.UserID, task, turn)
 		} else {
 			task = d.app.insertTask(ctx, t, s.UserID, "", s.ExecutorBotID, session, "doing", input{
-				"title": mustJSON("定时 · " + textPreview(s.Content, 100)), "description": mustJSON(s.Content),
+				"title": mustJSON(localized(userLanguage(ctx, t, s.UserID), "定时 · ", "Schedule · ") + textPreview(s.Content, 100)), "description": mustJSON(s.Content),
 			})
 		}
 		must(t.QueryRowContext(ctx, "SELECT code FROM items WHERE user_id=$1 AND id=$2", s.UserID, task).Scan(&s.taskCode))
@@ -776,7 +779,7 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 		stopped := exists(ctx, t, `SELECT FROM session_messages m JOIN items i ON i.user_id=$1 AND i.id=m.queue_input->'source'->>'task_id'
     WHERE m.session_id=$2 AND m.turn_id=$3 AND m.role='user' AND i.status='canceled'`, s.UserID, session, turn)
 		if stopped {
-			reason = "本次定时任务已取消"
+			reason = localized(userLanguage(ctx, t, s.UserID), "本次定时任务已取消", "Scheduled run canceled.")
 			if s.Kind == "once" {
 				status = "paused"
 				enabled = false
@@ -812,7 +815,7 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 				status = "paused"
 				enabled = false
 				next = nil
-				op.recordFailure(ctx, t, s.UserID, asyncFailure{"SCHEDULE_RUN_FAILED", "定时任务执行失败：" + reason, "Scheduled task failed: " + reason})
+				op.recordFailure(ctx, t, s.UserID, asyncFailure{"SCHEDULE_RUN_FAILED", "定时任务执行失败：" + reason, "Scheduled task failed: " + systemMessage(region.English, reason)})
 			} else if enabled && s.Kind == "once" {
 				// Bounded retry on failed one-off delivery, not another schedule.
 				n := d.now().Add(time.Duration(failures) * time.Minute)
@@ -820,7 +823,7 @@ func (d *scheduleDispatcher) persistOutcome(j scheduleJob, p actor, session, tur
 			}
 		}
 		exec(ctx, t, `UPDATE scheduled_tasks SET status=$3,enabled=$4,next_run_at=$5,last_run_status=$6,last_error=$7,consecutive_failures=$8,running_at=NULL,updated_at=now()
-			WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, status, enabled, next, lastStatus, reason, failures)
+			WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, status, enabled, next, lastStatus, systemMessage(userLanguage(ctx, t, s.UserID), reason), failures)
 	})
 	if streamStatus != "completed" {
 		replyID = ""

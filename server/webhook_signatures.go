@@ -51,11 +51,11 @@ var webhookPrivateKeyText = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KE
 
 func redactWebhookText(text, secret string) string {
 	if secret != "" {
-		text = strings.ReplaceAll(text, secret, "[已脱敏]")
+		text = strings.ReplaceAll(text, secret, "[redacted]")
 	}
-	text = webhookPrivateKeyText.ReplaceAllString(text, "[已脱敏]")
-	text = webhookBearerText.ReplaceAllString(text, "Bearer [已脱敏]")
-	text = webhookSensitiveText.ReplaceAllString(text, "${1}[已脱敏]")
+	text = webhookPrivateKeyText.ReplaceAllString(text, "[redacted]")
+	text = webhookBearerText.ReplaceAllString(text, "Bearer [redacted]")
+	text = webhookSensitiveText.ReplaceAllString(text, "${1}[redacted]")
 	return text
 }
 
@@ -77,7 +77,7 @@ func webhookPreview(obj map[string]any, body []byte, secret string) string {
 				safeKey := redactWebhookText(k, secret)
 				key := strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(k))
 				if strings.Contains(key, "secret") || strings.Contains(key, "password") || strings.Contains(key, "passwd") || strings.Contains(key, "token") || strings.Contains(key, "credential") || strings.Contains(key, "authorization") || strings.Contains(key, "cookie") || strings.Contains(key, "apikey") || strings.Contains(key, "privatekey") || strings.Contains(key, "signature") {
-					out[safeKey] = "[已脱敏]"
+					out[safeKey] = "[redacted]"
 				} else {
 					out[safeKey] = clean(item, depth+1)
 				}
@@ -98,5 +98,5 @@ func webhookPreview(obj map[string]any, body []byte, secret string) string {
 		}
 	}
 	out := string(mustJSON(clean(obj, 0)))
-	return textPreview(strings.ReplaceAll(out, secret, "[已脱敏]"), 8000)
+	return textPreview(strings.ReplaceAll(out, secret, "[redacted]"), 8000)
 }

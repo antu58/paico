@@ -121,15 +121,15 @@ var connectorURLCredentials = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s
 func (a *app) connectorText(body, token string) string {
 	body = strings.ReplaceAll(redactWebhookText(body, a.runtimeSecret), "\x00", "")
 	if token != "" {
-		body = strings.ReplaceAll(body, token, "[已脱敏]")
+		body = strings.ReplaceAll(body, token, "[redacted]")
 	}
 	for _, env := range os.Environ() {
 		key, value, _ := strings.Cut(env, "=")
 		if len(value) >= 8 && (strings.HasSuffix(key, "_TOKEN") || strings.HasSuffix(key, "_SECRET") || strings.HasSuffix(key, "_KEY") || strings.HasSuffix(key, "_PASSWORD")) {
-			body = strings.ReplaceAll(body, value, "[已脱敏]")
+			body = strings.ReplaceAll(body, value, "[redacted]")
 		}
 	}
-	body = connectorURLCredentials.ReplaceAllString(body, "[已脱敏]@")
-	body = collabCredentialField.ReplaceAllString(body, "${1}[已脱敏]")
-	return collabSecretPattern.ReplaceAllString(body, "[已脱敏]")
+	body = connectorURLCredentials.ReplaceAllString(body, "[redacted]@")
+	body = collabCredentialField.ReplaceAllString(body, "${1}[redacted]")
+	return collabSecretPattern.ReplaceAllString(body, "[redacted]")
 }

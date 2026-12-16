@@ -79,7 +79,7 @@ func TestProjectActiveTaskLifecycle(t *testing.T) {
 		}
 		for key, max := range map[string]int{"title": 72, "description": 360} {
 			value := card[key].(string)
-			if !strings.Contains(value, "核对码头") || !strings.Contains(value, "已脱敏") || strings.Contains(value, "sample-private-value") || len([]rune(value)) != max {
+			if !strings.Contains(value, "核对码头") || !strings.Contains(value, "[redacted]") || strings.Contains(value, "sample-private-value") || len([]rune(value)) != max {
 				t.Errorf("invalid %s: %s", key, value)
 			}
 		}

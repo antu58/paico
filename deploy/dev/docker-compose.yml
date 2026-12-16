@@ -204,6 +204,8 @@ services:
       CLOUD_NODE_SECRET: ${CLOUD_NODE_SECRET:?run render.py}
       MEMORY_UPKEEP_ENABLED: ${MEMORY_UPKEEP_ENABLED:-true}
       MEMORY_UPKEEP_CHECK_INTERVAL: ${MEMORY_UPKEEP_CHECK_INTERVAL:-${MEMORY_UPKEEP_INTERVAL:-15m}}
+      PAICO_DEFAULT_LOCALE: ${PAICO_DEFAULT_LOCALE:-zh-CN}
+      PAICO_DEFAULT_TIMEZONE: ${PAICO_DEFAULT_TIMEZONE:-}
       MEMORY_UPKEEP_TIMEZONE: ${MEMORY_UPKEEP_TIMEZONE:-Asia/Shanghai}
       MEMORY_UPKEEP_HOUR: ${MEMORY_UPKEEP_HOUR:-3}
       MEMORY_UPKEEP_COOLDOWN: ${MEMORY_UPKEEP_COOLDOWN:-6h}
@@ -328,6 +330,8 @@ services:
     mem_limit: 128m
     entrypoint: ["/usr/local/bin/skiff-notification"]
     environment:
+      PAICO_DEFAULT_LOCALE: ${PAICO_DEFAULT_LOCALE:-zh-CN}
+      PAICO_DEFAULT_TIMEZONE: ${PAICO_DEFAULT_TIMEZONE:-}
       PUSH_SERVICE_URL: ${PUSH_SERVICE_URL-http://push-service:18311}
       PUSH_APP_ID: skiff
       PUSH_SERVICE_TOKEN: ${PUSH_SKIFF_SERVICE_TOKEN:?run render.py}
@@ -445,6 +449,7 @@ services:
     build:
       context: ${NETWORK_BASE_DIR:-../../platform}/file-platform
     environment:
+      PAICO_DEFAULT_LOCALE: ${PAICO_DEFAULT_LOCALE:-zh-CN}
       FILE_STORAGE_ROOT: /var/lib/file-platform/files
       FILE_IDENTITY_ISSUER: ${SKIFF_PUBLIC_ORIGIN:?}
       FILE_IDENTITY_INTROSPECTION_URL: http://identity-provider:18081/oauth2/introspect

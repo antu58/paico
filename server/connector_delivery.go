@@ -95,6 +95,12 @@ func (a *app) testConnector(w http.ResponseWriter, r *http.Request) {
 	c := a.requestConnector(ctx, a.db, r)
 	key := c.ID
 	result := a.testConnectorRemote(ctx, c)
+	lang := userLanguage(ctx, a.db, p.UserID)
+	if !result.OK && result.HTTPStatus > 0 {
+		result.Message = fmt.Sprintf(localized(lang, "连接测试失败：HTTP %d", "Connection test failed: HTTP %d"), result.HTTPStatus)
+	} else {
+		result.Message = systemMessage(lang, result.Message)
+	}
 	result.TestedAt = time.Now().UTC().Truncate(time.Microsecond)
 	errMessage := ""
 	if !result.OK {

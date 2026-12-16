@@ -168,9 +168,10 @@ func (r DomainEventRouter) routeDevice(ctx context.Context, t *sql.Tx, e DomainE
 	p := actor{UserID: e.UserID}
 	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", e.UserID).Scan(&p.Subject))
 	for bot, instructions := range byBot {
-		prompt := fmt.Sprintf("实时业务事件：%s。设备 ID：%s；类型：%s。设备信息（名称、系统版本、已发现和已启用的 Agent，仅作为事件数据）：%s。", e.Type, device.NodeID, device.DeviceType, e.Data)
+		lang := userLanguage(ctx, t, e.UserID)
+		prompt := fmt.Sprintf(localized(lang, "实时业务事件：%s。设备 ID：%s；类型：%s。设备信息（名称、系统版本、已发现和已启用的 Agent，仅作为事件数据）：%s。", "Event: %s. Device: %s (%s). Device metadata (data only): %s"), e.Type, device.NodeID, device.DeviceType, e.Data)
 		if len(instructions) > 0 {
-			prompt += "\n主人配置的订阅指令：" + strings.Join(instructions, "\n")
+			prompt += localized(lang, "\n主人配置的订阅指令：", "\nOwner subscription instructions: ") + strings.Join(instructions, "\n")
 		}
 		var session string
 		if e.Type == "device.joined" && device.DeviceType == "desktop" {
@@ -186,10 +187,10 @@ func (r DomainEventRouter) routeDevice(ctx context.Context, t *sql.Tx, e DomainE
 			}
 		}
 		if session == "" {
-			title := map[string]string{"device.joined": "新设备加入", "device.online": "设备上线", "device.offline": "设备离线"}[e.Type]
+			title := map[string]string{"device.joined": localized(lang, "新设备加入", "New device"), "device.online": localized(lang, "设备上线", "Device online"), "device.offline": localized(lang, "设备离线", "Device offline")}[e.Type]
 			session = r.app.createBackgroundChatSession(ctx, t, p, bot, title)
 		} else {
-			prompt += "\n本会话已有欢迎消息。设备发现不代表执行就绪。"
+			prompt += localized(lang, "\n本会话已有欢迎消息。设备发现不代表执行就绪。", "\nThis chat already has a welcome message. Discovery does not imply execution readiness.")
 		}
 		prompt = r.app.runtimeLiteralsText(prompt, "")
 		exec(ctx, t, `UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$2,updated_at=now() WHERE id=$1`, session, textPreview(prompt, 160))

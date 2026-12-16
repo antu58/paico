@@ -279,16 +279,16 @@ func (s revisionStore) patch(m *memoryEdit, p memorySavePoint, i input) (string,
 			m.action = "topic_update"
 			// A projected preview can itself contain the old value. Replace the
 			// pointer with neutral metadata, not a stale preview or an archive link.
-			suffix := " (详见 " + topicPath(p.Topic) + ")"
+			suffix := " " + topicReference(m.lang, p.Topic)
 			var lines []string
 			for j, line := range m.idx.lines {
-				if strings.HasSuffix(line, suffix) && slices.Contains(m.idx.personal, j) {
+				if hasTopicReference(line, p.Topic) && slices.Contains(m.idx.personal, j) {
 					continue
 				}
 				lines = append(lines, line)
 			}
 			if next != "" {
-				pointer = datedFact("专题："+p.Topic, m.date) + suffix
+				pointer = datedFact(localized(m.lang, "专题：", "Topic: ")+p.Topic, m.date) + suffix
 			}
 			idx := parsePersonalIndex(strings.Join(lines, "\n"))
 			if pointer != "" {

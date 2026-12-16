@@ -389,7 +389,7 @@ func (a *app) admitWebhook(ctx context.Context, t *sql.Tx, c webhookConfig, head
 	if permission == "auto_dispatch" {
 		a.proposeAdmission(ctx, t, c.UserID, c.BotID, "webhook", task, originWebhook, c.ID, webhookPreview(obj, body, secret))
 		changed(ctx, t, "UPDATE bot_webhook_deliveries SET needs_attention=true WHERE id=$1", task)
-		webhookFinishDelivery(ctx, t, webhookJob{ID: task, WebhookID: c.ID}, "needs_you", "待主人确认", "")
+		webhookFinishDelivery(ctx, t, webhookJob{ID: task, WebhookID: c.ID}, "needs_you", localized(userLanguage(ctx, t, c.UserID), "待主人确认", "Awaiting owner approval"), "")
 	}
 	return webhookAdmission{status: 202, result: protocol.BotWebhookAccepted{TaskID: task, WebhookID: c.ID, SessionID: session, Status: "accepted"}}
 }

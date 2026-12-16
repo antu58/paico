@@ -42,7 +42,7 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 		t.Fatal("later input overtook targeted request")
 	}
 	j, receiver := f.claim()
-	if j.Session != session || j.Collaboration != key || j.ID != message || !strings.Contains(j.Prompt, "跨派派协作来信") || !strings.Contains(j.Prompt, "核对定价") {
+	if j.Session != session || j.Collaboration != key || j.ID != message || !strings.Contains(j.Prompt, "Project collaboration") || !strings.Contains(j.Prompt, "核对定价") {
 		t.Fatal(j.Prompt)
 	}
 	f.tool(receiver, "list_workers", map[string]any{"session_id": session, "worker_id": original}, 200)

@@ -37,6 +37,12 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     m.queue_input->>'client_message_id' AS client_message_id,m.reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.webhook_origin,m.interrupted,m.engine_switch,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 
+func localizedSessionTitle(ctx context.Context, q querier, user, s string) string {
+	if strings.TrimSpace(s) == "" {
+		return localized(userLanguage(ctx, q, user), "新会话", "New chat")
+	}
+	return sessionTitle(s)
+}
 func sessionTitle(s string) string {
 	if s = strings.TrimSpace(s); s == "" {
 		return "新会话"
@@ -58,7 +64,7 @@ func (a *app) createChatSession(ctx context.Context, q querier, p actor, bot, ti
 	key := id()
 	d := a.platformChatDefaults()
 	exec(ctx, q, `INSERT INTO bot_sessions(id,user_id,bot_id,title,chat_engine,chat_model,chat_thinking,activated_at)
-	SELECT $4,$1,$3,$5,$6,$7,$8,CASE WHEN $5='新会话' THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, sessionTitle(title), d.Engine, d.Model, d.Thinking)
+	SELECT $4,$1,$3,$5,$6,$7,$8,CASE WHEN $5 IN ('新会话','New chat') THEN NULL ELSE now() END FROM users WHERE id=$1 AND subject=$2`, p.UserID, p.Subject, bot, key, localizedSessionTitle(ctx, q, p.UserID, title), d.Engine, d.Model, d.Thinking)
 	return key
 }
 
@@ -135,7 +141,9 @@ func parsePlainSessionPatch(i input) plainSessionPatch {
 		require(*patch.Status == "idle" || *patch.Status == "running", 400, "invalid session status")
 	}
 	if patch.Title != nil {
-		*patch.Title = sessionTitle(*patch.Title)
+		if strings.TrimSpace(*patch.Title) != "" {
+			*patch.Title = sessionTitle(*patch.Title)
+		}
 	}
 	return patch
 }
@@ -144,6 +152,9 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
 	patch := parsePlainSessionPatch(readInput(w, r))
+	if patch.Title != nil {
+		*patch.Title = localizedSessionTitle(ctx, a.db, p.UserID, *patch.Title)
+	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		// State patches can repair stale display flags, never terminate or
@@ -310,7 +321,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	must(err)
 	if !succeeded {
 
-		reason := firstConfigured(append(failureReason, "回复失败，请重试")...)
+		reason := systemMessage(userLanguage(ctx, t, p.UserID), firstConfigured(append(failureReason, "回复失败，请重试")...))
 		res, err := t.ExecContext(ctx, `UPDATE session_messages SET status='failed',error=$3 WHERE session_id=$1 AND turn_id=$2 AND status='sending'`, key, turn, reason)
 		must(err)
 		count, err := res.RowsAffected()
@@ -496,11 +507,11 @@ func (a *app) invokePlainChatModel(ctx context.Context, p actor, bot, key, turn,
 			payload["owner_worker_receipt"] = true
 		}
 		if seq > previous && audience == originOwner {
-			notice = "[系统提示：名称或简介已更新。请以本轮资料为准，以第一人称与主人交流。]\n"
+			notice = "[Name or bio updated. Current profile applies. Speak in first person.]\n"
 			profileSeen = seq
 		}
 		if welcome.Valid && !target.HandoffPending && (audience == originOwner || call.origin() == originBusinessEvent && !call.Scheduled && !call.External && !call.Collaboration) {
-			notice += "[此前你在本会话发给主人的欢迎消息，仅作上下文：" + memoryQuoted(welcome.String) + "]\n"
+			notice += "[Prior welcome (context only): " + memoryQuoted(welcome.String) + "]\n"
 		}
 		payload["search_restricted"] = audience != originOwner || !searchOwnerTurn(ctx, t, call)
 		evidence, canSave := ownerMemoryEvidence(ctx, t, call)

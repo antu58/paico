@@ -47,20 +47,20 @@ func retryOccurrence(ctx context.Context, t *sql.Tx, s scheduledTask, claim *tim
 
 func pauseOccurrence(ctx context.Context, t *sql.Tx, s scheduledTask) {
 	exec(ctx, t, `UPDATE scheduled_tasks SET running_at=NULL,enabled=false,status='paused',next_run_at=NULL,last_run_status='failed',
- last_error='请核对原任务后再手动运行',updated_at=now() WHERE user_id=$1 AND id=$2`, s.UserID, s.ID)
+ last_error=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, s.UserID, s.ID, localized(userLanguage(ctx, t, s.UserID), "请核对原任务后再手动运行", "Check the original task before running it again."))
 }
 
 // All task writers call this in changeTask under userLock. retry_claim covers
 // cancellation between claiming an automatic retry and inserting its message.
 func (a *app) cancelScheduledOccurrence(ctx context.Context, t *sql.Tx, p actor, task string) {
 	exec(ctx, t, `UPDATE scheduled_tasks r SET enabled=false,status='paused',next_run_at=NULL,running_at=NULL,
- last_run_status='failed',last_error='本次定时任务已取消',updated_at=now()
+ last_run_status='failed',last_error=$3,updated_at=now()
  WHERE r.user_id=$1 AND r.schedule_kind='once' AND (r.running_at IS NOT NULL OR
  (r.enabled AND r.last_run_status='failed' AND r.consecutive_failures>0))
  AND EXISTS(SELECT FROM session_messages m WHERE m.session_id=r.session_id AND m.role='user'
  AND m.queue_input->'source'->>'kind'='schedule' AND m.queue_input->'source'->>'task_id'=$2
  AND m.queue_input->'source'->>'schedule_id'=r.id AND (m.queue_input->'source'->>'claim'=r.last_run_at::text
- OR m.queue_input->>'retry_claim'=r.running_at::text))`, p.UserID, task)
+ OR m.queue_input->>'retry_claim'=r.running_at::text))`, p.UserID, task, localized(userLanguage(ctx, t, p.UserID), "本次定时任务已取消", "Scheduled run canceled."))
 	var session string
 	err := t.QueryRowContext(ctx, `SELECT s.id FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id AND m.turn_id=s.active_turn_id
  WHERE s.user_id=$1 AND m.role='user' AND m.queue_input->'source'->>'kind'='schedule'

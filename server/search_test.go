@@ -257,7 +257,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		}
 	}
 	if r := q("安全关键词", "messages"); len(r.Messages) != 1 || r.Messages[0].MessageID != secretMessage ||
-		strings.Contains(r.Messages[0].Snippet, "fixture") || !strings.Contains(r.Messages[0].Snippet, "[已脱敏]") {
+		strings.Contains(r.Messages[0].Snippet, "fixture") || !strings.Contains(r.Messages[0].Snippet, "[redacted]") {
 		t.Fatal(r)
 	}
 	if r := q("边界词", "messages"); len(r.Messages) != 1 || len([]rune(r.Messages[0].Snippet)) > searchSnippetLimit {

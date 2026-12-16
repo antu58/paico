@@ -336,7 +336,8 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				exec(ctx, a.db, "DELETE FROM worker_workspace_cleanups c USING agent_nodes n WHERE c.user_id=$1 AND c.worker_id=$2 AND c.remove_workspace=$3 AND (n.user_id,n.id,n.connection_id)=(c.user_id,'cloud',$4)", p.UserID, m.WorkerID, m.RemoveWorkspace, n.generation)
 			}
 		case "worker_progress":
-			summary := map[string]string{"skills": "正在准备任务技能", "launch": "正在启动执行器", "output": "正在生成任务结果"}[m.Status]
+			lang := userLanguage(ctx, a.db, p.UserID)
+			summary := map[string]string{"skills": localized(lang, "正在准备任务技能", "Preparing task skills"), "launch": localized(lang, "正在启动执行器", "Starting execution"), "output": localized(lang, "正在生成任务结果", "Generating results")}[m.Status]
 			if summary != "" && validID.MatchString(m.WorkerID) {
 				exec(ctx, a.db, "UPDATE workers w SET log_summary=$4,updated_at=now() FROM agent_nodes n WHERE (w.user_id,w.node_id,w.id,w.status)=($1,$2,$3,'running') AND (n.user_id,n.id,n.connection_id)=(w.user_id,w.node_id,$5) AND w.log_summary IS DISTINCT FROM $4", p.UserID, nid, m.WorkerID, summary, n.generation)
 			}
@@ -391,8 +392,11 @@ func (a *app) nodeSocket(w http.ResponseWriter, r *http.Request) {
 				status = m.Status
 				summary = protocol.BoundWorkerSummary(m.Log)
 				status, summary = normalizeWorkerResult(status, summary)
-				if m.Type == "result" && m.Status == "failed" {
-					summary = "agent execution failed" // older failure payloads could include diagnostics
+				if status == "failed" {
+					if m.Type == "result" && m.Status == "failed" {
+						summary = "agent execution failed"
+					} // older payloads may contain diagnostics
+					summary = deviceFailure(userLanguage(ctx, a.db, p.UserID), summary)
 				}
 			}
 			var preference nodePreference
@@ -453,7 +457,7 @@ func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, 
 	query := `UPDATE workers SET status='failed',log_summary=$3,updated_at=now()
 		WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running')
         AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND ` + pending + `)`
-	args := []any{user, node, reason}
+	args := []any{user, node, deviceFailure(userLanguage(ctx, t, user), reason)}
 	if missing != nil {
 		query += ` AND id=ANY($4) AND updated_at <= now()-interval '45 seconds'`
 		args = append(args, pq.Array(missing))
@@ -746,7 +750,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				bindTurnDevices(ctx, t, origin.Session, origin.Turn, []string{job.ID})
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 			} else {
-				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview='任务已提交',unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn)
+				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"))
 				exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'", origin.Session, origin.Turn)
 				if origin.Activity != "" {
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed")
@@ -784,7 +788,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		failed := false
 		tx(context.WithoutCancel(ctx), a.db, func(t *sql.Tx) {
 			userLock(context.WithoutCancel(ctx), t, p.UserID)
-			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary='设备连接中断，任务未送达',updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID)
+			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary=$3,updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID, localized(userLanguage(ctx, t, p.UserID), "设备连接中断，任务未送达", "The device disconnected before receiving the task."))
 			must(err)
 			count, err := res.RowsAffected()
 			must(err)
@@ -882,6 +886,26 @@ func (a *app) downloadSkill(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-SHA256", hash)
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(body))
+}
+func deviceFailure(lang, reason string) string {
+	switch reason {
+	case "执行器报告任务失败，未完成交付":
+		return localized(lang, reason, "The device reported that the task failed.")
+	case "DEVICE_SANDBOX_FAILED", "设备执行环境无法启动沙箱，请联系管理员检查运行环境":
+		return localized(lang, "设备执行环境无法启动沙箱，请联系管理员检查运行环境", "Could not start the device sandbox. Contact the administrator.")
+	case "DEVICE_APPROVAL_REQUIRED", "设备执行器无法在非交互模式下完成工具审批":
+		return localized(lang, "设备执行器无法在非交互模式下完成工具审批", "The device cannot approve tool access in non-interactive mode.")
+	case "DEVICE_WRITE_FAILED", "设备未能写入目标文件":
+		return localized(lang, "设备未能写入目标文件", "The device could not write the target file.")
+	}
+	// Do not machine-translate free-form model output.
+	if en, ok := messageEN[reason]; ok {
+		return localized(lang, reason, en)
+	}
+	if zh, ok := messageZH[reason]; ok {
+		return localized(lang, zh, reason)
+	}
+	return reason
 }
 func normalizeWorkerResult(status, summary string) (string, string) {
 	if status == "succeeded" {

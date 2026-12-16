@@ -58,7 +58,8 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 		}
 	}
 	if data.Name == "" {
-		data.Name = strings.TrimSuffix(textPreview(strings.Join(names, " · "), 30), "项目") + "项目组"
+		base := textPreview(strings.Join(names, " · "), 30)
+		data.Name = localized(userLanguage(ctx, t, p.UserID), strings.TrimSuffix(base, "项目")+"项目组", base+" group")
 	}
 	if data.Description == "" && len(descriptions) > 0 {
 		data.Description = strings.Join(descriptions, "；")
@@ -76,7 +77,7 @@ func (a *app) insertGroup(ctx context.Context, t *sql.Tx, p actor, key string, d
 
 func (a *app) groupResult(ctx context.Context, t *sql.Tx, p actor, key, session string, data groupData) string {
 	data = a.insertGroup(ctx, t, p, key, data)
-	content := "已创建项目组：" + data.Name + "。"
+	content := localized(userLanguage(ctx, t, p.UserID), "已创建项目组："+data.Name+"。", "Created project group: "+data.Name+".")
 	exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_group_id,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())", id(), session, content, key)
 	changed(ctx, t, "UPDATE bot_sessions SET last_message_at=now(),last_message_preview=$3,unread_count=unread_count+1,has_unread=true,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, session, content)
 	refreshSessionNeedsYou(ctx, t, p.UserID, session)
@@ -93,8 +94,8 @@ func (a *app) groupBootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		must(t.QueryRowContext(ctx, "SELECT id FROM bots WHERE user_id=$1 AND kind='secretary'", p.UserID).Scan(&bot))
-		session = a.createChatSession(ctx, t, p, bot, firstConfigured(data.Name, "新建项目组"))
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, "创建项目组："+data.Name+" "+data.Description)
+		session = a.createChatSession(ctx, t, p, bot, firstConfigured(data.Name, localized(userLanguage(ctx, t, p.UserID), "新建项目组", "New project group")))
+		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, localized(userLanguage(ctx, t, p.UserID), "创建项目组：", "Create project group: ")+data.Name+" "+data.Description)
 		content = a.groupResult(ctx, t, p, key, session, data)
 		exec(ctx, t, "UPDATE bot_sessions SET title=(SELECT name FROM project_groups WHERE user_id=$1 AND id=$3) WHERE user_id=$1 AND id=$2", p.UserID, session, key)
 	})
@@ -146,7 +147,7 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 	p, ctx, session := who(r), r.Context(), safeID(r.PathValue("id"))
 	i := readInput(w, r)
 	if cancelConfirmation(i) {
-		a.cancelSessionConfirmation(w, r, p, session, "group-bootstrap", "已取消创建项目组。", i)
+		a.cancelSessionConfirmation(w, r, p, session, "group-bootstrap", localized(userLanguage(r.Context(), a.db, p.UserID), "已取消创建项目组。", "Project group creation canceled."), i)
 		return
 	}
 	require(i.yes("confirm"), 400, "explicit confirmation required")
@@ -158,7 +159,7 @@ func (a *app) answerGroup(w http.ResponseWriter, r *http.Request) {
 		lockProposal(ctx, t, p.UserID, session, "group-bootstrap", i, nil)
 		settleDecision(ctx, t, p.UserID, session, i.str("activity_id"), "confirmed")
 		data := parseGroup(i)
-		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user','确认创建项目组',clock_timestamp())", id(), session)
+		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES($1,$2,'user',$3,clock_timestamp())", id(), session, localized(userLanguage(ctx, t, p.UserID), "确认创建项目组", "Confirm project group creation"))
 		content = a.groupResult(ctx, t, p, key, session, data)
 	})
 	jsonOut(w, 201, map[string]any{"session_id": session, "group_id": key, "text": content})

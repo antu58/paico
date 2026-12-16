@@ -52,7 +52,7 @@ func (idx personalIndex) view(inline bool) string {
 		lines = append(lines, line)
 	}
 	if omitted := len(idx.personal) - count; omitted > 0 {
-		lines = append(lines, fmt.Sprintf("（MEMORY.md 中另有 %d 条较早记忆未加载，可用 memory 检索）", omitted))
+		lines = append(lines, fmt.Sprintf("(%d older entries omitted; searchable via memory)", omitted))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -213,11 +213,11 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 		selected[match] = true
 	}
 	var moved, kept []string
-	suffix := " (详见 " + topicPath(topic) + ")"
-	pointerLine := "主题笔记：" + topic + suffix
+	suffix := " " + topicReference(m.lang, topic)
+	pointerLine := localized(m.lang, "主题笔记：", "Topic: ") + topic + suffix
 	hasPointer, hasShort := false, false
 	for _, n := range m.idx.personal {
-		if !selected[n] && strings.HasSuffix(m.idx.lines[n], suffix) {
+		if !selected[n] && hasTopicReference(m.idx.lines[n], topic) {
 			hasPointer = true
 			hasShort = hasShort || factText(m.idx.lines[n]) == pointerLine
 		}
@@ -244,7 +244,7 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 		index = parsePersonalIndex(index).prepend(datedFact(pointerLine, m.date))
 	}
 	m.index(index)
-	m.summary = fmt.Sprintf("降级 %d 条到 %s", len(moved), topicPath(topic))
+	m.summary = fmt.Sprintf(localized(m.lang, "降级 %d 条到 %s", "Moved %d entries to %s"), len(moved), topicPath(topic))
 	return map[string]any{"demoted": len(moved), "topic": topic}
 }
 
@@ -253,7 +253,7 @@ func (m *memoryEdit) demote(facts []string, topic string, keepPointer bool) map[
 func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore) string {
 	notes := memoryTopicFiles(dir)
 	var b strings.Builder
-	b.WriteString("已有主题（最近更新）：\n")
+	b.WriteString("Recent topics:\n")
 	shown, total := 0, 0
 	for _, note := range notes {
 		if reservedMemoryTopic(note.Topic) {
@@ -271,7 +271,7 @@ func (a *app) upkeepTopicContext(dir *os.Root, store revisionStore) string {
 		shown++
 	}
 	if total > shown {
-		fmt.Fprintf(&b, "另有 %d 篇主题未列出，可按需查询。\n", total-shown)
+		fmt.Fprintf(&b, "%d other topics available.\n", total-shown)
 	}
 	return b.String()
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
 	"github.com/antu58/paico/server/internal/connector"
+	"github.com/antu58/paico/server/internal/region"
 	"github.com/lib/pq"
 )
 
@@ -166,6 +167,9 @@ func require(ok bool, status int, msg string) {
 	}
 }
 func jsonOut(w http.ResponseWriter, status int, v any) {
+	if status >= 400 && w.Header().Get("Content-Language") != "" {
+		localizeFailure(w, status, v)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -173,6 +177,7 @@ func jsonOut(w http.ResponseWriter, status int, v any) {
 }
 func recoverHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Language", region.Negotiate(r.Header.Values("Accept-Language"), ""))
 		defer func() {
 			if v := recover(); v != nil {
 				switch e := v.(type) {
@@ -189,11 +194,7 @@ func recoverHTTP(next http.Handler) http.Handler {
 				case versionConflict:
 					jsonOut(w, 409, map[string]any{"code": "VERSION_CONFLICT", "error": "stale " + e.field, e.field: e.current, "current_" + e.field: e.current})
 				case apiError:
-					body := map[string]string{"error": e.message}
-					if code, _, ok := strings.Cut(e.message, ":"); ok && regexp.MustCompile("^[A-Z][A-Z0-9_]+$").MatchString(code) {
-						body["code"] = code
-					}
-					jsonOut(w, e.status, body)
+					jsonOut(w, e.status, map[string]string{"error": e.message})
 				case *pq.Error:
 					if strings.HasPrefix(string(e.Code), "23") {
 						jsonOut(w, 409, map[string]string{"error": "conflicting or missing relationship"})
@@ -403,6 +404,11 @@ func migrate(db *sql.DB) error {
 	return t.Commit()
 }
 func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Header) string {
+	user, _ := a.account(ctx, sub, firstRequest...)
+	return user
+}
+func (a *app) account(ctx context.Context, sub string, firstRequest ...http.Header) (string, string) {
+	var preferred string
 	// New cloud computers inherit the same committed platform snapshot as
 	// existing users, even during a concurrent administrator change.
 	a.cloudAgentSyncMu.RLock()
@@ -412,7 +418,7 @@ func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Hea
 	tx(ctx, a.db, func(t *sql.Tx) {
 		exec(ctx, t, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", sub)
 		var active bool
-		err := t.QueryRowContext(ctx, "SELECT id,deleted_at IS NULL FROM users WHERE subject=$1", sub).Scan(&user, &active)
+		err := t.QueryRowContext(ctx, `SELECT u.id,u.deleted_at IS NULL,coalesce(p.preferred_locale,'') FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.subject=$1`, sub).Scan(&user, &active, &preferred)
 		if err == sql.ErrNoRows {
 			created = true
 			user = id()
@@ -438,14 +444,15 @@ func (a *app) initUser(ctx context.Context, sub string, firstRequest ...http.Hea
 		session := a.createChatSession(ctx, t, actor{UserID: user, Subject: sub}, rootID, title)
 		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',$3)", welcomeMessageID(user), session, message)
 		exec(ctx, t, "UPDATE bot_sessions SET unread_count=1,has_unread=true,last_message_preview=$2 WHERE id=$1", session, textPreview(message, 160))
-		a.initBuiltin(ctx, t, user)
+		lang := region.Negotiate(headers.Values("Accept-Language"), "")
+		a.initBuiltin(context.WithValue(ctx, languageKey{}, lang), t, user)
 		a.checkStorage(ctx, t, user, botFileBytes(profile.name, profile.persona, "", profile.summary), true)
 		a.ensureBotFiles(user, rootID, profile.name, profile.persona, "", profile.summary)
 	})
 	if created {
 		a.reportBotFiles(ctx, user)
 	}
-	return user
+	return user, preferred
 }
 func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -461,8 +468,11 @@ func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 		subject := h("X-User-Subject")
 		expires, err := time.Parse(time.RFC3339Nano, h("X-User-Token-Expires-At"))
 		require(subject != "" && h("X-Gateway-Issuer") == a.issuer && err == nil && expires.After(time.Now()), 401, "invalid or expired user")
-		user := a.initUser(r.Context(), subject, r.Header)
-		handler(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, actor{subject, user, expires})))
+		user, preferred := a.account(r.Context(), subject, r.Header)
+		lang := region.Negotiate(r.Header.Values("Accept-Language"), preferred)
+		w.Header().Set("Content-Language", lang)
+		ctx := context.WithValue(r.Context(), languageKey{}, lang)
+		handler(w, r.WithContext(context.WithValue(ctx, contextKey{}, actor{subject, user, expires})))
 	}
 }
 func who(r *http.Request) actor { return r.Context().Value(contextKey{}).(actor) }
@@ -515,6 +525,7 @@ func (a *app) routes() []route {
 	add("PATCH", base+"/account/upload-target", "updateUploadTarget", a.updateUploadTarget)
 	add("POST", base+"/cloud/uploads", "uploadCloudFile", a.uploadCloudFile)
 	add("GET", base+"/me/profile", "getUserProfile", a.getUserProfile)
+	add("PATCH", base+"/me/profile", "updateUserProfile", a.updateUserProfile)
 	add("PUT", base+"/me/avatar", "putUserAvatar", a.putUserAvatar)
 	add("DELETE", base+"/me/avatar", "deleteUserAvatar", a.deleteUserAvatar)
 	add("GET", base+"/users/{userId}/avatar/{sha256}", "readUserAvatar", a.userAvatarContent)
@@ -757,7 +768,10 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	if _, err = t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false;"); err != nil {
 		return err
 	}
-	rows, err := t.QueryContext(ctx, "UPDATE workers SET status='failed',log_summary='server restarted',updated_at=now() WHERE status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING user_id,id")
+	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
+ log_summary=CASE WHEN `+recoveryChinese+` THEN '服务重启，任务中断' ELSE 'Task interrupted by a service restart.' END
+ FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+ WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, recoveryLocale())
 	if err != nil {
 		return err
 	}
@@ -781,6 +795,9 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 }
 
 func main() {
+	if err := region.Validate(); err != nil {
+		log.Fatal(err)
+	}
 	runtimeURL, runtimeSecret := botRuntimeConfig()
 	a := &app{root: env("BOT_WORKSPACES_DIR", env("WORKSPACE_ROOT", "/data/bot-workspaces")), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), runtimeURL: runtimeURL, runtimeSecret: runtimeSecret, nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
 	if len(os.Args) > 1 && os.Args[1] == "contract" {

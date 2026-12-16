@@ -401,6 +401,8 @@ func (a *app) userCloudAPI(w http.ResponseWriter, r *http.Request) {
 	require(validID.MatchString(s.ID) && slices.Contains(cloudExternalEngines, s.Engine) && slices.Contains([]string{"pending", "completed", "failed", "expired", "canceled"}, s.Status), 503, cliUnavailable)
 	if s.Status != "pending" {
 		s.Flow, s.URL, s.Code, s.Instructions = "", "", "", nil
+	} else if s.Instructions != nil {
+		s.Instructions.ZH = localized(userLanguage(ctx, a.db, user), s.Instructions.ZH, s.Instructions.EN)
 	}
 	if s.Status == "canceled" || strings.HasSuffix(path, "/cancel") {
 		a.workspaceCLI.invalidate(user)

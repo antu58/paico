@@ -218,7 +218,7 @@ func TestMemoryPublicationAndMissingPointer(t *testing.T) {
 			}
 			must(writeMemoryFile(root, c.name, c.next))
 			index := parsePersonalIndex(loadMemoryFile(root, "MEMORY.md", 0).body)
-			if strings.Contains(projectHotMemory(root, index), "主题暂不可用") {
+			if strings.Contains(projectHotMemory(root, index), "topic unavailable") {
 				t.Fatal("dangling pointer after", c.name)
 			}
 		}
@@ -230,7 +230,7 @@ func TestMemoryPublicationAndMissingPointer(t *testing.T) {
 	m = memoryEdit{core: core, idx: parsePersonalIndex(core.body), topics: dir, date: "2026-12-12", safeArchiveText: func(s string) string { return s }}
 	m.forget("", "", "notes", "archive", false)
 	publish("memory/archive-2026-12.md", "MEMORY.md", "memory/notes.md")
-	if !strings.Contains(projectHotMemory(root, m.idx), "主题暂不可用") {
+	if !strings.Contains(projectHotMemory(root, m.idx), "topic unavailable") {
 		t.Fatal("missing topic not detected")
 	}
 }

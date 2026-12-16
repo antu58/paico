@@ -116,7 +116,7 @@ func prepareMemorySync(ctx context.Context, q querier, c callContext, generation
 // interrupted import or a missing topic cannot invalidate the whole index.
 func projectHotMemory(root *os.Root, idx personalIndex) string {
 	view := idx.hotView()
-	if !strings.Contains(view, "(详见 memory/") {
+	if !strings.Contains(view, " memory/") {
 		return view
 	}
 	lines := strings.Split(view, "\n")
@@ -129,14 +129,14 @@ func projectHotMemory(root *os.Root, idx personalIndex) string {
 		if ref == "" {
 			continue
 		}
-		name := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(ref), "(详见 memory/"), ")")
+		name := memoryTopicPointer.FindStringSubmatch(ref)[1]
 		if dir != nil {
 			info, err := dir.Lstat(name)
 			if err == nil && info.Mode().IsRegular() {
 				continue
 			}
 		}
-		lines[n] = strings.TrimSuffix(line, ref) + "（主题暂不可用）"
+		lines[n] = strings.TrimSuffix(line, ref) + " (topic unavailable)"
 	}
 	return strings.Join(lines, "\n")
 }
