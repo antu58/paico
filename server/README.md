@@ -2,7 +2,7 @@
 
 ## 认证与部署
 
-Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员通过运维台「用户管理」或 `python3 deploy/local/register_user.py <email> [--name "..."]` 预开通邮箱；已开通用户收码登录，未知邮箱的验证码请求仅通用受理且不投递。开户脚本使用本机 Mailpit 和引导管理员，不输出令牌或验证码。请求持 `Authorization: Bearer <access_token>`（scope `skiff.access`）；Gateway 向 Go 透传真正的用户身份。首次访问 `GET /api/me` 返回 `{"subject":"usr_…","user_id":"32位十六进制ID","cloud_storage":{"bot_used_bytes":…,"worker_used_bytes":…,"used_bytes":…,"free_bytes":…,"quota_bytes":…}}`，事务内初始化默认派派、云电脑、系统技能与设备加入订阅（推荐技能不自动复制到个人库）。建档按首次认证请求的 `Accept-Language` 选择名称、简介与自我认知：中文为「艾拉 / 云电脑 / 默认」，其他语言为「Ella / Cloud Computer / Default」，无语言头时沿用中文。新账号同时收到一条艾拉的未读欢迎会话：按 `X-Skiff-Client`（desktop、ios、android、web，缺省或无效按 web）提示其他设备如何配合，并邀请主人选择是否引导。客户端来源仅用于文案。再次登录不重写资料，已关闭或删除的欢迎会话也不会重建。每位用户独立。HTTP 200/201/202 为 JSON，204 无正文；错误 `{"error":"…","code":"…"}`（业务保护/就绪错误包含 code；其他错误仅 error）。401 未登录、403 无权限、404 不存在、409 冲突、413 云空间不足、400 参数无效、503 模型或服务不可用。
+Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `IDENTITY_AUTO_REGISTRATION_ENABLED=false`，管理员通过运维台「用户管理」或 `python3 deploy/local/register_user.py <email> [--name "..."]` 预开通邮箱；已开通用户收码登录，未知邮箱的验证码请求仅通用受理且不投递。开户脚本使用本机 Mailpit 和引导管理员，不输出令牌或验证码。请求持 `Authorization: Bearer <access_token>`（scope `skiff.access`）；Gateway 向 Go 透传真正的用户身份。首次访问 `GET /api/me` 返回 `{"subject":"usr_…","user_id":"32位十六进制ID","cloud_storage":{"bot_used_bytes":…,"worker_used_bytes":…,"used_bytes":…,"free_bytes":…,"quota_bytes":…}}`，事务内初始化默认派派、云电脑、系统技能与设备加入订阅（推荐技能不自动复制到个人库）。建档按首次认证请求的 `Accept-Language` 选择名称、简介与自我认知：中文为「艾拉 / 云电脑 / 默认」，其他语言为「Ella / Cloud Computer / Default」，无有效语言头时采用部署默认语言。新账号同时收到一条艾拉的未读欢迎会话：按 `X-Skiff-Client`（desktop、ios、android、web，缺省或无效按 web）提示其他设备如何配合，并邀请主人选择是否引导。客户端来源仅用于文案。再次登录不重写资料，已关闭或删除的欢迎会话也不会重建。每位用户独立。HTTP 200/201/202 为 JSON，204 无正文；错误返回 `code`、本地化 `message` 和兼容 `error`，没有业务码时使用 `HTTP_<状态码>`。401 未登录、403 无权限、404 不存在、409 冲突、413 云空间不足、400 参数无效、503 模型或服务不可用。
 
 除 `/api/me`、内部工具与 WebSocket 外，以下 REST 路径统一前缀 **`/api/v1`**。资源 ID 为服务端生成 32 位十六进制，设备 ID 为设备声明的 1–64 位字母数字、下划线或横线，云节点固定 `cloud`。列表默认 JSON 数组，明确标明 `{items:[…]}` 的例外。PATCH 只更新提供字段；可空关联用 JSON null。完整操作列表可执行 `go run ./server contract` 获取 Gateway 合同。
 
@@ -62,7 +62,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | Core 记忆接口 | 契约 |
 | --- | --- |
 | `save_memory` | 主人直发轮次提交记忆要点：`note` 必填，首页事实最多 400 个 Unicode 码点，专题每篇最多 64 KiB；`action` 为 `remember`（默认）、`update` 或 `forget`；`topic` 可选主题 slug，`old_text` 在专题内精确替换。同步返回 `{saved,async:false,queued:false,save_id,status,topic,count,summary,id?,rev?}`，重放相同写入返回原 ID 与 `noop`，不重复变更。 |
-| `remember_fact` | `fact` 必填。保留传入的有效日期，缺省按 UTC+8 当日将单行事实置顶，忽略日期、空白及英文大小写去重，无变化返回 `deduplicated:true`。可用 `topic,detail` 追加日期小节，后台 `replace_topic:true` 仅适用于原稿不超过 400 字节且未锁定的短主题，覆盖前写入月度归档。新主题省略正文时使用事实本身。索引自动关联主题。 |
+| `remember_fact` | `fact` 必填。保留传入的有效日期，缺省按个人时区（回退部署时区）当日将单行事实置顶，忽略日期、空白及英文大小写去重，无变化返回 `deduplicated:true`。可用 `topic,detail` 追加日期小节，后台 `replace_topic:true` 仅适用于原稿不超过 400 字节且未锁定的短主题，覆盖前写入月度归档。新主题省略正文时使用事实本身。索引自动关联主题。 |
 | `demote_fact` | `fact` 或非空 `facts` 数组精确匹配个人原行或去日期文本，批量无损移入 `topic`，保留原日期；任一行无匹配或不唯一则整批不改。目标不能是 `archive` 或 `archive-*`。无现有指针时自动添加；`keep_pointer:true` 可保留一条简短指针。 |
 | `forget_fact` | `fact` 精确匹配整行或完整去日期文本，子串只用于多条候选提示。`matched:0` 表示未命中，多条返回 `matched,candidates` 等待选择。后台整理退役与 `replacement` 更正写入冷归档；与主人主动 `save_memory` 撤回分开。传 `topic` 和 `delete_topic:true` 或 `archive_to:"archive"` 退役主题（均留档），并移除或改写相关索引指针。归档卷只读。 |
 | `list_memory_topics` | 按更新时间倒序返回 `topics`，`offset` 分页，归档除外。 |
@@ -70,7 +70,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | `read_memory_index` | 默认返回 `MEMORY.md` 热索引和专题目录；`scope=all_current` 或 `query` 按 `offset` 查询全部有效条目，每页 20 项；受当前轮次的私人记忆权限约束 |
 | `read_memory_topic` | `topic` 单独使用返回小节目录；`query` 返回命中摘录，`section_id` 取单节。每页最多 12 节，按 `next_offset` 续查，快照与版本不一致返回 409。 |
 
-`MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目可按需检索，受管区内联上限 8 KiB。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按 UTC+8 当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧卷和新卷都不参与常规检索或读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
+`MEMORY.md` 个人区按新到旧加载，最多 150 条、24 KiB；更早条目可按需检索，受管区内联上限 8 KiB。每条新增事实最多 400 个 Unicode 码点。主题名匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`，不限篇数、每篇最多 64 KiB。按个人时区（回退部署时区）当前月写入 `memory/archive-YYYY-MM.md`，满卷续写 `-2.md`、`-3.md`；旧卷和新卷都不参与常规检索或读取。配额不足返回 HTTP 413 和 `CLOUD_STORAGE_QUOTA_EXCEEDED`。公测期个人记忆保留正常工程绝对路径、接口路径和技术约定原文，按需保存脱敏凭据字段、密钥与令牌；拒绝 NUL、平台受管标记、当前轮次回调凭据、服务端运行密钥和私有根目录，写入、摘录及摘要脱敏已知运行时值与配置中的确切服务凭据值。禁止主动保存真实凭据。设备用途短备注、账户检索及外部渠道各自执行独立的凭据保护契约。原子文件替换与派派用量上报、增量摘要和工作台事件由同一写入流程协调。
 
 主人工作台直发可读写个人记忆。主人来源的设备结果、内部协作和有效定时执行可核实索引、阅读专题并用 `memory(op=add)` 追加事实。Core 复核账号、派派、活跃会话、队列或定时认领；设备发起原话用来核实保存条件，不要求存在额外的派发回单。失败或取消默认返回 `rejected`、`reason:"insufficient_evidence"`。仅失败且原派发指令单独明确允许记录故障教训时例外；授权在设备活动创建时固定，保存时再次核对原文；重试短句、后续发言或设备输出不算授权。授权限于完整肯定句（如“请记录失败教训。”或“Save failure lessons”），否定或附加条件不授予例外。
 
@@ -91,7 +91,9 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | 配置 | 默认值 | 含义 |
 | --- | --- | --- |
 | `MEMORY_UPKEEP_ENABLED` | true | 全局后台整理开关。 |
-| `MEMORY_UPKEEP_TIMEZONE` | Asia/Shanghai | 每日复盘时区。 |
+| `PAICO_DEFAULT_LOCALE` | zh-CN | 部署默认 BCP-47 语言；中文用简体，其他语言用英文。Core 与通知服务保持一致。 |
+| `PAICO_DEFAULT_TIMEZONE` | Asia/Shanghai | 部署默认 IANA 时区。美区示例：`en-US` 和 `America/Los_Angeles`。两项独立设置，非法值阻止启动。 |
+| `MEMORY_UPKEEP_TIMEZONE` | Asia/Shanghai | 兼容旧配置，仅在未提供新时区变量时作为默认时区。 |
 | `MEMORY_UPKEEP_HOUR` | 3 | 当地时间复盘小时（0–23）。 |
 | `MEMORY_UPKEEP_CHECK_INTERVAL` | 15m | 后台巡检周期；未设置时读取 `MEMORY_UPKEEP_INTERVAL` 的显式值。 |
 | `MEMORY_UPKEEP_COOLDOWN` | 6h | 模型失败退避与容量压力提前整理的冷却期。 |
@@ -148,6 +150,10 @@ Agy 探测目录以家族 ID、干净显示名与独立思考档位呈现。Core
 静默切换随会话状态提交产生既有 `session.updated`；不写入 `role=system` / `engine_switch` 分割线消息。既有历史系统消息仍可读取，四端按现有 SSE 工作台增量替换会话，不需要轮询。四端派派信息和输入区分别保留派派资料及对话操作，隐藏派派模型设置、输入框模型标识及历史系统分割线；设备执行设置独立保留。
 
 ## 定时任务与业务事件订阅
+
+用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入固定双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。旧版推送服务不支持按设备选择。
+
+新建任务按显式 `timezone`、个人偏好、部署默认依次选用时区，已保存任务不随偏好变化。夜间整理按个人时区或部署时区计算。
 
 定时规则 `schedules.*` 维持原有主人授权、周期、配额、失败熔断和重叠防护。同派派在有效工作台会话创建的任务直接绑定当前 `scheduled_tasks.session_id`，跨派派或无来源保持空值；第一次执行或原会话删除后创建执行派派的新会话并持久绑定。绑定会话忙或有待处理消息/确认时保留待执行请求，不占全局并发槽；认领后的竞争也会短暂退回队列，空闲后在原会话执行。
 
@@ -326,7 +332,8 @@ Core 按登录用户托管个人资料，不改动 Identity 账号资料以及�
 
 | 接口 | 契约 |
 | --- | --- |
-| `GET /api/v1/me/profile` | `{user_id,avatar_url,avatar_sha256,avatar_updated_at}`，没有自定义头像时后三项为 null。 |
+| `GET /api/v1/me/profile` | 返回 `user_id`、`avatar_url`、`avatar_sha256`、`avatar_updated_at`、`preferred_locale`、`preferred_timezone`、`default_locale`、`default_timezone`，无头像或偏好时对应字段为 null。 |
+| `PATCH /api/v1/me/profile` | 本人更新 `preferred_locale`（BCP-47）、`preferred_timezone`（IANA），省略保留、null 清除。通过 `profile.updated` 同步。请求语言按有效 `Accept-Language`、个人偏好、部署默认依次选择；离线决策推送优先采用个人偏好；未指定时按推送设备登记语言选择，设备缺失语言则使用部署默认。 |
 | `PUT /api/v1/me/avatar` | 单个 multipart `file` 或二进制 PNG/JPEG/WebP，原图 ≤2 MiB，宽高分别 ≤4096、≤16777216 像素；中心正方形裁切、最大 256×256，不放大，重新编码 PNG（≤512 KiB），剥离所有元数据。非法图像 400，超大请求 413；同规范化内容幂等返回当前 profile（200）。 |
 | `DELETE /api/v1/me/avatar` | 清空头像并返还 profile（200）；重复清空幂等；客户端恢复文字头像。 |
 | `GET/HEAD /api/v1/users/{userId}/avatar/{sha256}` | 只接受本人当前 64 位小写 SHA-256 指纹；其他用户、旧指纹、无头像返回 404。鉴权及当前指纹校验后读取 Core 代理；`Cache-Control: private, max-age=31536000, immutable`、`Vary: Authorization`、带引号 ETag、`If-None-Match` 匹配 304、`nosniff`、`Content-Security-Policy: sandbox`。HEAD 无正文。 |
