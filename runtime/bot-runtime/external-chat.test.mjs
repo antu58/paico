@@ -103,7 +103,6 @@ const emit=text=>{
       const cfg=JSON.parse(fs.readFileSync(path.join(home,".gemini/config/mcp_config.json"),"utf8")).mcpServers.skiff;
       assert.equal(cfg.disabled,false);mcpURL=cfg.serverUrl;mcpToken=cfg.headers.Authorization.slice(7);
       assert.ok(!args.includes("--dangerously-skip-permissions"));
-      if(upkeep){const rules=JSON.parse(args[args.indexOf("--settings")+1]);assert.deepEqual(rules.permissions.allow,["mcp(skiff/find_actions)","mcp(skiff/use_action)"]);assert.ok(rules.permissions.deny.includes("command(*)"))}
     }else if(engine==="codex"){
       mcpURL=JSON.parse(args.find(v=>v.startsWith("mcp_servers.skiff.url=")).split("=").slice(1).join("="));
       assert.ok(args.includes('mcp_servers.skiff.bearer_token_env_var="SKIFF_MCP_TOKEN"'));mcpToken=process.env.SKIFF_MCP_TOKEN;
@@ -134,17 +133,20 @@ const emit=text=>{
     }else if(engine==="agy"){
       const rules=JSON.parse(args[args.indexOf("--settings")+1]);
       assert.equal(rules.toolPermission,"request-review");
-      assert.deepEqual(rules.permissions.allow,names.map(name=>"mcp(skiff/"+name+")"));
+      if(upkeep)assert.deepEqual(names,["find_actions","use_action"]);
+      const deny=["command(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)"];
+      assert.deepEqual(rules.permissions.deny,upkeep?[...deny,"read_file(*)"]:deny);
       const dirs=args.flatMap((arg,i)=>arg==="--add-dir"?[args[i+1]]:[]);
       const file=prompt.match(/Read-only skill [^\\n]+: ([^\\n]+)/)?.[1];
-      assert.deepEqual(dirs,file&&!upkeep?[cwd,path.dirname(file)]:[cwd]);
+      const skills=file&&!upkeep?[path.dirname(file)]:[];
+      assert.deepEqual(dirs,[cwd,...skills]);
+      assert.deepEqual(rules.permissions.allow,[...names.map(name=>"mcp(skiff/"+name+")"),...skills.map(dir=>"read_file("+dir+")")]);
       if(file){
         assert.equal(path.basename(path.dirname(file)),"1");
         const reference=path.join(path.dirname(file),"refs","guide.md");
         assert.equal(fs.readFileSync(reference,"utf8"),"guide");
         assert.throws(()=>fs.writeFileSync(reference,"changed"));
       }
-      if(upkeep)assert.deepEqual(rules.permissions.deny,["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"]);
     }else if(engine==="zcode"){
       const rules=JSON.parse(fs.readFileSync(path.join(home,".zcode/cli/config.json"),"utf8")).permission;
       assert.deepEqual(rules.allowedTools,names.map(name=>"mcp__skiff__"+name));

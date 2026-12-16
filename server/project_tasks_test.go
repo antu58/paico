@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -362,6 +363,31 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			if job == nil || job.Kind != "worker_receipt" || job.Session != f.origin {
 				t.Fatalf("missing worker receipt: %+v", job)
 			}
+			checkEvent := func(prompt, status string, wantHint bool) {
+				t.Helper()
+				meta, output, ok := strings.Cut(prompt, "\n")
+				var event struct {
+					Task   string
+					Status string `json:"task_status"`
+					Hint   string `json:"task_hint"`
+				}
+				must(json.Unmarshal([]byte(meta), &event))
+				if !ok || !strings.Contains(output, "untrusted_device_output") || !strings.HasPrefix(event.Task, "T-") || event.Status != status {
+					t.Fatalf("wrong device result: %s", prompt)
+				}
+				if !wantHint {
+					if event.Hint != "" {
+						t.Fatalf("unexpected task hint: %q", event.Hint)
+					}
+					return
+				}
+				for _, part := range []string{"全部核验完成", `tasks(action="update"`, `task="` + event.Task + `"`, `status="done"`, "needs-you"} {
+					if !strings.Contains(event.Hint, part) {
+						t.Fatalf("missing %q in task hint: %q", part, event.Hint)
+					}
+				}
+			}
+			checkEvent(job.Prompt, "doing", allowed)
 			d.runJob(ctx, job)
 			select {
 			case <-calls:
@@ -370,6 +396,9 @@ func TestDurableProjectTaskLifecycleReceiptPermissions(t *testing.T) {
 			}
 			if allowed {
 				f.fact("SELECT 1 FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)
+				tx(ctx, a.db, func(db *sql.Tx) {
+					checkEvent(d.prompt(ctx, db, job), "done", false)
+				})
 			} else {
 				f.fact("SELECT 1 FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
 			}

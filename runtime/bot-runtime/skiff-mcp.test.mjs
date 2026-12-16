@@ -100,6 +100,9 @@ test("all registered actions are discoverable with one grant and closed input, w
   }
   for(const [q,action] of [["个人记忆索引","memory.index"],["save memory","memory.save"],["取消活动","activities.cancel"],["设备配置","devices.set_defaults"],["项目笔记","projects.update"],["挂载技能","skills.mount"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
+  const save=grant=>findActions(grant,"memory.save").actions[0].inputSchema.properties.save_action;
+  assert.match(save(complete).description,/update.*note.*合并后的完整条目.*保留未改规则/);
+  assert.deepEqual(save({...complete,continuation:true}),{type:"string",enum:["remember"]});
   assert.deepEqual(findActions({allowed_tools:["lookup_nodes"]},"无匹配"),{domains:["devices"]});
   for(const allowed_tools of [undefined,"lookup_nodes",[null],[]])assert.deepEqual(allowedTools({allowed_tools}),[]);
   const readonly={allowed_tools:["list_project_tasks"]};

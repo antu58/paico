@@ -585,8 +585,14 @@ export async function externalChat(body,control,ctx){
       await writeConfig(join(home,".gemini/settings.json"),settings);
     }else if(engine==="agy"){
       await writeConfig(join(home,".gemini/config/mcp_config.json"),{mcpServers:{skiff:{disabled:false,serverUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}});
-      const permissions={allow:mcpToolNames.map(name=>"mcp(skiff/"+name+")")};
-      if(upkeep)permissions.deny=["command(*)","read_url(*)","execute_url(*)","download_url(*)","write_file(*)","read_file(*)"];
+      // In print mode a review can end the turn; an explicit deny returns a tool error instead.
+      const permissions={
+        allow:mcpToolNames.map(name=>"mcp(skiff/"+name+")"),
+        deny:["command(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)"]
+      };
+      // A blanket read deny would also block the workspace and verified skill versions.
+      if(upkeep)permissions.deny.push("read_file(*)");
+      else permissions.allow.push(...mounted.map(dir=>"read_file("+dir+")"));
       args.splice(args.length-1,0,"--disable-slash-commands","--settings",JSON.stringify({agentMode:"",toolPermission:"request-review",permissions}));
     }else if(engine==="codex"){
       if(interactive){

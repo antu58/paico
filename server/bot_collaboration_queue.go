@@ -196,10 +196,12 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *collaborationJob) string {
 	if j.Kind == "worker_receipt" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.status AS task_status,w.id AS activity,
-   coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status
+   coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,
+   CASE WHEN w.root_origin=$5 AND i.bot_id=w.bot_id AND i.status IN `+taskActive+` THEN format($6::text,i.code) END AS task_hint
    FROM workers w LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-   WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
+   WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot, originOwner,
+			`任务目标全部核验完成后，用 tasks(action="update", task="%s", status="done") 结项；仍受阻则标 needs-you。`)
 		return string(meta) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(j.Body)}))
 	}
 	header := one(ctx, t, `SELECT c.id,c.kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,p.code AS project_code,c.task_id,c.expect_reply
