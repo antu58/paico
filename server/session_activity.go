@@ -40,9 +40,9 @@ func (a *app) consumeObservedWorkers(ctx context.Context, call callContext, ids 
 }
 
 // Called under the user lock, before stopping the model so its normal
-// turn-only retry path cannot recreate a request. Do not recursively cancel
-// another session: relinquish outgoing reply subscriptions instead.
-func stopSessionWork(ctx context.Context, t *sql.Tx, p actor, session string) ([]string, int) {
+// turn-only retry path cannot recreate a request. Cancel only owned branches, leaving unrelated
+// turns and workers in a shared target session intact.
+func stopSessionWork(ctx context.Context, t *sql.Tx, p actor, session string, stops *collaborationStops) ([]string, int) {
 	user := p.UserID
 	var jobs []struct{ ID, Node, Path, Decision string }
 	must(json.Unmarshal(many(ctx, t, `SELECT id,node_id AS node,local_path AS path,coalesce(pending_question_id,'') AS decision
@@ -72,8 +72,7 @@ func stopSessionWork(ctx context.Context, t *sql.Tx, p actor, session string) ([
 			exec(ctx, t, `UPDATE bot_collaborations SET status='canceled',fallback_summary=NULL,completed_at=now(),updated_at=now() WHERE user_id=$1 AND id=$2`, user, order.ID)
 			syncCollaboration(ctx, t, user, order.ID, orderCanceled)
 		} else {
-			exec(ctx, t, `UPDATE bot_collaborations SET expect_reply=false,updated_at=now() WHERE user_id=$1 AND id=$2`, user, order.ID)
-			syncCollaboration(ctx, t, user, order.ID, orderChange)
+			stops.cancelTree(ctx, t, p, order.ID)
 		}
 	}
 	refreshSessionNeedsYou(ctx, t, user, session)

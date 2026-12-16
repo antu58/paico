@@ -216,6 +216,9 @@ extension PreviewRepository {
                 _ = beginPreviewTurn(state, sessionID: id, messageID: message.id)
             }
         }
+        if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-activities") {
+            seedActivityControls(state)
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-sidebar-b2-sparse") {
             let t = state.preferences.text
             state.workspace.bots = Array(state.workspace.bots.prefix(3))
@@ -620,6 +623,49 @@ extension PreviewRepository {
         state.conversations.upsert(disableSession)
         state.conversations.upsert(expiredSession)
     }
+
+    #if DEBUG
+    private func seedActivityControls(_ state: AppState) {
+        guard let bot = state.workspace.bots.first else { return }
+        state.conversations = []
+        seedPreviewWorkerDecisions(state)
+        for (scene, title) in [("reply","周报要点"), ("device","整理发布资料"), ("collab","复核发布说明"), ("multi","准备本周发布")] {
+            let id = "controls-" + scene
+            var chat = Conversation(id: id, botID: bot.id, title: title, status: "running", lastMessageAt: Conversation.now())
+            var request = ChatMessage(id: "ask-" + scene, user: true, content: scene == "reply" ? "帮我梳理一下本周的工作重点。" : "请帮我" + title + "。")
+            let reply = scene == "reply" || scene == "multi"
+            if reply { request.turn_id = id; chat.active_turn_id = id }
+            chat.messages = [request]
+            if scene == "reply" {
+                var queued = ChatMessage(id: "next", user: true, content: "再加上下一周的安排。")
+                queued.status = "queued"
+                chat.messages.append(queued)
+            }
+            if scene == "device" || scene == "multi" {
+                let worker = SessionWorker(id: "work-" + id, status: "running", summary: "正在生成任务结果")
+                var card = ChatMessage(id: worker.id, user: false, content: "")
+                card.workers = [worker]
+                chat.messages.append(card)
+                chat.workers = [worker]
+                state.workspace.workers.append(.init(id: worker.id, bot_id: bot.id, task: "整理发布资料", status: "running",
+                    node_id: "preview-mac", engine: "codex", log_summary: "正在生成任务结果", session_id: id))
+            }
+            if scene == "collab" || scene == "multi" {
+                let order = BotCollaboration(id: "order-" + id, kind: "delegate", from_bot_id: bot.id, to_bot_id: "preview-manager",
+                    origin_session_id: id, target_session_id: "target-" + id, title: "复核发布说明", status: "running",
+                    progress_note: "正在核对更新清单")
+                state.workspace.collaborations.append(order)
+                var card = ChatMessage(id: order.id, user: false, content: "")
+                card.question_card = .init(kind: "bot-collaboration", title: "", name: "", description: "", fields: [], selections: nil)
+                card.question_card?.collaboration = order
+                chat.messages.append(card)
+                state.conversations.append(Conversation(id: order.target_session_id, botID: order.to_bot_id, title: order.title))
+            }
+            state.conversations.append(chat)
+        }
+        state.setDraftText("按优先级排序", sessionID: "controls-reply")
+    }
+    #endif
 
     func seedTimeline(_ state: AppState) {
         guard let bot = state.workspace.bots.first else { return }

@@ -2,6 +2,11 @@ import SwiftUI
 import NetworkBasePush
 
 extension AppState {
+    func activeReply(in conversation: Conversation) -> String? {
+        if let entry = liveChatStreams.entries[conversation.id], !entry.ended { return entry.stream.turn_id }
+        return conversation.active_turn_id
+    }
+
     func turnIsActive(in conversation: Conversation) -> Bool {
         (conversations.first { $0.id == conversation.id } ?? conversation).foregroundBusy
     }
@@ -326,8 +331,10 @@ extension AppState {
         }
     }
 
-    func stopAll(sessionID: String) async {
-        guard chatConversation(sessionID)?.runtime_activity?.running == true,
+    func stopAll(sessionID: String, fromActivityBar: Bool = false) async {
+        guard let chat = chatConversation(sessionID),
+              chat.runtime_activity?.running == true || (fromActivityBar && chat.runtime_activity == nil &&
+                !chat.backgroundWork(workspaceWorkers: workspace.workers, collaborations: workspace.collaborations).isEmpty),
               stoppingSessions.insert(sessionID).inserted else { return }
         defer { stoppingSessions.remove(sessionID) }
         await perform(chatSession: sessionID, concurrentChat: true) {
@@ -336,7 +343,7 @@ extension AppState {
     }
 
     func stopChat(sessionID: String, turnID: String) async {
-        guard !turnID.isEmpty, conversations.first(where: { $0.id == sessionID })?.active_turn_id == turnID,
+        guard !turnID.isEmpty, let chat = chatConversation(sessionID), activeReply(in: chat) == turnID,
               stoppingTurns.insert(turnID).inserted else { return }
         defer { stoppingTurns.remove(turnID) }
         await perform(chatSession: sessionID, concurrentChat: true) {

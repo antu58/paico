@@ -77,24 +77,12 @@ async function run() {
         assert.equal(await pure.locator(".markdown, .message-author, .avatar").count(),0);
         assert.equal(await pure.locator(".worker-card").count(),1);
         assert.equal(await page.locator('[data-message-id="fixture-reply"] .markdown').count(),1);
-        const queue=cards.filter({hasText:t("排队中","Queued")});
-        const running=cards.filter({hasText:t("执行中","Running")});
-        const cancel=card=>card.getByRole("button",{name:t("取消任务","Cancel"),exact:true});
-        assert.equal(await cancel(queue).count(),1);
-        assert.equal(await cancel(running).count(),1);
+        const queue=cards.first();
+        const running=cards.nth(1);
+        assert.equal(await cards.locator(".worker-cancel, .runtime-stop").count(),0);
         await queue.scrollIntoViewIfNeeded();
         await checkBounds(queue);
-        await checkBounds(cancel(queue));
         await checkBounds(running);
-        await page.mouse.move(1,1);
-        for (const card of [queue, running]) {
-          const style = await cancel(card).evaluate(el => {
-            const css = getComputedStyle(el);
-            return [css.borderTopWidth, css.backgroundColor, css.boxShadow];
-          });
-          assert.deepEqual(style, ["0px", "rgba(0, 0, 0, 0)", "none"], "Cancel is a ghost action");
-          if (mobile) assert.ok((await cancel(card).boundingBox()).height >= 44);
-        }
         await screenshot("cards");
         await page.locator(".running-bookmark").click();
         const popover=page.locator(".running-sessions-popover");
@@ -105,14 +93,15 @@ async function run() {
         await checkBounds(rows.nth(0));
         await checkBounds(rows.nth(1));
         await screenshot("bookmark");
-        await page.keyboard.press("Escape");
+        const stops=rows.getByRole("button",{name:t("停止","Stop"),exact:true});
+        assert.equal(await stops.count(),2);
+        await checkBounds(stops.first());
+        if(mobile) assert.ok((await stops.first().boundingBox()).height>=44);
+        await stops.first().click();
         await popover.waitFor({state:"detached"});
-        await cancel(queue).click();
         await cards.filter({hasText:t("已取消","Canceled")}).waitFor();
-        await page.locator(".running-bookmark").click();
-        assert.equal(await cancel(popover).count(),1);
-        await cancel(popover).click();
-        await running.waitFor({state:"detached"});
+        await page.locator(".session-runtime").getByRole("button",{name:t("停止","Stop"),exact:true}).click();
+        await page.locator(".session-runtime").waitFor({state:"detached"});
         assert.equal(await page.locator(".worker-card .worker-cancel").count(),0);
         assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-preview-decision");
         await page.keyboard.press("Escape");

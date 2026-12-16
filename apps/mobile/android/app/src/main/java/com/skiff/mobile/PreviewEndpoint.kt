@@ -996,6 +996,34 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun updatePreviewSession(session: Conversation) {
         conversations = conversations.copy(sessions = conversations.sessions.map { if (it.id == session.id) session else it })
     }
+    internal fun seedActivityControls() {
+        val sessions = mutableListOf<Conversation>()
+        for ((scene, title) in listOf("reply" to "周报要点", "device" to "整理发布资料", "collab" to "复核发布说明", "multi" to "准备本周发布")) {
+            val id = "controls-$scene"
+            val turn = id.takeIf { scene == "reply" || scene == "multi" }
+            val rows = mutableListOf(Message("user", if (scene == "reply") "帮我梳理一下本周的工作重点。" else "请帮我$title。", "ask-$scene", turnId = turn))
+            if (scene == "reply") rows += Message("user", "再加上下一周的安排。", "next", status = "queued")
+            val workers = mutableListOf<SessionWorker>()
+            if (scene == "device" || scene == "multi") {
+                val worker = SessionWorker("work-$id", "running", "正在生成任务结果")
+                workers += worker
+                seed("workers", Worker(worker.id, "secretary", "整理发布资料", "running", "demo-mac", "codex", worker.summary, session_id = id))
+                rows += Message("assistant", "", worker.id, workers = listOf(worker))
+            }
+            val collab = scene == "collab" || scene == "multi"
+            if (collab) {
+                val order = BotCollaboration("order-$id", "复核发布说明", "running", "bot-2", id, "target-$id", "正在核对更新清单")
+                collaborations += order
+                rows += Message("assistant", "", order.id, QuestionCard("bot-collaboration", "", "", "", emptyList(), collaboration = order))
+                sessions += Conversation(order.target_session_id, order.to_bot_id, title)
+            }
+            sessions += Conversation(id, "secretary", title, rows, status = "running", activeTurnId = turn,
+                workers = workers, lastMessageAt = Instant.now().toString(),
+                runtimeActivity = RuntimeActivity(true, turn != null, workers.size, if (collab) 1 else 0, 0, 0))
+        }
+        conversations = conversations.copy(sessions = sessions + conversations.sessions.filter { it.id == "s-worker-decision" })
+    }
+
     internal fun seedTimeline(english: Boolean = this.english) {
         fun t(zh: String, en: String) = if (english) en else zh
         val id = "preview-timeline"
@@ -1535,6 +1563,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         SessionWorker(it.str("id"), it.str("status")).active }
                     if (all) {
                         workers.forEach { cancelWorker(it.str("id")) }
+                        collaborations.replaceAll { if (it.active && it.affectsSession(id)) it.copy(status = "canceled") else it }
                         queued.forEach { row ->
                             queuedReplies.remove(row.id)
                             row.attachments.forEach { attachments.remove(it.id) }
@@ -1902,6 +1931,14 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 }
             }
             throw ApiFailure(405)
+        }
+        if (type == "collaborations" && sub == "cancel" && method == "POST") {
+            val index = collaborations.indexOfFirst { it.id == id }
+            if (index < 0) throw ApiFailure(404)
+            val order = collaborations[index]
+            collaborations[index] = order.copy(status = "canceled")
+            changed(order.origin_session_id)
+            return json()
         }
         if (type == "workers" && sub == "cancel" && method == "POST") return cancelWorker(id)
         if (type == "bots" && sub == "connectors") {

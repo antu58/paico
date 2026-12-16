@@ -89,6 +89,9 @@ internal enum class SessionRingState(val sweep: Float, private val zh: String, p
     CompletedUnread(360f, "已完成，未读", "Completed, unread"),
     CompletedRead(360f, "已完成，已读", "Completed, read");
 
+    fun showsInTab(active: Boolean, sidebarRingVisible: Boolean) =
+        this != CompletedRead && !(this == Running && active && sidebarRingVisible)
+
     fun label(english: Boolean) = if (english) en else zh
 
     fun color(palette: LinearPalette): Color = when (this) {

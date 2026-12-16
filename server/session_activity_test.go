@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/antu58/paico/server/eventbus"
@@ -131,6 +133,50 @@ func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
 	f.fact("SELECT 1 FROM workers WHERE id IN ($1,$2) AND status='canceled' HAVING count(*)=2", active, queued)
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='running'", foreign)
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", finished)
-	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND NOT expect_reply", order["id"])
+	f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'", order["id"])
 	f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE session_id=$1)", f.origin)
+}
+
+func TestCollaborationStopAbortsTargetAndWorker(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		f := newCollaborationFixture(t)
+		key := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)["id"].(string)
+		job, _ := f.claim()
+		worker := f.worker(job.Session, job.Bot, "desk", "running")
+		exec(f.ctx, f.a.db, "UPDATE workers SET collaboration_id=$2 WHERE id=$1", worker, key)
+		aborted := make(chan string, 4)
+		runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/chat/abort" {
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				aborted <- payload["turn_id"].(string)
+			}
+			jsonOut(w, 200, map[string]any{})
+		}))
+		defer runtime.Close()
+		f.a.runtimeURL = runtime.URL
+		api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+		if all {
+			api.call(f.a.stopChatSession, "POST", f.origin, `{"scope":"all"}`, "", 200)
+		} else {
+			api.call(f.a.cancelCollaborationHTTP, "POST", key, "", "", 200)
+		}
+		found := false
+		for len(aborted) > 0 {
+			if <-aborted == job.Turn {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing target abort", all)
+		}
+		f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "late"}, nil)
+		drainDomainEvents(f.ctx, f.a)
+		f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", job.Session)
+		f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='canceled'", worker)
+		f.fact("SELECT 1 FROM bot_collaborations WHERE id=$1 AND status='canceled'", key)
+		f.fact("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM bot_collaboration_turns WHERE collaboration_id=$1 OR worker_id=$2)", key, worker)
+	}
 }

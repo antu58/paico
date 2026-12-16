@@ -35,7 +35,7 @@ class RunningBookmarkUiTest {
         }
         val name = "mobile-ux-${appearance.name}-${language.name}"
         val bookmark = compose.onNodeWithTag("running-bookmark")
-        val sheet = compose.onNodeWithTag("running-sessions-sheet")
+        val sheet = compose.onNodeWithTag("stop-w-running")
         val input = compose.onNodeWithTag("composer-input")
         fun imeVisible() = compose.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
         fun shot(scene: String) = captureUxScreenshot("$name-$scene")
@@ -45,14 +45,13 @@ class RunningBookmarkUiTest {
         open("s-5", "bot-2")
         bookmark.assertDoesNotExist()
         open("s-3")
-        val label = if (language == Language.en) "2 running" else "2 项进行中"
-        bookmark.assertIsDisplayed().assertTextContains(label).performClick()
+        val label = if (language == Language.en) "2 activities" else "2 项活动进行中"
+        bookmark.assertIsDisplayed().assertTextContains(label, substring = true).performClick()
         sheet.assertIsDisplayed()
-        compose.onNodeWithTag("running-worker-w-running").assertIsDisplayed()
-        compose.onNodeWithTag("running-worker-w-queued").assertIsDisplayed()
+        compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()
         shot("sheet")
-        compose.onNodeWithContentDescription(if (language == Language.en) "Close" else "关闭")
-            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-w-running").fetchSemanticsNodes().isEmpty() }
         sheet.assertDoesNotExist()
         open("s-1")
         sheet.assertDoesNotExist()

@@ -2783,7 +2783,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     fun stopAll(sessionId: String) {
         val observed = book.sessions.firstOrNull { it.id == sessionId } ?: return
-        if (observed.runtimeActivity?.running != true) return
+        if (observed.runtimeActivity?.running != true && observed.backgroundWork(workspace).isEmpty()) return
         chatControl(sessionId, "all:$sessionId") { repo ->
             mergeStop(repo, observed, repo.stopAll(sessionId), all = true)
         }
@@ -2791,7 +2791,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     fun stopChat(sessionId: String, turnId: String) {
         val observed = book.sessions.firstOrNull { it.id == sessionId } ?: return
-        if (turnId.isBlank() || observed.activeTurnId != turnId) return
+        if (turnId.isBlank() || (observed.activeTurnId != turnId && liveChatStreams.activeTurns[sessionId] != turnId)) return
         chatControl(sessionId, "stop:$turnId") { repo ->
             val summary = repo.stopChat(sessionId, turnId).obj("session") ?: return@chatControl
             mergeStop(repo, observed, Conversation.from(summary), all = false)

@@ -92,7 +92,7 @@ internal fun SidebarStatusGlyph(
  */
 @Composable
 internal fun SessionTabBar(
-    model: AppModel, member: Bot, details: Boolean,
+    model: AppModel, member: Bot, details: Boolean, visibleRing: String? = null,
     onSelect: (Selection) -> Unit, onClose: (Selection) -> Unit, onDetails: () -> Unit
 ) {
     val tabs = model.sessionTabs
@@ -155,8 +155,8 @@ internal fun SessionTabBar(
                             val draft = model.sessionDraft(tab)
                             val session = sessions[tab.conversation] ?: draft?.render() ?: return@itemsIndexed
                             val active = tab == tabs.active
-                            val read = draft == null &&
-                                sessionRingState(session.status, session.needsYou, session.unread) == SessionRingState.CompletedRead
+                            val ring = sessionRingState(session.status, session.needsYou, session.unread)
+                            val read = draft == null && ring == SessionRingState.CompletedRead
                             val readLabel = SessionRingState.CompletedRead.label(model.display.english())
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (index > 0 && !active && tabs.entries[index - 1] != tabs.active) {
@@ -174,7 +174,9 @@ internal fun SessionTabBar(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    if (draft == null && !read) SessionStatusRing(model, session)
+                                    if (draft == null && ring.showsInTab(active, visibleRing == session.id)) {
+                                        SessionStatusRing(model, session)
+                                    }
                                     Row(
                                         Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,

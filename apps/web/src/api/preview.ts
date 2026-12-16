@@ -924,7 +924,7 @@ export function createPreviewApi(
         return publishSession({...adjustPreviewStorage(stopped,-freed),
           workers:stopped.workers.map(w=>active.has(w.worker_id)?{...w,status:"canceled",progress_known:false,detail:""}:w),
           collaborations:stopped.collaborations?.map(c=>!["queued","running","waiting_user"].includes(c.status)?c:
-            c.target_session_id===current.session_id?{...c,status:"canceled"}:c.origin_session_id===current.session_id?{...c,expect_reply:false}:c)
+            c.target_session_id===current.session_id?{...c,status:"canceled"}:c.origin_session_id===current.session_id&&c.expect_reply!==false?{...c,status:"canceled"}:c)
         },updated);
       }
       if(session.active_turn_id!==action.turn_id)return state;
