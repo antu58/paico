@@ -20,6 +20,64 @@ class MemorySaveHintUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun activityControls() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val preview = PreviewEndpoint(english = false).apply { seedActivityControls() }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
+        compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            for (scene in listOf("reply", "device", "collab", "multi", "decision")) {
+                val decision = scene == "decision"
+                val id = if (decision) "s-worker-decision" else "controls-$scene"
+                compose.runOnIdle {
+                    model.changeLanguage(Language.zh)
+                    model.changeAppearance(theme)
+                    model.page = Page.Bots
+                    model.openChat(if (decision) "bot-3" else "secretary", id)
+                    if (scene == "reply") model.updateComposerText(Selection("secretary", id), "按优先级排序")
+                }
+                compose.waitUntil(8_000) { model.viewedConversation == id && !model.busy }
+                compose.onNodeWithTag("composer-send").assertIsDisplayed()
+                compose.onNodeWithTag("composer-stop").assertDoesNotExist()
+                if (scene == "reply") {
+                    compose.onNodeWithTag("composer-send").assertIsEnabled()
+                    compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
+                    compose.onNodeWithTag("queued-next").assertIsDisplayed()
+                }
+                if (!decision) compose.onNodeWithTag("session-runtime").assertIsDisplayed()
+                if (scene == "multi") {
+                    compose.onNodeWithTag("running-bookmark").performClick()
+                    compose.onNodeWithTag("stop-order-controls-multi").assertIsDisplayed()
+                }
+                compose.waitForIdle()
+                captureUxScreenshot("${theme.name}-$scene")
+                if (scene == "reply" && compose.onAllNodesWithTag("tablet-member-details").fetchSemanticsNodes().isNotEmpty()) {
+                    val tabRing = compose.onNode(hasTestTag("session-ring-$id") and
+                        hasAnyAncestor(hasTestTag("session-tab-$id")), useUnmergedTree = true)
+                    compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).assertIsDisplayed()
+                    tabRing.assertDoesNotExist()
+                    compose.onNodeWithTag("tablet-member-details").performClick()
+                    if (compose.onAllNodesWithTag("member-list-divider").fetchSemanticsNodes().isEmpty()) {
+                        tabRing.assertIsDisplayed()
+                        captureUxScreenshot("${theme.name}-folded")
+                    }
+                    compose.onNodeWithTag("tablet-member-details").performClick()
+                    compose.waitForIdle()
+                    tabRing.assertDoesNotExist()
+                }
+                if (scene == "multi") {
+                    if (theme == Appearance.dark) {
+                        compose.onNodeWithTag("stop-order-controls-multi").performClick()
+                        compose.waitUntil(6_000) { model.workspace.collaborations.none { it.id == "order-controls-multi" && it.active } }
+                        compose.onNodeWithTag("stop-work-controls-multi").performClick()
+                        compose.waitUntil(6_000) { compose.onAllNodesWithTag("stop-all").fetchSemanticsNodes().isEmpty() }
+                    } else androidx.test.espresso.Espresso.pressBack()
+                }
+            }
+        }
+    }
+
     @Test fun timelineAndStopAll() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }

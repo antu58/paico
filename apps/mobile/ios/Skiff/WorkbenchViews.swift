@@ -92,6 +92,9 @@ enum SessionRingState: Equatable {
         else if status == "running" { self = .running }
         else { self = unread ? .completedUnread : .completedRead }
     }
+    func showsInTab(active: Bool, sidebarRingVisible: Bool) -> Bool {
+        self == .needsYou || (self == .running && !(active && sidebarRingVisible))
+    }
     var color: Color {
         switch self {
         case .running: SkiffTheme.statusRunning
@@ -1727,7 +1730,13 @@ private struct ConversationPreview: View {
     }
 }
 
+struct VisibleRunningSession: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) { value = value ?? nextValue() }
+}
+
 struct SidebarSessionLabel: View {
+    @State private var visible = false
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     var conversation: Conversation
@@ -1765,6 +1774,11 @@ struct SidebarSessionLabel: View {
             .padding(.leading, 8)
             SidebarSessionStatusMark(status: status)
                 .frame(width: SidebarGeometry.controlWidth, height: 44)
+                .onGeometryChange(for: Bool.self) { proxy in
+                    let frame = proxy.frame(in: .scrollView)
+                    return frame.midY > 0 && frame.midY < (proxy.bounds(of: .scrollView)?.height ?? 0)
+                } action: { visible = $0 }
+                .preference(key: VisibleRunningSession.self, value: selected && visible && status == .running ? conversation.id : nil)
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())

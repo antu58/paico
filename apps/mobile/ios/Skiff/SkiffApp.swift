@@ -694,6 +694,7 @@ struct Workbench: View {
     @State private var tabs = SessionTabs()
     @State private var memberInspector = false
     @State private var sidebarOpen = true
+    @State private var visibleRunningSession: String?
     @State private var showsSidebarSearch = false
     @State private var sidebarFilter = ""
     @State private var tabletNewRecord: NewRecord?
@@ -964,7 +965,7 @@ struct Workbench: View {
                     }
 
                     if !tabs.entries.isEmpty {
-                        SessionTabBar(tabs: $tabs, inspectorOpen: memberInspector)
+                        SessionTabBar(tabs: $tabs, inspectorOpen: memberInspector, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else if let bot = activeBot {
                         Text(bot.displayName(chinese: p.chinese))
@@ -1023,6 +1024,7 @@ struct Workbench: View {
                                       select: openTab,
                                       embeddedSidebar: true,
                                       externalSearch: $sidebarFilter)
+                            .onPreferenceChange(VisibleRunningSession.self) { visibleRunningSession = $0 }
                     }
                     .frame(width: sidebarWidth)
                     .background(SkiffTheme.sidebar)
@@ -1415,6 +1417,7 @@ struct SessionTabBar: View {
     @EnvironmentObject private var state: AppState
     @Binding var tabs: SessionTabs
     var inspectorOpen = false
+    var visibleRunningSession: String?
     @State private var closing: Conversation?
     private func close(_ conversation: Conversation) {
         Task {
@@ -1434,7 +1437,7 @@ struct SessionTabBar: View {
                             HStack(spacing: 2) {
                                 Button { state.revealConversation(tab.sessionID); tabs.open(tab, temporary: temporary) } label: {
                                     HStack(spacing: 6) {
-                                        if !temporary && (status == .running || status == .needsYou) {
+                                        if !temporary && status.showsInTab(active: active, sidebarRingVisible: visibleRunningSession == conversation.id) {
                                             SessionStatusRing(status: status).accessibilityHidden(true)
                                         }
                                         Text([conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))

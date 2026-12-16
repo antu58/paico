@@ -31,7 +31,7 @@ it("shows the approval scope in both languages and waits for a live notification
   expect(render(true,false,"en").body.textContent).toContain("Claude Code · Delete skill");
 });
 
-it("keeps pure worker cards compact, renders mixed historical messages and retains cancellation and status", () => {
+it("keeps pure worker cards compact, renders mixed historical messages and keeps cancellation only in the activity bar", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const state = previewSeed();
   const bot = state.bots[0];
@@ -81,8 +81,8 @@ it("keeps pure worker cards compact, renders mixed historical messages and retai
     const element = row(id);
     expect(element.classList.contains("worker-only-message")).toBe(true);
     expect(element.querySelector(".markdown, .message-author, .avatar")).toBeNull();
-    expect(element.querySelector(".worker-card .task-status")).not.toBeNull();
-    expect(element.querySelector(".worker-card .worker-cancel")).not.toBeNull();
+    expect(element.querySelector(".worker-card .task-status, .worker-card .worker-detail")).not.toBeNull();
+    expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
     expect(element.querySelector(".worker-card + time")).not.toBeNull();
   }
   expect(doc.querySelector(".message-author time, .worker-only-time, .date-rule time")).toBeNull();

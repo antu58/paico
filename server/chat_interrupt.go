@@ -176,9 +176,10 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 	defer a.imDispatcher().signal()
 	defer a.collaborationDispatcher().signal()
 	var canceledWorkers int
+	var stops collaborationStops
 	// Skill cleanup takes the same advisory lock on another connection.
 	defer func() {
-		if canceledWorkers > 0 {
+		if canceledWorkers > 0 || len(stops.workers) > 0 {
 			a.cleanupDeletedSkills(context.WithoutCancel(ctx), p.UserID)
 		}
 	}()
@@ -196,7 +197,7 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		if all {
 			require(a.owner(ctx, t, p), 403, "owner required")
-			nodes, canceledWorkers = stopSessionWork(ctx, t, p, session)
+			nodes, canceledWorkers = stopSessionWork(ctx, t, p, session, &stops)
 		}
 		stopped = a.stopChatTurnTx(ctx, t, p, session)
 		if all || cancelQueued {
@@ -216,6 +217,7 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	a.finishStoppedChat(p, session, stopped)
+	a.finishCollaborationStops(ctx, p, stops)
 	for _, node := range nodes {
 		a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, node)
 	}

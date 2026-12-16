@@ -166,10 +166,12 @@ extension AppState {
             }
             let otherWorkers = workspace.workers.filter { $0.session_id == conversation.id }
 
-            conversation.status = conversation.executingWorkers || otherWorkers.contains { ["queued", "running"].contains($0.status) } ? "running" : "idle"
+            let collaborating = workspace.collaborations.contains { $0.affectsSession(conversation.id) && $0.executing }
+            conversation.status = conversation.foregroundBusy || collaborating || conversation.executingWorkers ||
+                otherWorkers.contains { ["queued", "running"].contains($0.status) } ? "running" : "idle"
             conversation.updated_at = canceled.updated_at
             conversations[i] = conversation
-        endpoint.didCancelWorker(self, sessionID: conversation.id)
+            endpoint.didCancelWorker(self, sessionID: conversation.id)
         }
     }
 

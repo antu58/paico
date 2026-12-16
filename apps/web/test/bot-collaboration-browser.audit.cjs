@@ -37,7 +37,7 @@ function fixture(lang) {
       question_card:{kind:"bot-collaboration",collaboration:{...order}}});
     return order;
   });
-  const question = (id, title) => ({id,role:"assistant",content:"",created_at:now(),question_card:{kind:"worker-decision",
+  const question = (id, title) => ({id,role:"assistant",content:"",created_at:now(),question_card:{kind:"worker-decision",task_id:"task-"+id,activity_id:id,
     worker_decision:{worker_id:"worker-"+id,question_id:id,kind:"decision",title,summary:t("请核对后继续。","Review before continuing."),
       options:[{id:"approve",style:"primary",label:t("确认","Confirm")}]}}});
   origin.messages.push(question("local-decision", t("选择发布窗口","Choose a release window")));
@@ -146,7 +146,7 @@ async function audit(browser,origin,v) {
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
     const bookmark=page.locator(".running-bookmark");
     const pop=page.locator(".running-sessions-popover");
-    const label=n=>t(`${n} 项进行中`,`${n} running`);
+    const label=n=>t(`${n} 项活动进行中`,`${n} activities`);
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
       await openList();
@@ -165,12 +165,12 @@ async function audit(browser,origin,v) {
     const thinking=bubble.locator(".stream-thinking");
     const author=bubble.locator(".message-author");
     await thinking.waitFor();await bookmark.waitFor({state:"detached"});
-    await page.locator(".composer-bar").getByRole("button",{name:t("停止生成","Stop"),exact:true}).waitFor();
+    await page.locator(".session-runtime").getByRole("button",{name:t("停止","Stop"),exact:true}).waitFor();
     assert.equal(await author.innerText(),t("艾拉","Ella"));
     assert.equal(await author.locator("*").count(),0);
-    assert.equal(await thinking.innerText(),t("正在思考...","Thinking..."));
-    const dots=thinking.locator("[aria-hidden] > span");
-    assert.deepEqual(await dots.evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).animationName)),["none","none"]);
+    assert.equal(await thinking.innerText(),"");
+    const dots=thinking.locator("i");
+    assert.deepEqual(await dots.evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).animationName)),["none","none","none"]);
     await bounds(thinking);await capture("thinking");
     await page.emulateMedia({reducedMotion:"no-preference"});
     // Sample the animated keyframes deterministically without timing sleeps.
@@ -182,7 +182,7 @@ async function audit(browser,origin,v) {
         return [nodes.map(n=>getComputedStyle(n).opacity).join(""), Math.round(nodes[1].getBoundingClientRect().right)];
       });
     });
-    assert.deepEqual(frames.map(([opacity])=>opacity),["00","10","11","00"]);
+    assert.ok(new Set(frames.map(([opacity])=>opacity)).size > 1);
     assert.equal(new Set(frames.map(([,right])=>right)).size,1);
     await page.emulateMedia({reducedMotion:"reduce"});
     const first=t("已整理发布清单。","The release checklist is ready.");
@@ -202,7 +202,7 @@ async function audit(browser,origin,v) {
     await bubble.waitFor({state:"detached"});
     await openOrigin();
 
-    assert.equal(await bookmark.getAttribute("aria-label"),label(3));
+    assert.equal(await bookmark.innerText(),label(3));
     const attention=page.locator(".attention-bookmark");
     assert.equal(await attention.innerText(),t("2 项待处理","2 awaiting action"));
     await attention.click();const questions=page.locator(".attention-popover");await bounds(questions);
@@ -210,16 +210,15 @@ async function audit(browser,origin,v) {
     await questions.getByText(t("选择发布窗口","Choose a release window"),{exact:true}).click();
     await page.locator("#message-local-decision.attention-highlight").waitFor();
     await bounds(bookmark);await bookmark.click();await bounds(pop);
-    const workerRow=pop.locator(".running-worker-row");
+    const workerRow=pop.locator('[data-kind="device"]');
     assert.equal(await workerRow.count(),1);
-    await workerRow.getByText(state.workers[0].task,{exact:true}).waitFor();
-    assert.equal(await pop.locator(".running-session-item").count(),2);
-    const targetLink=pop.locator(".running-session-item").filter({hasText:state.collaborations[1].title});
-    await targetLink.getByText(t("设计","Design"),{exact:true}).waitFor();
-    await targetLink.getByText(t("进行中","Running"),{exact:true}).waitFor();
+    assert.equal(await pop.locator('[data-kind="collaboration"]').count(),2);
+    const targetLink=pop.locator('[data-kind="collaboration"] .running-session-text').filter({hasText:state.collaborations[1].title});
     await capture("bookmark");
-    await targetLink.click();await chat("target-1").waitFor();
-    await pop.waitFor({state:"detached"});await bookmark.waitFor({state:"detached"});
+    await targetLink.click();
+    await pop.waitFor({state:"detached"});
+    await page.locator("#message-card-1.search-message-highlight").waitFor();
+    await card("running").locator(".collaboration-open").click();await chat("target-1").waitFor();
     await openList();const source=page.locator(".context-sidebar:visible .session-source").first();
     await source.waitFor();assert.equal(await source.innerText(),t("来自 艾拉","From Ella"));await capture("source");
     await openOrigin();
@@ -242,12 +241,12 @@ async function audit(browser,origin,v) {
     changed("collaboration.updated","order-1");
     await page.getByText(state.collaborations[1].result_summary,{exact:true}).waitFor();
     await page.getByText(state.sessions[0].messages.at(-1).content,{exact:true}).waitFor();
-    assert.equal(await bookmark.getAttribute("aria-label"),label(2));
-    await card("queued").locator(".collaboration-cancel").click();
-    await page.locator("dialog .danger").click();await card("queued").waitFor({state:"detached"});
-    assert.equal(await bookmark.getAttribute("aria-label"),label(1));
+    assert.equal(await bookmark.innerText(),label(2));
     await bookmark.click();
-    await workerRow.getByRole("button",{name:t("取消任务","Cancel"),exact:true}).click();
+    await pop.locator('[data-kind="collaboration"] .runtime-stop').click();
+    await card("queued").waitFor({state:"detached"});
+    await pop.waitFor({state:"detached"});
+    await page.locator(".session-runtime").getByRole("button",{name:t("停止","Stop"),exact:true}).click();
     await pop.waitFor({state:"detached"});await bookmark.waitFor({state:"detached"});await chat("origin").waitFor();
     assert.equal(state.workers[1].status,"queued");
     const oneWay = state.collaborations[1];

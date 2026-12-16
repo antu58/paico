@@ -7,6 +7,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun tabOnlyOmitsVisibleActiveRunningRing() {
+        assertFalse(SessionRingState.Running.showsInTab(active = true, sidebarRingVisible = true))
+        assertTrue(SessionRingState.Running.showsInTab(active = true, sidebarRingVisible = false))
+        assertTrue(SessionRingState.Running.showsInTab(active = false, sidebarRingVisible = true))
+        assertTrue(SessionRingState.NeedsYou.showsInTab(active = true, sidebarRingVisible = true))
+    }
+
+    @Test fun controlBarTracksOnlyActiveWorkInTheSelectedChat() = kotlinx.coroutines.runBlocking {
+        val preview = PreviewEndpoint(false).apply { seedActivityControls() }
+        val repo = Repository(preview, "test")
+        val workspace = repo.load()
+        val multi = workspace.sessions.single { it.id == "controls-multi" }
+        assertEquals(2, multi.backgroundWork(workspace).size)
+        assertNotNull(multi.activeTurnId)
+        assertEquals(1, workspace.sessions.single { it.id == "controls-device" }.backgroundWork(workspace).size)
+        assertTrue(workspace.sessions.single { it.id == "controls-reply" }.backgroundWork(workspace).isEmpty())
+        repo.cancelCollaboration("order-controls-multi")
+        assertEquals(1, multi.backgroundWork(repo.load()).size)
+    }
+
     @Test fun chronologyPreservesCardsReceiptsAndStableMicrosecondTies() {
         fun row(id: String, time: String, role: String = "assistant") =
             Message(role, id, id, createdAt = "2026-12-12T$time")

@@ -3,6 +3,14 @@ package com.skiff.mobile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
@@ -115,6 +123,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
     }
     BackHandler(!wide && phoneChat) { if (details) detailsMemberId = "" else backToList() }
     val membersState = rememberLazyListState()
+    var visibleRing by remember { mutableStateOf<String?>(null) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(linear.canvas)) {
         val listWidth = when {
@@ -143,7 +152,8 @@ fun BotScreen(model: AppModel, wide: Boolean) {
                 ) {
                     MemberList(
                         model, wide, open = ::open,
-                        create = { createMember = true }, listState = membersState
+                        create = { createMember = true }, listState = membersState,
+                        onRing = { id, visible -> if (visible) visibleRing = id else if (visibleRing == id) visibleRing = null }
                     )
                 }
                 if (wide) VerticalDivider(Modifier.fillMaxHeight().testTag("member-list-divider"), color = linear.border)
@@ -151,7 +161,7 @@ fun BotScreen(model: AppModel, wide: Boolean) {
             if (chatVisible && (wide || !details)) {
                 Column(Modifier.weight(1f).fillMaxHeight().background(linear.canvas)) {
                     if (wide) SessionTabBar(
-                        model, bot, details,
+                        model, bot, details, visibleRing = visibleRing.takeIf { showMemberList },
                         onSelect = { open(it.bot, it.conversation) },
                         onClose = ::requestCloseTab,
                         onDetails = { detailsMemberId = if (details) "" else bot.id }
@@ -308,7 +318,7 @@ private val SidebarLeadingInset = 8.dp
 @Composable
 private fun MemberList(
     model: AppModel, wide: Boolean,
-    open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState
+    open: (String, String) -> Unit, create: () -> Unit, listState: LazyListState, onRing: (String, Boolean) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         MemberTopBar(title = { Text(pageTitle(model, Page.Bots)) }, wide = wide, actions = {
@@ -386,7 +396,7 @@ private fun MemberList(
                             }
                         }
                         sessions.forEach { session ->
-                            SidebarConversationRow(model, session,
+                            SidebarConversationRow(model, session, onRing = onRing,
                                 selected = model.selection.conversation == session.id,
                                 open = { open(member.id, session.id) })
                         }
@@ -415,7 +425,7 @@ private fun DraftPreview(model: AppModel, text: String, compact: Boolean) {
 }
 
 @Composable
-private fun SidebarConversationRow(model: AppModel, session: Conversation, selected: Boolean, open: () -> Unit) {
+private fun SidebarConversationRow(model: AppModel, session: Conversation, selected: Boolean, onRing: (String, Boolean) -> Unit, open: () -> Unit) {
     val state = sidebarRingState(session, model.workspace)
     val emphasized = selected || state != SessionRingState.CompletedRead
     Row(
@@ -443,7 +453,13 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
         Box(Modifier.size(SidebarSlot).testTag("sidebar-status-slot-${session.id}"),
             contentAlignment = Alignment.Center) {
             if (state != SessionRingState.CompletedRead) {
-                SidebarStatusGlyph(model, state, Modifier.testTag("session-ring-${session.id}"))
+                val mark = Modifier.testTag("session-ring-${session.id}")
+                if (selected && state == SessionRingState.Running) {
+                    DisposableEffect(session.id) { onDispose { onRing(session.id, false) } }
+                    SidebarStatusGlyph(model, state, mark.onGloballyPositioned {
+                        onRing(session.id, !it.boundsInWindow().isEmpty)
+                    })
+                } else SidebarStatusGlyph(model, state, mark)
             }
         }
     }
@@ -882,13 +898,15 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
         message.source?.label(model.display.english())?.let { src ->
             Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
         }
+        val queued = message.status == "queued"
+        val weight by animateFloatAsState(if (queued) .82f else 1f, label = "queue")
         Surface(
             shape = LinearTokens.lg,
             color = linear.userBubble,
             border = if (highlighted) BorderStroke(1.5.dp, linear.link.copy(alpha = pulse))
-            else BorderStroke(1.dp, linear.hairline),
+            else if (queued) null else BorderStroke(1.dp, linear.hairline),
             tonalElevation = 0.dp,
-            modifier = Modifier.widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
+            modifier = Modifier.alpha(weight).widthIn(max = if (wide) 580.dp else 320.dp).testTag(if (highlighted) "search-message-highlight-${message.id}" else "message-${message.id}")
         ) {
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -898,10 +916,11 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                 MessageAttachments(model, conversation.id, message.attachments)
                 message.localFiles.forEach { DeviceFileChip(model, it) }
                 if (turn != null) LocalSendFooter(model, turn)
-                else MessageStatusFooter(model, conversation, message, user = true)
+                else if (!queued) MessageStatusFooter(model, conversation, message, user = true)
             }
         }
-        MessageTimestamp(message.id, message.createdAt)
+        if (queued) MessageStatusFooter(model, conversation, message, user = true)
+        else MessageTimestamp(message.id, message.createdAt)
     }
 }
 
@@ -969,7 +988,7 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
                 ) { Text(model.t("取消", "Cancel")) }
             }
         }
-    } else if (message.status == "sending") {
+    } else if (message.status == "sending" && message.turnId.isNullOrBlank()) {
         Text(model.t("发送中", "Sending"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }
     if (!user && message.interrupted) {
@@ -1585,15 +1604,7 @@ internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
                 Text(name, Modifier.widthIn(max = 76.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 Text(card.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 val label = if (card.status == "waiting_user") model.t("去确认", "Review") else statusText(model, card.status)
-                WorkStatusLabel(card.status, label)
-                if (card.status in setOf("queued", "running")) {
-                    LinearIconAction(
-                        glyph = "×",
-                        description = model.t("取消协作", "Cancel collaboration"),
-                        onClick = { model.cancelCollaboration(card.id) },
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
+                if (card.status != "running" || card.progress_note.isBlank()) WorkStatusLabel(card.status, label)
             }
             val summary = card.result_summary.ifBlank { card.error_message.ifBlank { card.progress_note } }
             if (summary.isNotBlank()) Text(summary, maxLines = 3, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
@@ -1618,23 +1629,15 @@ internal fun thinkingDots(frame: Int) = frame % 3 + 1
 
 @Composable
 private fun ChatThinkingLabel(title: String) {
-    var dots by remember { mutableIntStateOf(3) }
-    LaunchedEffect(Unit) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
-        var frame = 0
-        while (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            dots = thinkingDots(frame)
-            delay(450)
-            frame = (frame + 1) % 3
-        }
-        dots = 3
-    }
-    Row(Modifier.testTag("chat-thinking").clearAndSetSemantics { contentDescription = title }) {
-        Text(title, color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
-        Box {
-            val style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
-            Text("...", color = Color.Transparent, style = style)
-            Text(".".repeat(dots), color = linear.secondary, style = style)
+    val animation = rememberInfiniteTransition(label = "thinking")
+    val phase by animation.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "dots")
+    val ink = linear.secondary
+    Canvas(Modifier.testTag("chat-thinking").clearAndSetSemantics { contentDescription = title }
+        .background(linear.panel, LinearTokens.lg).size(46.dp, 24.dp)) {
+        repeat(3) { index ->
+            val wave = kotlin.math.sin((phase - index * .14f) * 2 * Math.PI).toFloat().coerceAtLeast(0f)
+            drawCircle(ink.copy(alpha = .45f + .55f * wave), 2.5.dp.toPx(),
+                Offset(center.x + (index - 1) * 9.dp.toPx(), center.y - wave * 3.dp.toPx()))
         }
     }
 }
@@ -1649,9 +1652,10 @@ internal val Message.isWorkerOnly get() =
 internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
     val task = model.workspace.workers.firstOrNull { it.id == worker.id }
     val node = model.workspace.nodes.firstOrNull { it.node_id == task?.node_id }
+    val linked = model.workspace.activeTaskRows.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
     Panel {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().then(if (linked != null) Modifier.clickable { model.taskDetail = linked } else Modifier),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     itemVerticalAlignment = Alignment.CenterVertically) {
@@ -1662,21 +1666,13 @@ internal fun WorkerProgressCard(model: AppModel, worker: SessionWorker) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall
                         )
                     }
-                    WorkStatusLabel(worker.status, statusText(model, worker.status))
+                    if (worker.status != "running" || worker.summary.isBlank() && task?.log_summary.isNullOrBlank())
+                        WorkStatusLabel(worker.status, statusText(model, worker.status))
                 }
                 if (!task?.task.isNullOrBlank()) Text(
                     task.task, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = linear.secondary
                 )
-            }
-            if (worker.canCancel) {
-                LinearTextButton(
-                    onClick = { model.cancelWorker(worker.id) },
-                    modifier = Modifier.testTag("cancel-worker-${worker.id}"),
-                    enabled = worker.id !in model.cancelingWorkers,
-                    colors = ButtonDefaults.textButtonColors(contentColor = linear.danger, disabledContentColor = linear.weak),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                ) { Text(model.t("取消任务", "Cancel"), style = MaterialTheme.typography.labelMedium) }
             }
         }
         val summary = worker.error.ifBlank { worker.summary.ifBlank { task?.log_summary.orEmpty() } }

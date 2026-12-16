@@ -19,7 +19,6 @@ import {
   ArrowUp,
   MoreHorizontal,
   Square,
-  Zap,
   PanelLeftOpen,
   CircleCheck,
   Clock3,
@@ -62,7 +61,7 @@ import {
 } from "./ui";
 import { activeOutgoingCollaborations, chatMessages, decisionRef, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
-import { WorkerCancelButton, type WorkerCancelAction } from "./WorkerCancelButton";
+
 import { CollaborationCard, TaskStatus } from "./CollaborationCard";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import type { MemorySaveStatus } from "../api/memorySaveStatus";
@@ -70,7 +69,7 @@ import { MemorySaveHint } from "./MemorySaveHint";
 import { DeviceIcon } from "./NodeActions";
 import { AttentionBookmark } from "./AttentionBookmark";
 import { attentionEntries, type AttentionEntry } from "../api/attention";
-import { RunningSessionsBookmark } from "./RunningSessionsBookmark";
+import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
 import { AllSessions } from "./SessionList";
 import { MemberSkillsDialog, sameSkillSet } from "./MemberSkillsDialog";
@@ -154,12 +153,12 @@ export function WorkerCard({
   worker,
   state,
   lang = "zh",
-  cancellation,
+  openTask,
 }: {
   worker: Worker;
   state: Workspace;
   lang?: "zh" | "en";
-  cancellation?: WorkerCancelAction;
+  openTask?: () => void;
 }) {
   const label =
     onlineAgents(state,lang).find((a) => a.id === worker.agent_id)?.label ??
@@ -179,16 +178,16 @@ export function WorkerCard({
           {device ? <DeviceIcon node={device} size={16}/> : <Workflow size={16}/>}
         </span>
         <strong className="collaboration-name" title={label}>{deviceLabel}</strong>
-        <span className="collaboration-title" title={worker.title}>{worker.title}</span>
-        <TaskStatus status={worker.status} label={{
+        {openTask ? <button type="button" className="collaboration-title" onClick={openTask}>{worker.title}</button>
+          : <span className="collaboration-title" title={worker.title}>{worker.title}</span>}
+        {!(worker.status === "running" && detail.trim()) && <TaskStatus status={worker.status} label={{
               running: lang === "zh" ? "执行中" : "Running",
               completed: lang === "zh" ? "已完成" : "Completed",
               failed: lang === "zh" ? "失败" : "Failed",
               queued: lang === "zh" ? "排队中" : "Queued",
               waiting_user: lang === "zh" ? "等待你确认" : "Waiting for you",
               canceled: lang === "zh" ? "已取消" : "Canceled",
-            }[worker.status]}/>
-        {cancellation && isActiveWorker(worker.status) && <WorkerCancelButton id={worker.worker_id} lang={lang} action={cancellation}/>}
+            }[worker.status]}/>}
       </div>
       {worker.progress_known !== false && (
         <progress
@@ -205,12 +204,20 @@ export function WorkerCard({
     </div>
   );
 }
-export function SessionWorkerCard({worker,lang="zh",cancellation}:{worker:WorkerSummary;lang?:"zh"|"en";cancellation?:WorkerCancelAction}) {
+export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSummary;lang?:"zh"|"en";openTask?:()=>void}) {
   const labels:Record<WorkerSummary["status"],string>=lang==="zh"
     ? {queued:"排队中",running:"执行中",waiting_user:"等待你确认",succeeded:"已完成",failed:"失败",canceled:"已取消",cancelled:"已取消"}
     : {queued:"Queued",running:"Running",waiting_user:"Waiting for you",succeeded:"Completed",failed:"Failed",canceled:"Canceled",cancelled:"Canceled"};
   const status=worker.status==="succeeded"?"completed":worker.status==="cancelled"?"canceled":worker.status;
-  return <div className="embed worker-card"><div className="embed-head"><span className="embed-icon"><Workflow size={16}/></span><div><strong>{lang==="zh"?"执行任务":"Task"}</strong></div><TaskStatus status={status} label={labels[worker.status]}/>{cancellation && isActiveWorker(worker.status) && <WorkerCancelButton id={worker.id} lang={lang} action={cancellation}/>}</div>{(worker.summary||worker.error)&&<div className="worker-detail"><span>{worker.error||worker.summary}</span></div>}</div>;
+  return <div className="embed worker-card">
+    <div className="embed-head">
+      <span className="embed-icon"><Workflow size={16}/></span>
+      {openTask ? <button type="button" onClick={openTask}>{lang==="zh"?"查看任务":"View task"}</button>
+        : <strong>{lang==="zh"?"执行任务":"Task"}</strong>}
+      {!(status==="running" && worker.summary) && <TaskStatus status={status} label={labels[worker.status]}/>}
+    </div>
+    {(worker.summary||worker.error) && <div className="worker-detail"><span>{worker.error||worker.summary}</span></div>}
+  </div>;
 }
 export function ItemCard({
   item, activityID, lang="zh",
@@ -503,35 +510,18 @@ export function BotView({
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const pendingCancellations = useRef(new Set<string>());
-  const [cancelingWorkers, setCancelingWorkers] = useState<ReadonlySet<string>>(new Set());
-  const cancellation: WorkerCancelAction = {
-    pending: cancelingWorkers,
-    cancel: async (id) => {
-      if (pendingCancellations.current.has(id)) return;
-      pendingCancellations.current.add(id);
-      setCancelingWorkers(new Set(pendingCancellations.current));
-      try { await cancelWorker(id); }
-      finally {
-        pendingCancellations.current.delete(id);
-        setCancelingWorkers(new Set(pendingCancellations.current));
-      }
-    },
-  };
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
   const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
   const activeCollaborations = session ? activeOutgoingCollaborations(session.session_id, state.collaborations) : [];
-  const activity = !composerDraft?.temporary ? session?.runtime_activity : undefined;
-  const hasBackgroundWork = !composerDraft?.temporary && (activeWorkers.length > 0 || activeCollaborations.length > 0);
   const zh = lang === "zh";
-  const runtimeLabel = activity?.running && [
-    activity.active_turn && (zh ? "派派回复中" : "Pai is replying"),
-    activity.running_workers > 0 && (zh ? `${activity.running_workers} 个设备任务运行中` : `${activity.running_workers} device task${activity.running_workers === 1 ? "" : "s"} active`),
-    activity.active_collaborations > 0 && (zh ? "协作处理中" : "Collaborating"),
-    activity.pending_receipts > 0 && (zh ? "等待结果" : "Results pending"),
-    activity.queued_messages > 0 && (zh ? "消息排队中" : "Messages queued"),
-  ].filter(Boolean).join(" · ");
+  const tasks = [...state.tasks ?? [], ...state.projects.flatMap(p => p.tasks ?? [])];
+  const linkedTask = (id: string, taskId?: string | null) =>
+    tasks.find(task => taskId ? task.id === taskId : task.activities.some(activity => activity.id === id));
+  const openWorker = (id: string) => {
+    const task = linkedTask(id, summaryById.get(id)?.task_id);
+    return task && openRunning ? () => openRunning(id, task) : undefined;
+  };
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
   const cardWorkerIds = new Set(session?.messages.filter(m => m.role === "assistant").flatMap(m =>
     [...(m.worker_ids || []), ...(m.workers || []).map(w => w.id)]) || []);
@@ -684,7 +674,30 @@ export function BotView({
     try {await chatOperation(action);}
     finally {chatPendingRef.current.delete(key);setChatPending(new Set(chatPendingRef.current));}
   }
-  const stop=()=>{if(session?.active_turn_id)void runChatAction(session.active_turn_id,{type:"session.stop",session_id:session.session_id,turn_id:session.active_turn_id});};
+  const activities: Activity[] = [];
+  const turn = session?.active_turn_id || running?.turn_id;
+  if (session && turn) {
+    const name = memberDisplayName(bot, lang);
+    activities.push({kind:"reply", id:turn,
+      title:name + (running?.reply ? (zh ? "正在回复…" : " is replying…") : (zh ? "正在思考…" : " is thinking…")),
+      stop:() => runChatAction(turn, {type:"session.stop", session_id:session.session_id, turn_id:turn})});
+  }
+  for (const worker of activeWorkers) {
+    const record = state.workers.find(w => w.worker_id === worker.id);
+    const node = state.nodes.find(n => n.node_id === record?.node_id || n.agents.some(a => a.agent_id === record?.agent_id));
+    const task = linkedTask(worker.id, worker.task_id);
+    activities.push({kind:"device", id:worker.id,
+      title:(node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device") + " · " +
+        (task?.title || record?.title || worker.summary || (zh ? "设备任务" : "Device task")),
+      open:() => openRunning?.(worker.id,task), stop:() => cancelWorker(worker.id)});
+  }
+  for (const order of activeCollaborations) {
+    const peer = state.bots.find(b => b.bot_id === order.to_bot_id);
+    activities.push({kind:"collaboration", id:order.id,
+      title:(peer ? memberDisplayName(peer, lang) : zh ? "派派" : "Pai") +
+        (zh ? "协作中 · " : " collaborating · ") + order.title,
+      open:() => openRunning?.(order.id), stop:() => cancelCollaboration(order.id)});
+  }
   const bridge=window.skiffDesktop;
   const desktop=Boolean(bridge?.isDesktop);
   const localNode=desktop?state.nodes.find(node=>node.local):undefined;
@@ -759,8 +772,8 @@ export function BotView({
           {running.reply ? <>
             <Markdown content={running.reply} />
             <span className="stream-cursor" aria-hidden />
-          </> : <div className="stream-thinking" role="status">
-            {lang==="zh"?"正在思考":"Thinking"}<span aria-hidden="true">.<span>.</span><span>.</span></span>
+          </> : <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
+            <i/><i/><i/>
           </div>}
         </div>
       </div>
@@ -890,13 +903,6 @@ export function BotView({
                           <button type="button" onClick={()=>discardLocal(local)}>{zh?"删除":"Delete"}</button>
                         </> : <span role="status"><Clock3 size={12} aria-hidden/>{zh?"发送中":"Sending"}</span>}
                       </div>}
-                      {m.status==="queued"&&<div className="queued-turn">
-                        <small role="status"><Clock3 size={12}/>{lang==="zh"?"排队中":"Queued"}</small>
-                        {m.source?.kind !== "collaboration" && <div className="queue-actions">
-                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.interrupt",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"立即发送":"Send now"}</button>
-                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.cancel",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"取消":"Cancel"}</button>
-                        </div>}
-                      </div>}
                       {m.status === "failed" && <div className="failed-turn">
                         <small role="status">{m.error ? cleanClientError(m.error,lang) : (lang === "zh" ? "发送失败" : "Could not send")}</small>
                         {m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
@@ -906,7 +912,14 @@ export function BotView({
                         }}>{lang === "zh" ? "重试" : "Retry"}</button>}
                       </div>}
                     </div>
-                    <MessageTimestamp value={m.created_at} lang={lang}/>
+                      {m.status==="queued"&&<div className="queued-turn">
+                        <small role="status"><Clock3 size={12}/>{lang==="zh"?"排队中":"Queued"}</small>
+                        {m.source?.kind !== "collaboration" && <div className="queue-actions">
+                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.interrupt",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"立即发送":"Send now"}</button>
+                          <button type="button" disabled={composerDisabled||chatPending.has(m.message_id)} onClick={()=>void runChatAction(m.message_id,{type:"session.queue.cancel",session_id:session.session_id,message_id:m.message_id})}>{lang==="zh"?"取消":"Cancel"}</button>
+                        </div>}
+                      </div>}
+                    {m.status!=="queued" && <MessageTimestamp value={m.created_at} lang={lang}/>}
                   </div>
                   {m.source ? (
                     <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
@@ -928,7 +941,7 @@ export function BotView({
                     {m.question_card?.kind==="agent-approval"?<AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/>:m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration
                       ? <CollaborationCard order={collaborationById.get(m.question_card.collaboration.id) ?? m.question_card.collaboration}
                           bot={state.bots.find(b => b.bot_id === m.question_card!.collaboration!.to_bot_id)}
-                          lang={lang} select={selectSession} cancel={cancelCollaboration}/>
+                          lang={lang} select={selectSession}/>
                       : text.trim() ? <Markdown content={text} /> : null}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.question_card?.kind!=="agent-approval"&&m.question_card?.kind!=="workspace-action"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {m.question_card?.kind==="workspace-action"&&m.question_card.workspace_action&&<WorkspaceActionQuestion key={m.question_card.workspace_action.proposal_id}
@@ -986,14 +999,14 @@ export function BotView({
                     )}
                     {m.workers?.map(worker => {
                       const record = state.workers.find(w => w.worker_id === worker.id);
-                      return record ? <WorkerCard key={worker.id} worker={record} state={state} lang={lang} cancellation={cancellation}/>
-                        : <SessionWorkerCard key={worker.id} worker={{...worker,status:summaryById.get(worker.id)?.status ?? worker.status}} lang={lang} cancellation={cancellation}/>;
+                      return record ? <WorkerCard key={worker.id} worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
+                        : <SessionWorkerCard key={worker.id} worker={{...worker,status:summaryById.get(worker.id)?.status ?? worker.status}} lang={lang} openTask={openWorker(worker.id)}/>;
                     })}
                     {m.worker_ids?.filter(id=>!m.workers?.some(w=>w.id===id)).map((id) => {
                       const w = state.workers.find((x) => x.worker_id === id);
                       return (
-                        w ? <WorkerCard key={id} worker={w} state={state} lang={lang} cancellation={cancellation}/> :
-                        summaryById.has(id) && <SessionWorkerCard key={id} worker={summaryById.get(id)!} lang={lang} cancellation={cancellation}/>
+                        w ? <WorkerCard key={id} worker={w} state={state} lang={lang} openTask={openWorker(id)}/> :
+                        summaryById.has(id) && <SessionWorkerCard key={id} worker={summaryById.get(id)!} lang={lang} openTask={openWorker(id)}/>
                       );
                     })}
                     {m.item_ids?.map((id) => {
@@ -1020,8 +1033,8 @@ export function BotView({
               return <div className="assistant-message worker-only-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
                 <div className="message-content">
                   {record
-                    ? <WorkerCard worker={record} state={state} lang={lang} cancellation={cancellation}/>
-                    : <SessionWorkerCard worker={worker} lang={lang} cancellation={cancellation}/>}
+                    ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
+                    : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}
                   <MessageTimestamp value={worker.updated_at} lang={lang}/>
                 </div>
               </div>;
@@ -1031,25 +1044,14 @@ export function BotView({
           </div>
         </div>
         {session && <div className="composer-wrap">
-          {runtimeLabel && <div className="session-runtime">
-            {hasBackgroundWork
-              ? <RunningSessionsBookmark key={session.session_id} bots={state.bots} summary={runtimeLabel}
-                  activeWorkers={activeWorkers} workers={state.workers} open={openRunning} tasks={[...state.tasks??[],...state.projects.flatMap(p=>p.tasks??[])]} collaborations={activeCollaborations}
-                  lang={lang} select={selectSession} cancellation={cancellation} />
-              : <span role="status">{runtimeLabel}</span>}
-            <button type="button" className="runtime-stop" disabled={composerDisabled || chatPending.has(session.session_id)}
-              onClick={()=>void runChatAction(session.session_id,{type:"session.stop",session_id:session.session_id,scope:"all"})}>
-              <Square size={9} fill="currentColor" aria-hidden />{zh ? "全部停止" : "Stop all"}
-            </button>
-          </div>}
-          {(attention.length > 0 || (!activity && hasBackgroundWork) || memorySave) && <div className="activity-bookmarks">
+          {(attention.length > 0 || memorySave) && <div className="activity-bookmarks">
             {attention.length > 0 && <AttentionBookmark entries={attention} bots={state.bots} lang={lang}
               openEntry={entry => {setFocusEntry({...entry}); if (entry.session !== session.session_id) selectSession(entry.session);}}/>}
-            {!activity && hasBackgroundWork && <RunningSessionsBookmark key={session.session_id} bots={state.bots}
-              activeWorkers={activeWorkers} workers={state.workers} open={openRunning} tasks={[...state.tasks??[],...state.projects.flatMap(p=>p.tasks??[])]} collaborations={activeCollaborations}
-              lang={lang} select={selectSession} cancellation={cancellation} />}
             {memorySave && <MemorySaveHint status={memorySave} lang={lang} />}
           </div>}
+          {activities.length > 0 && <ActivityBar key={session.session_id}
+            items={activities} lang={lang} disabled={state.offline === true}
+            stopAll={() => runChatAction(session.session_id,{type:"session.stop",session_id:session.session_id,scope:"all"})}/>}
           <form
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}
@@ -1085,8 +1087,7 @@ export function BotView({
                   !e.nativeEvent.isComposing
                 ) {
                   e.preventDefault();
-                  if(e.ctrlKey||e.metaKey)void submit(generating?"interrupt":"queue");
-                  else void submit();
+                  void submit();
                 }
               }}
             />
@@ -1094,19 +1095,9 @@ export function BotView({
               {!desktop&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
               <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(desktop&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
-                {generating&&hasDraft&&<>
-                  <button type="button" className="icon-button composer-stop" aria-label={lang==="zh"?"停止生成":"Stop"} title={lang==="zh"?"停止生成":"Stop"} disabled={composerDisabled||chatPending.has(session.active_turn_id!)} onClick={stop}>
-                    <Square size={14} fill="currentColor"/>
-                  </button>
-                  <button type="button" className="icon-button composer-interrupt" aria-label={lang==="zh"?"打断并发送":"Interrupt"} title={lang==="zh"?"打断并发送":"Interrupt"} disabled={!canSend} onClick={()=>void submit("interrupt")}>
-                    <Zap size={13}/><span>{lang==="zh"?"打断":"Interrupt"}</span>
-                  </button>
-                </>}
-                {generating&&!hasDraft
-                  ? <button type="button" className="send-button stop-button" aria-label={lang==="zh"?"停止生成":"Stop"} title={lang==="zh"?"停止生成":"Stop"} disabled={composerDisabled||chatPending.has(session.active_turn_id!)} onClick={stop}><Square size={12} fill="currentColor"/></button>
-                  : <button type="submit" className="send-button" aria-label={lang==="zh"?"发送消息":"Send message"} title={generating?(lang==="zh"?"排队发送":"Queue message"):(lang==="zh"?"发送消息":"Send message")} disabled={!canSend}>
-                      <ArrowUp size={17} strokeWidth={1.8} />
-                    </button>}
+                <button type="submit" className="send-button" aria-label={zh?"发送消息":"Send message"} title={zh?"发送消息":"Send message"} disabled={!canSend}>
+                  <ArrowUp size={17} strokeWidth={1.8} />
+                </button>
               </div>
             </div>
           </form>

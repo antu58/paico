@@ -71,6 +71,7 @@ import { SchedulesPage } from "./components/SchedulesPage";
 import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { BootstrapDialog, GroupDialog } from "./components/QuestionCard";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
+import { useVisibleIndicator } from "./components/useVisibleIndicator";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { attentionEntries } from "./api/attention";
 import { NotificationCenter } from "./components/NotificationCenter";
@@ -247,6 +248,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string}>();
   const [collapsedState, setCollapsedState] = useState<CollapsedSession[]>([]);
   const [sidebarOpen,setSidebarOpen]=useState(true);
+  const sidebarRing = useVisibleIndicator(sidebarOpen ? sessionId ?? undefined : undefined);
   const [accountCenterOpen,setAccountCenterOpen]=useState(false);
   useEffect(() => {
     if (desktop || !state?.account) return;
@@ -2010,6 +2012,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     );
   const listSidebar = (
     <WorkspaceSidebar
+      observeRunning={sidebarRing.observe}
       mutate={mutate}
       state={state}
       page={page}
@@ -2050,7 +2053,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           Keep the drag strip and system buttons above the compact header. */}
       {(mobile ? desktop?.windowChrome?.immersive : desktop || page === "bots") &&
         <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme}
-          sidebarOpen={sidebarOpen} newMember={()=>setCreation("bot")}
+          sidebarOpen={sidebarOpen} sidebarRunningVisible={sidebarRing.visible} newMember={()=>setCreation("bot")}
           toggleSidebar={!mobile && page==="bots" ? ()=>setSidebarOpen(v=>!v) : undefined}
           openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
           bots={state.bots} activeSessionId={session?.session_id}

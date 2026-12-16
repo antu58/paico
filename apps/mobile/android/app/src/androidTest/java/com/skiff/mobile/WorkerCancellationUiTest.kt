@@ -45,7 +45,8 @@ class WorkerCancellationUiTest {
         try {
             compose.runOnIdle { model.openChat("bot-1", "s-3") }
             compose.waitUntil(10_000) { model.busy && historyStarted.isCompleted }
-            compose.onNodeWithTag("cancel-worker-w-queued").assertIsDisplayed().assertIsEnabled().performClick()
+            compose.onNodeWithTag("running-bookmark").performClick()
+            compose.onNodeWithTag("stop-w-queued").assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(10_000) { cancelReceived.isCompleted }
             assertTrue(model.busy)
         } finally {
@@ -55,15 +56,15 @@ class WorkerCancellationUiTest {
             !model.busy && model.book.sessions.single { it.id == "s-3" }.messages.single { it.id == "m-3-worker" }.workers
                 .single { it.id == "w-queued" }.status == "canceled"
         }
-        compose.onNodeWithTag("cancel-worker-w-queued").assertDoesNotExist()
-        compose.onNodeWithTag("cancel-worker-w-running").assertIsEnabled()
+        compose.onNodeWithTag("stop-w-queued").assertDoesNotExist()
+        compose.onNodeWithTag("stop-w-running").assertIsEnabled()
     }
 
     private fun verify(language: Language, appearance: Appearance) {
         assertEquals(EXPECTED_UI_TEST_APP_ID, InstrumentationRegistry.getInstrumentation().targetContext.packageName)
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         val english = language == Language.en
-        val label = if (english) "Cancel" else "取消任务"
+        val label = if (english) "Stop" else "停止"
         fun shot(scene: String) {
             compose.waitForIdle()
             captureUxScreenshot("worker-cancel-${appearance.name}-$scene")
@@ -80,10 +81,8 @@ class WorkerCancellationUiTest {
         compose.onNodeWithTag("message-m-3-worker").assertIsDisplayed()
         compose.onAllNodes(hasText(memberName) and hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithText(if (english) "I'll follow up on the document review." else "我会跟进资料检查的进展。").assertIsDisplayed()
-        val queued = compose.onNodeWithTag("cancel-worker-w-queued")
-        val running = compose.onNodeWithTag("cancel-worker-w-running")
-        queued.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
-        running.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
+        val queued = compose.onNodeWithTag("stop-w-queued")
+        val running = compose.onNodeWithTag("stop-w-running")
         var axis: Float? = null
         for (id in listOf("request", "reply", "next", "worker", "worker-reply")) {
             val user = id == "request" || id == "next"
@@ -99,6 +98,9 @@ class WorkerCancellationUiTest {
             }
         }
         shot("active")
+        compose.onNodeWithTag("running-bookmark").performClick()
+        queued.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
+        running.assertIsDisplayed().assertIsEnabled().assertTextEquals(label)
         queued.performClick()
         compose.waitUntil(10_000) { session().workers.single { it.id == "w-queued" }.status == "canceled" }
         queued.assertDoesNotExist()

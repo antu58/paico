@@ -871,6 +871,9 @@ final class PreviewRepository: WorkspaceRepository {
         row.messages.removeAll { $0.user && $0.status == "queued" }
         updatePreviewStorage(state)
         state.conversations[i] = row
+        for order in state.workspace.collaborations where order.affectsSession(sessionID) && order.active {
+            try await cancelCollaboration(state, collaboration: order)
+        }
         for worker in row.workers ?? [] where worker.active {
             state.applyWorkerCancellation(workerID: worker.id, sessionID: sessionID)
         }

@@ -2950,7 +2950,7 @@ final class SkiffTests: XCTestCase {
                 }
                 return (200, MockProtocol.json(["session_id": id, "text": "Reply"]))
             case "/api/v1/workspace/delta": return (200, MockProtocol.json(["cursor": "same"]))
-            default: XCTFail("Unexpected request " + (request.url?.path ?? "")); return (500, Data())
+            default: XCTFail("Unexpected request"); return (500, Data())
             }
         }
         let app = AppState(preferences: prefs, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
@@ -3029,7 +3029,7 @@ final class SkiffTests: XCTestCase {
                 XCTAssertEqual(request.url?.query, "since=before")
                 calls.append("delta")
                 return (200, MockProtocol.json(["cursor": "after","collaborations": [collaboration.merging(["status": "canceled"]) { _, new in new }]]))
-            default: XCTFail("Unexpected request " + (request.url?.path ?? "")); return (500, Data())
+            default: XCTFail("Unexpected request"); return (500, Data())
             }
         }
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
@@ -8446,6 +8446,22 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(oldBusy)
         XCTAssertEqual(app.unsentMessages["s"], "Older gateway")
         XCTAssertNil(app.error)
+    }
+
+    func testActiveTabOnlyOmitsVisibleRunningRing() {
+        XCTAssertFalse(SessionRingState.running.showsInTab(active: true, sidebarRingVisible: true))
+        XCTAssertTrue(SessionRingState.running.showsInTab(active: true, sidebarRingVisible: false))
+        XCTAssertTrue(SessionRingState.running.showsInTab(active: false, sidebarRingVisible: true))
+        XCTAssertTrue(SessionRingState.needsYou.showsInTab(active: true, sidebarRingVisible: true))
+    }
+
+    func testActivityControlRowsAreScopedToActionableWork() {
+        var work = ConversationBackgroundWork()
+        XCTAssertTrue(ChatActivity.rows(turn: nil, work: work).isEmpty)
+        XCTAssertEqual(ChatActivity.rows(turn: "a", work: work).map(\.id), ["reply-a"])
+        work.workers = [.init(id: "b", status: "running")]
+        XCTAssertEqual(ChatActivity.rows(turn: "a", work: work).map(\.id), ["reply-a", "device-b"])
+        XCTAssertEqual(ChatActivity.rows(turn: nil, work: work).map(\.id), ["device-b"])
     }
 
     func testRuntimeActivitySessionEventAndLegacySession() throws {

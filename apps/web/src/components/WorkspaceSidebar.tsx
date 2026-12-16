@@ -88,7 +88,8 @@ function ListRow({
 export function nodeListName(node: Node, lang: "zh" | "en") {
   return nodeDisplayName(node,lang);
 }
-function SidebarStatus({status, lang}: {
+function SidebarStatus({status, lang, observe}: {
+  observe?: React.Ref<HTMLSpanElement>;
   status: SidebarSessionStatus;
   lang: "zh" | "en";
 }) {
@@ -101,11 +102,12 @@ function SidebarStatus({status, lang}: {
   };
   const label = labels[status][lang];
   return <span className="sidebar-status-slot" role="img" aria-label={label} title={label}>
-    <span className="sidebar-status-mark" data-status={status} aria-hidden="true"/>
+    <span ref={status === "running" ? observe : undefined} className="sidebar-status-mark" data-status={status} aria-hidden="true"/>
   </span>;
 }
 
 export function WorkspaceSidebar({
+  observeRunning,
   state,
   mutate,
   page,
@@ -134,6 +136,7 @@ export function WorkspaceSidebar({
   page: Page;
   lang: "zh" | "en";
   sidebarTitle: string;
+  observeRunning?: React.Ref<HTMLSpanElement>;
   sidebar: Session[];
   session?: Session;
   currentGroup?: ProjectGroup;
@@ -225,7 +228,7 @@ export function WorkspaceSidebar({
                   <SessionSource sourceId={s.source_bot_id} bots={state.bots} lang={lang}/>
                 </span>
                 <SessionChannel session={s} lang={lang}/>
-                <SidebarStatus status={status} lang={lang}/>
+                <SidebarStatus status={status} lang={lang} observe={s.session_id === session?.session_id ? observeRunning : undefined}/>
               </button>;
             })}
           </div>

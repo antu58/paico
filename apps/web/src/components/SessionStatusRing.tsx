@@ -1,16 +1,17 @@
 import type { Session } from "../api/models";
 
-/** One compact status indicator, ordered by activity, attention and unread state. */
-export function SessionStatusRing({ session, lang = "zh" }: {
+/** One compact status indicator, ordered by attention, activity and unread state. */
+export function SessionStatusRing({ session, hideRunning, lang = "zh" }: {
   session: Pick<Session, "status" | "needs_you" | "has_unread" | "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id">;
+  hideRunning?: boolean;
   lang?: "zh" | "en";
 }) {
-  const status = session.needs_you && session.collaboration_needs_you ? "attention"
+  const status = session.needs_you ? "attention"
     : session.collaboration_unread ? "complete-unread"
     : (session.active_turn_id || session.status === "running" || session.background_running) ? "running"
-    : session.needs_you ? "attention"
     : session.has_unread ? "complete-unread"
     : "complete-read";
+  if (hideRunning && status === "running") return null;
   const labels = {
     running: { zh: "进行中", en: "Running" },
     attention: { zh: "需要你", en: "Needs you" },

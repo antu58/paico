@@ -35,9 +35,15 @@ describe("core components", () => {
     );
     expect(noPercent).not.toContain("65%");
   });
+  it("only hides the running indicator when the active sidebar ring is visible", () => {
+    const status = {status: "running" as const, needs_you: false, has_unread: false};
+    expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning />)).toBe("");
+    expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning={false} />)).toContain("running");
+    expect(renderToStaticMarkup(<SessionStatusRing session={{...status, needs_you:true}} hideRunning />)).toContain("attention");
+  });
   it.each([
-    ["running", true, true, "running", "68 32", "进行中", "Running"],
-    ["running", true, false, "running", "68 32", "进行中", "Running"],
+    ["running", true, true, "attention", "75 25", "需要你", "Needs you"],
+    ["running", true, false, "attention", "75 25", "需要你", "Needs you"],
     ["running", false, true, "running", "68 32", "进行中", "Running"],
     ["running", false, false, "running", "68 32", "进行中", "Running"],
     ["idle", true, true, "attention", "75 25", "需要你", "Needs you"],

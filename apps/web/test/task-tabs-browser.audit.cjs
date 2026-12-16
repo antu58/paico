@@ -82,8 +82,8 @@ async function audit(page, platform, theme, app) {
   await shot("timeline");
   await timeline.locator("button").nth(1).click();
   await page.locator("#message-review-run").waitFor();
-  await page.locator(".running-bookmark").first().click();
-  const linked=page.locator(".running-worker-row button.running-session-text").filter({hasText:"T-001"});
+  await page.locator(".session-runtime .running-bookmark").click();
+  const linked=page.locator('[data-kind="device"] button.running-session-text').filter({hasText:"发布前界面验收"});
   await linked.waitFor();
   await shot("running");
   await linked.click();

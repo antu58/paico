@@ -23,6 +23,7 @@ type Props = {
   bot?: Bot;
   panelOpen: boolean;
   sidebarOpen: boolean;
+  sidebarRunningVisible?: boolean;
   toggleSidebar?: () => void;
   newSession: () => void;
   newMember?:()=>void;
@@ -31,7 +32,7 @@ type Props = {
   closeSession: (id: string) => void;
 };
 
-export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, activeSessionId, temporarySessionIds=[], bot, panelOpen, sidebarOpen, toggleSidebar, newMember, newSession, togglePanel, selectSession, closeSession }: Props) {
+export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, activeSessionId, temporarySessionIds=[], bot, panelOpen, sidebarOpen, sidebarRunningVisible, toggleSidebar, newMember, newSession, togglePanel, selectSession, closeSession }: Props) {
   const chrome = bridge?.windowChrome;
   const zh = lang === "zh";
   const controls = chrome?.immersive ? chrome.controlsSide : "none";
@@ -62,7 +63,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
               const title=sessionDisplayTitle(session,lang);
               return <div className={`session-tab${active ? " active" : ""}${session.has_unread ? " unread" : ""}`} key={session.session_id} data-temporary={temporary||undefined} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}>
                 <button type="button" role="tab" aria-selected={active} aria-label={`${memberDisplayName(owner,lang)} · ${title}`} className="session-tab-select" onClick={() => selectSession(session.session_id)}>
-                  {!temporary&&<SessionStatusRing session={session} lang={lang} />}
+                  {!temporary&&<SessionStatusRing session={session} lang={lang} hideRunning={active && sidebarOpen && sidebarRunningVisible} />}
                   <span className="session-tab-title">{title}</span>
                   <SessionChannel session={session} lang={lang}/>
                 </button>
