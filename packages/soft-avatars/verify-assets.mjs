@@ -5,7 +5,7 @@ import { inflateSync } from 'node:zlib';
 
 const root = new URL('./', import.meta.url);
 const server = new URL('../../server/assets/bot-avatars/', root);
-const ios = new URL('../../apps/mobile/ios/Skiff/Resources/SoftAvatars/', root);
+const ios = new URL('../../apps/mobile/ios/PaiCo/Resources/SoftAvatars/', root);
 const android = new URL('../../apps/mobile/android/app/src/main/assets/soft-avatars/', root);
 const read = (path, base = root) => readFileSync(new URL(path, base));
 const readJSON = (path) => JSON.parse(read(path).toString('utf8'));

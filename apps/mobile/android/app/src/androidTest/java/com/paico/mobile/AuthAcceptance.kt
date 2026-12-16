@@ -1,0 +1,51 @@
+package com.paico.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.rules.ExternalResource
+
+/** Use around the Activity/Compose rule, so storage is isolated before model creation. */
+class TemporaryStorageRule : ExternalResource() {
+    private var scope: AutoCloseable? = null
+    override fun before() {
+        scope = AppStorage.temporaryForTest(InstrumentationRegistry.getInstrumentation().targetContext)
+    }
+    override fun after() {
+        scope?.close()
+        scope = null
+    }
+}
+
+internal fun ComposeTestRule.detectAuthState(): AuthUiState {
+    fun visible(state: AuthUiState) = onAllNodesWithTag(state.tag, useUnmergedTree = true)
+        .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+    val states = listOf(AuthUiState.SignedIn, AuthUiState.SignedOut, AuthUiState.RestoreRequired)
+    waitUntil(10_000) { states.any(::visible) }
+    return states.first(::visible)
+}
+
+/** Reuse a restored session first; only a signed-out test may start its isolated fixture. */
+internal fun ComposeTestRule.startPostLoginFlow(onSignedOut: () -> Unit): AuthUiState {
+    val initial = detectAuthState()
+    check(initial != AuthUiState.RestoreRequired) { "Retry session restore; do not replace a saved session with a new login." }
+    if (initial == AuthUiState.SignedOut) {
+        onSignedOut()
+        waitUntil(10_000) { onAllNodesWithTag(AuthUiState.SignedIn.tag, useUnmergedTree = true)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+    }
+    return initial
+}
+
+internal fun ComposeTestRule.enterPreviewIfSignedOut(model: AppModel) = startPostLoginFlow {
+    check(BuildConfig.UI_TEST_STORAGE)
+    runOnIdle { model.enterPreview() }
+}
+
+/** The phone uses the original text button; wide screens use the fixed sidebar icon. */
+internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details") =
+    onNode(hasTestTag("tablet-member-details") or hasText(phoneLabel)).assertIsDisplayed().performClick()
+
+internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") =
+    onNode(hasTestTag("tablet-member-details") or (hasContentDescription(if (phoneLabel == "收起") "返回" else "Back") and hasAnyAncestor(hasTestTag("page-top-bar"))))
+        .assertIsDisplayed().performClick()

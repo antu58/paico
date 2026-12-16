@@ -48,7 +48,7 @@ def main():
         android_command.extend(["--apk", str(apk)])
     subprocess.run(android_command, check=True)
 
-    catalog = ROOT / "apps/mobile/ios/Skiff/Assets.xcassets"
+    catalog = ROOT / "apps/mobile/ios/PaiCo/Assets.xcassets"
     ios_mappings = {
         "AppIcon.appiconset/AppIcon.png": ("ios/AppIcon-1024-light.png", "legacy", "#F8F9FD"),
         "AppIcon.appiconset/AppIconDark.png": ("ios/AppIcon-1024-dark.png", "legacy", "#12141E"),

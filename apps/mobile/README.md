@@ -10,7 +10,7 @@
 2. **填写地址**：将 `gateway_origin` 替换成你的 HTTPS 源站，不带路径。按需修改 `apple_bundle_id` 或 `android_application_id`，默认均为 `com.paico.app`。本地配置和签名资料不要提交。
 3. **选一个平台运行**：
 
-   - **iPhone / iPad**：首次执行 `python3 apps/mobile/ios/scripts/import-local-config.py`，再用 `open apps/mobile/ios/Skiff.xcodeproj` 打开工程，选择模拟器按 ⌘R。之后直接修改 `ios/Config/Local.xcconfig` 并重新构建。
+   - **iPhone / iPad**：首次执行 `python3 apps/mobile/ios/scripts/import-local-config.py`，再用 `open apps/mobile/ios/PaiCo.xcodeproj` 打开工程，选择模拟器按 ⌘R。之后直接修改 `ios/Config/Local.xcconfig` 并重新构建。
    - **Android**：连接测试设备或启动模拟器，执行 `cd apps/mobile/android && ./gradlew installDebug`，再打开应用。Gradle 构建时读取根目录配置。
 
 ## 在手机上试试

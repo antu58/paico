@@ -30,7 +30,7 @@ sources:
     resource: "本仓库 scripts/beta-lifeline-smoke.mjs、scripts/beta-lifeline-smoke.test.mjs、scripts/README.md"
     title: "正式网关核心链路定向验收"
   - id: push-cutover
-    resource: "本仓库 deploy/dev/README.md、apps/mobile/ios/Skiff.xcodeproj/project.pbxproj、apps/mobile/android/app/build.gradle.kts"
+    resource: "本仓库 deploy/dev/README.md、apps/mobile/ios/PaiCo.xcodeproj/project.pbxproj、apps/mobile/android/app/build.gradle.kts"
     title: "新包推送配置与切换窗口"
   - id: uploads
     resource: "本仓库 server/migrations/001_initial.sql、deploy/dev/docker-compose.yml、node-runner/shared_host.go"

@@ -26,6 +26,25 @@ test("branding selects the existing settings directory without moving files", ()
   }
 });
 
+test("the npm package directory cannot shadow a signed macOS profile", (t) => {
+  const { userData: root, cleanup } = resolveDesktopTestUserData();
+  t.after(cleanup);
+  const pkg = require("../package.json");
+  assert.equal(pkg.name, "@paico/desktop");
+  assert.equal(pkg.productName, "派派协作");
+  const legacy = join(root, "@skiff/desktop");
+  mkdirSync(legacy, { recursive: true });
+  const signing = { certificate: "a".repeat(40) };
+  const before = credentialStorage(desktopProfile(root), "darwin", true, signing);
+  writeFileSync(before.authFile, "fixture");
+  const packageDir = join(root, pkg.name);
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(join(packageDir, "desktop-settings.json"), "{}");
+  const profile = desktopProfile(root);
+  assert.equal(profile.path, legacy);
+  assert.deepEqual(credentialStorage(profile, "darwin", true, signing), before);
+});
+
 test("Chinese and English brand names do not affect storage identity", () => {
   for (const locale of ["zh", "zh-CN", "zh-Hans", "zh-TW"]) {
     assert.equal(localizedAppName(locale), "派派协作");

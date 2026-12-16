@@ -1,0 +1,149 @@
+package com.paico.mobile
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+
+class SyncDeltaTest {
+    @Test fun devicesResumeAndCoalesceWithRealtimeEvents() = runBlocking {
+        assertTrue((null as WorkspaceEvent?).refreshesNodes())
+        for (type in listOf("node.updated", "node.deleted", "cloud_storage.updated")) {
+            assertTrue(WorkspaceEvent("1", type, "n", json(), "").refreshesNodes())
+        }
+        val changes = SnapshotInvalidations()
+        var requests = 0
+        var snapshots = 0
+        var running = false
+        val worker = launch {
+            changes.run(100, { throw it }) {
+                assertFalse(running)
+                running = true
+                delay(30)
+                snapshots++
+                running = false
+            }
+        }
+        repeat(2) { round ->
+            val before = requests
+            val visible = launch { observeDeviceMetrics(10) { requests++; changes.request() } }
+            withTimeout(1000) { while (requests < before + 2) delay(2) }
+            visible.cancelAndJoin()
+            val stopped = requests
+            withTimeout(1000) { while (snapshots == round) delay(5) }
+            assertEquals(round + 1, snapshots)
+            assertEquals(stopped, requests)
+        }
+        worker.cancelAndJoin()
+    }
+
+    private fun session(id: String, messages: List<JsonObject> = emptyList(), engine: String? = null) =
+        json("id" to id, "bot_id" to "b", "messages" to messages, "chat_engine" to engine)
+
+    @Test fun partialRequestsKeepOtherSessionsAndDomainsAndFallbackOnExpiredCursor() = runBlocking {
+        val calls = mutableListOf<String>()
+        var expire = false
+        val endpoint = object : Endpoint {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                calls += path
+                return when {
+                    path == "/api/me" -> json("subject" to "subject", "user_id" to "account")
+                    path == "/api/v1/workspace" -> json("cursor" to "c1",
+                        "nodes" to listOf(json("node_id" to "node", "name" to "Device", "device_type" to "desktop", "online" to false)),
+                        "sessions" to listOf(session("a"), session("b", engine = "codex")))
+                    path == "/api/v1/workspace/delta?since=c1&domains=nodes" ->
+                        json("cursor" to "c2", "nodes" to listOf(json("node_id" to "node", "name" to "Device", "device_type" to "desktop", "online" to true)))
+                    path == "/api/v1/workspace/delta?since=c2&session_ids=a" ->
+                        json("cursor" to "c3", "session_ids" to listOf("a"), "sessions" to listOf(session("a", listOf(json("id" to "message", "role" to "assistant", "content" to "Answer")), "agy")))
+                    path == "/api/v1/workspace/delta?since=c3&session_ids=b" ->
+                        if (expire) json("resync_required" to true)
+                        else json("cursor" to "c4", "session_ids" to listOf("b"), "sessions" to emptyList<Any>())
+                    else -> error("Unexpected path: $path")
+                }
+            }
+        }
+        val repo = Repository(endpoint, "test@example.test")
+        val initial = repo.load()
+        val online = repo.load(initial, refreshNodes = true, refreshIdentity = false)
+        assertEquals(initial.sessions, online.sessions)
+        assertTrue(online.nodes.single().online)
+        val updated = repo.load(online, sessionIds = setOf("a"), refreshIdentity = false)
+        assertEquals("Answer", updated.sessions.single { it.id == "a" }.messages.single().text)
+        assertEquals("agy", updated.sessions.single { it.id == "a" }.chatEngine)
+        assertEquals("codex", updated.sessions.single { it.id == "b" }.chatEngine)
+        assertEquals(initial.sessions.single { it.id == "b" }, updated.sessions.single { it.id == "b" })
+        assertEquals(online.nodes, updated.nodes)
+        assertEquals(listOf("/api/me", "/api/v1/workspace", "/api/v1/workspace/delta?since=c1&domains=nodes",
+            "/api/v1/workspace/delta?since=c2&session_ids=a"), calls)
+        assertEquals(listOf("a"), repo.load(updated, sessionIds = setOf("b"), refreshIdentity = false).sessions.map { it.id })
+        expire = true
+        assertEquals(initial, repo.load(updated, sessionIds = setOf("b"), refreshIdentity = false))
+        assertEquals(2, calls.count { it == "/api/v1/workspace" })
+    }
+
+    private fun event(type: String, seq: Int, delta: String? = null, text: String? = null, turn: String = "t") =
+        WorkspaceEvent("1", "chat.stream.$type", "s", json("session_id" to "s", "bot_id" to "b",
+            "turn_id" to turn, "seq" to seq, "delta" to delta, "text" to text), "session")
+
+    @Test fun streamRecoveryAndAuthoritativeReplacementAreOrderedAndDeduplicated() {
+        var state = LiveChatStreams().accept(event("start", 0)).accept(event("delta", 2, "world"))
+        assertTrue(state.entries.getValue("s").needsRecovery)
+        assertNull(state.message("s"))
+        val previous = state.entries
+        state = state.restore(listOf(LiveChatStream("s", "b", "t", 1, "hello ")), previous)
+        assertEquals("hello world", state.message("s")?.text)
+        assertEquals(state, state.accept(event("delta", 2, "world")))
+        assertEquals(state, state.accept(event("delta", 4, "old", turn = "foreign-turn")))
+        assertEquals("hello world", state.restore(listOf(LiveChatStream("s", "b", "t", 0, "")), previous).message("s")?.text)
+        state = state.accept(event("snapshot", 3, text = "new answer"))
+        assertEquals("new answer", state.message("s")?.text)
+        state = state.accept(event("end", 4))
+        assertNotNull(state.message("s"))
+        assertEquals(state, state.reconcile(emptyList(), emptyMap()))
+        val persisted = Conversation(id = "s", botId = "b", messages = listOf(Message("assistant", "new answer", "persisted", turnId = "t")))
+        val finished = state.reconcile(listOf(persisted), state.terminalTurns)
+        assertNull(finished.message("s"))
+        assertEquals(finished, finished.accept(event("delta", 5, "late")))
+        val missed = LiveChatStreams().accept(event("start", 0)).accept(event("delta", 1, "partial"))
+        assertNotNull(missed.reconcile(emptyList(), emptyMap(), missed.activeTurns, emptySet()).message("s"))
+        assertNull(missed.reconcile(listOf(Conversation(id = "s", botId = "b")), emptyMap(), missed.activeTurns, setOf("s")).message("s"))
+        assertFalse(event("delta", 1, "test").invalidatesWorkspace())
+        assertTrue(WorkspaceEvent("2", "node.updated", "node", json(), "node").refreshesNodes())
+    }
+
+    @Test fun successorStartsBeforeCanceledEndWithoutClearingNewPartialText() {
+        var state = LiveChatStreams().accept(event("start", 0, turn = "first"))
+            .accept(event("delta", 1, delta = "old partial", turn = "first"))
+            .accept(event("start", 0, turn = "second"))
+            .accept(event("delta", 1, delta = "new partial", turn = "second"))
+        assertEquals("new partial", state.message("s")?.text)
+        val current = state
+        state = state.accept(event("end", 2, turn = "first"))
+        assertEquals(current, state)
+        val authoritative = Conversation(id = "s", botId = "b", activeTurnId = "second", status = "running",
+            messages = listOf(Message("assistant", "old partial", "persisted", turnId = "first", interrupted = true)))
+        state = state.reconcile(listOf(authoritative), mapOf("s" to "first"), state.activeTurns, setOf("s"))
+        assertEquals("new partial", state.message("s")?.text)
+        assertEquals("second", state.activeTurns["s"])
+    }
+
+    @Test fun explicitDeltaOmissionHidesUsedAttachmentShellWithoutTouchingLocalDraft() {
+        val attached = Conversation(id = "used", botId = "b",
+            draft_attachments = listOf(Attachment("a", "file.txt", "text/plain", 5, "file", "")))
+        val other = Conversation(id = "keep", botId = "b")
+        val old = Workspace(sessions = listOf(attached, other), cursor = "before")
+        val (drafts, draft) = NewSessionDrafts().getOrCreate(SessionDraftKey("account", "b"))
+        val next = mergeWorkspace(old, json("cursor" to "after", "session_ids" to listOf("used"),
+            "sessions" to emptyList<Any>()))
+        assertEquals(setOf("used"), next.sessionChanges)
+        assertEquals(listOf(other), next.sessions)
+        assertFalse(SessionShelf().reopen(attached).reconcile(next.sessions).reopened.contains("used"))
+        assertEquals(draft, drafts.find(draft.selection))
+    }
+
+}

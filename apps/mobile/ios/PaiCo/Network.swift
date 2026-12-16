@@ -1,0 +1,997 @@
+import Foundation
+import CryptoKit
+import Security
+import UIKit
+
+enum ChatRecovery {
+    @TaskLocal static var reading = false
+}
+
+enum SkiffError: Error, Equatable {
+    case invalidGateway, invalidResponse, invalidCallback, noChallenge, expired, storage, invalidInput, invalidNodeAlias
+    case workspaceActionExpired, ellaUnavailable
+    case http(Int, String)
+    case persistedMessageFailure(Int, String, sessionID: String, messageID: String)
+    case sessionEngineUnavailable(String?)
+    case skillReferenced([NamedRef])
+    case executionRoute(ExecutionRoute)
+    case nodeDeletionProtected(NodeDeletionProtection)
+
+    var retryAfter: Int? {
+        guard case .http(429, let reason) = self else { return nil }
+        return IdentityHTTPFailure.decode(reason)?.retryAfter ?? 60
+    }
+}
+
+// Identity responses have several independent error fields. Keep them together in
+// the existing HTTP error payload, without changing the business API's exact codes.
+struct IdentityHTTPFailure: Codable {
+    var error: String?
+    var error_description: String?
+    var code: String?
+    var retryAfter: Int?
+
+    var reason: String {
+        [error, error_description, code].compactMap { $0 }.joined(separator: " ")
+    }
+    var rejectsRefreshToken: Bool {
+        let rejected = ["invalid_grant", "invalid_token"]
+        return rejected.contains(error ?? "") || rejected.contains(code ?? "")
+    }
+    static func decode(_ payload: String) -> Self? {
+        try? JSONDecoder().decode(Self.self, from: Data(payload.utf8))
+    }
+    func encoded() -> String {
+        guard let data = try? JSONEncoder().encode(self) else { return reason }
+        return String(decoding: data, as: UTF8.self)
+    }
+    static func retrySeconds(_ header: String?) -> Int? {
+        guard let header, let seconds = Int(header.trimmingCharacters(in: .whitespacesAndNewlines)), seconds >= 0 else { return nil }
+        return seconds
+    }
+}
+struct Gateway: Equatable {
+    static let defaultOrigin = configuredOrigin(Bundle.main.object(forInfoDictionaryKey: "PaiCoGatewayOrigin") as? String)
+    static func configuredOrigin(_ value: String?) -> String {
+        (try? Gateway(value ?? "").origin) ?? "https://paico.example.com"
+    }
+    static let defaultClientID = "skiff-client"
+    static let local = "http://127.0.0.1:28130"
+    static let localClientID = "skiff-local-cli"
+    let origin: String
+    let clientID: String
+    var redirect: String { origin + "/skiff/callback" }
+    var resource: String { origin + "/api/skiff" }
+
+    init(_ raw: String = Gateway.defaultOrigin, clientID: String = Gateway.defaultClientID) throws {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: value),
+              let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/",
+              parts.scheme == "https" || (parts.scheme == "http" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host))
+        else { throw SkiffError.invalidGateway }
+        var normalized = parts
+        normalized.path = ""
+        guard let address = normalized.string, !clientID.isEmpty else { throw SkiffError.invalidGateway }
+        origin = address
+        self.clientID = clientID
+    }
+}
+struct AuthSession: Codable, Equatable {
+    var token: String
+    var email: String
+    var expiresAt: Date
+    var origin: String
+    var refreshToken: String? = nil
+    var clientID: String? = nil
+    var valid: Bool { !token.isEmpty && expiresAt > Date() }
+}
+protocol SessionStore {
+    func read() throws -> AuthSession?
+    func write(_ value: AuthSession) throws
+    func clear() throws
+}
+
+/// Select storage before the SwiftUI test host constructs Preferences or restores auth.
+/// The normal app never shares its Keychain, preferences or files with automation.
+struct SkiffStorage {
+    enum Mode: Equatable { case production, isolatedPersistent, isolatedFresh }
+    static let productionKeychainService = Bundle.main.bundleIdentifier ?? "com.paico.app"
+    static let testNamespace = productionKeychainService + ".uitests"
+    static let current = SkiffStorage(
+        mode: mode(environment: ProcessInfo.processInfo.environment, arguments: ProcessInfo.processInfo.arguments)
+    )
+
+    let mode: Mode
+    let namespace: String?
+    let defaults: UserDefaults
+    let documentsDirectory: URL
+    let cachesDirectory: URL
+    let applicationSupportDirectory: URL
+    let temporaryDirectory: URL
+    var isIsolated: Bool { mode != .production }
+
+    static func mode(environment: [String: String], arguments: [String]) -> Mode {
+        // Hosted XCTest launches must start blank, even if a previous automation
+        // session has valid credentials. A separate UI acceptance launch may reuse
+        // its own persistent session, never the normal app session.
+        if environment["XCTestConfigurationFilePath"] != nil ||
+            environment["XCTestSessionIdentifier"] != nil ||
+            environment["XCTestBundlePath"] != nil ||
+            environment["SKIFF_TEST_MODE"] == "fresh" ||
+            arguments.contains("--ui-testing-fresh") || arguments.contains("--preview") {
+            return .isolatedFresh
+        }
+        if environment["SKIFF_TEST_MODE"] == "1" || environment["SKIFF_TEST_MODE"] == "persistent" ||
+            arguments.contains("--ui-testing") {
+            return .isolatedPersistent
+        }
+        return .production
+    }
+
+    init(mode: Mode, testID: String? = nil) {
+        // A test process cannot opt itself back into production storage.
+        let mode = mode == .production
+            ? Self.mode(environment: ProcessInfo.processInfo.environment, arguments: ProcessInfo.processInfo.arguments)
+            : mode
+        self.mode = mode
+        let files = FileManager.default
+        if mode == .production {
+            namespace = nil
+            defaults = .standard
+            documentsDirectory = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            cachesDirectory = files.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            applicationSupportDirectory = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            temporaryDirectory = files.temporaryDirectory
+        } else {
+            let suffix = testID ?? (mode == .isolatedFresh ? UUID().uuidString : nil)
+            let name = Self.testNamespace + (suffix.map { "." + $0 } ?? "")
+            namespace = name
+            // Never fall back to .standard if a test suite cannot be created.
+            defaults = UserDefaults(suiteName: name)!
+            let base = mode == .isolatedFresh ? files.temporaryDirectory :
+                files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let root = base.appendingPathComponent("SkiffAutomation", isDirectory: true)
+                .appendingPathComponent(name, isDirectory: true)
+            documentsDirectory = root.appendingPathComponent("Documents", isDirectory: true)
+            cachesDirectory = root.appendingPathComponent("Caches", isDirectory: true)
+            applicationSupportDirectory = root.appendingPathComponent("Support", isDirectory: true)
+            temporaryDirectory = root.appendingPathComponent("Temporary", isDirectory: true)
+        }
+    }
+
+    func makeSessionStore() -> SessionStore {
+        if mode == .isolatedFresh { return EphemeralSessionStore() }
+        return KeychainStore(service: namespace ?? Self.productionKeychainService)
+    }
+}
+
+final class EphemeralSessionStore: SessionStore {
+    private let lock = NSLock()
+    private var session: AuthSession?
+    func read() throws -> AuthSession? { lock.withLock { session } }
+    func write(_ value: AuthSession) throws { lock.withLock { session = value } }
+    func clear() throws { lock.withLock { session = nil } }
+}
+
+struct KeychainStore: SessionStore {
+    let service: String
+    init(service: String? = nil) {
+        let storage = SkiffStorage.current
+        let requested = service ?? SkiffStorage.productionKeychainService
+        // Even an accidental explicit reference to the production service in
+        // a test host cannot read, update or delete actual credentials.
+        self.service = requested == SkiffStorage.productionKeychainService && storage.isIsolated
+            ? storage.namespace! : requested
+    }
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: "session.v1"]
+    }
+    func read() throws -> AuthSession? {
+        var q = query
+        q[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw SkiffError.storage }
+        return try JSONDecoder().decode(AuthSession.self, from: data)
+    }
+    func write(_ value: AuthSession) throws {
+        let data = try JSONEncoder().encode(value)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var q = query
+            q[kSecValueData as String] = data
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw SkiffError.storage }
+        } else if status != errSecSuccess { throw SkiffError.storage }
+    }
+    func clear() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw SkiffError.storage }
+    }
+}
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+enum MobileConnectionFailure {
+    private static func matches(_ error: Error, url: Set<URLError.Code>, posix: Set<Int32>) -> Bool {
+        var cause: NSError? = error as NSError
+        // URLSession often wraps the socket error in NSUnderlyingErrorKey.
+        for _ in 0..<5 {
+            guard let current = cause else { break }
+            if current.domain == NSURLErrorDomain, url.contains(URLError.Code(rawValue: current.code)) { return true }
+            if current.domain == NSPOSIXErrorDomain, let code = Int32(exactly: current.code), posix.contains(code) { return true }
+            cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || matches(error, url: [.cancelled], posix: [ECANCELED])
+    }
+
+    static func canReplay(_ error: Error) -> Bool {
+        !isCancellation(error) && matches(error, url: [.networkConnectionLost, .cannotConnectToHost], posix: [ECONNABORTED, ECONNRESET])
+    }
+
+    static func isTransient(_ error: Error) -> Bool {
+        isCancellation(error) || canReplay(error) || matches(error, url: [.notConnectedToInternet, .timedOut], posix: [])
+    }
+}
+
+struct HTTPClient {
+    let gateway: Gateway
+    let transport: URLSession
+    let acceptLanguage: @MainActor @Sendable () -> String
+    let isForeground: @MainActor @Sendable () -> Bool
+    init(gateway: Gateway, transport: URLSession? = nil,
+         acceptLanguage: @escaping @MainActor @Sendable () -> String = { Locale.autoupdatingCurrent.identifier(.bcp47) },
+         isForeground: @escaping @MainActor @Sendable () -> Bool = { UIApplication.shared.applicationState == .active }) {
+        self.acceptLanguage = acceptLanguage
+        self.isForeground = isForeground
+        self.gateway = gateway
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 660
+        self.transport = transport ?? URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }
+    static func form(_ fields: [String: String]) -> String {
+        var parts = URLComponents()
+        parts.queryItems = fields.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
+        return (parts.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+    }
+    static func segment(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    }
+    func request(_ path: String, method: String = "GET", body: Data? = nil,
+                 contentType: String = "application/json", token: String? = nil) async throws -> Data {
+        try await response(path, method: method, body: body, contentType: contentType, token: token).0
+    }
+    func response(_ path: String, method: String = "GET", body: Data? = nil,
+                  contentType: String = "application/json", token: String? = nil,
+                  headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+        guard path.hasPrefix("/"), !path.hasPrefix("//"),
+              let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
+        let cloudUpload = url.path == "/api/v1/cloud/uploads"
+        let pathParts = path.split(separator: "/")
+        let deviceTools = pathParts.count >= 5 && pathParts[0] == "api" && pathParts[1] == "v1" && pathParts[2] == "nodes" && pathParts[4] == "tools"
+        var req = URLRequest(url: url)
+        if deviceTools {
+            guard url.query == nil, url.fragment == nil else { throw SkiffError.invalidResponse }
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+            req.httpShouldHandleCookies = false
+            req.timeoutInterval = 25
+        }
+        req.httpMethod = method
+        req.httpBody = body
+        if url.path.hasPrefix("/identity-api/") || url.path == "/oauth2/token" {
+            req.httpShouldHandleCookies = false
+        }
+        req.setValue(await acceptLanguage(), forHTTPHeaderField: "Accept-Language")
+        req.setValue("ios", forHTTPHeaderField: "X-Skiff-Client")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(gateway.origin, forHTTPHeaderField: "Origin")
+        if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
+        if path.hasSuffix("/chat") { req.timeoutInterval = 15 }
+        if ChatRecovery.reading { req.timeoutInterval = 5 }
+        if path == "/api/logout" { req.timeoutInterval = 5 }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await transport.data(for: req, delegate: deviceTools || cloudUpload ? NoRedirect() : nil)
+        } catch {
+            let idempotent = !deviceTools && (method == "GET" ||
+                (method == "POST" && url.path.hasPrefix("/api/v1/sessions/") && url.path.hasSuffix("/read")))
+            guard idempotent, MobileConnectionFailure.canReplay(error), !Task.isCancelled, await isForeground() else { throw error }
+            try await Task.sleep(for: .milliseconds(250))
+            guard await isForeground() else { throw error }
+            try Task.checkCancellation()
+            (data, response) = try await transport.data(for: req)
+        }
+        guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
+            let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            if deviceTools {
+                if http.statusCode == 401 { throw SkiffError.http(401, "") }
+                if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
+                throw DeviceToolFailure.http(http.statusCode, code: failure?.code ?? failure?.error)
+            }
+            if url.path.hasPrefix("/api/v1/cloud/"), !cloudUpload, http.statusCode != 401 {
+                // Never pass login endpoint diagnostics or user input into a presentable error.
+                throw failure?.code.flatMap(CloudFailure.init(rawValue:)) ?? CloudFailure.unavailable
+            }
+            if path.hasSuffix("/chat"), let messageID = failure?.message_id, !messageID.isEmpty {
+                throw SkiffError.persistedMessageFailure(http.statusCode, failure?.code ?? failure?.error ?? "",
+                                                        sessionID: failure?.session_id ?? "", messageID: messageID)
+            }
+            if failure?.code == CloudFailure.setupRequired.rawValue { throw CloudFailure.setupRequired }
+            if http.statusCode == 409, failure?.status == "expired" { throw SkiffError.workspaceActionExpired }
+            if http.statusCode == 409, let bots = failure?.bots { throw SkiffError.skillReferenced(bots) }
+            if http.statusCode == 409, let route = failure?.execution_route { throw SkiffError.executionRoute(route) }
+            if http.statusCode == 409, failure?.code == "SESSION_ENGINE_UNAVAILABLE" || failure?.error == "SESSION_ENGINE_UNAVAILABLE" {
+                let message = failure?.error == "SESSION_ENGINE_UNAVAILABLE" ? failure?.error_description : failure?.error ?? failure?.error_description
+                throw SkiffError.sessionEngineUnavailable(message)
+            }
+            if http.statusCode == 409, failure?.code == "SESSION_CLOSED" || failure?.error == "SESSION_CLOSED" {
+                throw SkiffError.http(409, "SESSION_CLOSED")
+            }
+            let reason = failure?.code
+            let code = reason ?? (failure?.error == "invalid_grant" || failure?.error == "invalid_token" ? failure?.error : failure?.error_description ?? failure?.error) ?? ""
+            if let sessionID = failure?.session_id, let messageID = failure?.message_id, [413, 503].contains(http.statusCode) { throw SkiffError.persistedMessageFailure(http.statusCode, code, sessionID: sessionID, messageID: messageID) }
+            if ["/login", "/login/codes", "/oauth2/authorize", "/oauth2/token"].contains(url.path) || url.path.hasPrefix("/identity-api/") {
+                let detail = IdentityHTTPFailure(error: failure?.error, error_description: failure?.error_description,
+                    code: failure?.code, retryAfter: http.statusCode == 429 ? IdentityHTTPFailure.retrySeconds(http.value(forHTTPHeaderField: "Retry-After")) : nil)
+                throw SkiffError.http(http.statusCode, detail.encoded())
+            }
+            throw SkiffError.http(http.statusCode, code)
+        }
+        return (data, http)
+    }
+    func json(_ path: String, method: String = "POST", fields: [String: Any], token: String? = nil) async throws -> Data {
+        try await request(path, method: method, body: JSONSerialization.data(withJSONObject: fields), token: token)
+    }
+}
+
+struct PKCE {
+    let verifier: String
+    let state: String
+    let nonce: String
+    var challenge: String { Self.base64(Data(SHA256.hash(data: Data(verifier.utf8)))) }
+    static func base64(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    static func random(_ count: Int) throws -> String {
+        var bytes = [UInt8](repeating: 0, count: count)
+        let status = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
+        guard status == errSecSuccess else { throw SkiffError.storage }
+        return base64(Data(bytes))
+    }
+    static func fresh() throws -> PKCE {
+        try .init(verifier: random(64), state: random(24), nonce: random(24))
+    }
+}
+actor AuthService {
+    let http: HTTPClient
+    private let store: SessionStore
+    private var session: AuthSession?
+    private var pending: (identifier: String, id: String, pkce: PKCE)?
+    private var generation = 0
+    private var refreshFlight: Task<AuthSession, Error>?
+    private var accountRefreshFlight: Task<String, Error>?
+    private var accountBearer: (token: String, expiry: Date)?
+    private var renewal: (@Sendable (AuthSession) async -> Void)?
+    private struct Tokens: Decodable {
+        var access_token: String; var expires_in: Double?; var refresh_token: String?
+    }
+    func onRenewal(_ handler: (@Sendable (AuthSession) async -> Void)?) { renewal = handler }
+    init(gateway: Gateway, store: SessionStore = SkiffStorage.current.makeSessionStore(), transport: URLSession? = nil,
+         acceptLanguage: @escaping @MainActor @Sendable () -> String = { Locale.autoupdatingCurrent.identifier(.bcp47) },
+         isForeground: @escaping @MainActor @Sendable () -> Bool = { UIApplication.shared.applicationState == .active }) {
+        http = HTTPClient(gateway: gateway, transport: transport, acceptLanguage: acceptLanguage, isForeground: isForeground)
+        self.store = store
+    }
+    func restore() throws -> AuthSession? {
+        let value = try store.read()
+        guard let value else { session = nil; return nil }
+        guard (value.valid || value.refreshToken != nil), value.origin == http.gateway.origin,
+              (value.clientID == nil && value.refreshToken == nil) || value.clientID == http.gateway.clientID else { try clear(); return nil }
+        session = value
+        return value
+    }
+    func sendCode(_ identifier: String) async throws {
+        generation += 1
+        let current = generation
+        pending = nil
+        let pkce = try PKCE.fresh()
+        let g = http.gateway
+        let query = HTTPClient.form(["client_id": g.clientID, "response_type": "code", "redirect_uri": g.redirect,
+                    "scope": "openid profile skiff.access", "resource": g.resource, "state": pkce.state,
+                    "nonce": pkce.nonce, "code_challenge": pkce.challenge, "code_challenge_method": "S256"])
+        struct Challenge: Decodable { var login_challenge: String }
+        let challenge = try JSONDecoder().decode(Challenge.self, from: await http.request("/oauth2/authorize?" + query))
+        guard !challenge.login_challenge.isEmpty, current == generation else { throw SkiffError.invalidResponse }
+        _ = try await http.json("/login/codes", fields: ["identifier": identifier, "login_challenge": challenge.login_challenge])
+        guard current == generation else { throw SkiffError.noChallenge }
+        pending = (identifier, challenge.login_challenge, pkce)
+    }
+    func login(identifier: String, code: String) async throws -> AuthSession {
+        guard let c = pending, c.identifier == identifier else { throw SkiffError.noChallenge }
+        let current = generation
+        struct Callback: Decodable {
+            struct Parameters: Decodable { var state: String; var code: String }
+            var redirect_uri: String; var response_parameters: Parameters
+        }
+        let callback = try JSONDecoder().decode(Callback.self, from: await http.json("/login", fields: [
+            "identifier": identifier, "login_challenge": c.id, "verification_code": code
+        ]))
+        let g = http.gateway
+        guard current == generation, callback.redirect_uri == g.redirect,
+              callback.response_parameters.state == c.pkce.state, !callback.response_parameters.code.isEmpty else {
+            pending = nil
+            throw SkiffError.invalidCallback
+        }
+        pending = nil
+        let form = HTTPClient.form(["grant_type": "authorization_code", "code": callback.response_parameters.code,
+                    "redirect_uri": g.redirect, "client_id": g.clientID, "code_verifier": c.pkce.verifier, "resource": g.resource])
+        let tokens = try JSONDecoder().decode(Tokens.self, from: await http.request("/oauth2/token", method: "POST",
+                     body: Data(form.utf8), contentType: "application/x-www-form-urlencoded"))
+        let expiry = tokens.expires_in ?? 3600
+        guard current == generation, !tokens.access_token.isEmpty, expiry > 0 else { throw SkiffError.invalidResponse }
+        let value = AuthSession(token: tokens.access_token, email: identifier, expiresAt: Date().addingTimeInterval(expiry), origin: g.origin, refreshToken: tokens.refresh_token, clientID: g.clientID)
+        try store.write(value)
+        session = value
+        return value
+    }
+    func clear() throws {
+        generation += 1
+        pending = nil
+        refreshFlight?.cancel(); refreshFlight = nil
+        accountRefreshFlight?.cancel(); accountRefreshFlight = nil; accountBearer = nil
+        renewal = nil
+        session = nil
+        try store.clear()
+    }
+    func logout() async throws {
+        let previous = session
+        try clear()
+        if let previous { _ = try? await http.request("/api/logout", method: "POST", token: previous.token) }
+    }
+    func validSession(rejectedToken: String? = nil) async throws -> AuthSession {
+        let epoch = generation
+        while let flight = accountRefreshFlight {
+            // A failed account entitlement exchange does not invalidate business auth.
+            _ = try? await flight.value
+            guard generation == epoch else { throw SkiffError.expired }
+        }
+        if let refreshFlight {
+            do { return try await refreshFlight.value }
+            catch SkiffError.expired { throw SkiffError.expired }
+            catch {
+                if rejectedToken == nil, let session, session.valid { return session }
+                throw error
+            }
+        }
+        guard let value = session else { throw SkiffError.expired }
+        if let rejectedToken, rejectedToken != value.token, value.valid { return value }
+        if rejectedToken == nil, value.expiresAt.timeIntervalSinceNow > 120 { return value }
+        guard let refreshToken = value.refreshToken, !refreshToken.isEmpty else {
+            if rejectedToken == nil, value.valid { return value }
+            try clear(); throw SkiffError.expired
+        }
+        let g = http.gateway
+        let task = Task<AuthSession, Error> {
+            defer { if generation == epoch { refreshFlight = nil } }
+            let form = HTTPClient.form(["grant_type": "refresh_token", "refresh_token": refreshToken,
+                                       "client_id": g.clientID, "resource": g.resource])
+            do {
+                let data = try await http.request("/oauth2/token", method: "POST",
+                    body: Data(form.utf8), contentType: "application/x-www-form-urlencoded")
+                let tokens = try JSONDecoder().decode(Tokens.self, from: data)
+                let expiry = tokens.expires_in ?? 900
+                guard generation == epoch else { throw SkiffError.expired }
+                guard !tokens.access_token.isEmpty, expiry > 0 else { throw SkiffError.invalidResponse }
+                var next = value
+                next.token = tokens.access_token; next.refreshToken = tokens.refresh_token ?? refreshToken
+                next.expiresAt = Date().addingTimeInterval(expiry); next.clientID = g.clientID
+                try store.write(next)
+                session = next
+                if let renewal { Task { await renewal(next) } }
+                return next
+            } catch SkiffError.http(_, let error) where error == "invalid_grant" || error == "invalid_token" || IdentityHTTPFailure.decode(error)?.rejectsRefreshToken == true {
+                if generation == epoch { try clear() }
+                throw SkiffError.expired
+            } catch {
+                guard generation == epoch else { throw SkiffError.expired }
+                throw error
+            }
+        }
+        refreshFlight = task
+        do { return try await task.value }
+        catch SkiffError.expired { throw SkiffError.expired }
+        catch {
+            if rejectedToken == nil, generation == epoch, value.valid { return value }
+            throw error
+        }
+    }
+    /// Both resource exchanges serialize against the same rotating refresh token.
+    /// The actor alone is not sufficient: awaiting HTTP permits actor reentrancy.
+    func accountToken(rejectedToken: String? = nil) async throws -> String {
+        let epoch = generation
+        while let flight = refreshFlight {
+            _ = try? await flight.value
+            guard generation == epoch else { throw SkiffError.expired }
+        }
+        if let flight = accountRefreshFlight { return try await flight.value }
+        if let bearer = accountBearer, bearer.token != rejectedToken,
+           bearer.expiry.timeIntervalSinceNow > 30 { return bearer.token }
+        guard let value = session else { throw SkiffError.expired }
+        guard let refresh = value.refreshToken, !refresh.isEmpty else { throw SkiffError.invalidInput }
+        let g = http.gateway
+        let task = Task<String, Error> {
+            defer { if generation == epoch { accountRefreshFlight = nil } }
+            let form = HTTPClient.form(["grant_type": "refresh_token", "refresh_token": refresh,
+                                        "client_id": g.clientID, "resource": g.origin + "/api/me",
+                                        "scope": "account:read account:write"])
+            do {
+                let body = Data(form.utf8)
+                let data: Data
+                do {
+                    data = try await http.request("/identity-api/oauth2/token", method: "POST", body: body, contentType: "application/x-www-form-urlencoded")
+                } catch SkiffError.http(404, _) {
+                    data = try await http.request("/oauth2/token", method: "POST", body: body, contentType: "application/x-www-form-urlencoded")
+                }
+                let tokens = try JSONDecoder().decode(Tokens.self, from: data)
+                let expiry = tokens.expires_in ?? 900
+                guard generation == epoch else { throw SkiffError.expired }
+                guard !tokens.access_token.isEmpty, expiry > 0 else { throw SkiffError.invalidResponse }
+                var next = value
+                next.refreshToken = tokens.refresh_token ?? refresh
+                try store.write(next)
+                session = next
+                accountBearer = (tokens.access_token, Date().addingTimeInterval(expiry))
+                return tokens.access_token
+            } catch SkiffError.http(_, let error) where error == "invalid_grant" || error == "invalid_token" || IdentityHTTPFailure.decode(error)?.rejectsRefreshToken == true {
+                if generation == epoch { try clear() }
+                throw SkiffError.expired
+            }
+        }
+        accountRefreshFlight = task
+        return try await task.value
+    }
+    func accountRequest(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+        guard path.hasPrefix("/api/"), !path.contains("..") else { throw SkiffError.invalidResponse }
+        let epoch = generation
+        let token = try await accountToken()
+        guard generation == epoch else { throw SkiffError.expired }
+        let result: Data
+        do {
+            result = try await http.request("/identity-api" + path, method: method, body: body, token: token)
+        } catch SkiffError.http(401, let reason) where ["invalid bearer token", "invalid_token"].contains(IdentityHTTPFailure.decode(reason)?.error ?? reason) {
+            guard generation == epoch else { throw SkiffError.expired }
+            let renewed = try await accountToken(rejectedToken: token)
+            guard generation == epoch else { throw SkiffError.expired }
+            result = try await http.request("/identity-api" + path, method: method, body: body, token: renewed)
+        }
+        guard generation == epoch else { throw SkiffError.expired }
+        return result
+    }
+
+    private func authorized<T>(_ operation: (String) async throws -> T) async throws -> T {
+        let current = generation
+        let value = try await validSession()
+        do {
+            let result = try await operation(value.token)
+            guard generation == current else { throw SkiffError.expired }
+            return result
+        } catch SkiffError.http(401, _) {
+            guard generation == current else { throw SkiffError.expired }
+            let renewed = try await validSession(rejectedToken: value.token)
+            let result = try await operation(renewed.token)
+            guard generation == current else { throw SkiffError.expired }
+            return result
+        }
+    }
+    struct DeviceToolsAuthorization: Sendable {
+        fileprivate let generation: Int
+        fileprivate let fallback: String
+    }
+    func deviceToolsAuthorization() throws -> DeviceToolsAuthorization {
+        guard let session else { throw SkiffError.expired }
+        return .init(generation: generation, fallback: session.token)
+    }
+    func deviceToolsRequest(_ route: DeviceToolsRoute, node: String, authorization: DeviceToolsAuthorization) async throws -> Data {
+        let (path, method) = route.request(node)
+        // A stale attempt may only release its own session, never use the next owner's bearer.
+        func send(_ token: String) async throws -> Data {
+            try Task.checkCancellation()
+            return try await http.request(path, method: method, token: token)
+        }
+        let current: AuthSession
+        do {
+            guard generation == authorization.generation else { throw SkiffError.expired }
+            current = try await validSession()
+            guard generation == authorization.generation else { throw SkiffError.expired }
+        } catch {
+            if route.isCancel { return try await send(authorization.fallback) }
+            throw error
+        }
+        do { return try await send(current.token) }
+        catch SkiffError.http(401, _) {
+            guard generation == authorization.generation else { throw SkiffError.expired }
+            let renewed = try await validSession(rejectedToken: current.token)
+            guard generation == authorization.generation else { throw SkiffError.expired }
+            return try await send(renewed.token)
+        }
+        // Don't discard a late start receipt here: the controller uses its ID to cancel.
+    }
+    func binary(_ path: String, method: String = "GET", body: Data? = nil, headers: [String: String] = [:], contentType: String = "application/octet-stream") async throws -> (Data, HTTPURLResponse) {
+        guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
+        return try await authorized { token in
+            try await http.response(path, method: method, body: body, contentType: contentType, token: token, headers: headers)
+        }
+    }
+    func request(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
+        guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
+        return try await authorized { token in
+            if let fields { return try await http.json(path, method: method, fields: fields, token: token) }
+            return try await http.request(path, method: method, token: token)
+        }
+    }
+}
+
+struct Repository {
+    let auth: AuthService
+    func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
+        try JSONDecoder().decode(type, from: await auth.request(path))
+    }
+    func write<T: Decodable>(_ path: String, _ method: String, _ fields: [String: Any]? = nil, as type: T.Type = T.self) async throws -> T {
+        try JSONDecoder().decode(type, from: await auth.request(path, method: method, fields: fields))
+    }
+    func change(_ path: String, _ method: String, _ fields: [String: Any]? = nil) async throws {
+        _ = try await auth.request(path, method: method, fields: fields)
+    }
+    static let base = "/api/v1"
+    func probeAgents(nodeID: String) async throws -> [AgentProbe] {
+        struct Response: Decodable { let agent_probes: [AgentProbe] }
+        let response: Response = try await write(Self.base + "/nodes/" + HTTPClient.segment(nodeID) + "/probe-agents", "POST")
+        return response.agent_probes
+    }
+    private func resetCreditsPath(_ node: String, _ agent: String) -> String {
+        Self.base + "/nodes/" + HTTPClient.segment(node) + "/agents/" + HTTPClient.segment(agent) + "/reset-credits"
+    }
+    func resetCredits(node: String, agent: String) async throws -> CodexResetCredits {
+        try await get(resetCreditsPath(node, agent))
+    }
+    func consumeResetCredit(node: String, agent: String, creditID: String?, idempotencyKey: String) async throws -> CodexResetResult {
+        try await write(resetCreditsPath(node, agent) + "/consume", "POST",
+                        ["credit_id": creditID as Any? ?? NSNull(), "idempotency_key": idempotencyKey])
+    }
+    struct Snapshot: Decodable {
+        var cursor: String?
+        var resync_required: Bool?
+        var bots: [Bot]?; var items: [Item]?; var projects: [Project]?; var groups: [GroupRecord]?
+        var tasks: [ProjectTask]?; var activities: [ProjectActivity]?
+        var skills: [Skill]?; var nodes: [Node]?; var workers: [Worker]?; var sessions: [Conversation]?
+        var collaborations: [BotCollaboration]?
+        var session_ids: [String]?
+        var notifications: [UserNotification]?
+        var schedules: [ScheduledTask]?
+        var schedule_limits: ScheduleLimits?
+        var profile: UserProfile?
+        var default_upload_node_id: String?
+        var cloud_setup: CloudSetupPatch = .absent
+
+        var isFull: Bool {
+            bots != nil && items != nil && projects != nil && groups != nil && skills != nil &&
+            nodes != nil && workers != nil && sessions != nil
+        }
+
+        func applying(to previous: Workspace) -> Workspace {
+            var w = previous
+            w.cursor = cursor
+            w.sessionChanges = session_ids.map(Set.init) ?? (sessions == nil ? [] : nil)
+            if let bots {
+                w.bots = bots
+                w.botDetails = Dictionary(uniqueKeysWithValues: bots.map {
+                    ($0.id, BotDetails(memory: $0.memory ?? "", skills: Set($0.skill_ids ?? [])))
+                })
+            }
+            if let skills {
+                w.skills = skills
+                w.skillContent = Dictionary(uniqueKeysWithValues: skills.map { ($0.id, $0.content ?? "") })
+            }
+            if let items { w.items = items }
+            if let projects { w.projects = projects }
+            if let tasks { w.tasks = tasks }
+            if let activities { w.activities = activities }
+            if let groups { w.groups = groups }
+            if let nodes { w.nodes = nodes }
+            if let workers { w.workers = workers }
+            if let collaborations { w.collaborations = collaborations }
+            if let sessions = sessions ?? (session_ids == nil ? nil : []) {
+                if let session_ids {
+                    let changed = Set(session_ids).union(sessions.map(\.id))
+                    w.sessions.removeAll { changed.contains($0.id) }
+                    w.sessions.append(contentsOf: sessions)
+                    w.sessions.sort {
+                        let a = $0.last_message_at ?? "", b = $1.last_message_at ?? ""
+                        return a == b ? $0.id < $1.id : a > b
+                    }
+                } else { w.sessions = sessions }
+            }
+            if let notifications { w.notifications = notifications }
+            if let schedules { w.schedules = schedules }
+            if let schedule_limits { w.scheduleLimits = schedule_limits }
+            if let profile { w.profile = profile }
+            if let target = default_upload_node_id, !target.isEmpty { w.defaultUploadNodeID = target }
+            w.cloudSetup = cloud_setup.applying(to: w.cloudSetup)
+            w.hideSystemSkills()
+            return w
+        }
+    }
+    func load(account existing: Account? = nil) async throws -> Workspace {
+        let account: Account
+        if let existing { account = existing } else { account = try await get("/api/me") }
+        let snapshot: Snapshot = try await get(Self.base + "/workspace")
+        guard snapshot.isFull else { throw SkiffError.invalidResponse }
+        return snapshot.applying(to: Workspace(account: account))
+    }
+    func loadChanges(from previous: Workspace, refreshNodes: Bool = false, refreshProjects: Bool = false, refreshProfile: Bool = false, refreshCloud: Bool = false, sessionIDs: Set<String> = []) async throws -> Workspace {
+        guard let account = previous.account, let cursor = previous.cursor, !cursor.isEmpty else {
+            return try await load(account: previous.account)
+        }
+        var path = Self.base + "/workspace/delta?since=" + HTTPClient.segment(cursor)
+        var domains: [String] = []
+        if refreshNodes { domains.append("nodes") }
+        if refreshCloud { domains.append("cloud_setup") }
+        if refreshProjects { domains.append("projects") }
+        if refreshProjects && !sessionIDs.isEmpty { domains.append("sessions") }
+        if refreshProfile { domains.append("profile") }
+        if !domains.isEmpty { path += "&domains=" + domains.joined(separator: ",") }
+        if !sessionIDs.isEmpty { path += "&session_ids=" + sessionIDs.sorted().map(HTTPClient.segment).joined(separator: ",") }
+        let delta: Snapshot
+        do {
+            delta = try await get(path)
+        } catch SkiffError.http(404, _) {
+            // Older servers support snapshots only.
+            return try await load(account: account)
+        }
+        if delta.resync_required == true { return try await load(account: account) }
+        guard let cursor = delta.cursor, !cursor.isEmpty else { throw SkiffError.invalidResponse }
+        return delta.applying(to: previous)
+    }
+    func projectActiveTasks(_ id: String) async throws -> [ProjectActiveTask] {
+        struct Result: Decodable { let active_tasks: [ProjectActiveTask] }
+        let result: Result = try await get(Self.base + "/projects/" + HTTPClient.segment(id) + "/active-tasks")
+        return result.active_tasks
+    }
+    func tasks(projectID: String? = nil, status: String = "active", taskCode: String? = nil,
+               taskID: String? = nil) async throws -> TaskProjection {
+        let path = projectID.map { "/projects/" + HTTPClient.segment($0) + "/tasks" } ?? "/tasks"
+        var query = ["status": status]
+        query["task_code"] = taskCode
+        query["task_id"] = taskID
+        return try await get(Self.base + path + "?" + HTTPClient.form(query))
+    }
+    func projectTasks(_ id: String, status: String = "all") async throws -> TaskProjection {
+        try await tasks(projectID: id, status: status)
+    }
+    func createProjectTask(_ projectID: String?, title: String, description: String = "",
+                           status: String = "planned") async throws -> ProjectTask {
+        var fields = ["title": title, "status": status]
+        if !description.isEmpty { fields["description"] = description }
+        let path = projectID.map { "/projects/" + HTTPClient.segment($0) } ?? ""
+        return try await write(Self.base + path + "/tasks", "POST", fields)
+    }
+    func linkTask(_ id: String, projectID: String?) async throws -> TaskMutationResult {
+        guard projectID != "" else { throw SkiffError.invalidInput }
+        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH",
+                               ["project_id": projectID.map { $0 as Any } ?? NSNull()])
+    }
+    func doneTask(_ id: String, summary: String? = nil) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/done", "POST", summary.map { ["summary": $0] } ?? [:])
+    }
+    func startTask(_ id: String) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/start", "POST", [:])
+    }
+    func completeTask(_ id: String) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/complete", "POST", [:])
+    }
+    func cancelTask(_ id: String) async throws -> TaskMutationResult {
+        try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/cancel", "POST", [:])
+    }
+    func reopenProjectTask(id: String, summary: String? = nil) async throws -> TaskReopenResult {
+        let fields: [String: Any] = summary.map { ["summary": $0] } ?? [:]
+        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id) + "/reopen", "POST", fields)
+    }
+    func updateTask(_ id: String, title: String? = nil, summary: String? = nil,
+                    description: String? = nil, status: String? = nil) async throws -> TaskMutationResult {
+        var fields: [String: String] = [:]
+        fields["title"] = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        fields["summary"] = summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        fields["description"] = description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        fields["status"] = status
+        return try await write(Self.base + "/tasks/" + HTTPClient.segment(id), "PATCH", fields)
+    }
+    func projectNodeRelations(_ projectID: String) async throws -> [ProjectNodeRelation] {
+        try await get(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/nodes")
+    }
+    func saveProjectNodeRelation(projectID: String, nodeID: String, description: String) async throws -> ProjectNodeRelation {
+        guard !projectID.isEmpty, !nodeID.isEmpty, ProjectNodeRelation.isValidPurpose(description) else {
+            throw SkiffError.invalidInput
+        }
+        return try await write(Self.base + "/projects/" + HTTPClient.segment(projectID) + "/nodes/" + HTTPClient.segment(nodeID),
+                               "PATCH", ["relation_description": description.trimmingCharacters(in: .whitespacesAndNewlines)])
+    }
+    func answerWorkspaceAction(sessionID: String, message: ChatMessage, proposalID: String, choice: String) async throws {
+        guard !sessionID.isEmpty, !proposalID.isEmpty, ["confirm", "cancel"].contains(choice) else {
+            throw SkiffError.invalidInput
+        }
+        try await change(Self.base + "/sessions/" + HTTPClient.segment(sessionID) + "/workspace-action",
+                         "POST", message.decisionFields(["proposal_id": proposalID, "choice": choice]))
+    }
+    func activeChatStreams() async throws -> [LiveChatStream] {
+        struct Streams: Decodable { var streams: [LiveChatStream] }
+        do {
+            let result: Streams = try await get(Self.base + "/workspace/streams")
+            return result.streams
+        } catch SkiffError.http(404, _) {
+            return []
+        }
+    }
+    func recommendedSkills() async throws -> [RecommendedSkill] {
+        try await get(Self.base + "/recommended-skills")
+    }
+    func recommendedSkill(_ id: String) async throws -> RecommendedSkill {
+        try await get(Self.base + "/recommended-skills/" + HTTPClient.segment(id))
+    }
+    func installRecommendedSkill(_ id: String) async throws -> Skill {
+        let skill: Skill = try await write(Self.base + "/recommended-skills/" + HTTPClient.segment(id) + "/install", "POST", [:])
+        guard skill.isPersonal, !skill.id.isEmpty else { throw SkiffError.invalidResponse }
+        return skill
+    }
+    func skillReference(_ id: String, path: String) async throws -> String {
+        let resource = Self.base + "/skills/" + HTTPClient.segment(id) + "/references?" + HTTPClient.form(["path": path])
+        let (data, response) = try await auth.binary(resource)
+        struct ReferenceBody: Decodable { let content: String }
+        if response.mimeType == "application/json", let body = try? JSONDecoder().decode(ReferenceBody.self, from: data) {
+            return body.content
+        }
+        guard let body = String(data: data, encoding: .utf8), !body.contains("\0") else {
+            throw SkiffError.invalidResponse
+        }
+        return body
+    }
+    func setScheduleEnabled(_ id: String, enabled: Bool) async throws -> ScheduledTask {
+        let result: ScheduledTask = try await write(Self.base + "/schedules/" + HTTPClient.segment(id), "PATCH", ["enabled": enabled])
+        guard result.id == id else { throw SkiffError.invalidResponse }
+        return result
+    }
+    func runSchedule(_ id: String) async throws {
+        struct Accepted: Decodable { var status: String; var schedule_id: String }
+        let result: Accepted = try await write(Self.base + "/schedules/" + HTTPClient.segment(id) + "/run", "POST", [:])
+        guard result.status == "accepted", result.schedule_id == id else { throw SkiffError.invalidResponse }
+    }
+    func cancelWorker(workerID: String) async throws {
+        guard !workerID.isEmpty else { throw SkiffError.invalidInput }
+        try await change(Self.base + "/workers/" + HTTPClient.segment(workerID) + "/cancel", "POST", [:])
+    }
+    func deleteSchedule(_ id: String) async throws {
+        try await change(Self.base + "/schedules/" + HTTPClient.segment(id), "DELETE")
+    }
+    func connectorsPath(_ botID: String, _ connectorID: String? = nil) -> String {
+        Self.base + "/bots/" + HTTPClient.segment(botID) + "/connectors" + (connectorID.map { "/" + HTTPClient.segment($0) } ?? "")
+    }
+    func pendingNotifications() async throws -> NotificationPage {
+        try await get(Self.base + "/notifications?status=pending")
+    }
+    func retryNotification(_ id: String) async throws {
+        let accepted: AcceptedOperation = try await write(Self.base + "/notifications/" + HTTPClient.segment(id) + "/retry", "POST", [:])
+        guard accepted.status == "accepted", accepted.notification_id == id else { throw SkiffError.invalidResponse }
+    }
+    func dismissNotification(_ id: String) async throws -> UserNotification {
+        try await write(Self.base + "/notifications/" + HTTPClient.segment(id) + "/dismiss", "POST", [:])
+    }
+    func userProfile() async throws -> UserProfile {
+        try await get(Self.base + "/me/profile")
+    }
+    func uploadUserAvatar(data: Data, contentType: String) async throws -> UserProfile {
+        let cleanType = contentType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
+        guard !data.isEmpty, data.count <= UserAvatarCache.maximumUploadBytes,
+              ["image/png", "image/jpeg", "image/webp"].contains(cleanType) else {
+            throw SkiffError.invalidInput
+        }
+        let (reply, _) = try await auth.binary(
+            Self.base + "/me/avatar",
+            method: "PUT",
+            body: data,
+            headers: ["Accept": "application/json"],
+            contentType: cleanType
+        )
+        return try JSONDecoder().decode(UserProfile.self, from: reply)
+    }
+    func deleteUserAvatar() async throws -> UserProfile {
+        try await write(Self.base + "/me/avatar", "DELETE")
+    }
+    func userAvatarBytes(userID: String, sha256: String, url: String) async throws -> Data {
+        guard UserAvatarCache.validAvatarPath(url, userID: userID, sha256: sha256) else {
+            throw SkiffError.invalidInput
+        }
+        let (data, _) = try await auth.binary(url, method: "GET", headers: ["Accept": "image/png, image/*"])
+        guard UserAvatarCache.validImage(data, expectedSHA256: sha256, maxBytes: UserAvatarCache.maximumResponseBytes) else {
+            throw SkiffError.invalidResponse
+        }
+        return data
+    }
+    func deleteBotAsync(_ id: String) async throws {
+        let response = try await auth.request(Self.base + "/bots/" + HTTPClient.segment(id) + "?async=1", method: "DELETE")
+        let accepted = try JSONDecoder().decode(AcceptedOperation.self, from: response)
+        guard accepted.status == "accepted", accepted.bot_id == id else { throw SkiffError.invalidResponse }
+    }
+    func uploadAttachment(data: Data, filename: String, mime: String, botID: String, sessionID: String, clientUploadID: String = UUID().uuidString) async throws -> Attachment {
+        let (bytes, _) = try await uploadMultipart("/attachments", data: data, filename: filename, mime: mime,
+                                                   botID: botID, sessionID: sessionID, clientUploadID: clientUploadID)
+        return try JSONDecoder().decode(Attachment.self, from: bytes)
+    }
+    func uploadCloudFile(data: Data, filename: String, botID: String, sessionID: String, clientUploadID: String) async throws -> DeviceFileRef {
+        guard DeviceFileRef.validName(filename) else { throw SkiffError.invalidInput }
+        let (bytes, response) = try await uploadMultipart("/cloud/uploads", data: data, filename: filename, mime: "application/octet-stream",
+                                                          botID: botID, sessionID: sessionID, clientUploadID: clientUploadID)
+        guard response.statusCode == 201 else { throw SkiffError.invalidResponse }
+        return try JSONDecoder().decode(DeviceFileRef.self, from: bytes).validatedCloud(sessionID: sessionID, size: Int64(data.count))
+    }
+    func updateUploadTarget(_ id: String) async throws -> String {
+        struct Receipt: Decodable { var default_upload_node_id: String }
+        let result: Receipt = try await write(Self.base + "/account/upload-target", "PATCH", ["node_id": id])
+        guard result.default_upload_node_id == id else { throw SkiffError.invalidResponse }
+        return result.default_upload_node_id
+    }
+    private func uploadMultipart(_ path: String, data: Data, filename: String, mime: String, botID: String,
+                                 sessionID: String, clientUploadID: String) async throws -> (Data, HTTPURLResponse) {
+        guard !sessionID.isEmpty, !clientUploadID.isEmpty, clientUploadID.utf8.count <= 128 else { throw SkiffError.invalidInput }
+        guard !data.isEmpty, data.count <= 20 * 1024 * 1024 else { throw SkiffError.http(413, "ATTACHMENT_TOO_LARGE") }
+        let boundary = "Skiff-" + UUID().uuidString
+        let cleanName = filename.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        var body = Data()
+        func append(_ value: String) { body.append(Data(value.utf8)) }
+        for (key, value) in [("bot_id", botID), ("session_id", sessionID), ("client_upload_id", clientUploadID)] {
+            append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n")
+        }
+        append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(cleanName)\"\r\nContent-Type: \(mime)\r\n\r\n")
+        body.append(data)
+        append("\r\n--\(boundary)--\r\n")
+        return try await auth.binary(Self.base + path, method: "POST", body: body, contentType: "multipart/form-data; boundary=\(boundary)")
+    }
+    func attachmentBytes(_ attachment: Attachment) async throws -> Data {
+        guard attachment.deleting != true else { throw SkiffError.invalidInput }
+        let expected = Self.base + "/attachments/" + HTTPClient.segment(attachment.id) + "/content"
+        guard attachment.content_url == expected || attachment.content_url == Self.base + "/attachments/" + attachment.id + "/content",
+              !attachment.id.contains("/"), !attachment.id.contains("?"), !attachment.id.contains("#") else { throw SkiffError.invalidResponse }
+        let (bytes, _) = try await auth.binary(expected)
+        return bytes
+    }
+    func deleteAttachment(_ id: String) async throws {
+        try await change(Self.base + "/attachments/" + HTTPClient.segment(id), "DELETE")
+    }
+    func avatarBytes(fileID: String, filename: String) async throws -> Data {
+        struct Ticket: Decodable { var url: String; var filename: String }
+        guard let mime = BotAvatarCache.mimeType(for: filename) else { throw SkiffError.invalidInput }
+        let ticket: Ticket = try await write(Self.base + "/bot-avatar-files/" + HTTPClient.segment(fileID) + "/download", "POST", [:])
+        guard ticket.filename == filename, ticket.url.hasPrefix(Self.base + "/bot-avatar-content/") else { throw SkiffError.invalidResponse }
+        let (bytes, response) = try await auth.http.response(ticket.url, headers: ["Accept": mime])
+        guard response.mimeType == mime, BotAvatarCache.validImage(bytes, filename: filename) else { throw SkiffError.invalidResponse }
+        return bytes
+    }
+}

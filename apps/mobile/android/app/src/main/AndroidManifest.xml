@@ -6,14 +6,14 @@
     <application android:allowBackup="false" android:usesCleartextTraffic="true"
         android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:theme="@style/Theme.Skiff" android:supportsRtl="true">
+        android:theme="@style/Theme.PaiCo" android:supportsRtl="true">
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.attachments" android:exported="false"
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/chat_attachment_paths" />
         </provider>
-        <activity android:name="com.skiff.mobile.MainActivity" android:exported="true"
+        <activity android:name="com.paico.mobile.MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -23,8 +23,8 @@
                 <data android:scheme="skiff" android:host="home"/>
             </intent-filter>
         </activity>
-        <activity-alias android:name="com.skiff.mobile.MainActivityIndigo"
-            android:targetActivity="com.skiff.mobile.MainActivity" android:enabled="true" android:exported="true"
+        <activity-alias android:name="com.paico.mobile.MainActivityIndigo"
+            android:targetActivity="com.paico.mobile.MainActivity" android:enabled="true" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -33,23 +33,23 @@
         </activity-alias>
         <!-- Compatibility entries: old explicit overrides survive package
              replacement, and a force-stopped app can miss MY_PACKAGE_REPLACED. -->
-        <activity-alias android:name="com.skiff.mobile.MainActivityDark"
-            android:targetActivity="com.skiff.mobile.MainActivity" android:enabled="false" android:exported="true"
+        <activity-alias android:name="com.paico.mobile.MainActivityDark"
+            android:targetActivity="com.paico.mobile.MainActivity" android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name="com.skiff.mobile.MainActivityLight"
-            android:targetActivity="com.skiff.mobile.MainActivity" android:enabled="false" android:exported="true"
+        <activity-alias android:name="com.paico.mobile.MainActivityLight"
+            android:targetActivity="com.paico.mobile.MainActivity" android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
-        <receiver android:name="com.skiff.mobile.LauncherEntryMigration" android:exported="false"
+        <receiver android:name="com.paico.mobile.LauncherEntryMigration" android:exported="false"
             android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>

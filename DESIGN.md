@@ -11,7 +11,7 @@
 
 ## 设计令牌 · Design Tokens
 
-Web 与 Electron 共享 [CSS 主题](apps/web/src/styles.css)。原生入口为 [iOS SwiftUI · LinearStyle](apps/mobile/ios/Skiff/LinearStyle.swift) 和 [Android Compose · LinearTheme](apps/mobile/android/app/src/main/java/com/skiff/mobile/LinearTheme.kt)。组件引用相应平台的语义令牌，遵循系统深浅外观和用户选择。
+Web 与 Electron 共享 [CSS 主题](apps/web/src/styles.css)。原生入口为 [iOS SwiftUI · LinearStyle](apps/mobile/ios/PaiCo/LinearStyle.swift) 和 [Android Compose · LinearTheme](apps/mobile/android/app/src/main/java/com/paico/mobile/LinearTheme.kt)。组件引用相应平台的语义令牌，遵循系统深浅外观和用户选择。
 
 | 语义（Web 名称） | 浅色 Light | 深色 Dark |
 | --- | --- | --- |

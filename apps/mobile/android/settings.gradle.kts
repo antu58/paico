@@ -22,7 +22,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Skiff"
+rootProject.name = "PaiCo"
 include(":app")
 
 include(":network-base-push")

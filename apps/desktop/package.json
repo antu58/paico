@@ -1,5 +1,5 @@
 {
-  "name": "@skiff/desktop",
+  "name": "@paico/desktop",
   "version": "0.1.0",
   "build_number": 0,
   "private": true,
@@ -26,5 +26,5 @@
   },
   "productName": "派派协作",
   "description": "派派协作（PaiCo）桌面客户端",
-  "author": "Skiff"
+  "author": "PaiCo"
 }

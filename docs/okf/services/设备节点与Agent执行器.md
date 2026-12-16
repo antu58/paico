@@ -6,7 +6,7 @@ tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
   - id: transfer-ice
-    resource: "本仓库 server/transfer_ice.go、server/transfers.go、server/notifications.go、server/p2p_transfer_test.go、node-runner/transfers.go、apps/web/src/api/nodeCapabilities.ts、apps/mobile/ios/Skiff/DeviceTransfers.swift、apps/mobile/android/app/src/main/java/com/skiff/mobile/P2pPeer.kt"
+    resource: "本仓库 server/transfer_ice.go、server/transfers.go、server/notifications.go、server/p2p_transfer_test.go、node-runner/transfers.go、apps/web/src/api/nodeCapabilities.ts、apps/mobile/ios/PaiCo/DeviceTransfers.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/P2pPeer.kt"
     title: "传输 ICE 凭据、信令、客户端配置与中继测试"
   - id: devices
     resource: "https://github.com/antu58/paico/tree/main/server"
@@ -24,7 +24,7 @@ sources:
     resource: "本仓库 packages/protocol/protocol.go、node-runner/worker_live_progress.go、node-runner/worker_summary.go、server/worker_live_progress.go"
     title: "设备实时进度快照协议与观察器"
   - id: device-tools
-    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/Skiff/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/skiff/mobile/DeviceTools.kt"
+    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、runtime/bot-runtime/device-tools.mjs、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/PaiCo/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/DeviceTools.kt"
     title: "第三方工具注册表、主人接口与受控授权"
   - id: agent-probe
     resource: "本仓库 node-runner/account_cli.go、node-runner/worker_mcp.go、node-runner/user_cli.go、server/remote_agent_probe.go、server/agent_probe.go、server/devices.go、server/workers.go、packages/protocol/protocol.go"

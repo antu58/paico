@@ -8,7 +8,7 @@
 
 1. **配置网关**：`cp -n skiff.config.example.json skiff.local.json`。在文件中设置 `gateway_origin`（设备可访问的 HTTPS 源站）和 `apple_bundle_id`（默认 `com.paico.app`）。
 2. **首次导入**：`python3 apps/mobile/ios/scripts/import-local-config.py`。脚本只创建一次 `apps/mobile/ios/Config/Local.xcconfig`，不会覆盖它。以后直接编辑该文件，地址写成 `SKIFF_GATEWAY_ORIGIN = https:/$()/gateway.example.org`，然后重新构建。
-3. **启动**：`open apps/mobile/ios/Skiff.xcodeproj`。选择 **Skiff** 和已有模拟器，按 ⌘R，用管理员已开通的账号登录。只看示例数据时，可跳过前两步，在 Debug Scheme 的启动参数中加入 `--preview`。
+3. **启动**：`open apps/mobile/ios/PaiCo.xcodeproj`。选择 **PaiCo** 和已有模拟器，按 ⌘R，用管理员已开通的账号登录。只看示例数据时，可跳过前两步，在 Debug Scheme 的启动参数中加入 `--preview`。
 
 ## 常用功能
 
@@ -19,7 +19,7 @@
 
 ## 工作台数据
 
-`AppState` 通过 [WorkspaceRepository](Skiff/WorkspaceRepository.swift) 访问当前账号数据。[RemoteWorkspaceRepository](Skiff/RemoteWorkspaceRepository.swift) 处理真实请求；[PreviewRepository](Skiff/PreviewRepository.swift) 隔离每次预览的队列与状态，[Fixtures](Skiff/PreviewRepository+Fixtures.swift) 提供示例数据。任务与决策分别见 [AppState+Tasks](Skiff/AppState+Tasks.swift) 和 [AppState+Decisions](Skiff/AppState+Decisions.swift)。
+`AppState` 通过 [WorkspaceRepository](PaiCo/WorkspaceRepository.swift) 访问当前账号数据。[RemoteWorkspaceRepository](PaiCo/RemoteWorkspaceRepository.swift) 处理真实请求；[PreviewRepository](PaiCo/PreviewRepository.swift) 隔离每次预览的队列与状态，[Fixtures](PaiCo/PreviewRepository+Fixtures.swift) 提供示例数据。任务与决策分别见 [AppState+Tasks](PaiCo/AppState+Tasks.swift) 和 [AppState+Decisions](PaiCo/AppState+Decisions.swift)。
 
 ## 签名与测试
 
@@ -28,11 +28,17 @@
 从仓库根目录运行单元测试。先用 `xcrun simctl list devices available` 找到已有模拟器，设置 `SIMULATOR_ID` 为它的 UDID。
 
 ```sh
-xcrun simctl bootstatus "${SIMULATOR_ID:?请选择已有模拟器}" -b
-xcodebuild -project apps/mobile/ios/Skiff.xcodeproj -scheme Skiff \
-  -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-  -derivedDataPath apps/mobile/ios/DerivedData -parallel-testing-enabled NO \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -only-testing:SkiffTests test
+(
+  set -e
+  : "${SIMULATOR_ID:?请选择已有模拟器}"
+  trap 'xcrun simctl shutdown "$SIMULATOR_ID"' EXIT
+  xcrun simctl bootstatus "$SIMULATOR_ID" -b
+  xcodebuild -project apps/mobile/ios/PaiCo.xcodeproj -scheme PaiCo \
+    -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+    -derivedDataPath apps/mobile/ios/DerivedData -parallel-testing-enabled NO \
+    -maximum-concurrent-test-simulator-destinations 1 -only-testing:PaiCoTests \
+    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
+)
 ```
 
-将测试目标替换为 `-only-testing:SkiffUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。

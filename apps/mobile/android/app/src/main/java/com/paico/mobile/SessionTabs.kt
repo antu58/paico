@@ -1,0 +1,124 @@
+package com.paico.mobile
+
+import androidx.compose.ui.graphics.Color
+
+/** Tablet tabs and member shortcuts share one in-memory visibility policy. */
+internal data class SessionTabs(val entries: List<Selection> = emptyList(), val active: Selection? = null) {
+    fun includingPending(pending: Selection?) =
+        if (pending != null && pending !in entries) copy(entries = entries + pending) else this
+    fun close(selection: Selection): SessionTabs {
+        val index = entries.indexOf(selection)
+        if (index < 0) return this
+        val remaining = entries - selection
+        return SessionTabs(remaining, if (active == selection)
+            remaining.getOrNull(index) ?: remaining.lastOrNull() else active)
+    }
+}
+
+internal data class SessionShelf(
+    val hidden: Set<String> = emptySet(),
+    val reopened: Set<String> = emptySet()
+) {
+    fun hide(session: Conversation) = copy(hidden = hidden + session.id, reopened = reopened - session.id)
+    fun reopen(session: Conversation) = copy(hidden = hidden - session.id, reopened = reopened + session.id)
+    fun reconcile(sessions: List<Conversation>): SessionShelf {
+        val ids = sessions.map { it.id }.toSet()
+        return SessionShelf(hidden.intersect(ids), reopened.intersect(ids))
+    }
+    fun listCandidates(sessions: List<Conversation>) = sessions.filter {
+        it.id !in hidden && (it.closedAt.isEmpty() || it.id in reopened)
+    }
+    fun visible(
+        sessions: List<Conversation>, bot: String, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
+    ): List<Conversation> = visibleConversations(listCandidates(sessions.filter { it.botId == bot }), draftIds, reservedDrafts)
+
+    fun tabs(
+        sessions: List<Conversation>, selection: Selection, draftIds: Set<String> = emptySet(), reservedDrafts: Int = 0
+    ): SessionTabs {
+        val entries = visible(sessions, selection.bot, draftIds, reservedDrafts).map { Selection(it.botId, it.id) }
+        return SessionTabs(entries, selection.takeIf { it in entries })
+    }
+}
+
+/** Unused conversations are scoped to this ViewModel, never a session projection. */
+internal data class SessionDraftKey(val accountScope: String, val botId: String, val delegationId: String = "")
+
+internal data class NewSessionDraft(
+    val key: SessionDraftKey,
+    val draftSessionId: String = newDraftSessionId(),
+    val text: String = "",
+    val submitting: Boolean = false,
+    val clientMessageId: String = newDraftSessionId(),
+    val shellCreated: Boolean = false,
+    val shellReady: Boolean = false,
+    val preparingAttachments: Boolean = false
+) {
+    val selection get() = Selection(key.botId, draftSessionId)
+    fun hasContent(hasAttachments: Boolean) = text.isNotBlank() || hasAttachments
+    fun discardOnLeave(hasAttachments: Boolean) = !submitting && !hasContent(hasAttachments)
+    // A render-only value, never inserted into SessionBook or Workspace.
+    fun render() = Conversation(id = draftSessionId, botId = key.botId, updatedAt = "")
+    fun edit(value: String) = if (value == text) this else copy(text = value, clientMessageId = newDraftSessionId())
+}
+
+internal fun newDraftSessionId(): String = java.util.UUID.randomUUID().toString().replace("-", "").lowercase()
+
+internal data class NewSessionDrafts(val entries: Map<SessionDraftKey, NewSessionDraft> = emptyMap()) {
+    fun ordinary(accountScope: String, bot: String) = entries[SessionDraftKey(accountScope, bot)]
+    fun getOrCreate(key: SessionDraftKey): Pair<NewSessionDrafts, NewSessionDraft> {
+        entries[key]?.let { return this to it }
+        val draft = NewSessionDraft(key)
+        return put(draft) to draft
+    }
+    fun put(draft: NewSessionDraft) = copy(entries = entries + (draft.key to draft))
+    fun find(selection: Selection): NewSessionDraft? = entries.values.firstOrNull { it.selection == selection }
+    fun remove(draft: NewSessionDraft) = if (entries[draft.key]?.draftSessionId == draft.draftSessionId)
+        copy(entries = entries - draft.key) else this
+    fun retain(accountScope: String, bots: Set<String>) =
+        copy(entries = entries.filterKeys { it.accountScope == accountScope && it.botId in bots })
+}
+
+internal fun SessionTabs.withActiveDraft(draft: NewSessionDraft?, selection: Selection): SessionTabs =
+    if (draft?.selection == selection && selection !in entries)
+        SessionTabs(entries + selection, selection) else this
+
+/** Ring priority is independent of list ordering and selection. */
+internal enum class SessionRingState(val sweep: Float, private val zh: String, private val en: String) {
+    Running(260f, "进行中", "Running"),
+    NeedsYou(270f, "需要你", "Needs you"),
+    CompletedUnread(360f, "已完成，未读", "Completed, unread"),
+    CompletedRead(360f, "已完成，已读", "Completed, read");
+
+    fun showsInTab(active: Boolean, sidebarRingVisible: Boolean) =
+        this != CompletedRead && !(this == Running && active && sidebarRingVisible)
+
+    fun label(english: Boolean) = if (english) en else zh
+
+    fun color(palette: LinearPalette): Color = when (this) {
+        Running -> palette.running
+        NeedsYou -> palette.danger
+        CompletedUnread -> palette.success
+        CompletedRead -> palette.completedRead
+    }
+}
+
+internal fun sessionRingState(status: String, needsYou: Boolean, unread: Boolean): SessionRingState = when {
+    needsYou -> SessionRingState.NeedsYou
+    status == "running" -> SessionRingState.Running
+    unread -> SessionRingState.CompletedUnread
+    else -> SessionRingState.CompletedRead
+}
+
+/** Sidebar only: use authoritative live session and collaboration/worker projections. */
+internal fun sidebarRingState(session: Conversation, workspace: Workspace): SessionRingState {
+    val collaborations = workspace.collaborations.filter {
+        it.affectsSession(session.id)
+    }
+    val linkedWorkers = session.workerRows(workspace.workers.associateBy { it.id }).values
+    val running = session.activeTurnId?.isNotBlank() == true || session.status == "running" ||
+        linkedWorkers.any { it.canCancel } || collaborations.any { it.status in setOf("queued", "running") }
+    // Collaboration receipts advance the authoritative session unread flag too.
+    return sessionRingState(if (running) "running" else session.status, session.needsYou, session.unread)
+}
+
+internal data class ComposerFocusRequest(val target: Selection, val token: Long)

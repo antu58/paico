@@ -106,7 +106,7 @@ func run() throws {
     let pack = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
     let assets = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Skiff/Assets.xcassets", isDirectory: true)
+        .appendingPathComponent("PaiCo/Assets.xcassets", isDirectory: true)
     let packPath = pack.resolvingSymlinksInPath().standardizedFileURL.path
     let assetsPath = assets.resolvingSymlinksInPath().standardizedFileURL.path
     guard packPath != assetsPath, !assetsPath.hasPrefix(packPath + "/") else {

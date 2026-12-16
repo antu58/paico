@@ -14,7 +14,7 @@ const manifest = json("manifest.json");
 const soft = json("../soft-avatars/manifest.json");
 const dirs = ["svg", "png-256", "png-512", "opaque-curated-svg", "opaque-curated-png-512"];
 const native = [
-  new URL("../../apps/mobile/ios/Skiff/Resources/FlatAvatars/", root),
+  new URL("../../apps/mobile/ios/PaiCo/Resources/FlatAvatars/", root),
   new URL("../../apps/mobile/android/app/src/main/assets/flat-avatars/", root),
 ];
 const seeds = new URL("../../server/assets/flat-bot-avatars/", root);

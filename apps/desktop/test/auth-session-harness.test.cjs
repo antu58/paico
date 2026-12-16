@@ -13,7 +13,7 @@ const {
 const formalAppData = join(homedir(), "Library", "Application Support");
 
 test("test profiles cannot use official Application Support, other arbitrary paths or traversal", (t) => {
-  for (const path of [formalAppData, join(formalAppData, "@skiff/desktop"), join(formalAppData, "Skiff"),
+  for (const path of [formalAppData, join(formalAppData, "@paico/desktop"), join(formalAppData, "@skiff/desktop"), join(formalAppData, "Skiff"),
     join(formalAppData, "轻舟"), join(formalAppData, "派派协作"), join(formalAppData, "PaiCo"), join(homedir(), ".config", "Skiff"), resolve(__dirname), "relative/path"]) {
     assert.throws(() => assertIsolatedDesktopUserData(path));
   }

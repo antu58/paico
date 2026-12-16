@@ -25,7 +25,7 @@ require(URI(gatewayOrigin).run {
 }) { "Invalid gateway origin" }
 
 android {
-    namespace = "com.skiff.mobile"
+    namespace = "com.paico.mobile"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -43,7 +43,7 @@ android {
 
         // Keep instrumentation in its own APK with the fail-closed runner.
         testApplicationId = "$appId.test"
-        testInstrumentationRunner = "com.skiff.mobile.IsolatedAndroidJUnitRunner"
+        testInstrumentationRunner = "com.paico.mobile.IsolatedAndroidJUnitRunner"
         buildConfigField("boolean", "UI_TEST_STORAGE", "false")
     }
 

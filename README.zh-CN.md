@@ -67,13 +67,13 @@ VITE_MODE=preview npm --prefix apps/web run dev
 
 ```text
 apps/
-  web/            React 网页应用、PWA 与运维台
-  desktop/        Electron 外壳与本机执行桥接
-  mobile/ios/     iPhone 与 iPad 的 SwiftUI 应用
-  mobile/android/ Kotlin 与 Jetpack Compose 应用
+  web/            React 网页应用、PWA 与运维台（@paico/web）
+  desktop/        Electron 外壳与本机执行桥接（@paico/desktop）
+  mobile/ios/     iPhone 与 iPad 的 SwiftUI 应用（PaiCo.xcodeproj）
+  mobile/android/ Kotlin 与 Jetpack Compose 应用（com.paico.mobile）
 server/           Go API、调度与 SSE 通知服务
 node-runner/      电脑与云宿主的任务执行和文件传输
-runtime/          派派对话运行时与受控 CLI 登录
+runtime/          派派对话运行时与受控 CLI 登录（paico-bot-runtime）
 skills/           内置技能与推荐技能种子
 packages/         共享协议、库与视觉资产
 platform/         五个内置 Go 模块

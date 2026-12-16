@@ -69,13 +69,13 @@ For your own deployment, copy [`skiff.config.example.json`](./skiff.config.examp
 
 ```text
 apps/
-  web/            React web app, PWA, and operations console
-  desktop/        Electron shell and local execution bridge
-  mobile/ios/     SwiftUI app for iPhone and iPad
-  mobile/android/ Kotlin and Jetpack Compose app
+  web/            React web app, PWA, and operations console (@paico/web)
+  desktop/        Electron shell and local execution bridge (@paico/desktop)
+  mobile/ios/     SwiftUI app for iPhone and iPad (PaiCo.xcodeproj)
+  mobile/android/ Kotlin and Jetpack Compose app (com.paico.mobile)
 server/           Go API, scheduler, and SSE notification service
 node-runner/      Execution and file transfer for computers and cloud hosts
-runtime/          Pai chat runtime and managed CLI sign-in
+runtime/          Pai chat runtime and managed CLI sign-in (paico-bot-runtime)
 skills/           Built-in skills and recommended skill seeds
 packages/         Shared protocols, libraries, and visual assets
 platform/         Five bundled Go modules

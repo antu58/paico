@@ -7,7 +7,7 @@
 准备 Android Studio、配套 JDK 和 Android SDK 36.1。从仓库根目录开始，命令行构建需设置 `JAVA_HOME` 和 `ANDROID_HOME`，也可用本地 `local.properties` 指定 SDK 路径。
 
 1. **复制配置**：`cp -n skiff.config.example.json skiff.local.json`。填写设备能访问的 HTTPS 源站 `gateway_origin`，按需修改 `android_application_id`（默认 `com.paico.app`）。
-2. **打开工程**：在 Android Studio 打开 `apps/mobile/android/`，启动模拟器或连接测试设备。使用命令行时执行 `cd apps/mobile/android`。
+2. **打开工程**：在 Android Studio 打开 `apps/mobile/android/`（工程 `PaiCo`，源码命名空间 `com.paico.mobile`），启动模拟器或连接测试设备。使用命令行时执行 `cd apps/mobile/android`。
 3. **安装启动**：点击 **Run**，或执行 `./gradlew installDebug` 后打开派派协作，用管理员已开通的账号登录。换地址后重新构建。
 
 只改一次构建可用 `./gradlew assembleDebug -PskiffGatewayOrigin=https://gateway.example.org -PskiffApplicationId=org.example.paico`，输出在 `app/build/outputs/apk/debug/app-debug.apk`。Debug 使用调试签名；正式签名和厂商推送配置须匹配实际包名，私有配置不要提交。
@@ -24,7 +24,7 @@
 在 `apps/mobile/android/` 中执行：
 
 ```sh
-./gradlew testDebugUnitTest
+./gradlew testDebugUnitTest testUiTestUnitTest
 ./gradlew connectedDebugAndroidTest   # 需要模拟器或测试设备，使用独立测试包
 ```
 
