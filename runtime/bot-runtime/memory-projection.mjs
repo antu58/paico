@@ -1,18 +1,105 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { agyHistoryFiles, sessionID } from "./external-cli.mjs";
 import { conversationScope, privateMemory, withoutCapability } from "./bot-context.mjs";
 
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const fingerprint=value=>hash(JSON.stringify(value));
 export const checkpointID=c=>fingerprint(c);
 
+// Agy 1.5.32: the transcript has no session ID. Bind it to the database's
+// cascade_id and compare the indexed steps, including the native user and
+// assistant payloads. CHECKPOINT (23) is a summary, not proof of retention.
+// Unknown events, gaps, incomplete turns and recovery sidecars all fail closed.
+const agyTypes=new Map([
+  ["USER_INPUT",[14,"USER_EXPLICIT",["media"]]],
+  ["PLANNER_RESPONSE",[15,"MODEL",["model","thinking","tool_calls","input_tokens","output_tokens","cache_read_tokens"]]],
+  ["GENERIC",[132,"MODEL",["media"]]],
+  ["SYSTEM_MESSAGE",[101,"SYSTEM",[]]],
+]);
+const agyFields=new Set(["type","source","status","step_index","created_at","content"]);
+const agyBoundary=/compact|summar|truncat|roll.?back|checkpoint|(?:context|history).?(?:reset|clear|prun|trim)|revert|压缩|摘要|回滚|截断/i;
+
+function agyRequest(content){
+  const start="<USER_REQUEST>\n",end="\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n";
+  const at=content.indexOf(end);
+  if(!content.startsWith(start)||at<=start.length||content.lastIndexOf(end)!==at)return;
+  const suffix=content.slice(at+end.length);
+  if(!/^[\s\S]*\n<\/ADDITIONAL_METADATA>(?:\n<USER_SETTINGS_CHANGE>\n[\s\S]*\n<\/USER_SETTINGS_CHANGE>)?$/.test(suffix))return;
+  if(agyBoundary.test(suffix)||suffix.includes("<USER_REQUEST>")||suffix.includes("</USER_REQUEST>"))return;
+  return content.slice(start.length,at);
+}
+
+async function agyProof(root,ref,prompt,previous,reply){
+  const pair=await agyHistoryFiles(root,ref);
+  if(!pair?.ready)return;
+  const dbPath=join(root,pair.db),logPath=join(root,pair.log);
+  if((await lstat(dbPath)).size>32<<20)return;
+  const raw=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await readFile(logPath));
+  if(!raw.endsWith("\n")||previous&&(raw.length<=previous.length||
+     hash(raw.slice(0,previous.length))!==previous.transcript))return;
+  const lines=raw.slice(0,-1).split("\n",30001);
+  if(lines.length>30000||previous&&lines.length<=previous.count)return;
+  // Immutable read-only access avoids creating -wal/-shm in published history.
+  const {DatabaseSync}=await import("node:sqlite");
+  const db=new DatabaseSync(pathToFileURL(dbPath).href+"?immutable=1&mode=ro",{readOnly:true});
+  try{
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+    if(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('trajectory_meta','steps')").get().n!==2)return;
+    const meta=db.prepare("SELECT cascade_id,trajectory_id FROM trajectory_meta LIMIT 2").all();
+    if(meta.length!==1||meta[0].cascade_id!==ref||typeof meta[0].trajectory_id!=="string"||!sessionID.test(meta[0].trajectory_id))return;
+    const chain=createHash("sha256").update(meta[0].trajectory_id);
+    let count=0,request,answer,freshUsers=0,pendingTool=false;
+    for(const step of db.prepare("SELECT idx,step_type,status,step_format,step_payload FROM steps ORDER BY idx").iterate()){
+      if(step.idx!==count||step.status!==3||step.step_format!==0||!(step.step_payload instanceof Uint8Array))return;
+      const row=JSON.parse(lines[count]),schema=agyTypes.get(row.type);
+      if(!schema||row.step_index!==count||schema[0]!==step.step_type||row.source!==schema[1]||row.status!=="DONE"||
+         typeof row.created_at!=="string"||!Number.isFinite(Date.parse(row.created_at))||
+         Object.keys(row).some(k=>!agyFields.has(k)&&!schema[2].includes(k)))return;
+      const data=Buffer.from(step.step_payload.buffer,step.step_payload.byteOffset,step.step_payload.byteLength);
+      const content=row.content;
+      if(row.type==="USER_INPUT"){
+        if(request&&!answer)return;
+        request=agyRequest(content);
+        if(!request||!data.includes(request))return;
+        if(count>=(previous?.count??0))freshUsers++;
+        answer=undefined;
+      }else if(row.type==="PLANNER_RESPONSE"){
+        if(!request||answer||pendingTool||typeof row.model!=="string"||!row.model)return;
+        if(row.tool_calls!==undefined){
+          if(!Array.isArray(row.tool_calls)||!row.tool_calls.length)return;
+          pendingTool=true;
+        }else{
+          if(typeof content!=="string"||!content.trim()||!data.includes(content))return;
+          answer=content;
+        }
+      }else if(row.type==="GENERIC"){
+        if(!request||answer||typeof content!=="string")return;
+        pendingTool=false;
+      }else if(typeof content!=="string"||!content.includes("\n<SYSTEM_MESSAGE>\n")||
+               !content.endsWith("\n</SYSTEM_MESSAGE>")||agyBoundary.test(content))return;
+      // SQLite pages can change on append; prior logical steps must not.
+      chain.update(fingerprint([count,step.step_type,hash(data)]));
+      count++;
+      if(count===previous?.count&&chain.copy().digest("hex")!==previous.chain)return;
+    }
+    if(count!==lines.length||!answer||previous&&freshUsers!==1||
+       prompt!==undefined&&request!==prompt||reply!==undefined&&answer.trim()!==reply.trim())return;
+    const transcript=hash(raw);
+    return {hash:fingerprint([ref,hash(await readFile(dbPath)),transcript]),transcript,
+      length:raw.length,count,chain:chain.digest("hex")};
+  }finally{db.close()}
+}
+
 // Only independently verifiable local transcripts qualify. A session ID,
 // directory, result cache or provider's "resume" flag alone is not evidence.
 // Compact/rollback records break the chain until a subsequent full snapshot.
-export async function nativeMemoryProof(root,engine,ref,prompt,previous){
-  if(!ref||!["codex","claude"].includes(engine))return;
+export async function nativeMemoryProof(root,engine,ref,prompt,previous,reply){
+  if(!ref||!["codex","claude","agy"].includes(engine))return;
   try{
+    if(engine==="agy")return await agyProof(root,ref,prompt,previous,reply);
     const base=join(root,engine==="codex"?".codex/sessions":".claude/projects");
     const paths=(await readdir(base,{recursive:true})).filter(p=>p.endsWith(ref+".jsonl"));
     if(paths.length!==1)return;

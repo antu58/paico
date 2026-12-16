@@ -545,7 +545,7 @@ export async function externalChat(body,control,ctx){
       await mkdir(dirname(path),{recursive:true,mode:0o700});
       await writeFile(path,content,{flag:"wx",mode:0o600});
     }
-    if(state)await copyHistory(engine,history,home,options);
+    if(state)await copyHistory(engine,history,home,options,state.ref);
     const filesList=await skillFiles(dir,body.skills);
     const mounted=await mountNativeSkills(engine,home,body.skills,filesList);
     readOnly.push(...mounted);
@@ -672,7 +672,7 @@ export async function externalChat(body,control,ctx){
     const reply={text,thinking:clean(result.thinking).trim(),external_session_id:ref};
     await rm(next,{recursive:true,force:true});
     await mkdir(next,{mode:0o700});
-    await copyHistory(engine,home,next,options);
+    await copyHistory(engine,home,next,options,ref);
     await scrubHistory(next,known,checkAbort,checkQuota);
     // A successful response records only the history and opaque session
     // reference; the isolated home and CLI credentials are never published.
@@ -681,7 +681,7 @@ export async function externalChat(body,control,ctx){
       let memory;
       if(projectionPlan.checkpoint&&prompt.startsWith(prefix)&&
          (projectionPlan.mode==="none"||prefix.includes(projectionPlan.mode==="delta"?'"memory_delta":':'"memory":')||!body.memory?.trim()||body.memory.trim()==="# Memory")){
-        const evidence=await nativeMemoryProof(next,engine,ref,prompt,projectionPlan.mode==="full"?null:proof);
+        const evidence=await nativeMemoryProof(next,engine,ref,prompt,projectionPlan.mode==="full"?null:proof,result.text);
         memory=projectionPlan.checkpoint(ref,evidence);
         if(memory)reply.memory_checkpoint=checkpointID(memory);
       }

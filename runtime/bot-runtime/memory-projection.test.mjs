@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, appendFile, rm } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { copyHistory } from "./external-cli.mjs";
+import { mkdtemp, mkdir, writeFile, appendFile, rm, readdir, readFile, symlink, link, rename, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { botTurnRules } from "./bot-context.mjs";
 import { checkpointID, memoryProjection, nativeMemoryProof } from "./memory-projection.mjs";
 
@@ -90,4 +92,145 @@ test("Claude transcript proof is scoped, appended, and invalidated by compaction
   await appendFile(file,'{"type":"system","subtype":"compact_boundary"}\n');
   assert.equal(await nativeMemoryProof(root,"claude",ref,"test prompt"),undefined);
   assert.equal(await nativeMemoryProof(root,"agy",ref),undefined);
+});
+
+const agyBase=".gemini/antigravity-cli";
+const agyDB=agyBase+"/conversations/"+ref+".db";
+const agyLog=agyBase+"/brain/"+ref+"/.system_generated/logs/transcript_full.jsonl";
+const copyOptions={checkAbort(){},async checkQuota(){}};
+const clock="2026-01-01T00:00:00Z";
+function agyInput(prompt){
+  return "<USER_REQUEST>\n"+prompt+"\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfixture\n</ADDITIONAL_METADATA>";
+}
+async function agyTurn(root,prompt,extra=[]){
+  const dbFile=join(root,agyDB),logFile=join(root,agyLog);
+  await mkdir(dirname(dbFile),{recursive:true});await mkdir(dirname(logFile),{recursive:true});
+  const db=new DatabaseSync(dbFile);
+  let records="";
+  try{
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS trajectory_meta(cascade_id TEXT,trajectory_id TEXT);"+
+      "CREATE TABLE IF NOT EXISTS steps(idx INTEGER PRIMARY KEY,step_type INTEGER,status INTEGER,step_format INTEGER,step_payload BLOB)");
+    let i=db.prepare("SELECT count(*) AS n FROM steps").get().n;
+    if(!i)db.prepare("INSERT INTO trajectory_meta VALUES(?,?)").run(ref,"fixture-trajectory");
+    const add=db.prepare("INSERT INTO steps VALUES(?,?,3,0,?)");
+    for(const [code,type,source,content,details={},payload=content] of [
+      [14,"USER_INPUT","USER_EXPLICIT",agyInput(prompt),{},prompt],...extra,
+      [15,"PLANNER_RESPONSE","MODEL","fixture answer",{model:"fixture"}],
+    ]){
+      add.run(i,code,Buffer.from("fixture:"+payload));
+      records+=JSON.stringify({type,source,status:"DONE",step_index:i++,created_at:clock,content,...details})+"\n";
+    }
+  }finally{db.close()}
+  await appendFile(logFile,records);
+}
+
+test("Agy native pair: 20 turns, one full, 19 silent, one changed line; no cross-audience reuse",async t=>{
+  const parent=await mkdtemp(join(tmpdir(),"agy-pair-"));
+  t.after(()=>rm(parent,{recursive:true,force:true}));
+  const body={...fixture(),engine:"agy"},empty=botTurnRules({...body,memory:""});
+  let state,previousRoot;
+  for(let i=0;i<=20;i++){
+    const home=join(parent,"home-"+i),root=join(parent,"published-"+i);
+    if(previousRoot)await copyHistory("agy",previousRoot,home,copyOptions,ref);
+    const previous=previousRoot&&await nativeMemoryProof(home,"agy",ref);
+    if(i===20)body.memory=body.memory.replace("第42个项目的周报先列风险，再列下一步。","第42个项目的周报先列结论。");
+    const plan=memoryProjection(body,state,previous),rules=botTurnRules(body,false,plan);
+    assert.equal(plan.mode,i===0?"full":i<20?"none":"delta");
+    if(!i)assert.match(rules,/第60个项目/);
+    else if(i<20)assert.equal(rules,empty);
+    else {
+      assert.deepEqual(plan.delta.previous_lines,[{line:44,remove:1,insert:["- 2026-01-01 第42个项目的周报先列结论。"]}]);
+      assert.doesNotMatch(rules,/先列风险/);
+    }
+    const prompt=rules+"\n\nturn "+i;
+    await agyTurn(home,prompt,i?[]:[
+      [15,"PLANNER_RESPONSE","MODEL",undefined,{model:"fixture",tool_calls:[{name:"memory",args:{}}]},"call"],
+      [132,"GENERIC","MODEL","fixture result"],
+      [101,"SYSTEM_MESSAGE","SYSTEM","fixture\n<SYSTEM_MESSAGE>\nnotice\n</SYSTEM_MESSAGE>"],
+    ]);
+    if(!i){
+      for(const path of [agyBase+"/brain/"+ref+"/scratch/artifact",agyBase+"/brain/other/data",agyBase+"/conversations/other.db",".gemini/tmp/stale"]){
+        await mkdir(dirname(join(home,path)),{recursive:true});await writeFile(join(home,path),"not for this turn");
+      }
+    }
+    await copyHistory("agy",home,root,copyOptions,ref);
+    const proof=await nativeMemoryProof(root,"agy",ref,prompt,previous,"fixture answer");
+    assert.ok(proof);assert.ok(!JSON.stringify(proof).includes("fixture"));
+    assert.deepEqual((await readdir(root,{recursive:true})).filter(p=>p.includes(".db")||p.endsWith(".jsonl")||/other|scratch|stale/.test(p)).sort(),[agyLog,agyDB]);
+    const memory=plan.checkpoint(ref,proof);
+    state={ref,memory};body.external_session_id=ref;
+    assert.equal(memoryProjection(body,state,proof).mode,"full","no acknowledgement yet");
+    body.memory_sync.ack=checkpointID(memory);
+    for(const changes of [{history_audience:"other"},{session_key:"elsewhere"},{bot_id:"other"},{user_id:"other"}])
+      assert.equal(memoryProjection({...body,...changes},state,proof).mode,"full");
+    assert.equal(botTurnRules({...body,external:true},false,plan),empty);
+    previousRoot=root;
+  }
+});
+
+test("Agy proof rejects stale, truncated, ambiguous or unpaired records",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"agy-stale-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const file=join(root,agyLog),dbFile=join(root,agyDB);
+  const proof=(...args)=>nativeMemoryProof(root,"agy",ref,...args);
+  const prompt="fixture input\n第二行";
+  await agyTurn(root,prompt);
+  const first=await proof(prompt);
+  assert.ok(first);
+  assert.equal(await proof("fixture input"),undefined);
+  assert.equal(await proof(prompt,first),undefined);
+  assert.equal(await proof(prompt,null,"not this answer"),undefined);
+  assert.equal(await nativeMemoryProof(root,"agy","../"+ref),undefined);
+  const log=await readFile(file,"utf8");
+  for(const altered of [log.slice(0,-1),log.split("\n")[0]+"\n",log.replace("USER_EXPLICIT","MODEL"),
+    log.replace("USER_REQUEST","OTHER_REQUEST"),log.replace("DONE","RUNNING"),log.replace('"step_index":1','"step_index":3'),
+    log.replace('"status":','"rollback":true,"status":'),log.replace("fixture input","different"),log+"not json\n"]){
+    await writeFile(file,altered);assert.equal(await proof(),undefined);
+  }
+  await writeFile(file,log);
+  for(const path of [file,dbFile]){
+    await rename(path,path+".saved");
+    assert.equal(await proof(),undefined);
+    await writeFile(path,"");await truncate(path,(32<<20)+1);
+    assert.equal(await proof(),undefined);await rm(path);
+    await symlink(path+".saved",path);
+    assert.equal(await proof(),undefined);
+    await assert.rejects(copyHistory("agy",root,join(root,"rejected"),copyOptions,ref));
+    await rm(path);await rename(path+".saved",path);
+    await link(path,path+".linked");assert.equal(await proof(),undefined);await rm(path+".linked");
+  }
+  const brain=join(root,agyBase,"brain");
+  await rename(brain,brain+".saved");await symlink(brain+".saved",brain,"dir");
+  assert.equal(await proof(),undefined);
+  await rm(brain);await rename(brain+".saved",brain);
+  await writeFile(dbFile+"-wal","recovery");assert.equal(await proof(),undefined);await rm(dbFile+"-wal");
+  await agyTurn(root,"next");
+  assert.ok(await proof("next",first));
+  const db=new DatabaseSync(dbFile);
+  db.exec("UPDATE steps SET step_payload=CAST('new prefix:fixture input'||char(10)||'第二行' AS BLOB) WHERE idx=0");
+  db.close();
+  assert.equal(await proof("next",first),undefined,"old database steps rewritten");
+  const other=new DatabaseSync(dbFile);
+  other.exec("UPDATE trajectory_meta SET cascade_id='other'");
+  other.close();
+  assert.equal(await proof(),undefined);
+});
+
+test("Agy checkpoint, summary, rollback and unknown events cannot establish a baseline",async t=>{
+  const parent=await mkdtemp(join(tmpdir(),"agy-boundary-"));
+  t.after(()=>rm(parent,{recursive:true,force:true}));
+  for(const [n,[code,type,content]] of [
+    [23,"CHECKPOINT","compressed"],[101,"SYSTEM_MESSAGE","fixture\n<SYSTEM_MESSAGE>\nsummary\n</SYSTEM_MESSAGE>"],
+    [101,"SYSTEM_MESSAGE","fixture\n<SYSTEM_MESSAGE>\nrollback\n</SYSTEM_MESSAGE>"],
+    [101,"SYSTEM_MESSAGE","fixture\n<SYSTEM_MESSAGE>\ncompact\n</SYSTEM_MESSAGE>"],
+    [99,"UNKNOWN","change"],
+  ].entries()){
+    const root=join(parent,String(n));
+    await agyTurn(root,"first");
+    const prior=await nativeMemoryProof(root,"agy",ref,"first");
+    assert.ok(prior);
+    await agyTurn(root,"next",[[code,type,"SYSTEM",content]]);
+    assert.equal(await nativeMemoryProof(root,"agy",ref,"next",prior),undefined);
+    assert.equal(await nativeMemoryProof(root,"agy",ref),undefined);
+  }
 });

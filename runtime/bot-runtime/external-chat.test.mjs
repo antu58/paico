@@ -229,6 +229,31 @@ const emit=text=>{
       assert.equal(fs.existsSync(path.join(cwd,nativeDir)),false);
     }
   }
+  if(engine==="agy"&&prompt.includes("projection fixture")){
+    const resume=args.includes("--resume"),base=path.join(home,".gemini/antigravity-cli");
+    const file=path.join(base,"conversations",ref+".db"),log=path.join(base,"brain",ref,".system_generated/logs/transcript_full.jsonl");
+    if(restricted)assert.equal(resume,false);
+    assert.equal(fs.existsSync(file),resume);
+    assert.equal(fs.existsSync(log),resume);
+    const mode=prompt.includes('"memory_delta":')?"delta":prompt.includes('"memory":')?"full":"none";
+    fs.mkdirSync(path.dirname(file),{recursive:true});fs.mkdirSync(path.dirname(log),{recursive:true});
+    const db=new (require("node:sqlite").DatabaseSync)(file);
+    if(!resume){
+      db.exec("CREATE TABLE trajectory_meta(cascade_id TEXT,trajectory_id TEXT);CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_type INTEGER,status INTEGER,step_format INTEGER,step_payload BLOB)");
+      db.prepare("INSERT INTO trajectory_meta VALUES(?,?)").run(ref,"trajectory");
+    }
+    let index=db.prepare("SELECT count(*) AS n FROM steps").get().n;
+    const event=(id,type,source,content,extra={})=>{
+      db.prepare("INSERT INTO steps VALUES(?,?,3,0,?)").run(index,id,Buffer.from(content));
+      fs.appendFileSync(log,JSON.stringify({type,source,status:"DONE",created_at:"2026-01-01T00:00:00Z",step_index:index++,content,...extra})+"\\n");
+    };
+    assert.ok(prompt.startsWith("--print="));
+    event(14,"USER_INPUT","USER_EXPLICIT","<USER_REQUEST>\\n"+prompt.slice("--print=".length)+"\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>\\nfixture\\n</ADDITIONAL_METADATA>");
+    if(prompt.includes("checkpoint fixture"))event(23,"CHECKPOINT","SYSTEM","compressed");
+    event(15,"PLANNER_RESPONSE","MODEL",mode,{model:"fixture"});
+    db.close();
+    return emit(mode);
+  }
   const history=path.join(home,histories[engine]);
   const resume=engine==="codex"?args[1]==="resume":args.includes("--resume");
   if(resume){
@@ -761,6 +786,26 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(result.text,mode);
       ack=result.memory_checkpoint;assert.match(ack,/^[a-f0-9]{64}$/);
       assert.equal(await readFile(join(root,user,"bots",bot,"rpc",projectionKey,"bot-workspace","MEMORY.md"),"utf8"),memory);
+    }
+    const agyKey=sha("agy-projection-fixture");
+    let agyAck;
+    for(const [i,mode] of ["full","none","delta","full","none","full"].entries()){
+      if(i===3)await rm(join(root,user,"bots",bot,"rpc",agyKey,"external-history",".gemini/antigravity-cli/brain",ref,".system_generated/logs/transcript_full.jsonl"));
+      const body=payload("agy","0",i===4?"projection fixture checkpoint fixture":"projection fixture",{
+        session_key:agyKey,turn_id:String(i+1).repeat(32),memory:"fixture memory"+(i>=2?"\nnew line":""),
+        memory_audience:"owner_workbench",external_session_id:i?ref:"",
+        memory_sync:{epoch:0,current:"0",seen:"0",ack:agyAck}});
+      const result=await ok("/chat",body);
+      assert.equal(result.text,mode);
+      agyAck=result.memory_checkpoint;
+      if(i<4)assert.match(agyAck,/^[a-f0-9]{64}$/, "Agy evidence turn "+i);
+      else assert.equal(agyAck,undefined,"checkpoint is not a trustworthy history");
+      if(!i){
+        const im=await ok("/chat",{...body,external:true,im_connector:true,root_origin:"external_im",
+          external_session_id:ref,memory_audience:"external",message:"restricted fixture projection fixture",
+          memory_sync:{...body.memory_sync,ack:agyAck}});
+        assert.equal(im.text,"none");assert.equal(im.memory_checkpoint,undefined);
+      }
     }
     for(let attempt=1;attempt<=2;attempt++){
       const start=stderr.length;
